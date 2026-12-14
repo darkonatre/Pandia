@@ -1,4 +1,4 @@
-# Pandia — prototype Rust + Slint + libmpv, itération 2.1
+# Pandia — prototype Rust + Slint + libmpv, itération 2.2
 
 Redouane a décidé de continuer en Rust pour le **design et la
 fluidité**. Mesures chez lui, même MKV 1080p en lecture :
@@ -6,6 +6,18 @@ prototype Rust **246 Mo**, Pandia Python **228 Mo**. La RAM ne
 gagne donc pas encore : cette itération réduit les caches vidéo
 pour viser sous les 228 Mo, à remesurer. Pandia Python reste
 intact comme secours. Pandia reste **juste un lecteur média**.
+
+## Correction 2.2 — icônes du centre arrondies et lisibles
+
+Retour de Redouane : barres et engrenage parfaits, mais les
+boutons reculer/avancer de 10 secondes illisibles. Ils sont
+maintenant **nettement plus grands** (33 px contre 24), flèche
+circulaire épaisse façon SF Symbols avec un **« 10 » bien
+lisible** au centre, et zones cliquables élargies. Lecture et
+pause sont **arrondies** (triangle aux coins ronds, barres de
+pause aux extrémités rondes), légèrement plus grandes, dans le
+même style que les boutons accueil et plein écran. Rien d'autre
+ne change.
 
 ## Correction 2.1 — visuel façon MacLC
 

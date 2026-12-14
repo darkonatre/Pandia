@@ -1,4 +1,4 @@
-// Pandia — prototype Rust + Slint, itération 2.1 (visuel MacLC).
+// Pandia — prototype Rust + Slint, itération 2.2 (icônes arrondies).
 // Accueil premium sombre façon Apple TV + pilule translucide de lecture :
 // poignées rondes glissables, icônes dessinées (aucun glyphe/emoji),
 // menu engrenage + clic droit, auto-masquage, plein écran.
@@ -10,9 +10,11 @@ component Icon inherits Rectangle {
     in property <string> kind;
     width: 24px;
     height: 24px;
+    // Lecture/pause arrondies (coins et extrémités ronds, même
+    // esprit que les boutons accueil et plein écran).
     private property <string> fill-commands:
-        kind == "play" ? "M8 5v14l11-7z" :
-        kind == "pause" ? "M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" :
+        kind == "play" ? "M9.3 5.4Q7.5 4.4 7.5 6.8v10.4q0 2.4 1.8 1.4l9.1-4.9q1.8-1.7 0-3.4z" :
+        kind == "pause" ? "M6.8 6.9a1.9 1.9 0 0 1 3.8 0v10.2a1.9 1.9 0 0 1-3.8 0zM13.4 6.9a1.9 1.9 0 0 1 3.8 0v10.2a1.9 1.9 0 0 1-3.8 0z" :
         kind == "volume" || kind == "volume-off" ? "M4 9v6h4l5 4.2V4.8L8 9H4z" :
         kind == "home" ? "M3 11.2L12 3l9 8.2h-3V21h-4.6v-6h-2.8v6H6v-9.8z" :
         kind == "gear" ? "M19.26 9.75L19.50 10.79L22.11 10.68L22.11 13.32L19.50 13.21L19.26 14.25L18.72 15.55L18.16 16.45L20.09 18.22L18.22 20.09L16.45 18.16L15.55 18.72L14.25 19.26L13.21 19.50L13.32 22.11L10.68 22.11L10.79 19.50L9.75 19.26L8.45 18.72L7.55 18.16L5.78 20.09L3.91 18.22L5.84 16.45L5.28 15.55L4.74 14.25L4.50 13.21L1.89 13.32L1.89 10.68L4.50 10.79L4.74 9.75L5.28 8.45L5.84 7.55L3.91 5.78L5.78 3.91L7.55 5.84L8.45 5.28L9.75 4.74L10.79 4.50L10.68 1.89L13.32 1.89L13.21 4.50L14.25 4.74L15.55 5.28L16.45 5.84L18.22 3.91L20.09 5.78L18.16 7.55L18.72 8.45ZM12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z" :
@@ -20,8 +22,10 @@ component Icon inherits Rectangle {
     private property <string> stroke-commands:
         kind == "volume" ? "M15.8 9.2a4 4 0 0 1 0 5.6M18.4 6.6a7.6 7.6 0 0 1 0 10.8" :
         kind == "volume-off" ? "M16 9.5l5.5 5.5M21.5 9.5L16 15" :
-        kind == "back10" ? "M12 5.2a6.8 6.8 0 1 1-6.2 4.1M5.4 4.2v5.2h5.2" :
-        kind == "fwd10" ? "M12 5.2a6.8 6.8 0 1 0 6.2 4.1M18.6 4.2v5.2h-5.2" :
+        // ±10 façon SF Symbols : grande flèche circulaire épaisse,
+        // « 10 » en texte gras au centre (lisibilité d'abord).
+        kind == "back10" ? "M12.2 3.9a8.6 8.6 0 1 1-8.3 5.7M3.9 3.6v6h6" :
+        kind == "fwd10" ? "M11.8 3.9a8.6 8.6 0 1 0 8.3 5.7M20.1 3.6v6h-6" :
         kind == "fullscreen" ? "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" :
         kind == "check" ? "M4.5 12.8l4.8 4.8L19.5 6.8" :
         "M0 0";
@@ -41,17 +45,24 @@ component Icon inherits Rectangle {
         viewbox-height: 24;
         commands: stroke-commands;
         stroke: white;
-        stroke-width: 1.9px;
+        // Épaisseur proportionnelle à la taille affichée (les ±10,
+        // plus grands, gardent un trait épais et lisible).
+        stroke-width: kind == "back10" || kind == "fwd10"
+            ? root.width * 0.096 : root.width * 0.079;
+        stroke-line-cap: round;
+        stroke-line-join: round;
         fill: transparent;
     }
     if kind == "back10" || kind == "fwd10": Text {
         text: "10";
         color: white;
-        font-size: 8.5px;
+        font-size: root.width * 0.40;
         font-weight: 800;
         horizontal-alignment: center;
         vertical-alignment: center;
-        y: 1.5px;
+        width: 100%;
+        height: 100%;
+        y: root.height * 0.03;
     }
 }
 
@@ -84,6 +95,7 @@ component Poster inherits Rectangle {
 
 component PillButton inherits Rectangle {
     in property <string> icon;
+    in property <length> icon-size: 24px;
     callback clicked;
     callback activity;
     callback hover-changed(bool);
@@ -94,6 +106,8 @@ component PillButton inherits Rectangle {
     animate background { duration: 130ms; }
     Icon {
         kind: icon;
+        width: icon-size;
+        height: icon-size;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
     }
@@ -424,18 +438,24 @@ export component AppWindow inherits Window {
                                 Rectangle { }
                                 PillButton {
                                     icon: "back10";
+                                    icon-size: 33px;
+                                    width: 50px;
                                     clicked => { root.seek-relative(-10); }
                                     activity => { root.activity(); }
                                     hover-changed(h) => { root.pill-hover-changed(h); }
                                 }
                                 PillButton {
                                     icon: paused ? "play" : "pause";
+                                    icon-size: 29px;
+                                    width: 48px;
                                     clicked => { root.play-pause(); }
                                     activity => { root.activity(); }
                                     hover-changed(h) => { root.pill-hover-changed(h); }
                                 }
                                 PillButton {
                                     icon: "fwd10";
+                                    icon-size: 33px;
+                                    width: 50px;
                                     clicked => { root.seek-relative(10); }
                                     activity => { root.activity(); }
                                     hover-changed(h) => { root.pill-hover-changed(h); }

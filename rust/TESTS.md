@@ -49,8 +49,12 @@ d'ajouter quoi que ce soit.
 - [ ] Ouvrir un MKV 1080p AV1 (le film de test habituel) : image + son
 - [ ] La pilule translucide est visible par-dessus le film, sans
       scintillement, icônes dessinées lisibles (aucun carré)
-- [ ] Pause / lecture répondent tout de suite
-- [ ] Reculer / avancer de 10 s (boutons −10 / +10)
+- [ ] Pause / lecture répondent tout de suite, icônes arrondies
+      (triangle aux coins ronds, barres de pause aux bouts ronds),
+      dans le même style que accueil et plein écran
+- [ ] Reculer / avancer de 10 s : boutons −10 / +10 nettement
+      plus grands que les autres, flèche circulaire épaisse et
+      « 10 » bien lisible au centre, sans plisser les yeux
 - [ ] Barre du film façon MacLC : fine et blanche, reste translucide
       fondu dans la pilule (aucun orange/gris), temps écoulé à
       gauche, temps restant en négatif à droite (ex. -1:14:00)

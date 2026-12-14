@@ -1,0 +1,28 @@
+[package]
+name = "pandia-prototype"
+version = "0.2.0"
+edition = "2021"
+build = "build.rs"
+
+# Prototype : le moins de dépendances possible.
+# - slint : interface GPU (winit + FemtoVG/OpenGL, aucun navigateur embarqué)
+# - libloading : charge libmpv-2.dll à l'exécution (pas de .lib à lier)
+# - rfd : boîte de dialogue "Ouvrir un fichier" native Windows
+[dependencies]
+slint = { version = "1.9", default-features = false, features = [
+    "std",
+    "backend-winit",
+    "renderer-femtovg",
+    "compat-1-2",
+] }
+libloading = "0.8"
+rfd = "0.15"
+
+[build-dependencies]
+slint-build = "1.9"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

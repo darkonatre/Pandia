@@ -1,0 +1,535 @@
+// Pandia — prototype Rust + Slint, itération 2.
+// Accueil premium sombre façon Apple TV + pilule translucide de lecture :
+// poignées rondes glissables, icônes dessinées (aucun glyphe/emoji),
+// menu engrenage + clic droit, auto-masquage, plein écran.
+// La vidéo libmpv est dessinée SOUS cette interface (voir src/main.rs) :
+// en mode lecture, le fond devient transparent et seule la pilule reste.
+
+// Icônes dessinées en chemins vectoriels 24x24, blanches, légères.
+component Icon inherits Rectangle {
+    in property <string> kind;
+    width: 24px;
+    height: 24px;
+    private property <string> fill-commands:
+        kind == "play" ? "M8 5v14l11-7z" :
+        kind == "pause" ? "M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" :
+        kind == "volume" || kind == "volume-off" ? "M4 9v6h4l5 4.2V4.8L8 9H4z" :
+        kind == "home" ? "M3 11.2L12 3l9 8.2h-3V21h-4.6v-6h-2.8v6H6v-9.8z" :
+        "M0 0";
+    private property <string> stroke-commands:
+        kind == "volume" ? "M15.8 9.2a4 4 0 0 1 0 5.6M18.4 6.6a7.6 7.6 0 0 1 0 10.8" :
+        kind == "volume-off" ? "M16 9.5l5.5 5.5M21.5 9.5L16 15" :
+        kind == "back10" ? "M12 5.2a6.8 6.8 0 1 1-6.2 4.1M5.4 4.2v5.2h5.2" :
+        kind == "fwd10" ? "M12 5.2a6.8 6.8 0 1 0 6.2 4.1M18.6 4.2v5.2h-5.2" :
+        kind == "fullscreen" ? "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" :
+        kind == "gear" ? "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8" :
+        kind == "check" ? "M4.5 12.8l4.8 4.8L19.5 6.8" :
+        "M0 0";
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: fill-commands;
+        fill: white;
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: stroke-commands;
+        stroke: white;
+        stroke-width: 1.9px;
+        fill: transparent;
+    }
+    if kind == "back10" || kind == "fwd10": Text {
+        text: "10";
+        color: white;
+        font-size: 8.5px;
+        font-weight: 800;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        y: 1.5px;
+    }
+}
+
+component Poster inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <brush> tint;
+    callback clicked;
+    width: 168px;
+    height: 248px;
+    border-radius: 16px;
+    background: tint;
+    clip: true;
+    animate width, height { duration: 180ms; easing: ease-out; }
+    states [
+        hover when touch.has-hover: {
+            width: 178px;
+            height: 262px;
+        }
+    ]
+    VerticalLayout {
+        padding: 16px;
+        spacing: 6px;
+        alignment: end;
+        Text { text: title; color: white; font-size: 19px; font-weight: 700; wrap: word-wrap; }
+        Text { text: subtitle; color: #ffffffb8; font-size: 13px; }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component PillButton inherits Rectangle {
+    in property <string> icon;
+    callback clicked;
+    callback activity;
+    callback hover-changed(bool);
+    width: 44px;
+    height: 40px;
+    border-radius: 12px;
+    background: touch.has-hover ? #ffffff2e : transparent;
+    animate background { duration: 130ms; }
+    Icon {
+        kind: icon;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.move) { root.activity(); }
+        }
+        changed has-hover => { root.hover-changed(self.has-hover); }
+    }
+}
+
+// Barre à poignée ronde glissable. La poignée (16 px) reste entièrement
+// visible : son centre va de 8 px à largeur-8 px, et le ratio suit
+// exactement le pointeur (même géométrie que logic::ratio_from_pointer).
+component ThumbSlider inherits Rectangle {
+    in-out property <float> ratio: 0;
+    in property <string> drag-label;
+    in-out property <bool> dragging: false;
+    callback dragged(float);
+    callback released(float);
+    callback activity;
+    callback hover-changed(bool);
+    height: 26px;
+
+    private property <length> thumb-size: touch.pressed || touch.has-hover ? 18px : 16px;
+
+    // Rail
+    Rectangle {
+        x: 8px;
+        width: parent.width - 16px;
+        y: (parent.height - self.height) / 2;
+        height: 5px;
+        border-radius: 3px;
+        background: #ffffff47;
+        // Partie déjà lue / niveau actuel, jusqu'au centre de la poignée
+        Rectangle {
+            width: parent.width * root.ratio;
+            height: 5px;
+            border-radius: 3px;
+            background: #ff6b5e;
+        }
+    }
+    // Poignée ronde
+    Rectangle {
+        width: thumb-size;
+        height: thumb-size;
+        border-radius: thumb-size / 2;
+        x: 8px + (parent.width - 16px) * root.ratio - thumb-size / 2;
+        y: (parent.height - thumb-size) / 2;
+        background: white;
+        border-width: 1px;
+        border-color: #00000033;
+        animate width, height { duration: 120ms; easing: ease-out; }
+    }
+    // Étiquette exacte pendant le glissement (temps ou pourcentage)
+    if dragging: Rectangle {
+        width: 64px;
+        height: 26px;
+        border-radius: 8px;
+        background: #1c1c22e6;
+        border-width: 1px;
+        border-color: #ffffff40;
+        x: clamp(8px + (parent.width - 16px) * root.ratio - 32px, 0px, parent.width - 64px);
+        y: -34px;
+        Text {
+            text: drag-label;
+            color: white;
+            font-size: 13px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if (event.button != PointerEventButton.left) { return; }
+            if (event.kind == PointerEventKind.down) {
+                root.dragging = true;
+                root.ratio = clamp((self.mouse-x - 8px) / (self.width - 16px), 0, 1);
+                root.dragged(root.ratio);
+                root.activity();
+            } else if (event.kind == PointerEventKind.up && root.dragging) {
+                root.dragging = false;
+                root.released(root.ratio);
+            }
+        }
+        moved => {
+            root.activity();
+            if (root.dragging) {
+                root.ratio = clamp((self.mouse-x - 8px) / (self.width - 16px), 0, 1);
+                root.dragged(root.ratio);
+            }
+        }
+        changed has-hover => { root.hover-changed(self.has-hover); }
+    }
+}
+
+component MenuRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked;
+    height: 32px;
+    border-radius: 8px;
+    background: touch.has-hover ? #ffffff26 : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Rectangle {
+            width: 20px;
+            if selected: Icon { kind: "check"; width: 18px; height: 18px; y: 7px; }
+        }
+        Text {
+            text: label;
+            color: white;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component AppWindow inherits Window {
+    title: "Pandia — prototype Rust";
+    preferred-width: 1240px;
+    preferred-height: 760px;
+    background: transparent;
+    forward-focus: focus-scope;
+    full-screen <=> is-fullscreen;
+
+    in-out property <bool> playing: false;
+    in-out property <bool> paused: true;
+    in-out property <float> position: 0;      // secondes
+    in-out property <float> duration: 0;      // secondes
+    in-out property <float> volume: 100;
+    in-out property <string> status: "Prototype Rust + Slint + libmpv";
+    in-out property <bool> pill-visible: true;
+    in-out property <bool> menu-open: false;
+    in-out property <bool> is-fullscreen: false;
+    in property <[string]> audio-labels;
+    in property <[string]> subtitle-labels;
+    in-out property <int> audio-selected: -1;
+    in-out property <int> subtitle-selected: 0;
+    in property <[string]> speed-labels: ["0,5×", "0,75×", "Normale (1×)", "1,25×", "1,5×", "2×"];
+    in-out property <int> speed-selected: 2;
+    in-out property <float> seek-ratio: 0;
+    in-out property <bool> seek-thumb-dragging: false;
+    in-out property <float> volume-ratio: 1;
+
+    callback open-file;
+    callback play-pause;
+    callback seek-released(float);       // ratio 0..1, au relâchement
+    callback seek-dragging(float);       // ratio pendant le glissement
+    callback seek-relative(float);       // -10 / +10
+    callback volume-dragged(float);      // ratio 0..1, en direct
+    callback toggle-mute;
+    callback back-home;
+    callback toggle-fullscreen;
+    callback request-menu;               // engrenage ou clic droit
+    callback close-menu;
+    callback select-audio(int);
+    callback select-subtitle(int);
+    callback select-speed(int);
+    callback activity;                   // mouvement souris
+    callback pill-hover-changed(bool);
+    callback key-pressed(string);
+
+    pure function fmt(seconds: float) -> string {
+        let total = max(0, floor(seconds));
+        let h = floor(total / 3600);
+        let m = mod(floor(total / 60), 60);
+        let s = mod(total, 60);
+        return h > 0
+            ? h + ":" + (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s
+            : floor(total / 60) + ":" + (s < 10 ? "0" : "") + s;
+    }
+
+    focus-scope := FocusScope {
+        key-pressed(event) => {
+            if (!root.playing) { return reject; }
+            if (event.text == Key.Space) { root.key-pressed("space"); return accept; }
+            if (event.text == Key.LeftArrow) { root.key-pressed("left"); return accept; }
+            if (event.text == Key.RightArrow) { root.key-pressed("right"); return accept; }
+            if (event.text == Key.Escape) { root.key-pressed("escape"); return accept; }
+            if (event.text == "m" || event.text == "M") { root.key-pressed("m"); return accept; }
+            if (event.text == "f" || event.text == "F") { root.key-pressed("f"); return accept; }
+            return reject;
+        }
+
+        // ---------- Accueil ----------
+        if !playing: Rectangle {
+            background: @linear-gradient(160deg, #101014 0%, #1a1a22 55%, #241a20 100%);
+            VerticalLayout {
+                padding: 44px;
+                spacing: 26px;
+                HorizontalLayout {
+                    spacing: 20px;
+                    Image {
+                        source: @image-url("../assets/panda_logo.png");
+                        width: 92px;
+                        height: 92px;
+                        image-fit: contain;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 4px;
+                        Text { text: "Pandia"; color: white; font-size: 42px; font-weight: 800; }
+                        Text {
+                            text: "Vos vidéos, simplement. — prototype Rust + Slint";
+                            color: #a1a1aa;
+                            font-size: 16px;
+                        }
+                    }
+                    Rectangle { }
+                    Rectangle {
+                        width: 210px;
+                        height: 48px;
+                        border-radius: 24px;
+                        background: open-touch.has-hover ? #ff7d6e : #ff6b5e;
+                        animate background { duration: 140ms; }
+                        Text {
+                            text: "Ouvrir une vidéo";
+                            color: white;
+                            font-size: 16px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        open-touch := TouchArea { clicked => { root.open-file(); } }
+                    }
+                }
+                Text { text: "À regarder"; color: white; font-size: 24px; font-weight: 700; }
+                HorizontalLayout {
+                    spacing: 20px;
+                    alignment: start;
+                    Poster { title: "Clayface"; subtitle: "2026 · 1080p · AV1"; tint: @linear-gradient(170deg, #3b2f4a, #14101c); clicked => { root.open-file(); } }
+                    Poster { title: "Nuit à Paris"; subtitle: "Film · 4K"; tint: @linear-gradient(170deg, #173a4d, #0b141c); clicked => { root.open-file(); } }
+                    Poster { title: "Le Panda"; subtitle: "Animation · Famille"; tint: @linear-gradient(170deg, #4d2c1e, #1c100b); clicked => { root.open-file(); } }
+                    Poster { title: "Océan"; subtitle: "Documentaire · HDR"; tint: @linear-gradient(170deg, #123c36, #081512); clicked => { root.open-file(); } }
+                    Poster { title: "Bambou"; subtitle: "Série · Saison 1"; tint: @linear-gradient(170deg, #2c4423, #101a0c); clicked => { root.open-file(); } }
+                }
+                Rectangle { }
+                Text { text: status; color: #71717a; font-size: 13px; }
+            }
+        }
+
+        // ---------- Lecture : pilule translucide par-dessus la vidéo ----------
+        if playing: Rectangle {
+            // Fond transparent : la vidéo libmpv est dessinée dessous.
+            background: transparent;
+
+            // Zone film : mouvement = réveil pilule, clic droit = menu,
+            // clic gauche = fermer le menu, double-clic = plein écran.
+            bg-touch := TouchArea {
+                mouse-cursor: root.pill-visible ? MouseCursor.default : MouseCursor.none;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.move) {
+                        root.activity();
+                    } else if (event.kind == PointerEventKind.down
+                        && event.button == PointerEventButton.right) {
+                        root.request-menu();
+                    } else if (event.kind == PointerEventKind.down
+                        && event.button == PointerEventButton.left && root.menu-open) {
+                        root.close-menu();
+                    }
+                }
+                double-clicked => { root.toggle-fullscreen(); }
+            }
+
+            VerticalLayout {
+                alignment: end;
+                HorizontalLayout {
+                    alignment: center;
+                    pill := Rectangle {
+                        width: 720px;
+                        height: 96px;
+                        border-radius: 24px;
+                        background: #26262eb8;
+                        border-width: 1px;
+                        border-color: #ffffff40;
+                        opacity: pill-visible ? 1 : 0;
+                        animate opacity { duration: 160ms; easing: ease-out; }
+                        // Fond de pilule : survole + mouvement comptent
+                        // comme « souris sur la pilule » (jamais masquée).
+                        TouchArea {
+                            pointer-event(event) => {
+                                if (event.kind == PointerEventKind.move) { root.activity(); }
+                            }
+                            changed has-hover => { root.pill-hover-changed(self.has-hover); }
+                        }
+                        VerticalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            padding-top: 6px;
+                            padding-bottom: 8px;
+                            spacing: 0px;
+                            HorizontalLayout {
+                                spacing: 2px;
+                                PillButton {
+                                    icon: root.volume > 0 ? "volume" : "volume-off";
+                                    clicked => { root.toggle-mute(); }
+                                    activity => { root.activity(); }
+                                    hover-changed(h) => { root.pill-hover-changed(h); }
+                                }
+                                volume-slider := ThumbSlider {
+                                    width: 104px;
+                                    y: 7px;
+                                    ratio <=> root.volume-ratio;
+                                    drag-label: round(self.ratio * 100) + " %";
+                                    dragged(r) => { root.volume-dragged(r); }
+                                    released(r) => { root.volume-dragged(r); }
+                                    activity => { root.activity(); }
+                                    hover-changed(h) => { root.pill-hover-changed(h); }
+                                }
+                                Rectangle { }
+                                PillButton {
+                                    icon: "back10";
+                                    clicked => { root.seek-relative(-10); }
+                                    activity => { root.activity(); }
+                                    hover-changed(h) => { root.pill-hover-changed(h); }
+                                }
+                                PillButton {
+                                    icon: paused ? "play" : "pause";
+                                    clicked => { root.play-pause(); }
+                                    activity => { root.activity(); }
+                                    hover-changed(h) => { root.pill-hover-changed(h); }
+                                }
+                                PillButton {
+                                    icon: "fwd10";
+                                    clicked => { root.seek-relative(10); }
+                                    activity => { root.activity(); }
+                                    hover-changed(h) => { root.pill-hover-changed(h); }
+                                }
+                                Rectangle { }
+                                PillButton {
+                                    icon: "gear";
+                                    clicked => { root.request-menu(); }
+                                    activity => { root.activity(); }
+                                    hover-changed(h) => { root.pill-hover-changed(h); }
+                                }
+                                PillButton {
+                                    icon: "fullscreen";
+                                    clicked => { root.toggle-fullscreen(); }
+                                    activity => { root.activity(); }
+                                    hover-changed(h) => { root.pill-hover-changed(h); }
+                                }
+                                PillButton {
+                                    icon: "home";
+                                    clicked => { root.back-home(); }
+                                    activity => { root.activity(); }
+                                    hover-changed(h) => { root.pill-hover-changed(h); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text {
+                                    text: root.fmt(root.seek-thumb-dragging
+                                        ? root.seek-ratio * root.duration
+                                        : root.position);
+                                    color: #ffffffd9;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    width: 52px;
+                                    horizontal-alignment: right;
+                                }
+                                seek-slider := ThumbSlider {
+                                    ratio <=> root.seek-ratio;
+                                    dragging <=> root.seek-thumb-dragging;
+                                    drag-label: root.fmt(self.ratio * root.duration);
+                                    dragged(r) => { root.seek-dragging(r); }
+                                    released(r) => { root.seek-released(r); }
+                                    activity => { root.activity(); }
+                                    hover-changed(h) => { root.pill-hover-changed(h); }
+                                }
+                                Text {
+                                    text: root.fmt(root.duration);
+                                    color: #ffffffd9;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    width: 52px;
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle { height: 22px; }
+            }
+
+            // ---------- Menu engrenage / clic droit ----------
+            if menu-open: Rectangle {
+                width: 330px;
+                height: min(500px, 118px
+                    + (audio-labels.length + subtitle-labels.length
+                        + speed-labels.length) * 32px);
+                x: parent.width - self.width - 28px;
+                y: parent.height - self.height - 132px;
+                border-radius: 18px;
+                background: #1e1e26e8;
+                border-width: 1px;
+                border-color: #ffffff40;
+                opacity: 1;
+                animate opacity { duration: 150ms; easing: ease-out; }
+                Flickable {
+                    content-height: 118px
+                        + (audio-labels.length + subtitle-labels.length
+                            + speed-labels.length) * 32px;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 2px;
+                        Text { text: "Audio"; color: #a1a1aa; font-size: 12px; font-weight: 700; }
+                        for label[i] in audio-labels: MenuRow {
+                            label: label;
+                            selected: i == root.audio-selected;
+                            clicked => { root.select-audio(i); }
+                        }
+                        if audio-labels.length == 0: Text {
+                            text: "Aucune piste audio";
+                            color: #71717a; font-size: 13px; height: 32px;
+                            vertical-alignment: center;
+                        }
+                        Text { text: "Sous-titres"; color: #a1a1aa; font-size: 12px; font-weight: 700; }
+                        for label[i] in subtitle-labels: MenuRow {
+                            label: label;
+                            selected: i == root.subtitle-selected;
+                            clicked => { root.select-subtitle(i); }
+                        }
+                        Text { text: "Vitesse"; color: #a1a1aa; font-size: 12px; font-weight: 700; }
+                        for label[i] in speed-labels: MenuRow {
+                            label: label;
+                            selected: i == root.speed-selected;
+                            clicked => { root.select-speed(i); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

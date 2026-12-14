@@ -1,4 +1,4 @@
-// Pandia — prototype Rust + Slint, itération 2.
+// Pandia — prototype Rust + Slint, itération 2.1 (visuel MacLC).
 // Accueil premium sombre façon Apple TV + pilule translucide de lecture :
 // poignées rondes glissables, icônes dessinées (aucun glyphe/emoji),
 // menu engrenage + clic droit, auto-masquage, plein écran.
@@ -15,6 +15,7 @@ component Icon inherits Rectangle {
         kind == "pause" ? "M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" :
         kind == "volume" || kind == "volume-off" ? "M4 9v6h4l5 4.2V4.8L8 9H4z" :
         kind == "home" ? "M3 11.2L12 3l9 8.2h-3V21h-4.6v-6h-2.8v6H6v-9.8z" :
+        kind == "gear" ? "M19.26 9.75L19.50 10.79L22.11 10.68L22.11 13.32L19.50 13.21L19.26 14.25L18.72 15.55L18.16 16.45L20.09 18.22L18.22 20.09L16.45 18.16L15.55 18.72L14.25 19.26L13.21 19.50L13.32 22.11L10.68 22.11L10.79 19.50L9.75 19.26L8.45 18.72L7.55 18.16L5.78 20.09L3.91 18.22L5.84 16.45L5.28 15.55L4.74 14.25L4.50 13.21L1.89 13.32L1.89 10.68L4.50 10.79L4.74 9.75L5.28 8.45L5.84 7.55L3.91 5.78L5.78 3.91L7.55 5.84L8.45 5.28L9.75 4.74L10.79 4.50L10.68 1.89L13.32 1.89L13.21 4.50L14.25 4.74L15.55 5.28L16.45 5.84L18.22 3.91L20.09 5.78L18.16 7.55L18.72 8.45ZM12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z" :
         "M0 0";
     private property <string> stroke-commands:
         kind == "volume" ? "M15.8 9.2a4 4 0 0 1 0 5.6M18.4 6.6a7.6 7.6 0 0 1 0 10.8" :
@@ -22,7 +23,6 @@ component Icon inherits Rectangle {
         kind == "back10" ? "M12 5.2a6.8 6.8 0 1 1-6.2 4.1M5.4 4.2v5.2h5.2" :
         kind == "fwd10" ? "M12 5.2a6.8 6.8 0 1 0 6.2 4.1M18.6 4.2v5.2h-5.2" :
         kind == "fullscreen" ? "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" :
-        kind == "gear" ? "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8" :
         kind == "check" ? "M4.5 12.8l4.8 4.8L19.5 6.8" :
         "M0 0";
     Path {
@@ -32,6 +32,7 @@ component Icon inherits Rectangle {
         viewbox-height: 24;
         commands: fill-commands;
         fill: white;
+        fill-rule: evenodd;
     }
     Path {
         width: 100%;
@@ -120,21 +121,26 @@ component ThumbSlider inherits Rectangle {
 
     private property <length> thumb-size: touch.pressed || touch.has-hover ? 18px : 16px;
 
-    // Rail
+    // Rail fin façon MacLC : reste en blanc très translucide fondu
+    // dans le verre fumé, partie déjà lue en blanc. Géométrie
+    // explicite (même formule que logic::fill_width) : le blanc part
+    // de x=8px et s'arrête exactement au centre de la poignée,
+    // 8px + (largeur-16px)*ratio, en lecture comme en glissement.
     Rectangle {
         x: 8px;
         width: parent.width - 16px;
         y: (parent.height - self.height) / 2;
-        height: 5px;
-        border-radius: 3px;
-        background: #ffffff47;
-        // Partie déjà lue / niveau actuel, jusqu'au centre de la poignée
-        Rectangle {
-            width: parent.width * root.ratio;
-            height: 5px;
-            border-radius: 3px;
-            background: #ff6b5e;
-        }
+        height: 4px;
+        border-radius: 2px;
+        background: #ffffff38;
+    }
+    Rectangle {
+        x: 8px;
+        width: (parent.width - 16px) * clamp(root.ratio, 0, 1);
+        y: (parent.height - self.height) / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: white;
     }
     // Poignée ronde
     Rectangle {
@@ -270,6 +276,12 @@ export component AppWindow inherits Window {
         return h > 0
             ? h + ":" + (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s
             : floor(total / 60) + ":" + (s < 10 ? "0" : "") + s;
+    }
+
+    // Temps restant en négatif (droite de la barre), comme MacLC.
+    // Même règle que logic::format_remaining.
+    pure function fmt-remaining(position: float, duration: float) -> string {
+        return "-" + root.fmt(max(0, duration - clamp(position, 0, max(duration, 0))));
     }
 
     focus-scope := FocusScope {
@@ -451,14 +463,17 @@ export component AppWindow inherits Window {
                             HorizontalLayout {
                                 spacing: 10px;
                                 Text {
-                                    text: root.fmt(root.seek-thumb-dragging
-                                        ? root.seek-ratio * root.duration
-                                        : root.position);
+                                    // Pendant le glissement, une seule
+                                    // étiquette : celle au-dessus de la
+                                    // poignée. Les temps latéraux se
+                                    // cachent (pas de doublon).
+                                    text: root.fmt(root.position);
                                     color: #ffffffd9;
                                     font-size: 13px;
                                     vertical-alignment: center;
                                     width: 52px;
                                     horizontal-alignment: right;
+                                    opacity: root.seek-thumb-dragging ? 0 : 1;
                                 }
                                 seek-slider := ThumbSlider {
                                     ratio <=> root.seek-ratio;
@@ -470,11 +485,12 @@ export component AppWindow inherits Window {
                                     hover-changed(h) => { root.pill-hover-changed(h); }
                                 }
                                 Text {
-                                    text: root.fmt(root.duration);
+                                    text: root.fmt-remaining(root.position, root.duration);
                                     color: #ffffffd9;
                                     font-size: 13px;
                                     vertical-alignment: center;
-                                    width: 52px;
+                                    width: 64px;
+                                    opacity: root.seek-thumb-dragging ? 0 : 1;
                                 }
                             }
                         }

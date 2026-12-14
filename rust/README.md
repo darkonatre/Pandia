@@ -1,11 +1,21 @@
-# Pandia — prototype Rust + Slint + libmpv, itération 2
+# Pandia — prototype Rust + Slint + libmpv, itération 2.1
 
-l’utilisateur a décidé de continuer en Rust pour le **design et la
+Redouane a décidé de continuer en Rust pour le **design et la
 fluidité**. Mesures chez lui, même MKV 1080p en lecture :
 prototype Rust **246 Mo**, Pandia Python **228 Mo**. La RAM ne
 gagne donc pas encore : cette itération réduit les caches vidéo
 pour viser sous les 228 Mo, à remesurer. Pandia Python reste
 intact comme secours. Pandia reste **juste un lecteur média**.
+
+## Correction 2.1 — visuel façon MacLC
+
+Barres du film et du volume **fines et blanches** sur le verre fumé
+(partie déjà lue en blanc, reste en blanc très translucide ; fini
+l'orange et le gris), remplissage arrêté exactement au centre de la
+poignée ronde, **une seule étiquette** de temps/pourcentage pendant
+le glissement, temps écoulé à gauche et **temps restant en négatif**
+à droite (ex. `-1:14:00`), icône engrenage redessinée en vraie roue
+dentée. Tout le reste de l'itération 2 est inchangé.
 
 ## Ce que contient l'itération 2
 
@@ -120,7 +130,7 @@ La checklist complète de non-régression est dans `TESTS.md`,
   `wid` (fenêtre enfant Windows) reste le repli documenté si un
   vieux GPU pose problème, en acceptant une pilule séparée.
 - **Décodage matériel** `hwdec=auto-safe`, comme la version
-  Python. Confirmé fluide sur le MKV 1080p AV1 de l’utilisateur ;
+  Python. Confirmé fluide sur le MKV 1080p AV1 de Redouane ;
   4K réelle encore à tester.
 - **Licence Slint** : gratuite pour un usage personnel ;
   à revérifier avant toute distribution publique de Pandia.
@@ -131,7 +141,7 @@ La checklist complète de non-régression est dans `TESTS.md`,
 ## Décision prise, critères restants
 
 Migration progressive Rust décidée pour le design/fluidité,
-après prototype validé sur la machine de test : MKV fluide, pilule propre
+après prototype validé chez Redouane : MKV fluide, pilule propre
 par-dessus la vidéo, animations nettes. Reste à prouver à chaque
 itération : RAM qui descend sous Python (228 Mo), plein écran,
 pistes, et la checklist de non-régression de `TESTS.md`.

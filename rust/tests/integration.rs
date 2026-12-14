@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use pandia_prototype::logic::{
-    clamp_volume, dll_candidates, drag_time_label, format_time, is_supported_video, key_action,
+    clamp_volume, dll_candidates, drag_time_label, fill_width, format_remaining, format_time, is_supported_video, key_action,
     load_command, progress_ratio, ratio_from_pointer, seek_absolute_command, seek_from_ratio,
     seek_relative_command, seek_relative_target, should_hide_pill, speed_at, speed_command,
     speed_label, stop_command, thumb_center_x, track_command, track_label, video_arg,
@@ -75,7 +75,7 @@ fn enchainement_ouverture_lecture_pause_retour() {
 
 #[test]
 fn enchainement_progression_seek_volume_affichage() {
-    // Film de 1 h 48 min 29 s, comme le MKV de test de l’utilisateur.
+    // Film de 1 h 48 min 29 s, comme le MKV de test de Redouane.
     let duration = 6509.0;
     let position = seek_from_ratio(0.5, duration);
     assert_eq!(progress_ratio(position, duration), 0.5);
@@ -143,7 +143,7 @@ fn enchainement_poignee_volume_pourcentage() {
 
 #[test]
 fn menu_pistes_libelles_et_commandes() {
-    // Pistes telles que libmpv les rapporte sur le MKV de l’utilisateur :
+    // Pistes telles que libmpv les rapporte sur le MKV de Redouane :
     // le menu doit afficher la langue d'abord, jamais « Full SRT ».
     let audio = Track {
         id: 1,
@@ -226,4 +226,21 @@ fn vrai_mkv_se_charge() {
     let mpv = pandia_prototype::mpv::Mpv::new().expect("lecteur libmpv créé");
     mpv.load(&path);
     mpv.set_paused(true);
+}
+
+#[test]
+fn barre_blanche_temps_restant_et_poignee_coherents() {
+    // Chaîne complète façon MacLC sur le film de test (1:48:29) :
+    // position -> ratio -> remplissage blanc arrêté au centre de la
+    // poignée, et temps restant en négatif à droite.
+    let duration = 6509.0;
+    let position = 2069.0; // 34:29, vu dans la vidéo de Redouane
+    let ratio = progress_ratio(position, duration);
+    let width = 560.0; // largeur utile typique de la barre dans la pilule
+    assert_eq!(8.0 + fill_width(ratio, width, 8.0), thumb_center_x(ratio, width, 8.0));
+    assert_eq!(format_time(position), "34:29");
+    assert_eq!(format_remaining(position, duration), "-1:14:00");
+    // Pendant le glissement, l'étiquette unique suit la poignée.
+    let drag_ratio = ratio_from_pointer(8.0 + fill_width(ratio, width, 8.0), width, 8.0);
+    assert_eq!(drag_time_label(drag_ratio, duration), "34:29");
 }

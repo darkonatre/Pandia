@@ -9,8 +9,10 @@ trois niveaux, du plus rapide au plus réel.
 Ils vérifient la logique pure dans `src/logic.rs` : formatage du temps,
 volume et déplacements bornés (jamais avant 0, jamais après la fin du
 film), progression, géométrie des poignées rondes (position du
-pointeur et valeur se correspondent exactement), étiquettes de
-glissement (temps et pourcentage), libellés de pistes par langue
+pointeur et valeur se correspondent exactement, remplissage blanc
+arrêté exactement au centre de la poignée), étiquettes de
+glissement (temps et pourcentage), temps restant en négatif
+(façon MacLC), libellés de pistes par langue
 (jamais « Full SRT »), vitesses, auto-masquage de la pilule,
 raccourcis clavier, extensions vidéo, chemins de recherche de
 `libmpv-2.dll`, commandes envoyées à mpv, options de légèreté et
@@ -39,7 +41,7 @@ si on le demande explicitement.
 ## 3. Non-régression manuelle (Windows, après chaque correction)
 
 Ce que les tests automatiques ne peuvent pas voir : l'image, le son,
-la fluidité, la RAM. À faire sur la machine de test, dans l'ordre, après
+la fluidité, la RAM. À faire chez Redouane, dans l'ordre, après
 **chaque** correction livrée. Un seul échec = on corrige avant
 d'ajouter quoi que ce soit.
 
@@ -49,16 +51,22 @@ d'ajouter quoi que ce soit.
       scintillement, icônes dessinées lisibles (aucun carré)
 - [ ] Pause / lecture répondent tout de suite
 - [ ] Reculer / avancer de 10 s (boutons −10 / +10)
-- [ ] Poignée du film : attraper, glisser du début à la fin, temps
-      exact affiché pendant le glissement, saut au relâchement ;
-      clic simple dans la barre aussi
-- [ ] Poignée du volume : glisser, pourcentage affiché, son qui
+- [ ] Barre du film façon MacLC : fine et blanche, reste translucide
+      fondu dans la pilule (aucun orange/gris), temps écoulé à
+      gauche, temps restant en négatif à droite (ex. -1:14:00)
+- [ ] Poignée du film : attraper, glisser du début à la fin, une
+      seule étiquette de temps exact pendant le glissement,
+      remplissage blanc arrêté exactement sur la poignée (jamais
+      devant), saut au relâchement ; clic simple dans la barre aussi
+- [ ] Poignée du volume : barre blanche fine comme le film, glisser,
+      une seule étiquette de pourcentage, son qui
       suit exactement ; couper et remettre le son (bouton et M)
 - [ ] Auto-masquage : pilule + curseur disparaissent après ~2,5 s
       sans bouger en lecture, reviennent au mouvement ; jamais
       masquée en pause, menu ouvert ou souris sur la pilule
 - [ ] Plein écran : bouton, touche F, double-clic ; Échap pour
       sortir ; pilule toujours là en pause plein écran
+- [ ] Icône engrenage reconnaissable (vraie roue dentée, pas un soleil)
 - [ ] Menu engrenage : pistes audio et sous-titres par langue
       d'abord (Français/Anglais/Arabe, Forcé/Complet/SDH),
       changer de piste, désactiver les sous-titres, vitesse
@@ -92,6 +100,6 @@ cargo test -- --ignored
 - Toute correction d'un bug ajoute le test qui aurait attrapé le bug.
 - On remplace le code mort, on ne l'empile pas ; les tests suivent.
 - Migration progressive Rust décidée pour le design/fluidité après
-  prototype validé sur la machine de test. À prouver à chaque itération :
+  prototype validé chez Redouane. À prouver à chaque itération :
   MKV fluide, pilule propre par-dessus la vidéo, animations nettes,
   RAM qui descend sous la version Python (228 Mo en lecture).

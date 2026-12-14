@@ -13,14 +13,14 @@ pub const VIDEO_EXTENSIONS: &[&str] =
 /// Réglages libmpv : décodage matériel prudent, pas d'interface mpv
 /// par-dessus la nôtre, aucun accès réseau, caches bornés.
 ///
-/// Itération 2 (RAM mesurée sur la machine de test : Rust 246 Mo contre
+/// Itération 2 (RAM mesurée chez Redouane : Rust 246 Mo contre
 /// Python 228 Mo en lecture MKV 1080p) : cache avant 64 -> 32 MiB,
 /// cache arrière 16 -> 8 MiB, soit au plus 40 MiB de cache demuxer
 /// au lieu de 80. 32 MiB avant reste très large pour un flux 1080p
 /// local (plusieurs secondes d'avance), la fluidité ne doit pas en
 /// souffrir ; `demuxer-readahead-secs=5` borne aussi l'avance en
 /// secondes pour les fichiers à très haut débit. Objectif : repasser
-/// sous les 228 Mo de la version Python, à remesurer sur la machine de test.
+/// sous les 228 Mo de la version Python, à remesurer chez Redouane.
 pub const MPV_OPTIONS: &[(&str, &str)] = &[
     ("vo", "libmpv"),
     ("hwdec", "auto-safe"),
@@ -45,6 +45,16 @@ pub fn format_time(seconds: f64) -> String {
     } else {
         format!("{m}:{s:02}")
     }
+}
+
+/// Temps restant affiché à droite de la barre, en négatif comme
+/// MacLC : `-8:25`, `-1:14:00`. Durée inconnue ou position absurde :
+/// jamais d'affichage cassé, on borne avant de soustraire.
+pub fn format_remaining(position: f64, duration: f64) -> String {
+    if !duration.is_finite() || duration <= 0.0 {
+        return "-0:00".to_string();
+    }
+    format!("-{}", format_time(duration - clamp_seek(position, duration)))
 }
 
 /// Volume toujours entre 0 et 100. NaN retombe sur 100 (volume par défaut).
@@ -210,6 +220,14 @@ pub fn thumb_center_x(ratio: f64, width: f64, thumb_radius: f64) -> f64 {
     let usable = (width - 2.0 * thumb_radius).max(0.0);
     let ratio = if ratio.is_finite() { ratio.clamp(0.0, 1.0) } else { 0.0 };
     thumb_radius + ratio * usable
+}
+
+/// Largeur de la partie blanche « déjà lue » de la barre. Elle part
+/// du centre de la poignée au repos (x = rayon) et doit s'arrêter
+/// exactement au centre de la poignée : rayon + fill_width == centre.
+/// (Bug vu en vidéo : le remplissage dépassait la poignée.)
+pub fn fill_width(ratio: f64, width: f64, thumb_radius: f64) -> f64 {
+    thumb_center_x(ratio, width, thumb_radius) - thumb_radius
 }
 
 /// Temps exact affiché pendant le glissement de la poignée du film.
@@ -567,6 +585,34 @@ mod tests {
     }
 
     #[test]
+    fn temps_restant_en_negatif() {
+        // Référence MacLC : écoulé à gauche, restant en négatif à droite.
+        assert_eq!(format_remaining(383.0, 888.0), "-8:25");
+        assert_eq!(format_remaining(0.0, 6509.0), "-1:48:29");
+        assert_eq!(format_remaining(2069.0, 6509.0), "-1:14:00");
+        assert_eq!(format_remaining(6509.0, 6509.0), "-0:00");
+        // Bornes : jamais de restant négatif-négatif ni d'affichage cassé.
+        assert_eq!(format_remaining(99999.0, 6509.0), "-0:00");
+        assert_eq!(format_remaining(-5.0, 6509.0), "-1:48:29");
+        assert_eq!(format_remaining(10.0, 0.0), "-0:00");
+        assert_eq!(format_remaining(f64::NAN, 6509.0), "-1:48:29");
+        assert_eq!(format_remaining(10.0, f64::NAN), "-0:00");
+    }
+
+    #[test]
+    fn remplissage_arrete_au_centre_de_la_poignee() {
+        // Barre de 200 px, rayon 8 : le blanc part de x=8 et finit
+        // exactement au centre de la poignée, à tout ratio.
+        for ratio in [0.0, 0.25, 0.5, 0.9, 1.0] {
+            assert_eq!(8.0 + fill_width(ratio, 200.0, 8.0), thumb_center_x(ratio, 200.0, 8.0));
+        }
+        assert_eq!(fill_width(0.0, 200.0, 8.0), 0.0);
+        assert_eq!(fill_width(1.0, 200.0, 8.0), 184.0);
+        assert_eq!(fill_width(f64::NAN, 200.0, 8.0), 0.0);
+        assert_eq!(fill_width(2.0, 200.0, 8.0), 184.0);
+    }
+
+    #[test]
     fn etiquettes_glissement() {
         assert_eq!(drag_time_label(0.0, 6509.0), "0:00");
         assert_eq!(drag_time_label(0.5, 6509.0), "54:14");
@@ -605,7 +651,7 @@ mod tests {
 
     #[test]
     fn libelles_pistes_par_langue() {
-        // Le cas réel de l’utilisateur : titres techniques, langue en métadonnée.
+        // Le cas réel de Redouane : titres techniques, langue en métadonnée.
         let mut audio = track(TrackKind::Audio, Some("fra"), Some("Dolby Digital 5.1 VFF"));
         audio.codec = Some("eac3".into());
         audio.channels = Some(6);

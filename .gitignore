@@ -1,0 +1,49 @@
+# --- Binaires et moteur vidéo (trop lourds pour Git) ---
+*.dll
+*.exe
+*.7z
+*.zip
+libmpv-2.dll
+
+# --- Rust ---
+rust/target/
+target/
+**/*.rs.bk
+
+# --- Python ---
+python/venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# --- Secrets et fichiers personnels ---
+.env
+.env.*
+*.key
+*.pem
+credentials*
+*secret*
+
+# --- Données locales de l'application ---
+*.db
+*.sqlite
+*.sqlite3
+appdata/
+
+# --- Vidéos et médias de test ---
+*.mkv
+*.mp4
+*.avi
+*.mov
+*.webm
+*.m4v
+
+# --- Système et éditeurs ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp

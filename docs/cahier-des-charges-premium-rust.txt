@@ -1,0 +1,177 @@
+Je souhaite faire évoluer Pandia vers un véritable lecteur multimédia
+premium pour Windows, avec une philosophie de conception et une qualité
+d’expérience proches des applications Apple TV et macOS.
+
+Je veux que tu prennes en compte l’ensemble des points suivants avant de
+modifier le code.
+
+1. Vision générale de Pandia
+
+Mon objectif n’est pas simplement d’avoir un lecteur vidéo fonctionnel.
+Je veux créer un logiciel élégant, moderne, extrêmement fluide, intuitif
+et agréable à utiliser au quotidien.
+
+Pandia doit donner l’impression d’être un véritable produit
+professionnel, soigneusement conçu, et non d’être une application
+classique développée avec des composants standards.
+
+L’expérience doit être compréhensible pour n’importe quel utilisateur,
+même quelqu’un qui ne connaît absolument rien à l’informatique.
+
+2. Étudier une migration vers Rust
+
+Je souhaite que tu analyses sérieusement la possibilité de remplacer
+progressivement Python par Rust.
+
+Architecture envisagée : - Rust : langage principal et logique de
+l’application. - Slint : interface graphique native et
+personnalisable. - libmpv : moteur de lecture multimédia. - SQLite :
+stockage local des informations et paramètres.
+
+Je souhaite éviter les technologies qui embarquent inutilement un
+navigateur complet ou qui augmentent excessivement la consommation
+mémoire.
+
+Attention : je ne veux pas effectuer une migration simplement pour
+utiliser Rust. Je veux que cette décision soit justifiée par des
+bénéfices réels en matière de performances, de stabilité, de
+consommation RAM et de maintenance.
+
+Compare objectivement l’architecture actuelle Python + PySide6 + libmpv
+avec cette nouvelle architecture.
+
+3. Une interface premium inspirée d’Apple
+
+Je veux une direction artistique inspirée de : - Apple TV sur macOS. -
+Les applications natives de macOS. - La philosophie Fluent Design de
+Windows 11, lorsque cela est pertinent.
+
+Les caractéristiques recherchées : - Interface sombre élégante et
+cinématographique. - Transparence et flou subtils lorsque cela apporte
+quelque chose. - Coins arrondis cohérents. - Typographie moderne et
+parfaitement lisible. - Espacements généreux. - Affiches de films et de
+séries mises en valeur. - Hiérarchie visuelle claire. - Aucun élément
+décoratif inutile.
+
+Je veux un design original pour Pandia, et non une copie exacte d’Apple.
+
+4. Animations et fluidité
+
+C’est une priorité absolue.
+
+Je veux : - Des transitions rapides et naturelles entre les pages. - Des
+animations de survol discrètes. - Des effets subtils à l’ouverture des
+menus. - Des transitions élégantes lors de l’ouverture d’un film. - Une
+navigation sans saccades. - Une interface réactive à chaque
+interaction. - Aucun effet d’animation excessivement lent ou inutile.
+
+L’objectif est une expérience visuellement fluide à 60 FPS, et davantage
+lorsque le matériel le permet.
+
+Les animations ne doivent jamais ralentir la navigation.
+
+5. Performances et consommation des ressources
+
+Pandia doit fonctionner correctement sur une grande variété
+d’ordinateurs Windows, y compris les ordinateurs portables modestes.
+
+Je veux optimiser : - Le temps de démarrage. - La consommation de RAM au
+repos. - L’utilisation CPU. - Le chargement des affiches. - Le cache des
+images. - La gestion des tâches en arrière-plan. - La réactivité
+générale de l’interface.
+
+Je veux éviter les chargements inutiles et les traitements bloquants sur
+le thread graphique.
+
+La lecture vidéo doit continuer à bénéficier de l’accélération
+matérielle lorsque le matériel et les codecs le permettent.
+
+6. Conservation des capacités multimédias
+
+Je souhaite conserver libmpv si possible.
+
+Les fonctionnalités existantes doivent rester opérationnelles : - MKV et
+MP4. - AV1. - EAC3. - Différentes pistes audio. - Sous-titres. -
+Décodage matériel. - Lecture fluide. - Gestion du plein écran.
+
+Il faudra vérifier l’intégration entre libmpv et le nouveau système
+graphique, notamment le rendu vidéo dans la fenêtre de l’application.
+
+Ne sacrifie jamais la qualité de lecture vidéo pour améliorer
+artificiellement l’interface.
+
+7. Expérience utilisateur
+
+Je veux que Pandia soit extrêmement simple à utiliser.
+
+Chaque bouton doit avoir une fonction claire.
+
+La navigation doit être logique et cohérente.
+
+Les paramètres doivent être compréhensibles.
+
+L’utilisateur doit pouvoir retrouver rapidement ses films et ses séries.
+
+Je veux une expérience sans complexité inutile, avec des interactions
+prévisibles et une interface qui ne surcharge jamais l’utilisateur.
+
+8. Méthode de travail demandée
+
+Avant toute modification importante :
+
+1.  Analyse intégralement le projet actuel.
+2.  Identifie les fonctionnalités existantes.
+3.  Identifie les éventuelles faiblesses de l’architecture actuelle.
+4.  Évalue les bénéfices et les risques d’une migration vers Rust et
+    Slint.
+5.  Vérifie la compatibilité technique avec libmpv sous Windows.
+6.  Propose un plan de migration progressif.
+
+Ne supprime aucune fonctionnalité existante.
+
+Ne réécris pas tout le projet immédiatement.
+
+Commence par réaliser un prototype permettant de vérifier : - La qualité
+du rendu graphique. - Les animations. - La fluidité de navigation. -
+L’intégration de libmpv. - La consommation mémoire. - Le comportement
+sur une machine modeste.
+
+Compare les résultats avec la version actuelle avant de prendre une
+décision définitive.
+
+9. Qualité finale attendue
+
+Je veux que Pandia soit : - Élégant. - Minimaliste. - Premium. - Rapide
+au démarrage. - Fluide dans toutes les interactions. - Stable. - Peu
+gourmand en ressources. - Facile à comprendre. - Agréable à utiliser
+quotidiennement.
+
+Je préfère une application parfaitement optimisée avec peu de
+fonctionnalités superflues plutôt qu’une application surchargée.
+
+IMPORTANT : ne prends aucune décision technique irréversible sans
+m’expliquer les avantages, les inconvénients et les conséquences.
+
+Tu es chargé de m’accompagner dans la construction d’un produit
+professionnel. Je ne maîtrise pas la programmation : explique-moi les
+décisions techniques dans un langage simple et présente-moi les étapes
+avant les changements importants.
+
+La priorité est la qualité finale de Pandia, pas le choix d’un langage à
+la mode.
+
+10. Ce que je souhaite recevoir après cet envoi
+
+Je te conseille de ne pas commencer directement à réécrire Pandia.
+
+Ta première réponse devrait idéalement contenir :
+
+1.  Un audit de mon architecture actuelle.
+2.  Une comparaison Python/Qt contre Rust/Slint.
+3.  Une proposition de design et d’architecture.
+4.  Un plan de migration par étapes.
+5.  Un prototype technique avant toute migration complète.
+
+Fais d’abord valider le rendu visuel et la lecture vidéo. C’est le cœur
+de mon projet. Si ces deux éléments sont excellents, nous aurons une
+base solide pour construire le reste de Pandia.

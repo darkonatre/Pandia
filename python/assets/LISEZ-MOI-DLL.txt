@@ -1,0 +1,3 @@
+Place ici le fichier libmpv-2.dll (build Windows 64 bits de libmpv,
+projet shinchiro/mpv-winbuild-cmake). Voir le README.md à la racine
+du projet pour les instructions complètes.

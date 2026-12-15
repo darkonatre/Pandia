@@ -13,7 +13,7 @@
 //!
 //! Usage : `cargo run --release -- [chemin\vers\video.mkv]`
 
-use pandia_prototype::{library, logic, mpv, update};
+use pandia_prototype::{library, logic, mpv, posters, update};
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -545,6 +545,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or_default(),
     ));
     app.set_thumbnails_enabled(store.borrow().thumbnails);
+    app.set_poster_search_enabled(store.borrow().poster_search);
     // Arc<Mutex> : le résultat du scan revient par
     // invoke_from_event_loop, qui exige des captures Send.
     let library_entries: std::sync::Arc<std::sync::Mutex<Vec<library::LibraryEntry>>> =
@@ -818,11 +819,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 {
                     let pending_open = pending_open.clone();
                     let path = path.clone();
+                    let poster_search = store.borrow().poster_search;
                     std::thread::spawn(move || {
                         let video = std::path::Path::new(&path);
                         let next_episode = library::next_episode_path(video)
                             .map(|p| p.to_string_lossy().into_owned());
-                        let poster = library::poster_for_video(&path);
+                        // Cascade affiches 0.4.1 : locale/intégrée,
+                        // TVmaze/AniList/Wikipedia, micro-moteur
+                        // désactivable, image du film en secours.
+                        let poster = posters::poster_cascade(&path, poster_search);
                         let subtitles = library::find_external_subtitles(video);
                         if let Ok(mut pending) = pending_open.lock() {
                             if pending.generation == generation {
@@ -1665,6 +1670,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = thumb_tx.send(ThumbCommand::Release);
                 }
                 store.borrow_mut().thumbnails = enabled;
+                save_store(&store.borrow(), &store_path);
+            }
+        });
+    }
+
+    {
+        let store = store.clone();
+        let store_path = store_path.clone();
+        let weak = app.as_weak();
+        app.on_toggle_poster_search(move || {
+            if let Some(app) = weak.upgrade() {
+                let enabled = !app.get_poster_search_enabled();
+                app.set_poster_search_enabled(enabled);
+                store.borrow_mut().poster_search = enabled;
                 save_store(&store.borrow(), &store_path);
             }
         });

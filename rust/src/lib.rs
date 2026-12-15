@@ -4,4 +4,5 @@
 pub mod library;
 pub mod logic;
 pub mod mpv;
+pub mod posters;
 pub mod update;

@@ -300,7 +300,8 @@ fn entry_for(
         title_detail: parts.detail,
         poster_path: cached_poster(path, poster_cache)
             .or_else(|| embedded_poster(path, poster_cache))
-            .map(|p| p.to_string_lossy().into_owned()),
+            .map(|p| p.to_string_lossy().into_owned())
+            .or_else(|| crate::posters::cached_for_video(&path_string)),
         favorite,
         resume,
         progress: resume.map(|pos| logic::resume_progress(pos, duration)).unwrap_or(0.0),
@@ -533,6 +534,8 @@ pub struct Store {
     pub delays: Vec<(String, f64, f64)>,
     /// Miniatures au survol activées (désactivable, machine modeste).
     pub thumbnails: bool,
+    /// Micro-moteur d'images DuckDuckGo pour les affiches (désactivable).
+    pub poster_search: bool,
 }
 
 impl Default for Store {
@@ -544,6 +547,7 @@ impl Default for Store {
             history: Vec::new(),
             delays: Vec::new(),
             thumbnails: true,
+            poster_search: true,
         }
     }
 }
@@ -690,13 +694,14 @@ impl Store {
             })
             .collect();
         format!(
-            "{{\"library_dir\":{},\"favorites\":[{}],\"resume\":[{}],\"history\":[{}],\"delays\":[{}],\"thumbnails\":{}}}\n",
+            "{{\"library_dir\":{},\"favorites\":[{}],\"resume\":[{}],\"history\":[{}],\"delays\":[{}],\"thumbnails\":{},\"poster_search\":{}}}\n",
             library_dir,
             favorites.join(","),
             resume.join(","),
             history.join(","),
             delays.join(","),
-            self.thumbnails
+            self.thumbnails,
+            self.poster_search
         )
     }
 
@@ -753,6 +758,9 @@ impl Store {
         }
         if let Some(Json::Bool(enabled)) = value.get("thumbnails") {
             store.thumbnails = *enabled;
+        }
+        if let Some(Json::Bool(enabled)) = value.get("poster_search") {
+            store.poster_search = *enabled;
         }
         Some(store)
     }

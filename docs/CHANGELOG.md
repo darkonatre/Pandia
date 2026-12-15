@@ -235,3 +235,19 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
   autre film s'ouvre, caches d'affiches atomiques.
 - Tests Linux : `cargo check` et `cargo test` verts, 64 tests passés,
   2 ignorés (Windows + vraie DLL + vrai MKV requis).
+
+### 0.4.1 — Cascade d'affiches automatique (15 décembre 2026, préparée, non poussée)
+- Affiche automatique sans compte, sans clé, sans serveur Pandia :
+  locale/intégrée, TVmaze (séries), AniList (anime), Wikipedia FR/EN
+  (films, titre + année stricts), micro-moteur d'images DuckDuckGo en
+  renfort désactivable (menu « Affiches automatiques »), image extraite
+  du film en secours hors-ligne.
+- Seuls titre propre et année sont envoyés, jamais le chemin du fichier.
+  Cache local persistant, cache négatif 30 jours seulement si une source
+  a répondu (hors-ligne = nouvel essai plus tard), téléchargements bornés
+  et vérifiés (magic bytes, JPEG/PNG complets), thread arrière-plan.
+- Client HTTPS léger `ureq` + rustls, aucune autre dépendance.
+- Battle royale : Groq, Kilo, Z.AI consultés avant code, relecture Groq
+  et Cohere après code ; corrections retenues appliquées.
+- À prouver chez Redouane : vraie affiche en haut à gauche et en
+  Bibliothèque, micro-moteur non bloqué, image de secours.

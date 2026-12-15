@@ -461,6 +461,7 @@ export component AppWindow inherits Window {
     in-out property <bool> next-episode-visible: false;
     in property <[string]> info-labels;
     in-out property <bool> thumbnails-enabled: true;
+    in-out property <bool> poster-search-enabled: true;
     in-out property <bool> thumb-visible: false;
     in-out property <float> thumb-ratio: 0;
     in-out property <string> thumb-label: "";
@@ -516,6 +517,7 @@ export component AppWindow inherits Window {
     callback skip-intro;
     callback next-episode;
     callback toggle-thumbnails;
+    callback toggle-poster-search;
     callback seek-hover(float, bool);
 
     pure function fmt(seconds: float) -> string {
@@ -1121,6 +1123,11 @@ export component AppWindow inherits Window {
                                 label: root.thumbnails-enabled ? "Miniatures au survol : oui" : "Miniatures au survol : non";
                                 selected: root.thumbnails-enabled;
                                 clicked => { root.toggle-thumbnails(); }
+                            }
+                            MenuRow {
+                                label: root.poster-search-enabled ? "Affiches automatiques : oui" : "Affiches automatiques : non";
+                                selected: root.poster-search-enabled;
+                                clicked => { root.toggle-poster-search(); }
                             }
                             MenuRow {
                                 label: "Aide raccourcis  (?)";

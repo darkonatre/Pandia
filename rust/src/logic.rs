@@ -30,6 +30,9 @@ pub const MPV_OPTIONS: &[(&str, &str)] = &[
     ("demuxer-max-back-bytes", "8MiB"),
     ("demuxer-readahead-secs", "5"),
     ("ytdl", "no"),
+    // Pandia apparie lui-même les sous-titres externes (local,
+    // borné) : mpv ne doit pas les charger en double.
+    ("sub-auto", "no"),
 ];
 
 /// Volume toujours entre 0 et 100. NaN retombe sur 100 (volume par défaut).
@@ -709,6 +712,21 @@ pub enum KeyAction {
     SpeedDown,
     SpeedUp,
     SpeedNormal,
+    SeekBack10,
+    SeekForward10,
+    ToggleHelp,
+    ChapterPrevious,
+    ChapterNext,
+    SubtitleDelayDown,
+    SubtitleDelayUp,
+    AudioDelayDown,
+    AudioDelayUp,
+    NextEpisode,
+    MediaInfo,
+    SkipIntro,
+    FrameStep,
+    FrameBackStep,
+    SeekPercent(u8),
 }
 
 pub fn key_action(key: &str, playing: bool) -> Option<KeyAction> {
@@ -716,9 +734,10 @@ pub fn key_action(key: &str, playing: bool) -> Option<KeyAction> {
     // le reste exige un film chargé.
     match key {
         "o" | "O" => return Some(KeyAction::OpenFile),
-        "," => return Some(KeyAction::OpenSettings),
+        "ctrl-comma" => return Some(KeyAction::OpenSettings),
         "f" | "F" => return Some(KeyAction::ToggleFullscreen),
         "escape" => return Some(KeyAction::ExitFullscreenOrMenu),
+        "?" | "h" | "H" => return Some(KeyAction::ToggleHelp),
         _ if !playing => return None,
         _ => {}
     }
@@ -729,11 +748,234 @@ pub fn key_action(key: &str, playing: bool) -> Option<KeyAction> {
         "up" => Some(KeyAction::VolumeUp),
         "down" => Some(KeyAction::VolumeDown),
         "m" | "M" => Some(KeyAction::ToggleMute),
+        "j" | "J" => Some(KeyAction::SeekBack10),
+        "l" | "L" => Some(KeyAction::SeekForward10),
+        "?" | "h" | "H" => Some(KeyAction::ToggleHelp),
+        "pageup" => Some(KeyAction::ChapterPrevious),
+        "pagedown" => Some(KeyAction::ChapterNext),
+        "z" | "Z" => Some(KeyAction::SubtitleDelayDown),
+        "x" | "X" => Some(KeyAction::SubtitleDelayUp),
+        "c" | "C" => Some(KeyAction::AudioDelayDown),
+        "v" | "V" => Some(KeyAction::AudioDelayUp),
+        "n" | "N" => Some(KeyAction::NextEpisode),
+        "i" | "I" => Some(KeyAction::MediaInfo),
+        "s" | "S" => Some(KeyAction::SkipIntro),
+        "." => Some(KeyAction::FrameStep),
+        "," => Some(KeyAction::FrameBackStep),
         "[" => Some(KeyAction::SpeedDown),
         "]" => Some(KeyAction::SpeedUp),
         "\\" => Some(KeyAction::SpeedNormal),
+        "0" => Some(KeyAction::SeekPercent(0)),
+        "1" => Some(KeyAction::SeekPercent(10)),
+        "2" => Some(KeyAction::SeekPercent(20)),
+        "3" => Some(KeyAction::SeekPercent(30)),
+        "4" => Some(KeyAction::SeekPercent(40)),
+        "5" => Some(KeyAction::SeekPercent(50)),
+        "6" => Some(KeyAction::SeekPercent(60)),
+        "7" => Some(KeyAction::SeekPercent(70)),
+        "8" => Some(KeyAction::SeekPercent(80)),
+        "9" => Some(KeyAction::SeekPercent(90)),
         _ => None,
     }
+}
+
+
+/// ---- 0.4.0 : chapitres, délais, épisodes, sous-titres, miniatures ----
+
+/// Un chapitre mpv : début en secondes et titre (peut être vide).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chapter {
+    pub start: f64,
+    pub title: String,
+}
+
+/// Chapitre courant à une position : dernier chapitre commencé.
+pub fn current_chapter(chapters: &[Chapter], position: f64) -> Option<usize> {
+    if !position.is_finite() {
+        return None;
+    }
+    chapters
+        .iter()
+        .rposition(|c| c.start.is_finite() && c.start <= position + 0.001)
+}
+
+/// Cible « chapitre suivant » : début du chapitre après la position.
+pub fn next_chapter_target(chapters: &[Chapter], position: f64) -> Option<f64> {
+    chapters
+        .iter()
+        .map(|c| c.start)
+        .filter(|s| s.is_finite() && *s > position + 0.5)
+        .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+}
+
+/// Cible « chapitre précédent » : début du chapitre courant si on
+/// est loin dedans (> 3 s), sinon celui d'avant, sinon 0.
+pub fn previous_chapter_target(chapters: &[Chapter], position: f64) -> f64 {
+    let mut starts: Vec<f64> = chapters
+        .iter()
+        .map(|c| c.start)
+        .filter(|s| s.is_finite() && *s >= 0.0)
+        .collect();
+    starts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let current = starts.iter().rposition(|s| *s <= position + 0.001);
+    match current {
+        Some(i) if position - starts[i] > 3.0 => starts[i],
+        Some(i) if i > 0 => starts[i - 1],
+        _ => 0.0,
+    }
+}
+
+/// Titre de chapitre « intro / générique / résumé » à passer.
+pub fn is_intro_chapter(title: &str) -> bool {
+    let lower = title.to_lowercase();
+    [
+        "intro", "opening", "générique", "generique", "recap", "résumé",
+        "resume", "previously", "prologue",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+}
+
+/// Bouton « Passer l'intro » : visible seulement dans un chapitre
+/// d'intro, cible = début du chapitre suivant.
+pub fn skip_intro_target(chapters: &[Chapter], position: f64) -> Option<f64> {
+    let index = current_chapter(chapters, position)?;
+    // Garde anti-faux-positif : intro seulement en début de film.
+    if index > 2 || chapters[index].start > 600.0 {
+        return None;
+    }
+    if !is_intro_chapter(&chapters[index].title) {
+        return None;
+    }
+    chapters.get(index + 1).map(|c| c.start)
+}
+
+/// Délai sous-titres/audio borné ±10 s, pas de 0,1 s, arrondi au
+/// dixième pour un affichage propre et une mémoire stable.
+pub fn delay_step(current: f64, delta: f64) -> f64 {
+    if !current.is_finite() || !delta.is_finite() {
+        return 0.0;
+    }
+    ((current + delta).clamp(-10.0, 10.0) * 10.0).round() / 10.0
+}
+
+pub fn delay_label(kind: &str, delay: f64) -> String {
+    if delay == 0.0 {
+        format!("{kind} : aucun délai")
+    } else {
+        format!("{kind} : {:+.1} s", delay).replace('.', ",")
+    }
+}
+
+/// Saison/épisode numérique d'un nom de fichier, s'il existe.
+pub fn episode_number(name: &str) -> Option<(u32, u32)> {
+    for token in name.split(|c: char| !c.is_alphanumeric()) {
+        if let Some(detail) = season_episode(token).or_else(|| season_episode_x(token)) {
+            // « S01 E02 »
+            let mut parts = detail.split_whitespace();
+            let season: u32 = parts.next()?.trim_start_matches('S').parse().ok()?;
+            let episode: u32 = parts.next()?.trim_start_matches('E').parse().ok()?;
+            return Some((season, episode));
+        }
+    }
+    None
+}
+
+/// Épisode suivant parmi des noms de fichiers du même dossier :
+/// même saison, épisode supérieur le plus proche ; à défaut,
+/// premier épisode de la saison suivante. Jamais le fichier courant.
+pub fn next_episode_name<'a>(current: &str, candidates: &[&'a str]) -> Option<&'a str> {
+    let (season, episode) = episode_number(current)?;
+    let current_title = clean_title_parts(current).title.to_lowercase();
+    let mut best: Option<((u32, u32), &str)> = None;
+    for candidate in candidates {
+        if *candidate == current {
+            continue;
+        }
+        // Même série : titre propre identique (évite de sauter sur
+        // une autre série du même dossier).
+        if clean_title_parts(candidate).title.to_lowercase() != current_title {
+            continue;
+        }
+        let Some(number) = episode_number(candidate) else {
+            continue;
+        };
+        if number > (season, episode) && best.is_none_or(|(b, _)| number < b) {
+            best = Some((number, candidate));
+        }
+    }
+    best.map(|(_, name)| name)
+}
+
+pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "vtt", "sub"];
+
+pub fn is_subtitle_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| SUBTITLE_EXTENSIONS.iter().any(|v| v.eq_ignore_ascii_case(e)))
+        .unwrap_or(false)
+}
+
+/// Score d'appariement sous-titre externe / vidéo : même nom exact
+/// > même nom + langue > même épisode > nom proche. 0 = rejeté.
+pub fn subtitle_match_score(video_stem: &str, subtitle_stem: &str) -> u32 {
+    let video = video_stem.to_lowercase();
+    let sub = subtitle_stem.to_lowercase();
+    if sub == video {
+        return 100;
+    }
+    if sub.starts_with(&video) {
+        // « film.fr », « film-fr », « film_french »…
+        let rest = &sub[video.len()..];
+        if rest.starts_with(['.', '-', '_', ' ']) {
+            return 90;
+        }
+    }
+    match (episode_number(video_stem), episode_number(subtitle_stem)) {
+        (Some(a), Some(b)) if a == b => {
+            if clean_title_parts(video_stem).title.to_lowercase()
+                == clean_title_parts(subtitle_stem).title.to_lowercase()
+            {
+                80
+            } else {
+                40
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// Langue devinée depuis le suffixe du fichier sous-titre.
+pub fn subtitle_language_label(stem: &str) -> Option<&'static str> {
+    let lower = stem.to_lowercase();
+    for (tag, label) in [
+        ("fr", "Français"), ("fra", "Français"), ("french", "Français"),
+        ("vostfr", "Français"), ("en", "Anglais"), ("eng", "Anglais"),
+        ("english", "Anglais"), ("es", "Espagnol"), ("de", "Allemand"),
+        ("it", "Italien"), ("forced", "Forcés"),
+    ] {
+        if lower.ends_with(&format!(".{tag}"))
+            || lower.ends_with(&format!("-{tag}"))
+            || lower.ends_with(&format!("_{tag}"))
+        {
+            return Some(label);
+        }
+    }
+    None
+}
+
+/// Miniature au survol : position arrondie au palier (10 s) pour
+/// un cache borné et réutilisable, jamais une image par pixel.
+pub fn thumbnail_bucket(position: f64) -> u64 {
+    if !position.is_finite() || position <= 0.0 {
+        return 0;
+    }
+    (position / 10.0).floor() as u64 * 10
+}
+
+/// Progression d'une affiche (0..1), 0 sans reprise utile.
+pub fn resume_progress(position: f64, duration: f64) -> f32 {
+    progress_ratio(position, duration) as f32
 }
 
 #[cfg(test)]
@@ -1070,7 +1312,7 @@ mod tests {
         assert_eq!(key_action("m", true), Some(KeyAction::ToggleMute));
         assert_eq!(key_action("up", true), Some(KeyAction::VolumeUp));
         assert_eq!(key_action("down", true), Some(KeyAction::VolumeDown));
-        assert_eq!(key_action(",", false), Some(KeyAction::OpenSettings));
+        assert_eq!(key_action("ctrl-comma", false), Some(KeyAction::OpenSettings));
         assert_eq!(key_action("F", true), Some(KeyAction::ToggleFullscreen));
         assert_eq!(key_action("escape", true), Some(KeyAction::ExitFullscreenOrMenu));
         assert_eq!(key_action("space", false), None); // sans vidéo : pas de pause
@@ -1080,7 +1322,11 @@ mod tests {
         assert_eq!(key_action("[", true), Some(KeyAction::SpeedDown));
         assert_eq!(key_action("]", true), Some(KeyAction::SpeedUp));
         assert_eq!(key_action("\\", true), Some(KeyAction::SpeedNormal));
-        assert_eq!(key_action("x", true), None);
+        assert_eq!(key_action("x", true), Some(KeyAction::SubtitleDelayUp));
+        assert_eq!(key_action("?", false), Some(KeyAction::ToggleHelp));
+        assert_eq!(key_action("j", true), Some(KeyAction::SeekBack10));
+        assert_eq!(key_action("5", true), Some(KeyAction::SeekPercent(50)));
+        assert_eq!(key_action("n", false), None);
     }
 
     #[test]
@@ -1089,5 +1335,64 @@ mod tests {
         assert_eq!(get("demuxer-max-bytes"), Some("32MiB"));
         assert_eq!(get("demuxer-max-back-bytes"), Some("8MiB"));
         assert_eq!(get("demuxer-readahead-secs"), Some("5"));
+    }
+
+    #[test]
+    fn chapitres_et_passer_intro() {
+        let chapters = vec![
+            Chapter { start: 0.0, title: "Intro".into() },
+            Chapter { start: 90.0, title: "Partie 1".into() },
+            Chapter { start: 600.0, title: "Générique".into() },
+        ];
+        assert_eq!(current_chapter(&chapters, 45.0), Some(0));
+        assert_eq!(current_chapter(&chapters, 100.0), Some(1));
+        assert_eq!(skip_intro_target(&chapters, 45.0), Some(90.0));
+        assert_eq!(skip_intro_target(&chapters, 100.0), None);
+        assert_eq!(next_chapter_target(&chapters, 100.0), Some(600.0));
+        assert_eq!(previous_chapter_target(&chapters, 100.0), 90.0);
+        assert_eq!(previous_chapter_target(&chapters, 91.0), 0.0);
+    }
+
+    #[test]
+    fn delais_bornes_et_libelles() {
+        assert_eq!(delay_step(0.0, 0.1), 0.1);
+        assert_eq!(delay_step(9.95, 0.1), 10.0);
+        assert_eq!(delay_step(-10.0, -0.1), -10.0);
+        assert_eq!(delay_label("Sous-titres", 0.0), "Sous-titres : aucun délai");
+        assert!(delay_label("Audio", -0.2).contains("-0,2"));
+    }
+
+    #[test]
+    fn episode_suivant_meme_serie() {
+        let names = [
+            "Ma.Serie.S01E01.mkv",
+            "Ma.Serie.S01E03.mkv",
+            "Ma.Serie.S01E02.mkv",
+            "Autre.Serie.S01E02.mkv",
+            "Ma.Serie.S02E01.mkv",
+        ];
+        assert_eq!(
+            next_episode_name("Ma.Serie.S01E01.mkv", &names),
+            Some("Ma.Serie.S01E02.mkv")
+        );
+        assert_eq!(
+            next_episode_name("Ma.Serie.S01E03.mkv", &names),
+            Some("Ma.Serie.S02E01.mkv")
+        );
+        assert_eq!(next_episode_name("Film.2026.mkv", &names), None);
+    }
+
+    #[test]
+    fn appariement_sous_titres() {
+        assert_eq!(subtitle_match_score("Film.2026", "Film.2026"), 100);
+        assert_eq!(subtitle_match_score("Film.2026", "Film.2026.fr"), 90);
+        assert_eq!(
+            subtitle_match_score("Ma.Serie.S01E02", "Ma.Serie.S01E02.VOSTFR"),
+            90
+        );
+        assert_eq!(subtitle_match_score("Film.2026", "Autre.Film"), 0);
+        assert_eq!(subtitle_language_label("Film.2026.fr"), Some("Français"));
+        assert_eq!(thumbnail_bucket(47.0), 40);
+        assert_eq!(thumbnail_bucket(-1.0), 0);
     }
 }

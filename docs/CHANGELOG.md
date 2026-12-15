@@ -203,3 +203,35 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
   icône plutôt que compilation cassée si l'outil est absent.
 - Compilée et lancée chez Redouane depuis son HDD le 15 décembre 2026,
   film ouvert comme avant : **« tout est bon comme avant »**.
+
+### 0.4.0 — Top 10 de l'audit Patina / Vivi / StarPlay (préparée, à valider chez Redouane)
+
+- Raccourcis clavier complets + aide `?`/`H` : J/L ±10 s, 0–9 pourcentages,
+  Page ↑/↓ chapitres, Z/X délai sous-titres, C/V délai audio, N épisode
+  suivant, S passer l'intro, I informations, `,`/`.` image par image.
+- Glisser-déposer depuis l'Explorateur : vidéo lue, sous-titre ajouté et
+  choisi, dossier ouvert en Bibliothèque, voile « Déposez pour lire ».
+- Délai sous-titres et audio ±0,1 s, mémorisé par fichier.
+- Chapitres : graduations sur la progression, menu liste, saut direct.
+- Épisode suivant automatique dans le même dossier (même série), bouton
+  « Suivant » dans la pilule et touche N.
+- Sous-titres externes appariés localement (même nom, langue, épisode,
+  dossier `Subs/`), ajoutés sans Internet.
+- Historique récent en tête de Bibliothèque, barre de progression sur
+  les affiches en cours de lecture.
+- Affiche intégrée MKV (attachment) et MP4 (`covr`) extraite par
+  parseurs maison bornés, cache local, aucune dépendance nouvelle.
+- Miniatures au survol de la progression : second mpv invisible dans un
+  thread, cache disque borné à 200 images, désactivable dans le menu.
+- OSD discret (volume, délai, chapitre, intro passée), menu
+  Informations média (codec, résolution, images perdues, décodage),
+  bouton « Passer l'intro » dans les chapitres d'intro/générique.
+- Design inchangé : pilule lisible, sidebar En cours/Bibliothèque/Favoris,
+  panda. Rien poussé sur GitHub avant validation de Redouane.
+- Relecture battle royale (Gemini, Groq, Cohere) appliquée : pas de
+  miniature périmée, JPEG de miniature complet puis renommé, chapitres
+  réessayés si mpv les livre après la durée, ouverture sans scan disque
+  sur l'interface, second mpv libéré quand l'option est coupée ou qu'un
+  autre film s'ouvre, caches d'affiches atomiques.
+- Tests Linux : `cargo check` et `cargo test` verts, 64 tests passés,
+  2 ignorés (Windows + vraie DLL + vrai MKV requis).

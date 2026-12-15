@@ -2986,7 +2986,7 @@ dependencies = [
 
 [[package]]
 name = "pandia-prototype"
-version = "0.3.3"
+version = "0.4.0"
 dependencies = [
  "libloading",
  "rfd",
@@ -3854,6 +3854,7 @@ dependencies = [
  "const-field-offset",
  "i-slint-backend-linuxkms",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",

@@ -51,6 +51,8 @@ pub struct LibraryEntry {
     pub favorite: bool,
     /// Position de reprise en secondes, si une reprise utile existe.
     pub resume: Option<f64>,
+    /// Progression 0..1 pour la barre sur l'affiche (0 sans reprise).
+    pub progress: f32,
 }
 
 /// Dossiers utilisateur à scanner. Sous Windows : `Videos` et
@@ -151,6 +153,52 @@ pub fn poster_cache_dir() -> Option<PathBuf> {
     store_path()?.parent().map(|parent| parent.join("posters"))
 }
 
+/// Date de modification en nanosecondes pour les clés de cache :
+/// un fichier remplacé dans la même seconde et à la même taille
+/// ne doit pas réutiliser l'ancienne affiche.
+fn modified_nanos(metadata: &std::fs::Metadata) -> u128 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+fn temporary_sibling(path: &Path) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "poster".to_string());
+    path.with_file_name(format!("{name}.tmp-{}-{nanos}", std::process::id()))
+}
+
+fn rename_into_place(temp: &Path, destination: &Path) -> bool {
+    if std::fs::rename(temp, destination).is_ok() {
+        return true;
+    }
+    // Windows refuse souvent d'écraser : si un autre thread a déjà
+    // mis la même affiche en place, elle suffit.
+    let _ = std::fs::remove_file(temp);
+    destination.is_file()
+}
+
+/// Écriture cache atomique : temporaire puis renommage, jamais un
+/// fichier tronqué visible comme affiche valide.
+fn write_atomically(destination: &Path, bytes: &[u8]) -> bool {
+    let temp = temporary_sibling(destination);
+    std::fs::write(&temp, bytes).is_ok() && rename_into_place(&temp, destination)
+}
+
+fn copy_atomically(source: &Path, destination: &Path) -> bool {
+    let temp = temporary_sibling(destination);
+    std::fs::copy(source, &temp).is_ok() && rename_into_place(&temp, destination)
+}
+
 /// Cherche une affiche locale à côté du film, sans Internet :
 /// image du même nom (`Clayface.2026.jpg`), `<nom>-poster.jpg`,
 /// `<nom>.poster.jpg`, puis `poster`, `cover`, `folder` du dossier.
@@ -198,30 +246,25 @@ pub fn cached_poster(video: &Path, cache_dir: Option<&Path>) -> Option<PathBuf> 
         return Some(source);
     };
     let metadata = std::fs::metadata(&source).ok()?;
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     path_key(&video.to_string_lossy()).hash(&mut hasher);
     metadata.len().hash(&mut hasher);
-    modified.hash(&mut hasher);
+    modified_nanos(&metadata).hash(&mut hasher);
     let ext = source
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("jpg")
         .to_ascii_lowercase();
     let cached = cache_dir.join(format!("{:016x}.{ext}", hasher.finish()));
-    if cached.is_file()
-        && std::fs::metadata(&cached).map(|m| m.len()).unwrap_or(0) == metadata.len()
-    {
-        return Some(cached);
+    if cached.is_file() {
+        if std::fs::metadata(&cached).map(|m| m.len()).unwrap_or(0) == metadata.len() {
+            return Some(cached);
+        }
+        // Copie tronquée d'une ancienne version : la retirer pour
+        // que le renommage atomique puisse la remplacer sous Windows.
+        let _ = std::fs::remove_file(&cached);
     }
-    if std::fs::create_dir_all(cache_dir).is_ok()
-        && std::fs::copy(&source, &cached).is_ok()
-    {
+    if std::fs::create_dir_all(cache_dir).is_ok() && copy_atomically(&source, &cached) {
         Some(cached)
     } else {
         Some(source)
@@ -230,7 +273,9 @@ pub fn cached_poster(video: &Path, cache_dir: Option<&Path>) -> Option<PathBuf> 
 
 /// Affiche du film courant pour l'en-tête, cache compris.
 pub fn poster_for_video(path: &str) -> Option<String> {
-    cached_poster(Path::new(path), poster_cache_dir().as_deref())
+    let cache = poster_cache_dir();
+    cached_poster(Path::new(path), cache.as_deref())
+        .or_else(|| embedded_poster(Path::new(path), cache.as_deref()))
         .map(|p| p.to_string_lossy().into_owned())
 }
 
@@ -239,6 +284,7 @@ fn entry_for(
     source: &str,
     favorite: bool,
     resume: Option<f64>,
+    duration: f64,
     poster_cache: Option<&Path>,
 ) -> LibraryEntry {
     let path_string = path.to_string_lossy().into_owned();
@@ -253,9 +299,11 @@ fn entry_for(
         title: parts.title,
         title_detail: parts.detail,
         poster_path: cached_poster(path, poster_cache)
+            .or_else(|| embedded_poster(path, poster_cache))
             .map(|p| p.to_string_lossy().into_owned()),
         favorite,
         resume,
+        progress: resume.map(|pos| logic::resume_progress(pos, duration)).unwrap_or(0.0),
         path: path_string,
         detail,
     }
@@ -406,12 +454,12 @@ fn list_section_inner(
     // renormalisant chaque chemin à chaque comparaison.
     let favorite_keys: HashSet<String> =
         store.favorites.iter().map(|f| path_key(f)).collect();
-    let mut resume_by_key: HashMap<String, Option<f64>> = HashMap::new();
+    let mut resume_by_key: HashMap<String, (Option<f64>, f64)> = HashMap::new();
     for (path, position, duration) in &store.resume {
         // Première reprise du chemin, comme Store::resume_position.
         resume_by_key
             .entry(path_key(path))
-            .or_insert_with(|| useful_resume(*position, *duration));
+            .or_insert_with(|| (useful_resume(*position, *duration), *duration));
     }
     // Dédoublonnage aux séparateurs, casse et accents près.
     let mut seen = HashSet::new();
@@ -421,22 +469,38 @@ fn list_section_inner(
         if !seen.insert(key.clone()) {
             continue;
         }
+        let (resume, duration) =
+            resume_by_key.get(&key).copied().unwrap_or((None, 0.0));
         entries.push(entry_for(
             &path,
             &source,
             favorite_keys.contains(&key),
-            resume_by_key.get(&key).copied().flatten(),
+            resume,
+            duration,
             poster_cache,
         ));
     }
     // Tri insensible à la casse sans allouer deux chaînes
     // minuscules à chaque comparaison.
+    // Historique d'abord (récents en tête), puis titre : la
+    // Bibliothèque montre ce qu'on regarde sans nouvel écran.
+    let history_rank: HashMap<String, usize> = store
+        .history
+        .iter()
+        .enumerate()
+        .map(|(i, path)| (path_key(path), i))
+        .collect();
     entries.sort_by(|a, b| {
-        a.title
+        let rank = |e: &LibraryEntry| {
+            history_rank.get(&path_key(&e.path)).copied().unwrap_or(usize::MAX)
+        };
+        rank(a).cmp(&rank(b)).then_with(|| {
+            a.title
             .chars()
             .flat_map(char::to_lowercase)
             .cmp(b.title.chars().flat_map(char::to_lowercase))
-            .then_with(|| a.path.cmp(&b.path))
+                .then_with(|| a.path.cmp(&b.path))
+        })
     });
     entries
 }
@@ -455,7 +519,7 @@ pub fn useful_resume(position: f64, duration: f64) -> Option<f64> {
 }
 
 /// Favoris + reprises, persistés en JSON simple.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Store {
     /// Dossier de films choisi pour la Bibliothèque, persistant.
     /// None = dossiers Vidéos + Téléchargements par défaut.
@@ -463,9 +527,54 @@ pub struct Store {
     pub favorites: Vec<String>,
     /// (chemin, position, durée)
     pub resume: Vec<(String, f64, f64)>,
+    /// Historique : chemins ouverts, plus récent en premier (borné).
+    pub history: Vec<String>,
+    /// Délais mémorisés par fichier : (chemin, sous-titres, audio).
+    pub delays: Vec<(String, f64, f64)>,
+    /// Miniatures au survol activées (désactivable, machine modeste).
+    pub thumbnails: bool,
+}
+
+impl Default for Store {
+    fn default() -> Store {
+        Store {
+            library_dir: None,
+            favorites: Vec::new(),
+            resume: Vec::new(),
+            history: Vec::new(),
+            delays: Vec::new(),
+            thumbnails: true,
+        }
+    }
 }
 
 impl Store {
+    /// Note un fichier ouvert en tête d'historique (borné à 100).
+    pub fn note_history(&mut self, path: &str) {
+        self.history.retain(|p| !same_path(p, path));
+        self.history.insert(0, path.to_string());
+        self.history.truncate(100);
+    }
+
+    pub fn delays_for(&self, path: &str) -> (f64, f64) {
+        self.delays
+            .iter()
+            .find(|(p, _, _)| same_path(p, path))
+            .map(|(_, sub, audio)| (*sub, *audio))
+            .unwrap_or((0.0, 0.0))
+    }
+
+    pub fn set_delays(&mut self, path: &str, sub: f64, audio: f64) {
+        self.delays.retain(|(p, _, _)| !same_path(p, path));
+        if sub != 0.0 || audio != 0.0 {
+            self.delays.push((path.to_string(), sub, audio));
+            // Borné comme l'historique : pas d'accumulation infinie.
+            if self.delays.len() > 200 {
+                self.delays.remove(0);
+            }
+        }
+    }
+
     pub fn is_favorite(&self, path: &str) -> bool {
         self.favorites.iter().any(|f| same_path(f, path))
     }
@@ -566,11 +675,28 @@ impl Store {
             Some(dir) => json_string(dir),
             None => "null".to_string(),
         };
+        let history: Vec<String> =
+            self.history.iter().map(|p| json_string(p)).collect();
+        let delays: Vec<String> = self
+            .delays
+            .iter()
+            .map(|(path, sub, audio)| {
+                format!(
+                    "{{\"path\":{},\"sub\":{},\"audio\":{}}}",
+                    json_string(path),
+                    sub,
+                    audio
+                )
+            })
+            .collect();
         format!(
-            "{{\"library_dir\":{},\"favorites\":[{}],\"resume\":[{}]}}\n",
+            "{{\"library_dir\":{},\"favorites\":[{}],\"resume\":[{}],\"history\":[{}],\"delays\":[{}],\"thumbnails\":{}}}\n",
             library_dir,
             favorites.join(","),
-            resume.join(",")
+            resume.join(","),
+            history.join(","),
+            delays.join(","),
+            self.thumbnails
         )
     }
 
@@ -604,6 +730,30 @@ impl Store {
                     .push((path, number("position"), number("duration")));
             }
         }
+        if let Some(Json::Array(items)) = value.get("history") {
+            for item in items {
+                if let Json::String(path) = item {
+                    store.history.push(path.clone());
+                }
+            }
+            store.history.truncate(100);
+        }
+        if let Some(Json::Array(items)) = value.get("delays") {
+            for item in items {
+                if let Some(Json::String(path)) = item.get("path") {
+                    let number = |key: &str| match item.get(key) {
+                        Some(Json::Number(n)) => *n,
+                        _ => 0.0,
+                    };
+                    store
+                        .delays
+                        .push((path.clone(), number("sub"), number("audio")));
+                }
+            }
+        }
+        if let Some(Json::Bool(enabled)) = value.get("thumbnails") {
+            store.thumbnails = *enabled;
+        }
         Some(store)
     }
 }
@@ -634,6 +784,7 @@ fn json_string(text: &str) -> String {
 #[derive(Debug, Clone, PartialEq)]
 enum Json {
     Ignored,
+    Bool(bool),
     Number(f64),
     String(String),
     Array(Vec<Json>),
@@ -731,8 +882,8 @@ fn parse_value(chars: &[char], pos: &mut usize, depth: usize) -> Option<Json> {
             }
         }
         '"' => parse_string(chars, pos).map(Json::String),
-        't' => parse_literal(chars, pos, "true", Json::Ignored),
-        'f' => parse_literal(chars, pos, "false", Json::Ignored),
+        't' => parse_literal(chars, pos, "true", Json::Bool(true)),
+        'f' => parse_literal(chars, pos, "false", Json::Bool(false)),
         'n' => parse_literal(chars, pos, "null", Json::Ignored),
         _ => parse_number(chars, pos),
     }
@@ -824,6 +975,390 @@ fn parse_string(chars: &[char], pos: &mut usize) -> Option<String> {
             c => out.push(c),
         }
     }
+}
+
+
+/// ---- 0.4.0 : affiche intégrée, sous-titres externes, épisode suivant ----
+
+/// Sous-titres externes appariés localement : même dossier et
+/// sous-dossiers `Subs`/`Subtitles`/`Sous-titres`, triés par score
+/// d'appariement, bornés à 5. Aucun accès Internet.
+pub fn find_external_subtitles(video: &Path) -> Vec<PathBuf> {
+    let Some(parent) = video.parent() else {
+        return Vec::new();
+    };
+    let Some(stem) = video.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+        return Vec::new();
+    };
+    let mut scored: Vec<(u32, PathBuf)> = Vec::new();
+    let mut dirs = vec![parent.to_path_buf()];
+    for name in ["Subs", "Subtitles", "Sous-titres", "subs"] {
+        let sub = parent.join(name);
+        if sub.is_dir() {
+            dirs.push(sub);
+        }
+    }
+    for dir in dirs {
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for item in read.flatten().take(2000) {
+            let path = item.path();
+            if !path.is_file() || !logic::is_subtitle_file(&path) {
+                continue;
+            }
+            let Some(sub_stem) = path.file_stem().map(|s| s.to_string_lossy().into_owned())
+            else {
+                continue;
+            };
+            let score = logic::subtitle_match_score(&stem, &sub_stem);
+            if score >= 80 {
+                scored.push((score, path));
+            }
+        }
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    // Déduplication complète (casse, séparateurs, accents), pas
+    // seulement les voisins après tri par score.
+    let mut seen = HashSet::new();
+    scored.retain(|(_, path)| seen.insert(path_key(&path.to_string_lossy())));
+    scored.into_iter().take(5).map(|(_, path)| path).collect()
+}
+
+/// Épisode suivant dans le même dossier, s'il existe.
+pub fn next_episode_path(current: &Path) -> Option<PathBuf> {
+    let parent = current.parent()?;
+    let current_name = current.file_name()?.to_string_lossy().into_owned();
+    let mut names: Vec<String> = Vec::new();
+    for item in std::fs::read_dir(parent).ok()?.flatten().take(2000) {
+        let path = item.path();
+        if path.is_file() && logic::is_supported_video(&path) {
+            if let Some(name) = path.file_name() {
+                names.push(name.to_string_lossy().into_owned());
+            }
+        }
+    }
+    let refs: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
+    logic::next_episode_name(&current_name, &refs).map(|name| parent.join(name))
+}
+
+const MAX_EMBEDDED_POSTER: u64 = 8 * 1024 * 1024;
+
+fn image_extension(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+/// Affiche intégrée au fichier (attachment MKV ou covr MP4),
+/// extraite dans le cache affiches. Parseurs maison bornés :
+/// on saute les gros éléments par seek, on ne lit que l'image
+/// retenue (8 Mo max, magic bytes vérifiés). Aucune dépendance.
+pub fn embedded_poster(video: &Path, cache_dir: Option<&Path>) -> Option<PathBuf> {
+    let cache_dir = cache_dir?;
+    let metadata = std::fs::metadata(video).ok()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path_key(&video.to_string_lossy()).hash(&mut hasher);
+    metadata.len().hash(&mut hasher);
+    modified_nanos(&metadata).hash(&mut hasher);
+    let key = format!("{:016x}-embedded", hasher.finish());
+    for ext in POSTER_EXTENSIONS {
+        let cached = cache_dir.join(format!("{key}.{ext}"));
+        if cached.is_file() {
+            if std::fs::metadata(&cached).map(|m| m.len()).unwrap_or(0) > 0 {
+                return Some(cached);
+            }
+            let _ = std::fs::remove_file(&cached);
+        }
+    }
+    // Cache négatif : ne pas reparser à chaque scan un film sans affiche.
+    let none_marker = cache_dir.join(format!("{key}.none"));
+    if none_marker.is_file() {
+        return None;
+    }
+    let ext = video
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let found = match ext.as_str() {
+        "mkv" | "webm" => mkv_attachment_poster(video),
+        "mp4" | "m4v" | "mov" => mp4_covr_poster(video),
+        _ => return None,
+    };
+    let bytes = found.and_then(|bytes| {
+        image_extension(&bytes).map(|image_ext| (bytes, image_ext))
+    });
+    let Some((bytes, image_ext)) = bytes else {
+        // Pas d'affiche, ou attachment qui n'est pas une image
+        // reconnue : cache négatif dans les deux cas.
+        if std::fs::create_dir_all(cache_dir).is_ok() {
+            let _ = write_atomically(&none_marker, b"");
+        }
+        return None;
+    };
+    std::fs::create_dir_all(cache_dir).ok()?;
+    let cached = cache_dir.join(format!("{key}.{image_ext}"));
+    write_atomically(&cached, &bytes).then_some(cached)
+}
+
+// -- EBML minimal (Matroska) --
+struct EbmlReader {
+    file: std::fs::File,
+    len: u64,
+}
+
+impl EbmlReader {
+    fn read_exact_at(&mut self, offset: u64, buf: &mut [u8]) -> Option<()> {
+        use std::io::{Read, Seek, SeekFrom};
+        if offset.checked_add(buf.len() as u64)? > self.len {
+            return None;
+        }
+        self.file.seek(SeekFrom::Start(offset)).ok()?;
+        self.file.read_exact(buf).ok()
+    }
+
+    /// En-tête d'élément à `offset` : (id, taille données, début données).
+    /// Taille inconnue (tous bits à 1) = jusqu'à la fin du parent.
+    fn element(&mut self, offset: u64, parent_end: u64) -> Option<(u32, u64, u64)> {
+        let parent_end = parent_end.min(self.len);
+        if offset >= parent_end {
+            return None;
+        }
+        let mut first = [0u8; 1];
+        self.read_exact_at(offset, &mut first)?;
+        let id_len = first[0].leading_zeros() as usize + 1;
+        if id_len > 4 {
+            return None;
+        }
+        let mut id_bytes = [0u8; 4];
+        self.read_exact_at(offset, &mut id_bytes[..id_len])?;
+        let mut id: u32 = 0;
+        for b in &id_bytes[..id_len] {
+            id = (id << 8) | *b as u32;
+        }
+        let size_offset = offset.checked_add(id_len as u64)?;
+        let mut size_first = [0u8; 1];
+        self.read_exact_at(size_offset, &mut size_first)?;
+        let size_len = size_first[0].leading_zeros() as usize + 1;
+        if size_len > 8 {
+            return None;
+        }
+        let mut size_bytes = [0u8; 8];
+        self.read_exact_at(size_offset, &mut size_bytes[..size_len])?;
+        // Retirer le bit marqueur du premier octet.
+        size_bytes[0] &= 0xFF >> size_len;
+        let mut size: u64 = 0;
+        for b in &size_bytes[..size_len] {
+            size = (size << 8) | *b as u64;
+        }
+        let data_start = size_offset.checked_add(size_len as u64)?;
+        if data_start > parent_end {
+            return None;
+        }
+        let unknown = size == (1u64 << (7 * size_len)) - 1;
+        let size = if unknown {
+            parent_end - data_start
+        } else {
+            size
+        };
+        // Borne parent stricte : un enfant qui dépasse son parent
+        // est incohérent, même s'il reste dans le fichier.
+        if data_start.checked_add(size)? > parent_end {
+            return None;
+        }
+        Some((id, size, data_start))
+    }
+
+    fn read_string(&mut self, offset: u64, size: u64) -> Option<String> {
+        if size > 4096 {
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        self.read_exact_at(offset, &mut buf)?;
+        Some(String::from_utf8_lossy(&buf).trim_end_matches('\0').to_string())
+    }
+}
+
+fn mkv_attachment_poster(video: &Path) -> Option<Vec<u8>> {
+    const SEGMENT: u32 = 0x1853_8067;
+    const ATTACHMENTS: u32 = 0x1941_A469;
+    const ATTACHED_FILE: u32 = 0x61A7;
+    const FILE_NAME: u32 = 0x466E;
+    const FILE_MIME: u32 = 0x4660;
+    const FILE_DATA: u32 = 0x465C;
+    let file = std::fs::File::open(video).ok()?;
+    let len = file.metadata().ok()?.len();
+    let mut reader = EbmlReader { file, len };
+    // Trouver le Segment (après l'en-tête EBML).
+    let mut offset = 0u64;
+    let (segment_start, segment_end) = loop {
+        let (id, size, data) = reader.element(offset, len)?;
+        if id == SEGMENT {
+            break (data, data + size);
+        }
+        offset = data.checked_add(size)?;
+        if offset >= len || offset > 1024 * 1024 {
+            return None;
+        }
+    };
+    // Enfants directs du Segment : sauter Cluster et le reste par seek.
+    let mut offset = segment_start;
+    let mut best: Option<(u32, u64, u64)> = None; // (priorité, début, taille)
+    while offset < segment_end {
+        // Élément incohérent : on garde ce qui a déjà été trouvé
+        // plutôt que d'abandonner toute la recherche.
+        let Some((id, size, data)) = reader.element(offset, segment_end) else {
+            break;
+        };
+        if id == ATTACHMENTS {
+            let attachments_end = data + size;
+            let mut child = data;
+            while child < attachments_end {
+                let Some((cid, csize, cdata)) = reader.element(child, attachments_end)
+                else {
+                    break;
+                };
+                if cid == ATTACHED_FILE {
+                    let file_end = cdata + csize;
+                    let mut inner = cdata;
+                    let (mut name, mut mime, mut payload) = (String::new(), String::new(), None);
+                    while inner < file_end {
+                        let Some((iid, isize, idata)) = reader.element(inner, file_end)
+                        else {
+                            break;
+                        };
+                        match iid {
+                            FILE_NAME => name = reader.read_string(idata, isize).unwrap_or_default(),
+                            FILE_MIME => mime = reader.read_string(idata, isize).unwrap_or_default(),
+                            FILE_DATA => payload = Some((idata, isize)),
+                            _ => {}
+                        }
+                        inner = idata + isize;
+                    }
+                    if let Some((start, payload_size)) = payload {
+                        let lower = name.to_lowercase();
+                        let is_image = mime.starts_with("image/")
+                            || [".jpg", ".jpeg", ".png", ".webp"]
+                                .iter()
+                                .any(|e| lower.ends_with(e));
+                        if is_image && payload_size <= MAX_EMBEDDED_POSTER {
+                            let priority = if lower.starts_with("cover.") || lower == "cover" {
+                                100
+                            } else if lower.contains("cover") || lower.contains("poster") {
+                                80
+                            } else if lower.contains("folder") {
+                                60
+                            } else {
+                                10
+                            };
+                            if best.is_none_or(|(p, _, _)| priority > p) {
+                                best = Some((priority, start, payload_size));
+                            }
+                        }
+                    }
+                }
+                child = cdata + csize;
+            }
+            break;
+        }
+        offset = data + size;
+    }
+    let (_, start, size) = best?;
+    let mut bytes = vec![0u8; size as usize];
+    reader.read_exact_at(start, &mut bytes)?;
+    Some(bytes)
+}
+
+// -- MP4 covr minimal --
+fn mp4_covr_poster(video: &Path) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(video).ok()?;
+    let len = file.metadata().ok()?.len();
+    // Parcours récursif borné des boîtes conteneurs jusqu'à covr/data.
+    fn find(
+        file: &mut std::fs::File,
+        start: u64,
+        end: u64,
+        depth: usize,
+    ) -> Option<(u64, u64)> {
+        use std::io::{Read, Seek, SeekFrom};
+        if depth > 8 {
+            return None;
+        }
+        let mut offset = start;
+        while offset + 8 <= end {
+            file.seek(SeekFrom::Start(offset)).ok()?;
+            let mut header = [0u8; 8];
+            file.read_exact(&mut header).ok()?;
+            let mut size = u32::from_be_bytes(header[0..4].try_into().ok()?) as u64;
+            let kind = &header[4..8];
+            let mut data = offset + 8;
+            if size == 1 {
+                let mut large = [0u8; 8];
+                file.read_exact(&mut large).ok()?;
+                size = u64::from_be_bytes(large);
+                data += 8;
+            } else if size == 0 {
+                size = end - offset;
+            }
+            if size < 8 || data > end {
+                return None;
+            }
+            let Some(box_end) = offset.checked_add(size).filter(|end_of_box| *end_of_box <= end)
+            else {
+                return None;
+            };
+            match kind {
+                b"moov" | b"udta" | b"ilst" => {
+                    if let Some(found) = find(file, data, box_end, depth + 1) {
+                        return Some(found);
+                    }
+                }
+                b"meta" => {
+                    // meta : 4 octets version/flags avant les enfants.
+                    if let Some(found) = find(file, data + 4, box_end, depth + 1) {
+                        return Some(found);
+                    }
+                }
+                b"covr" => {
+                    // Enfant data : 8 octets type + 4 locale, puis image.
+                    let mut inner = data;
+                    while inner + 8 <= box_end {
+                        file.seek(SeekFrom::Start(inner)).ok()?;
+                        let mut inner_header = [0u8; 8];
+                        file.read_exact(&mut inner_header).ok()?;
+                        let inner_size =
+                            u32::from_be_bytes(inner_header[0..4].try_into().ok()?) as u64;
+                        if inner_size < 16 || inner + inner_size > box_end {
+                            break;
+                        }
+                        if &inner_header[4..8] == b"data" {
+                            return Some((inner + 16, inner_size - 16));
+                        }
+                        inner += inner_size;
+                    }
+                }
+                _ => {}
+            }
+            offset = box_end;
+        }
+        None
+    }
+    let (start, size) = find(&mut file, 0, len, 0)?;
+    if size > MAX_EMBEDDED_POSTER {
+        return None;
+    }
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = vec![0u8; size as usize];
+    file.read_exact(&mut bytes).ok()?;
+    Some(bytes)
 }
 
 #[cfg(test)]
@@ -964,6 +1499,117 @@ mod tests {
         scan_dir(&empty, &"Vidéos".into(), 0, &mut budget, &mut found);
         assert!(found.is_empty());
         assert!(budget.dirs <= 6, "dossiers visités bornés : {}", budget.dirs);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn store_historique_delais_miniatures_roundtrip() {
+        let mut store = Store::default();
+        assert!(store.thumbnails);
+        store.note_history("D:\\Films\\A.mkv");
+        store.note_history("D:\\Films\\B.mkv");
+        store.note_history("d:/films/a.mkv");
+        assert_eq!(store.history.len(), 2);
+        assert!(same_path(&store.history[0], "D:\\Films\\A.mkv"));
+        store.set_delays("D:\\Films\\A.mkv", 0.3, -0.1);
+        store.thumbnails = false;
+        let loaded = Store::from_json(&store.to_json()).unwrap();
+        assert_eq!(loaded.delays_for("d:/films/a.mkv"), (0.3, -0.1));
+        assert!(!loaded.thumbnails);
+        assert_eq!(loaded.history.len(), 2);
+        // Ancien JSON sans les nouveaux champs : valeurs par défaut.
+        let old = Store::from_json("{\"favorites\":[],\"resume\":[]}").unwrap();
+        assert!(old.thumbnails && old.history.is_empty());
+    }
+
+    #[test]
+    fn sous_titres_externes_et_episode_suivant() {
+        let base = std::env::temp_dir().join("pandia-test-040-subs");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("Subs")).unwrap();
+        for name in [
+            "Ma.Serie.S01E01.mkv",
+            "Ma.Serie.S01E02.mkv",
+            "Ma.Serie.S01E01.fr.srt",
+            "Autre.srt",
+        ] {
+            std::fs::write(base.join(name), b"x").unwrap();
+        }
+        std::fs::write(base.join("Subs/Ma.Serie.S01E01.en.srt"), b"x").unwrap();
+        // Même chemin à la casse près via `subs/` : pas de doublon.
+        std::fs::create_dir_all(base.join("subs")).unwrap();
+        std::fs::write(base.join("subs/ma.serie.s01e01.en.srt"), b"x").unwrap();
+        let subs = find_external_subtitles(&base.join("Ma.Serie.S01E01.mkv"));
+        assert_eq!(subs.len(), 2, "{subs:?}");
+        let next = next_episode_path(&base.join("Ma.Serie.S01E01.mkv")).unwrap();
+        assert!(next.ends_with("Ma.Serie.S01E02.mkv"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ecriture_cache_atomique_sans_temporaire_restant() {
+        let base = std::env::temp_dir().join("pandia-test-040-atomic");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let destination = base.join("affiche.jpg");
+        assert!(write_atomically(&destination, b"image-complete"));
+        assert_eq!(std::fs::read(&destination).unwrap(), b"image-complete");
+        let names: Vec<String> = std::fs::read_dir(&base)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["affiche.jpg"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn ebml_element(id: &[u8], data: &[u8]) -> Vec<u8> {
+        // Taille VINT 1 octet (< 127) pour les tests.
+        assert!(data.len() < 127);
+        let mut out = id.to_vec();
+        out.push(0x80 | data.len() as u8);
+        out.extend_from_slice(data);
+        out
+    }
+
+    #[test]
+    fn affiche_integree_mkv_et_mp4() {
+        let base = std::env::temp_dir().join("pandia-test-040-poster");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
+        // MKV : EBML vide + Segment(Attachments(AttachedFile(cover.jpg)))
+        let mut attached = Vec::new();
+        attached.extend(ebml_element(&[0x46, 0x6E], b"cover.jpg"));
+        attached.extend(ebml_element(&[0x46, 0x60], b"image/jpeg"));
+        attached.extend(ebml_element(&[0x46, 0x5C], &jpeg));
+        let attachments = ebml_element(&[0x19, 0x41, 0xA4, 0x69],
+            &ebml_element(&[0x61, 0xA7], &attached));
+        let mut mkv = ebml_element(&[0x1A, 0x45, 0xDF, 0xA3], &[]);
+        mkv.extend(ebml_element(&[0x18, 0x53, 0x80, 0x67], &attachments));
+        let mkv_path = base.join("Film.mkv");
+        std::fs::write(&mkv_path, &mkv).unwrap();
+        let cache = base.join("cache");
+        let poster = embedded_poster(&mkv_path, Some(&cache)).unwrap();
+        assert_eq!(std::fs::read(&poster).unwrap(), jpeg);
+        // MP4 : moov/udta/meta/ilst/covr/data
+        fn mp4_box(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+            let mut out = ((data.len() + 8) as u32).to_be_bytes().to_vec();
+            out.extend_from_slice(kind);
+            out.extend_from_slice(data);
+            out
+        }
+        let mut data_payload = vec![0u8; 8];
+        data_payload.extend_from_slice(&jpeg);
+        let covr = mp4_box(b"covr", &mp4_box(b"data", &data_payload));
+        let ilst = mp4_box(b"ilst", &covr);
+        let mut meta_payload = vec![0u8; 4];
+        meta_payload.extend_from_slice(&ilst);
+        let mp4 = mp4_box(b"moov", &mp4_box(b"udta", &mp4_box(b"meta", &meta_payload)));
+        let mp4_path = base.join("Film.mp4");
+        std::fs::write(&mp4_path, &mp4).unwrap();
+        let poster = embedded_poster(&mp4_path, Some(&cache)).unwrap();
+        assert_eq!(std::fs::read(&poster).unwrap(), jpeg);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

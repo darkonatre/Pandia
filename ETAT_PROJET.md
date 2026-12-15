@@ -10,7 +10,7 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ## 1. État actuel
 
-- **Version actuelle : Pandia 0.3.3**, branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
+- **Version actuelle : Pandia 0.4.0 préparée localement (non poussée, à valider chez Redouane)** ; dernière version validée chez lui : 0.3.3, branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
 - Pandia est un lecteur multimédia Windows pour MKV et MP4.
 - Technologie actuelle : **Rust + Slint + libmpv**.
 - Objectif principal : lecteur léger, fluide, beau, simple, capable de tourner sur le maximum de machines Windows modestes, avec très peu de RAM.
@@ -20,7 +20,7 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 - Redouane préfère pour l’instant continuer le développement depuis son HDD `D:\dev\Pandia`, plutôt que depuis la copie installée dans les programmes Windows.
 - La mise à jour automatique par le bouton existe, mais sa preuve complète de bout en bout depuis une version installée reste à faire.
 
-### Ce que Pandia sait faire en 0.3.3
+### Ce que Pandia sait faire en 0.4.0 (préparée, à valider)
 
 - Lire les vidéos MKV et MP4 avec image et son.
 - Utiliser le décodage matériel quand il est disponible.
@@ -50,10 +50,35 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 - Cache local des affiches et repli sur le panda si aucune affiche n’est trouvée.
 - Icône panda sur l’exécutable, la fenêtre et le raccourci bureau.
 - Bouton **Mettre à jour** avec version exacte affichée.
+- 0.4.0 (top 10 audit Patina/Vivi/StarPlay, idées refaites en Rust) :
+  raccourcis complets + aide, glisser-déposer, délais sous-titres/audio
+  mémorisés par fichier, chapitres (graduations, liste, saut), épisode
+  suivant automatique, sous-titres externes appariés localement,
+  historique + progression sur affiches, affiche intégrée MKV/MP4,
+  miniatures au survol (cache borné, désactivable), OSD discret,
+  informations média, bouton Passer l'intro.
+- Battle royale IA du 15 décembre 2026 : conseil gratuit consulté
+  (Gemini, Groq, OpenRouter `:free`, Cohere essai, Z.AI Flash, Kilo
+  question publique, NVIDIA NIM après nouvel essai ; Cloudflare sans
+  réponse), puis relecture du code par Gemini, Groq et Cohere.
+  Corrections appliquées après tri des fausses alertes : miniature
+  périmée impossible (jeton de génération), capture JPEG complète et
+  atomique, chapitres réessayés quelques secondes, scans d'ouverture
+  hors interface (épisode suivant, affiche, sous-titres), second mpv
+  détruit quand les miniatures sont coupées ou qu'un autre film
+  s'ouvre, sous-titre déposé seul refusé sans film, paire
+  vidéo + sous-titre déposée ensemble acceptée, caches d'affiches
+  atomiques, parseur MKV borné strictement.
+- Tests côté Muse (Linux) le 15 décembre 2026 : `cargo check` vert,
+  `cargo test` vert, 64 tests passés et 2 ignorés car ils exigent
+  Windows, la vraie `libmpv-2.dll` et un vrai MKV. Rien poussé sur
+  GitHub avant validation de Redouane.
 
-### Limites connues en 0.3.3
+### Limites connues
 
-- L’affiche intégrée directement dans un fichier MKV n’est pas encore extraite.
+- Affiche intégrée MKV/MP4 et miniatures au survol : préparées en 0.4.0,
+  à prouver chez Redouane avec ses vrais fichiers (second mpv invisible
+  pour les miniatures, RAM à remesurer).
 - Aucune recherche d’affiche sur Internet par défaut : choix volontaire pour la vie privée et pour éviter une API payante.
 - La bibliothèque doit encore être testée avec le vrai dossier de films et les vraies affiches de Redouane.
 - La mise à jour complète par le bouton, fermeture, téléchargement, compilation, remplacement et relance automatique, doit encore être prouvée de bout en bout depuis une version installée.

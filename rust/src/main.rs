@@ -17,8 +17,9 @@ use pandia_prototype::{library, logic, mpv, update};
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use slint::{
@@ -74,6 +75,49 @@ struct UiState {
     last_resume_save: Instant,
     audio_ids: Vec<i64>,
     subtitle_ids: Vec<Option<i64>>, // index 0 = désactivés
+    chapters: Vec<logic::Chapter>,
+    sub_delay: f64,
+    audio_delay: f64,
+    /// Nombre de ticks passés à attendre les chapitres : mpv peut
+    /// connaître la durée avant `chapter-list`, donc on réessaie
+    /// quelques secondes au lieu de figer un film sans chapitres.
+    metadata_attempts: u8,
+    info_loaded: bool,
+    next_episode: Option<String>,
+    thumb_hover: Option<(f64, Instant)>,
+    thumb_bucket: Option<u64>,
+    /// Génération du film courant : les résultats lents (affiche,
+    /// épisode suivant, sous-titres externes) d'un film précédent
+    /// ne doivent jamais s'appliquer au film suivant.
+    open_generation: u64,
+    /// Sous-titre déposé en même temps qu'une vidéo : ajouté et
+    /// choisi dès que la durée du nouveau film est connue.
+    pending_dropped_subtitle: Option<String>,
+}
+
+/// Commandes du thread miniatures. `Release` détruit vraiment le
+/// second mpv (RAM rendue, fichier du film déverrouillé sous
+/// Windows) quand l'option est coupée ou qu'un autre film s'ouvre.
+enum ThumbCommand {
+    Capture {
+        path: String,
+        bucket: u64,
+        position: f64,
+        generation: u64,
+    },
+    Release,
+}
+
+/// Résultats disque calculés hors thread d'interface à l'ouverture
+/// d'un film : épisode suivant, affiche, sous-titres externes.
+/// `None` extérieur = pas encore prêt ; le tick applique chaque
+/// résultat une seule fois, seulement pour la bonne génération.
+#[derive(Default)]
+struct PendingOpen {
+    generation: u64,
+    next_episode: Option<Option<String>>,
+    poster: Option<Option<String>>,
+    subtitles: Option<Vec<std::path::PathBuf>>,
 }
 
 impl UiState {
@@ -95,6 +139,16 @@ impl UiState {
             last_resume_save: Instant::now(),
             audio_ids: Vec::new(),
             subtitle_ids: vec![None],
+            chapters: Vec::new(),
+            sub_delay: 0.0,
+            audio_delay: 0.0,
+            metadata_attempts: 0,
+            info_loaded: false,
+            next_episode: None,
+            thumb_hover: None,
+            thumb_bucket: None,
+            open_generation: 0,
+            pending_dropped_subtitle: None,
         }
     }
 
@@ -189,6 +243,7 @@ fn library_model(entries: &[library::LibraryEntry]) -> ModelRc<LibraryItem> {
                         .unwrap_or_default()
                         .into(),
                     favorite: entry.favorite,
+                    progress: entry.progress,
                     has_poster: poster.is_some(),
                     poster: poster.unwrap_or_default(),
                 }
@@ -287,6 +342,43 @@ fn volume_state(app: &AppWindow, state: &UiState) -> logic::VolumeState {
         muted: state.muted,
         previous: state.previous_volume,
     }
+}
+
+/// OSD discret style Apple : un libellé éphémère au-dessus de la
+/// pilule (volume, vitesse, délai, chapitre…), un seul chemin.
+fn show_osd(app: &AppWindow, state: &mut UiState, label: String) {
+    app.set_volume_label(label.into());
+    state.volume_label_until = Some(Instant::now() + Duration::from_millis(1400));
+    state.wake(app);
+}
+
+/// Étiquettes et graduations des chapitres pour l'interface.
+fn refresh_chapters(app: &AppWindow, state: &UiState) {
+    let duration = app.get_duration() as f64;
+    let labels: Vec<String> = state
+        .chapters
+        .iter()
+        .enumerate()
+        .map(|(i, chapter)| {
+            let title = if chapter.title.trim().is_empty() {
+                format!("Chapitre {}", i + 1)
+            } else {
+                chapter.title.clone()
+            };
+            format!("{}  ·  {}", format_clock(chapter.start), title)
+        })
+        .collect();
+    app.set_chapter_labels(labels_model(labels));
+    let ticks: Vec<f32> = if duration > 0.0 {
+        state
+            .chapters
+            .iter()
+            .map(|c| (c.start / duration).clamp(0.0, 1.0) as f32)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    app.set_chapter_ticks(ModelRc::new(VecModel::from(ticks)));
 }
 
 /// Relit les pistes du film et remplit le menu (libellés par langue).
@@ -452,6 +544,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(library::Store::load)
             .unwrap_or_default(),
     ));
+    app.set_thumbnails_enabled(store.borrow().thumbnails);
     // Arc<Mutex> : le résultat du scan revient par
     // invoke_from_event_loop, qui exige des captures Send.
     let library_entries: std::sync::Arc<std::sync::Mutex<Vec<library::LibraryEntry>>> =
@@ -522,6 +615,141 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // pour que tous annulent un clic simple en attente (220 ms).
     let click_timer = Rc::new(Timer::default());
 
+    // Miniatures au survol : second mpv invisible dans un thread,
+    // créé paresseusement, cache disque borné (200 images), jamais
+    // de seek sur l'instance principale. Désactivable (menu) : la
+    // désactivation et l'ouverture d'un autre film détruisent le
+    // second mpv, donc RAM rendue et fichier déverrouillé.
+    // `thumb_generation` invalide toute miniature périmée : survol
+    // parti, autre palier, autre film ou option coupée entre-temps.
+    let thumb_generation = Arc::new(AtomicU64::new(0));
+    let thumb_tx: std::sync::mpsc::Sender<ThumbCommand> = {
+        let (tx, rx) = std::sync::mpsc::channel::<ThumbCommand>();
+        let weak = app.as_weak();
+        let thumb_generation = thumb_generation.clone();
+        std::thread::spawn(move || {
+            let mut thumb_player: Option<mpv::Mpv> = None;
+            let mut loaded: Option<String> = None;
+            // Élagage amorti : pas de read_dir à chaque miniature.
+            let mut captures_since_prune = 25usize;
+            while let Ok(first) = rx.recv() {
+                // Ne garder que la dernière demande en file, en
+                // respectant l'ordre capture/libération.
+                let mut pending = None;
+                for command in
+                    std::iter::once(first).chain(std::iter::from_fn(|| rx.try_recv().ok()))
+                {
+                    match command {
+                        ThumbCommand::Capture { path, bucket, position, generation } => {
+                            pending = Some((path, bucket, position, generation));
+                        }
+                        ThumbCommand::Release => {
+                            pending = None;
+                            thumb_player = None;
+                            loaded = None;
+                        }
+                    }
+                }
+                let Some((path, bucket, position, generation)) = pending else {
+                    continue;
+                };
+                if generation != thumb_generation.load(Ordering::Acquire) {
+                    continue;
+                }
+                let Some(cache) = library::poster_cache_dir().map(|dir| dir.join("thumbs"))
+                else {
+                    continue;
+                };
+                if std::fs::create_dir_all(&cache).is_err() {
+                    continue;
+                }
+                captures_since_prune += 1;
+                if captures_since_prune >= 25 {
+                    captures_since_prune = 0;
+                    // Cache borné : au-delà de 200 miniatures, les
+                    // plus anciennes partent (date de modification).
+                    if let Ok(read) = std::fs::read_dir(&cache) {
+                        let mut files: Vec<_> = read
+                            .flatten()
+                            .filter(|f| {
+                                f.path()
+                                    .extension()
+                                    .is_some_and(|ext| ext.eq_ignore_ascii_case("jpg"))
+                            })
+                            .collect();
+                        if files.len() > 200 {
+                            files.sort_by_key(|f| {
+                                f.metadata()
+                                    .and_then(|m| m.modified())
+                                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+                            });
+                            for old in files.iter().take(files.len() - 200) {
+                                let _ = std::fs::remove_file(old.path());
+                            }
+                        }
+                    }
+                }
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                use std::hash::{Hash, Hasher};
+                library::path_key(&path).hash(&mut hasher);
+                let stem = format!("{:016x}-{bucket}", hasher.finish());
+                let file = cache.join(format!("{stem}.jpg"));
+                if !file.is_file() {
+                    if thumb_player.is_none() {
+                        thumb_player = mpv::Mpv::new_thumbnail().ok();
+                        loaded = None;
+                    }
+                    let Some(player) = thumb_player.as_ref() else {
+                        continue;
+                    };
+                    if loaded.as_deref() != Some(path.as_str()) {
+                        player.load(&path);
+                        player.set_paused(true);
+                        loaded = Some(path.clone());
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
+                    // Capture dans un temporaire validé (JPEG complet
+                    // et taille stable), puis renommage : un jpg
+                    // tronqué ne peut plus empoisonner le cache.
+                    let temp = cache.join(format!("{stem}.tmp.jpg"));
+                    if !player.screenshot_at(position, &temp.to_string_lossy()) {
+                        let _ = std::fs::remove_file(&temp);
+                        continue;
+                    }
+                    if std::fs::rename(&temp, &file).is_err() {
+                        let _ = std::fs::remove_file(&temp);
+                        if !file.is_file() {
+                            continue;
+                        }
+                    }
+                }
+                if generation != thumb_generation.load(Ordering::Acquire) {
+                    continue;
+                }
+                let weak = weak.clone();
+                let thumb_generation = thumb_generation.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if generation != thumb_generation.load(Ordering::Acquire) {
+                        return;
+                    }
+                    if let Some(app) = weak.upgrade() {
+                        if !app.get_thumbnails_enabled() || !app.get_thumb_visible() {
+                            return;
+                        }
+                        if let Ok(image) = slint::Image::load_from_path(&file) {
+                            app.set_thumb_image(image);
+                            app.set_has_thumb_image(true);
+                        }
+                    }
+                });
+            }
+        });
+        tx
+    };
+
+    // Résultats disque d'ouverture calculés en arrière-plan.
+    let pending_open: Arc<Mutex<PendingOpen>> = Arc::new(Mutex::new(PendingOpen::default()));
+
     // Ouvrir un fichier (dialogue natif ou argument en ligne de commande).
     let open_path = {
         let player = player.clone();
@@ -530,6 +758,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let store_path = store_path.clone();
         let weak = app.as_weak();
         let click_timer = click_timer.clone();
+        let thumb_tx = thumb_tx.clone();
+        let thumb_generation = thumb_generation.clone();
+        let pending_open = pending_open.clone();
         move |path: String| {
             click_timer.stop();
             let Some(app) = weak.upgrade() else { return };
@@ -539,6 +770,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             if let Some(m) = player.borrow().as_ref() {
+                // L'ancien film ne doit plus produire ni miniature
+                // ni résultat disque applicable au nouveau.
+                thumb_generation.fetch_add(1, Ordering::AcqRel);
+                let _ = thumb_tx.send(ThumbCommand::Release);
+                let generation;
                 // Sauvegarder la reprise du film précédent avant de
                 // le remplacer, puis préparer celle du nouveau.
                 {
@@ -551,9 +787,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         save_resume_now(&app, &ui, &mut store.borrow_mut(), &store_path);
                     }
                     ui.pending_resume = store.borrow().resume_position(&path);
+                    {
+                        let mut store = store.borrow_mut();
+                        store.note_history(&path);
+                        let (sub, audio) = store.delays_for(&path);
+                        ui.sub_delay = sub;
+                        ui.audio_delay = audio;
+                        save_store(&store, &store_path);
+                    }
+                    ui.chapters.clear();
+                    ui.metadata_attempts = 0;
+                    ui.info_loaded = false;
+                    ui.thumb_bucket = None;
+                    ui.thumb_hover = None;
+                    ui.next_episode = None;
+                    ui.open_generation = ui.open_generation.wrapping_add(1);
+                    generation = ui.open_generation;
+                    ui.pending_dropped_subtitle = None;
                     ui.current_path = Some(path.clone());
                     ui.current_detail = logic::clean_title_parts(&path).detail;
                     ui.last_resume_save = Instant::now();
+                }
+                // Épisode suivant, affiche (parse MKV/MP4 possible)
+                // et sous-titres externes : disque hors interface,
+                // surtout sur HDD. Le tick appliquera les résultats
+                // seulement s'ils concernent encore ce film.
+                if let Ok(mut pending) = pending_open.lock() {
+                    *pending = PendingOpen { generation, ..PendingOpen::default() };
+                }
+                {
+                    let pending_open = pending_open.clone();
+                    let path = path.clone();
+                    std::thread::spawn(move || {
+                        let video = std::path::Path::new(&path);
+                        let next_episode = library::next_episode_path(video)
+                            .map(|p| p.to_string_lossy().into_owned());
+                        let poster = library::poster_for_video(&path);
+                        let subtitles = library::find_external_subtitles(video);
+                        if let Ok(mut pending) = pending_open.lock() {
+                            if pending.generation == generation {
+                                pending.next_episode = Some(next_episode);
+                                pending.poster = Some(poster);
+                                pending.subtitles = Some(subtitles);
+                            }
+                        }
+                    });
                 }
                 app.set_section("now".into());
                 // Vitesse normale avant et après loadfile, puis
@@ -562,6 +840,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 m.set_speed(1.0);
                 m.load(&path);
                 m.set_speed(1.0);
+                {
+                    let ui = ui.borrow();
+                    m.set_sub_delay(ui.sub_delay);
+                    m.set_audio_delay(ui.audio_delay);
+                    app.set_sub_delay_label(
+                        logic::delay_label("Sous-titres", ui.sub_delay).into(),
+                    );
+                    app.set_audio_delay_label(
+                        logic::delay_label("Audio", ui.audio_delay).into(),
+                    );
+                    app.set_next_episode_visible(ui.next_episode.is_some());
+                }
+                app.set_skip_intro_visible(false);
+                app.set_thumb_visible(false);
+                app.set_chapter_selected(-1);
+                refresh_chapters(&app, &ui.borrow());
                 m.set_paused(false);
                 {
                     let mut ui = ui.borrow_mut();
@@ -583,15 +877,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_file_subtitle(
                     header_subtitle(parts.detail.as_deref(), 0.0).into(),
                 );
-                match library::poster_for_video(&path)
-                    .and_then(|poster| poster_image(&poster))
-                {
-                    Some(poster) => {
-                        app.set_current_poster(poster);
-                        app.set_has_current_poster(true);
-                    }
-                    None => app.set_has_current_poster(false),
-                }
+                // Affiche appliquée par le tick quand le thread
+                // disque l'a trouvée (voir PendingOpen).
+                app.set_has_current_poster(false);
+                app.set_has_thumb_image(false);
                 app.set_notice("".into());
                 ui.borrow_mut().wake(&app);
                 app.window().request_redraw();
@@ -900,6 +1189,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_menu_open(false);
                 } else {
                     refresh_tracks(&app, &player.borrow(), &mut ui);
+                    if let Some(m) = player.borrow().as_ref() {
+                        if ui.chapters.is_empty() {
+                            ui.chapters = m.chapters();
+                        }
+                        app.set_info_labels(labels_model(m.media_info()));
+                    }
+                    refresh_chapters(&app, &ui);
                     app.set_menu_kind(kind.into());
                     app.set_menu_open(true);
                 }
@@ -1180,6 +1476,323 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // Survol de la progression : libellé immédiat, miniature
+    // demandée par le tick après 250 ms de survol stable.
+    {
+        let ui = ui.clone();
+        let weak = app.as_weak();
+        let thumb_generation = thumb_generation.clone();
+        app.on_seek_hover(move |ratio, on| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut ui = ui.borrow_mut();
+            if !on || !app.get_thumbnails_enabled() || app.get_duration() <= 0.0 {
+                ui.thumb_hover = None;
+                ui.thumb_bucket = None;
+                thumb_generation.fetch_add(1, Ordering::AcqRel);
+                app.set_thumb_visible(false);
+                app.set_has_thumb_image(false);
+                return;
+            }
+            let position = ratio as f64 * app.get_duration() as f64;
+            if ui.thumb_bucket != Some(logic::thumbnail_bucket(position)) {
+                // Nouveau palier : l'ancienne image ne doit pas
+                // rester sous le nouveau libellé.
+                thumb_generation.fetch_add(1, Ordering::AcqRel);
+                app.set_has_thumb_image(false);
+            }
+            app.set_thumb_ratio(ratio);
+            let chapter = logic::current_chapter(&ui.chapters, position)
+                .and_then(|i| ui.chapters.get(i))
+                .map(|c| c.title.clone())
+                .filter(|title| !title.trim().is_empty());
+            app.set_thumb_label(
+                match chapter {
+                    Some(title) => format!("{} · {}", format_clock(position), title),
+                    None => format_clock(position),
+                }
+                .into(),
+            );
+            app.set_thumb_visible(true);
+            ui.thumb_hover = Some((position, Instant::now()));
+        });
+    }
+
+    // Chapitres, délais, passer l'intro, épisode suivant, miniatures.
+    {
+        let player = player.clone();
+        let ui = ui.clone();
+        let weak = app.as_weak();
+        app.on_select_chapter(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let target = ui
+                .borrow()
+                .chapters
+                .get(index.max(0) as usize)
+                .map(|c| (c.start, c.title.clone()));
+            if let (Some((start, title)), Some(m)) = (target, player.borrow().as_ref()) {
+                m.command_owned(&logic::seek_absolute_command(
+                    start,
+                    app.get_duration() as f64,
+                ));
+                app.set_position(start as f32);
+                app.set_menu_open(false);
+                let mut ui = ui.borrow_mut();
+                ui.ended = false;
+                ui.seek_hold = Some((start, Instant::now() + Duration::from_secs(1)));
+                show_osd(
+                    &app,
+                    &mut ui,
+                    if title.trim().is_empty() {
+                        format!("Chapitre {}", index + 1)
+                    } else {
+                        title
+                    },
+                );
+            }
+        });
+    }
+    let apply_delay = {
+        let player = player.clone();
+        let ui = ui.clone();
+        let store = store.clone();
+        let store_path = store_path.clone();
+        let weak = app.as_weak();
+        move |kind: &str, delta: f64| {
+            let Some(app) = weak.upgrade() else { return };
+            // Emprunt court : aucun set_* Slint pendant le borrow_mut
+            // (un callback réentrant ne doit pas paniquer, leçon 0.3.1).
+            let (label, sub, audio, path) = {
+                let mut ui = ui.borrow_mut();
+                let (label, sub, audio) = if kind == "sub" {
+                    ui.sub_delay = logic::delay_step(ui.sub_delay, delta);
+                    (logic::delay_label("Sous-titres", ui.sub_delay), ui.sub_delay, ui.audio_delay)
+                } else {
+                    ui.audio_delay = logic::delay_step(ui.audio_delay, delta);
+                    (logic::delay_label("Audio", ui.audio_delay), ui.sub_delay, ui.audio_delay)
+                };
+                (label, sub, audio, ui.current_path.clone())
+            };
+            if let Some(m) = player.borrow().as_ref() {
+                m.set_sub_delay(sub);
+                m.set_audio_delay(audio);
+            }
+            app.set_sub_delay_label(logic::delay_label("Sous-titres", sub).into());
+            app.set_audio_delay_label(logic::delay_label("Audio", audio).into());
+            if let Some(path) = path {
+                store.borrow_mut().set_delays(&path, sub, audio);
+                save_store(&store.borrow(), &store_path);
+            }
+            show_osd(&app, &mut ui.borrow_mut(), label);
+        }
+    };
+    {
+        let apply_delay = apply_delay.clone();
+        app.on_delay_step(move |kind, delta| apply_delay(kind.as_str(), delta as f64));
+    }
+    let skip_intro = {
+        let player = player.clone();
+        let ui = ui.clone();
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let target = logic::skip_intro_target(
+                &ui.borrow().chapters,
+                app.get_position() as f64,
+            );
+            if let (Some(target), Some(m)) = (target, player.borrow().as_ref()) {
+                m.command_owned(&logic::seek_absolute_command(
+                    target,
+                    app.get_duration() as f64,
+                ));
+                app.set_position(target as f32);
+                app.set_skip_intro_visible(false);
+                let mut ui = ui.borrow_mut();
+                ui.seek_hold = Some((target, Instant::now() + Duration::from_secs(1)));
+                show_osd(&app, &mut ui, "Intro passée".to_string());
+            }
+        }
+    };
+    {
+        let skip_intro = skip_intro.clone();
+        app.on_skip_intro(move || skip_intro());
+    }
+    let next_episode = {
+        let open_path = open_path.clone();
+        let ui = ui.clone();
+        let weak = app.as_weak();
+        move || {
+            let next = ui.borrow().next_episode.clone();
+            match next {
+                Some(path) => open_path(path),
+                None => {
+                    if let Some(app) = weak.upgrade() {
+                        show_osd(
+                            &app,
+                            &mut ui.borrow_mut(),
+                            "Pas d'épisode suivant dans ce dossier".to_string(),
+                        );
+                    }
+                }
+            }
+        }
+    };
+    {
+        let next_episode = next_episode.clone();
+        app.on_next_episode(move || next_episode());
+    }
+    {
+        let store = store.clone();
+        let store_path = store_path.clone();
+        let ui = ui.clone();
+        let weak = app.as_weak();
+        let thumb_tx = thumb_tx.clone();
+        let thumb_generation = thumb_generation.clone();
+        app.on_toggle_thumbnails(move || {
+            if let Some(app) = weak.upgrade() {
+                let enabled = !app.get_thumbnails_enabled();
+                app.set_thumbnails_enabled(enabled);
+                app.set_thumb_visible(false);
+                app.set_has_thumb_image(false);
+                thumb_generation.fetch_add(1, Ordering::AcqRel);
+                {
+                    let mut ui = ui.borrow_mut();
+                    ui.thumb_hover = None;
+                    ui.thumb_bucket = None;
+                }
+                if !enabled {
+                    // Détruire le second mpv : RAM rendue et fichier
+                    // du film déverrouillé sous Windows.
+                    let _ = thumb_tx.send(ThumbCommand::Release);
+                }
+                store.borrow_mut().thumbnails = enabled;
+                save_store(&store.borrow(), &store_path);
+            }
+        });
+    }
+
+    // Glisser-déposer depuis l'Explorateur (winit brut, Slint ne
+    // traduit pas encore les fichiers externes). Un événement par
+    // fichier sous Windows : collecte + débounce 120 ms.
+    {
+        use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
+        let dropped: Rc<RefCell<Vec<std::path::PathBuf>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let drop_timer = Rc::new(Timer::default());
+        let open_path = open_path.clone();
+        let player = player.clone();
+        let ui = ui.clone();
+        let store = store.clone();
+        let store_path = store_path.clone();
+        let select_section = select_section.clone();
+        let weak = app.as_weak();
+        app.window().on_winit_window_event(move |_window, event| {
+            match event {
+                winit::event::WindowEvent::HoveredFile(_) => {
+                    if let Some(app) = weak.upgrade() {
+                        app.set_drop_hover(true);
+                    }
+                }
+                winit::event::WindowEvent::HoveredFileCancelled => {
+                    if let Some(app) = weak.upgrade() {
+                        app.set_drop_hover(false);
+                    }
+                }
+                winit::event::WindowEvent::DroppedFile(path) => {
+                    if let Some(app) = weak.upgrade() {
+                        app.set_drop_hover(false);
+                    }
+                    dropped.borrow_mut().push(path.clone());
+                    let dropped = dropped.clone();
+                    let open_path = open_path.clone();
+                    let player = player.clone();
+                    let ui = ui.clone();
+                    let store = store.clone();
+                    let store_path = store_path.clone();
+                    let select_section = select_section.clone();
+                    let weak = weak.clone();
+                    drop_timer.start(
+                        TimerMode::SingleShot,
+                        Duration::from_millis(120),
+                        move || {
+                            let mut paths: Vec<_> =
+                                dropped.borrow_mut().drain(..).collect();
+                            // Ordre stable si plusieurs vidéos déposées.
+                            paths.sort_by_key(|p| {
+                                p.file_name()
+                                    .map(|n| n.to_string_lossy().to_lowercase())
+                                    .unwrap_or_default()
+                            });
+                            let subtitle = paths
+                                .iter()
+                                .find(|p| logic::is_subtitle_file(p))
+                                .cloned();
+                            // Vidéo d'abord : un dépôt vidéo + sous-titre
+                            // est une paire, le sous-titre suivra dès
+                            // que le nouveau film est chargé (tick).
+                            if let Some(video) =
+                                paths.iter().find(|p| logic::is_supported_video(p))
+                            {
+                                open_path(video.to_string_lossy().into_owned());
+                                if let Some(subtitle) = subtitle {
+                                    ui.borrow_mut().pending_dropped_subtitle =
+                                        Some(subtitle.to_string_lossy().into_owned());
+                                }
+                                return;
+                            }
+                            // Sous-titre seul : seulement si un film est
+                            // chargé, sinon il n'a rien à accompagner.
+                            if let Some(subtitle) = subtitle {
+                                let has_film = ui.borrow().current_path.is_some()
+                                    && weak
+                                        .upgrade()
+                                        .map(|app| app.get_playing())
+                                        .unwrap_or(false);
+                                if has_film {
+                                    if let Some(m) = player.borrow().as_ref() {
+                                        let title = subtitle
+                                            .file_stem()
+                                            .map(|s| s.to_string_lossy().into_owned())
+                                            .unwrap_or_default();
+                                        m.add_subtitle_select(
+                                            &subtitle.to_string_lossy(),
+                                            &title,
+                                        );
+                                        if let Some(app) = weak.upgrade() {
+                                            show_osd(
+                                                &app,
+                                                &mut ui.borrow_mut(),
+                                                "Sous-titre ajouté".to_string(),
+                                            );
+                                        }
+                                    }
+                                } else if let Some(app) = weak.upgrade() {
+                                    app.set_notice(
+                                        "Ouvrez d'abord un film, puis déposez le sous-titre."
+                                            .into(),
+                                    );
+                                    ui.borrow_mut().wake(&app);
+                                }
+                                return;
+                            }
+                            // Dossier seul : il devient la Bibliothèque.
+                            for path in &paths {
+                                if path.is_dir() {
+                                    store.borrow_mut().library_dir =
+                                        Some(path.to_string_lossy().into_owned());
+                                    save_store(&store.borrow(), &store_path);
+                                    select_section("library".to_string());
+                                    return;
+                                }
+                            }
+                        },
+                    );
+                }
+                _ => {}
+            }
+            EventResult::Propagate
+        });
+    }
+
     // Auto-masquage : activité souris et survol de la pilule.
     {
         let ui = ui.clone();
@@ -1227,6 +1840,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let apply_volume = apply_volume.clone();
         let request_menu = request_menu.clone();
         let apply_speed = apply_speed.clone();
+        let apply_delay = apply_delay.clone();
+        let skip_intro = skip_intro.clone();
+        let next_episode = next_episode.clone();
+        let player_keys = player.clone();
         app.on_key_pressed(move |key| {
             let Some(app) = weak.upgrade() else { return };
             match logic::key_action(&key, app.get_playing()) {
@@ -1252,6 +1869,63 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     apply_speed(logic::NORMAL_SPEED_INDEX)
                 }
                 Some(logic::KeyAction::ToggleFullscreen) => toggle_fullscreen(),
+                Some(logic::KeyAction::SeekBack10) => seek_relative(-10.0),
+                Some(logic::KeyAction::SeekForward10) => seek_relative(10.0),
+                Some(logic::KeyAction::ToggleHelp) => request_menu("help"),
+                Some(logic::KeyAction::MediaInfo) => request_menu("info"),
+                Some(logic::KeyAction::NextEpisode) => next_episode(),
+                Some(logic::KeyAction::SkipIntro) => skip_intro(),
+                Some(logic::KeyAction::SubtitleDelayDown) => apply_delay("sub", -0.1),
+                Some(logic::KeyAction::SubtitleDelayUp) => apply_delay("sub", 0.1),
+                Some(logic::KeyAction::AudioDelayDown) => apply_delay("audio", -0.1),
+                Some(logic::KeyAction::AudioDelayUp) => apply_delay("audio", 0.1),
+                Some(logic::KeyAction::ChapterNext)
+                | Some(logic::KeyAction::ChapterPrevious)
+                | Some(logic::KeyAction::FrameStep)
+                | Some(logic::KeyAction::FrameBackStep)
+                | Some(logic::KeyAction::SeekPercent(_)) => {
+                    let action = logic::key_action(&key, app.get_playing());
+                    if let Some(m) = player_keys.borrow().as_ref() {
+                        let position = app.get_position() as f64;
+                        let duration = app.get_duration() as f64;
+                        let mut ui = ui.borrow_mut();
+                        match action {
+                            Some(logic::KeyAction::ChapterNext) => {
+                                if let Some(target) =
+                                    logic::next_chapter_target(&ui.chapters, position)
+                                {
+                                    m.command_owned(&logic::seek_absolute_command(target, duration));
+                                    app.set_position(target as f32);
+                                    ui.seek_hold = Some((target, Instant::now() + Duration::from_secs(1)));
+                                }
+                            }
+                            Some(logic::KeyAction::ChapterPrevious) => {
+                                let target =
+                                    logic::previous_chapter_target(&ui.chapters, position);
+                                m.command_owned(&logic::seek_absolute_command(target, duration));
+                                app.set_position(target as f32);
+                                ui.seek_hold = Some((target, Instant::now() + Duration::from_secs(1)));
+                            }
+                            Some(logic::KeyAction::FrameStep) => {
+                                m.command(&["frame-step"]);
+                                app.set_paused(true);
+                            }
+                            Some(logic::KeyAction::FrameBackStep) => {
+                                m.command(&["frame-back-step"]);
+                                app.set_paused(true);
+                            }
+                            Some(logic::KeyAction::SeekPercent(percent)) => {
+                                let target = duration * percent as f64 / 100.0;
+                                m.command_owned(&logic::seek_absolute_command(target, duration));
+                                app.set_position(target as f32);
+                                ui.ended = false;
+                                ui.seek_hold = Some((target, Instant::now() + Duration::from_secs(1)));
+                            }
+                            _ => {}
+                        }
+                        ui.wake(&app);
+                    }
+                }
                 Some(logic::KeyAction::ExitFullscreenOrMenu) => {
                     if app.get_menu_open() {
                         app.set_menu_open(false);
@@ -1396,6 +2070,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ui = ui.clone();
         let store = store.clone();
         let store_path = store_path.clone();
+        let thumb_tx = thumb_tx.clone();
+        let thumb_generation = thumb_generation.clone();
+        let pending_open = pending_open.clone();
+        let open_path = open_path.clone();
         let weak = app.as_weak();
         timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
             let Some(app) = weak.upgrade() else { return };
@@ -1437,6 +2115,139 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 )
                                 .into(),
                             );
+                        }
+                    }
+                }
+                // Résultats disque d'ouverture (thread) : appliqués
+                // une seule fois, seulement pour le film courant.
+                // Les sous-titres attendent la durée, signe que mpv
+                // a bien chargé ce fichier-ci.
+                {
+                    let generation = ui.borrow().open_generation;
+                    let (next, poster, subtitles) =
+                        match pending_open.lock() {
+                            Ok(mut pending) if pending.generation == generation => (
+                                pending.next_episode.take(),
+                                pending.poster.take(),
+                                if app.get_duration() > 0.0 {
+                                    pending.subtitles.take()
+                                } else {
+                                    None
+                                },
+                            ),
+                            _ => (None, None, None),
+                        };
+                    if let Some(next) = next {
+                        app.set_next_episode_visible(next.is_some());
+                        ui.borrow_mut().next_episode = next;
+                    }
+                    if let Some(poster) = poster {
+                        match poster.and_then(|poster| poster_image(&poster)) {
+                            Some(poster) => {
+                                app.set_current_poster(poster);
+                                app.set_has_current_poster(true);
+                            }
+                            None => app.set_has_current_poster(false),
+                        }
+                    }
+                    if let Some(subtitles) = subtitles {
+                        for subtitle in subtitles {
+                            let stem = subtitle
+                                .file_stem()
+                                .map(|s| s.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            let title = logic::subtitle_language_label(&stem)
+                                .map(|lang| format!("{lang} (externe)"))
+                                .unwrap_or_else(|| format!("{stem} (externe)"));
+                            m.add_subtitle(&subtitle.to_string_lossy(), &title);
+                        }
+                    }
+                }
+                // Chapitres et infos : réessayés quelques secondes,
+                // mpv peut connaître la durée avant `chapter-list`.
+                // Un film sans chapitres arrête après 20 ticks (5 s).
+                if app.get_duration() > 0.0 {
+                    let (try_chapters, try_info) = {
+                        let ui = ui.borrow();
+                        (
+                            ui.chapters.is_empty() && ui.metadata_attempts < 20,
+                            !ui.info_loaded && ui.metadata_attempts < 20,
+                        )
+                    };
+                    if try_chapters || try_info {
+                        let chapters = if try_chapters { m.chapters() } else { Vec::new() };
+                        let info = if try_info { m.media_info() } else { Vec::new() };
+                        let found_chapters = !chapters.is_empty();
+                        let found_info = !info.is_empty();
+                        {
+                            let mut ui = ui.borrow_mut();
+                            ui.metadata_attempts = ui.metadata_attempts.saturating_add(1);
+                            if found_chapters {
+                                ui.chapters = chapters;
+                            }
+                            if found_info || ui.metadata_attempts >= 20 {
+                                ui.info_loaded = true;
+                            }
+                        }
+                        if found_chapters {
+                            refresh_chapters(&app, &ui.borrow());
+                        }
+                        if found_info {
+                            app.set_info_labels(labels_model(info));
+                        }
+                    }
+                    // Sous-titre déposé avec la vidéo : maintenant
+                    // que le film est chargé, ajouté et choisi.
+                    let dropped = ui.borrow_mut().pending_dropped_subtitle.take();
+                    if let Some(subtitle) = dropped {
+                        let title = std::path::Path::new(&subtitle)
+                            .file_stem()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        m.add_subtitle_select(&subtitle, &title);
+                        show_osd(
+                            &app,
+                            &mut ui.borrow_mut(),
+                            "Sous-titre ajouté".to_string(),
+                        );
+                    }
+                }
+                // Chapitre courant + bouton Passer l'intro.
+                {
+                    let position = app.get_position() as f64;
+                    let ui_ref = ui.borrow();
+                    let current = logic::current_chapter(&ui_ref.chapters, position);
+                    app.set_chapter_selected(
+                        current.map(|i| i as i32).unwrap_or(-1),
+                    );
+                    app.set_skip_intro_visible(
+                        logic::skip_intro_target(&ui_ref.chapters, position).is_some(),
+                    );
+                }
+                // Miniature : demande après 250 ms de survol stable,
+                // un seul palier de 10 s à la fois.
+                {
+                    let mut ui = ui.borrow_mut();
+                    if let Some((position, since)) = ui.thumb_hover {
+                        let bucket = logic::thumbnail_bucket(position);
+                        if since.elapsed() >= Duration::from_millis(250)
+                            && ui.thumb_bucket != Some(bucket)
+                            && app.get_thumbnails_enabled()
+                        {
+                            ui.thumb_bucket = Some(bucket);
+                            if let Some(path) = ui.current_path.clone() {
+                                let duration = app.get_duration() as f64;
+                                let capture_at = (bucket as f64 + 5.0)
+                                    .min((duration - 0.1).max(0.0));
+                                let generation =
+                                    thumb_generation.fetch_add(1, Ordering::AcqRel) + 1;
+                                let _ = thumb_tx.send(ThumbCommand::Capture {
+                                    path,
+                                    bucket,
+                                    position: capture_at,
+                                    generation,
+                                });
+                            }
                         }
                     }
                 }
@@ -1488,6 +2299,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     seek_hold_target,
                     app.get_duration() as f64,
                 ) {
+                    // Épisode suivant automatique dans le même dossier.
+                    let next = ui.borrow().next_episode.clone();
+                    if let Some(next) = next {
+                        if let Some(path) = ui.borrow().current_path.clone() {
+                            store.borrow_mut().clear_resume(&path);
+                            save_store(&store.borrow(), &store_path);
+                        }
+                        open_path(next);
+                        if let Some(app) = weak.upgrade() {
+                            show_osd(
+                                &app,
+                                &mut ui.borrow_mut(),
+                                "Épisode suivant".to_string(),
+                            );
+                        }
+                        return;
+                    }
                     mark_ended(&app, Some(m), &mut ui.borrow_mut(), &mut store.borrow_mut(), &store_path);
                     return;
                 }

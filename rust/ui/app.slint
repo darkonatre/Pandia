@@ -169,6 +169,8 @@ component ThumbSlider inherits Rectangle {
     callback dragged(float);
     callback released(float);
     callback cancelled;
+    callback hover-ratio(float, bool);
+    in property <[float]> ticks;
     height: 22px;
     private property <length> thumb-size: touch.pressed || touch.has-hover ? thumb-diameter + 3px : thumb-diameter;
     Rectangle {
@@ -183,6 +185,12 @@ component ThumbSlider inherits Rectangle {
         y: (parent.height - self.height) / 2;
         height: track-height; border-radius: track-height / 2;
         background: blue ? #3b9bff : white;
+    }
+    for tick in ticks: Rectangle {
+        width: 2px; height: 8px; border-radius: 1px;
+        x: 8px + (parent.width - 16px) * tick - 1px;
+        y: (parent.height - self.height) / 2;
+        background: #ffffff99;
     }
     Rectangle {
         width: thumb-size; height: thumb-size;
@@ -227,12 +235,16 @@ component ThumbSlider inherits Rectangle {
         }
         moved => {
             PillBridge.activity();
+            root.hover-ratio(clamp((self.mouse-x - 8px) / (self.width - 16px), 0, 1), true);
             if (root.dragging) {
                 root.ratio = clamp((self.mouse-x - 8px) / (self.width - 16px), 0, 1);
                 root.dragged(root.ratio);
             }
         }
-        changed has-hover => { PillBridge.hover-changed(root.hover-id, self.has-hover); }
+        changed has-hover => {
+            PillBridge.hover-changed(root.hover-id, self.has-hover);
+            if (!self.has-hover) { root.hover-ratio(0, false); }
+        }
         scroll-event(event) => {
             PillBridge.volume-wheel(event.delta-y / 1px);
             return accept;
@@ -297,6 +309,7 @@ export struct LibraryItem {
     detail: string,
     resume-label: string,
     favorite: bool,
+    progress: float,
     poster: image,
     has-poster: bool,
 }
@@ -343,6 +356,14 @@ component LibraryCard inherits Rectangle {
                 mouse-cursor: pointer;
                 clicked => { root.toggle-favorite(); }
             }
+        }
+    }
+    if item.progress > 0: Rectangle {
+        x: 0px; y: 206px; width: 150px; height: 4px;
+        background: #ffffff33;
+        Rectangle {
+            width: parent.width * clamp(item.progress, 0, 1);
+            height: 100%; background: #3b9bff;
         }
     }
     Text {
@@ -431,6 +452,21 @@ export component AppWindow inherits Window {
     in property <string> speed-short-label: "1×";
     in-out property <bool> seek-thumb-dragging: false;
     in-out property <string> volume-label: "";
+    in property <[string]> chapter-labels;
+    in-out property <int> chapter-selected: -1;
+    in property <[float]> chapter-ticks;
+    in property <string> sub-delay-label: "";
+    in property <string> audio-delay-label: "";
+    in-out property <bool> skip-intro-visible: false;
+    in-out property <bool> next-episode-visible: false;
+    in property <[string]> info-labels;
+    in-out property <bool> thumbnails-enabled: true;
+    in-out property <bool> thumb-visible: false;
+    in-out property <float> thumb-ratio: 0;
+    in-out property <string> thumb-label: "";
+    in property <image> thumb-image;
+    in-out property <bool> has-thumb-image: false;
+    in-out property <bool> drop-hover: false;
     in property <string> app-version: "";
     in-out property <string> section: "now";
     in property <string> library-title: "";
@@ -442,8 +478,11 @@ export component AppWindow inherits Window {
     private property <length> menu-content-height:
         menu-kind == "speed" ? 28px + 24px + speed-labels.length * 42px :
         menu-kind == "audio" ? 28px + 24px + max(1, audio-labels.length) * 42px :
-        menu-kind == "subtitles" ? 28px + 24px + subtitle-labels.length * 42px :
-        28px + 5 * 24px + (4 + max(1, audio-labels.length)
+        menu-kind == "subtitles" ? 28px + 24px + subtitle-labels.length * 42px + 86px :
+        menu-kind == "chapters" ? 28px + 24px + max(1, chapter-labels.length) * 42px :
+        menu-kind == "info" ? 28px + 24px + max(1, info-labels.length) * 42px :
+        menu-kind == "help" ? 28px + 24px + 14 * 42px :
+        28px + 5 * 24px + (10 + max(1, audio-labels.length)
             + subtitle-labels.length + speed-labels.length) * 42px + 86px
             // Ligne update-status (souvent 2 lignes en wrap dans
             // 340px) : comptée, sinon le bas du menu est coupé.
@@ -472,6 +511,12 @@ export component AppWindow inherits Window {
     callback choose-library-folder;
     callback video-clicked;
     callback video-double-clicked;
+    callback select-chapter(int);
+    callback delay-step(string, float);
+    callback skip-intro;
+    callback next-episode;
+    callback toggle-thumbnails;
+    callback seek-hover(float, bool);
 
     pure function fmt(seconds: float) -> string {
         let total = max(0, floor(seconds));
@@ -492,7 +537,7 @@ export component AppWindow inherits Window {
             // la position physique dans KeyEvent : le raccourci suit
             // donc la virgule imprimée de la disposition active.
             if (event.modifiers.control && event.text == Key.Comma) {
-                root.key-pressed(","); return accept;
+                root.key-pressed("ctrl-comma"); return accept;
             }
             if (event.text == Key.Space) { root.key-pressed("space"); return accept; }
             if (event.text == Key.LeftArrow) { root.key-pressed("left"); return accept; }
@@ -500,7 +545,34 @@ export component AppWindow inherits Window {
             if (event.text == Key.UpArrow) { root.key-pressed("up"); return accept; }
             if (event.text == Key.DownArrow) { root.key-pressed("down"); return accept; }
             if (event.text == Key.Escape) { root.key-pressed("escape"); return accept; }
+            if (event.text == Key.PageUp) { root.key-pressed("pageup"); return accept; }
+            if (event.text == Key.PageDown) { root.key-pressed("pagedown"); return accept; }
+            if (event.text == "?") { root.key-pressed("?"); return accept; }
+            if (event.text == "." ) { root.key-pressed("."); return accept; }
+            if (event.text == ",") { root.key-pressed(","); return accept; }
+            if (event.text >= "0" && event.text <= "9") { root.key-pressed(event.text); return accept; }
+            // AZERTY : rangée du haut sans Maj.
+            if (event.text == "à") { root.key-pressed("0"); return accept; }
+            if (event.text == "&") { root.key-pressed("1"); return accept; }
+            if (event.text == "é") { root.key-pressed("2"); return accept; }
+            if (event.text == "\"") { root.key-pressed("3"); return accept; }
+            if (event.text == "'") { root.key-pressed("4"); return accept; }
+            if (event.text == "(") { root.key-pressed("5"); return accept; }
+            if (event.text == "-") { root.key-pressed("6"); return accept; }
+            if (event.text == "è") { root.key-pressed("7"); return accept; }
+            if (event.text == "_") { root.key-pressed("8"); return accept; }
+            if (event.text == "ç") { root.key-pressed("9"); return accept; }
             if (event.text == "m" || event.text == "M") { root.key-pressed("m"); return accept; }
+            if (event.text == "j" || event.text == "J") { root.key-pressed("j"); return accept; }
+            if (event.text == "l" || event.text == "L") { root.key-pressed("l"); return accept; }
+            if (event.text == "h" || event.text == "H") { root.key-pressed("h"); return accept; }
+            if (event.text == "n" || event.text == "N") { root.key-pressed("n"); return accept; }
+            if (event.text == "i" || event.text == "I") { root.key-pressed("i"); return accept; }
+            if (event.text == "s" || event.text == "S") { root.key-pressed("s"); return accept; }
+            if (event.text == "z" || event.text == "Z") { root.key-pressed("z"); return accept; }
+            if (event.text == "x" || event.text == "X") { root.key-pressed("x"); return accept; }
+            if (event.text == "c" || event.text == "C") { root.key-pressed("c"); return accept; }
+            if (event.text == "v" || event.text == "V") { root.key-pressed("v"); return accept; }
             if (event.text == "f" || event.text == "F") { root.key-pressed("f"); return accept; }
             if (event.text == "[" || event.text == "]" || event.text == "\\") {
                 root.key-pressed(event.text); return accept;
@@ -733,6 +805,8 @@ export component AppWindow inherits Window {
                             ratio <=> root.seek-ratio;
                             dragging <=> root.seek-thumb-dragging;
                             drag-label: root.fmt(self.ratio * root.duration);
+                            ticks: root.chapter-ticks;
+                            hover-ratio(r, on) => { root.seek-hover(r, on); }
                             dragged(r) => { root.seek-dragging(r); }
                             released(r) => { root.seek-released(r); }
                             cancelled => { root.seek-cancelled(); }
@@ -795,6 +869,11 @@ export component AppWindow inherits Window {
                         Rectangle { }
                         HorizontalLayout {
                             spacing: 4px;
+                            if root.next-episode-visible: PillButton {
+                                label: "Suivant"; hover-id: "next-episode"; width: 72px;
+                                y: (parent.height - self.height) / 2;
+                                clicked => { root.next-episode(); }
+                            }
                             PillButton {
                                 label: "Audio"; hover-id: "audio"; width: 58px;
                                 y: (parent.height - self.height) / 2;
@@ -890,6 +969,57 @@ export component AppWindow inherits Window {
                 }
             }
 
+            // Bouton Passer l'intro, seulement dans un chapitre d'intro.
+            if root.playing && root.skip-intro-visible && root.bars-visible: Rectangle {
+                width: 168px; height: 44px; border-radius: 22px;
+                x: parent.width - self.width - 36px;
+                y: parent.height - 176px;
+                background: skip-touch.has-hover ? #ffffff : #ffffffe6;
+                animate background { duration: 130ms; }
+                Text {
+                    text: "Passer l'intro";
+                    color: #10141c; font-size: 15px; font-weight: 800;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+                skip-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.skip-intro(); }
+                }
+            }
+
+            // Miniature au survol de la progression, au-dessus de la pilule.
+            if root.playing && root.thumb-visible && root.bars-visible: Rectangle {
+                width: 176px; height: 118px; border-radius: 14px; clip: true;
+                x: clamp(232px + (parent.width - 256px - 40px) * root.thumb-ratio - 88px + 20px, 224px, parent.width - 200px);
+                y: parent.height - 252px;
+                background: #10141ce6;
+                border-width: 1px; border-color: #ffffff40;
+                if root.has-thumb-image: Image {
+                    source: root.thumb-image;
+                    width: 100%; height: 92px; image-fit: cover;
+                }
+                Text {
+                    text: root.thumb-label; color: white;
+                    font-size: 13px; font-weight: 700;
+                    horizontal-alignment: center;
+                    y: 96px; width: 100%; height: 20px;
+                }
+            }
+
+            // Survol glisser-déposer depuis l'Explorateur.
+            if root.drop-hover: Rectangle {
+                x: 16px; y: 16px;
+                width: parent.width - 32px; height: parent.height - 32px;
+                border-radius: 24px;
+                background: #3b9bff26;
+                border-width: 2px; border-color: #3b9bff;
+                Text {
+                    text: "Déposez pour lire";
+                    color: white; font-size: 28px; font-weight: 800;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+            }
+
             // Retour volume éphémère (molette, flèches, slider, menu),
             // au-dessus de la pilule, sans icône permanente.
             if root.playing && root.volume-label != "": Rectangle {
@@ -972,6 +1102,31 @@ export component AppWindow inherits Window {
                                 selected: root.muted;
                                 clicked => { root.toggle-mute(); }
                             }
+                            MenuRow {
+                                label: "Chapitres  (Page ↑/↓)";
+                                selected: false;
+                                clicked => { root.request-menu("chapters"); }
+                            }
+                            if root.next-episode-visible: MenuRow {
+                                label: "Épisode suivant  (N)";
+                                selected: false;
+                                clicked => { root.next-episode(); }
+                            }
+                            MenuRow {
+                                label: "Informations média  (I)";
+                                selected: false;
+                                clicked => { root.request-menu("info"); }
+                            }
+                            MenuRow {
+                                label: root.thumbnails-enabled ? "Miniatures au survol : oui" : "Miniatures au survol : non";
+                                selected: root.thumbnails-enabled;
+                                clicked => { root.toggle-thumbnails(); }
+                            }
+                            MenuRow {
+                                label: "Aide raccourcis  (?)";
+                                selected: false;
+                                clicked => { root.request-menu("help"); }
+                            }
                         }
                         if root.menu-kind == "full" || root.menu-kind == "audio": VerticalLayout {
                             spacing: 2px;
@@ -980,6 +1135,16 @@ export component AppWindow inherits Window {
                                 label: label;
                                 selected: root.audio-selected >= 0 && i == root.audio-selected;
                                 clicked => { root.select-audio(i); }
+                            }
+                            MenuRow {
+                                label: "Délai audio −0,1 s  (C)   " + root.audio-delay-label;
+                                selected: false;
+                                clicked => { root.delay-step("audio", -0.1); }
+                            }
+                            MenuRow {
+                                label: "Délai audio +0,1 s  (V)";
+                                selected: false;
+                                clicked => { root.delay-step("audio", 0.1); }
                             }
                             if audio-labels.length == 0: Text {
                                 text: "Aucune piste audio";
@@ -994,6 +1159,69 @@ export component AppWindow inherits Window {
                                 label: label;
                                 selected: i == root.subtitle-selected;
                                 clicked => { root.select-subtitle(i); }
+                            }
+                        }
+                        if root.menu-kind == "subtitles": VerticalLayout {
+                            spacing: 2px;
+                            MenuRow {
+                                label: "Délai sous-titres −0,1 s  (Z)   " + root.sub-delay-label;
+                                selected: false;
+                                clicked => { root.delay-step("sub", -0.1); }
+                            }
+                            MenuRow {
+                                label: "Délai sous-titres +0,1 s  (X)";
+                                selected: false;
+                                clicked => { root.delay-step("sub", 0.1); }
+                            }
+                        }
+                        if root.menu-kind == "chapters": VerticalLayout {
+                            spacing: 2px;
+                            Text { text: "Chapitres"; color: #93a3b8; font-size: 12px; font-weight: 700; height: 24px; vertical-alignment: center; }
+                            for label[i] in chapter-labels: MenuRow {
+                                label: label;
+                                selected: i == root.chapter-selected;
+                                clicked => { root.select-chapter(i); }
+                            }
+                            if chapter-labels.length == 0: Text {
+                                text: "Aucun chapitre dans ce fichier";
+                                color: #71717a; font-size: 14px; height: 40px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if root.menu-kind == "info": VerticalLayout {
+                            spacing: 2px;
+                            Text { text: "Informations"; color: #93a3b8; font-size: 12px; font-weight: 700; height: 24px; vertical-alignment: center; }
+                            for label in info-labels: Text {
+                                text: label; color: white; font-size: 14px;
+                                height: 40px; vertical-alignment: center; overflow: elide;
+                            }
+                            if info-labels.length == 0: Text {
+                                text: "Aucune information pour le moment";
+                                color: #71717a; font-size: 14px; height: 40px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if root.menu-kind == "help": VerticalLayout {
+                            spacing: 2px;
+                            Text { text: "Raccourcis clavier"; color: #93a3b8; font-size: 12px; font-weight: 700; height: 24px; vertical-alignment: center; }
+                            for label in [
+                                "Espace : lecture / pause",
+                                "← → : −5 s / +5 s · J / L : −10 s / +10 s",
+                                "0 à 9 : aller à 0 % … 90 %",
+                                "↑ ↓ : volume · M : muet",
+                                "F : plein écran · Échap : fermer",
+                                "Ctrl+O : ouvrir · Ctrl+, : réglages",
+                                "[ ] : vitesse · \\ : vitesse normale",
+                                "Page ↑/↓ : chapitre précédent / suivant",
+                                "Z / X : délai sous-titres ∓0,1 s",
+                                "C / V : délai audio ∓0,1 s",
+                                "N : épisode suivant · S : passer l'intro",
+                                "I : informations · ? ou H : cette aide",
+                                ", / . : image précédente / suivante",
+                                "Glisser un film ici pour le lire",
+                            ]: Text {
+                                text: label; color: white; font-size: 13.5px;
+                                height: 40px; vertical-alignment: center; overflow: elide;
                             }
                         }
                         if root.menu-kind == "full" || root.menu-kind == "speed": VerticalLayout {

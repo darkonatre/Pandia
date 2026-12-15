@@ -361,6 +361,180 @@ impl Mpv {
         }
         tracks
     }
+
+    /// Chapitres du film courant (`chapter-list`), bornés et triés :
+    /// la logique « chapitre courant » suppose l'ordre croissant.
+    pub fn chapters(&self) -> Vec<crate::logic::Chapter> {
+        let count = self
+            .property_i64("chapter-list/count")
+            .unwrap_or(0)
+            .clamp(0, 1000);
+        let mut chapters = Vec::new();
+        for i in 0..count {
+            let base = format!("chapter-list/{i}");
+            if let Some(start) = self.property_f64(&format!("{base}/time")) {
+                chapters.push(crate::logic::Chapter {
+                    start: crate::logic::sanitize_seconds(start),
+                    title: self
+                        .property_string(&format!("{base}/title"))
+                        .unwrap_or_default(),
+                });
+            }
+        }
+        chapters.sort_by(|a, b| {
+            a.start
+                .partial_cmp(&b.start)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.title.cmp(&b.title))
+        });
+        chapters.dedup_by(|a, b| a.start == b.start && a.title == b.title);
+        chapters
+    }
+
+    pub fn set_sub_delay(&self, delay: f64) {
+        let mut value = if delay.is_finite() { delay.clamp(-10.0, 10.0) } else { 0.0 };
+        self.set_property("sub-delay", FORMAT_DOUBLE, &mut value);
+    }
+
+    pub fn set_audio_delay(&self, delay: f64) {
+        let mut value = if delay.is_finite() { delay.clamp(-10.0, 10.0) } else { 0.0 };
+        self.set_property("audio-delay", FORMAT_DOUBLE, &mut value);
+    }
+
+    /// Ajoute un sous-titre externe sans le sélectionner d'office
+    /// (`auto` : mpv choisit selon ses règles, l'utilisateur peut
+    /// changer dans le menu). Le drapeau `cached` de mpv ne se
+    /// combine pas avec `auto` (il sélectionne la piste) : les
+    /// doublons sont donc évités en amont, liste dédupliquée et
+    /// ajout une seule fois par ouverture de film.
+    pub fn add_subtitle(&self, path: &str, title: &str) {
+        self.command(&["sub-add", path, "auto", title]);
+    }
+
+    /// Ajoute et choisit un sous-titre déposé par l'utilisateur.
+    /// `cached` sélectionne la piste existante si le même fichier
+    /// avait déjà été ajouté, au lieu d'en créer un doublon.
+    pub fn add_subtitle_select(&self, path: &str, title: &str) {
+        self.command(&["sub-add", path, "cached", title]);
+    }
+
+    /// Infos média lisibles pour le menu Informations.
+    pub fn media_info(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if let Some(codec) = self.property_string("video-codec") {
+            let width = self.property_i64("width").unwrap_or(0);
+            let height = self.property_i64("height").unwrap_or(0);
+            let fps = self.property_f64("container-fps").unwrap_or(0.0);
+            lines.push(format!(
+                "Vidéo : {codec} · {width}×{height} · {:.0} img/s",
+                fps
+            ));
+        }
+        if let Some(codec) = self.property_string("audio-codec") {
+            let channels = self.property_i64("audio-params/channel-count").unwrap_or(0);
+            lines.push(format!("Audio : {codec} · {channels} canaux"));
+        }
+        if let Some(dropped) = self.property_i64("frame-drop-count") {
+            lines.push(format!("Images perdues : {dropped}"));
+        }
+        if let Some(hwdec) = self.property_string("hwdec-current") {
+            lines.push(format!("Décodage : {hwdec}"));
+        }
+        lines
+    }
+
+    /// Seconde instance invisible pour les miniatures au survol :
+    /// aucun son, aucune fenêtre, caches minuscules, seek exact.
+    /// Créée paresseusement, détruite quand on désactive l'option.
+    pub fn new_thumbnail() -> Result<Self, String> {
+        let api = load_api()?;
+        let handle = unsafe { (api.create)() };
+        if handle.is_null() {
+            return Err("mpv_create (miniatures) a échoué".into());
+        }
+        let mpv = Mpv { api, handle, render_ctx: std::ptr::null_mut() };
+        for (name, value) in [
+            ("vo", "null"),
+            ("ao", "null"),
+            ("pause", "yes"),
+            ("hwdec", "no"),
+            ("osc", "no"),
+            ("input-default-bindings", "no"),
+            ("demuxer-max-bytes", "8MiB"),
+            ("demuxer-max-back-bytes", "2MiB"),
+            ("demuxer-readahead-secs", "0"),
+            ("vd-lavc-skiploopfilter", "all"),
+            ("vd-lavc-fast", "yes"),
+            ("screenshot-format", "jpg"),
+            ("ytdl", "no"),
+            ("sub-visibility", "no"),
+            ("vf", "scale=320:-2"),
+            ("aid", "no"),
+            ("sid", "no"),
+        ] {
+            mpv.option(name, value);
+        }
+        let rc = unsafe { (mpv.api.initialize)(mpv.handle) };
+        if rc < 0 {
+            return Err(format!("mpv_initialize (miniatures) a échoué (code {rc})"));
+        }
+        Ok(mpv)
+    }
+
+    /// Capture l'image à `position` dans `path` (jpg temporaire).
+    /// Bloquant borné : à appeler depuis le thread miniatures
+    /// uniquement. Vrai seulement si le JPEG est complet (début et
+    /// fin valides) et de taille stable : `screenshot-to-file` est
+    /// asynchrone, un fichier juste créé peut encore être tronqué.
+    pub fn screenshot_at(&self, position: f64, path: &str) -> bool {
+        let _ = std::fs::remove_file(path);
+        self.command(&["seek", &position.to_string(), "absolute+exact"]);
+        // Attendre la fin du seek, 1,5 s maximum.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+        while self.property_flag("seeking") && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        self.command(&["screenshot-to-file", path, "video"]);
+        fn complete_jpeg_len(path: &str) -> Option<u64> {
+            use std::io::{Read, Seek, SeekFrom};
+            let mut file = std::fs::File::open(path).ok()?;
+            let len = file.metadata().ok()?.len();
+            if len < 4 {
+                return None;
+            }
+            let mut head = [0u8; 3];
+            file.read_exact(&mut head).ok()?;
+            if head != [0xFF, 0xD8, 0xFF] {
+                return None;
+            }
+            let mut tail = [0u8; 2];
+            file.seek(SeekFrom::Start(len - 2)).ok()?;
+            file.read_exact(&mut tail).ok()?;
+            (tail == [0xFF, 0xD9]).then_some(len)
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+        let mut stable: Option<(u64, std::time::Instant)> = None;
+        loop {
+            match complete_jpeg_len(path) {
+                Some(len) => match stable {
+                    Some((previous, since))
+                        if previous == len
+                            && since.elapsed() >= std::time::Duration::from_millis(40) =>
+                    {
+                        return true;
+                    }
+                    Some((previous, _)) if previous == len => {}
+                    _ => stable = Some((len, std::time::Instant::now())),
+                },
+                None => stable = None,
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
 }
 
 impl Drop for Mpv {

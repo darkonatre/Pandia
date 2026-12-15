@@ -110,7 +110,7 @@ fn enchainement_volume_molette_fleches_menu() {
     assert_eq!(volume_step(2.0, -5.0), 0.0);
     assert_eq!(key_action("up", true), Some(KeyAction::VolumeUp));
     assert_eq!(key_action("down", true), Some(KeyAction::VolumeDown));
-    assert_eq!(key_action(",", false), Some(KeyAction::OpenSettings));
+    assert_eq!(key_action("ctrl-comma", false), Some(KeyAction::OpenSettings));
 }
 
 #[test]

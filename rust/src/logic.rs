@@ -74,12 +74,23 @@ pub fn seek_from_ratio(ratio: f64, duration: f64) -> f64 {
     clamp_seek(ratio.clamp(0.0, 1.0) * duration, duration)
 }
 
-/// Clic sur la mini-barre de volume (ratio 0..1) -> volume 0..100.
-pub fn volume_from_ratio(ratio: f64) -> f64 {
-    if !ratio.is_finite() {
-        return clamp_volume(f64::NAN);
+/// Pas de volume (flèches haut/bas, menu) : borné 0..100.
+pub fn volume_step(current: f64, delta: f64) -> f64 {
+    if !delta.is_finite() {
+        return clamp_volume(current);
     }
-    clamp_volume(ratio.clamp(0.0, 1.0) * 100.0)
+    clamp_volume(clamp_volume(current) + delta)
+}
+
+/// Molette sur la vidéo ou la pilule : delta-y positif = molette
+/// vers le haut = volume +. Un cran Windows vaut environ 100 px
+/// côté Slint, soit +5 ; contribution bornée à ±10 par événement
+/// pour les pavés tactiles qui envoient de gros deltas.
+pub fn volume_from_wheel(current: f64, delta_y_px: f64) -> f64 {
+    if !delta_y_px.is_finite() {
+        return clamp_volume(current);
+    }
+    volume_step(current, (delta_y_px / 20.0).clamp(-10.0, 10.0))
 }
 
 /// Nettoie une position/durée lue depuis mpv avant affichage.
@@ -145,6 +156,12 @@ pub fn seek_absolute_command(position: f64, duration: f64) -> Vec<String> {
 
 /// Géométrie des poignées rondes (barre du film et volume).
 ///
+/// Contrat testé de la géométrie Slint de `ThumbSlider` (retrait
+/// 8 px de chaque côté, remplissage arrêté au centre) : ces
+/// fonctions ne sont pas appelées par le Rust d'interface, elles
+/// verrouillent la formule dupliquée en Slint contre les régressions
+/// vues en vidéo (remplissage dépassant la poignée).
+///
 /// La poignée a un rayon : son centre ne va jamais plus près que ce
 /// rayon des extrémités, pour rester entièrement visible. Position
 /// du pointeur et centre de la poignée se correspondent exactement :
@@ -186,10 +203,6 @@ pub fn speed_at(index: i32) -> f64 {
     SPEEDS[index.clamp(0, SPEEDS.len() as i32 - 1) as usize]
 }
 
-pub fn speed_command(speed: f64) -> Vec<String> {
-    let speed = if speed.is_finite() && speed > 0.0 { speed } else { 1.0 };
-    vec!["set".to_string(), "speed".to_string(), speed.to_string()]
-}
 
 /// Une piste audio ou sous-titres lue depuis libmpv (`track-list`).
 #[derive(Debug, Clone, PartialEq)]
@@ -347,7 +360,10 @@ pub enum KeyAction {
     TogglePause,
     SeekBack5,
     SeekForward5,
+    VolumeUp,
+    VolumeDown,
     ToggleMute,
+    OpenSettings,
     ToggleFullscreen,
     ExitFullscreenOrMenu,
 }
@@ -357,6 +373,7 @@ pub fn key_action(key: &str, playing: bool) -> Option<KeyAction> {
     // le reste exige un film chargé.
     match key {
         "o" | "O" => return Some(KeyAction::OpenFile),
+        "," => return Some(KeyAction::OpenSettings),
         "f" | "F" => return Some(KeyAction::ToggleFullscreen),
         "escape" => return Some(KeyAction::ExitFullscreenOrMenu),
         _ if !playing => return None,
@@ -366,6 +383,8 @@ pub fn key_action(key: &str, playing: bool) -> Option<KeyAction> {
         "space" => Some(KeyAction::TogglePause),
         "left" => Some(KeyAction::SeekBack5),
         "right" => Some(KeyAction::SeekForward5),
+        "up" => Some(KeyAction::VolumeUp),
+        "down" => Some(KeyAction::VolumeDown),
         "m" | "M" => Some(KeyAction::ToggleMute),
         _ => None,
     }
@@ -381,9 +400,14 @@ mod tests {
         assert_eq!(clamp_volume(-10.0), 0.0);
         assert_eq!(clamp_volume(150.0), 100.0);
         assert_eq!(clamp_volume(f64::NAN), 100.0);
-        assert_eq!(volume_from_ratio(0.5), 50.0);
-        assert_eq!(volume_from_ratio(2.0), 100.0);
-        assert_eq!(volume_from_ratio(-1.0), 0.0);
+        assert_eq!(volume_step(50.0, 5.0), 55.0);
+        assert_eq!(volume_step(98.0, 5.0), 100.0);
+        assert_eq!(volume_step(2.0, -5.0), 0.0);
+        // Molette : haut = +, bas = -, un cran ≈ 100 px = ±5.
+        assert_eq!(volume_from_wheel(50.0, 100.0), 55.0);
+        assert_eq!(volume_from_wheel(50.0, -100.0), 45.0);
+        assert_eq!(volume_from_wheel(50.0, 10000.0), 60.0);
+        assert_eq!(volume_from_wheel(50.0, f64::NAN), 50.0);
     }
 
     #[test]
@@ -514,8 +538,6 @@ mod tests {
         assert_eq!(speed_at(2), 1.0);
         assert_eq!(speed_at(-3), 0.5);
         assert_eq!(speed_at(99), 2.0);
-        assert_eq!(speed_command(1.5), ["set", "speed", "1.5"]);
-        assert_eq!(speed_command(f64::NAN), ["set", "speed", "1"]);
     }
 
     fn track(kind: TrackKind, lang: Option<&str>, title: Option<&str>) -> Track {
@@ -580,6 +602,9 @@ mod tests {
         assert_eq!(key_action("left", true), Some(KeyAction::SeekBack5));
         assert_eq!(key_action("right", true), Some(KeyAction::SeekForward5));
         assert_eq!(key_action("m", true), Some(KeyAction::ToggleMute));
+        assert_eq!(key_action("up", true), Some(KeyAction::VolumeUp));
+        assert_eq!(key_action("down", true), Some(KeyAction::VolumeDown));
+        assert_eq!(key_action(",", false), Some(KeyAction::OpenSettings));
         assert_eq!(key_action("F", true), Some(KeyAction::ToggleFullscreen));
         assert_eq!(key_action("escape", true), Some(KeyAction::ExitFullscreenOrMenu));
         assert_eq!(key_action("space", false), None); // sans vidéo : pas de pause

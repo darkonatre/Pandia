@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 use pandia_prototype::logic::{
     clamp_volume, dll_candidates, fill_width, is_supported_video, key_action, load_command,
     progress_ratio, ratio_from_pointer, seek_absolute_command, seek_from_ratio,
-    seek_relative_target, should_hide_pill, speed_at, speed_command, speed_label, thumb_center_x,
-    track_command, track_label, video_arg, volume_from_ratio, KeyAction, Track, TrackKind,
+    seek_relative_target, should_hide_pill, speed_at, speed_label, thumb_center_x,
+    track_command, track_label, video_arg, volume_from_wheel, volume_step, KeyAction, Track,
+    TrackKind,
     MPV_OPTIONS, SPEEDS, VIDEO_EXTENSIONS,
 };
 use pandia_prototype::mpv::check_dll;
@@ -120,15 +121,16 @@ fn enchainement_poignee_film_glissement_relachement() {
 }
 
 #[test]
-fn enchainement_poignee_volume_pourcentage() {
-    // Mini-barre de 104 px : pointeur -> ratio -> volume -> étiquette,
-    // et la poignée revient exactement sous le pointeur.
-    let ratio = ratio_from_pointer(52.0, 104.0, 8.0);
-    assert_eq!(thumb_center_x(ratio, 104.0, 8.0), 52.0);
-    let volume = volume_from_ratio(ratio);
-    assert_eq!(volume, 50.0);
-    assert_eq!(volume_from_ratio(1.0), 100.0);
-    assert_eq!(volume_from_ratio(0.0), 0.0);
+fn enchainement_volume_molette_fleches_menu() {
+    // Plus de curseur volume dans la pilule (image de référence) :
+    // molette, flèches haut/bas et menu partagent la même logique.
+    assert_eq!(volume_from_wheel(50.0, 100.0), 55.0); // cran haut
+    assert_eq!(volume_from_wheel(50.0, -100.0), 45.0); // cran bas
+    assert_eq!(volume_step(98.0, 5.0), 100.0);
+    assert_eq!(volume_step(2.0, -5.0), 0.0);
+    assert_eq!(key_action("up", true), Some(KeyAction::VolumeUp));
+    assert_eq!(key_action("down", true), Some(KeyAction::VolumeDown));
+    assert_eq!(key_action(",", false), Some(KeyAction::OpenSettings));
 }
 
 #[test]
@@ -169,13 +171,10 @@ fn menu_pistes_libelles_et_commandes() {
 
 #[test]
 fn menu_vitesses_et_raccourcis() {
-    // Chaque ligne du menu vitesse donne une commande mpv valide.
+    // Chaque ligne du menu vitesse donne une vitesse valide
+    // (appliquée via la propriété mpv `speed`, voir Mpv::set_speed).
     for (i, speed) in SPEEDS.iter().enumerate() {
         assert_eq!(speed_at(i as i32), *speed);
-        assert_eq!(
-            speed_command(*speed),
-            ["set", "speed", speed.to_string().as_str()]
-        );
         assert!(!speed_label(*speed).is_empty());
     }
     assert_eq!(key_action("space", true), Some(KeyAction::TogglePause));

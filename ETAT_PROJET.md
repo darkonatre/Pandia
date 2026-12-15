@@ -1,57 +1,1628 @@
-# État du projet Pandia
+# État du projet Pandia — historique complet de A à Z
 
 Dernière mise à jour : 15 décembre 2026
 
-## Version actuelle
+Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
-- **Pandia 0.3.3**, branche `main`, dépôt privé `darkonatre/Pandia`.
-- Compilée et lancée chez Redouane depuis son HDD `D:\dev\Pandia` le 15 décembre 2026.
-- Redouane a confirmé : « tout est bon comme avant ».
+Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
-## Ce que fait Pandia
+---
 
-Lecteur multimédia Windows léger et fluide, en **Rust + Slint + libmpv**, design épuré inspiré d'Apple, logo petit panda.
+## 1. État actuel
 
-- Lecture MKV/MP4, décodage matériel, reprise de lecture.
-- En-tête : affiche locale, titre propre du film, année et durée.
-- Pilule de contrôles : temps écoulé à gauche de la progression, durée totale à droite, volume en bas à gauche, recul/avance 10 s avec arc animé, play/pause, Audio, sous-titres, vitesse 0,5× à 2×, plein écran.
-- Clic gauche sur la vidéo : play/pause. Double-clic : plein écran. Molette : volume.
-- Barres masquées automatiquement en lecture après environ 1,8 s.
-- Barre latérale : **En cours, Bibliothèque, Favoris**.
-- Bibliothèque : grille d'affiches locales cliquables, dossier de films choisissable et gardé, favoris, reprise.
-- Affiches locales à côté du film ou `poster`/`cover` du dossier, cache local, repli panda. Affiche intégrée au MKV pas encore extraite.
-- Icône panda sur l'exécutable, la fenêtre et le raccourci bureau.
+- **Version actuelle : Pandia 0.3.3**, branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
+- Pandia est un lecteur multimédia Windows pour MKV et MP4.
+- Technologie actuelle : **Rust + Slint + libmpv**.
+- Objectif principal : lecteur léger, fluide, beau, simple, capable de tourner sur le maximum de machines Windows modestes, avec très peu de RAM.
+- Design : épuré, inspiré d’Apple et de macOS, petit panda comme logo et mascotte.
+- Le 15 décembre 2026 à 18 h 07, Redouane a compilé et lancé la 0.3.3 depuis son HDD `D:\dev\Pandia`, ouvert son film comme avant et confirmé : **« tout est bon comme avant »**.
+- Le travail reprendra après sa sortie.
+- Redouane préfère pour l’instant continuer le développement depuis son HDD `D:\dev\Pandia`, plutôt que depuis la copie installée dans les programmes Windows.
+- La mise à jour automatique par le bouton existe, mais sa preuve complète de bout en bout depuis une version installée reste à faire.
+
+### Ce que Pandia sait faire en 0.3.3
+
+- Lire les vidéos MKV et MP4 avec image et son.
+- Utiliser le décodage matériel quand il est disponible.
+- Afficher en haut à gauche l’affiche locale du film, son titre propre, puis dessous l’année et la durée, par exemple **Clayface** et **2026 · durée**.
+- Ne pas afficher le genre du film.
+- Afficher en bas une pilule de contrôles flottante :
+  - temps écoulé à gauche de la barre de progression ;
+  - durée totale à droite de la barre ;
+  - barre de volume en bas à gauche, à la place de l’ancien titre ;
+  - recul de 10 secondes, play/pause et avance de 10 secondes au centre ;
+  - Audio, sous-titres, vitesse et plein écran à droite.
+- Boutons −10 s et +10 s avec un grand arc autour du chiffre 10, sans trait sur le chiffre, et animation quand on appuie.
+- Clic gauche sur la vidéo : play/pause.
+- Double-clic sur la vidéo : plein écran.
+- Molette : volume.
+- Barre de volume permanente à glisser, pour les personnes qui ne connaissent pas la molette.
+- Menus séparés pour l’audio et les sous-titres.
+- Menu vitesse complet : 0,5×, 0,75×, Normale, 1,25×, 1,5× et 2×.
+- Barres masquées automatiquement pendant la lecture après environ 1,8 seconde, réapparition au mouvement de la souris.
+- Barre latérale réduite à **En cours, Bibliothèque, Favoris**.
+- Bibliothèque en grille d’affiches locales cliquables.
+- Dossier de films choisissable par l’utilisateur et gardé dans les réglages.
+- Favoris avec cœur.
+- Reprise de lecture à la position précédente.
+- Titre nettoyé automatiquement : un nom de fichier technique devient par exemple **Clayface 2026**.
+- Affiches locales cherchées à côté du film, ou dans les fichiers `poster`, `cover` ou `folder` du dossier.
+- Cache local des affiches et repli sur le panda si aucune affiche n’est trouvée.
+- Icône panda sur l’exécutable, la fenêtre et le raccourci bureau.
 - Bouton **Mettre à jour** avec version exacte affichée.
 
-## Mise à jour
+### Limites connues en 0.3.3
 
-- Le bouton vérifie GitHub `main`, télécharge, compile en dossier séparé, remplace l'exécutable, relance et vérifie que la nouvelle version vit.
-- Lancé par `cargo run`, l'assistant pouvait être tué avec le groupe de processus de Cargo. Correctif : création hors groupe par le service système Windows, tâche planifiée en repli, preuve de vie avant fermeture, journal `%TEMP%\pandia-update.log`.
-- Installation comme vrai logiciel préparée : `rust/installer/Install-Pandia.ps1`, dossier `%LOCALAPPDATA%\Programs\Pandia`, raccourci bureau Pandia, aucun administrateur.
-- Redouane préfère pour l'instant continuer depuis son HDD `D:\dev\Pandia` et lancer ses films comme avant.
-- La vraie preuve complète du bouton sera une mise à jour réussie de bout en bout depuis une version installée.
+- L’affiche intégrée directement dans un fichier MKV n’est pas encore extraite.
+- Aucune recherche d’affiche sur Internet par défaut : choix volontaire pour la vie privée et pour éviter une API payante.
+- La bibliothèque doit encore être testée avec le vrai dossier de films et les vraies affiches de Redouane.
+- La mise à jour complète par le bouton, fermeture, téléchargement, compilation, remplacement et relance automatique, doit encore être prouvée de bout en bout depuis une version installée.
+- Les mesures complètes de RAM, fluidité, démarrage et images perdues sur plusieurs films réels restent à faire.
+- La distribution future devra passer par un vrai installeur, sans demander aux utilisateurs de compiler le code.
 
-## Méthode de travail validée
+---
 
-- Muse chef d'orchestre, consultation Gemini, DeepSeek, ChatGPT, Mistral, Grok, Claude selon disponibilité, sans API payante.
-- Battle royale : même question aux autres IA, comparaison, choix de la meilleure solution, code en Rust, relecture croisée du code, corrections, présentation à Redouane.
-- Travail directement sur `main`, pas de branches dédiées.
-- Remplacer l'ancien code, supprimer le code mort, ne pas accumuler.
-- Aucun push GitHub sans autorisation explicite de Redouane.
-- Aucune fonction déclarée terminée avant test réel chez Redouane.
-- Explications simples, une étape à la fois, toutes les étapes dites sans en sauter.
+## 2. Règles du projet et méthode de travail
 
-## Chaîne de code locale
+Ces règles ont été demandées ou validées par Redouane pendant les 14 et 15 décembre 2026.
 
-- VS Code en français + Cline + Ollama local gratuit, modèle `qwen3:8b`, contexte 16384, fournisseur Ollama natif `http://127.0.0.1:11434`.
-- `qwen2.5-coder:7b` et `14b` écartés pour Cline : appels d'outils incompatibles.
-- UFO² et AgentIA supprimés le 15 décembre 2026, ne pas réinstaller sans accord.
-- Aucun jeton GitHub à donner à Muse, son accès autorisé suffit.
+### Produit
 
-## Prochaines étapes possibles
+- Toujours en **Rust** pour Pandia.
+- Même si une bonne idée est trouvée sur Internet, GitHub, Reddit ou dans un autre lecteur, l’idée doit être refaite en Rust, pas copiée telle quelle.
+- Design toujours épuré, esprit Apple/macOS.
+- Léger, fluide, simple.
+- Rien en double, aucun bouton inutile.
+- Code propre : remplacer plutôt qu’empiler, supprimer le code mort, un fichier égale un rôle.
+- Animations douces, environ 120 à 220 ms, jamais lentes.
+- Mesurer réellement la RAM et la fluidité au lieu de seulement les promettre.
 
-- Tester Bibliothèque avec le vrai dossier de films de Redouane et ses affiches.
-- Prouver une mise à jour complète par le bouton depuis la version installée.
-- Affiche intégrée au MKV, si voie légère en Rust.
-- Mesures RAM, fluidité, démarrage, images perdues sur films réels.
-- Distribution future : installeur propre, sans compilation chez les utilisateurs.
+### Collaboration
+
+- Redouane décide du cap produit et valide à l’écran.
+- Muse est le chef d’orchestre technique.
+- Muse consulte les autres IA via le navigateur, sans API payante : Gemini au quotidien, ChatGPT, DeepSeek, Mistral, Grok et Claude en renfort selon leur disponibilité.
+- Méthode **battle royale** :
+  1. même question ou même prompt aux IA disponibles ;
+  2. images et fichiers joints quand le service les accepte ;
+  3. comparaison des accords et désaccords ;
+  4. Muse choisit la meilleure solution ;
+  5. code écrit en Rust ;
+  6. relecture croisée du code par les autres IA ;
+  7. corrections ;
+  8. présentation à Redouane ;
+  9. push GitHub seulement après son accord ;
+  10. test réel chez Redouane.
+- Quand une chaîne bloque, arrêter de tourner en rond, expliquer le problème aux autres IA, captures et journaux à l’appui, chercher aussi sur Internet, GitHub, Reddit et Stack Overflow si nécessaire.
+- Explications simples et concrètes, lentement, une seule étape à la fois.
+- Toujours dire toutes les étapes à faire, sans en sauter aucune.
+- Ne jamais déclarer une fonction terminée avant un test réel chez Redouane.
+- Distinguer clairement : préparé, testé côté Muse, et marche réellement sur le PC de Redouane.
+
+### GitHub
+
+- Dépôt privé : `darkonatre/Pandia`.
+- Travail directement sur **`main`**, pas de branches dédiées, choix explicite de Redouane.
+- Une seule copie locale de travail, pas d’accumulation de dossiers de versions.
+- À chaque fois : remplacer l’ancien code, tester, présenter le résultat, attendre l’autorisation explicite, puis pousser.
+- Redouane récupère ensuite par `git pull` ou par le bouton Mettre à jour.
+- Aucun jeton GitHub à donner à Muse : son accès autorisé suffit.
+- Ne jamais mettre de secret, mot de passe, jeton, DLL ou exécutable compilé dans le dépôt.
+
+### Sécurité et autorisations
+
+Demander l’autorisation avant :
+
+- suppression de fichiers importants ;
+- publication de code ;
+- envoi de messages ou documents ;
+- achat ou opération financière ;
+- modification importante du système ;
+- action irréversible.
+
+Ne rien supprimer ni réorganiser dans `D:\dev` sans validation, car ce dossier contient aussi l’installation Python de Pandia, d’anciens fichiers et le prototype Rust.
+
+---
+
+## 3. 14 décembre 2026 — naissance de l’idée
+
+### Le besoin de départ
+
+Redouane veut un lecteur multimédia Windows moderne pour ses films, principalement MKV et MP4, en 720p, 1080p et 4K.
+
+Ses priorités dès le départ :
+
+- lire le maximum de formats et résolutions ;
+- code ultra léger et ultra fluide ;
+- tourner sur le maximum de machines Windows et PC portables modestes ;
+- RAM très faible ;
+- design soigné, sans sacrifier la fluidité ;
+- effets peu coûteux ;
+- mode machine modeste ;
+- caches bornés ;
+- mesure réelle de la RAM ;
+- bibliothèque intégrée façon Apple détectant les vidéos sur SSD et HDD ;
+- reprise de lecture ;
+- petit panda mignon comme logo et mascotte.
+
+Le nom **Pandia** est choisi le 14 décembre 2026 : panda + média.
+
+### Première architecture : Python
+
+La première version est construite en :
+
+- Python ;
+- PySide6 pour l’interface ;
+- libmpv pour la vidéo.
+
+Muse prépare les prompts et travaille avec Gemini pour développer le lecteur de A à Z.
+
+Redouane installe Python 3.14.11 64 bits, place l’archive libmpv dans `D:\dev` et extrait le projet dans `D:\dev\LecteurMkvPro-etape1\LecteurMkvPro`.
+
+La DLL `libmpv-2.dll` est copiée dans le dossier du lecteur, l’environnement Python est créé, PySide6 et python-mpv sont installés.
+
+Premier résultat : le lecteur démarre sous Windows, MP4 et MKV fonctionnent avec image et son.
+
+### Étape 2 Python
+
+Ajouts :
+
+- playlist ;
+- suivant et précédent ;
+- vitesse de lecture ;
+- pistes audio et sous-titres ;
+- thèmes noir et blanc.
+
+Tests validés par Redouane le 14 décembre 2026 :
+
+- playlist ;
+- suivant/précédent ;
+- vitesse ;
+- thème noir/blanc ;
+- pistes audio et sous-titres intégrés sur un MKV 1080p AV1 10 bits avec audio EAC3 5.1 ;
+- changement audio français/anglais ;
+- changement de sous-titres forcés, complets et SDH ;
+- lecture fluide.
+
+Problème relevé : les libellés de sous-titres techniques du type « Full SRT/ASS » ne sont pas clairs.
+
+Correction 2.1 : langue d’abord, type ensuite, par exemple Français, Anglais ou Arabe. Installée et validée. L’étape 2 est alors entièrement validée.
+
+### Étape 3 Python : design, bibliothèque et animations
+
+Redouane demande :
+
+- design Liquid Glass léger ;
+- logo panda ;
+- bibliothèque SSD/HDD ;
+- reprise de lecture ;
+- zone de notification Windows ;
+- choix dans les options : croix égale réduire dans la zone de notification ou fermer complètement ;
+- animations douces façon Apple, environ 120 à 220 ms, désactivables en mode machine modeste ;
+- code épuré, un fichier égale un rôle, zéro code mort.
+
+Le prompt d’étape 3 est envoyé à Gemini. Sa réponse contient de bonnes idées, mais aussi des bugs à corriger avant installation, notamment un import inexistant et des signaux connectés avant la création du moteur.
+
+Un complément animations est aussi demandé à Gemini.
+
+L’étape 3 est intégrée, corrigée et vérifiée : design Liquid Glass léger, bibliothèque, reprise, zone de notification, mode modeste, animations de 130 à 190 ms, logo panda intégré et ancien fichier playlist supprimé.
+
+Retours de Redouane sur captures :
+
+- panda trop petit et trop carré en haut ;
+- panneau latéral invisible sans média ;
+- panneau à intégrer proprement et à cacher pendant la lecture.
+
+### Correction 3.1 : le nom Pandia arrive dans l’application
+
+La correction 3.1 applique :
+
+- le nom **Pandia** ;
+- migration des données locales ;
+- écran d’accueil avec panda en grand ;
+- Playlist, Bibliothèque et Réglages en haut à droite dès l’ouverture ;
+- barre flottante auto-masquée.
+
+Elle est extraite par-dessus le lecteur actuel et lancée sous Windows.
+
+À ce stade, `D:\dev` mélange déjà :
+
+- l’installation Python à ne pas toucher ;
+- le lecteur Python dans un dossier gardant son ancien nom ;
+- d’anciens ZIP et dossiers d’étapes.
+
+Décision : ne rien supprimer avant validation, ménage ensuite une étape à la fois.
+
+### Design de référence
+
+Redouane valide :
+
+- petit panda mignon comme logo et mascotte ;
+- logo version 2 : panda assis tenant un bouton lecture corail, fond crème ;
+- interface harmonieuse aux bords arrondis ;
+- style épuré inspiré d’Apple ;
+- thème noir ou blanc ;
+- vidéo bord à bord ;
+- contrôleur flottant translucide ;
+- panneau latéral Liquid Glass ;
+- modes sombre, clair et automatique dans l’idée de départ ;
+- adaptation légère sous Windows, sans vrai flou temps réel lourd sur la vidéo ;
+- bibliothèque intégrée détectant simplement les vidéos sur SSD/HDD, sans obliger à définir Pandia comme lecteur par défaut de Windows.
+
+### Versions Python 3.2.1, 3.3 et 3.4
+
+- La 3.2.1 est lancée.
+- La 3.3 est installée et filmée par Redouane.
+- La pilule translucide façon IINA est validée dans l’esprit.
+- Reprise, clic droit et plein écran fonctionnent.
+- Défauts relevés :
+  - fantômes du panneau ;
+  - icônes −10/+10 trop petites ;
+  - curseurs carrés ;
+  - récents affichés comme une boîte vide ;
+  - pilule absente en pause plein écran.
+- Une correction 3.4 est préparée, mais pas installée, car le projet change de direction.
+
+---
+
+## 4. 14 décembre 2026 — prototype Rust et dépôt GitHub
+
+### Pourquoi passer à Rust
+
+Après le cahier des charges, Redouane choisit un **prototype séparé Rust + Slint + libmpv**, sans toucher d’abord à la version Python.
+
+Objectifs :
+
+- design plus propre ;
+- fluidité maximale ;
+- application plus légère à terme ;
+- pilule translucide par-dessus la vidéo ;
+- code durable et épuré.
+
+Gemini recommande l’API de rendu OpenGL de libmpv : la vidéo est dessinée sous l’interface Slint, dans le même contexte graphique, avec un repli pour les vieux GPU.
+
+Le prototype compile, `cargo check` passe, et il est livré en ZIP.
+
+### Création du dépôt GitHub
+
+Le dépôt GitHub privé **Pandia** est créé par Redouane et connecté le 14 décembre 2026.
+
+Premiers commits poussés et vérifiés :
+
+- commit initial ;
+- documentation et historique ;
+- version Python 3.4 ;
+- Rust étape 2 et tests ;
+- images du logo et références design.
+
+Git est installé chez Redouane et le dépôt est cloné dans `D:\dev\Pandia`.
+
+Point important : Muse accède au dépôt via la connexion GitHub autorisée, pas directement au PC ni au disque de Redouane. La synchronisation se fait par commits Muse vers GitHub, puis récupération chez Redouane.
+
+### Étape 2 Rust testée en vidéo
+
+L’étape 2 Rust est présente dans `D:\dev\Pandia\rust`.
+
+Redouane copie `libmpv-2.dll` dans ce dossier, compile et lance Pandia chez lui.
+
+Test vidéo réussi :
+
+- poignées rondes film et volume glissables ;
+- temps et pourcentage exacts ;
+- sauts instantanés ;
+- pause et lecture ;
+- icônes dessinées.
+
+Défauts vus sur capture :
+
+- remplissage rouge de la barre film dépassant la poignée ;
+- étiquettes doublées pendant le glissement ;
+- icône engrenage ressemblant à un soleil.
+
+Mesure RAM en lecture MKV 1080p :
+
+- Rust : environ **246 Mo** ;
+- Python : environ **228 Mo**.
+
+La RAM Rust n’est donc pas encore meilleure à ce stade, mais la direction Rust est choisie pour le design, la fluidité et la solidité du code.
+
+Un prototype séparé existe aussi sous `D:\dev\pandia-rust-prototype`. Le vrai dépôt de travail devient `D:\dev\Pandia`.
+
+### Corrections visuelles du 14 décembre au soir
+
+Redouane montre une capture inspirée d’un lecteur macOS et demande le même esprit visuel dans Pandia.
+
+Corrections poussées sur GitHub :
+
+- barre de lecture fine et blanche ;
+- temps restant à droite ;
+- vrai engrenage ;
+- remplissage s’arrêtant exactement sur la poignée.
+
+Redouane récupère par `git pull`, relance Pandia et envoie une capture.
+
+Il valide :
+
+- barre de déplacement ;
+- barre de son ;
+- engrenage.
+
+Il demande ensuite :
+
+- boutons reculer/avancer 10 secondes plus gros et lisibles ;
+- design lecture/pause et recul/avance plus arrondi.
+
+Une nouvelle correction d’icônes est préparée et poussée : −10/+10 plus gros, chiffre 10 lisible, lecture/pause arrondies.
+
+---
+
+## 5. 14 et 15 décembre 2026 — l’agent IA local UFO² et AgentIA
+
+Pendant le développement de Pandia, Redouane demande aussi un assistant IA personnel capable de contrôler réellement Windows. Cette partie explique plusieurs choix ultérieurs, notamment la chaîne de code locale et la méthode de travail avec plusieurs IA.
+
+### Demande initiale
+
+Redouane impose au départ :
+
+- **Microsoft UFO²** comme moteur principal de contrôle de Windows ;
+- ne pas remplacer UFO² sans son accord ;
+- UFO² doit réaliser réellement les actions, pas seulement donner des instructions ;
+- **Ollama** pour exécuter les modèles localement ;
+- modèle multimodal local compatible ;
+- Whisper.cpp pour la dictée française hors ligne ;
+- interface graphique ultra légère ;
+- tout local, sans API payante, sans abonnement ni crédit IA ;
+- installation sur HDD ;
+- optimisation pour sa RTX 3070 8 Go ;
+- consommation minimale de RAM et VRAM ;
+- validation avant actions sensibles ;
+- objectif : un assistant local capable de contrôler Windows sous son autorisation.
+
+Interface souhaitée :
+
+- conversation textuelle en français ;
+- microphone ;
+- bouton pour joindre images et captures ;
+- coller une capture avec Ctrl+V ;
+- bouton pour parcourir les dossiers et choisir des fichiers ;
+- accès aux fichiers locaux avec autorisation.
+
+Exemples de tâches voulues : ouvrir un navigateur et chercher, ouvrir un projet dans VS Code, chercher un fichier, modifier un réglage Windows, analyser une capture, ouvrir une vidéo YouTube, écrire un mail, coder un logiciel.
+
+### Compatibilité UFO² + Ollama vérifiée
+
+Recherches officielles le 14 décembre 2026 :
+
+- UFO² prend officiellement en charge Ollama en local.
+- Configuration dans `config/ufo/agents.yaml`.
+- Modèle visuel possible.
+- Adresse locale `http://127.0.0.1:11434`.
+- UFO demande un contexte d’au moins **20 000 tokens**.
+- Un modèle personnalisé avec contexte 32768 est recommandé.
+- Le support visuel Ollama est qualifié de limité, mais les tests réels prouveront que le modèle reçoit les observations et agit, avec des erreurs de format et d’enchaînement.
+
+Versions vérifiées à l’époque :
+
+- dépôt UFO v3.0.10, contenant UFO² en support long terme et UFO³ Galaxy ;
+- décision : utiliser **UFO²**, pas UFO³ Galaxy ;
+- Ollama 0.40.22 ;
+- Whisper.cpp v1.9.6.
+
+### Installation réalisée
+
+Vérification du PC le 14 décembre 2026 :
+
+- Windows 11 ;
+- Ryzen 5 ;
+- NVIDIA RTX 3070 8 Go de VRAM ;
+- 32 Go de RAM ;
+- SSD C: 238,2 Go libres ;
+- HDD D: 618,1 Go libres ;
+- pilote NVIDIA 621.47 ;
+- Git et Cargo présents ;
+- Python 3.14 de Pandia dans `D:\dev`, à ne pas toucher.
+
+Installation dans `D:\AssistantIA` :
+
+- Ollama portable ;
+- dossier des modèles sur HDD ;
+- serveur Ollama local uniquement, jamais exposé au réseau ;
+- un seul modèle chargé à la fois ;
+- cloud Ollama désactivé ;
+- Python 3.10.11 isolé, car UFO² exige un environnement Python dédié incompatible avec le Python 3.14 de Pandia ;
+- dépôt UFO v3.0.10 cloné ;
+- environnement virtuel Python créé ;
+- toutes les dépendances UFO² installées ;
+- configuration branchée sur Ollama local ;
+- évaluation automatique, MCP et OmniParser distant désactivés ;
+- correctif pour couper le mode réflexion du modèle, qui ralentissait et cassait les réponses JSON.
+
+### Premier modèle : Qwen3.5 4B
+
+Modèle réglé avec contexte 32768 et température 0.
+
+Résultat mesuré :
+
+- environ 3,7 Go ;
+- **100 % GPU** ;
+- rapide ;
+- tient dans les 8 Go de VRAM.
+
+Premier test Bloc-notes : UFO² ouvre le Bloc-notes, mais l’écriture échoue à cause d’un identifiant de fenêtre manquant. Rien n’est tapé ni modifié. Leçon : toujours tester dans un nouvel onglet vide, car le Bloc-notes rouvre d’anciens onglets personnels.
+
+Deuxième test réussi : UFO² écrit exactement « Bonjour Redouane, je suis ton assistant local. » dans un onglet vide. Preuve que UFO² + Ollama + modèle local contrôle réellement Windows.
+
+Test Edge : Edge s’ouvre, nouvel onglet, recherche tapée dans la barre d’adresse, mais arrêt avant Entrée.
+
+Faiblesses du 4B :
+
+- enchaînement fragile ;
+- oublis ;
+- fin de tâche mal gérée ;
+- JSON parfois mal formé ;
+- choix parfois de la mauvaise barre de recherche ;
+- arrêt après saisie sans valider.
+
+### Essai Qwen3.5 9B
+
+Redouane demande l’agent le plus rapide et puissant possible sur sa configuration, sans limite artificielle.
+
+Le 9B est téléchargé et réglé pour tenir au mieux dans la VRAM.
+
+Résultats :
+
+- environ 6,4 Go ;
+- 87 % GPU, le reste en CPU ;
+- mémoire GPU presque pleine ;
+- plus lent par étape ;
+- trois échecs de format JSON : champs manquants, plan dans le mauvais format, syntaxe invalide.
+
+Conclusion : le 9B n’est pas retenu comme modèle quotidien. Le 4B 100 % GPU reste meilleur pour la vitesse.
+
+Recherche demandée par Redouane avec Gemini et sur Internet : forcer le schéma JSON exact d’UFO², revenir au 4B, réduire les attentes et les tours.
+
+### Cahier des charges complet
+
+Redouane envoie ensuite un cahier des charges complet. Il veut arrêter les tests PowerShell et construire directement l’application finale :
+
+- application de bureau autonome, moderne, thème sombre élégant, entièrement en français ;
+- conversation centrale ;
+- microphone ;
+- captures et images ;
+- documents ;
+- tâches en cours et avancement ;
+- actions réalisées, résultats et erreurs ;
+- bouton Stop ;
+- confirmation des actions sensibles ;
+- ouverture depuis le bureau Windows, sans PowerShell ;
+- voix française, réponses vocales, interruption possible ;
+- compréhension visuelle des captures et des applications ;
+- UFO² en arrière-plan comme moteur de contrôle ;
+- PowerShell contrôlé par l’agent, pas piloté par Redouane ;
+- utilisation des sessions déjà ouvertes dans Edge quand c’est possible ;
+- collaboration avec Gemini via sa session navigateur ;
+- développement logiciel autonome souhaité ;
+- GitHub comme stockage principal des versions, push seulement après autorisation ;
+- ne jamais prétendre avoir fait une action non réellement effectuée.
+
+### Application AgentIA construite
+
+Une première version complète AgentIA est construite et lancée chez Redouane le 15 décembre 2026 à 00 h 06 : interface sombre française, modèle local et moteur UFO² au vert.
+
+Fonctions réelles :
+
+- chat français avec modèle local ;
+- images et captures par bouton et Ctrl+V ;
+- fichiers texte joints ;
+- mode Action UFO² avec journaux en direct et bouton Stop ;
+- mode Commande avec confirmation pour les actions sensibles ;
+- actions rapides ;
+- voix française via Edge, avec limite honnête : pas encore 100 % hors ligne avant Whisper local.
+
+### Problèmes rencontrés dans AgentIA
+
+Itérations v1.1 à v1.9 :
+
+- Edge ne s’ouvrait pas, UFO² demandait la requête suivante dans la console et plantait sur fin d’entrée.
+- Le modèle choisissait une commande Linux invalide sous Windows pour lancer Edge.
+- La fenêtre AgentIA distrayait le modèle visuel.
+- Recherche tapée mais Entrée oubliée.
+- Recherche tapée dans la grande barre centrale Microsoft au lieu de la barre d’adresse.
+- Cause racine trouvée : le prompt interne d’UFO² imposait d’utiliser la barre centrale et de ne pas utiliser la barre d’adresse.
+- Correction du prompt interne avec sauvegarde, activation de l’envoi par Entrée.
+- Architecture hybride validée : ce qui est prévisible est fait directement par l’application, UFO² vérifie, lit, clique et continue pour les cas complexes.
+- Recherche météo réussie et rapide le 15 décembre à 00 h 43.
+- Steam ne se lançait pas : correction par lancement direct des applications connues.
+- Chrome et Epic Games posent encore problème : ajout d’un inventaire des logiciels du PC et de lancements directs.
+
+Leçon durable : **ce qui est prévisible doit être déterministe dans l’application ; le modèle visuel sert de secours intelligent, pas de chemin principal fragile.**
+
+### Muse et Gemini cerveaux, agent local bras
+
+Redouane comprend que le modèle local ne codera jamais comme Muse et lui codent Pandia, et que cela prend un temps énorme.
+
+Nouvelle architecture validée :
+
+1. Muse et Gemini réfléchissent, cherchent et préparent la tâche ou le code.
+2. Une file de tâches privée passe par GitHub.
+3. AgentIA récupère la tâche sur le PC.
+4. Redouane autorise la tâche.
+5. UFO² exécute sur Windows.
+6. Le résultat et les journaux remontent.
+7. Muse lit, corrige avec les autres IA si blocage, puis enchaîne.
+
+Un dépôt privé dédié aux tâches est créé. Une première tâche réussit le 15 décembre à 01 h 23 : demande d’autorisation chez Redouane, Steam ouvert, résultat publié et lu par Muse. La boucle cerveaux-bras est fermée.
+
+Incident de sécurité : un premier jeton d’accès limité a été visible dans une capture. Il a été supprimé et régénéré. Sa valeur n’est pas conservée et ne doit jamais être réutilisée. Plus tard, la règle devient simple : aucun jeton à donner à Muse pour Pandia.
+
+### Conseil des IA et itérations AgentIA v2 à v3.2
+
+Le conseil s’élargit : Gemini au quotidien, ChatGPT, DeepSeek, Mistral, Grok, puis Claude selon disponibilité.
+
+Décisions et ajouts :
+
+- recettes d’actions réussies rejouées directement sans UFO² ;
+- bouton Mettre à jour dans AgentIA ;
+- redémarrage automatique après mise à jour ;
+- sites et navigateurs nommés ;
+- inventaire des logiciels du PC, d’abord 134 logiciels ;
+- noms approximatifs tolérants, par exemple une demande mal orthographiée d’Epic Games Launcher finit par lancer le bon logiciel ;
+- micro en bascule clic/re-clic, sans arrêt automatique sur silence ;
+- inventaire complet multi-sources, 216 logiciels dont Xbox, lancée avec succès ;
+- fin immédiate après ouverture simple réussie, sans vérification UFO² inutile ;
+- actions rapides retirées à la demande de Redouane ;
+- voix française plus douce avec sélecteur ;
+- débat allègement : cible environ 1200 lignes, refus des cibles trop basses qui supprimeraient les fonctions utiles ;
+- v3.2 allégée publiée, mais installation chez Redouane jamais confirmée avant le changement de direction.
+- Whisper local préparé, jamais installé chez Redouane.
+
+Débat réécriture AgentIA en Rust : **0/5 pour une réécriture complète**. Python reste pour AgentIA, Rust pour Pandia. Cette décision sera dépassée quelques heures plus tard par la suppression d’AgentIA.
+
+---
+
+## 6. 15 décembre 2026 au matin — suppression UFO² et virage code local
+
+### Le constat de Redouane
+
+Redouane juge UFO² :
+
+- trop lourd ;
+- trop lent ;
+- inadapté pour développer du code efficacement.
+
+Il veut repartir sur une base saine pour coder, notamment Pandia en Rust :
+
+- VS Code ;
+- extension de code ;
+- Ollama local gratuit ;
+- GitHub ;
+- Muse comme cerveau stratégique qui conçoit, prépare les prompts et supervise.
+
+Muse propose d’abord de ne rien supprimer avant d’avoir prouvé la nouvelle chaîne. Redouane impose ensuite la suppression immédiate complète d’UFO², d’AgentIA et des anciens gros modèles, en gardant Ollama, VS Code, l’extension de code, Rust, Cargo et Git.
+
+### Suppression exécutée
+
+Supprimés le 15 décembre 2026 :
+
+- contenu d’UFO² ;
+- AgentIA ;
+- Python 3.10 dédié ;
+- caches et dossiers temporaires de l’ancien assistant ;
+- anciens modèles Qwen3.5 ;
+- fichiers d’installation devenus inutiles.
+
+Aucun Conda n’est trouvé.
+
+Restent dans `D:\AssistantIA` :
+
+- `ollama` ;
+- `modeles` ;
+- un dossier `UFO` vide verrouillé par un processus, à supprimer après redémarrage s’il existe encore.
+
+Rust, Cargo et Git sont vérifiés intacts.
+
+Règle durable : **ne pas réinstaller UFO² ni AgentIA sans l’accord de Redouane.**
+
+### VS Code, Roo Code abandonné, Cline installé
+
+- VS Code 1.149.1 installé.
+- VS Code mis en français à la demande de Redouane.
+- Roo Code cherché : extension introuvable, projet fermé en mai 2026 selon la recherche web, page Marketplace en 404.
+- Décision : ne pas installer une copie abandonnée, installer **Cline**, agent de code VS Code maintenu, modes Plan et Act, compatible Ollama local gratuit.
+- Cline v4.1.28 installé.
+- rust-analyzer installé.
+- Connexion GitHub dans VS Code non confirmée, bouton inopérant ; contournement par `git pull`, qui fonctionne.
+
+### Échec qwen2.5-coder 7b dans Cline
+
+Modèle téléchargé, environ 4,7 Go, 100 % GPU, contexte 16384.
+
+Problèmes successifs :
+
+- modèle non enregistré dans les réglages, erreur de démarrage ;
+- tâche Plan bloquée ;
+- tâche Act terminée avec réponse vide ;
+- JSON mal formé ;
+- règles anti-JSON essayées ;
+- réponse bouclée ;
+- charabia de code ;
+- boucle dégénérée massive avec répétitions.
+
+Conclusion définitive : **qwen2.5-coder:7b est trop faible comme agent Cline**. Il ne doit pas être réutilisé dans ce rôle.
+
+### Échec qwen2.5-coder 14b dans Cline
+
+Modèle téléchargé, environ 9 Go.
+
+Essais :
+
+- contexte 8192, puis correction à 32768 car la documentation Cline/Ollama demande au moins 32K ;
+- option Use Compact Prompt cherchée, puis découverte qu’elle n’existe pas dans Cline 4.1.28 ;
+- règles `.clinerules` copiées dans le bon dossier, puis supprimées car elles forcent un ancien format XML et nuisent à Cline récent ;
+- fournisseur Ollama natif et fournisseur OpenAI Compatible essayés ;
+- le modèle émet des appels d’outils en texte JSON ou XML, mais Cline ne les exécute pas et marque la tâche terminée sans réponse.
+
+Redouane demande d’arrêter de tourner en rond et d’expliquer le problème à Gemini et ChatGPT, captures à l’appui.
+
+### Consultation Gemini + ChatGPT et solution qwen3:8b
+
+Accords Gemini et ChatGPT :
+
+- le JSON d’outil arrive en texte au lieu d’un vrai appel d’outil structuré ;
+- Cline termine donc sans exécuter ;
+- les règles XML ne peuvent pas corriger la cause ;
+- changer de fournisseur ne corrige pas la cause ;
+- il faut changer de modèle et/ou d’outil ;
+- le 14b à grand contexte est inadapté aux 8 Go de VRAM.
+
+Désaccord :
+
+- Gemini propose d’abandonner Cline pour un autre outil avec un modèle plus léger.
+- ChatGPT propose de garder Cline et de changer de modèle pour **qwen3:8b**, contexte 16384, avec test d’appel d’outil avant Pandia.
+
+Verdict Muse : suivre ChatGPT, garder VS Code + Cline, changer le modèle, prouver les outils avant de toucher Pandia.
+
+Résultat chez Redouane :
+
+- `qwen3:8b` téléchargé, environ 5,2 Go ;
+- test API réussi : vrai champ d’appel d’outil présent ;
+- Cline reconfiguré : fournisseur Ollama natif, adresse locale, clé vide, modèle `qwen3:8b`, contexte 16384, mode Act ;
+- lecture de `Cargo.toml` réussie et résumée en français ;
+- bascule sur le vrai dépôt `D:\dev\Pandia`, propre et synchronisé ;
+- Cline liste les sources, lit `rust/Cargo.toml`, lance lui-même `cargo check`, réussi en 0,76 seconde.
+
+**Chaîne VS Code + Cline + qwen3:8b prouvée de bout en bout sur le vrai dépôt Pandia.**
+
+Limite pratique : Ollama ne tourne pas toujours en arrière-plan. Il a dû être relancé manuellement depuis son dossier, en fenêtre cachée, avant que Cline réponde.
+
+### Accès GitHub et flux de travail tranchés
+
+Redouane demande s’il peut donner un jeton comme pour l’ancien projet, et connecter Muse directement à VS Code.
+
+Consultation Gemini + ChatGPT, consensus :
+
+- aucun nouveau jeton ni clé API nécessaire ;
+- l’accès GitHub déjà autorisé à Muse suffit ;
+- pas de connexion directe de Muse au VS Code du PC ;
+- GitHub est le point de passage ;
+- Muse pousse, Redouane récupère et teste, retour, correction ;
+- Cline local en complément pour petites retouches, jamais en même temps que Muse sur les mêmes fichiers ;
+- autorisation explicite avant push ;
+- aucun secret dans le dépôt.
+
+Les IA recommandaient des branches dédiées. Redouane tranche autrement :
+
+- **travail directement sur `main`** ;
+- pas de branche dédiée ;
+- à chaque fois remplacer l’ancien code ;
+- tester dessus ;
+- valider à l’écran.
+
+Ce flux est enregistré et appliqué depuis.
+
+---
+
+## 7. 15 décembre 2026 après-midi — design Nano Banana et bouton Mettre à jour
+
+### Demande du bouton Mettre à jour
+
+Redouane demande un bouton temporaire dans Pandia pour que Muse pousse le code sur GitHub et qu’il ait seulement à cliquer Mettre à jour.
+
+Il précise :
+
+- après mise à jour, Pandia doit se redémarrer tout seul ;
+- à côté du bouton, la version exacte en cours.
+
+Proposition validée :
+
+- bouton Mettre à jour visible ;
+- vérification GitHub `main` ;
+- téléchargement du nouveau code ;
+- compilation ;
+- relance automatique ;
+- message clair pendant l’opération ;
+- limite honnête : version temporaire de développement, possible chez Redouane car le code source et les outils de compilation sont sur son PC ; distribution future par installeur téléchargé, sans compilation chez les utilisateurs ;
+- aucun push sans accord.
+
+Consultation du conseil : accord pour vérifier qu’il n’y a pas de modifications locales, comparer la version locale et GitHub, afficher « déjà à jour » si identiques, compiler avant fermeture ou via assistant détaché, garder l’ancienne version si échec, aucune dépendance lourde, un fichier dédié à la mise à jour, version affichée avec code court GitHub.
+
+Risque principal identifié dès le départ : sous Windows, l’exécutable en cours est verrouillé pendant la compilation. Parade retenue : copie temporaire de l’assistant, fermeture de Pandia, attente de sa disparition, récupération du code, compilation, relance, ancienne version relancée si échec, journal d’erreur.
+
+### Image Nano Banana : le design exact voulu
+
+Redouane envoie une image générée sur Nano Banana et dit que c’est exactement le design voulu pour Pandia, à reproduire au maximum, en la montrant aux autres IA.
+
+Design lu sur l’image :
+
+- barre latérale gauche translucide : En cours, Bibliothèque, Vidéos, Téléchargements, Favoris ;
+- barre supérieure : logo et nom à gauche, pilule bleue Mettre à jour avec version en haut à droite ;
+- vidéo plein cadre ;
+- pilule de verre flottante en bas : progression fine bleue, titre et temps à gauche, contrôles centraux recul 10 s, précédent, pause ronde, suivant, avance 10 s, icônes à droite.
+
+Consultation design avec image jointe quand possible.
+
+Consensus :
+
+- pas de vrai flou de fond natif simple en Slint ;
+- translucidité dense, bordure blanche faible, dégradé et ombre légère ;
+- vidéo libmpv sous l’interface, même contexte OpenGL ;
+- mise à jour en première étape ;
+- animations de 120 à 220 ms limitées à l’opacité, la position et le fond ;
+- aucun redessin de l’interface à chaque image vidéo ;
+- temps affiché de façon économe ;
+- décodage matériel prudent ;
+- aucune copie vidéo par le processeur à chaque image ;
+- icônes vectorielles.
+
+Plan par étapes testables :
+
+1. bouton Mettre à jour, version exacte, redémarrage automatique ;
+2. barre supérieure et pilule de contrôles façon image ;
+3. barre latérale bibliothèque ;
+4. finitions animations et fluidité.
+
+---
+
+## 8. Versions Pandia 0.2.3 à 0.3.3, étape par étape
+
+### 0.2.3 — bouton Mettre à jour et version exacte
+
+Implémentée, testée côté Muse, poussée sur `main` après accord de Redouane.
+
+Contenu :
+
+- version 0.2.3 ;
+- version exacte affichée avec code court GitHub ;
+- pilule Mettre à jour sur l’accueil et dans le menu engrenage ;
+- refus si modifications locales ;
+- vérification GitHub ;
+- assistant temporaire copié hors du dossier du programme ;
+- fermeture de Pandia ;
+- récupération du code en avance rapide seulement, jamais de fusion surprise ;
+- compilation release ;
+- relance automatique ;
+- ancienne version relancée si échec ;
+- journal de mise à jour ;
+- DLL libmpv jamais touchée, jamais de nettoyage Git destructeur ;
+- aucune dépendance nouvelle ;
+- tests verts côté Muse.
+
+Redouane installe manuellement la 0.2.3 par récupération GitHub et compilation, puis envoie des captures : accueil avec tuiles, pilule Mettre à jour 0.2.3, lecture en cours.
+
+### Redirection design : plus de tuiles, lecteur direct
+
+Redouane précise alors clairement :
+
+- vérifier qu’on travaille toujours en Rust, très important ;
+- le premier menu avec tuiles, il n’en veut plus ;
+- arriver directement dans le lecteur, comme l’image Nano Banana ;
+- fond noir avec petit panda sans vidéo ;
+- même design exactement, au maximum ;
+- en lecture, souris en haut fait réapparaître la barre supérieure ;
+- si certaines choses sont impossibles sous Windows, comme le vrai Liquid Glass, ce n’est pas grave ;
+- travailler avec DeepSeek, Gemini, Grok, Mistral et Claude, tous ;
+- pour les IA sans accès image, décrire exactement l’image dans le prompt ;
+- une fois le code écrit, le vérifier aussi avec les autres IA ;
+- objectif : code le plus propre possible.
+
+Consultation de six IA, image jointe quand possible, description détaillée sinon. Cinq réponses obtenues, une IA bloquée par sa limite gratuite.
+
+Consensus :
+
+- un seul écran lecteur dès l’ouverture ;
+- supprimer réellement l’accueil à tuiles et son code mort ;
+- conserver moteur libmpv et bouton Mettre à jour ;
+- vidéo plein cadre en couche basse, barres en surimpression ;
+- fond noir et panda centré sans vidéo ;
+- barres visibles en pause, menu ouvert ou sans vidéo ;
+- masquage automatique seulement en lecture ;
+- translucidité dense, pas de flou temps réel coûteux ;
+- accent bleu, panneaux sombres, bordure blanche faible ;
+- masquage en 2 à 3 secondes, réapparition immédiate au mouvement, fondu court, curseur masqué ;
+- barres masquées non cliquables ;
+- état centralisé, un fichier égale un rôle ;
+- pièges libmpv à éviter : copie processeur par image, redessin permanent, mauvais contexte graphique, position relue trop souvent.
+
+### 0.2.4 — lecteur direct design Nano Banana
+
+Implémentée sans push d’abord, puis relue par les IA.
+
+Contenu visible :
+
+- ouverture directe dans le lecteur, fond noir, grand panda au centre, bouton bleu Ouvrir une vidéo ;
+- barre latérale gauche translucide : En cours actif, Bibliothèque, Vidéos, Téléchargements, Favoris ;
+- sections non encore fonctionnelles affichant « Bientôt » ;
+- barre supérieure interne : logo et Pandia à gauche, pilule Mettre à jour 0.2.4 à droite ;
+- lecture vidéo plein cadre ;
+- pilule de verre flottante en bas, progression fine bleue, titre et temps à gauche, contrôles centraux, volume et icônes à droite ;
+- précédent, suivant, image dans l’image et playlist en statut « Bientôt » ;
+- sous-titres, audio et engrenage ouvrent le menu existant ;
+- masquage automatique après 2,5 secondes en lecture ;
+- ouverture fichier, lecture, pause, déplacement glissable, volume, muet, vitesse, pistes, plein écran, clic droit, double-clic et raccourcis conservés ;
+- accueil à tuiles et code mort supprimés ;
+- tests verts côté Muse.
+
+Limites annoncées : non testé sous Windows, barre de titre Windows native conservée, pas de vrai flou, sections latérales et quelques icônes sans fonction réelle.
+
+#### Relecture IA 0.2.4
+
+Gemini et Claude lisent les trois fichiers principaux. DeepSeek et Mistral refusent le fichier d’interface Slint et relisent le Rust. ChatGPT, bloqué par sa limite d’import, refuse d’inventer une relecture sans fichiers.
+
+Problèmes signalés puis corrigés :
+
+- demandes de redessin trop nombreuses pendant la vidéo ;
+- état de lecture mort ou redondant ;
+- fonctions mortes à supprimer ou brancher ;
+- raccourcis et plein écran bloqués sans vidéo ;
+- notice « Bientôt » jamais effacée ;
+- double lancement possible de la mise à jour ;
+- volume à zéro confondu avec muet ;
+- impossible d’ouvrir un autre fichier pendant la lecture ;
+- aucune gestion de fin de fichier ;
+- vitesse désynchronisée entre fichiers ;
+- glissement bloqué si annulé ;
+- clic dans la marge du menu qui le ferme ;
+- pilule illisible en fenêtre étroite ;
+- saut de poignée après déplacement ;
+- silence si libmpv est absent.
+
+Corrections appliquées, tests verts, présentation à Redouane, accord, push sur `main`.
+
+#### Premier échec réel du bouton Mettre à jour
+
+Redouane clique Mettre à jour depuis la 0.2.3 : l’application ne se relance pas.
+
+Il demande de forcer le lancement. Capture envoyée : ancien accueil à tuiles encore visible, pilule 0.2.3, statut « Déjà à jour ».
+
+Interprétation : le code 0.2.4 est bien téléchargé chez lui, mais la compilation ou la relance a échoué, l’ancien programme tourne toujours, et comme le code local est déjà à jour, le bouton ne relance rien.
+
+Compilation manuelle demandée, avec journal de mise à jour.
+
+Captures suivantes : nouvel écran 0.2.4 sans vidéo et en lecture. Redouane dit que c’est parfait, beau, nickel, et demande de continuer toujours de la même manière : prompt, parler avec les IA, battle royale, analyser tous les codes, meilleur code poussé.
+
+Défauts notés malgré la validation :
+
+- pilule Mettre à jour trop large ;
+- barre latérale recouvrant le bord gauche de la vidéo en lecture.
+
+Redouane rappelle :
+
+- toujours en Rust ;
+- idée externe intéressante à refaire en Rust ;
+- toujours esprit Apple/macOS épuré ;
+- barres trop lentes à se fermer, laisser uniquement le film plus tôt ;
+- clic gauche sur la vidéo égale play/pause.
+
+### Battle royale recherche des lecteurs fluides
+
+Consultation Gemini, DeepSeek, Mistral, Claude et ChatGPT. Quatre réponses obtenues, Claude bloqué par sa limite gratuite.
+
+Idées retenues :
+
+- masquage total des barres en lecture, esprit mpv et IINA ;
+- pilule Mettre à jour compacte, dimensionnée par son contenu ;
+- barre latérale repliée hors de la zone vidéo en lecture ;
+- accueil sans tuiles, fond noir et panda, aucun scan ni miniature au démarrage ;
+- pilule basse légère ;
+- interface pilotée par les événements libmpv plutôt que par interrogation permanente ;
+- vidéo en fond pleine fenêtre, interface en surimpression, aucun déplacement de la vidéo quand les barres apparaissent ;
+- ne pas copier les grosses interfaces de VLC ou PotPlayer, ni porter IINA tel quel ;
+- mesurer mémoire réelle, images perdues, processeur, carte graphique, démarrage froid et stabilité longue.
+
+### 0.2.5 — masquage rapide, clic vidéo, pilule compacte, mise à jour robuste
+
+Contenu :
+
+- pilule Mettre à jour compacte, largeur selon contenu, alignée à droite ;
+- barre latérale, barre supérieure et pilule basse glissant hors écran en 160 ms ;
+- vidéo plein cadre sans bord mangé quand les barres sont masquées ;
+- masquage après **1,8 seconde** au lieu de 2,5 ;
+- réapparition immédiate au mouvement, curseur masqué, éléments masqués non cliquables ;
+- **clic gauche simple sur la vidéo : play/pause**, différé de 220 ms pour laisser le double-clic plein écran annuler l’action simple ;
+- design Nano Banana conservé ;
+- aucune dépendance nouvelle ;
+- tests verts.
+
+Relecture Gemini et DeepSeek, corrections :
+
+- survol de la pilule pouvant dériver et bloquer le masquage ;
+- activité souris à réarmer après clic et relâchement des curseurs ;
+- Espace et bouton play/pause annulent le clic différé ;
+- double-clic après fermeture du menu ne doit pas basculer le plein écran par surprise ;
+- pilule Mettre à jour bornée avec texte tronqué proprement ;
+- fin de fichier ne doit pas repartir en arrière ;
+- vitesse réaffirmée de façon fiable à l’ouverture ;
+- minuteur allégé hors lecture ;
+- factorisations et constante partagée ;
+- fuite volontaire unique du rappel libmpv documentée pour éviter un accès mémoire invalide.
+
+#### Correction du bouton bloqué « Déjà à jour »
+
+Avant présentation finale, le vrai échec vécu par Redouane est corrigé :
+
+- ancienne vérification : seulement code local contre GitHub ;
+- après téléchargement réussi mais compilation ou relance échouée, les deux étaient égaux, donc bouton bloqué sur « Déjà à jour » avec ancien exécutable ;
+- aucun journal d’étape suffisant ;
+- Git et Cargo dépendaient entièrement du chemin système de la session.
+
+Nouvelle décision en trois voies :
+
+1. déjà à jour ;
+2. GitHub a avancé : télécharger et compiler ;
+3. code déjà téléchargé mais exécutable plus ancien : recompiler seulement.
+
+Ajouts :
+
+- journal complet borné, avec étapes, sorties et erreurs exactes ;
+- échec visible au démarrage suivant, avec invitation à recliquer ;
+- attente de fermeture bornée à 60 secondes ;
+- numéro de processus comparé exactement ;
+- assistant copié sous nom unique ;
+- recherche de Git et Cargo aussi dans leurs emplacements connus ;
+- dossiers de travail explicites ;
+- tests du cas réel 0.2.3 vers 0.2.4.
+
+Présentation, accord de Redouane, push 0.2.5 sur `main`.
+
+Test chez Redouane : l’application ne se relance toujours pas après clic depuis la 0.2.4, car c’est encore l’ancien bouton 0.2.4 qui tourne. Installation manuelle une fois, puis capture 0.2.5 installée, pilule compacte, lecture en cours.
+
+Redouane envoie aussi un guide d’optimisation lecteur média Windows : décodage matériel, zéro copie, fil d’interface libre, mémoire et caches intelligents, animations limitées à la position et l’opacité, profilage, transparences coûteuses à éviter sur la vidéo, mesures processeur et carte graphique.
+
+Il demande : pilule du bas exactement comme l’image Nano Banana, même nombre d’icônes, supprimer les icônes inutiles.
+
+### 0.2.6 — pilule Nano Banana à 10 icônes
+
+Battle royale avec image et guide d’optimisation. Gemini et DeepSeek reçoivent les fichiers, Mistral est bloqué par sa limite, ChatGPT répond en texte seul.
+
+Consensus :
+
+- 10 emplacements visibles, 5 au centre et 5 à droite ;
+- supprimer volume, curseur, dossier et engrenage de la pilule ;
+- volume par molette, clavier et menu ;
+- ouvrir par raccourci, réglages par menu ;
+- décodage matériel prudent ;
+- zéro copie vidéo ;
+- fil d’interface libre ;
+- animations position et opacité seulement ;
+- mesurer décodage vidéo, processeur et fluidité.
+
+Implémentation 0.2.6 :
+
+- centre : recul 10 s, précédent, pause disque blanc, suivant, avance 10 s ;
+- droite : sous-titres, Aa audio, image dans l’image, playlist, plein écran ;
+- titre et temps à gauche, progression fine bleue en haut de la pilule ;
+- précédent, suivant, image dans l’image et playlist en « Bientôt » ;
+- volume, curseur, dossier et engrenage retirés de la pilule, fonctions conservées par molette, flèches, touche muet, menu clic droit et raccourcis ;
+- retour éphémère du pourcentage de volume ;
+- tests verts.
+
+Relecture Gemini et DeepSeek, corrections : fermeture du menu hors lecture, raccourci réglages plus fiable, minuteur allégé, fin de fichier, clic différé annulé à l’ouverture, déplacement borné, libellé son coupé, garde audio, seuil double-clic, factorisation de la pilule, suppression de code mort.
+
+Accord, push 0.2.6.
+
+Test chez Redouane : clic Mettre à jour depuis la 0.2.5, application toujours pas relancée.
+
+Journal envoyé par Redouane, très utile :
+
+- le bouton 0.2.5 voit bien la nouvelle version ;
+- décision télécharger et compiler ;
+- assistant lancé ;
+- attente du numéro de processus ;
+- échec : Pandia toujours ouvert après 60 secondes, mise à jour abandonnée, rien touché.
+
+Interprétation : le bouton réparé voit la nouveauté et lance l’assistant, mais Pandia ne se ferme pas. Compilation manuelle.
+
+Capture 0.2.6 en lecture. Retours de Redouane :
+
+- molette volume marche ;
+- clic gauche play/pause marche ;
+- double-clic plein écran marche ;
+- recul et avance 10 s marchent ;
+- il veut quand même une petite barre de volume à glisser, logique pour quelqu’un qui ne connaît pas la molette ;
+- pilule trop petite et illisible même sur écran 24 pouces ;
+- icônes de droite minuscules ;
+- Aa et bouton sous-titres font la même chose ;
+- précédent et suivant à côté de play ne servent à rien sans playlist visible ;
+- titre de fichier complet tronqué ;
+- menu vitesse ridicule : seulement 0,5× et 0,75× proposés.
+
+### 0.2.7 — pilule lisible, barre volume, vitesse complète
+
+Battle royale avec capture 0.2.6 et référence Nano Banana.
+
+Consensus :
+
+- pilule plus haute et lisible ;
+- curseur volume permanent ;
+- supprimer précédent et suivant tant qu’aucune playlist visible n’existe ;
+- finir le doublon Aa/sous-titres ;
+- menus séparés ;
+- vitesse en 6 choix, menu entier visible ;
+- assistant de mise à jour vérifié avant fermeture, interface non bloquée, fermeture propre, journalisation.
+
+Implémentation 0.2.7 :
+
+- pilule hauteur 84 px, progression plus visible, titre et temps lisibles ;
+- centre uniquement recul 10 s, pause disque 44 px, avance 10 s ;
+- précédent et suivant supprimés ;
+- droite : volume/muet, curseur volume permanent, sous-titres, bouton Audio distinct, vitesse 1×, image dans l’image, playlist, plein écran ;
+- icônes et cibles tactiles agrandies ;
+- menus séparés sous-titres et audio ;
+- vitesse menu entier, 6 choix, lignes lisibles, choix actif coché ;
+- raccourcis vitesse ;
+- mise à jour : après lancement de l’assistant, journalisation, masquage fenêtre, demande de fermeture, filet de sortie forcée si la boucle reste bloquée ;
+- tests verts.
+
+Relecture : DeepSeek trouve un bug important, sous-titres « Désactivés » n’envoyait rien au lecteur. Autres corrections : volume avant muet préservé, index vitesse normale en constante, hauteur de menu, nettoyage des anciens assistants, survol, déplacement en fin de fichier, tests durée zéro et valeur invalide.
+
+Accord, push 0.2.7. Avertissement honnête : la fermeture forcée est dans la 0.2.7, mais la 0.2.6 installée bloquerait encore, donc installation manuelle une fois.
+
+Captures 0.2.7 en lecture. Retours de Redouane :
+
+- vitesse parfaite ;
+- Audio parfait pour choisir la langue ;
+- sous-titres parfaits ;
+- barre de son marche ;
+- clic écran play/pause marche ;
+- recul et avance 10 s marchent ;
+- plein écran marche ;
+- les deux boutons à droite de 1×, image dans l’image et playlist, ne servent à rien : à supprimer ;
+- Bibliothèque, Vidéos, Téléchargements et Favoris à gauche ne fonctionnent pas encore ;
+- pilule bonne taille, mais icônes 10 s pas terribles : cercle sur le numéro 10, pas très lisible ;
+- titre du film seulement en nom propre, par exemple Clayface 2026, pas le nom de fichier complet.
+
+### 0.2.8 — arc 10 lisible, titre propre, bibliothèque réelle
+
+Battle royale avec captures 0.2.7 et boutons à supprimer.
+
+Consensus :
+
+- supprimer image dans l’image et playlist ;
+- garder les acquis 0.2.7 ;
+- boutons ±10 s lisibles sans chiffre mordu ;
+- titre par fonction pure, étiquettes techniques coupées ;
+- barre latérale réelle sans tuiles, liste façon Finder ;
+- scan léger hors interface, index local, reprise de position.
+
+Redouane corrige un point important :
+
+- il n’a pas demandé d’effacer le cercle autour de −10 s et +10 s ;
+- il veut un cercle ou arc plus gros autour d’eux ;
+- aucune superposition sur le chiffre ;
+- ensemble harmonieux ;
+- animation quand on appuie.
+
+Il demande aussi un audit du cumul de code et le retrait de l’ancien code inutile.
+
+Implémentation 0.2.8 :
+
+- image dans l’image et playlist supprimés, icônes et rappel « Bientôt » retirés ;
+- gardés volume, sous-titres, Audio, vitesse 1×, plein écran ;
+- boutons −10/+10 : grand arc ouvert autour du chiffre 10 centré et lisible, flèche dans le sens du saut, rotation de l’arc et impulsion d’échelle à l’appui ;
+- titre propre testé :
+  - nom technique complet devient **Clayface 2026** ;
+  - séries saison/épisode reconnues ;
+  - étiquettes coupées, année gardée ;
+  - titres commençant par une année et titres avec tiret ou accents préservés ;
+- barre latérale réelle, nouveau module bibliothèque, aucune dépendance nouvelle :
+  - panneau liste, titre propre, source et taille, reprise, cœur favori, clic pour ouvrir ;
+  - En cours retourne au lecteur ;
+  - ouverture du panneau met le film en pause ;
+  - scan hors interface, métadonnées seulement, profondeur et nombre d’entrées bornés, dossiers cachés ignorés, dédoublonnage, tri par titre ;
+  - Bibliothèque égale dossiers Windows Vidéos et Téléchargements à ce stade ;
+  - favoris et reprises persistés dans le dossier de données Pandia, écriture atomique ;
+  - reprise sauvegardée régulièrement, à la fermeture et avant changement de film ;
+  - reprise restaurée si position utile et pas quasi finie, effacée en fin de film ;
+- audit code mort : anciennes icônes, rappels et doublons supprimés ou factorisés ;
+- tests verts.
+
+Limites annoncées : dossiers Windows par défaut seulement, dossiers connus déplacés sur autre disque non suivis, rendu de l’arc, cœur, panneau et reprise réelle à valider sous Windows.
+
+Relecture Gemini et DeepSeek, corrections :
+
+- sauvegarde de reprise dès le clic Mettre à jour ;
+- filet de sortie seulement si boucle bloquée ;
+- favoris disparus filtrés à l’affichage mais conservés en stockage ;
+- chemins normalisés accents, séparateurs et casse ;
+- volume et muet cohérents ;
+- scan invalidé si favori changé pendant le scan ;
+- scan borné aussi en dossiers sans vidéo ;
+- code mort JSON fusionné ;
+- propriété d’interface dupliquée supprimée ;
+- pistes périmées avec repli.
+
+Accord, push 0.2.8.
+
+Test chez Redouane : clic Mettre à jour depuis la 0.2.7, mise à jour téléchargée mais application toujours pas relancée.
+
+Redouane demande d’arrêter de deviner et de chercher la solution avec les autres IA sur Internet, GitHub, Reddit et Stack Overflow.
+
+### Diagnostic mise à jour : le Job Object de Cargo
+
+Recherche web et consultation Gemini, DeepSeek et ChatGPT.
+
+Diagnostic convergent :
+
+- l’architecture assistant séparé, attente, téléchargement, compilation et relance est proche de celle d’outils connus ;
+- le point faible est le lancement par `cargo run` ;
+- Cargo place son arbre de processus Windows dans un **Job Object** ;
+- un enfant rejoint ce groupe sauf sortie explicite autorisée ;
+- le mode détaché ne détache que la console, il ne sort pas du groupe ;
+- seul le drapeau de sortie du groupe peut en sortir, si Windows l’autorise ;
+- le groupe peut terminer tout l’arbre à la fermeture ;
+- causes probables : assistant tué avec l’arbre Cargo, relance prisonnière du groupe, flux hérités, attente fragile, compilation sur exécutable verrouillé, antivirus sur copie temporaire.
+
+Architecture recommandée :
+
+- assistant avec sortie du groupe et nouveau groupe de processus ;
+- flux standard fermés ;
+- repli journalisé si sortie refusée ;
+- preuve de vie de l’assistant avant fermeture de Pandia ;
+- attente de la mort réelle du parent ;
+- compilation en dossier séparé ;
+- remplacement de l’exécutable avec sauvegarde et restauration ;
+- relance vérifiée vivante avant de déclarer le succès ;
+- journal complet avec numéros de processus et erreurs.
+
+### 0.2.9 — assistant libéré du groupe, relance vérifiée
+
+Implémentation :
+
+- fonction unique de lancement détaché pour assistant et relance ;
+- sortie du Job Object demandée, nouveau groupe, mode détaché, flux fermés ;
+- repli journalisé sans sortie si Windows refuse ;
+- preuve de vie : l’assistant écrit son numéro de processus dès le démarrage, Pandia attend cette preuve avant de se fermer ;
+- sans preuve, mise à jour annulée et Pandia reste ouvert ;
+- compilation en dossier séparé, plus sur l’exécutable cible ;
+- ancien exécutable sauvegardé, nouveau copié puis renommé, restauration si échec ;
+- relance par chemin absolu, nouveau numéro journalisé, survie contrôlée ;
+- succès seulement après preuve de vie ;
+- nouvelle version morte : ancien restauré, relancé, vérifié, échec journalisé ;
+- sauvegarde de reprise avant mise à jour ;
+- tests verts.
+
+Relecture Gemini et DeepSeek, ChatGPT bloqué par sa limite d’import :
+
+- ne pas toucher sortie du groupe, repli, preuve de vie, compilation séparée, sauvegarde et remplacement ;
+- vérification de relance de 2 secondes trop courte selon DeepSeek, risque de retour arrière à tort avec antivirus ou démarrage froid ;
+- correction : fenêtre de vérification portée à 5 secondes, état du processus enfant comme source principale ;
+- nettoyage des preuves de vie orphelines ;
+- récupération GitHub avec délai maximal et sans demande interactive de mot de passe ;
+- échecs journalisés.
+
+Accord, push 0.2.9.
+
+Instruction donnée : dernière installation manuelle par récupération GitHub et compilation, ouvrir le film, capture titre, arc et Bibliothèque. Avertissement : ne pas déclarer la mise à jour automatique validée avant la mise à jour suivante depuis la 0.2.9 installée.
+
+### Validation 0.2.9 et demande 0.3.0
+
+Capture de Redouane : Pandia 0.2.9 en lecture, titre propre **Clayface 2026**, pilule lisible, arc autour du 10, barre de volume, Audio, vitesse 1×, plein écran.
+
+Redouane dit : **« c’est extrêmement propre »**.
+
+Il envoie aussi la capture du lecteur d’un ami comme inspiration, en précisant qu’il veut s’en approcher sans le copier exactement.
+
+Demandes 0.3.0 :
+
+- en haut à gauche, à la place du nom Pandia pendant un film : affiche, titre du film, dessous année et durée ;
+- pas de genre, pas horreur ou thriller ;
+- durée totale aussi en bas à droite de la barre de progression ;
+- temps écoulé à gauche de la barre ;
+- à la place de l’ancien titre en bas à gauche : barre de son ;
+- supprimer Vidéos et Téléchargements de la barre latérale ;
+- garder En cours, Bibliothèque et Favoris ;
+- pouvoir rediriger la Bibliothèque vers le dossier où les gens ont mis leurs films ;
+- affiches aussi dans la Bibliothèque ;
+- clic sur une affiche pour lancer le film.
+
+Battle royale 0.3.0 auprès de Gemini, DeepSeek et ChatGPT, captures jointes quand possible.
+
+Consensus :
+
+- composition demandée par Redouane ;
+- barre latérale réduite à trois entrées, code mort supprimé ;
+- cascade d’affiches locale d’abord, sans API payante :
+  1. image intégrée au fichier ;
+  2. image du dossier ;
+  3. cache local ;
+  4. recherche Internet optionnelle, désactivée par défaut ;
+  5. repli panda ;
+- Bibliothèque en grille d’affiches directe, sans accueil à tuiles imposé ;
+- clic affiche ouvre le film ;
+- dossier choisi par l’utilisateur, chemin gardé ;
+- scan léger hors interface, incrémental, miniatures réduites et chargement paresseux pour la RAM ;
+- tout en Rust.
+
+Désaccords : dimensions exactes, source Internet optionnelle, découpage en une ou plusieurs étapes, format de persistance, repli exact.
+
+### 0.3.0 — en-tête affiche, volume à gauche, bibliothèque affiches
+
+Implémentation :
+
+- haut gauche en lecture : petite affiche locale, titre séparé, dessous année et durée dès que le lecteur connaît la durée, aucun genre ;
+- pilule Mettre à jour conservée en haut à droite ;
+- pilule du bas : temps écoulé à gauche de la progression, durée totale à droite, volume en bas à gauche, centre −10/play/+10, droite Audio, sous-titres, vitesse, plein écran ;
+- titre et année séparés proprement, saison/épisode gérés ;
+- barre latérale En cours, Bibliothèque, Favoris seulement ;
+- vues Vidéos et Téléchargements supprimées ;
+- Bibliothèque et Favoris en grille d’affiches responsive, clic pour lancer, cœur favori, titre, détail et reprise ;
+- bouton Choisir le dossier, choix gardé, rescan immédiat hors interface ;
+- sans dossier choisi ou dossier disparu : repli dossiers Windows Vidéos et Téléchargements ;
+- affiches locales : même nom que le film, variantes poster, puis `poster`, `cover`, `folder` ;
+- copie dans le cache Pandia, échec de copie égale affiche originale utilisée ;
+- repli panda dans grille et en-tête ;
+- limite honnête : affiche intégrée au MKV non extraite, faute de voie simple sans dépendance lourde ;
+- tests verts.
+
+Relecture Gemini et DeepSeek, ChatGPT bloqué par limite d’import :
+
+- coût principal : toutes les affiches rechargées à chaque rafraîchissement et bascule de favori, sur le fil d’interface ;
+- reprise et fin de lecture fragiles autour d’un déplacement ;
+- vitesse réaffirmée pouvant écraser un changement utilisateur avant durée connue ;
+- fuite volontaire du rappel libmpv à documenter ;
+- filet de sortie de mise à jour court-circuitant le nettoyage normal ;
+- chemins, écriture atomique, bornes de scan et cache d’affiche à ne pas toucher ;
+- DeepSeek signale un possible retour du bug sous-titres désactivés ;
+- demande de redessin pouvant rester bloquée à la fermeture ;
+- double-clic après fermeture du menu pouvant être avalé une fois ;
+- parseur JSON maison sans limite de profondeur.
+
+Corrections appliquées :
+
+- cache d’images d’affiches par chemin, élagué à la grille courante, échecs mémorisés pour afficher le repli panda ;
+- fin de fichier périmée pendant un déplacement ne marque plus terminé et n’efface plus la reprise ;
+- vitesse en attente remplaçable par le choix utilisateur ;
+- sous-titres désactivés vérifiés, menu ne réaffiche plus l’ancienne piste après désactivation ;
+- demande de redessin réinitialisée à la fermeture ;
+- horodatage de fermeture du menu toujours consommé ;
+- profondeur JSON bornée ;
+- code mort et doublons vérifiés ;
+- tests verts.
+
+Redouane confirme ensuite la disposition exacte avec captures annotées : volume en bas à gauche à l’ancien emplacement du titre, temps de chaque côté de la progression, Audio, vitesse et plein écran à droite, affiche et titre en haut.
+
+Accord, push 0.3.0 sur `main`.
+
+Test chez Redouane : clic Mettre à jour depuis la 0.2.9, application toujours pas relancée.
+
+Journal envoyé, décisif :
+
+- vérification : exécutable 0.2.9, GitHub 0.3.0, décision télécharger et compiler ;
+- assistant lancé ;
+- **sortie du Job Object refusée, accès refusé** ;
+- nouvel essai sans sortie ;
+- assistant démarré, preuve de vie reçue ;
+- fermeture de Pandia demandée ;
+- puis plus rien, aucun téléchargement, aucun processus Pandia ensuite.
+
+Interprétation : diagnostic confirmé, mais Windows bloque la sortie directe du groupe. L’assistant en repli est tué avec Pandia avant même le téléchargement.
+
+### Pourquoi les autres logiciels y arrivent
+
+Question de Redouane pendant le travail.
+
+Explication donnée :
+
+- les autres logiciels ne sont pas lancés par `cargo run` ;
+- Pandia est encore en mode chantier chez lui, Cargo le lance et l’enferme dans son groupe ;
+- un logiciel installé normalement se lance tout seul, son assistant séparé survit, télécharge, remplace et relance ;
+- certains ont en plus un petit service Windows installé avec droits administrateur, ou un installeur signé ;
+- le jour où Pandia sera installé comme un vrai logiciel, le problème disparaîtra presque tout seul ;
+- en attendant, il faut contourner le mode chantier.
+
+Redouane demande alors pourquoi ne pas lancer Pandia comme un vrai logiciel dès maintenant, puisqu’il commence à lui plaire, et continuer les mises à jour ensuite.
+
+Décision : préparer l’installation propre avec raccourci bureau, lancement direct hors Cargo, bouton Mettre à jour continuant de fonctionner.
+
+Il demande aussi, avant cela, une relecture complète avec les autres IA : code le plus propre et léger possible, optimisation et code mort seulement, **sans modifier le logiciel, qu’il veut comme il est maintenant**.
+
+### 0.3.1 — porte latérale Windows, audit complet, installation bureau
+
+Consultation Gemini et DeepSeek sur le journal réel.
+
+Accords :
+
+- le groupe de processus n’autorise pas la sortie directe, d’où l’accès refusé ;
+- le repli sans sortie laisse l’assistant dans le groupe, preuve de vie possible puis mort à la fermeture ;
+- classement des solutions : création du processus par le service système Windows en premier, tâche planifiée en alternative fiable, service Windows permanent trop lourd et administrateur, explorateur Windows non garanti ;
+- implémentation sans dépendance lourde possible ;
+- récupérer et journaliser le numéro de processus ;
+- vérifier la preuve de vie après lancement.
+
+Implémentation 0.3.1, partie mise à jour :
+
+- sortie directe du groupe d’abord si acceptée ;
+- refusée : assistant créé par le service système Windows, hors du groupe appelant ;
+- commande encodée proprement, chemins et arguments échappés, dossier de travail absolu, résultat et numéro journalisés, délai maximal ;
+- échec du service système : tâche planifiée unique, droits limités, lancement, suppression après preuve de vie ;
+- relance de la nouvelle ou ancienne version par le même mécanisme, mais tâche interactive d’abord pour la relance visible, car un processus créé par le service système peut être invisible dans la session de l’utilisateur ;
+- vérification de survie sans poignée enfant, tâche supprimée ensuite ;
+- dernier recours direct journalisé ;
+- sécurité : programme et dossier absolus exigés, programme existant vérifié, nom hostile testé sans injection, droits limités, aucun administrateur ;
+- tests verts.
+
+Relecture du correctif par Gemini et DeepSeek :
+
+- échappement et encodage corrects ;
+- dernier recours direct dangereux, car il remet le processus dans le groupe ;
+- vérification de relance perfectible ;
+- preuve de vie perfectible ;
+- ne pas toucher décision de mise à jour, garde-fous Git, compilation séparée, sauvegarde et restauration, nettoyage borné, parseurs ;
+- désaccord central sur la session invisible : Gemini valide assistant invisible par service système et relance visible par tâche, DeepSeek craint que l’assistant en session système ne puisse pas créer la tâche interactive et que le repli produise un faux succès ;
+- ancienne sauvegarde jamais supprimée après succès selon DeepSeek ;
+- lecture des sorties au délai maximal et chemins réseau à surveiller.
+
+Audit complet ensuite, tous les fichiers joints : Gemini lit les six fichiers principaux, DeepSeek refuse le fichier Slint et ne lit qu’une partie du Rust à cause d’une limite de longueur.
+
+Accords d’audit :
+
+- cache d’affiches à élaguer même quand la grille devient vide ;
+- allocations JSON à réduire ;
+- favori sans reconstruire toute la grille ;
+- petites allocations titre et scan à réduire ;
+- ne pas toucher caches vidéo libmpv, volume, muet, pistes, écriture atomique ;
+- Gemini ajoute rendu, timings, déplacement et mécanique de mise à jour à ne pas toucher ;
+- installation Windows : exécutable et DLL côte à côte dans un dossier fixe, raccourci bureau direct, dossier de démarrage égal dossier d’installation, lancement hors Cargo ;
+- point bloquant : installé hors du dépôt, Pandia doit retrouver le dépôt Git pour le bouton Mettre à jour.
+
+Désaccords :
+
+- sauvegarde de reprise après fermeture : Gemini la classe risquée, DeepSeek dit de ne pas y toucher ; aucun changement sans preuve ;
+- sauvegarde toutes les 5 secondes : DeepSeek propose de sauter l’écriture si la position n’a pas bougé ;
+- mise à jour de l’exécutable installé : Gemini propose chemin du dépôt explicite et remplacement de la copie réellement lancée, DeepSeek, n’ayant pas lu le fichier de mise à jour, dit que rien n’est à ajouter si le dépôt reste à côté ; avis Gemini retenu car fondé sur les fichiers ;
+- nom et chemin d’installation débattus.
+
+Optimisations appliquées sans changement de design ni comportement :
+
+- cache d’affiches élagué même grille vide ;
+- favori : une seule ligne du modèle mise à jour ou supprimée, repli reconstruction si désynchronisation ;
+- littéraux JSON comparés sans allocation ;
+- fonction DLL morte supprimée, chargement DLL et propriétés libmpv factorisés ;
+- variantes d’extension d’affiche en majuscules non testées sous Windows, système insensible à la casse ;
+- titre propre en une passe, moins de copies ;
+- scan bibliothèque : source partagée, favoris et reprises indexés une fois, tri sans allocations par comparaison ;
+- reprise en pause : position identique égale aucune réécriture du fichier ;
+- rendu, timings, volume, pistes et mécanique de mise à jour non touchés.
+
+Installation comme vrai logiciel :
+
+- exécutable installé hors dépôt retrouve le dépôt par un petit fichier de chemin à côté de l’exécutable, puis ancêtre dépôt en développement, puis repli dans les données Pandia ;
+- chemin validé comme vrai dépôt Pandia, encodages et guillemets tolérés ;
+- assistant reçoit l’exécutable réellement lancé comme cible ;
+- compilation séparée inchangée, remplacement et relance vérifiée de cet exécutable installé ;
+- sauvegarde à côté, restauration sur la même cible ;
+- DLL et fichier de chemin voisins conservés, seul l’exécutable est remplacé ;
+- script d’installation utilisateur préparé : dossier programmes personnel Pandia, copie exécutable et DLL, fichier de chemin, raccourci bureau Pandia, aucun administrateur, refus propre si Pandia installé tourne déjà ;
+- tests verts.
+
+Présentation, accord, push 0.3.1 sur `main`.
+
+Installation chez Redouane :
+
+- récupération GitHub réussie ;
+- compilation release réussie en environ 2 minutes ;
+- script d’installation réussi ;
+- Pandia installé dans le dossier programmes personnel ;
+- raccourci bureau créé ;
+- dépôt de mise à jour relié.
+
+### Plantage 0.3.1 à l’ouverture d’un film
+
+Redouane lance Pandia depuis la recherche Windows, le logiciel s’ouvre, mais dès qu’il ouvre un film, le logiciel se ferme.
+
+Diagnostic demandé sans deviner : lancement depuis PowerShell pour voir l’erreur exacte.
+
+Erreur obtenue : panique du fil principal, verrou interne déjà emprunté, ligne précise du fichier principal.
+
+Cause racine trouvée ensuite :
+
+- à l’ouverture, la vitesse normale en attente est réaffirmée tant que la durée est inconnue ;
+- le code gardait un emprunt temporaire vivant pendant tout le bloc ;
+- dès que la durée arrivait, le code essayait d’effacer la vitesse en attente avec un emprunt mutable ;
+- panique à chaque ouverture de film ;
+- régression introduite avec la correction de vitesse 0.3.0, jamais vue avant car la 0.3.0 et la 0.3.1 n’avaient pas encore été lancées chez Redouane avec un film.
+
+### Dossier d’installation, icône et préférence HDD
+
+Redouane demande où est situé l’exécutable, s’il ne faudrait pas un dossier propre d’installation où l’on voit l’exécutable et ses fichiers, comme une application propre, avec la petite icône Pandia sur le bureau comme chaque application.
+
+Réponse : Pandia est installé dans le dossier programmes personnel, avec exécutable, DLL vidéo et fichier reliant les mises à jour. C’est le dossier propre d’une application utilisateur Windows, mais il manque l’icône panda.
+
+Ajout demandé au correctif : icône Pandia sur l’exécutable et le raccourci bureau, dossier propre avec seulement les fichiers nécessaires.
+
+Redouane précise ensuite sa préférence :
+
+- le développement se fait sur son HDD, dans le dossier Pandia ;
+- continuer là-bas ;
+- pouvoir lancer Pandia et ses films ou vidéos comme avant ;
+- les icônes et le côté installation propre après.
+
+Décision : garder `D:\dev\Pandia` comme base de travail, dossier installé comme simple copie de lancement oubliable pour l’instant, corriger d’abord le plantage, relancer depuis le HDD et vérifier que ça remarche comme avant.
+
+### 0.3.2 — plantage corrigé, icône panda, dossier propre
+
+Correctif plantage :
+
+- valeur de vitesse en attente copiée avant tout emprunt mutable ;
+- vitesse appliquée, effacée seulement si durée connue ;
+- comportement et design inchangés ;
+- trois tests de régression : durée connue, durée inconnue, aucune vitesse en attente ;
+- audit des autres rappels : aucun autre emprunt imbriqué cassé du même verrou.
+
+Icône et dossier propre :
+
+- icône panda générée depuis le logo, plusieurs tailles ;
+- ressource Windows embarquée dans l’exécutable sans dépendance et sans outil externe au départ ;
+- icône de fenêtre ajoutée pour barre des tâches et titre ;
+- raccourci bureau pointant sur l’icône de l’exécutable ;
+- nettoyage des restes connus pour un dossier installé à trois fichiers seulement : exécutable, DLL, fichier de chemin du dépôt ;
+- aucun fichier inconnu supprimé ;
+- ancienne sauvegarde supprimée après relance vérifiée réussie, conservée en cas d’échec pour restauration ;
+- tests verts.
+
+Relecture Gemini et DeepSeek :
+
+- plantage corrigé validé ;
+- aucun autre verrou imbriqué cassé ;
+- ressource icône correcte pour le lieur Microsoft, risque si cible GNU ;
+- garde cible Microsoft recommandée ;
+- fonction de chemin du dépôt morte hors tests ;
+- dossier installé propre sans contradiction ;
+- chemin d’icône à construire depuis le dossier du projet ;
+- arguments de mise à jour à exiger en chemins absolus ;
+- restauration d’exécutable verrouillé à durcir par renommage de secours ;
+- ancienne sauvegarde verrouillée pouvant rester ponctuellement.
+
+Corrections appliquées :
+
+- icône seulement pour Windows avec lieur Microsoft ;
+- chemin du logo depuis le dossier du projet ;
+- chemins dépôt et cible absolus exigés, formes Windows et réseau reconnues, formes relatives refusées ;
+- restauration : si suppression impossible, renommage de l’exécutable défaillant en secours, copie directe si besoin, remise en place plutôt que dossier sans exécutable ;
+- nettoyage du secours après succès ultérieur et par le script ;
+- code mort supprimé, fonction volume vérifiée non morte et conservée ;
+- tests verts.
+
+Présentation, accord, push 0.3.2 sur `main`.
+
+Écart nécessaire pendant le push : le connecteur GitHub utilisé n’accepte que des fichiers texte, l’icône binaire aurait fait rejeter tout l’envoi. Le code de construction est adapté pour synthétiser l’icône au moment de compiler depuis le logo PNG déjà dans le dépôt. Icône conservée, Windows réduira la grande taille aux petites tailles.
+
+Test chez Redouane depuis le HDD :
+
+- récupération GitHub réussie ;
+- compilation échoue au lien : fichier ressource icône maison invalide ou corrompu, erreur du lieur Microsoft ;
+- l’ancien exécutable se relance à la place.
+
+Le plantage film est corrigé dans le code, mais la compilation bloque sur l’icône.
+
+### 0.3.3 — icône par l’outil officiel Windows
+
+Consultation Gemini et DeepSeek sur l’erreur de lien.
+
+Accords :
+
+- abandonner le fichier ressource fait maison ;
+- il faut une vraie icône référencée par un petit fichier ressource texte ;
+- compilation par l’outil officiel du kit Windows ;
+- résultat passé au lieur par argument de lien ;
+- surveiller les changements du logo et du fichier ressource ;
+- ne pas générer le format binaire bas niveau à la main.
+
+Désaccords :
+
+- Gemini met en premier l’appel manuel à l’outil officiel, sans dépendance, avec recherche dans le chemin système puis dans les versions du kit Windows triées ;
+- DeepSeek recommande d’abord une bibliothèque d’intégration de ressources ;
+- ancienne bibliothèque d’icône jugée non maintenue par Gemini, successeur proposé ;
+- garde de cible à faire par variables Cargo, pas par condition d’hôte ;
+- encodage du fichier ressource débattu ;
+- cache d’icônes de l’Explorateur pouvant masquer le résultat, tester sous autre nom ou chemin si besoin.
+
+Choix retenu : outil officiel Windows, sans dépendance, repli propre.
+
+Implémentation 0.3.3 :
+
+- suppression complète de la ressource maison responsable de l’erreur ;
+- seulement pour Windows avec lieur Microsoft ;
+- génération dans le dossier de sortie de compilation :
+  - vraie icône contenant le logo panda ;
+  - petit fichier ressource référençant l’icône ;
+  - ressource compilée par l’outil officiel du kit Windows ;
+- recherche de l’outil dans le chemin système, sinon dans les versions du kit Windows triées de la plus récente à la plus ancienne ;
+- ressource officielle passée au lieur ;
+- si l’outil est absent, échoue ou ne produit rien : avertissement explicite et compilation continue sans icône, au lieu d’échouer ;
+- aucune dépendance ajoutée ;
+- changements du logo et des variables d’environnement surveillés ;
+- tests verts côté Muse, compilation réelle avec outil Windows et lieur Microsoft à confirmer chez Redouane.
+
+Présentation, accord, push 0.3.3 sur `main`.
+
+Test chez Redouane depuis son HDD :
+
+1. récupération GitHub réussie ;
+2. compilation release réussie en environ 1 minute 28 secondes ;
+3. lancement direct de l’exécutable depuis le dossier Rust du HDD ;
+4. ouverture du film comme avant ;
+5. Redouane confirme : **« tout est bon comme avant »**.
+
+C’est l’état actuel validé.
+
+---
+
+## 9. Limites des IA consultées observées le 15 décembre 2026
+
+À revérifier avant réutilisation, ces limites sont datées :
+
+- Grok : limite gratuite atteinte lors de plusieurs consultations, aucune réponse technique obtenue sur certains sujets malgré image jointe.
+- ChatGPT : import de fichiers et images bloqué plusieurs heures à plusieurs reprises ; réponses en texte seul quand la question est envoyée sans fichiers ; refuse d’inventer une relecture sans fichiers, ce qui est le bon comportement.
+- Claude : limite de messages gratuits atteinte, réinitialisation annoncée le soir même ; avait auparavant lu trois fichiers et fourni une relecture complète.
+- Mistral : limite de messages atteinte lors d’une relecture, nouveaux messages annoncés plus tard dans la journée.
+- DeepSeek : refuse le fichier d’interface Slint, relit le Rust seulement ; une réponse de recherche lecteurs est arrivée en chinois malgré demande en français ; limite de longueur sur gros audit, lecture partielle signalée.
+- Mistral : refuse aussi le fichier Slint, relit le Rust seulement quand disponible.
+- Gemini : a pu lire images et fichiers de code lors de la plupart des relectures.
+
+Règle durable : toujours rapporter quelles IA ont répondu, quelles images et quels fichiers ont réellement été lus, et pondérer les réponses en conséquence.
+
+---
+
+## 10. Ce qu’il ne faut pas supposer
+
+- Ne pas supposer qu’UFO², AgentIA, le Python 3.10 dédié ou les anciens modèles Qwen3.5 existent encore chez Redouane : supprimés le 15 décembre 2026, sauf dossier vide verrouillé à vérifier après redémarrage.
+- Ne pas réinstaller UFO² ou AgentIA sans accord.
+- Ne pas supposer que Roo Code est installé : extension introuvable, Cline installé à la place.
+- Ne pas réutiliser qwen2.5-coder 7b ou 14b comme agent Cline : échecs confirmés.
+- Ne pas supposer que les règles anti-JSON existent encore : supprimées.
+- Ne pas faire chercher l’option de prompt compact dans Cline 4.1.28 : elle n’y existe pas.
+- Ne pas supposer que GitHub est connecté dans VS Code : bouton inopérant signalé, récupération Git fonctionne.
+- Ne pas supposer que Whisper local est installé : seul un branchement avait été préparé, puis AgentIA supprimée.
+- Ne pas supposer qu’Ollama survivra à un redémarrage du PC sans démarrage manuel ou lanceur.
+- Ne pas promettre que le modèle local codera un logiciel complet seul.
+- Ne pas passer à UFO³ Galaxy.
+- Ne pas utiliser Chrome sans demander, sauf coopération IA et GitHub explicitement autorisées.
+- Ne pas fermer les autres programmes de Redouane sans accord, même pour libérer de la mémoire graphique.
+- Ne pas supprimer ni réorganiser `D:\dev`.
+- Ne pas mélanger le dépôt Pandia et l’ancien dépôt de tâches AgentIA.
+- Ne pas déclarer la mise à jour automatique complètement validée avant une vraie mise à jour réussie de bout en bout depuis une version installée.
+- Ne pas déclarer une fonction terminée avant test réel chez Redouane.
+
+---
+
+## 11. Prochaines étapes possibles
+
+À choisir avec Redouane, une étape à la fois :
+
+1. Tester la Bibliothèque avec son vrai dossier de films et ses vraies affiches.
+2. Vérifier l’icône panda sur le bureau, la barre des tâches et l’explorateur, en tenant compte du cache d’icônes Windows.
+3. Prouver une mise à jour complète par le bouton depuis la version installée, journal à l’appui.
+4. Décider si le lancement quotidien reste depuis le HDD ou passe au raccourci bureau installé.
+5. Extraire l’affiche intégrée au MKV, seulement si une voie légère en Rust existe.
+6. Mesurer RAM, fluidité, démarrage, processeur, carte graphique et images perdues sur plusieurs films réels, y compris 4K.
+7. Continuer l’optimisation et le nettoyage du code sans changer le logiciel que Redouane veut comme il est maintenant, sauf demande explicite.
+8. Préparer plus tard un vrai installeur de distribution, sans compilation chez les utilisateurs.
+9. Après redémarrage du PC, vérifier le dossier vide de l’ancien assistant et le supprimer seulement après inventaire et accord.
+10. Décider plus tard si les anciens modèles codeurs écartés sont conservés ou supprimés pour alléger le disque.
+
+---
+
+## 12. Résumé en une phrase
+
+Pandia est passé en deux jours d’une idée de lecteur Python à un lecteur Windows Rust + Slint + libmpv au design Apple et panda, validé en lecture réelle chez Redouane en version 0.3.3, après avoir traversé les problèmes de design, de bibliothèque, d’affiches, de mise à jour prisonnière du groupe Cargo, de plantage à l’ouverture et d’icône Windows, avec une méthode durable : battle royale des IA, code propre, push seulement après accord, test réel avant de déclarer victoire.

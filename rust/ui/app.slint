@@ -237,6 +237,44 @@ component MenuRow inherits Rectangle {
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
+// Pilule « Mettre à jour • version » façon design cible : sombre
+// translucide, bordure claire, point accent bleu. Même composant
+// sur l'accueil et dans le menu engrenage, un seul callback.
+component UpdatePill inherits Rectangle {
+    in property <string> version;
+    in property <bool> busy;
+    callback clicked;
+    height: 40px;
+    border-radius: 20px;
+    background: touch.has-hover && !busy ? #2a2f3acc : #1e222bcc;
+    border-width: 1px;
+    border-color: #ffffff33;
+    animate background { duration: 140ms; }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        alignment: center;
+        Rectangle {
+            width: 8px; height: 8px; border-radius: 4px;
+            background: #3b82f6;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: busy ? "Mise à jour…" : "Mettre à jour • " + version;
+            color: busy ? #a1a1aa : white;
+            font-size: 14px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        enabled: !busy;
+        mouse-cursor: busy ? MouseCursor.default : MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Pandia — prototype Rust";
     preferred-width: 1240px;
@@ -263,6 +301,9 @@ export component AppWindow inherits Window {
     in-out property <float> seek-ratio: 0;
     in-out property <bool> seek-thumb-dragging: false;
     in-out property <float> volume-ratio: 1;
+    in property <string> app-version: "";
+    in-out property <string> update-status: "";
+    in-out property <bool> update-busy: false;
 
     callback open-file;
     callback play-pause;
@@ -281,6 +322,7 @@ export component AppWindow inherits Window {
     callback activity;                   // mouvement souris
     callback pill-hover-changed(bool);
     callback key-pressed(string);
+    callback check-update;
 
     pure function fmt(seconds: float) -> string {
         let total = max(0, floor(seconds));
@@ -335,6 +377,21 @@ export component AppWindow inherits Window {
                         }
                     }
                     Rectangle { }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        UpdatePill {
+                            version: root.app-version;
+                            busy: root.update-busy;
+                            clicked => { root.check-update(); }
+                        }
+                        if root.update-status != "": Text {
+                            text: root.update-status;
+                            color: #a1a1aa;
+                            font-size: 12px;
+                            horizontal-alignment: right;
+                        }
+                    }
                     Rectangle {
                         width: 210px;
                         height: 48px;
@@ -522,7 +579,7 @@ export component AppWindow inherits Window {
             // ---------- Menu engrenage / clic droit ----------
             if menu-open: Rectangle {
                 width: 330px;
-                height: min(500px, 118px
+                height: min(560px, 214px
                     + (audio-labels.length + subtitle-labels.length
                         + speed-labels.length) * 32px);
                 x: parent.width - self.width - 28px;
@@ -534,7 +591,7 @@ export component AppWindow inherits Window {
                 opacity: 1;
                 animate opacity { duration: 150ms; easing: ease-out; }
                 Flickable {
-                    content-height: 118px
+                    content-height: 214px
                         + (audio-labels.length + subtitle-labels.length
                             + speed-labels.length) * 32px;
                     VerticalLayout {
@@ -562,6 +619,23 @@ export component AppWindow inherits Window {
                             label: label;
                             selected: i == root.speed-selected;
                             clicked => { root.select-speed(i); }
+                        }
+                        Text { text: "Application"; color: #a1a1aa; font-size: 12px; font-weight: 700; }
+                        UpdatePill {
+                            version: root.app-version;
+                            busy: root.update-busy;
+                            clicked => { root.check-update(); }
+                        }
+                        if root.update-status != "": Text {
+                            text: root.update-status;
+                            color: #a1a1aa;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: "Version " + root.app-version;
+                            color: #71717a;
+                            font-size: 12px;
                         }
                     }
                 }

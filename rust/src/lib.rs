@@ -3,3 +3,4 @@
 
 pub mod logic;
 pub mod mpv;
+pub mod update;

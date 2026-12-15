@@ -13,7 +13,7 @@
 //!
 //! Usage : `cargo run --release -- [chemin\vers\video.mkv]`
 
-use pandia_prototype::{logic, mpv};
+use pandia_prototype::{logic, mpv, update};
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -106,7 +106,18 @@ fn refresh_tracks(app: &AppWindow, player: &Option<mpv::Mpv>, state: &mut UiStat
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Mode assistant de mise à jour : copie temporaire de Pandia,
+    // aucune fenêtre, elle tire, compile et relance (voir update.rs).
+    let args: Vec<String> = std::env::args().collect();
+    if let Some((pid, repo)) = update::parse_self_update(&args) {
+        update::run_self_update(pid, &repo);
+        return Ok(());
+    }
+
     let app = AppWindow::new()?;
+    app.set_app_version(
+        format!("{} ({})", env!("CARGO_PKG_VERSION"), env!("PANDIA_GIT_HASH")).into(),
+    );
     let ui: Rc<RefCell<UiState>> = Rc::new(RefCell::new(UiState::new()));
 
     // libmpv est optionnel au démarrage : sans DLL, l'accueil s'affiche
@@ -187,7 +198,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    let args: Vec<String> = std::env::args().collect();
     if let Some(path) = logic::video_arg(&args) {
         open_path(path);
     }
@@ -472,6 +482,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 None => {}
             }
+        });
+    }
+
+    // Bouton « Mettre à jour » : vérification en thread de fond,
+    // statuts en français, fermeture propre quand l'assistant
+    // temporaire prend le relais (il relance Pandia tout seul).
+    {
+        let weak = app.as_weak();
+        app.on_check_update(move || {
+            let weak = weak.clone();
+            std::thread::spawn(move || {
+                let set = |busy: bool, msg: String| {
+                    let weak = weak.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(app) = weak.upgrade() {
+                            app.set_update_busy(busy);
+                            app.set_update_status(msg.into());
+                        }
+                    });
+                };
+                set(true, "Vérification…".into());
+                let checked = update::repo_root()
+                    .ok_or_else(|| {
+                        "Dépôt Pandia introuvable : mise à jour impossible depuis cet emplacement."
+                            .to_string()
+                    })
+                    .and_then(|repo| update::update_available(&repo).map(|a| (repo, a)));
+                match checked {
+                    Ok((_, false)) => set(false, "Déjà à jour.".into()),
+                    Ok((repo, true)) => {
+                        set(true, "Mise à jour en cours, Pandia va redémarrer…".into());
+                        match update::spawn_updater(&repo) {
+                            Ok(()) => {
+                                let _ = slint::invoke_from_event_loop(|| { let _ = slint::quit_event_loop(); });
+                            }
+                            Err(e) => set(false, e),
+                        }
+                    }
+                    Err(e) => set(false, e),
+                }
+            });
         });
     }
 

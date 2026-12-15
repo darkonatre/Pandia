@@ -244,3 +244,41 @@ fn barre_blanche_temps_restant_et_poignee_coherents() {
     let drag_ratio = ratio_from_pointer(8.0 + fill_width(ratio, width, 8.0), width, 8.0);
     assert_eq!(drag_time_label(drag_ratio, duration), "34:29");
 }
+
+// --- Mise à jour (update.rs) : fonctions pures ---
+
+#[test]
+fn repo_root_deduit_depuis_exe() {
+    let base = std::env::temp_dir().join(format!("pandia-test-{}", std::process::id()));
+    let exe = base.join("rust/target/release/pandia-prototype.exe");
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(base.join(".git")).unwrap();
+    std::fs::write(base.join("rust/Cargo.toml"), "").unwrap();
+    assert_eq!(
+        pandia_prototype::update::repo_root_from(&exe),
+        Some(base.clone())
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn repo_root_introuvable_hors_depot() {
+    let exe = std::path::Path::new("/tmp/ailleurs/pandia-prototype.exe");
+    assert_eq!(pandia_prototype::update::repo_root_from(exe), None);
+}
+
+#[test]
+fn parse_self_update_args() {
+    let args: Vec<String> = ["pandia", "--self-update", "4242", "D:\\dev\\Pandia"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(
+        pandia_prototype::update::parse_self_update(&args),
+        Some((4242, std::path::PathBuf::from("D:\\dev\\Pandia")))
+    );
+    assert_eq!(
+        pandia_prototype::update::parse_self_update(&["pandia".to_string()]),
+        None
+    );
+}

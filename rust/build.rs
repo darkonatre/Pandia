@@ -20,113 +20,193 @@ fn main() {
 }
 
 /// Icône panda de l'exécutable Windows (explorateur, barre des
-/// tâches, raccourci Bureau) : ressource RT_GROUP_ICON/RT_ICON
-/// générée ici même au format `.res` et passée au linker MSVC.
-/// Aucune dépendance ni outil SDK (`rc.exe`) requis : l'icône
-/// est synthétisée ici depuis `assets/panda_logo.png` (PNG
-/// 256×256 déjà dans le dépôt, Windows le réduit aux petites
-/// tailles), aucun fichier binaire `.ico` à versionner.
+/// tâches, raccourci Bureau).
+///
+/// Le `.res` maison de la 0.3.2 était rejeté par le linker MSVC
+/// (`LNK1136: invalid or corrupt file`). On génère donc un vrai
+/// `.ico` depuis `assets/panda_logo.png`, un fichier `.rc`
+/// minimal, puis on laisse `rc.exe` du Windows SDK produire le
+/// `.res`. Aucune dépendance ajoutée. Si `rc.exe` est absent ou
+/// échoue, Pandia compile sans icône d'exécutable plutôt que
+/// d'échouer entièrement.
 fn embed_windows_icon() {
     let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
         .expect("CARGO_MANIFEST_DIR fourni par Cargo");
-    let logo_path = std::path::Path::new(&manifest_dir).join("assets/panda_logo.png");
+    let manifest_dir = std::path::Path::new(&manifest_dir);
+    let logo_path = manifest_dir.join("assets/panda_logo.png");
     println!("cargo:rerun-if-changed={}", logo_path.display());
-    // Le `.res` produit ici est passé tel quel au linker MSVC.
-    // Sous Windows GNU, l'omettre vaut mieux que casser le build :
-    // Pandia fonctionne, seule l'icône de l'exe est absente.
+    println!(
+        "cargo:rerun-if-changed={}",
+        manifest_dir.join("build.rs").display()
+    );
+    println!("cargo:rerun-if-env-changed=PATH");
+    println!("cargo:rerun-if-env-changed=ProgramFiles(x86)");
+    println!("cargo:rerun-if-env-changed=ProgramFiles");
+
+    // `rc.exe` et le `.res` produit sont spécifiques à la chaîne
+    // MSVC. Sous Windows GNU ou un autre système, Pandia compile
+    // simplement sans icône d'exécutable.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
         || std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc")
     {
         return;
     }
-    let png = std::fs::read(&logo_path)
-        .unwrap_or_else(|e| panic!("lecture {} : {e}", logo_path.display()));
-    let ico = png_to_ico(&png).expect("synthèse icône depuis assets/panda_logo.png");
-    let res = ico_to_res(&ico).expect("conversion icône en ressource Windows");
-    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR fourni par Cargo");
-    let res_path = std::path::Path::new(&out_dir).join("pandia-icon.res");
-    std::fs::write(&res_path, res).expect("écriture de la ressource icône");
-    println!("cargo:rustc-link-arg-bins={}", res_path.display());
+
+    let png = match std::fs::read(&logo_path) {
+        Ok(png) => png,
+        Err(error) => {
+            println!(
+                "cargo:warning=Icône Pandia ignorée : lecture de {} impossible ({error})",
+                logo_path.display()
+            );
+            return;
+        }
+    };
+    let ico = match png_to_ico(&png) {
+        Ok(ico) => ico,
+        Err(error) => {
+            println!("cargo:warning=Icône Pandia ignorée : {error}");
+            return;
+        }
+    };
+
+    let out_dir = std::env::var_os("OUT_DIR").expect("OUT_DIR fourni par Cargo");
+    let out_dir = std::path::Path::new(&out_dir);
+    let ico_path = out_dir.join("pandia.ico");
+    let rc_path = out_dir.join("pandia.rc");
+    let res_path = out_dir.join("pandia.res");
+
+    if let Err(error) = std::fs::write(&ico_path, ico) {
+        println!(
+            "cargo:warning=Icône Pandia ignorée : écriture de {} impossible ({error})",
+            ico_path.display()
+        );
+        return;
+    }
+    // Le `.rc` est compilé depuis OUT_DIR : le nom relatif évite
+    // tout échappement de chemin Windows dans la ressource.
+    if let Err(error) = std::fs::write(&rc_path, "1 ICON \"pandia.ico\"\r\n") {
+        println!(
+            "cargo:warning=Icône Pandia ignorée : écriture de {} impossible ({error})",
+            rc_path.display()
+        );
+        return;
+    }
+
+    let Some(rc_exe) = find_rc_exe() else {
+        println!(
+            "cargo:warning=Icône Pandia ignorée : rc.exe introuvable dans PATH et Windows Kits 10 ; compilation sans icône"
+        );
+        return;
+    };
+
+    let output = std::process::Command::new(&rc_exe)
+        .current_dir(out_dir)
+        .args(["/nologo", "/fo", "pandia.res", "pandia.rc"])
+        .output();
+    match output {
+        Ok(output) if output.status.success() && res_path.is_file() => {
+            println!("cargo:rustc-link-arg-bins={}", res_path.display());
+        }
+        Ok(output) => {
+            let details = String::from_utf8_lossy(&output.stderr);
+            let details = details.trim();
+            if details.is_empty() {
+                println!(
+                    "cargo:warning=Icône Pandia ignorée : {} a échoué avec le statut {} ; compilation sans icône",
+                    rc_exe.display(),
+                    output.status
+                );
+            } else {
+                println!(
+                    "cargo:warning=Icône Pandia ignorée : {} a échoué avec le statut {} ({details}) ; compilation sans icône",
+                    rc_exe.display(),
+                    output.status
+                );
+            }
+        }
+        Err(error) => {
+            println!(
+                "cargo:warning=Icône Pandia ignorée : lancement de {} impossible ({error}) ; compilation sans icône",
+                rc_exe.display()
+            );
+        }
+    }
 }
 
-/// Convertit un `.ico` (entrées PNG) en fichier `.res` Windows :
-/// une ressource RT_ICON par taille, plus le RT_GROUP_ICON qui
-/// les référence. Format `.res` : en-têtes RESOURCEHEADER de
-/// 32 octets ici (type et nom numériques), données alignées sur
-/// 4 octets.
-fn ico_to_res(ico: &[u8]) -> Result<Vec<u8>, String> {
-    fn u16_at(bytes: &[u8], offset: usize) -> Result<u16, String> {
-        bytes
-            .get(offset..offset + 2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]))
-            .ok_or_else(|| "fichier .ico tronqué".to_string())
-    }
-    fn u32_at(bytes: &[u8], offset: usize) -> Result<u32, String> {
-        bytes
-            .get(offset..offset + 4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .ok_or_else(|| "fichier .ico tronqué".to_string())
-    }
-
-    if u16_at(ico, 0)? != 0 || u16_at(ico, 2)? != 1 {
-        return Err("en-tête .ico invalide".to_string());
-    }
-    let count = u16_at(ico, 4)? as usize;
-    if count == 0 {
-        return Err(".ico sans image".to_string());
-    }
-
-    const RT_ICON: u16 = 3;
-    const RT_GROUP_ICON: u16 = 14;
-    // MOVEABLE | DISCARDABLE, plus PURE pour le groupe.
-    const ICON_FLAGS: u16 = 0x1010;
-    const GROUP_FLAGS: u16 = 0x1030;
-
-    fn push_resource(out: &mut Vec<u8>, kind: u16, id: u16, flags: u16, data: &[u8]) {
-        // RESOURCEHEADER : tailles, type et nom numériques
-        // (0xFFFF + identifiant), versions, drapeaux, langue neutre.
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&32u32.to_le_bytes());
-        out.extend_from_slice(&0xFFFFu16.to_le_bytes());
-        out.extend_from_slice(&kind.to_le_bytes());
-        out.extend_from_slice(&0xFFFFu16.to_le_bytes());
-        out.extend_from_slice(&id.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes()); // DataVersion
-        out.extend_from_slice(&flags.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes()); // LanguageId neutre
-        out.extend_from_slice(&0u32.to_le_bytes()); // Version
-        out.extend_from_slice(&0u32.to_le_bytes()); // Characteristics
-        out.extend_from_slice(data);
-        while out.len() % 4 != 0 {
-            out.push(0);
+/// Cherche `rc.exe` d'abord dans `PATH`, puis dans les versions
+/// installées du Windows SDK 10, de la plus récente à la plus
+/// ancienne, variante x64 uniquement.
+fn find_rc_exe() -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("PATH") {
+        for directory in std::env::split_paths(&path) {
+            let candidate = directory.join("rc.exe");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
     }
 
-    let mut res = Vec::new();
-    // Groupe d'abord, comme le produit rc.exe : ICONDIR suivi
-    // d'entrées de 14 octets terminées par l'identifiant RT_ICON.
-    let mut group = Vec::with_capacity(6 + count * 14);
-    group.extend_from_slice(&ico[0..6]);
-    for i in 0..count {
-        let entry = 6 + i * 16;
-        let entry_bytes = ico
-            .get(entry..entry + 12)
-            .ok_or_else(|| "entrée .ico tronquée".to_string())?;
-        group.extend_from_slice(entry_bytes);
-        group.extend_from_slice(&((i + 1) as u16).to_le_bytes());
+    let mut roots = Vec::new();
+    for variable in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(program_files) = std::env::var_os(variable) {
+            roots.push(
+                std::path::PathBuf::from(program_files)
+                    .join("Windows Kits")
+                    .join("10")
+                    .join("bin"),
+            );
+        }
     }
-    push_resource(&mut res, RT_GROUP_ICON, 1, GROUP_FLAGS, &group);
+    // Replis usuels si les variables d'environnement sont absentes
+    // de l'environnement de compilation.
+    roots.push(std::path::PathBuf::from(
+        r"C:\Program Files (x86)\Windows Kits\10\bin",
+    ));
+    roots.push(std::path::PathBuf::from(
+        r"C:\Program Files\Windows Kits\10\bin",
+    ));
+    roots.sort();
+    roots.dedup();
 
-    for i in 0..count {
-        let entry = 6 + i * 16;
-        let size = u32_at(ico, entry + 8)? as usize;
-        let offset = u32_at(ico, entry + 12)? as usize;
-        let image = ico
-            .get(offset..offset + size)
-            .ok_or_else(|| "image .ico tronquée".to_string())?;
-        push_resource(&mut res, RT_ICON, (i + 1) as u16, ICON_FLAGS, image);
+    let mut candidates: Vec<(Vec<u64>, std::path::PathBuf)> = Vec::new();
+    for root in roots {
+        let Ok(entries) = std::fs::read_dir(root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let version_dir = entry.path();
+            if !version_dir.is_dir() {
+                continue;
+            }
+            let Some(version) = entry
+                .file_name()
+                .to_str()
+                .and_then(parse_sdk_version)
+            else {
+                continue;
+            };
+            let candidate = version_dir.join("x64").join("rc.exe");
+            if candidate.is_file() {
+                candidates.push((version, candidate));
+            }
+        }
     }
-    Ok(res)
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    candidates.into_iter().next().map(|(_, path)| path)
+}
+
+/// Version SDK du type `10.0.26100.0`, comparée numériquement
+/// composant par composant plutôt que lexicalement.
+fn parse_sdk_version(name: &str) -> Option<Vec<u64>> {
+    let mut version = Vec::new();
+    for component in name.split('.') {
+        if component.is_empty() {
+            return None;
+        }
+        version.push(component.parse().ok()?);
+    }
+    (!version.is_empty()).then_some(version)
 }
 
 /// Emballe un PNG 256×256 dans un conteneur `.ico` à une image :

@@ -331,6 +331,44 @@ fn tasklist_pid_exact() {
 }
 
 #[test]
+fn drapeaux_detaches_sortie_job_object() {
+    use pandia_prototype::update::detached_creation_flags;
+    // Valeurs API Windows : BREAKAWAY 0x01000000, NEW_GROUP
+    // 0x200, DETACHED 0x8. Sans breakaway, un assistant lancé
+    // depuis `cargo run` meurt avec le Job Object du parent.
+    assert_eq!(detached_creation_flags(true), 0x0100_0208);
+    assert_eq!(detached_creation_flags(false), 0x0000_0208);
+}
+
+#[test]
+fn handshake_et_chemins_staging_mise_a_jour() {
+    use pandia_prototype::update::{
+        handshake_path_in, parse_handshake, previous_exe, staged_exe, staging_target_dir,
+        RELAUNCH_VERIFY_WINDOW,
+    };
+    // Fenêtre de vérification de relance : 5 s, try_wait fait foi.
+    assert_eq!(RELAUNCH_VERIFY_WINDOW, std::time::Duration::from_secs(5));
+    let temp = std::path::Path::new("C:\\Temp");
+    assert_eq!(
+        handshake_path_in(temp, 4242),
+        temp.join("pandia-updater-4242.ready")
+    );
+    assert_eq!(parse_handshake(" 9876\n"), Some(9876));
+    assert_eq!(parse_handshake("pas un pid"), None);
+    assert_eq!(parse_handshake(""), None);
+
+    let repo = std::path::Path::new("D:\\dev\\Pandia");
+    assert_eq!(
+        staging_target_dir(repo),
+        repo.join("rust/target/update-staging")
+    );
+    assert!(staged_exe(repo).starts_with(staging_target_dir(repo).join("release")));
+    assert!(previous_exe(repo)
+        .to_string_lossy()
+        .contains("pandia-prototype.previous"));
+}
+
+#[test]
 fn resolution_outil_hors_path() {
     use pandia_prototype::update::resolve_in;
     let base = std::env::temp_dir().join(format!("pandia-tools-{}", std::process::id()));
@@ -352,19 +390,27 @@ fn resolution_outil_hors_path() {
 
 #[test]
 fn nettoyage_anciens_assistants_temporaires_sur() {
-    use pandia_prototype::update::{cleanup_stale_helpers_in, is_stale_helper_name};
+    use pandia_prototype::update::{
+        cleanup_stale_helpers_in, is_stale_helper_name, is_stale_ready_name,
+    };
     assert!(is_stale_helper_name("pandia-updater-4242.exe", 9999));
+    assert!(is_stale_ready_name("pandia-updater-4242.ready", 9999));
     // Jamais l'assistant du processus courant, jamais un autre fichier.
     assert!(!is_stale_helper_name("pandia-updater-9999.exe", 9999));
+    assert!(!is_stale_ready_name("pandia-updater-9999.ready", 9999));
     assert!(!is_stale_helper_name("pandia-updater-abc.exe", 9999));
+    assert!(!is_stale_ready_name("pandia-updater-abc.ready", 9999));
     assert!(!is_stale_helper_name("autre-4242.exe", 9999));
     assert!(!is_stale_helper_name("pandia-updater-4242.dll", 9999));
+    assert!(!is_stale_ready_name("pandia-updater-4242.exe", 9999));
 
     let base = std::env::temp_dir().join(format!("pandia-helpers-{}", std::process::id()));
     std::fs::create_dir_all(&base).unwrap();
     for name in [
         "pandia-updater-4242.exe",
+        "pandia-updater-4242.ready",
         "pandia-updater-9999.exe",
+        "pandia-updater-9999.ready",
         "pandia-update.log",
     ] {
         std::fs::write(base.join(name), "").unwrap();
@@ -374,13 +420,16 @@ fn nettoyage_anciens_assistants_temporaires_sur() {
         cleanup_stale_helpers_in(&base, 9999, std::time::Duration::from_secs(24 * 3600)),
         0
     );
-    // Seuil zéro (test) : seul l'ancien assistant part.
+    // Seuil zéro (test) : ancien assistant et son handshake
+    // orphelin partent, ceux du processus courant restent.
     assert_eq!(
         cleanup_stale_helpers_in(&base, 9999, std::time::Duration::ZERO),
-        1
+        2
     );
     assert!(!base.join("pandia-updater-4242.exe").exists());
+    assert!(!base.join("pandia-updater-4242.ready").exists());
     assert!(base.join("pandia-updater-9999.exe").exists());
+    assert!(base.join("pandia-updater-9999.ready").exists());
     assert!(base.join("pandia-update.log").exists());
     let _ = std::fs::remove_dir_all(&base);
 }

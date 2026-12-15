@@ -1131,7 +1131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             },
                         );
                         match update::spawn_updater(&repo) {
-                            Ok(()) => {
+                            Ok(assistant_pid) => {
                                 // Assistant vérifié lancé : fermer
                                 // proprement, puis filet de sécurité.
                                 // Le journal réel a montré quit seul
@@ -1139,9 +1139,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 // 60 s) : si la boucle Slint reste
                                 // bloquée, sortir du processus après
                                 // un court délai pour libérer l'exe.
-                                update::log_line(
-                                    "INFO Assistant lancé : fermeture de Pandia demandée (reprise déjà sauvegardée).",
-                                );
+                                update::log_line(&format!(
+                                    "INFO Assistant pid {assistant_pid} handshake reçu : fermeture de Pandia demandée (reprise déjà sauvegardée)."
+                                ));
                                 // Le filet ne doit tuer que si la
                                 // boucle est vraiment bloquée : si
                                 // quit a été exécuté, laisser app.run

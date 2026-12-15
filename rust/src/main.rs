@@ -106,6 +106,30 @@ impl UiState {
     }
 }
 
+/// Tick vitesse en attente : réaffirme la vitesse choisie tant que
+/// la durée du film est inconnue, puis l'oublie dès qu'elle arrive.
+///
+/// La valeur est copiée AVANT tout `borrow_mut` : écrire
+/// `if let Some(speed) = ui.borrow().pending_speed` garderait
+/// l'emprunt temporaire vivant pendant tout le corps du `if let`
+/// (extension des temporaires du scrutinee), et le `borrow_mut`
+/// qui efface `pending_speed` paniquerait « RefCell already
+/// borrowed » à la première durée connue — crash réel 0.3.1 à
+/// l'ouverture d'un film.
+fn pending_speed_tick(
+    ui: &RefCell<UiState>,
+    duration: f64,
+    apply: impl FnOnce(f64),
+) {
+    let pending_speed = ui.borrow().pending_speed;
+    if let Some(speed) = pending_speed {
+        apply(speed);
+        if duration > 0.0 {
+            ui.borrow_mut().pending_speed = None;
+        }
+    }
+}
+
 fn labels_model(labels: Vec<String>) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(
         labels.into_iter().map(SharedString::from).collect::<Vec<_>>(),
@@ -1440,12 +1464,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
-                if let Some(speed) = ui.borrow().pending_speed {
+                pending_speed_tick(&ui, app.get_duration() as f64, |speed| {
                     m.set_speed(speed);
-                    if app.get_duration() > 0.0 {
-                        ui.borrow_mut().pending_speed = None;
-                    }
-                }
+                });
                 // EOF pendant un seek_hold (reprise ou poignée) :
                 // le drapeau peut être périmé, le seek n'a pas encore
                 // atterri. Marquer « terminé » ici effacerait la
@@ -1550,4 +1571,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // que la rafraîchir si la fermeture a été propre.)
     save_resume_now(&app, &ui.borrow(), &mut store.borrow_mut(), &store_path);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ui_with_pending_speed(speed: Option<f64>) -> RefCell<UiState> {
+        let mut state = UiState::new();
+        state.pending_speed = speed;
+        RefCell::new(state)
+    }
+
+    /// Régression crash 0.3.1 : ouverture d'un film, durée qui
+    /// arrive au tick, `pending_speed` effacé sans panique
+    /// « RefCell already borrowed ».
+    #[test]
+    fn pending_speed_effacee_quand_duree_connue_sans_panique() {
+        let ui = ui_with_pending_speed(Some(1.0));
+        let mut applied = None;
+        pending_speed_tick(&ui, 6509.0, |speed| applied = Some(speed));
+        assert_eq!(applied, Some(1.0));
+        assert_eq!(ui.borrow().pending_speed, None);
+    }
+
+    #[test]
+    fn pending_speed_reaffirmee_tant_que_duree_inconnue() {
+        let ui = ui_with_pending_speed(Some(1.5));
+        let mut applied = None;
+        pending_speed_tick(&ui, 0.0, |speed| applied = Some(speed));
+        assert_eq!(applied, Some(1.5));
+        assert_eq!(ui.borrow().pending_speed, Some(1.5));
+    }
+
+    #[test]
+    fn pending_speed_absente_ne_fait_rien() {
+        let ui = ui_with_pending_speed(None);
+        let mut applied = None;
+        pending_speed_tick(&ui, 6509.0, |speed| applied = Some(speed));
+        assert_eq!(applied, None);
+        assert_eq!(ui.borrow().pending_speed, None);
+    }
 }

@@ -62,6 +62,16 @@ New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Copy-Item -LiteralPath $SourceExe -Destination $targetExe -Force
 Copy-Item -LiteralPath $DllPath -Destination (Join-Path $InstallDir 'libmpv-2.dll') -Force
 
+# Dossier d'installation propre : Pandia.exe, libmpv-2.dll et
+# repo-path.txt seulement. On retire les restes connus d'une
+# mise à jour interrompue, jamais un fichier inconnu.
+foreach ($leftover in 'Pandia.previous.exe', 'Pandia.exe.new', 'Pandia.exe.dead', 'pandia-prototype.exe') {
+    $leftoverPath = Join-Path $InstallDir $leftover
+    if (Test-Path -LiteralPath $leftoverPath -PathType Leaf) {
+        Remove-Item -LiteralPath $leftoverPath -Force
+    }
+}
+
 # Pointeur dépôt : à côté de l'exe, plus repli AppData.
 Set-Content -LiteralPath (Join-Path $InstallDir 'repo-path.txt') -Value $RepoPath -Encoding UTF8
 $appdataPandia = Join-Path $env:APPDATA 'Pandia'
@@ -74,6 +84,7 @@ $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
 $shortcut.TargetPath = $targetExe
 $shortcut.WorkingDirectory = $InstallDir
+# Icône panda embarquée dans l'exe (ressource Windows, voir build.rs).
 $shortcut.IconLocation = "$targetExe,0"
 $shortcut.Description = 'Pandia, lecteur multimédia'
 $shortcut.Save()

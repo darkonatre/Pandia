@@ -245,7 +245,7 @@ fn repo_root_deduit_depuis_exe() {
     std::fs::create_dir_all(base.join(".git")).unwrap();
     std::fs::write(base.join("rust/Cargo.toml"), "").unwrap();
     assert_eq!(
-        pandia_prototype::update::repo_root_from(&exe),
+        pandia_prototype::update::repo_root_from_with_appdata(&exe, None),
         Some(base.clone())
     );
     let _ = std::fs::remove_dir_all(&base);
@@ -254,12 +254,12 @@ fn repo_root_deduit_depuis_exe() {
 #[test]
 fn repo_root_introuvable_hors_depot() {
     let exe = std::path::Path::new("/tmp/ailleurs/pandia-prototype.exe");
-    assert_eq!(pandia_prototype::update::repo_root_from(exe), None);
+    assert_eq!(pandia_prototype::update::repo_root_from_with_appdata(exe, None), None);
 }
 
 #[test]
 fn repo_root_installation_hors_depot_repo_path() {
-    use pandia_prototype::update::{repo_root_from, repo_root_from_with_appdata};
+    use pandia_prototype::update::repo_root_from_with_appdata;
     let base = std::env::temp_dir().join(format!("pandia-installe-{}", std::process::id()));
     let repo = base.join("depot");
     let install = base.join("Programs/Pandia");
@@ -276,7 +276,10 @@ fn repo_root_installation_hors_depot_repo_path() {
         format!("\u{feff}{}\r\n", repo.display()),
     )
     .unwrap();
-    assert_eq!(repo_root_from(&exe), Some(repo.clone()));
+    assert_eq!(
+        repo_root_from_with_appdata(&exe, None),
+        Some(repo.clone())
+    );
     // Fichier voisin perdu : repli AppData.
     std::fs::remove_file(install.join("repo-path.txt")).unwrap();
     let appdata_file = appdata.join("repo-path.txt");
@@ -329,6 +332,33 @@ fn parse_self_update_args() {
         pandia_prototype::update::parse_self_update(&["pandia".to_string()]),
         None
     );
+    // Chemins relatifs refusés : l'assistant tourne depuis un
+    // dossier temporaire, ils désigneraient autre chose.
+    for relative in [
+        vec!["pandia", "--self-update", "4242", "dev\\Pandia"],
+        vec!["pandia", "--self-update", "4242", "D:dev\\Pandia"],
+        vec![
+            "pandia",
+            "--self-update",
+            "4242",
+            "D:\\dev\\Pandia",
+            "Programs\\Pandia\\Pandia.exe",
+        ],
+    ] {
+        let args: Vec<String> = relative.iter().map(|s| s.to_string()).collect();
+        assert_eq!(pandia_prototype::update::parse_self_update(&args), None);
+    }
+    // UNC accepté comme absolu.
+    let unc: Vec<String> = [
+        "pandia",
+        "--self-update",
+        "4242",
+        r"\\serveur\partage\Pandia",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    assert!(pandia_prototype::update::parse_self_update(&unc).is_some());
 }
 
 #[test]
@@ -376,7 +406,8 @@ fn drapeaux_detaches_sortie_job_object() {
 #[test]
 fn handshake_et_chemins_staging_mise_a_jour() {
     use pandia_prototype::update::{
-        handshake_path_in, parse_handshake, previous_exe_for, relaunch_workdir, staged_exe,
+        dead_exe_for, handshake_path_in, parse_handshake, previous_exe_for, relaunch_workdir,
+        staged_exe,
         staging_target_dir, RELAUNCH_VERIFY_WINDOW,
     };
     // Fenêtre de vérification de relance : 5 s, try_wait fait foi.
@@ -403,6 +434,9 @@ fn handshake_et_chemins_staging_mise_a_jour() {
     assert!(previous_exe_for(installed)
         .to_string_lossy()
         .contains("Pandia.previous"));
+    assert!(dead_exe_for(installed)
+        .to_string_lossy()
+        .ends_with("Pandia.exe.dead"));
     assert_eq!(
         relaunch_workdir(repo, installed),
         installed.parent().unwrap()

@@ -131,10 +131,6 @@ pub fn repo_root_from_with_appdata(
     appdata_file.and_then(repo_from_path_file)
 }
 
-pub fn repo_root_from(exe: &Path) -> Option<PathBuf> {
-    repo_root_from_with_appdata(exe, None)
-}
-
 pub fn repo_root() -> Option<PathBuf> {
     repo_root_from_with_appdata(
         &std::env::current_exe().ok()?,
@@ -142,15 +138,54 @@ pub fn repo_root() -> Option<PathBuf> {
     )
 }
 
+/// Chemin absolu pour un argument d'assistant. En plus du sens
+/// natif de la plateforme, reconnaître explicitement les formes
+/// Windows `D:\…`, `D:/…` et UNC `\\serveur\partage\…` : les
+/// tests tournent aussi hors Windows, et un chemin relatif au
+/// lecteur (`D:dev\Pandia`) ou à la racine (`\dev\Pandia`) ne
+/// doit jamais être accepté.
+fn is_absolute_argument(path: &Path) -> bool {
+    if path.is_absolute() {
+        return true;
+    }
+    let text = path.to_string_lossy();
+    let bytes = text.as_bytes();
+    let drive_absolute = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    let unc_absolute = (text.starts_with(r"\\") || text.starts_with("//"))
+        && text[2..]
+            .chars()
+            .next()
+            .is_some_and(|c| c != '\\' && c != '/');
+    drive_absolute || unc_absolute
+}
+
 /// Arguments du mode assistant :
 /// `--self-update <pid> <repo> [exe à remplacer et relancer]`.
 /// La cible est l'exécutable réellement lancé (installation hors
-/// dépôt comprise) ; absente, ancien comportement dépôt.
+/// dépôt comprise) ; absente, ancien comportement dépôt. Dépôt
+/// et cible doivent être absolus : l'assistant tourne depuis un
+/// dossier temporaire, un chemin relatif y désignerait autre
+/// chose et pourrait remplacer le mauvais exécutable.
 pub fn parse_self_update(args: &[String]) -> Option<(u32, PathBuf, Option<PathBuf>)> {
     let i = args.iter().position(|a| a == "--self-update")?;
     let pid: u32 = args.get(i + 1)?.parse().ok()?;
     let repo = PathBuf::from(args.get(i + 2)?);
-    let target = args.get(i + 3).map(PathBuf::from);
+    if !is_absolute_argument(&repo) {
+        return None;
+    }
+    let target = match args.get(i + 3) {
+        Some(target) => {
+            let target = PathBuf::from(target);
+            if !is_absolute_argument(&target) {
+                return None;
+            }
+            Some(target)
+        }
+        None => None,
+    };
     Some((pid, repo, target))
 }
 
@@ -1099,6 +1134,15 @@ pub fn previous_exe_for(target: &Path) -> PathBuf {
     }
 }
 
+/// Nom de mise à l'écart d'un exe défaillant verrouillé
+/// (`Pandia.exe.dead`) : Windows refuse souvent de supprimer un
+/// exécutable encore tenu (processus mourant, antivirus), mais
+/// accepte de le renommer, ce qui libère le nom cible pour
+/// restaurer l'ancienne version.
+pub fn dead_exe_for(target: &Path) -> PathBuf {
+    target.with_extension("exe.dead")
+}
+
 /// Dossier courant de relance : `rust/` en développement (la DLL
 /// y vit, hors target/release), dossier de l'exe installé sinon
 /// (`libmpv-2.dll` et `repo-path.txt` y sont conservés tels
@@ -1181,12 +1225,73 @@ fn restore_previous_exe(target: &Path, backup: &Path) -> Result<(), String> {
     let incoming = target.with_extension("exe.new");
     std::fs::copy(backup, &incoming)
         .map_err(|e| format!("Restauration de l'ancien exécutable impossible : {e}"))?;
+
+    // Retirer l'exe défaillant. S'il est verrouillé (processus
+    // mourant, antivirus, indexeur), Windows refuse souvent la
+    // suppression mais accepte le renommage : le mettre à
+    // l'écart en `.dead` libère le nom cible sans attendre.
+    let mut dead: Option<PathBuf> = None;
     if target.exists() {
-        std::fs::remove_file(target)
-            .map_err(|e| format!("Exécutable défaillant impossible à retirer : {e}"))?;
+        if let Err(remove_error) = std::fs::remove_file(target) {
+            let dead_path = dead_exe_for(target);
+            // Reste d'une restauration précédente : le retirer
+            // d'abord, sinon le renommage échoue sur la collision.
+            let _ = std::fs::remove_file(&dead_path);
+            match std::fs::rename(target, &dead_path) {
+                Ok(()) => {
+                    log_line(&format!(
+                        "INFO Exécutable défaillant verrouillé renommé à l'écart : {} (suppression refusée : {remove_error}).",
+                        dead_path.display()
+                    ));
+                    dead = Some(dead_path);
+                }
+                Err(rename_error) => {
+                    let _ = std::fs::remove_file(&incoming);
+                    return Err(format!(
+                        "Exécutable défaillant impossible à retirer ({remove_error}) ni à renommer en {} ({rename_error}).",
+                        dead_path.display()
+                    ));
+                }
+            }
+        }
     }
-    std::fs::rename(&incoming, target)
-        .map_err(|e| format!("Ancien exécutable impossible à remettre en place : {e}"))
+
+    match std::fs::rename(&incoming, target) {
+        Ok(()) => Ok(()),
+        Err(rename_error) => {
+            let _ = std::fs::remove_file(&incoming);
+            // Dernier essai : copie directe de la sauvegarde sur
+            // le nom cible, désormais libre.
+            match std::fs::copy(backup, target) {
+                Ok(_) => {
+                    log_line(&format!(
+                        "INFO Ancien exécutable restauré par copie directe (renommage refusé : {rename_error})."
+                    ));
+                    Ok(())
+                }
+                Err(copy_error) => {
+                    // Remettre l'exe défaillant à sa place plutôt
+                    // que laisser le dossier sans exécutable.
+                    let rollback = dead.as_ref().map(|dead_path| {
+                        std::fs::rename(dead_path, target)
+                            .map(|()| "exécutable défaillant remis en place".to_string())
+                            .unwrap_or_else(|e| {
+                                format!(
+                                    "exécutable défaillant laissé en {} ({e})",
+                                    dead_path.display()
+                                )
+                            })
+                    });
+                    Err(format!(
+                        "Ancien exécutable impossible à remettre en place (renommage : {rename_error} ; copie : {copy_error}{}).",
+                        rollback
+                            .map(|message| format!(" ; {message}"))
+                            .unwrap_or_default()
+                    ))
+                }
+            }
+        }
+    }
 }
 
 /// Fenêtre de vérification d'une relance : assez longue pour
@@ -1437,9 +1542,20 @@ pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
         }
     };
     match relaunch_verified(repo, target, "nouvelle version") {
-        Ok(new_pid) => log_line(&format!(
-            "SUCCÈS Mise à jour terminée, nouvelle version relancée et vérifiée (pid {new_pid})."
-        )),
+        Ok(new_pid) => {
+            // Relance vérifiée : la sauvegarde a fait son office.
+            // La retirer garde le dossier installé propre
+            // (Pandia.exe, libmpv-2.dll, repo-path.txt seulement).
+            if let Some(previous) = &backup {
+                let _ = std::fs::remove_file(previous);
+            }
+            // Même ménage pour un `.dead` laissé par une
+            // restauration précédente, une fois déverrouillé.
+            let _ = std::fs::remove_file(dead_exe_for(target));
+            log_line(&format!(
+                "SUCCÈS Mise à jour terminée, nouvelle version relancée et vérifiée (pid {new_pid})."
+            ));
+        }
         Err(e) => {
             // Nouvelle version morte dès la relance : remettre
             // l'ancienne en place avant de la relancer.
@@ -1456,5 +1572,36 @@ pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
             }
             fail_and_relaunch_old(repo, target, &e);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restauration_renomme_en_dead_si_cible_non_supprimable() {
+        let base = std::env::temp_dir().join(format!(
+            "pandia-restore-dead-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let target = base.join("Pandia.exe");
+        let backup = base.join("Pandia.previous.exe");
+        std::fs::write(&backup, b"ancienne version").unwrap();
+        // Cible non supprimable par remove_file mais renommable,
+        // comme un exe verrouillé sous Windows : un dossier joue
+        // ce rôle de façon portable pour le test.
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("verrou"), b"tenu").unwrap();
+        // Reste `.dead` d'une tentative précédente : remplacé.
+        std::fs::write(dead_exe_for(&target), b"reste").unwrap();
+
+        restore_previous_exe(&target, &backup).unwrap();
+
+        assert_eq!(std::fs::read(&target).unwrap(), b"ancienne version");
+        assert!(dead_exe_for(&target).join("verrou").is_file());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

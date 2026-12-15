@@ -16,6 +16,7 @@
 use pandia_prototype::{logic, mpv, update};
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -25,14 +26,26 @@ slint::include_modules!();
 
 /// Appelé par mpv quand une nouvelle image est prête : on demande à
 /// Slint de redessiner (le rendu se fait en BeforeRendering).
+static REDRAW_PENDING: AtomicBool = AtomicBool::new(false);
+
 extern "C" fn on_mpv_frame(userdata: *mut std::ffi::c_void) {
+    // Coalescence : une seule demande en vol, pas un aller-retour
+    // event-loop par image mpv.
+    if REDRAW_PENDING.swap(true, Ordering::AcqRel) {
+        return;
+    }
     let weak = unsafe { &*(userdata as *const slint::Weak<AppWindow>) };
     let weak = weak.clone();
-    let _ = slint::invoke_from_event_loop(move || {
+    if slint::invoke_from_event_loop(move || {
+        REDRAW_PENDING.store(false, Ordering::Release);
         if let Some(app) = weak.upgrade() {
             app.window().request_redraw();
         }
-    });
+    })
+    .is_err()
+    {
+        REDRAW_PENDING.store(false, Ordering::Release);
+    }
 }
 
 /// État d'interface qui ne vit pas dans Slint.
@@ -41,6 +54,9 @@ struct UiState {
     dragging: bool,
     pill_hover_count: i32,
     previous_volume: f64,
+    muted: bool,
+    ended: bool,
+    notice_until: Option<Instant>,
     audio_ids: Vec<i64>,
     subtitle_ids: Vec<Option<i64>>, // index 0 = désactivés
 }
@@ -52,15 +68,23 @@ impl UiState {
             dragging: false,
             pill_hover_count: 0,
             previous_volume: 100.0,
+            muted: false,
+            ended: false,
+            notice_until: None,
             audio_ids: Vec::new(),
             subtitle_ids: vec![None],
         }
     }
 
     fn wake(&mut self, app: &AppWindow) {
+        // Toute action efface la notice éphémère « Bientôt ».
+        if app.get_notice() == "Bientôt" {
+            app.set_notice("".into());
+            self.notice_until = None;
+        }
         self.last_activity = Instant::now();
-        if !app.get_pill_visible() {
-            app.set_pill_visible(true);
+        if !app.get_bars_visible() {
+            app.set_bars_visible(true);
         }
     }
 }
@@ -115,17 +139,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let app = AppWindow::new()?;
+    app.set_speed_labels(labels_model(
+        logic::SPEEDS.iter().map(|v| logic::speed_label(*v)).collect(),
+    ));
     app.set_app_version(
         format!("{} ({})", env!("CARGO_PKG_VERSION"), env!("PANDIA_GIT_HASH")).into(),
     );
     let ui: Rc<RefCell<UiState>> = Rc::new(RefCell::new(UiState::new()));
 
-    // libmpv est optionnel au démarrage : sans DLL, l'accueil s'affiche
+    // libmpv est optionnel au démarrage : sans DLL, le lecteur s'affiche
     // quand même et le statut explique quoi faire (voir README).
     let player: Rc<RefCell<Option<mpv::Mpv>>> = Rc::new(RefCell::new(None));
     match mpv::Mpv::new() {
         Ok(m) => *player.borrow_mut() = Some(m),
-        Err(e) => app.set_status(e.into()),
+        Err(e) => app.set_notice(e.into()),
     }
 
     // Rendu vidéo sous l'interface Slint.
@@ -141,11 +168,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let GraphicsAPI::NativeOpenGL { .. } = api {
                         if let Some(m) = player.borrow_mut().as_mut() {
                             if let Err(e) = m.init_render(on_mpv_frame, weak_ptr) {
-                                app.set_status(e.into());
+                                app.set_notice(e.into());
                             }
                         }
                     } else {
-                        app.set_status(
+                        app.set_notice(
                             "Backend graphique non OpenGL : relancer avec SLINT_BACKEND=winit-femtovg"
                                 .into(),
                         );
@@ -171,9 +198,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         move |path: String| {
             let Some(app) = weak.upgrade() else { return };
+            if !logic::is_supported_video(std::path::Path::new(&path)) {
+                app.set_notice("Format vidéo non pris en charge.".into());
+                ui.borrow_mut().wake(&app);
+                return;
+            }
             if let Some(m) = player.borrow().as_ref() {
                 m.load(&path);
+                m.command_owned(&logic::speed_command(1.0));
                 m.set_paused(false);
+                ui.borrow_mut().ended = false;
                 app.set_playing(true);
                 app.set_paused(false);
                 app.set_menu_open(false);
@@ -181,22 +215,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_duration(0.0);
                 app.set_seek_ratio(0.0);
                 app.set_speed_selected(2);
-                app.set_status(path.into());
+                app.set_file_title(logic::file_title(&path).into());
+                app.set_notice("".into());
                 ui.borrow_mut().wake(&app);
                 app.window().request_redraw();
             }
         }
     };
-    {
+    let open_dialog = {
         let open_path = open_path.clone();
-        app.on_open_file(move || {
-            if let Some(path) = rfd::FileDialog::new()
+        let player = player.clone();
+        let weak = app.as_weak();
+        move || {
+            // Pause pendant le dialogue : la lecture ne défile pas
+            // derrière, reprise si annulation.
+            let resume = weak
+                .upgrade()
+                .map(|app| app.get_playing() && !app.get_paused())
+                .unwrap_or(false);
+            if resume {
+                if let Some(m) = player.borrow().as_ref() {
+                    m.set_paused(true);
+                }
+            }
+            match rfd::FileDialog::new()
                 .add_filter("Vidéos", logic::VIDEO_EXTENSIONS)
                 .pick_file()
             {
-                open_path(path.to_string_lossy().into_owned());
+                Some(path) => open_path(path.to_string_lossy().into_owned()),
+                None if resume => {
+                    if let Some(m) = player.borrow().as_ref() {
+                        m.set_paused(false);
+                    }
+                }
+                None => {}
             }
-        });
+        }
+    };
+    {
+        let open_dialog = open_dialog.clone();
+        app.on_open_file(move || open_dialog());
     }
     if let Some(path) = logic::video_arg(&args) {
         open_path(path);
@@ -209,15 +267,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         move || {
             if let (Some(app), Some(m)) = (weak.upgrade(), player.borrow().as_ref()) {
-                let state = if app.get_paused() {
-                    logic::PlaybackState::Paused
+                if !app.get_playing() {
+                    return;
+                }
+                let mut ui = ui.borrow_mut();
+                if ui.ended {
+                    // Fin de fichier : relire depuis le début.
+                    ui.ended = false;
+                    m.command_owned(&logic::seek_absolute_command(0.0, app.get_duration() as f64));
+                    m.set_paused(false);
+                    app.set_paused(false);
+                    app.set_notice("".into());
                 } else {
-                    logic::PlaybackState::Playing
-                };
-                let paused = state.toggle_pause().is_paused();
-                m.set_paused(paused);
-                app.set_paused(paused);
-                ui.borrow_mut().wake(&app); // pilule visible en pause
+                    let paused = !app.get_paused();
+                    m.set_paused(paused);
+                    app.set_paused(paused);
+                }
+                ui.wake(&app); // pilule visible en pause
             }
         }
     };
@@ -225,13 +291,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let toggle_pause = toggle_pause.clone();
         app.on_play_pause(move || toggle_pause());
     }
-    {
+    let seek_relative = {
         let player = player.clone();
-        app.on_seek_relative(move |delta| {
-            if let Some(m) = player.borrow().as_ref() {
-                m.command_owned(&logic::seek_relative_command(delta as f64));
+        let ui = ui.clone();
+        let weak = app.as_weak();
+        move |delta: f64| {
+            if let (Some(app), Some(m)) = (weak.upgrade(), player.borrow().as_ref()) {
+                let duration = app.get_duration() as f64;
+                let target =
+                    logic::seek_relative_target(app.get_position() as f64, delta, duration);
+                m.command_owned(&logic::seek_absolute_command(target, duration));
+                app.set_position(target as f32);
+                ui.borrow_mut().ended = false;
+                ui.borrow_mut().wake(&app);
             }
-        });
+        }
+    };
+    {
+        let seek_relative = seek_relative.clone();
+        app.on_seek_relative(move |delta| seek_relative(delta as f64));
     }
 
     // Poignée du film : temps exact affiché pendant le glissement
@@ -244,6 +322,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(app) = weak.upgrade() {
                 let mut ui = ui.borrow_mut();
                 ui.dragging = true;
+                ui.wake(&app);
+            }
+        });
+    }
+    {
+        let ui = ui.clone();
+        let weak = app.as_weak();
+        app.on_seek_cancelled(move || {
+            if let Some(app) = weak.upgrade() {
+                let mut ui = ui.borrow_mut();
+                ui.dragging = false;
                 ui.wake(&app);
             }
         });
@@ -275,6 +364,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.on_volume_dragged(move |ratio| {
             if let (Some(app), Some(m)) = (weak.upgrade(), player.borrow().as_ref()) {
                 let volume = logic::volume_from_ratio(ratio as f64);
+                if volume > 0.0 && ui.borrow().muted {
+                    m.set_muted(false);
+                    ui.borrow_mut().muted = false;
+                    app.set_muted(false);
+                }
                 m.set_volume(volume);
                 app.set_volume(volume as f32);
                 let mut ui = ui.borrow_mut();
@@ -292,15 +386,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         move || {
             if let (Some(app), Some(m)) = (weak.upgrade(), player.borrow().as_ref()) {
                 let mut ui = ui.borrow_mut();
-                let volume = if app.get_volume() > 0.0 {
+                if ui.muted {
+                    // Démuter : le volume réglé n'a pas bougé.
+                    ui.muted = false;
+                    m.set_muted(false);
+                    app.set_muted(false);
+                } else if app.get_volume() > 0.0 {
                     ui.previous_volume = app.get_volume() as f64;
-                    0.0
+                    ui.muted = true;
+                    m.set_muted(true);
+                    app.set_muted(true);
                 } else {
-                    ui.previous_volume
-                };
-                m.set_volume(volume);
-                app.set_volume(volume as f32);
-                app.set_volume_ratio((volume / 100.0) as f32);
+                    // Volume à 0 sans mute : restaurer le précédent.
+                    let volume = ui.previous_volume;
+                    m.set_volume(volume);
+                    app.set_volume(volume as f32);
+                    app.set_volume_ratio((volume / 100.0) as f32);
+                }
                 ui.wake(&app);
             }
         }
@@ -405,18 +507,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+
+    // Sections et icônes sans fonction réelle pour l'instant :
+    // statut honnête, aucune fausse action.
     {
-        let player = player.clone();
         let ui = ui.clone();
         let weak = app.as_weak();
-        app.on_back_home(move || {
-            if let (Some(app), Some(m)) = (weak.upgrade(), player.borrow().as_ref()) {
-                m.command_owned(&logic::stop_command());
-                app.set_playing(false);
-                app.set_paused(true);
-                app.set_menu_open(false);
-                app.set_is_fullscreen(false);
-                ui.borrow_mut().wake(&app);
+        app.on_soon(move || {
+            if let Some(app) = weak.upgrade() {
+                let mut ui = ui.borrow_mut();
+                ui.wake(&app);
+                app.set_notice("Bientôt".into());
+                ui.notice_until = Some(Instant::now() + Duration::from_secs(3));
             }
         });
     }
@@ -448,28 +550,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Raccourcis : Espace, flèches ±5 s, M muet, F plein écran,
     // Échap ferme le menu puis sort du plein écran.
     {
-        let player = player.clone();
         let ui = ui.clone();
         let weak = app.as_weak();
         let toggle_pause = toggle_pause.clone();
         let toggle_mute = toggle_mute.clone();
         let toggle_fullscreen = toggle_fullscreen.clone();
+        let seek_relative = seek_relative.clone();
+        let open_dialog = open_dialog.clone();
         app.on_key_pressed(move |key| {
             let Some(app) = weak.upgrade() else { return };
             match logic::key_action(&key, app.get_playing()) {
+                Some(logic::KeyAction::OpenFile) => open_dialog(),
                 Some(logic::KeyAction::TogglePause) => toggle_pause(),
-                Some(logic::KeyAction::SeekBack5) => {
-                    if let Some(m) = player.borrow().as_ref() {
-                        m.command_owned(&logic::seek_relative_command(-5.0));
-                    }
-                    ui.borrow_mut().wake(&app);
-                }
-                Some(logic::KeyAction::SeekForward5) => {
-                    if let Some(m) = player.borrow().as_ref() {
-                        m.command_owned(&logic::seek_relative_command(5.0));
-                    }
-                    ui.borrow_mut().wake(&app);
-                }
+                Some(logic::KeyAction::SeekBack5) => seek_relative(-5.0),
+                Some(logic::KeyAction::SeekForward5) => seek_relative(5.0),
                 Some(logic::KeyAction::ToggleMute) => toggle_mute(),
                 Some(logic::KeyAction::ToggleFullscreen) => toggle_fullscreen(),
                 Some(logic::KeyAction::ExitFullscreenOrMenu) => {
@@ -491,6 +585,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let weak = app.as_weak();
         app.on_check_update(move || {
+            // Garde immédiate : busy posé dès le clic, avant le thread.
+            if let Some(app) = weak.upgrade() {
+                if app.get_update_busy() {
+                    return;
+                }
+                app.set_update_busy(true);
+                app.set_update_status("Vérification…".into());
+            }
             let weak = weak.clone();
             std::thread::spawn(move || {
                 let set = |busy: bool, msg: String| {
@@ -502,7 +604,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     });
                 };
-                set(true, "Vérification…".into());
                 let checked = update::repo_root()
                     .ok_or_else(|| {
                         "Dépôt Pandia introuvable : mise à jour impossible depuis cet emplacement."
@@ -535,6 +636,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
             let Some(app) = weak.upgrade() else { return };
+            {
+                let mut ui = ui.borrow_mut();
+                if ui.notice_until.is_some_and(|t| Instant::now() >= t) {
+                    ui.notice_until = None;
+                    if app.get_notice() == "Bientôt" {
+                        app.set_notice("".into());
+                    }
+                }
+            }
             if !app.get_playing() {
                 return;
             }
@@ -544,6 +654,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 if let Some(dur) = m.property_f64("duration") {
                     app.set_duration(logic::sanitize_seconds(dur) as f32);
+                }
+                // Fin de fichier : état cohérent, barres visibles,
+                // Espace relit, dossier/Ctrl+O ouvre autre chose.
+                if m.property_flag("eof-reached") && !ui.borrow().ended {
+                    ui.borrow_mut().ended = true;
+                    m.set_paused(true);
+                    app.set_paused(true);
+                    app.set_bars_visible(true);
+                    app.set_position(app.get_duration());
+                    app.set_seek_ratio(1.0);
+                    app.set_notice(
+                        "Lecture terminée — Espace pour relire, Ctrl+O pour ouvrir un autre fichier."
+                            .into(),
+                    );
                 }
             }
             let ui = ui.borrow();
@@ -555,8 +679,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ) as f32,
                 );
             }
-            if app.get_paused() && !app.get_pill_visible() {
-                app.set_pill_visible(true); // jamais masquée en pause
+            if app.get_paused() && !app.get_bars_visible() {
+                app.set_bars_visible(true); // jamais masquée en pause
             } else if logic::should_hide_pill(
                 ui.last_activity.elapsed().as_millis() as u64,
                 true,
@@ -565,7 +689,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ui.pill_hover_count > 0,
                 ui.dragging,
             ) {
-                app.set_pill_visible(false);
+                app.set_bars_visible(false);
             }
         });
     }

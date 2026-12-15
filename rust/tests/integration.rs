@@ -8,11 +8,10 @@
 use std::path::{Path, PathBuf};
 
 use pandia_prototype::logic::{
-    clamp_volume, dll_candidates, drag_time_label, fill_width, format_remaining, format_time, is_supported_video, key_action,
-    load_command, progress_ratio, ratio_from_pointer, seek_absolute_command, seek_from_ratio,
-    seek_relative_command, seek_relative_target, should_hide_pill, speed_at, speed_command,
-    speed_label, stop_command, thumb_center_x, track_command, track_label, video_arg,
-    volume_from_ratio, volume_percent_label, KeyAction, PlaybackState, Track, TrackKind,
+    clamp_volume, dll_candidates, fill_width, is_supported_video, key_action, load_command,
+    progress_ratio, ratio_from_pointer, seek_absolute_command, seek_from_ratio,
+    seek_relative_target, should_hide_pill, speed_at, speed_command, speed_label, thumb_center_x,
+    track_command, track_label, video_arg, volume_from_ratio, KeyAction, Track, TrackKind,
     MPV_OPTIONS, SPEEDS, VIDEO_EXTENSIONS,
 };
 use pandia_prototype::mpv::check_dll;
@@ -56,21 +55,17 @@ fn options_mpv_completes_et_sans_doublon() {
 }
 
 #[test]
-fn enchainement_ouverture_lecture_pause_retour() {
+fn enchainement_ouverture_lecture_pause() {
     // Le scénario complet de la pilule, côté logique pure.
     let args = vec!["pandia".to_string(), "D:/videos/Clayface.mkv".to_string()];
     let path = video_arg(&args).expect("vidéo passée en argument");
     assert!(is_supported_video(Path::new(&path)));
     assert_eq!(load_command(&path), ["loadfile", "D:/videos/Clayface.mkv"]);
 
-    let mut state = PlaybackState::open();
-    assert!(state.is_playing() && !state.is_paused());
-    state = state.toggle_pause();
-    assert!(state.is_paused());
-    state = state.toggle_pause();
-    assert!(!state.is_paused());
-    assert_eq!(stop_command(), ["stop"]);
-    assert_eq!(state.back_home(), PlaybackState::Home);
+    assert_eq!(key_action("space", true), Some(KeyAction::TogglePause));
+    assert_eq!(key_action("space", false), None);
+    assert_eq!(key_action("o", false), Some(KeyAction::OpenFile));
+    assert_eq!(key_action("f", false), Some(KeyAction::ToggleFullscreen));
 }
 
 #[test]
@@ -79,8 +74,6 @@ fn enchainement_progression_seek_volume_affichage() {
     let duration = 6509.0;
     let position = seek_from_ratio(0.5, duration);
     assert_eq!(progress_ratio(position, duration), 0.5);
-    assert_eq!(format_time(position), "54:14");
-    assert_eq!(format_time(duration), "1:48:29");
 
     // +10 s près de la fin : borné, et la commande mpv suit.
     let target = seek_relative_target(duration - 3.0, 10.0, duration);
@@ -89,7 +82,7 @@ fn enchainement_progression_seek_volume_affichage() {
         seek_absolute_command(target, duration),
         ["seek", "6509", "absolute"]
     );
-    assert_eq!(seek_relative_command(10.0), ["seek", "10", "relative"]);
+    assert_eq!(seek_relative_target(5.0, -10.0, duration), 0.0);
 
     // Volume : clic hors barre borné avant d'atteindre mpv.
     assert_eq!(clamp_volume(140.0), 100.0);
@@ -116,17 +109,14 @@ fn enchainement_poignee_film_glissement_relachement() {
     let ratio = ratio_from_pointer(300.0, 600.0, 8.0);
     assert_eq!(thumb_center_x(ratio, 600.0, 8.0), 300.0);
     let target = seek_from_ratio(ratio, duration);
-    assert_eq!(drag_time_label(ratio, duration), format_time(target));
+    assert_eq!(target, duration / 2.0);
     assert_eq!(
         seek_absolute_command(target, duration),
         ["seek", target.to_string().as_str(), "absolute"]
     );
     // Extrémités : début et fin exacts du film.
-    assert_eq!(drag_time_label(ratio_from_pointer(0.0, 600.0, 8.0), duration), "0:00");
-    assert_eq!(
-        drag_time_label(ratio_from_pointer(600.0, 600.0, 8.0), duration),
-        "1:48:29"
-    );
+    assert_eq!(seek_from_ratio(ratio_from_pointer(0.0, 600.0, 8.0), duration), 0.0);
+    assert_eq!(seek_from_ratio(ratio_from_pointer(600.0, 600.0, 8.0), duration), duration);
 }
 
 #[test]
@@ -136,9 +126,9 @@ fn enchainement_poignee_volume_pourcentage() {
     let ratio = ratio_from_pointer(52.0, 104.0, 8.0);
     assert_eq!(thumb_center_x(ratio, 104.0, 8.0), 52.0);
     let volume = volume_from_ratio(ratio);
-    assert_eq!(volume_percent_label(volume), "50 %");
-    assert_eq!(volume_percent_label(volume_from_ratio(1.0)), "100 %");
-    assert_eq!(volume_percent_label(volume_from_ratio(0.0)), "0 %");
+    assert_eq!(volume, 50.0);
+    assert_eq!(volume_from_ratio(1.0), 100.0);
+    assert_eq!(volume_from_ratio(0.0), 0.0);
 }
 
 #[test]
@@ -229,20 +219,17 @@ fn vrai_mkv_se_charge() {
 }
 
 #[test]
-fn barre_blanche_temps_restant_et_poignee_coherents() {
-    // Chaîne complète façon MacLC sur le film de test (1:48:29) :
-    // position -> ratio -> remplissage blanc arrêté au centre de la
-    // poignée, et temps restant en négatif à droite.
+fn barre_blanche_et_poignee_coherentes() {
+    // Chaîne complète sur le film de test (1:48:29) :
+    // position -> ratio -> remplissage arrêté au centre de la poignée.
     let duration = 6509.0;
     let position = 2069.0; // 34:29, vu dans la vidéo de Redouane
     let ratio = progress_ratio(position, duration);
     let width = 560.0; // largeur utile typique de la barre dans la pilule
     assert_eq!(8.0 + fill_width(ratio, width, 8.0), thumb_center_x(ratio, width, 8.0));
-    assert_eq!(format_time(position), "34:29");
-    assert_eq!(format_remaining(position, duration), "-1:14:00");
-    // Pendant le glissement, l'étiquette unique suit la poignée.
+    // Pendant le glissement, la cible suit exactement la poignée.
     let drag_ratio = ratio_from_pointer(8.0 + fill_width(ratio, width, 8.0), width, 8.0);
-    assert_eq!(drag_time_label(drag_ratio, duration), "34:29");
+    assert!((seek_from_ratio(drag_ratio, duration) - position).abs() < 1.0);
 }
 
 // --- Mise à jour (update.rs) : fonctions pures ---

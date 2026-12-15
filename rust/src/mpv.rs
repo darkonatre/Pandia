@@ -268,6 +268,19 @@ impl Mpv {
         };
     }
 
+    pub fn set_muted(&self, muted: bool) {
+        let name = CString::new("mute").unwrap();
+        let mut value: c_int = if muted { 1 } else { 0 };
+        unsafe {
+            (self.api.set_property)(
+                self.handle,
+                name.as_ptr(),
+                FORMAT_FLAG,
+                &mut value as *mut _ as *mut c_void,
+            )
+        };
+    }
+
     pub fn set_volume(&self, volume: f64) {
         let name = CString::new("volume").unwrap();
         let mut value = crate::logic::clamp_volume(volume);
@@ -330,7 +343,7 @@ impl Mpv {
         if rc < 0 { None } else { Some(value) }
     }
 
-    fn property_flag(&self, name: &str) -> bool {
+    pub fn property_flag(&self, name: &str) -> bool {
         let Ok(cname) = CString::new(name) else { return false };
         let mut value: c_int = 0;
         let rc = unsafe {

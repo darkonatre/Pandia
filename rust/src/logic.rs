@@ -32,31 +32,6 @@ pub const MPV_OPTIONS: &[(&str, &str)] = &[
     ("ytdl", "no"),
 ];
 
-/// Formate une durée en secondes : `m:ss`, ou `h:mm:ss` au-delà d'une heure.
-/// Valeurs négatives, NaN ou infinies donnent `0:00` (jamais d'affichage cassé).
-pub fn format_time(seconds: f64) -> String {
-    if !seconds.is_finite() || seconds <= 0.0 {
-        return "0:00".to_string();
-    }
-    let total = seconds.floor() as u64;
-    let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
-}
-
-/// Temps restant affiché à droite de la barre, en négatif comme
-/// MacLC : `-8:25`, `-1:14:00`. Durée inconnue ou position absurde :
-/// jamais d'affichage cassé, on borne avant de soustraire.
-pub fn format_remaining(position: f64, duration: f64) -> String {
-    if !duration.is_finite() || duration <= 0.0 {
-        return "-0:00".to_string();
-    }
-    format!("-{}", format_time(duration - clamp_seek(position, duration)))
-}
-
 /// Volume toujours entre 0 et 100. NaN retombe sur 100 (volume par défaut).
 pub fn clamp_volume(volume: f64) -> f64 {
     if volume.is_nan() {
@@ -126,6 +101,15 @@ pub fn is_supported_video(path: &Path) -> bool {
 
 /// Premier argument en ligne de commande = vidéo à ouvrir, s'il existe.
 /// (`args[0]` est le nom du programme, comme avant.)
+/// Titre affiché dans la pilule : nom de fichier sans extension.
+pub fn file_title(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    match name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem.to_string(),
+        _ => name.to_string(),
+    }
+}
+
 pub fn video_arg(args: &[String]) -> Option<String> {
     args.get(1).filter(|a| !a.is_empty()).cloned()
 }
@@ -159,49 +143,6 @@ pub fn seek_absolute_command(position: f64, duration: f64) -> Vec<String> {
     ]
 }
 
-pub fn seek_relative_command(delta: f64) -> Vec<String> {
-    let delta = if delta.is_finite() { delta } else { 0.0 };
-    vec!["seek".to_string(), delta.to_string(), "relative".to_string()]
-}
-
-pub fn stop_command() -> Vec<String> {
-    vec!["stop".to_string()]
-}
-
-/// État de lecture, miroir pur des propriétés Slint `playing`/`paused`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlaybackState {
-    Home,
-    Playing,
-    Paused,
-}
-
-impl PlaybackState {
-    pub fn open() -> Self {
-        PlaybackState::Playing
-    }
-
-    pub fn toggle_pause(self) -> Self {
-        match self {
-            PlaybackState::Playing => PlaybackState::Paused,
-            PlaybackState::Paused => PlaybackState::Playing,
-            PlaybackState::Home => PlaybackState::Home,
-        }
-    }
-
-    pub fn back_home(self) -> Self {
-        PlaybackState::Home
-    }
-
-    pub fn is_playing(self) -> bool {
-        self != PlaybackState::Home
-    }
-
-    pub fn is_paused(self) -> bool {
-        self != PlaybackState::Playing
-    }
-}
-
 /// Géométrie des poignées rondes (barre du film et volume).
 ///
 /// La poignée a un rayon : son centre ne va jamais plus près que ce
@@ -228,16 +169,6 @@ pub fn thumb_center_x(ratio: f64, width: f64, thumb_radius: f64) -> f64 {
 /// (Bug vu en vidéo : le remplissage dépassait la poignée.)
 pub fn fill_width(ratio: f64, width: f64, thumb_radius: f64) -> f64 {
     thumb_center_x(ratio, width, thumb_radius) - thumb_radius
-}
-
-/// Temps exact affiché pendant le glissement de la poignée du film.
-pub fn drag_time_label(ratio: f64, duration: f64) -> String {
-    format_time(seek_from_ratio(ratio, duration))
-}
-
-/// Pourcentage exact affiché pendant le réglage du volume.
-pub fn volume_percent_label(volume: f64) -> String {
-    format!("{} %", clamp_volume(volume).round() as i64)
 }
 
 /// Vitesses proposées dans le menu, comme la version Python validée.
@@ -412,6 +343,7 @@ pub fn should_hide_pill(
 /// Raccourcis clavier, décidés ici, appliqués par l'interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAction {
+    OpenFile,
     TogglePause,
     SeekBack5,
     SeekForward5,
@@ -421,16 +353,20 @@ pub enum KeyAction {
 }
 
 pub fn key_action(key: &str, playing: bool) -> Option<KeyAction> {
-    if !playing {
-        return None;
+    // Ouvrir, plein écran et Échap marchent aussi sans vidéo ;
+    // le reste exige un film chargé.
+    match key {
+        "o" | "O" => return Some(KeyAction::OpenFile),
+        "f" | "F" => return Some(KeyAction::ToggleFullscreen),
+        "escape" => return Some(KeyAction::ExitFullscreenOrMenu),
+        _ if !playing => return None,
+        _ => {}
     }
     match key {
         "space" => Some(KeyAction::TogglePause),
         "left" => Some(KeyAction::SeekBack5),
         "right" => Some(KeyAction::SeekForward5),
         "m" | "M" => Some(KeyAction::ToggleMute),
-        "f" | "F" => Some(KeyAction::ToggleFullscreen),
-        "escape" => Some(KeyAction::ExitFullscreenOrMenu),
         _ => None,
     }
 }
@@ -438,24 +374,6 @@ pub fn key_action(key: &str, playing: bool) -> Option<KeyAction> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn format_time_cas_normaux() {
-        assert_eq!(format_time(0.0), "0:00");
-        assert_eq!(format_time(9.0), "0:09");
-        assert_eq!(format_time(65.0), "1:05");
-        assert_eq!(format_time(600.0), "10:00");
-        assert_eq!(format_time(3661.0), "1:01:01");
-        assert_eq!(format_time(41.0 * 60.0 + 25.0), "41:25");
-    }
-
-    #[test]
-    fn format_time_cas_limites() {
-        assert_eq!(format_time(59.9), "0:59"); // tronqué, pas arrondi
-        assert_eq!(format_time(-5.0), "0:00");
-        assert_eq!(format_time(f64::NAN), "0:00");
-        assert_eq!(format_time(f64::INFINITY), "0:00");
-    }
 
     #[test]
     fn volume_borne() {
@@ -537,9 +455,6 @@ mod tests {
         assert_eq!(load_command("film.mkv"), ["loadfile", "film.mkv"]);
         assert_eq!(seek_absolute_command(30.0, 100.0), ["seek", "30", "absolute"]);
         assert_eq!(seek_absolute_command(999.0, 100.0), ["seek", "100", "absolute"]);
-        assert_eq!(seek_relative_command(-10.0), ["seek", "-10", "relative"]);
-        assert_eq!(seek_relative_command(f64::NAN), ["seek", "0", "relative"]);
-        assert_eq!(stop_command(), ["stop"]);
     }
 
     #[test]
@@ -552,17 +467,10 @@ mod tests {
     }
 
     #[test]
-    fn etats_de_lecture() {
-        let home = PlaybackState::Home;
-        assert!(!home.is_playing() && home.is_paused());
-        assert_eq!(home.toggle_pause(), PlaybackState::Home); // rien à mettre en pause
-        let playing = PlaybackState::open();
-        assert!(playing.is_playing() && !playing.is_paused());
-        let paused = playing.toggle_pause();
-        assert_eq!(paused, PlaybackState::Paused);
-        assert!(paused.is_playing() && paused.is_paused());
-        assert_eq!(paused.toggle_pause(), PlaybackState::Playing);
-        assert_eq!(paused.back_home(), PlaybackState::Home);
+    fn titre_fichier_sans_extension() {
+        assert_eq!(file_title("D:/videos/Clayface.mkv"), "Clayface");
+        assert_eq!(file_title("D:\\videos\\Nuit à Paris.mp4"), "Nuit à Paris");
+        assert_eq!(file_title("film"), "film");
     }
 
     #[test]
@@ -585,21 +493,6 @@ mod tests {
     }
 
     #[test]
-    fn temps_restant_en_negatif() {
-        // Référence MacLC : écoulé à gauche, restant en négatif à droite.
-        assert_eq!(format_remaining(383.0, 888.0), "-8:25");
-        assert_eq!(format_remaining(0.0, 6509.0), "-1:48:29");
-        assert_eq!(format_remaining(2069.0, 6509.0), "-1:14:00");
-        assert_eq!(format_remaining(6509.0, 6509.0), "-0:00");
-        // Bornes : jamais de restant négatif-négatif ni d'affichage cassé.
-        assert_eq!(format_remaining(99999.0, 6509.0), "-0:00");
-        assert_eq!(format_remaining(-5.0, 6509.0), "-1:48:29");
-        assert_eq!(format_remaining(10.0, 0.0), "-0:00");
-        assert_eq!(format_remaining(f64::NAN, 6509.0), "-1:48:29");
-        assert_eq!(format_remaining(10.0, f64::NAN), "-0:00");
-    }
-
-    #[test]
     fn remplissage_arrete_au_centre_de_la_poignee() {
         // Barre de 200 px, rayon 8 : le blanc part de x=8 et finit
         // exactement au centre de la poignée, à tout ratio.
@@ -610,17 +503,6 @@ mod tests {
         assert_eq!(fill_width(1.0, 200.0, 8.0), 184.0);
         assert_eq!(fill_width(f64::NAN, 200.0, 8.0), 0.0);
         assert_eq!(fill_width(2.0, 200.0, 8.0), 184.0);
-    }
-
-    #[test]
-    fn etiquettes_glissement() {
-        assert_eq!(drag_time_label(0.0, 6509.0), "0:00");
-        assert_eq!(drag_time_label(0.5, 6509.0), "54:14");
-        assert_eq!(drag_time_label(1.0, 6509.0), "1:48:29");
-        assert_eq!(volume_percent_label(0.0), "0 %");
-        assert_eq!(volume_percent_label(42.4), "42 %");
-        assert_eq!(volume_percent_label(100.0), "100 %");
-        assert_eq!(volume_percent_label(140.0), "100 %");
     }
 
     #[test]
@@ -689,7 +571,7 @@ mod tests {
         assert!(!should_hide_pill(9999, true, false, true, false, false)); // menu
         assert!(!should_hide_pill(9999, true, false, false, true, false)); // souris dessus
         assert!(!should_hide_pill(9999, true, false, false, false, true)); // glissement
-        assert!(!should_hide_pill(9999, false, false, false, false, false)); // accueil
+        assert!(!should_hide_pill(9999, false, false, false, false, false)); // sans vidéo
     }
 
     #[test]
@@ -700,7 +582,10 @@ mod tests {
         assert_eq!(key_action("m", true), Some(KeyAction::ToggleMute));
         assert_eq!(key_action("F", true), Some(KeyAction::ToggleFullscreen));
         assert_eq!(key_action("escape", true), Some(KeyAction::ExitFullscreenOrMenu));
-        assert_eq!(key_action("space", false), None); // accueil : rien
+        assert_eq!(key_action("space", false), None); // sans vidéo : pas de pause
+        assert_eq!(key_action("f", false), Some(KeyAction::ToggleFullscreen));
+        assert_eq!(key_action("o", false), Some(KeyAction::OpenFile));
+        assert_eq!(key_action("escape", false), Some(KeyAction::ExitFullscreenOrMenu));
         assert_eq!(key_action("x", true), None);
     }
 

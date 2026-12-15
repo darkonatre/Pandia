@@ -1,52 +1,54 @@
-// Pandia — prototype Rust + Slint, itération 2.2 (icônes arrondies).
-// Accueil premium sombre façon Apple TV + pilule translucide de lecture :
-// poignées rondes glissables, icônes dessinées (aucun glyphe/emoji),
-// menu engrenage + clic droit, auto-masquage, plein écran.
-// La vidéo libmpv est dessinée SOUS cette interface (voir src/main.rs) :
-// en mode lecture, le fond devient transparent et seule la pilule reste.
+// Pandia 0.2.4 — un seul écran lecteur, design de référence
+// Nano Banana : sidebar translucide, barre supérieure au survol,
+// vidéo plein cadre, pilule de verre flottante en bas.
+// La vidéo libmpv est dessinée SOUS cette interface (src/main.rs).
+// Sans vidéo : fond noir, petit panda au centre, barres visibles.
+// En lecture : barres masquées après 2,5 s, fondu 170 ms,
+// réapparition au mouvement de souris, jamais cliquables masquées.
 
-// Icônes dessinées en chemins vectoriels 24x24, blanches, légères.
 component Icon inherits Rectangle {
     in property <string> kind;
+    in property <color> tint: white;
     width: 24px;
     height: 24px;
-    // Lecture/pause arrondies (coins et extrémités ronds, même
-    // esprit que les boutons accueil et plein écran).
     private property <string> fill-commands:
         kind == "play" ? "M9.3 5.4Q7.5 4.4 7.5 6.8v10.4q0 2.4 1.8 1.4l9.1-4.9q1.8-1.7 0-3.4z" :
         kind == "pause" ? "M6.8 6.9a1.9 1.9 0 0 1 3.8 0v10.2a1.9 1.9 0 0 1-3.8 0zM13.4 6.9a1.9 1.9 0 0 1 3.8 0v10.2a1.9 1.9 0 0 1-3.8 0z" :
+        kind == "prev" ? "M6 5h2.4v14H6zM19.5 6.2v11.6q0 1.9-1.7 1L9.6 13q-1.6-1 0-2l8.2-5.8q1.7-.9 1.7 1z" :
+        kind == "next" ? "M15.6 5H18v14h-2.4zM4.5 6.2v11.6q0 1.9 1.7 1l8.2-5.8q1.6-1 0-2L6.2 5.2q-1.7-.9-1.7 1z" :
         kind == "volume" || kind == "volume-off" ? "M4 9v6h4l5 4.2V4.8L8 9H4z" :
-        kind == "home" ? "M3 11.2L12 3l9 8.2h-3V21h-4.6v-6h-2.8v6H6v-9.8z" :
         kind == "gear" ? "M19.26 9.75L19.50 10.79L22.11 10.68L22.11 13.32L19.50 13.21L19.26 14.25L18.72 15.55L18.16 16.45L20.09 18.22L18.22 20.09L16.45 18.16L15.55 18.72L14.25 19.26L13.21 19.50L13.32 22.11L10.68 22.11L10.79 19.50L9.75 19.26L8.45 18.72L7.55 18.16L5.78 20.09L3.91 18.22L5.84 16.45L5.28 15.55L4.74 14.25L4.50 13.21L1.89 13.32L1.89 10.68L4.50 10.79L4.74 9.75L5.28 8.45L5.84 7.55L3.91 5.78L5.78 3.91L7.55 5.84L8.45 5.28L9.75 4.74L10.79 4.50L10.68 1.89L13.32 1.89L13.21 4.50L14.25 4.74L15.55 5.28L16.45 5.84L18.22 3.91L20.09 5.78L18.16 7.55L18.72 8.45ZM12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z" :
         "M0 0";
     private property <string> stroke-commands:
         kind == "volume" ? "M15.8 9.2a4 4 0 0 1 0 5.6M18.4 6.6a7.6 7.6 0 0 1 0 10.8" :
         kind == "volume-off" ? "M16 9.5l5.5 5.5M21.5 9.5L16 15" :
-        // ±10 façon SF Symbols : grande flèche circulaire épaisse,
-        // « 10 » en texte gras au centre (lisibilité d'abord).
         kind == "back10" ? "M12.2 3.9a8.6 8.6 0 1 1-8.3 5.7M3.9 3.6v6h6" :
         kind == "fwd10" ? "M11.8 3.9a8.6 8.6 0 1 0 8.3 5.7M20.1 3.6v6h-6" :
         kind == "fullscreen" ? "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" :
         kind == "check" ? "M4.5 12.8l4.8 4.8L19.5 6.8" :
+        kind == "subtitles" ? "M3 6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5zM6.5 10h4M13.5 10H18M6.5 14h7M16.5 14H18" :
+        kind == "audio" ? "M9 18.5V6l10-2v11.5M9 18.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM19 15.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0z" :
+        kind == "pip" ? "M3.5 5.5h17v13h-17zM12.5 12h6v4.5h-6z" :
+        kind == "playlist" ? "M4 6h13M4 10.5h13M4 15h8M16.5 13.5l5 3-5 3z" :
+        kind == "library" ? "M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.7A1.7 1.7 0 0 0 5 19.7zM5 19.5A1.5 1.5 0 0 1 6.5 18H19v3H6.5A1.5 1.5 0 0 1 5 19.5z" :
+        kind == "film" ? "M4 5h16v14H4zM4 9h16M4 15h16M8 5v14M16 5v14" :
+        kind == "download" ? "M12 4v10M7.5 10.5L12 15l4.5-4.5M5 19.5h14" :
+        kind == "heart" ? "M12 20s-7.5-4.6-9.3-9A5 5 0 0 1 12 6.4 5 5 0 0 1 21.3 11C19.5 15.4 12 20 12 20z" :
+        kind == "folder" ? "M3.5 6.5A1.5 1.5 0 0 1 5 5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9v8A1.5 1.5 0 0 1 19 18.5H5A1.5 1.5 0 0 1 3.5 17z" :
+        kind == "now" ? "M12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM10.2 9.2l5 2.8-5 2.8z" :
         "M0 0";
     Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: 24;
-        viewbox-height: 24;
+        width: 100%; height: 100%;
+        viewbox-width: 24; viewbox-height: 24;
         commands: fill-commands;
-        fill: white;
+        fill: tint;
         fill-rule: evenodd;
     }
     Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: 24;
-        viewbox-height: 24;
+        width: 100%; height: 100%;
+        viewbox-width: 24; viewbox-height: 24;
         commands: stroke-commands;
-        stroke: white;
-        // Épaisseur proportionnelle à la taille affichée (les ±10,
-        // plus grands, gardent un trait épais et lisible).
+        stroke: tint;
         stroke-width: kind == "back10" || kind == "fwd10"
             ? root.width * 0.096 : root.width * 0.079;
         stroke-line-cap: round;
@@ -55,63 +57,40 @@ component Icon inherits Rectangle {
     }
     if kind == "back10" || kind == "fwd10": Text {
         text: "10";
-        color: white;
+        color: tint;
         font-size: root.width * 0.40;
         font-weight: 800;
         horizontal-alignment: center;
         vertical-alignment: center;
-        width: 100%;
-        height: 100%;
+        width: 100%; height: 100%;
         y: root.height * 0.03;
     }
 }
 
-component Poster inherits Rectangle {
-    in property <string> title;
-    in property <string> subtitle;
-    in property <brush> tint;
-    callback clicked;
-    width: 168px;
-    height: 248px;
-    border-radius: 16px;
-    background: tint;
-    clip: true;
-    animate width, height { duration: 180ms; easing: ease-out; }
-    states [
-        hover when touch.has-hover: {
-            width: 178px;
-            height: 262px;
-        }
-    ]
-    VerticalLayout {
-        padding: 16px;
-        spacing: 6px;
-        alignment: end;
-        Text { text: title; color: white; font-size: 19px; font-weight: 700; wrap: word-wrap; }
-        Text { text: subtitle; color: #ffffffb8; font-size: 13px; }
-    }
-    touch := TouchArea { clicked => { root.clicked(); } }
-}
-
 component PillButton inherits Rectangle {
     in property <string> icon;
-    in property <length> icon-size: 24px;
+    in property <length> icon-size: 22px;
+    in property <bool> active: true;
+    in property <bool> disc: false;
     callback clicked;
     callback activity;
     callback hover-changed(bool);
-    width: 44px;
-    height: 40px;
-    border-radius: 12px;
-    background: touch.has-hover ? #ffffff2e : transparent;
+    width: disc ? 46px : 40px;
+    height: disc ? 46px : 40px;
+    border-radius: disc ? 23px : 12px;
+    background: disc ? (touch.has-hover ? #ffffff : #ffffffe6)
+        : (touch.has-hover ? #ffffff2e : transparent);
     animate background { duration: 130ms; }
     Icon {
         kind: icon;
-        width: icon-size;
-        height: icon-size;
+        tint: disc ? #10141c : white;
+        width: icon-size; height: icon-size;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
     }
     touch := TouchArea {
+        enabled: root.active;
+        mouse-cursor: pointer;
         clicked => { root.clicked(); }
         pointer-event(event) => {
             if (event.kind == PointerEventKind.move) { root.activity(); }
@@ -120,74 +99,57 @@ component PillButton inherits Rectangle {
     }
 }
 
-// Barre à poignée ronde glissable. La poignée (16 px) reste entièrement
-// visible : son centre va de 8 px à largeur-8 px, et le ratio suit
-// exactement le pointeur (même géométrie que logic::ratio_from_pointer).
+// Barre fine bleue à poignée ronde. Géométrie : centre de poignée
+// de 8 px à largeur-8 px, remplissage arrêté exactement dessus.
 component ThumbSlider inherits Rectangle {
     in-out property <float> ratio: 0;
     in property <string> drag-label;
+    in property <bool> active: true;
+    in property <bool> blue: false;
     in-out property <bool> dragging: false;
     callback dragged(float);
     callback released(float);
+    callback cancelled;
     callback activity;
     callback hover-changed(bool);
-    height: 26px;
-
-    private property <length> thumb-size: touch.pressed || touch.has-hover ? 18px : 16px;
-
-    // Rail fin façon MacLC : reste en blanc très translucide fondu
-    // dans le verre fumé, partie déjà lue en blanc. Géométrie
-    // explicite (même formule que logic::fill_width) : le blanc part
-    // de x=8px et s'arrête exactement au centre de la poignée,
-    // 8px + (largeur-16px)*ratio, en lecture comme en glissement.
+    height: 22px;
+    private property <length> thumb-size: touch.pressed || touch.has-hover ? 15px : 12px;
     Rectangle {
-        x: 8px;
-        width: parent.width - 16px;
+        x: 8px; width: parent.width - 16px;
         y: (parent.height - self.height) / 2;
-        height: 4px;
-        border-radius: 2px;
+        height: 3px; border-radius: 1.5px;
         background: #ffffff38;
     }
     Rectangle {
         x: 8px;
         width: (parent.width - 16px) * clamp(root.ratio, 0, 1);
         y: (parent.height - self.height) / 2;
-        height: 4px;
-        border-radius: 2px;
-        background: white;
+        height: 3px; border-radius: 1.5px;
+        background: blue ? #3b9bff : white;
     }
-    // Poignée ronde
     Rectangle {
-        width: thumb-size;
-        height: thumb-size;
+        width: thumb-size; height: thumb-size;
         border-radius: thumb-size / 2;
         x: 8px + (parent.width - 16px) * root.ratio - thumb-size / 2;
         y: (parent.height - thumb-size) / 2;
         background: white;
-        border-width: 1px;
-        border-color: #00000033;
+        border-width: 1px; border-color: #00000033;
         animate width, height { duration: 120ms; easing: ease-out; }
     }
-    // Étiquette exacte pendant le glissement (temps ou pourcentage)
     if dragging: Rectangle {
-        width: 64px;
-        height: 26px;
-        border-radius: 8px;
-        background: #1c1c22e6;
-        border-width: 1px;
-        border-color: #ffffff40;
+        width: 64px; height: 26px; border-radius: 8px;
+        background: #10141ce6;
+        border-width: 1px; border-color: #ffffff40;
         x: clamp(8px + (parent.width - 16px) * root.ratio - 32px, 0px, parent.width - 64px);
-        y: -34px;
+        y: -32px;
         Text {
-            text: drag-label;
-            color: white;
-            font-size: 13px;
-            font-weight: 700;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+            text: drag-label; color: white;
+            font-size: 13px; font-weight: 700;
+            horizontal-alignment: center; vertical-alignment: center;
         }
     }
     touch := TouchArea {
+        enabled: root.active;
         mouse-cursor: pointer;
         pointer-event(event) => {
             if (event.button != PointerEventButton.left) { return; }
@@ -199,6 +161,9 @@ component ThumbSlider inherits Rectangle {
             } else if (event.kind == PointerEventKind.up && root.dragging) {
                 root.dragging = false;
                 root.released(root.ratio);
+            } else if (event.kind == PointerEventKind.cancel && root.dragging) {
+                root.dragging = false;
+                root.cancelled();
             }
         }
         moved => {
@@ -220,64 +185,86 @@ component MenuRow inherits Rectangle {
     border-radius: 8px;
     background: touch.has-hover ? #ffffff26 : transparent;
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        spacing: 8px;
+        padding-left: 10px; padding-right: 10px; spacing: 8px;
         Rectangle {
             width: 20px;
             if selected: Icon { kind: "check"; width: 18px; height: 18px; y: 7px; }
         }
-        Text {
-            text: label;
-            color: white;
-            font-size: 14px;
-            vertical-alignment: center;
-        }
+        Text { text: label; color: white; font-size: 14px; vertical-alignment: center; }
     }
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
-// Pilule « Mettre à jour • version » façon design cible : sombre
-// translucide, bordure claire, point accent bleu. Même composant
-// sur l'accueil et dans le menu engrenage, un seul callback.
+component SidebarItem inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> selected: false;
+    in property <bool> active: true;
+    callback clicked;
+    height: 40px;
+    border-radius: 9px;
+    background: selected ? #3b9bff33 : (touch.has-hover ? #ffffff1a : transparent);
+    animate background { duration: 140ms; }
+    HorizontalLayout {
+        padding-left: 12px; spacing: 11px; alignment: start;
+        Icon {
+            kind: icon; width: 19px; height: 19px;
+            y: (parent.height - self.height) / 2;
+            tint: selected ? white : #c7d0dd;
+        }
+        Text {
+            text: label;
+            color: selected ? white : #c7d0dd;
+            font-size: 14px;
+            font-weight: selected ? 700 : 400;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.active;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Pilule « Mettre à jour • version » : sombre translucide,
+// bordure claire, point accent bleu.
 component UpdatePill inherits Rectangle {
     in property <string> version;
     in property <bool> busy;
+    in property <bool> active: true;
     callback clicked;
-    height: 40px;
-    border-radius: 20px;
-    background: touch.has-hover && !busy ? #2a2f3acc : #1e222bcc;
+    height: 36px;
+    border-radius: 18px;
+    background: touch.has-hover && !busy ? #2b3a55e6 : #1d2a42e6;
     border-width: 1px;
-    border-color: #ffffff33;
+    border-color: #3b9bff66;
     animate background { duration: 140ms; }
     HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        spacing: 8px;
-        alignment: center;
+        padding-left: 15px; padding-right: 15px;
+        spacing: 8px; alignment: center;
         Rectangle {
             width: 8px; height: 8px; border-radius: 4px;
-            background: #3b82f6;
+            background: #3b9bff;
             y: (parent.height - self.height) / 2;
         }
         Text {
             text: busy ? "Mise à jour…" : "Mettre à jour • " + version;
             color: busy ? #a1a1aa : white;
-            font-size: 14px;
-            font-weight: 700;
+            font-size: 13.5px; font-weight: 700;
             vertical-alignment: center;
         }
     }
     touch := TouchArea {
-        enabled: !busy;
+        enabled: root.active && !busy;
         mouse-cursor: busy ? MouseCursor.default : MouseCursor.pointer;
         clicked => { root.clicked(); }
     }
 }
 
 export component AppWindow inherits Window {
-    title: "Pandia — prototype Rust";
-    preferred-width: 1240px;
+    title: "Pandia";
+    preferred-width: 1280px;
     preferred-height: 760px;
     background: transparent;
     forward-focus: focus-scope;
@@ -285,11 +272,13 @@ export component AppWindow inherits Window {
 
     in-out property <bool> playing: false;
     in-out property <bool> paused: true;
-    in-out property <float> position: 0;      // secondes
-    in-out property <float> duration: 0;      // secondes
+    in-out property <float> position: 0;
+    in-out property <float> duration: 0;
     in-out property <float> volume: 100;
-    in-out property <string> status: "Prototype Rust + Slint + libmpv";
-    in-out property <bool> pill-visible: true;
+    in-out property <bool> muted: false;
+    in-out property <string> file-title: "";
+    in-out property <string> notice: "";
+    in-out property <bool> bars-visible: true;
     in-out property <bool> menu-open: false;
     in-out property <bool> is-fullscreen: false;
     in property <[string]> audio-labels;
@@ -307,22 +296,23 @@ export component AppWindow inherits Window {
 
     callback open-file;
     callback play-pause;
-    callback seek-released(float);       // ratio 0..1, au relâchement
-    callback seek-dragging(float);       // ratio pendant le glissement
-    callback seek-relative(float);       // -10 / +10
-    callback volume-dragged(float);      // ratio 0..1, en direct
+    callback seek-released(float);
+    callback seek-dragging(float);
+    callback seek-cancelled;
+    callback seek-relative(float);
+    callback volume-dragged(float);
     callback toggle-mute;
-    callback back-home;
     callback toggle-fullscreen;
-    callback request-menu;               // engrenage ou clic droit
+    callback request-menu;
     callback close-menu;
     callback select-audio(int);
     callback select-subtitle(int);
     callback select-speed(int);
-    callback activity;                   // mouvement souris
+    callback activity;
     callback pill-hover-changed(bool);
     callback key-pressed(string);
     callback check-update;
+    callback soon;
 
     pure function fmt(seconds: float) -> string {
         let total = max(0, floor(seconds));
@@ -334,15 +324,11 @@ export component AppWindow inherits Window {
             : floor(total / 60) + ":" + (s < 10 ? "0" : "") + s;
     }
 
-    // Temps restant en négatif (droite de la barre), comme MacLC.
-    // Même règle que logic::format_remaining.
-    pure function fmt-remaining(position: float, duration: float) -> string {
-        return "-" + root.fmt(max(0, duration - clamp(position, 0, max(duration, 0))));
-    }
-
     focus-scope := FocusScope {
         key-pressed(event) => {
-            if (!root.playing) { return reject; }
+            if (event.modifiers.control && (event.text == "o" || event.text == "O")) {
+                root.key-pressed("o"); return accept;
+            }
             if (event.text == Key.Space) { root.key-pressed("space"); return accept; }
             if (event.text == Key.LeftArrow) { root.key-pressed("left"); return accept; }
             if (event.text == Key.RightArrow) { root.key-pressed("right"); return accept; }
@@ -352,92 +338,19 @@ export component AppWindow inherits Window {
             return reject;
         }
 
-        // ---------- Accueil ----------
-        if !playing: Rectangle {
-            background: @linear-gradient(160deg, #101014 0%, #1a1a22 55%, #241a20 100%);
-            VerticalLayout {
-                padding: 44px;
-                spacing: 26px;
-                HorizontalLayout {
-                    spacing: 20px;
-                    Image {
-                        source: @image-url("../assets/panda_logo.png");
-                        width: 92px;
-                        height: 92px;
-                        image-fit: contain;
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 4px;
-                        Text { text: "Pandia"; color: white; font-size: 42px; font-weight: 800; }
-                        Text {
-                            text: "Vos vidéos, simplement. — prototype Rust + Slint";
-                            color: #a1a1aa;
-                            font-size: 16px;
-                        }
-                    }
-                    Rectangle { }
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 6px;
-                        UpdatePill {
-                            version: root.app-version;
-                            busy: root.update-busy;
-                            clicked => { root.check-update(); }
-                        }
-                        if root.update-status != "": Text {
-                            text: root.update-status;
-                            color: #a1a1aa;
-                            font-size: 12px;
-                            horizontal-alignment: right;
-                        }
-                    }
-                    Rectangle {
-                        width: 210px;
-                        height: 48px;
-                        border-radius: 24px;
-                        background: open-touch.has-hover ? #ff7d6e : #ff6b5e;
-                        animate background { duration: 140ms; }
-                        Text {
-                            text: "Ouvrir une vidéo";
-                            color: white;
-                            font-size: 16px;
-                            font-weight: 700;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                        open-touch := TouchArea { clicked => { root.open-file(); } }
-                    }
-                }
-                Text { text: "À regarder"; color: white; font-size: 24px; font-weight: 700; }
-                HorizontalLayout {
-                    spacing: 20px;
-                    alignment: start;
-                    Poster { title: "Clayface"; subtitle: "2026 · 1080p · AV1"; tint: @linear-gradient(170deg, #3b2f4a, #14101c); clicked => { root.open-file(); } }
-                    Poster { title: "Nuit à Paris"; subtitle: "Film · 4K"; tint: @linear-gradient(170deg, #173a4d, #0b141c); clicked => { root.open-file(); } }
-                    Poster { title: "Le Panda"; subtitle: "Animation · Famille"; tint: @linear-gradient(170deg, #4d2c1e, #1c100b); clicked => { root.open-file(); } }
-                    Poster { title: "Océan"; subtitle: "Documentaire · HDR"; tint: @linear-gradient(170deg, #123c36, #081512); clicked => { root.open-file(); } }
-                    Poster { title: "Bambou"; subtitle: "Série · Saison 1"; tint: @linear-gradient(170deg, #2c4423, #101a0c); clicked => { root.open-file(); } }
-                }
-                Rectangle { }
-                Text { text: status; color: #71717a; font-size: 13px; }
-            }
-        }
+        // Fond : noir sans vidéo, transparent en lecture (vidéo dessous).
+        Rectangle {
+            background: root.playing ? transparent : #05070c;
 
-        // ---------- Lecture : pilule translucide par-dessus la vidéo ----------
-        if playing: Rectangle {
-            // Fond transparent : la vidéo libmpv est dessinée dessous.
-            background: transparent;
-
-            // Zone film : mouvement = réveil pilule, clic droit = menu,
-            // clic gauche = fermer le menu, double-clic = plein écran.
+            // Zone film : mouvement réveille les barres, clic droit
+            // menu, clic gauche ferme le menu, double-clic plein écran.
             bg-touch := TouchArea {
-                mouse-cursor: root.pill-visible ? MouseCursor.default : MouseCursor.none;
+                mouse-cursor: root.bars-visible ? MouseCursor.default : MouseCursor.none;
                 pointer-event(event) => {
                     if (event.kind == PointerEventKind.move) {
                         root.activity();
                     } else if (event.kind == PointerEventKind.down
-                        && event.button == PointerEventButton.right) {
+                        && event.button == PointerEventButton.right && root.playing) {
                         root.request-menu();
                     } else if (event.kind == PointerEventKind.down
                         && event.button == PointerEventButton.left && root.menu-open) {
@@ -447,157 +360,298 @@ export component AppWindow inherits Window {
                 double-clicked => { root.toggle-fullscreen(); }
             }
 
-            VerticalLayout {
-                alignment: end;
+            // Sans vidéo : petit panda au centre, clic = ouvrir.
+            if !root.playing: VerticalLayout {
+                x: 208px; width: parent.width - 208px;
+                alignment: center; spacing: 18px;
                 HorizontalLayout {
                     alignment: center;
-                    pill := Rectangle {
-                        width: 720px;
-                        height: 96px;
-                        border-radius: 24px;
-                        background: #26262eb8;
-                        border-width: 1px;
-                        border-color: #ffffff40;
-                        opacity: pill-visible ? 1 : 0;
-                        animate opacity { duration: 160ms; easing: ease-out; }
-                        // Fond de pilule : survole + mouvement comptent
-                        // comme « souris sur la pilule » (jamais masquée).
-                        TouchArea {
-                            pointer-event(event) => {
-                                if (event.kind == PointerEventKind.move) { root.activity(); }
-                            }
-                            changed has-hover => { root.pill-hover-changed(self.has-hover); }
+                    Rectangle {
+                        width: 168px; height: 168px;
+                        Image {
+                            source: @image-url("../assets/panda_logo.png");
+                            width: 168px; height: 168px;
+                            image-fit: contain;
                         }
-                        VerticalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            padding-top: 6px;
-                            padding-bottom: 8px;
-                            spacing: 0px;
-                            HorizontalLayout {
-                                spacing: 2px;
-                                PillButton {
-                                    icon: root.volume > 0 ? "volume" : "volume-off";
-                                    clicked => { root.toggle-mute(); }
-                                    activity => { root.activity(); }
-                                    hover-changed(h) => { root.pill-hover-changed(h); }
-                                }
-                                volume-slider := ThumbSlider {
-                                    width: 104px;
-                                    y: 7px;
-                                    ratio <=> root.volume-ratio;
-                                    drag-label: round(self.ratio * 100) + " %";
-                                    dragged(r) => { root.volume-dragged(r); }
-                                    released(r) => { root.volume-dragged(r); }
-                                    activity => { root.activity(); }
-                                    hover-changed(h) => { root.pill-hover-changed(h); }
-                                }
-                                Rectangle { }
-                                PillButton {
-                                    icon: "back10";
-                                    icon-size: 33px;
-                                    width: 50px;
-                                    clicked => { root.seek-relative(-10); }
-                                    activity => { root.activity(); }
-                                    hover-changed(h) => { root.pill-hover-changed(h); }
-                                }
-                                PillButton {
-                                    icon: paused ? "play" : "pause";
-                                    icon-size: 29px;
-                                    width: 48px;
-                                    clicked => { root.play-pause(); }
-                                    activity => { root.activity(); }
-                                    hover-changed(h) => { root.pill-hover-changed(h); }
-                                }
-                                PillButton {
-                                    icon: "fwd10";
-                                    icon-size: 33px;
-                                    width: 50px;
-                                    clicked => { root.seek-relative(10); }
-                                    activity => { root.activity(); }
-                                    hover-changed(h) => { root.pill-hover-changed(h); }
-                                }
-                                Rectangle { }
-                                PillButton {
-                                    icon: "gear";
-                                    clicked => { root.request-menu(); }
-                                    activity => { root.activity(); }
-                                    hover-changed(h) => { root.pill-hover-changed(h); }
-                                }
-                                PillButton {
-                                    icon: "fullscreen";
-                                    clicked => { root.toggle-fullscreen(); }
-                                    activity => { root.activity(); }
-                                    hover-changed(h) => { root.pill-hover-changed(h); }
-                                }
-                                PillButton {
-                                    icon: "home";
-                                    clicked => { root.back-home(); }
-                                    activity => { root.activity(); }
-                                    hover-changed(h) => { root.pill-hover-changed(h); }
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text {
-                                    // Pendant le glissement, une seule
-                                    // étiquette : celle au-dessus de la
-                                    // poignée. Les temps latéraux se
-                                    // cachent (pas de doublon).
-                                    text: root.fmt(root.position);
-                                    color: #ffffffd9;
-                                    font-size: 13px;
-                                    vertical-alignment: center;
-                                    width: 52px;
-                                    horizontal-alignment: right;
-                                    opacity: root.seek-thumb-dragging ? 0 : 1;
-                                }
-                                seek-slider := ThumbSlider {
-                                    ratio <=> root.seek-ratio;
-                                    dragging <=> root.seek-thumb-dragging;
-                                    drag-label: root.fmt(self.ratio * root.duration);
-                                    dragged(r) => { root.seek-dragging(r); }
-                                    released(r) => { root.seek-released(r); }
-                                    activity => { root.activity(); }
-                                    hover-changed(h) => { root.pill-hover-changed(h); }
-                                }
-                                Text {
-                                    text: root.fmt-remaining(root.position, root.duration);
-                                    color: #ffffffd9;
-                                    font-size: 13px;
-                                    vertical-alignment: center;
-                                    width: 64px;
-                                    opacity: root.seek-thumb-dragging ? 0 : 1;
-                                }
-                            }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-file(); }
                         }
                     }
                 }
-                Rectangle { height: 22px; }
+                Text {
+                    text: "Pandia";
+                    color: white; font-size: 34px; font-weight: 800;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: root.notice != "" ? root.notice : "Vos vidéos, simplement.";
+                    color: #93a3b8; font-size: 15px;
+                    horizontal-alignment: center;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 210px; height: 48px; border-radius: 24px;
+                        background: open-touch.has-hover ? #4aa8ff : #3b9bff;
+                        animate background { duration: 140ms; }
+                        Text {
+                            text: "Ouvrir une vidéo";
+                            color: white; font-size: 16px; font-weight: 700;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        open-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-file(); }
+                        }
+                    }
+                }
             }
 
-            // ---------- Menu engrenage / clic droit ----------
-            if menu-open: Rectangle {
+            // Barre latérale gauche translucide.
+            sidebar := Rectangle {
+                width: 208px; height: parent.height;
+                x: root.bars-visible ? 0px : -208px;
+                opacity: root.bars-visible ? 1 : 0;
+                animate x, opacity { duration: 170ms; easing: ease-out; }
+                background: #0d1420e6;
+                border-width: 1px; border-color: #ffffff14;
+                VerticalLayout {
+                    padding: 16px; padding-top: 72px; spacing: 4px;
+                    SidebarItem { icon: "now"; label: "En cours"; selected: true; active: root.bars-visible; }
+                    SidebarItem { icon: "library"; label: "Bibliothèque"; active: root.bars-visible; clicked => { root.soon(); } }
+                    SidebarItem { icon: "film"; label: "Vidéos"; active: root.bars-visible; clicked => { root.soon(); } }
+                    SidebarItem { icon: "download"; label: "Téléchargements"; active: root.bars-visible; clicked => { root.soon(); } }
+                    SidebarItem { icon: "heart"; label: "Favoris"; active: root.bars-visible; clicked => { root.soon(); } }
+                    Rectangle { }
+                    if root.notice != "" && root.playing: Text {
+                        text: root.notice; color: #93a3b8; font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // Barre supérieure interne, sous la barre de titre Windows,
+            // visible au survol / sans vidéo / en pause.
+            topbar := Rectangle {
+                x: 208px; width: parent.width - 208px; height: 56px;
+                y: root.bars-visible ? 0px : -56px;
+                opacity: root.bars-visible ? 1 : 0;
+                animate y, opacity { duration: 170ms; easing: ease-out; }
+                background: #0a101ae0;
+                border-width: 1px; border-color: #ffffff14;
+                HorizontalLayout {
+                    padding-left: 18px; padding-right: 18px; spacing: 12px;
+                    Image {
+                        source: @image-url("../assets/panda_logo.png");
+                        width: 34px; height: 34px; image-fit: contain;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    Text {
+                        text: "Pandia"; color: white;
+                        font-size: 17px; font-weight: 800;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { }
+                    if root.update-status != "": Text {
+                        text: root.update-status; color: #93a3b8;
+                        font-size: 12.5px; vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        UpdatePill {
+                            version: root.app-version;
+                            busy: root.update-busy;
+                            active: root.bars-visible;
+                            clicked => { root.check-update(); }
+                        }
+                    }
+                }
+            }
+
+            // Pilule de verre flottante en bas, lecture uniquement.
+            if root.playing: Rectangle {
+                x: 232px; width: parent.width - 256px;
+                height: 88px;
+                y: parent.height - self.height - 20px
+                    + (root.bars-visible ? 0px : 24px);
+                opacity: root.bars-visible ? 1 : 0;
+                animate y, opacity { duration: 170ms; easing: ease-out; }
+                border-radius: 18px;
+                background: #111826e0;
+                border-width: 1px; border-color: #ffffff26;
+                TouchArea {
+                    enabled: root.bars-visible;
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.move) { root.activity(); }
+                    }
+                    changed has-hover => { root.pill-hover-changed(self.has-hover); }
+                }
+                VerticalLayout {
+                    padding-left: 18px; padding-right: 18px;
+                    padding-top: 8px; padding-bottom: 8px; spacing: 2px;
+                    seek-slider := ThumbSlider {
+                        blue: true;
+                        active: root.bars-visible;
+                        ratio <=> root.seek-ratio;
+                        dragging <=> root.seek-thumb-dragging;
+                        drag-label: root.fmt(self.ratio * root.duration);
+                        dragged(r) => { root.seek-dragging(r); }
+                        released(r) => { root.seek-released(r); }
+                        cancelled => { root.seek-cancelled(); }
+                        activity => { root.activity(); }
+                        hover-changed(h) => { root.pill-hover-changed(h); }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        VerticalLayout {
+                            width: 240px; alignment: center; spacing: 1px;
+                            Text {
+                                text: root.file-title;
+                                color: white; font-size: 14px; font-weight: 700;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.fmt(root.position) + " / " + root.fmt(root.duration);
+                                color: #93a3b8; font-size: 12px;
+                                opacity: root.seek-thumb-dragging ? 0 : 1;
+                            }
+                        }
+                        Rectangle { }
+                        PillButton {
+                            icon: "back10"; icon-size: 30px; width: 46px;
+                            active: root.bars-visible;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.seek-relative(-10); }
+                            activity => { root.activity(); }
+                            hover-changed(h) => { root.pill-hover-changed(h); }
+                        }
+                        PillButton {
+                            icon: "prev"; icon-size: 22px;
+                            active: root.bars-visible;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.soon(); }
+                            activity => { root.activity(); }
+                            hover-changed(h) => { root.pill-hover-changed(h); }
+                        }
+                        PillButton {
+                            icon: root.paused ? "play" : "pause";
+                            icon-size: 24px; disc: true;
+                            active: root.bars-visible;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.play-pause(); }
+                            activity => { root.activity(); }
+                            hover-changed(h) => { root.pill-hover-changed(h); }
+                        }
+                        PillButton {
+                            icon: "next"; icon-size: 22px;
+                            active: root.bars-visible;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.soon(); }
+                            activity => { root.activity(); }
+                            hover-changed(h) => { root.pill-hover-changed(h); }
+                        }
+                        PillButton {
+                            icon: "fwd10"; icon-size: 30px; width: 46px;
+                            active: root.bars-visible;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.seek-relative(10); }
+                            activity => { root.activity(); }
+                            hover-changed(h) => { root.pill-hover-changed(h); }
+                        }
+                        Rectangle { }
+                        PillButton {
+                            icon: root.volume > 0 && !root.muted ? "volume" : "volume-off";
+                            active: root.bars-visible;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.toggle-mute(); }
+                            activity => { root.activity(); }
+                            hover-changed(h) => { root.pill-hover-changed(h); }
+                        }
+                        volume-slider := ThumbSlider {
+                            width: 72px;
+                            active: root.bars-visible;
+                            y: (parent.height - self.height) / 2;
+                            ratio <=> root.volume-ratio;
+                            drag-label: round(self.ratio * 100) + " %";
+                            dragged(r) => { root.volume-dragged(r); }
+                            released(r) => { root.volume-dragged(r); }
+                            activity => { root.activity(); }
+                            hover-changed(h) => { root.pill-hover-changed(h); }
+                        }
+                        PillButton {
+                            icon: "subtitles"; active: root.bars-visible;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.request-menu(); }
+                            activity => { root.activity(); }
+                            hover-changed(h) => { root.pill-hover-changed(h); }
+                        }
+                        PillButton {
+                            icon: "audio"; active: root.bars-visible;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.request-menu(); }
+                            activity => { root.activity(); }
+                            hover-changed(h) => { root.pill-hover-changed(h); }
+                        }
+                        PillButton {
+                            icon: "pip"; active: root.bars-visible;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.soon(); }
+                            activity => { root.activity(); }
+                            hover-changed(h) => { root.pill-hover-changed(h); }
+                        }
+                        PillButton {
+                            icon: "playlist"; active: root.bars-visible;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.soon(); }
+                            activity => { root.activity(); }
+                            hover-changed(h) => { root.pill-hover-changed(h); }
+                        }
+                        PillButton {
+                            icon: "folder"; active: root.bars-visible;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.open-file(); }
+                            activity => { root.activity(); }
+                            hover-changed(h) => { root.pill-hover-changed(h); }
+                        }
+                        PillButton {
+                            icon: "gear"; active: root.bars-visible;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.request-menu(); }
+                            activity => { root.activity(); }
+                            hover-changed(h) => { root.pill-hover-changed(h); }
+                        }
+                        PillButton {
+                            icon: "fullscreen"; active: root.bars-visible;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.toggle-fullscreen(); }
+                            activity => { root.activity(); }
+                            hover-changed(h) => { root.pill-hover-changed(h); }
+                        }
+                    }
+                }
+            }
+
+            // Menu engrenage / clic droit : audio, sous-titres,
+            // vitesse, application.
+            if root.menu-open && root.playing: Rectangle {
                 width: 330px;
                 height: min(560px, 214px
                     + (audio-labels.length + subtitle-labels.length
                         + speed-labels.length) * 32px);
                 x: parent.width - self.width - 28px;
-                y: parent.height - self.height - 132px;
+                y: parent.height - self.height - 120px;
                 border-radius: 18px;
-                background: #1e1e26e8;
-                border-width: 1px;
-                border-color: #ffffff40;
-                opacity: 1;
-                animate opacity { duration: 150ms; easing: ease-out; }
+                background: #101826f2;
+                border-width: 1px; border-color: #ffffff2e;
+                TouchArea { } // clic sur la marge : ne ferme pas le menu
                 Flickable {
                     content-height: 214px
                         + (audio-labels.length + subtitle-labels.length
                             + speed-labels.length) * 32px;
                     VerticalLayout {
-                        padding: 14px;
-                        spacing: 2px;
-                        Text { text: "Audio"; color: #a1a1aa; font-size: 12px; font-weight: 700; }
+                        padding: 14px; spacing: 2px;
+                        Text { text: "Audio"; color: #93a3b8; font-size: 12px; font-weight: 700; }
                         for label[i] in audio-labels: MenuRow {
                             label: label;
                             selected: i == root.audio-selected;
@@ -608,34 +662,31 @@ export component AppWindow inherits Window {
                             color: #71717a; font-size: 13px; height: 32px;
                             vertical-alignment: center;
                         }
-                        Text { text: "Sous-titres"; color: #a1a1aa; font-size: 12px; font-weight: 700; }
+                        Text { text: "Sous-titres"; color: #93a3b8; font-size: 12px; font-weight: 700; }
                         for label[i] in subtitle-labels: MenuRow {
                             label: label;
                             selected: i == root.subtitle-selected;
                             clicked => { root.select-subtitle(i); }
                         }
-                        Text { text: "Vitesse"; color: #a1a1aa; font-size: 12px; font-weight: 700; }
+                        Text { text: "Vitesse"; color: #93a3b8; font-size: 12px; font-weight: 700; }
                         for label[i] in speed-labels: MenuRow {
                             label: label;
                             selected: i == root.speed-selected;
                             clicked => { root.select-speed(i); }
                         }
-                        Text { text: "Application"; color: #a1a1aa; font-size: 12px; font-weight: 700; }
+                        Text { text: "Application"; color: #93a3b8; font-size: 12px; font-weight: 700; }
                         UpdatePill {
                             version: root.app-version;
                             busy: root.update-busy;
                             clicked => { root.check-update(); }
                         }
                         if root.update-status != "": Text {
-                            text: root.update-status;
-                            color: #a1a1aa;
-                            font-size: 12px;
-                            wrap: word-wrap;
+                            text: root.update-status; color: #93a3b8;
+                            font-size: 12px; wrap: word-wrap;
                         }
                         Text {
                             text: "Version " + root.app-version;
-                            color: #71717a;
-                            font-size: 12px;
+                            color: #71717a; font-size: 12px;
                         }
                     }
                 }

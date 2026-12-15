@@ -16,6 +16,7 @@
 use pandia_prototype::{library, logic, mpv, update};
 
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -54,13 +55,18 @@ struct UiState {
     dragging: bool,
     pill_hover_sources: Vec<String>,
     menu_closed_by_click_at: Option<Instant>,
-    pending_speed_reset: bool,
+    /// Vitesse à réaffirmer au tick tant que la durée du nouveau
+    /// film est inconnue : 1.0 à l'ouverture, ou le choix de
+    /// l'utilisateur s'il change avant que la durée arrive (le
+    /// reset ne doit jamais écraser son choix).
+    pending_speed: Option<f64>,
     seek_hold: Option<(f64, Instant)>,
     previous_volume: f64,
     muted: bool,
     ended: bool,
     volume_label_until: Option<Instant>,
     current_path: Option<String>,
+    current_detail: Option<String>,
     pending_resume: Option<f64>,
     last_resume_save: Instant,
     audio_ids: Vec<i64>,
@@ -74,13 +80,14 @@ impl UiState {
             dragging: false,
             pill_hover_sources: Vec::new(),
             menu_closed_by_click_at: None,
-            pending_speed_reset: false,
+            pending_speed: None,
             seek_hold: None,
             previous_volume: 100.0,
             muted: false,
             ended: false,
             volume_label_until: None,
             current_path: None,
+            current_detail: None,
             pending_resume: None,
             last_resume_save: Instant::now(),
             audio_ids: Vec::new(),
@@ -102,20 +109,62 @@ fn labels_model(labels: Vec<String>) -> ModelRc<SharedString> {
     ))
 }
 
+thread_local! {
+    /// Affiches déjà décodées, par chemin normalisé. Sans ce cache,
+    /// chaque refresh (favori basculé, section rouverte) relisait et
+    /// redécodait toutes les images de la grille. `None` mémorise
+    /// aussi un échec de chargement : pas de retry à chaque refresh,
+    /// et l'affiche panda de repli s'affiche alors vraiment.
+    /// Borné par élagage dans `library_model` aux affiches affichées.
+    static POSTER_CACHE: RefCell<HashMap<String, Option<slint::Image>>> =
+        RefCell::new(HashMap::new());
+}
+
+fn poster_image(path: &str) -> Option<slint::Image> {
+    let key = library::path_key(path);
+    POSTER_CACHE.with(|cache| {
+        cache
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| {
+                slint::Image::load_from_path(std::path::Path::new(path)).ok()
+            })
+            .clone()
+    })
+}
+
 /// Modèle Slint des lignes de bibliothèque.
 fn library_model(entries: &[library::LibraryEntry]) -> ModelRc<LibraryItem> {
+    // Élagage : le cache ne garde que les affiches de la grille
+    // courante, il ne grossit pas au fil des sections visitées.
+    let displayed: HashSet<String> = entries
+        .iter()
+        .filter_map(|entry| entry.poster_path.as_deref())
+        .map(library::path_key)
+        .collect();
+    if !displayed.is_empty() {
+        POSTER_CACHE.with(|cache| {
+            cache.borrow_mut().retain(|key, _| displayed.contains(key));
+        });
+    }
     ModelRc::new(VecModel::from(
         entries
             .iter()
-            .map(|entry| LibraryItem {
-                title: entry.title.clone().into(),
-                detail: entry.detail.clone().into(),
-                resume_label: entry
-                    .resume
-                    .map(|pos| format!("Reprendre à {}", format_clock(pos)))
-                    .unwrap_or_default()
-                    .into(),
-                favorite: entry.favorite,
+            .map(|entry| {
+                let poster = entry.poster_path.as_deref().and_then(poster_image);
+                LibraryItem {
+                    title: entry.title.clone().into(),
+                    title_detail: entry.title_detail.clone().unwrap_or_default().into(),
+                    detail: entry.detail.clone().into(),
+                    resume_label: entry
+                        .resume
+                        .map(|pos| format!("Reprendre à {}", format_clock(pos)))
+                        .unwrap_or_default()
+                        .into(),
+                    favorite: entry.favorite,
+                    has_poster: poster.is_some(),
+                    poster: poster.unwrap_or_default(),
+                }
             })
             .collect::<Vec<_>>(),
     ))
@@ -128,6 +177,18 @@ fn format_clock(seconds: f64) -> String {
         format!("{h}:{m:02}:{sec:02}")
     } else {
         format!("{m}:{sec:02}")
+    }
+}
+
+/// Sous-titre d'en-tête : « 2026 · 1 h 48 », année seule tant que
+/// la durée n'est pas connue, durée seule sans année.
+fn header_subtitle(detail: Option<&str>, duration: f64) -> String {
+    let duration = logic::format_duration_label(duration);
+    match (detail, duration.is_empty()) {
+        (Some(detail), false) => format!("{detail} · {duration}"),
+        (Some(detail), true) => detail.to_string(),
+        (None, false) => duration,
+        (None, true) => String::new(),
     }
 }
 
@@ -308,7 +369,7 @@ fn mark_ended(
         store.clear_resume(&path);
         save_store(store, store_path);
     }
-    state.pending_speed_reset = false;
+    state.pending_speed = None;
     state.seek_hold = None;
     if let Some(m) = player {
         m.set_paused(true);
@@ -416,6 +477,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
+                RenderingState::RenderingTeardown => {
+                    // Une demande de redraw en vol à la fermeture ne
+                    // sera jamais exécutée : ne pas laisser le drapeau
+                    // bloqué à true.
+                    REDRAW_PENDING.store(false, Ordering::Release);
+                }
                 _ => {}
             }
         })?;
@@ -455,6 +522,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     ui.pending_resume = store.borrow().resume_position(&path);
                     ui.current_path = Some(path.clone());
+                    ui.current_detail = logic::clean_title_parts(&path).detail;
                     ui.last_resume_save = Instant::now();
                 }
                 app.set_section("now".into());
@@ -469,7 +537,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let mut ui = ui.borrow_mut();
                     ui.ended = false;
                     ui.seek_hold = None;
-                    ui.pending_speed_reset = true;
+                    ui.pending_speed = Some(1.0);
                     ui.pill_hover_sources.clear();
                 }
                 app.set_playing(true);
@@ -480,7 +548,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_seek_ratio(0.0);
                 app.set_speed_selected(logic::NORMAL_SPEED_INDEX);
                 app.set_speed_short_label(logic::speed_short_label(1.0).into());
-                app.set_file_title(logic::clean_title(&path).into());
+                let parts = logic::clean_title_parts(&path);
+                app.set_file_title(parts.title.into());
+                app.set_file_subtitle(
+                    header_subtitle(parts.detail.as_deref(), 0.0).into(),
+                );
+                match library::poster_for_video(&path)
+                    .and_then(|poster| poster_image(&poster))
+                {
+                    Some(poster) => {
+                        app.set_current_poster(poster);
+                        app.set_has_current_poster(true);
+                    }
+                    None => app.set_has_current_poster(false),
+                }
                 app.set_notice("".into());
                 ui.borrow_mut().wake(&app);
                 app.window().request_redraw();
@@ -761,11 +842,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             click_timer.stop();
             // Premier clic ayant fermé le menu : pas de plein écran.
             let mut ui = ui.borrow_mut();
+            // Toujours consommé : un horodatage périmé ne doit pas
+            // traîner et avaler un double-clic ultérieur.
             if ui
                 .menu_closed_by_click_at
+                .take()
                 .is_some_and(|t| t.elapsed() < Duration::from_millis(600))
             {
-                ui.menu_closed_by_click_at = None;
                 return;
             }
             drop(ui);
@@ -856,7 +939,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
                 app.set_menu_open(false);
                 let mut ui = ui.borrow_mut();
-                ui.pending_speed_reset = false;
+                // Durée pas encore connue : le tick réaffirmera CE
+                // choix, pas le reset 1.0 de l'ouverture.
+                ui.pending_speed = if app.get_duration() > 0.0 {
+                    None
+                } else {
+                    Some(logic::speed_at(index))
+                };
                 ui.wake(&app);
             }
         }
@@ -870,25 +959,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Bibliothèque : sections réelles. Le scan (métadonnées
     // seulement, dossiers Vidéos et Téléchargements) tourne hors du
     // thread d'interface ; « En cours » revient au lecteur.
-    {
+    let select_section = {
         let player = player.clone();
         let ui = ui.clone();
         let store = store.clone();
         let library_entries = library_entries.clone();
         let scan_generation = scan_generation.clone();
         let weak = app.as_weak();
-        app.on_select_section(move |name| {
+        move |name: String| {
             let Some(app) = weak.upgrade() else { return };
-            app.set_section(name.clone());
+            app.set_section(name.clone().into());
             app.set_menu_open(false);
             ui.borrow_mut().wake(&app);
-            if name.as_str() == "now" {
+            if name == "now" {
                 // Un scan en vol ne doit pas repeupler le panneau
                 // derrière le lecteur.
                 *scan_generation.lock().unwrap() += 1;
                 return;
             }
-            let Some(section) = library::Section::from_name(name.as_str()) else {
+            let Some(section) = library::Section::from_name(&name) else {
                 return;
             };
             // Parcourir la liste met le film en pause, pas de son
@@ -900,6 +989,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_paused(true);
             }
             app.set_library_title(section.title().into());
+            app.set_library_folder(
+                if section == library::Section::Library {
+                    store
+                        .borrow()
+                        .library_dir
+                        .clone()
+                        .unwrap_or_else(|| "Vidéos + Téléchargements".to_string())
+                } else {
+                    String::new()
+                }
+                .into(),
+            );
             app.set_library_status("Analyse des dossiers…".into());
             app.set_library_items(library_model(&[]));
             *library_entries.lock().unwrap() = Vec::new();
@@ -925,6 +1026,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 });
             });
+        }
+    };
+    {
+        let select_section = select_section.clone();
+        app.on_select_section(move |name| select_section(name.to_string()));
+    }
+    {
+        let select_section = select_section.clone();
+        let store = store.clone();
+        let store_path = store_path.clone();
+        let player = player.clone();
+        let weak = app.as_weak();
+        app.on_choose_library_folder(move || {
+            // Pause pendant le dialogue, comme pour ouvrir un film.
+            let resume = weak
+                .upgrade()
+                .map(|app| app.get_playing() && !app.get_paused())
+                .unwrap_or(false);
+            if resume {
+                if let Some(m) = player.borrow().as_ref() {
+                    m.set_paused(true);
+                }
+                if let Some(app) = weak.upgrade() {
+                    app.set_paused(true);
+                }
+            }
+            if let Some(folder) = rfd::FileDialog::new()
+                .set_title("Choisir le dossier de films")
+                .pick_folder()
+            {
+                store.borrow_mut().library_dir =
+                    Some(folder.to_string_lossy().into_owned());
+                save_store(&store.borrow(), &store_path);
+                select_section("library".to_string());
+            } else if resume {
+                if let Some(m) = player.borrow().as_ref() {
+                    m.set_paused(false);
+                }
+                if let Some(app) = weak.upgrade() {
+                    app.set_paused(false);
+                }
+            }
         });
     }
     {
@@ -1234,7 +1377,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(m) = player.borrow().as_ref() {
                 if app.get_duration() == 0.0 {
                     if let Some(dur) = m.property_f64("duration") {
-                        app.set_duration(logic::sanitize_seconds(dur) as f32);
+                        let dur = logic::sanitize_seconds(dur);
+                        app.set_duration(dur as f32);
+                        if dur > 0.0 {
+                            app.set_file_subtitle(
+                                header_subtitle(
+                                    ui.borrow().current_detail.as_deref(),
+                                    dur,
+                                )
+                                .into(),
+                            );
+                        }
                     }
                 }
                 // Reprise : dès que la durée est connue, sauter à la
@@ -1261,13 +1414,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
-                if ui.borrow().pending_speed_reset {
-                    m.set_speed(1.0);
+                if let Some(speed) = ui.borrow().pending_speed {
+                    m.set_speed(speed);
                     if app.get_duration() > 0.0 {
-                        ui.borrow_mut().pending_speed_reset = false;
+                        ui.borrow_mut().pending_speed = None;
                     }
                 }
-                if m.property_flag("eof-reached") {
+                // EOF pendant un seek_hold (reprise ou poignée) :
+                // le drapeau peut être périmé, le seek n'a pas encore
+                // atterri. Marquer « terminé » ici effacerait la
+                // reprise et afficherait une fausse fin. On attend
+                // la fin du hold ; un vrai EOF le survivra.
+                let seek_hold_target = {
+                    let mut ui = ui.borrow_mut();
+                    match ui.seek_hold {
+                        Some((target, until)) if Instant::now() < until => Some(target),
+                        Some(_) => {
+                            ui.seek_hold = None;
+                            None
+                        }
+                        None => None,
+                    }
+                };
+                if logic::should_mark_ended(
+                    m.property_flag("eof-reached"),
+                    seek_hold_target,
+                    app.get_duration() as f64,
+                ) {
                     mark_ended(&app, Some(m), &mut ui.borrow_mut(), &mut store.borrow_mut(), &store_path);
                     return;
                 }
@@ -1341,7 +1514,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    app.run()?;
+    let run_result = app.run();
+    // Même filet si la boucle s'est arrêtée avant le teardown ou
+    // avec une demande de redraw encore en file.
+    REDRAW_PENDING.store(false, Ordering::Release);
+    run_result?;
     // Fermeture : dernière position sauvegardée pour la reprise.
     // (Mise à jour : déjà sauvegardée au clic, celle-ci ne fait
     // que la rafraîchir si la fermeture a été propre.)

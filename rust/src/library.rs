@@ -1,13 +1,14 @@
-//! Bibliothèque Pandia : scan léger des dossiers Vidéos et
-//! Téléchargements, favoris et reprise de lecture persistants.
+//! Bibliothèque Pandia : grille d'affiches locales, dossier de
+//! films choisi par l'utilisateur, favoris et reprise persistants.
 //!
-//! Aucune dépendance nouvelle : le scan ne lit que les métadonnées
-//! (nom, taille), jamais le contenu des fichiers, et le stockage
-//! est un petit JSON écrit/lu à la main dans le dossier de
-//! configuration de l'utilisateur (`%APPDATA%\Pandia\library.json`
-//! sous Windows). Pas de miniatures, pas de scan de tout le disque.
+//! Aucune dépendance nouvelle et aucun accès Internet : le scan ne
+//! lit que les métadonnées, les affiches viennent d'images locales
+//! à côté des films (même nom, poster/cover/folder), copiées dans
+//! un cache `%APPDATA%\Pandia\posters`. Stockage JSON maison dans
+//! `%APPDATA%\Pandia\library.json` sous Windows.
 
 use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use crate::logic;
@@ -16,8 +17,6 @@ use crate::logic;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Library,
-    Videos,
-    Downloads,
     Favorites,
 }
 
@@ -25,8 +24,6 @@ impl Section {
     pub fn from_name(name: &str) -> Option<Section> {
         match name {
             "library" => Some(Section::Library),
-            "videos" => Some(Section::Videos),
-            "downloads" => Some(Section::Downloads),
             "favorites" => Some(Section::Favorites),
             _ => None,
         }
@@ -35,8 +32,6 @@ impl Section {
     pub fn title(self) -> &'static str {
         match self {
             Section::Library => "Bibliothèque",
-            Section::Videos => "Vidéos",
-            Section::Downloads => "Téléchargements",
             Section::Favorites => "Favoris",
         }
     }
@@ -47,7 +42,12 @@ impl Section {
 pub struct LibraryEntry {
     pub path: String,
     pub title: String,
+    /// Année ou saison/épisode, séparée du titre.
+    pub title_detail: Option<String>,
     pub detail: String,
+    /// Affiche locale (cache Pandia si copie possible), sinon None
+    /// et l'interface affiche le panda.
+    pub poster_path: Option<String>,
     pub favorite: bool,
     /// Position de reprise en secondes, si une reprise utile existe.
     pub resume: Option<f64>,
@@ -144,7 +144,90 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
-fn entry_for(path: &Path, source: &str, store: &Store) -> LibraryEntry {
+const POSTER_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
+
+/// Dossier cache des affiches, à côté de library.json.
+pub fn poster_cache_dir() -> Option<PathBuf> {
+    store_path()?.parent().map(|parent| parent.join("posters"))
+}
+
+/// Cherche une affiche locale à côté du film, sans Internet :
+/// image du même nom (`Clayface.2026.jpg`), `<nom>-poster.jpg`,
+/// `<nom>.poster.jpg`, puis `poster`, `cover`, `folder` du dossier.
+/// Extensions jpg/jpeg/png/webp, casse indifférente sur Windows.
+pub fn find_local_poster(video: &Path) -> Option<PathBuf> {
+    let parent = video.parent()?;
+    let stem = video.file_stem()?.to_string_lossy().into_owned();
+    let mut stems = vec![stem.clone(), format!("{stem}-poster"), format!("{stem}.poster")];
+    stems.extend(["poster", "cover", "folder"].iter().map(|s| s.to_string()));
+    for candidate_stem in &stems {
+        for ext in POSTER_EXTENSIONS {
+            let candidate = parent.join(format!("{candidate_stem}.{ext}"));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+            // Variante extension en majuscules (systèmes sensibles).
+            let upper = parent.join(format!("{candidate_stem}.{}", ext.to_ascii_uppercase()));
+            if upper.is_file() {
+                return Some(upper);
+            }
+        }
+    }
+    None
+}
+
+/// Copie l'affiche locale dans le cache Pandia (nom dérivé du
+/// chemin, de la taille et de la date du film : une affiche
+/// remplacée invalide l'ancienne copie). Échec de copie = affiche
+/// originale utilisée telle quelle, jamais d'erreur bloquante.
+pub fn cached_poster(video: &Path, cache_dir: Option<&Path>) -> Option<PathBuf> {
+    let source = find_local_poster(video)?;
+    let Some(cache_dir) = cache_dir else {
+        return Some(source);
+    };
+    let metadata = std::fs::metadata(&source).ok()?;
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path_key(&video.to_string_lossy()).hash(&mut hasher);
+    metadata.len().hash(&mut hasher);
+    modified.hash(&mut hasher);
+    let ext = source
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("jpg")
+        .to_ascii_lowercase();
+    let cached = cache_dir.join(format!("{:016x}.{ext}", hasher.finish()));
+    if cached.is_file()
+        && std::fs::metadata(&cached).map(|m| m.len()).unwrap_or(0) == metadata.len()
+    {
+        return Some(cached);
+    }
+    if std::fs::create_dir_all(cache_dir).is_ok()
+        && std::fs::copy(&source, &cached).is_ok()
+    {
+        Some(cached)
+    } else {
+        Some(source)
+    }
+}
+
+/// Affiche du film courant pour l'en-tête, cache compris.
+pub fn poster_for_video(path: &str) -> Option<String> {
+    cached_poster(Path::new(path), poster_cache_dir().as_deref())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+fn entry_for(
+    path: &Path,
+    source: &str,
+    store: &Store,
+    poster_cache: Option<&Path>,
+) -> LibraryEntry {
     let path_string = path.to_string_lossy().into_owned();
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let detail = if size > 0 {
@@ -152,8 +235,12 @@ fn entry_for(path: &Path, source: &str, store: &Store) -> LibraryEntry {
     } else {
         source.to_string()
     };
+    let parts = logic::clean_title_parts(&path_string);
     LibraryEntry {
-        title: logic::clean_title(&path_string),
+        title: parts.title,
+        title_detail: parts.detail,
+        poster_path: cached_poster(path, poster_cache)
+            .map(|p| p.to_string_lossy().into_owned()),
         favorite: store.is_favorite(&path_string),
         resume: store.resume_position(&path_string),
         path: path_string,
@@ -225,7 +312,13 @@ fn scan_dir(
 /// le scan touche le disque (métadonnées seulement, borné).
 pub fn list_section(section: Section, store: &Store) -> Vec<LibraryEntry> {
     let (videos, downloads) = user_video_dirs();
-    list_section_in(section, store, videos.as_deref(), downloads.as_deref())
+    list_section_inner(
+        section,
+        store,
+        videos.as_deref(),
+        downloads.as_deref(),
+        poster_cache_dir().as_deref(),
+    )
 }
 
 /// Même chose avec dossiers explicites, pour les tests.
@@ -235,25 +328,42 @@ pub fn list_section_in(
     videos: Option<&Path>,
     downloads: Option<&Path>,
 ) -> Vec<LibraryEntry> {
+    // Tests et appels explicites : affiche originale, pas de copie
+    // dans le cache utilisateur.
+    list_section_inner(section, store, videos, downloads, None)
+}
+
+fn list_section_inner(
+    section: Section,
+    store: &Store,
+    videos: Option<&Path>,
+    downloads: Option<&Path>,
+    poster_cache: Option<&Path>,
+) -> Vec<LibraryEntry> {
     let mut found: Vec<(PathBuf, String)> = Vec::new();
     let mut budget = ScanBudget::new();
     match section {
         Section::Library => {
-            if let Some(dir) = videos {
-                scan_dir(dir, "Vidéos", 0, &mut budget, &mut found);
-            }
-            if let Some(dir) = downloads {
-                scan_dir(dir, "Téléchargements", 0, &mut budget, &mut found);
-            }
-        }
-        Section::Videos => {
-            if let Some(dir) = videos {
-                scan_dir(dir, "Vidéos", 0, &mut budget, &mut found);
-            }
-        }
-        Section::Downloads => {
-            if let Some(dir) = downloads {
-                scan_dir(dir, "Téléchargements", 0, &mut budget, &mut found);
+            // Dossier choisi par l'utilisateur s'il existe encore,
+            // sinon repli Vidéos + Téléchargements par défaut.
+            let chosen = store
+                .library_dir
+                .as_deref()
+                .map(Path::new)
+                .filter(|dir| dir.is_dir());
+            if let Some(dir) = chosen {
+                let source = dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Bibliothèque".to_string());
+                scan_dir(dir, &source, 0, &mut budget, &mut found);
+            } else {
+                if let Some(dir) = videos {
+                    scan_dir(dir, "Vidéos", 0, &mut budget, &mut found);
+                }
+                if let Some(dir) = downloads {
+                    scan_dir(dir, "Téléchargements", 0, &mut budget, &mut found);
+                }
             }
         }
         Section::Favorites => {
@@ -280,7 +390,9 @@ pub fn list_section_in(
     let mut entries: Vec<LibraryEntry> = found
         .into_iter()
         .filter(|(path, _)| seen.insert(path_key(&path.to_string_lossy())))
-        .map(|(path, source)| entry_for(&path, &source, store))
+        .map(|(path, source)| {
+            entry_for(&path, &source, store, poster_cache)
+        })
         .collect();
     entries.sort_by(|a, b| {
         a.title
@@ -307,6 +419,9 @@ pub fn useful_resume(position: f64, duration: f64) -> Option<f64> {
 /// Favoris + reprises, persistés en JSON simple.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Store {
+    /// Dossier de films choisi pour la Bibliothèque, persistant.
+    /// None = dossiers Vidéos + Téléchargements par défaut.
+    pub library_dir: Option<String>,
     pub favorites: Vec<String>,
     /// (chemin, position, durée)
     pub resume: Vec<(String, f64, f64)>,
@@ -389,8 +504,13 @@ impl Store {
                 )
             })
             .collect();
+        let library_dir = match &self.library_dir {
+            Some(dir) => json_string(dir),
+            None => "null".to_string(),
+        };
         format!(
-            "{{\"favorites\":[{}],\"resume\":[{}]}}\n",
+            "{{\"library_dir\":{},\"favorites\":[{}],\"resume\":[{}]}}\n",
+            library_dir,
             favorites.join(","),
             resume.join(",")
         )
@@ -399,6 +519,11 @@ impl Store {
     pub fn from_json(text: &str) -> Option<Store> {
         let value = parse_json(text)?;
         let mut store = Store::default();
+        if let Some(Json::String(dir)) = value.get("library_dir") {
+            if !dir.trim().is_empty() {
+                store.library_dir = Some(dir.clone());
+            }
+        }
         if let Some(Json::Array(items)) = value.get("favorites") {
             for item in items {
                 if let Json::String(path) = item {
@@ -466,10 +591,15 @@ impl Json {
     }
 }
 
+/// Profondeur maximale acceptée : notre format fait 3 niveaux,
+/// 64 laisse une large marge tout en bornant la récursion (un
+/// fichier corrompu ou hostile ne doit pas faire déborder la pile).
+const MAX_JSON_DEPTH: usize = 64;
+
 fn parse_json(text: &str) -> Option<Json> {
     let chars: Vec<char> = text.chars().collect();
     let mut pos = 0;
-    let value = parse_value(&chars, &mut pos)?;
+    let value = parse_value(&chars, &mut pos, 0)?;
     skip_ws(&chars, &mut pos);
     if pos == chars.len() {
         Some(value)
@@ -484,7 +614,10 @@ fn skip_ws(chars: &[char], pos: &mut usize) {
     }
 }
 
-fn parse_value(chars: &[char], pos: &mut usize) -> Option<Json> {
+fn parse_value(chars: &[char], pos: &mut usize, depth: usize) -> Option<Json> {
+    if depth > MAX_JSON_DEPTH {
+        return None;
+    }
     skip_ws(chars, pos);
     match *chars.get(*pos)? {
         '{' => {
@@ -496,7 +629,7 @@ fn parse_value(chars: &[char], pos: &mut usize) -> Option<Json> {
                 return Some(Json::Object(pairs));
             }
             loop {
-                let key = match parse_value(chars, pos)? {
+                let key = match parse_value(chars, pos, depth + 1)? {
                     Json::String(key) => key,
                     _ => return None,
                 };
@@ -505,7 +638,7 @@ fn parse_value(chars: &[char], pos: &mut usize) -> Option<Json> {
                     return None;
                 }
                 *pos += 1;
-                let value = parse_value(chars, pos)?;
+                let value = parse_value(chars, pos, depth + 1)?;
                 pairs.push((key, value));
                 skip_ws(chars, pos);
                 match chars.get(*pos) {
@@ -527,7 +660,7 @@ fn parse_value(chars: &[char], pos: &mut usize) -> Option<Json> {
                 return Some(Json::Array(items));
             }
             loop {
-                items.push(parse_value(chars, pos)?);
+                items.push(parse_value(chars, pos, depth + 1)?);
                 skip_ws(chars, pos);
                 match chars.get(*pos) {
                     Some(',') => *pos += 1,
@@ -675,6 +808,7 @@ mod tests {
     #[test]
     fn json_aller_retour_chemins_windows() {
         let mut store = Store::default();
+        store.library_dir = Some("D:\\Mes Films".to_string());
         store.toggle_favorite("D:\\Films\\Nuit à Paris \"final\".mkv");
         store.set_resume("D:\\Films\\Clayface.2026.mkv", 1234.5, 6509.0);
         let json = store.to_json();
@@ -688,6 +822,12 @@ mod tests {
         )
         .expect("JSON avec bool/null relu");
         assert_eq!(tolerant.favorites, ["D:\\Films\\A.mkv"]);
+        // Imbrication absurde : refusée proprement, pas de débordement
+        // de pile par récursion.
+        let deep = format!("{}{}", "[".repeat(500), "]".repeat(500));
+        assert_eq!(Store::from_json(&deep), None);
+        let deep_object = format!("{{\"a\":{}}}", "[".repeat(500));
+        assert_eq!(Store::from_json(&deep_object), None);
     }
 
     #[test]
@@ -713,12 +853,28 @@ mod tests {
             Some(&downloads),
         );
         let titles: Vec<&str> = library.iter().map(|e| e.title.as_str()).collect();
-        assert_eq!(titles, ["Autre Film 2023", "Clayface 2026", "Serie S01 E02"]);
+        assert_eq!(titles, ["Autre Film", "Clayface", "Serie"]);
+        assert_eq!(library[1].title_detail.as_deref(), Some("2026"));
+        assert_eq!(library[2].title_detail.as_deref(), Some("S01 E02"));
         assert!(library[1].detail.starts_with("Vidéos"));
         assert!(library[2].detail.starts_with("Téléchargements"));
-        let only_videos =
-            list_section_in(Section::Videos, &store, Some(&videos), Some(&downloads));
-        assert_eq!(only_videos.len(), 2);
+        // Dossier choisi : il remplace les dossiers par défaut.
+        let chosen = base.join("MesFilms");
+        std::fs::create_dir_all(&chosen).unwrap();
+        std::fs::write(chosen.join("Choisi.2025.mkv"), b"x").unwrap();
+        std::fs::write(chosen.join("Choisi.2025.jpg"), b"poster").unwrap();
+        let mut chosen_store = Store::default();
+        chosen_store.library_dir = Some(chosen.to_string_lossy().into_owned());
+        let chosen_entries = list_section_in(
+            Section::Library,
+            &chosen_store,
+            Some(&videos),
+            Some(&downloads),
+        );
+        assert_eq!(chosen_entries.len(), 1);
+        assert_eq!(chosen_entries[0].title, "Choisi");
+        assert!(chosen_entries[0].poster_path.is_some());
+        assert!(chosen_entries[0].detail.starts_with("MesFilms"));
         let favorites =
             list_section_in(Section::Favorites, &store, Some(&videos), Some(&downloads));
         assert!(favorites.is_empty());
@@ -729,7 +885,7 @@ mod tests {
         let favorites =
             list_section_in(Section::Favorites, &store, Some(&videos), Some(&downloads));
         assert_eq!(favorites.len(), 1);
-        assert_eq!(favorites[0].title, "Clayface 2026");
+        assert_eq!(favorites[0].title, "Clayface");
         assert_eq!(store.favorites.len(), 2);
         // Budget dossiers : arbre sans vidéo borné, pas de scan infini.
         let empty = base.join("Vide");

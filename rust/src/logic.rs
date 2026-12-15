@@ -270,7 +270,15 @@ fn season_episode_x(token: &str) -> Option<String> {
 /// « Clayface 2026 », `Ma.Serie.S01E02.VOSTFR.720p.mkv` devient
 /// « Ma Serie S01 E02 ». Sans tag reconnu, le nom est simplement
 /// déponctué (« Nuit à Paris » reste « Nuit à Paris »).
-pub fn clean_title(path: &str) -> String {
+/// Titre et mention séparés pour l'en-tête et les affiches :
+/// (« Clayface », Some(« 2026 »)), série (« Ma Serie », Some(« S01 E02 »)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TitleParts {
+    pub title: String,
+    pub detail: Option<String>,
+}
+
+pub fn clean_title_parts(path: &str) -> TitleParts {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let stem = match name.rsplit_once('.') {
         Some((stem, ext))
@@ -305,20 +313,21 @@ pub fn clean_title(path: &str) -> String {
     }
     let tokens: Vec<&str> = spaced.split_whitespace().collect();
     if tokens.is_empty() {
-        return stem.to_string();
+        return TitleParts { title: stem.to_string(), detail: None };
     }
     let mut kept: Vec<String> = Vec::new();
+    let mut detail: Option<String> = None;
     for (index, token) in tokens.iter().enumerate() {
         let lower = token.to_ascii_lowercase();
         if index > 0 {
             if let Some(se) = season_episode(token).or_else(|| season_episode_x(token)) {
-                kept.push(se);
+                detail = Some(se);
                 break;
             }
             if is_year_token(token) {
                 // Année du film : gardée, puis tout le reste est
                 // technique (langue, résolution, groupe…).
-                kept.push(token.to_string());
+                detail = Some(token.to_string());
                 break;
             }
             // « WEB-DL », « MULTi-VFF » : le premier morceau suffit.
@@ -333,10 +342,32 @@ pub fn clean_title(path: &str) -> String {
         }
         kept.push(token.to_string());
     }
-    if kept.is_empty() {
-        stem.to_string()
+    TitleParts {
+        title: if kept.is_empty() { stem.to_string() } else { kept.join(" ") },
+        detail,
+    }
+}
+
+/// Titre complet historique (bibliothèque, tests) : titre + année
+/// ou saison/épisode quand ils existent.
+pub fn clean_title(path: &str) -> String {
+    let parts = clean_title_parts(path);
+    match parts.detail {
+        Some(detail) => format!("{} {}", parts.title, detail),
+        None => parts.title,
+    }
+}
+
+/// Durée lisible pour l'en-tête : « 1 h 49 », « 49 min ».
+pub fn format_duration_label(seconds: f64) -> String {
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return String::new();
+    }
+    let total_minutes = (seconds / 60.0).round() as u64;
+    if total_minutes >= 60 {
+        format!("{} h {:02}", total_minutes / 60, total_minutes % 60)
     } else {
-        kept.join(" ")
+        format!("{total_minutes} min")
     }
 }
 
@@ -431,7 +462,7 @@ pub fn speed_label(speed: f64) -> String {
     if speed == 1.0 {
         "Normale (1×)".to_string()
     } else {
-        format!("{}×", format!("{speed}").replace('.', ","))
+        speed_short_label(speed)
     }
 }
 
@@ -603,6 +634,15 @@ pub fn track_commands(kind: TrackKind, id: Option<i64>) -> Vec<Vec<String>> {
 /// un id courant absent y sélectionne naturellement l'index 0.
 /// Renvoie -1 si rien ne correspond (audio sans piste choisie).
 pub fn selected_track_index(ids: &[Option<i64>], flagged: i32, current: Option<i64>) -> i32 {
+    // Sous-titres désactivés (sid absent, `None` en tête de liste) :
+    // c'est l'état courant qui fait foi, pas un drapeau `selected`
+    // périmé sur l'ancienne piste, sinon le menu réaffiche l'ancienne
+    // piste comme choisie après un « Désactivés » (index 0).
+    if current.is_none() {
+        if let Some(index) = ids.iter().position(|id| id.is_none()) {
+            return index as i32;
+        }
+    }
     if flagged >= 0 {
         return flagged;
     }
@@ -610,6 +650,23 @@ pub fn selected_track_index(ids: &[Option<i64>], flagged: i32, current: Option<i
         .position(|id| *id == current)
         .map(|index| index as i32)
         .unwrap_or(-1)
+}
+
+/// Faut-il marquer le film terminé ? `eof-reached` peut être
+/// périmé pendant un seek en vol (reprise à l'ouverture, poignée
+/// relâchée) : si la cible du seek est avant la fin, ce n'est pas
+/// une vraie fin, et marquer « terminé » effacerait la reprise.
+/// Cible à la fin (ou pas de seek) : EOF réel.
+pub fn should_mark_ended(eof_reached: bool, seek_hold_target: Option<f64>, duration: f64) -> bool {
+    if !eof_reached {
+        return false;
+    }
+    match seek_hold_target {
+        Some(target) if duration.is_finite() && duration > 0.0 => {
+            target >= duration - 1.0
+        }
+        _ => true,
+    }
 }
 
 /// Auto-masquage de la pilule : seulement en lecture active, après
@@ -731,11 +788,28 @@ mod tests {
         let audio = [Some(1), Some(2)];
         assert_eq!(selected_track_index(&audio, 0, Some(2)), 0); // drapeau d'abord
         assert_eq!(selected_track_index(&audio, -1, Some(2)), 1); // repli aid
+        // Sous-titres désactivés : sid absent gagne sur un drapeau
+        // périmé, sélection 0 (« Désactivés »), pas l'ancienne piste.
+        let subs = [None, Some(1), Some(2)];
+        assert_eq!(selected_track_index(&subs, 1, None), 0);
+        assert_eq!(selected_track_index(&subs, -1, Some(2)), 2);
         assert_eq!(selected_track_index(&audio, -1, None), -1);
         assert_eq!(selected_track_index(&audio, -1, Some(9)), -1);
         let subs = [None, Some(3), Some(4)];
         assert_eq!(selected_track_index(&subs, -1, None), 0); // Désactivés
         assert_eq!(selected_track_index(&subs, -1, Some(4)), 2);
+    }
+
+    #[test]
+    fn eof_pendant_seek_hold_ne_marque_pas_termine() {
+        // Reprise / poignée en vol vers le milieu : eof périmé ignoré,
+        // la reprise n'est pas effacée par une fausse fin.
+        assert!(!should_mark_ended(true, Some(1200.0), 6509.0));
+        // Seek vers la fin, ou pas de seek : vraie fin.
+        assert!(should_mark_ended(true, Some(6509.0), 6509.0));
+        assert!(should_mark_ended(true, None, 6509.0));
+        assert!(!should_mark_ended(false, None, 6509.0));
+        assert!(should_mark_ended(true, Some(10.0), 0.0));
     }
 
     #[test]
@@ -848,6 +922,22 @@ mod tests {
         assert_eq!(clean_title("1917.2019.MULTI.1080p.mkv"), "1917 2019");
         assert_eq!(clean_title("film"), "film");
         assert_eq!(clean_title("D:/videos/Clayface.mkv"), "Clayface");
+    }
+
+    #[test]
+    fn titre_annee_separes_et_duree() {
+        assert_eq!(
+            clean_title_parts("D:\\Films\\Clayface.2026.MULTi.VFF.1080p.mkv"),
+            TitleParts { title: "Clayface".into(), detail: Some("2026".into()) }
+        );
+        assert_eq!(
+            clean_title_parts("Ma.Serie.S01E02.VOSTFR.mkv"),
+            TitleParts { title: "Ma Serie".into(), detail: Some("S01 E02".into()) }
+        );
+        assert_eq!(clean_title_parts("Nuit à Paris.mp4").detail, None);
+        assert_eq!(format_duration_label(6509.0), "1 h 48");
+        assert_eq!(format_duration_label(2940.0), "49 min");
+        assert_eq!(format_duration_label(0.0), "");
     }
 
     #[test]

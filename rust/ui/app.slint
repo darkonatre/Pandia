@@ -1,4 +1,4 @@
-// Pandia 0.2.8 — un seul écran lecteur, design de référence
+// Pandia 0.3.0 — un seul écran lecteur, design de référence
 // Nano Banana : sidebar translucide, barre supérieure au survol,
 // vidéo plein cadre, pilule de verre flottante en bas.
 // La vidéo libmpv est dessinée SOUS cette interface (src/main.rs).
@@ -24,8 +24,6 @@ component Icon inherits Rectangle {
         kind == "volume" ? "M15 9.5a4 4 0 0 1 0 5M17.5 7a7.5 7.5 0 0 1 0 10" :
         kind == "mute" ? "M15.5 9.5l5 5M20.5 9.5l-5 5" :
         kind == "library" ? "M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.7A1.7 1.7 0 0 0 5 19.7zM5 19.5A1.5 1.5 0 0 1 6.5 18H19v3H6.5A1.5 1.5 0 0 1 5 19.5z" :
-        kind == "film" ? "M4 5h16v14H4zM4 9h16M4 15h16M8 5v14M16 5v14" :
-        kind == "download" ? "M12 4v10M7.5 10.5L12 15l4.5-4.5M5 19.5h14" :
         kind == "heart" ? "M12 20s-7.5-4.6-9.3-9A5 5 0 0 1 12 6.4 5 5 0 0 1 21.3 11C19.5 15.4 12 20 12 20z" :
         kind == "now" ? "M12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM10.2 9.2l5 2.8-5 2.8z" :
         "M0 0";
@@ -291,50 +289,53 @@ component SidebarItem inherits Rectangle {
     }
 }
 
-// Une ligne de bibliothèque, façon Finder : titre propre, détail
-// discret, reprise éventuelle, coeur favori à droite.
+// Une affiche de bibliothèque : image locale du film (ou panda en
+// repli), titre propre, année/reprise, coeur favori. Clic = ouvrir.
 export struct LibraryItem {
     title: string,
+    title-detail: string,
     detail: string,
     resume-label: string,
     favorite: bool,
+    poster: image,
+    has-poster: bool,
 }
 
-component LibraryRow inherits Rectangle {
+component LibraryCard inherits Rectangle {
     in property <LibraryItem> item;
     callback clicked;
     callback toggle-favorite;
-    height: 58px;
-    border-radius: 12px;
-    background: touch.has-hover ? #ffffff14 : transparent;
-    animate background { duration: 120ms; }
-    HorizontalLayout {
-        padding-left: 16px; padding-right: 8px; spacing: 14px;
-        Icon {
-            kind: "film"; width: 22px; height: 22px;
-            y: (parent.height - self.height) / 2;
-            tint: #93a3b8;
+    width: 150px; height: 264px;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Rectangle {
+        width: 150px; height: 210px;
+        border-radius: 14px; clip: true;
+        background: #151e2e;
+        border-width: 1px;
+        border-color: touch.has-hover ? #ffffff55 : #ffffff1f;
+        animate border-color { duration: 130ms; }
+        if item.has-poster: Image {
+            source: item.poster;
+            width: 100%; height: 100%;
+            image-fit: cover;
         }
-        VerticalLayout {
-            alignment: center; spacing: 3px;
-            Text {
-                text: item.title; color: white;
-                font-size: 15px; font-weight: 600; overflow: elide;
-            }
-            Text {
-                text: item.resume-label != "" ? item.detail + "  ·  " + item.resume-label : item.detail;
-                color: #93a3b8; font-size: 12.5px; overflow: elide;
-            }
+        if !item.has-poster: Image {
+            source: @image-url("../assets/panda_logo.png");
+            width: 112px; height: 112px;
+            x: 19px; y: 42px;
+            image-fit: contain;
         }
-        Rectangle { }
         Rectangle {
-            width: 44px; height: 44px; border-radius: 22px;
-            y: (parent.height - self.height) / 2;
-            background: heart-touch.has-hover ? #ffffff1f : transparent;
+            width: 38px; height: 38px; border-radius: 19px;
+            x: 104px; y: 8px;
+            background: heart-touch.has-hover ? #10141ce6 : #10141cb3;
             Text {
                 text: item.favorite ? "♥" : "♡";
-                color: item.favorite ? #ff5a76 : #93a3b8;
-                font-size: 21px;
+                color: item.favorite ? #ff5a76 : white;
+                font-size: 20px;
                 horizontal-alignment: center; vertical-alignment: center;
                 width: 100%; height: 100%;
             }
@@ -344,9 +345,16 @@ component LibraryRow inherits Rectangle {
             }
         }
     }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+    Text {
+        text: item.title; color: white;
+        font-size: 14.5px; font-weight: 700; overflow: elide;
+        x: 2px; y: 218px; width: 146px; height: 20px;
+    }
+    Text {
+        text: item.resume-label != "" ? item.resume-label
+            : item.title-detail != "" ? item.title-detail + "  ·  " + item.detail : item.detail;
+        color: #93a3b8; font-size: 12px; overflow: elide;
+        x: 2px; y: 240px; width: 146px; height: 18px;
     }
 }
 
@@ -402,6 +410,9 @@ export component AppWindow inherits Window {
     in-out property <float> volume: 100;
     in-out property <bool> muted: false;
     in-out property <string> file-title: "";
+    in-out property <string> file-subtitle: "";
+    in-out property <image> current-poster;
+    in-out property <bool> has-current-poster: false;
     in-out property <string> notice: "";
     in-out property <bool> bars-visible <=> PillBridge.bars-visible;
     in-out property <bool> menu-open: false;
@@ -423,6 +434,7 @@ export component AppWindow inherits Window {
     in-out property <string> section: "now";
     in property <string> library-title: "";
     in property <string> library-status: "";
+    in property <string> library-folder: "";
     in property <[LibraryItem]> library-items;
     in-out property <string> update-status: "";
     in-out property <bool> update-busy: false;
@@ -456,6 +468,7 @@ export component AppWindow inherits Window {
     callback select-section(string);
     callback open-library-item(int);
     callback toggle-favorite(int);
+    callback choose-library-folder;
     callback video-clicked;
     callback video-double-clicked;
 
@@ -590,11 +603,9 @@ export component AppWindow inherits Window {
                     }
                 }
                 VerticalLayout {
-                    padding: 16px; padding-top: 72px; spacing: 4px;
+                    padding: 16px; padding-top: 80px; spacing: 4px;
                     SidebarItem { icon: "now"; label: "En cours"; selected: root.section == "now"; clicked => { root.select-section("now"); } }
                     SidebarItem { icon: "library"; label: "Bibliothèque"; selected: root.section == "library"; clicked => { root.select-section("library"); } }
-                    SidebarItem { icon: "film"; label: "Vidéos"; selected: root.section == "videos"; clicked => { root.select-section("videos"); } }
-                    SidebarItem { icon: "download"; label: "Téléchargements"; selected: root.section == "downloads"; clicked => { root.select-section("downloads"); } }
                     SidebarItem { icon: "heart"; label: "Favoris"; selected: root.section == "favorites"; clicked => { root.select-section("favorites"); } }
                     Rectangle { }
                     if root.notice != "" && root.playing: Text {
@@ -607,8 +618,8 @@ export component AppWindow inherits Window {
             // Barre supérieure interne, sous la barre de titre Windows,
             // visible au survol / sans vidéo / en pause.
             topbar := Rectangle {
-                x: 208px; width: parent.width - 208px; height: 56px;
-                y: root.bars-visible ? 0px : -58px;
+                x: 208px; width: parent.width - 208px; height: 64px;
+                y: root.bars-visible ? 0px : -66px;
                 animate y { duration: 160ms; easing: ease-out; }
                 background: #0a101ae0;
                 border-width: 1px; border-color: #ffffff14;
@@ -620,12 +631,37 @@ export component AppWindow inherits Window {
                 }
                 HorizontalLayout {
                     padding-left: 18px; padding-right: 18px; spacing: 12px;
-                    Image {
+                    if root.playing: Rectangle {
+                        width: 38px; height: 52px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 6px; clip: true;
+                        background: #151e2e;
+                        if root.has-current-poster: Image {
+                            source: root.current-poster;
+                            width: 100%; height: 100%; image-fit: cover;
+                        }
+                        if !root.has-current-poster: Image {
+                            source: @image-url("../assets/panda_logo.png");
+                            width: 100%; height: 100%; image-fit: contain;
+                        }
+                    }
+                    if root.playing: VerticalLayout {
+                        width: 380px; alignment: center; spacing: 1px;
+                        Text {
+                            text: root.file-title; color: white;
+                            font-size: 17px; font-weight: 800; overflow: elide;
+                        }
+                        if root.file-subtitle != "": Text {
+                            text: root.file-subtitle; color: #aebbd0;
+                            font-size: 12.5px; overflow: elide;
+                        }
+                    }
+                    if !root.playing: Image {
                         source: @image-url("../assets/panda_logo.png");
-                        width: 34px; height: 34px; image-fit: contain;
+                        width: 38px; height: 38px; image-fit: contain;
                         y: (parent.height - self.height) / 2;
                     }
-                    Text {
+                    if !root.playing: Text {
                         text: "Pandia"; color: white;
                         font-size: 17px; font-weight: 800;
                         vertical-alignment: center;
@@ -654,9 +690,9 @@ export component AppWindow inherits Window {
             // « 10 », animés à l'appui, aucun trait sur le chiffre.
             if root.playing: Rectangle {
                 x: 232px; width: parent.width - 256px;
-                height: 84px;
+                height: 92px;
                 y: parent.height - self.height - 20px
-                    + (root.bars-visible ? 0px : 108px);
+                    + (root.bars-visible ? 0px : 116px);
                 animate y { duration: 160ms; easing: ease-out; }
                 border-radius: 20px;
                 background: #111826d9;
@@ -674,34 +710,66 @@ export component AppWindow inherits Window {
                 }
                 VerticalLayout {
                     padding-left: 20px; padding-right: 20px;
-                    padding-top: 7px; padding-bottom: 7px; spacing: 0px;
-                    seek-slider := ThumbSlider {
-                        hover-id: "seek";
-                        blue: true;
-                        height: 20px;
-                        track-height: 4px;
-                        thumb-diameter: 12px;
-                        ratio <=> root.seek-ratio;
-                        dragging <=> root.seek-thumb-dragging;
-                        drag-label: root.fmt(self.ratio * root.duration);
-                        dragged(r) => { root.seek-dragging(r); }
-                        released(r) => { root.seek-released(r); }
-                        cancelled => { root.seek-cancelled(); }
+                    padding-top: 6px; padding-bottom: 6px; spacing: 0px;
+                    // Temps écoulé à gauche, durée totale à droite de
+                    // la barre de progression.
+                    HorizontalLayout {
+                        spacing: 10px; height: 24px;
+                        Text {
+                            text: root.fmt(root.position);
+                            color: #d7e1ef; font-size: 12.5px; font-weight: 600;
+                            width: 54px; horizontal-alignment: right;
+                            vertical-alignment: center;
+                            opacity: root.seek-thumb-dragging ? 0 : 1;
+                        }
+                        seek-slider := ThumbSlider {
+                            hover-id: "seek";
+                            blue: true;
+                            height: 20px;
+                            y: 2px;
+                            track-height: 4px;
+                            thumb-diameter: 12px;
+                            ratio <=> root.seek-ratio;
+                            dragging <=> root.seek-thumb-dragging;
+                            drag-label: root.fmt(self.ratio * root.duration);
+                            dragged(r) => { root.seek-dragging(r); }
+                            released(r) => { root.seek-released(r); }
+                            cancelled => { root.seek-cancelled(); }
+                        }
+                        Text {
+                            text: root.fmt(root.duration);
+                            color: #aebbd0; font-size: 12.5px; font-weight: 600;
+                            width: 54px; horizontal-alignment: left;
+                            vertical-alignment: center;
+                        }
                     }
                     HorizontalLayout {
                         spacing: 8px;
-                        VerticalLayout {
-                            width: 205px; alignment: center; spacing: 2px;
-                            Text {
-                                text: root.file-title;
-                                color: white; font-size: 14px; font-weight: 700;
-                                overflow: elide;
+                        // Volume en bas à gauche.
+                        HorizontalLayout {
+                            width: 190px; spacing: 4px;
+                            PillButton {
+                                icon: root.muted || root.volume == 0 ? "mute" : "volume";
+                                hover-id: "mute"; icon-size: 22px;
+                                y: (parent.height - self.height) / 2;
+                                clicked => { root.toggle-mute(); }
                             }
-                            Text {
-                                text: root.fmt(root.position) + " / " + root.fmt(root.duration);
-                                color: #aebbd0; font-size: 12.5px;
-                                opacity: root.seek-thumb-dragging ? 0 : 1;
+                            VerticalLayout {
+                                width: 110px; alignment: center;
+                                volume-slider := ThumbSlider {
+                                    hover-id: "volume";
+                                    height: 24px;
+                                    track-height: 4px;
+                                    thumb-diameter: 12px;
+                                    ratio <=> root.volume-ratio;
+                                    dragging <=> root.volume-thumb-dragging;
+                                    drag-label: round(self.ratio * 100) + " %";
+                                    dragged(r) => { root.volume-set(r * 100); }
+                                    released(r) => { root.volume-set(r * 100); }
+                                    cancelled => { root.volume-set(root.volume); }
+                                }
                             }
+                            Rectangle { }
                         }
                         Rectangle { }
                         HorizontalLayout {
@@ -727,35 +795,14 @@ export component AppWindow inherits Window {
                         HorizontalLayout {
                             spacing: 4px;
                             PillButton {
-                                icon: root.muted || root.volume == 0 ? "mute" : "volume";
-                                hover-id: "mute"; icon-size: 22px;
+                                label: "Audio"; hover-id: "audio"; width: 58px;
                                 y: (parent.height - self.height) / 2;
-                                clicked => { root.toggle-mute(); }
-                            }
-                            VerticalLayout {
-                                width: 90px; alignment: center;
-                                volume-slider := ThumbSlider {
-                                    hover-id: "volume";
-                                    height: 24px;
-                                    track-height: 4px;
-                                    thumb-diameter: 12px;
-                                    ratio <=> root.volume-ratio;
-                                    dragging <=> root.volume-thumb-dragging;
-                                    drag-label: round(self.ratio * 100) + " %";
-                                    dragged(r) => { root.volume-set(r * 100); }
-                                    released(r) => { root.volume-set(r * 100); }
-                                    cancelled => { root.volume-set(root.volume); }
-                                }
+                                clicked => { root.request-menu("audio"); }
                             }
                             PillButton {
                                 icon: "subtitles"; hover-id: "subtitles"; icon-size: 22px;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.request-menu("subtitles"); }
-                            }
-                            PillButton {
-                                label: "Audio"; hover-id: "audio"; width: 58px;
-                                y: (parent.height - self.height) / 2;
-                                clicked => { root.request-menu("audio"); }
                             }
                             PillButton {
                                 label: root.speed-short-label; hover-id: "speed"; width: 52px;
@@ -772,13 +819,17 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Panneau bibliothèque : liste épurée façon Finder, pas
-            // de tuiles. Clic ligne = ouvrir (avec reprise), coeur =
-            // favori. « En cours » dans la sidebar revient au lecteur.
-            if root.section != "now": Rectangle {
+            // Panneau bibliothèque : grille d'affiches locales,
+            // clic affiche = ouvrir (avec reprise), coeur = favori.
+            // « En cours » dans la sidebar revient au lecteur.
+            if root.section != "now": library-panel := Rectangle {
                 x: 208px; width: parent.width - 208px;
-                y: 56px; height: parent.height - 56px;
+                y: 64px; height: parent.height - 64px;
                 background: #070b12f5;
+                private property <int> columns:
+                    max(1, floor((self.width - 72px + 18px) / 168px));
+                private property <int> rows:
+                    floor((root.library-items.length + self.columns - 1) / self.columns);
                 TouchArea {
                     pointer-event(event) => {
                         if (event.kind == PointerEventKind.move) { PillBridge.activity(); }
@@ -786,25 +837,53 @@ export component AppWindow inherits Window {
                 }
                 VerticalLayout {
                     padding-left: 36px; padding-right: 36px;
-                    padding-top: 28px; padding-bottom: 24px; spacing: 6px;
-                    Text {
-                        text: root.library-title; color: white;
-                        font-size: 26px; font-weight: 800;
-                    }
-                    Text {
-                        text: root.library-status; color: #93a3b8;
-                        font-size: 13.5px; height: 22px;
+                    padding-top: 24px; padding-bottom: 20px; spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 16px;
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: root.library-title; color: white;
+                                font-size: 26px; font-weight: 800;
+                            }
+                            Text {
+                                text: root.library-folder != ""
+                                    ? root.library-status + "  ·  " + root.library-folder
+                                    : root.library-status;
+                                color: #93a3b8; font-size: 13px;
+                                height: 20px; overflow: elide;
+                            }
+                        }
+                        Rectangle { }
+                        if root.section == "library": VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 190px; height: 42px; border-radius: 21px;
+                                background: choose-touch.has-hover ? #ffffff26 : #ffffff14;
+                                border-width: 1px; border-color: #ffffff2e;
+                                animate background { duration: 130ms; }
+                                Text {
+                                    text: "Choisir le dossier…";
+                                    color: white; font-size: 14px; font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                choose-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.choose-library-folder(); }
+                                }
+                            }
+                        }
                     }
                     Flickable {
                         content-width: self.width;
-                        content-height: root.library-items.length * 60px;
-                        VerticalLayout {
-                            spacing: 2px;
-                            for item[i] in root.library-items: LibraryRow {
-                                item: item;
-                                clicked => { root.open-library-item(i); }
-                                toggle-favorite => { root.toggle-favorite(i); }
-                            }
+                        content-height: library-panel.rows * 282px;
+                        for item[i] in root.library-items: LibraryCard {
+                            item: item;
+                            x: mod(i, library-panel.columns) * 168px;
+                            y: floor(i / library-panel.columns) * 282px;
+                            clicked => { root.open-library-item(i); }
+                            toggle-favorite => { root.toggle-favorite(i); }
                         }
                     }
                 }
@@ -815,7 +894,7 @@ export component AppWindow inherits Window {
             if root.playing && root.volume-label != "": Rectangle {
                 width: 150px; height: 34px; border-radius: 17px;
                 x: (parent.width - self.width) / 2;
-                y: parent.height - 152px;
+                y: parent.height - 160px;
                 background: #10141cd9;
                 border-width: 1px; border-color: #ffffff2e;
                 Text {
@@ -855,7 +934,7 @@ export component AppWindow inherits Window {
                 width: 340px;
                 height: min(parent.height - 132px, root.menu-content-height);
                 x: parent.width - self.width - 28px;
-                y: parent.height - self.height - (root.playing ? 116px : 24px);
+                y: parent.height - self.height - (root.playing ? 124px : 24px);
                 border-radius: 18px;
                 background: #101826f2;
                 border-width: 1px; border-color: #ffffff2e;

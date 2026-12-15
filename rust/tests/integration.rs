@@ -437,7 +437,7 @@ fn nettoyage_anciens_assistants_temporaires_sur() {
 #[test]
 fn titre_propre_et_bibliotheque() {
     use pandia_prototype::library::{list_section_in, useful_resume, Section, Store};
-    use pandia_prototype::logic::clean_title;
+    use pandia_prototype::logic::{clean_title, clean_title_parts};
     assert_eq!(
         clean_title("D:\\Films\\Clayface.2026.MULTi.VFF.1080p.WEB-DL.x265.mkv"),
         "Clayface 2026"
@@ -445,6 +445,11 @@ fn titre_propre_et_bibliotheque() {
     assert_eq!(
         clean_title("Ma.Serie.S01E02.VOSTFR.720p.mkv"),
         "Ma Serie S01 E02"
+    );
+    assert_eq!(clean_title_parts("Clayface.2026.MULTi.mkv").title, "Clayface");
+    assert_eq!(
+        clean_title_parts("Clayface.2026.MULTi.mkv").detail.as_deref(),
+        Some("2026")
     );
     assert_eq!(useful_resume(1200.0, 6509.0), Some(1200.0));
     assert_eq!(useful_resume(5.0, 6509.0), None);
@@ -455,6 +460,7 @@ fn titre_propre_et_bibliotheque() {
     std::fs::create_dir_all(&videos).unwrap();
     std::fs::create_dir_all(&downloads).unwrap();
     std::fs::write(videos.join("Clayface.2026.MULTi.1080p.mkv"), b"x").unwrap();
+    std::fs::write(videos.join("Clayface.2026.MULTi.1080p.jpg"), b"poster").unwrap();
     std::fs::write(downloads.join("Autre.2023.mp4"), b"x").unwrap();
     let mut store = Store::default();
     let clayface = videos
@@ -465,14 +471,20 @@ fn titre_propre_et_bibliotheque() {
     store.set_resume(&clayface, 1200.0, 6509.0);
     let library = list_section_in(Section::Library, &store, Some(&videos), Some(&downloads));
     assert_eq!(library.len(), 2);
-    let entry = library.iter().find(|e| e.title == "Clayface 2026").unwrap();
+    let entry = library.iter().find(|e| e.title == "Clayface").unwrap();
+    assert_eq!(entry.title_detail.as_deref(), Some("2026"));
+    assert!(entry.poster_path.is_some());
     assert!(entry.favorite);
     assert_eq!(entry.resume, Some(1200.0));
     let favorites = list_section_in(Section::Favorites, &store, Some(&videos), Some(&downloads));
     assert_eq!(favorites.len(), 1);
     // Persistance JSON aller-retour sur disque.
     let store_file = base.join("config").join("library.json");
+    store.library_dir = Some(videos.to_string_lossy().into_owned());
     store.save(&store_file).unwrap();
     assert_eq!(Store::load(&store_file), store);
+    // Dossier choisi persistant : Bibliothèque ne scanne que lui.
+    let chosen = list_section_in(Section::Library, &store, Some(&videos), Some(&downloads));
+    assert_eq!(chosen.len(), 1);
     let _ = std::fs::remove_dir_all(&base);
 }

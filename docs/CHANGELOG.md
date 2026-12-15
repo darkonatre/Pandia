@@ -79,3 +79,127 @@ Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été insta
 - **Design** : panda mignon en mascotte, bords arrondis, épuré façon Apple/IINA, thème noir ou blanc, animations douces 120–220 ms jamais lentes.
 - **Libellés de pistes par langue** : Français/Anglais/Arabe d'abord, jamais de jargon technique.
 - **Local uniquement** : aucune vidéo sur Internet, aucune télémétrie, aucun démarrage automatique sans demande.
+
+## Pandia 0.2.3 à 0.3.3 — 15 décembre 2026
+
+Chaque version ci-dessous a été présentée, poussée sur `main` après accord,
+puis testée chez Redouane. Le récit complet, retours et diagnostics inclus,
+est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
+
+### 0.2.3 — Bouton Mettre à jour et version exacte
+
+- Pilule bleue « Mettre à jour • version » en haut à droite, version exacte
+  avec code court GitHub.
+- Vérification de `main`, refus si modifications locales, assistant
+  temporaire, fermeture, récupération en avance rapide, compilation,
+  relance automatique, ancienne version relancée si échec, journal.
+- Design de référence Nano Banana fourni par Redouane : barre latérale
+  translucide, vidéo plein cadre, pilule de verre flottante.
+
+### 0.2.4 — Lecteur direct, sans accueil à tuiles
+
+- Suppression de l'écran d'accueil à tuiles et de son code mort ; entrée
+  directe dans le lecteur, fond noir et panda sans vidéo.
+- Barre latérale En cours, Bibliothèque, Vidéos, Téléchargements, Favoris ;
+  barre supérieure avec pilule Mettre à jour ; pilule de contrôles flottante.
+- Relecture croisée par les autres IA : redessins fusionnés, plein écran et
+  raccourcis sans vidéo, ouverture d'un autre film pendant la lecture, fin
+  de fichier, vitesse resynchronisée, double mise à jour impossible, code
+  mort supprimé.
+- Premier échec réel du bouton : code téléchargé mais application non
+  relancée, bouton bloqué sur « Déjà à jour ».
+
+### 0.2.5 — Masquage rapide, clic vidéo, mise à jour robuste
+
+- Pilule Mettre à jour compacte, dimensionnée par son contenu.
+- Barres glissant hors écran en 160 ms ; masquage après **1,8 seconde** ;
+  vidéo plein cadre sans bord mangé.
+- **Clic gauche sur la vidéo : play/pause**, double-clic plein écran
+  préservé.
+- Bouton réparé : recompilation si le code est téléchargé mais
+  l'exécutable ancien, journal complet, échec visible au démarrage suivant,
+  recherche de Git et Cargo dans leurs emplacements connus.
+
+### 0.2.6 — Pilule Nano Banana à 10 icônes
+
+- Centre : recul 10 s, précédent, pause, suivant, avance 10 s. Droite :
+  sous-titres, Aa audio, image dans l'image, playlist, plein écran.
+- Volume, dossier et engrenage retirés de la pilule ; fonctions conservées
+  par molette, clavier et menu.
+- Retour de Redouane : pilule trop petite et illisible même sur 24 pouces,
+  doublon Aa/sous-titres, précédent/suivant inutiles, menu vitesse
+  incomplet, barre de volume à glisser demandée.
+
+### 0.2.7 — Pilule lisible, barre volume, vitesse complète
+
+- Pilule plus haute et lisible, icônes et cibles agrandies.
+- Précédent et suivant supprimés ; **barre de volume permanente** à
+  glisser ; bouton **Audio** distinct des sous-titres.
+- Menu vitesse entier : 0,5×, 0,75×, Normale, 1,25×, 1,5×, 2×.
+- Fermeture forcée de Pandia après lancement de l'assistant de mise à jour.
+- Validé par Redouane : vitesse, Audio, sous-titres, barre de son, clic
+  écran, recul/avance, plein écran.
+
+### 0.2.8 — Arc 10 lisible, titre propre, bibliothèque réelle
+
+- Image dans l'image et playlist supprimés.
+- Boutons −10/+10 : grand arc ouvert autour du chiffre 10, sans trait sur
+  le chiffre, animation à l'appui.
+- Titre propre : le nom de fichier technique devient **Clayface 2026**.
+- Barre latérale réelle : liste de films, favoris, reprise de lecture,
+  scan léger hors interface, données locales persistées.
+- Audit du code mort et corrections de relecture.
+
+### 0.2.9 — Assistant de mise à jour libéré du groupe Cargo
+
+- Diagnostic : lancé par `cargo run`, l'assistant restait prisonnier du
+  Job Object de Cargo et pouvait être tué à la fermeture.
+- Sortie du groupe demandée, preuve de vie de l'assistant avant fermeture,
+  compilation en dossier séparé, remplacement avec sauvegarde et
+  restauration, relance vérifiée vivante avant succès, journal complet.
+- Validé en lecture par Redouane : « c'est extrêmement propre ».
+
+### 0.3.0 — En-tête affiche, volume à gauche, bibliothèque affiches
+
+- Haut gauche : affiche locale, titre du film, dessous année et durée,
+  sans genre.
+- Pilule : temps écoulé à gauche de la progression, durée totale à
+  droite, **volume en bas à gauche**, centre −10/play/+10, droite Audio,
+  sous-titres, vitesse, plein écran.
+- Barre latérale réduite à **En cours, Bibliothèque, Favoris** ; Vidéos et
+  Téléchargements supprimés.
+- Bibliothèque et Favoris en grille d'affiches cliquables, dossier de
+  films choisissable et gardé, affiches locales avec cache et repli panda.
+- Limite : affiche intégrée au MKV pas encore extraite.
+
+### 0.3.1 — Porte latérale Windows, audit, installation bureau
+
+- Journal réel : sortie du Job Object refusée par Windows, assistant tué
+  avec le groupe. Correctif : assistant créé par le service système
+  Windows, tâche planifiée en repli, relance visible dans la session.
+- Audit complet du code avec les autres IA, optimisations sûres seulement,
+  aucun changement de design ni de comportement : cache d'affiches libéré,
+  favori sans reconstruction complète, code mort retiré.
+- Installation comme vrai logiciel préparée : dossier programmes de
+  l'utilisateur, raccourci bureau Pandia, mise à jour de l'exécutable
+  réellement lancé.
+- Plantage découvert à l'ouverture d'un film dans la copie installée.
+
+### 0.3.2 — Plantage corrigé, icône panda, dossier propre
+
+- Cause du plantage : verrou interne gardé ouvert pendant la réaffirmation
+  de la vitesse, fermeture dès l'arrivée de la durée du film. Corrigé avec
+  tests de régression.
+- Icône panda sur l'exécutable, la fenêtre et le raccourci bureau ;
+  dossier d'installation propre, trois fichiers seulement.
+- Durcissements de relecture : chemins absolus exigés pour la mise à jour,
+  restauration même si l'ancien exécutable est verrouillé, code mort
+  retiré.
+
+### 0.3.3 — Icône par l'outil officiel Windows
+
+- La ressource d'icône fabriquée à la main était rejetée par le linker
+  Windows ; remplacée par l'outil officiel du Windows SDK, avec repli sans
+  icône plutôt que compilation cassée si l'outil est absent.
+- Compilée et lancée chez Redouane depuis son HDD le 15 décembre 2026,
+  film ouvert comme avant : **« tout est bon comme avant »**.

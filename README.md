@@ -1,91 +1,174 @@
-# Pandia 🐼
+<div align="center">
 
-**Pandia** (panda + média) est un lecteur multimédia pour Windows : simple, rapide, fluide, avec un petit panda comme mascotte. Il lit les vidéos locales — MKV, MP4 et les autres formats courants, en 720p, 1080p et 4K — sans rien envoyer sur Internet.
+<img src="rust/assets/panda_logo.png" alt="Logo Pandia, petit panda tenant un bouton lecture" width="160">
 
-L'objectif : un lecteur propre et épuré, inspiré d'Apple et d'IINA, qui tourne même sur des PC portables modestes, avec une mémoire (RAM) très faible et des animations douces.
+# Pandia
 
-## État actuel (14 décembre 2026)
+**Le lecteur multimédia Windows simple, fluide et épuré.**
 
-Le projet existe en deux versions, toutes les deux dans ce dépôt :
+Pandia — *panda + média* — lit vos films et vidéos locales avec une interface
+inspirée d'Apple et de macOS, un petit panda comme mascotte, et une priorité
+constante : rester léger, même sur un PC portable modeste.
 
-| Version | Dossier | État |
-|---|---|---|
-| **Rust + Slint + libmpv** | [`rust/`](rust/) | **Version en cours.** Étape 2 : poignées rondes glissables, icônes dessinées, pilule auto-masquée, plein écran, pistes audio/sous-titres par langue, vitesse. 32 tests automatisés verts. |
-| **Python + PySide6 + libmpv** | [`python/`](python/) | Version historique fonctionnelle (3.3 installée et testée, 3.4 préparée). Gardée comme secours et référence pendant la migration. |
+**Version actuelle : 0.3.3** · Rust + Slint + libmpv · Windows 10/11 64 bits
 
-Le moteur vidéo est **libmpv** dans les deux cas : c'est lui qui décode le film (AV1, HEVC, EAC3, sous-titres ASS…) avec l'accélération de la carte graphique. L'interface, elle, reste légère.
+</div>
 
-### Pourquoi Rust ?
+---
 
-Un prototype Rust + Slint a été comparé à la version Python sur la même machine, avec le même film MKV 1080p AV1 :
+## Pourquoi Pandia ?
 
-- **RAM pendant la lecture : Rust 246 Mo, Python 228 Mo.** Rust ne gagne donc pas encore sur la mémoire (l'essentiel vient du cache vidéo de libmpv). L'étape 2 réduit ces caches pour passer sous les 228 Mo, à remesurer.
-- **Design et fluidité : Rust gagne nettement** — animations super fluides, accueil très propre, pilule translucide composée proprement par-dessus la vidéo dans une seule fenêtre.
+La plupart des lecteurs vidéo sont soit très puissants mais compliqués, soit
+simples mais datés. Pandia cherche le juste milieu :
 
-**Décision : continuer en Rust pour le design et la fluidité**, en gardant la version Python intacte comme secours. Migration progressive, fonction par fonction, sans rien supprimer.
+- **juste un lecteur média**, propre et évident, sans usine à gaz ;
+- **beau** : vidéo plein cadre, pilule de contrôles flottante translucide,
+  bords arrondis, animations douces de 120 à 220 ms, jamais lentes ;
+- **léger** : démarrage rapide, RAM très faible, caches bornés, aucun
+  navigateur embarqué, aucun flou temps réel coûteux sur la vidéo ;
+- **local uniquement** : vos vidéos restent sur votre PC, aucune télémétrie,
+  aucune recherche d'affiche sur Internet par défaut.
 
-## Lancer la version Rust
+## Fonctionnalités
 
-Prérequis : Windows 10/11 64 bits, [Rust](https://rustup.rs) installé, et le fichier `libmpv-2.dll` (voir ci-dessous).
+### Lecture
+
+- Formats vidéo courants, notamment **MKV et MP4**, en 720p, 1080p et 4K.
+- Moteur **libmpv** : AV1, HEVC, EAC3, sous-titres intégrés, décodage
+  matériel quand il est disponible.
+- Titre propre du film en haut à gauche, avec affiche locale, année et durée
+  — jamais le nom de fichier technique, jamais le genre.
+- Pilule de contrôles flottante :
+  - temps écoulé à gauche de la barre de progression, durée totale à droite ;
+  - barre de volume permanente en bas à gauche, à glisser ;
+  - recul et avance de **10 secondes** avec un grand arc animé autour du
+    chiffre 10, lisible, sans trait sur le chiffre ;
+  - play/pause au centre ;
+  - **Audio**, **sous-titres**, **vitesse** et **plein écran** à droite.
+- Menus audio et sous-titres séparés, pistes affichées **par langue
+  d'abord** : « Français · Dolby Digital 5.1 », « Français · Forcé »,
+  jamais de jargon technique.
+- Vitesse complète : 0,5×, 0,75×, Normale, 1,25×, 1,5× et 2×.
+- **Clic gauche** sur la vidéo : play/pause. **Double-clic** : plein écran.
+  **Molette** : volume.
+- Barres masquées automatiquement pendant la lecture après environ
+  1,8 seconde ; elles reviennent au moindre mouvement de souris.
+- **Reprise de lecture** à la position précédente.
+
+### Bibliothèque
+
+- Barre latérale simple : **En cours, Bibliothèque, Favoris**. Rien d'autre.
+- Bibliothèque en **grille d'affiches cliquables** : un clic lance le film.
+- **Dossier de films choisissable** par l'utilisateur et gardé dans les
+  réglages ; scan léger hors de l'interface.
+- **Favoris** avec cœur.
+- Affiches cherchées localement : image du même nom que le film, ou fichier
+  `poster`, `cover` ou `folder` dans le dossier. Cache local, repli sur le
+  panda si aucune affiche n'est trouvée.
+- Titre nettoyé automatiquement : un fichier technique devient par exemple
+  **Clayface 2026**.
+
+### Mise à jour
+
+- Bouton **Mettre à jour** avec la version exacte affichée.
+- Vérification de la branche `main`, téléchargement, compilation séparée,
+  remplacement de l'exécutable, relance automatique vérifiée.
+- Journal de mise à jour et restauration de l'ancienne version en cas
+  d'échec.
+
+## Installation
+
+> Pandia est encore en développement actif. La distribution future passera
+> par un vrai installeur, sans compilation chez les utilisateurs. En
+> attendant, deux façons de le lancer :
+
+### Lancer depuis les sources (développement)
+
+Prérequis : Windows 10/11 64 bits, [Rust](https://rustup.rs), et le fichier
+`libmpv-2.dll` copié à côté de `rust/Cargo.toml` (voir plus bas).
 
 ```powershell
-cd rust
+git clone https://github.com/darkonatre/Pandia.git
+cd Pandia\rust
 cargo run --release
 ```
 
-On peut aussi ouvrir directement un film : `cargo run --release -- "C:\chemin\film.mkv"`.
-
-Tests : `cargo test` (voir [`rust/TESTS.md`](rust/TESTS.md) pour la stratégie complète et la checklist de non-régression).
-
-## Lancer la version Python
-
-Prérequis : Python 3.11+ 64 bits, et le fichier `libmpv-2.dll` dans `python/assets/`.
+On peut aussi ouvrir directement un film :
 
 ```powershell
-cd python
-python -m venv venv
-.\venv\Scripts\python.exe -m pip install -r requirements.txt
-.\venv\Scripts\python.exe -m src.main
+cargo run --release -- "C:\chemin\film.mkv"
 ```
 
-## Le fichier libmpv-2.dll
+### Installer comme un vrai logiciel (Windows)
 
-La DLL du moteur vidéo (environ 117 Mo) n'est **pas** dans ce dépôt : trop lourde pour Git. Elle vient des builds Windows de mpv (projet `shinchiro/mpv-winbuild-cmake` sur GitHub, archive `mpv-dev-x86_64-*.7z`, fichier `libmpv-2.dll` à l'intérieur).
+Après une compilation release, le script d'installation copie Pandia dans
+`%LOCALAPPDATA%\Programs\Pandia`, crée le raccourci **Pandia** sur le
+bureau avec l'icône panda, sans droits administrateur :
+
+```powershell
+cargo build --release --manifest-path rust\Cargo.toml
+powershell -ExecutionPolicy Bypass -File rust\installer\Install-Pandia.ps1
+```
+
+### Le fichier libmpv-2.dll
+
+La DLL du moteur vidéo (environ 117 Mo) n'est **pas** dans ce dépôt : trop
+lourde pour Git. Elle vient des builds Windows de mpv (projet
+`shinchiro/mpv-winbuild-cmake` sur GitHub, archive `mpv-dev-x86_64-*.7z`,
+fichier `libmpv-2.dll` à l'intérieur).
 
 - Version Rust : copier `libmpv-2.dll` à côté de `rust/Cargo.toml`.
-- Version Python : copier `libmpv-2.dll` dans `python/assets/`.
+- Version Python historique : copier `libmpv-2.dll` dans `python/assets/`.
 
-## Structure du dépôt
+## Développement
 
-```
-pandia-repo/
-├── README.md          ← ce fichier
-├── rust/              ← version en cours (Rust + Slint + libmpv, tests inclus)
-├── python/            ← version historique (Python + PySide6 + libmpv)
-└── docs/
-    ├── CHANGELOG.md   ← historique complet, étape par étape
-    ├── cahier-des-charges-premium-rust.txt
-    ├── design-brief.md
-    ├── principes-code-epure.md
-    ├── prompts/       ← brief initial et prompts utilisés avec Gemini
-    └── references/    ← logo choisi et captures de référence design
+| Dossier | Rôle |
+|---|---|
+| [`rust/`](rust/) | **Version actuelle.** Rust + Slint + libmpv, tests inclus. |
+| [`python/`](python/) | Version historique fonctionnelle, gardée comme secours et référence. |
+| [`docs/`](docs/) | Cahier des charges, historique des versions, design, prompts et références. |
+
+```powershell
+cd rust
+cargo check --all-targets
+cargo test
 ```
 
-## Historique résumé
+La logique pure et testable vit dans `rust/src/logic.rs`, la bibliothèque
+dans `rust/src/library.rs`, le moteur dans `rust/src/mpv.rs`, la mise à jour
+dans `rust/src/update.rs`, l'interface dans `rust/ui/app.slint`.
+Un fichier, un rôle. Voir [`rust/TESTS.md`](rust/TESTS.md) pour la stratégie
+de tests et la checklist de non-régression.
 
-Tout a été construit le 14 décembre 2026, par étapes testées une à une sous Windows. Détail complet dans [`docs/CHANGELOG.md`](docs/CHANGELOG.md).
+### Principes
 
-1. **Python étape 1** — premier lecteur MKV/MP4 qui marche (image + son).
-2. **Python étape 2** — playlist, vitesse, pistes audio/sous-titres, thèmes noir/blanc ; correction 2.1 : libellés de pistes par langue (Français/Anglais/Arabe).
-3. **Python étape 3 → 3.4** — design Liquid Glass léger, bibliothèque SSD/HDD, reprise de lecture, zone de notification Windows, animations douces, nom **Pandia**, accueil panda, pilule translucide façon IINA, clic droit, recul/avance 10 s.
-4. **Cahier des charges premium** — étudier Rust + Slint sans migrer « pour la mode » : bénéfices réels exigés, prototype d'abord.
-5. **Prototype Rust** — accueil super fluide, MKV lu avec pilule par-dessus la vidéo, RAM mesurée (246 vs 228 Mo), décision : continuer en Rust.
-6. **Rust étape 2** — poignées rondes glissables avec temps/pourcentage exacts, icônes dessinées, auto-masquage, plein écran, menu pistes/vitesse, caches réduits, 32 tests verts.
+- **Toujours en Rust** pour Pandia ; une bonne idée trouvée ailleurs est
+  refaite en Rust, jamais copiée telle quelle.
+- **Code épuré, sans accumulation** : remplacer plutôt qu'empiler, zéro code
+  mort, aucun bouton inutile, rien en double.
+- **Mesurer** la RAM et la fluidité au lieu de les promettre.
+- **Tester réellement** sous Windows avant de déclarer une fonction
+  terminée.
 
-## Principes du projet
+## Documentation
 
-- **Juste un lecteur média** : simple, pas une usine à gaz.
-- **Léger avant tout** : RAM faible, démarrage rapide, caches bornés, machines modestes.
-- **Code épuré, sans accumulation** : un fichier = un rôle, on remplace plutôt qu'on empile, zéro code mort (voir [`docs/principes-code-epure.md`](docs/principes-code-epure.md)).
-- **Tests à chaque correction** : unitaires, intégration, non-régression (voir [`rust/TESTS.md`](rust/TESTS.md)).
-- **Local uniquement** : aucune vidéo envoyée sur Internet, aucune télémétrie.
+- 📌 [**État du projet**](ETAT_PROJET.md) — mémoire complète du projet, de
+  A à Z : historique, problèmes, choix, versions, prochaines étapes.
+  À relire pour reprendre le travail sans se perdre, et à remplir à chaque
+  nouvelle mise à jour.
+- 📋 [**Cahier des charges**](docs/CAHIER_DES_CHARGES.md) — vision,
+  exigences produit, design, performances et méthode de travail.
+- 🕘 [**Historique des versions**](docs/CHANGELOG.md) — de la première
+  version Python à Pandia 0.3.3.
+- 🎨 [**Design**](docs/design/README.md) — logo, références visuelles et
+  direction artistique.
+- 🧹 [Principes de code épuré](docs/principes-code-epure.md)
+- 📝 [Brief design historique](docs/design-brief.md)
+
+## État du projet
+
+Pandia 0.3.3 a été compilée, lancée et validée en lecture réelle sous
+Windows le 15 décembre 2026. Restent notamment à prouver : la bibliothèque
+avec un vrai dossier de films et ses affiches, une mise à jour complète par
+le bouton de bout en bout, et les mesures RAM/fluidité sur plusieurs films.
+Détail complet dans [`ETAT_PROJET.md`](ETAT_PROJET.md).

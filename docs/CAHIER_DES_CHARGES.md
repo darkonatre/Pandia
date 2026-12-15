@@ -103,13 +103,21 @@ Exigences :
   titre propre avec année, par exemple **Clayface 2026**. Pendant la
   lecture, en haut à gauche : affiche, titre, dessous année et durée.
   **Pas de genre** affiché.
-- Affiches cherchées **localement d'abord**, sans API payante :
-  image du même nom que le film, puis `poster`, `cover` ou `folder` dans le
-  dossier ; cache local ; repli sur le panda.
-- Aucune recherche d'affiche sur Internet par défaut : vie privée d'abord,
-  et seulement en option explicite si elle arrive un jour.
-- L'affiche intégrée directement dans un fichier MKV est un objectif
-  ultérieur, seulement par une voie légère en Rust.
+- Affiches cherchées **localement d'abord** : image du même nom que le
+  film, puis `poster`, `cover` ou `folder` dans le dossier, et affiche
+  intégrée MKV/MP4 par parseurs Rust légers et bornés ; cache local.
+- **Cascade d'affiches automatique, zéro compte, zéro clé, zéro
+  serveur** (décision du 15-16 décembre 2026) : l'utilisateur ne crée
+  aucun compte, aucune clé personnelle du développeur ne doit être un
+  point de rupture, Pandia open source doit vivre sans son auteur.
+  Ordre : locale, intégrée, TVmaze (séries), AniList (anime), Wikipedia
+  stricte titre + année (films), micro-moteur d'images caché et
+  invisible en renfort désactivable, image extraite du film en secours
+  hors-ligne. Seuls le titre propre et l'année quittent la machine,
+  jamais le chemin du fichier ; hors-ligne jamais bloquant.
+- Affiche toujours **entière, jamais zoomée ni coupée**, logos et
+  bannières paysage rejetés ; jamais une mauvaise affiche plutôt que
+  l'image du film ou le panda.
 - Ne jamais imposer Pandia comme lecteur par défaut de Windows ; seulement
   avec l'accord explicite de l'utilisateur via les réglages Windows.
 
@@ -210,9 +218,11 @@ Exigences :
 
 ## 9. Vie privée et sécurité
 
-- **Local uniquement** : aucune vidéo envoyée sur Internet, aucune
+- **Local d'abord** : aucune vidéo envoyée sur Internet, aucune
   télémétrie, aucun démarrage automatique avec Windows sans demande
-  explicite.
+  explicite. Seule exception : la cascade d'affiches n'envoie que le
+  titre propre et l'année, avec renfort par moteur d'images
+  désactivable.
 - Aucun secret, mot de passe, jeton, DLL ou exécutable compilé dans le
   dépôt Git.
 - Autorisation explicite avant : suppression de fichiers importants,
@@ -232,11 +242,19 @@ Exigences :
   fonctions existantes et les faiblesses, évaluer bénéfices et risques,
   proposer un plan progressif. Aucune décision technique irréversible sans
   expliquer avantages, inconvénients et conséquences.
-- **Battle royale des IA** : même question aux IA disponibles via le
-  navigateur, sans API payante ; comparaison des accords et désaccords ;
-  choix de la meilleure solution ; code écrit en Rust ; relecture croisée
-  du code par les autres IA ; corrections ; présentation ; push seulement
-  après accord ; test réel chez l'utilisateur.
+- **Battle royale des IA** : même question aux IA disponibles, sans API
+  payante ; comparaison des accords et désaccords ; choix de la
+  meilleure solution ; code écrit en Rust ; relecture croisée du code
+  par les autres IA ; corrections ; présentation ; push seulement après
+  accord ; test réel chez l'utilisateur. Conseil gratuit branché et
+  testé le 15 décembre 2026, 8 voies : Gemini, Groq, NVIDIA NIM,
+  OpenRouter modèles `:free` uniquement, Cloudflare Workers AI, Cohere
+  en essai, Z.AI modèles Flash gratuits uniquement, Kilo sans clé
+  (questions publiques seulement). Aucune carte bancaire : une limite
+  gratuite atteinte bloque, elle ne facture rien ; aucun paiement sans
+  accord explicite. Écartés car payants, fermés ou cassés : SambaNova
+  (HTTP 402 vérifié), Cerebras, API Mistral, GitHub Models,
+  Hugging Face.
 - Quand une chaîne bloque : arrêter de tourner en rond, expliquer le
   problème aux autres IA, captures et journaux à l'appui, chercher aussi
   sur Internet, GitHub, Reddit et Stack Overflow si nécessaire.

@@ -1,6 +1,6 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 15 décembre 2026
+Dernière mise à jour : 16 décembre 2026
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
@@ -10,21 +10,20 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ## 1. État actuel
 
-- **Version actuelle : Pandia 0.4.2 préparée localement (non poussée, à valider chez Redouane) ; 0.4.1 poussée sur main le 15 déc. 2026 et récupérée chez Redouane** ; dernière version validée chez lui : 0.3.3, branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
+- **Version actuelle : Pandia 0.4.2**, poussée sur `main` le 16 déc. 2026 (commit `2938f91`), récupérée et compilée chez Redouane en 2 min 02, affiche entière validée par lui le 16 déc. 2026 à 00 h 28 ; branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
 - Pandia est un lecteur multimédia Windows pour MKV et MP4.
 - Technologie actuelle : **Rust + Slint + libmpv**.
 - Objectif principal : lecteur léger, fluide, beau, simple, capable de tourner sur le maximum de machines Windows modestes, avec très peu de RAM.
 - Design : épuré, inspiré d’Apple et de macOS, petit panda comme logo et mascotte.
 - Le 15 décembre 2026 à 18 h 07, Redouane a compilé et lancé la 0.3.3 depuis son HDD `D:\dev\Pandia`, ouvert son film comme avant et confirmé : **« tout est bon comme avant »**.
-- Le travail reprendra après sa sortie.
 - Redouane préfère pour l’instant continuer le développement depuis son HDD `D:\dev\Pandia`, plutôt que depuis la copie installée dans les programmes Windows.
 - La mise à jour automatique par le bouton existe, mais sa preuve complète de bout en bout depuis une version installée reste à faire.
 
-### Ce que Pandia sait faire en 0.4.0 (préparée, à valider)
+### Ce que Pandia sait faire en 0.4.2
 
 - Lire les vidéos MKV et MP4 avec image et son.
 - Utiliser le décodage matériel quand il est disponible.
-- Afficher en haut à gauche l’affiche locale du film, son titre propre, puis dessous l’année et la durée, par exemple **Clayface** et **2026 · durée**.
+- Afficher en haut à gauche l’affiche du film entière, sans zoom, son titre propre, puis dessous l’année et la durée, par exemple **Clayface** et **2026 · durée** (validé chez Redouane le 16 déc. 2026).
 - Ne pas afficher le genre du film.
 - Afficher en bas une pilule de contrôles flottante :
   - temps écoulé à gauche de la barre de progression ;
@@ -41,13 +40,12 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 - Menu vitesse complet : 0,5×, 0,75×, Normale, 1,25×, 1,5× et 2×.
 - Barres masquées automatiquement pendant la lecture après environ 1,8 seconde, réapparition au mouvement de la souris.
 - Barre latérale réduite à **En cours, Bibliothèque, Favoris**.
-- Bibliothèque en grille d’affiches locales cliquables.
+- Bibliothèque en grille d’affiches cliquables, affiche entière visible.
 - Dossier de films choisissable par l’utilisateur et gardé dans les réglages.
 - Favoris avec cœur.
 - Reprise de lecture à la position précédente.
 - Titre nettoyé automatiquement : un nom de fichier technique devient par exemple **Clayface 2026**.
-- Affiches locales cherchées à côté du film, ou dans les fichiers `poster`, `cover` ou `folder` du dossier.
-- Cache local des affiches et repli sur le panda si aucune affiche n’est trouvée.
+- Cascade d’affiches automatique, zéro compte, zéro clé, zéro serveur : locale, intégrée MKV/MP4, TVmaze (séries), AniList (anime), Wikipedia stricte titre + année (films), micro-moteur d’images DuckDuckGo en renfort désactivable, image extraite du film en secours hors-ligne. Seuls le titre propre et l’année quittent la machine, cache local persistant.
 - Icône panda sur l’exécutable, la fenêtre et le raccourci bureau.
 - Bouton **Mettre à jour** avec version exacte affichée.
 - 0.4.0 (top 10 audit Patina/Vivi/StarPlay, idées refaites en Rust) :
@@ -71,21 +69,28 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
   atomiques, parseur MKV borné strictement.
 - Tests côté Muse (Linux) le 15 décembre 2026 : `cargo check` vert,
   `cargo test` vert, 64 tests passés et 2 ignorés car ils exigent
-  Windows, la vraie `libmpv-2.dll` et un vrai MKV. Rien poussé sur
-  GitHub avant validation de Redouane.
+  Windows, la vraie `libmpv-2.dll` et un vrai MKV.
+- 0.4.0 poussée sur `main` après accord le 15 déc. 2026 à 23 h 31
+  (commit `38917d5`), récupérée et lancée chez Redouane, retour
+  positif sur les nouvelles intégrations. Points non détaillés par lui
+  et restant à prouver : miniatures au survol, glisser-déposer,
+  chapitres, épisode suivant automatique, RAM du second mpv.
 
 ### Limites connues
 
-- Affiche intégrée MKV/MP4 et miniatures au survol : préparées en 0.4.0,
-  à prouver chez Redouane avec ses vrais fichiers (second mpv invisible
-  pour les miniatures, RAM à remesurer).
-- 0.4.2 affiche entière contain, rejet logos paysage, purge cache invalide. 0.4.1 cascade d'affiches automatique sans compte/clé/serveur :
-  locale/intégrée, TVmaze, AniList, Wikipedia strict, micro-moteur
-  DuckDuckGo désactivable, image du film en secours hors-ligne.
-  Titre + année seulement envoyés, cache local persistant. À prouver
-  chez Redouane (vraie affiche, micro-moteur non bloqué).
-- La bibliothèque doit encore être testée avec le vrai dossier de films et les vraies affiches de Redouane.
-- La mise à jour complète par le bouton, fermeture, téléchargement, compilation, remplacement et relance automatique, doit encore être prouvée de bout en bout depuis une version installée.
+- Miniatures au survol, glisser-déposer, chapitres, épisode suivant
+  automatique : préparés en 0.4.0, à prouver chez Redouane avec ses
+  vrais fichiers (second mpv invisible pour les miniatures, RAM à
+  remesurer).
+- Affiche Clayface entière validée chez Redouane le 16 déc. 2026 en
+  0.4.2, en haut à gauche et en Bibliothèque. Reste à observer sur
+  d’autres films, séries et anime, et le comportement du micro-moteur
+  DuckDuckGo dans la durée (blocage possible, renfort désactivable).
+- La mise à jour complète par le bouton reste à prouver formellement
+  de bout en bout : le 16 déc. 2026, après l’essai du bouton,
+  `git pull` répondait déjà « Already up to date », puis compilation
+  manuelle en 2 min 02 ; la relance automatique complète n’est donc
+  pas prouvée.
 - Les mesures complètes de RAM, fluidité, démarrage et images perdues sur plusieurs films réels restent à faire.
 - La distribution future devra passer par un vrai installeur, sans demander aux utilisateurs de compiler le code.
 
@@ -1597,6 +1602,119 @@ C’est l’état actuel validé.
 
 ---
 
+## 8 bis. Soirée du 15 au 16 décembre 2026 — conseil IA, audit, 0.4.0 à 0.4.2
+
+### Conseil IA gratuit : 8 voies branchées et testées
+
+Recherche menée sur le web, GitHub, Reddit, Stack Overflow et X, puis
+chaque voie prouvée par une vraie réponse reçue, sans aucune carte
+bancaire : si une limite gratuite est atteinte, l’appel bloque, il ne
+facture rien. Aucun moyen de paiement n’est enregistré et rien ne doit
+être payé sans accord explicite de Redouane.
+
+1. **Google Gemini** (API) — modèles Flash gratuits.
+2. **Groq** — GPT-OSS et Qwen, limites quotidiennes gratuites.
+3. **NVIDIA NIM** — gros modèles du catalogue, jusqu’à environ
+   40 demandes/minute sur le compte.
+4. **OpenRouter** — modèles `:free` uniquement, jamais de modèle payant.
+5. **Cloudflare Workers AI** — 10 000 Neurons gratuits par jour,
+   testé en vrai (1 Neuron consommé au premier essai).
+6. **Cohere** — clé d’essai, Command A+, environ 1 000 appels/mois,
+   évaluation seulement.
+7. **Z.AI** — modèles GLM Flash gratuits uniquement, jamais les
+   modèles payants.
+8. **Kilo** — sans compte ni clé, environ 200 demandes/heure, renfort
+   seulement et questions publiques uniquement, car ses modèles
+   gratuits peuvent s’entraîner sur les prompts : jamais de données
+   privées ni de code confidentiel.
+
+Écartés après vérification, car payants, fermés ou cassés malgré les
+listes qui les annoncent gratuits : **SambaNova** (clé reconnue mais
+chat en HTTP 402 « paiement requis » vérifié sur 3 modèles),
+**Cerebras** (essai payant après moyen de paiement), **API Mistral**
+(gratuit supprimé début novembre 2026, Mistral reste consulté par
+navigateur), **GitHub Models** (service arrêté) et **Hugging Face**
+(crédits d’inférence gratuits supprimés). OVHcloud AI Endpoints
+anonyme testé aussi, limite déjà atteinte, peu fiable en renfort.
+
+GitHub reste la référence code (compte connecté, dépôt Pandia) et
+Stack Overflow se lit publiquement sans API. Toute idée intéressante
+trouvée ailleurs est refaite en Rust propre, jamais copiée telle
+quelle.
+
+### Audit Patina, Vivi, StarPlay et ordre de travail
+
+Redouane a tranché l’ordre : **fonctionnalités et code d’abord,
+design fin à la fin**, pour ne pas repolir à chaque ajout. Audit des
+trois lecteurs Rust + Slint + libmpv les plus proches (Patina, Vivi,
+StarPlay) et de ce que les gens aiment chez eux, avec le conseil IA :
+verdict honnête, presque aucun avis d’utilisateur réel pour les trois
+(étoiles gonflées pour Patina, 32 pour Vivi, 0 pour StarPlay), ce sont
+des promesses, pas des succès validés ; Pandia, testé chez Redouane,
+est mieux validé qu’eux. Leur recette confirme la nôtre. À ne pas
+prendre : Jellyfin, YouTube, IPTV, musique, plugins, MCP, affiches
+internet automatiques façon base payante, upscaling IA, thèmes
+multiples, mode montage.
+
+### 0.4.0 — top 10 complet, battle royale
+
+Redouane a demandé le top 10 complet, pas seulement le top 5, codé en
+battle royale avec toutes les IA (7 réponses sur 8, relecture Gemini,
+Groq et Cohere, hallucinations d’API mpv écartées) : raccourcis clavier
++ aide, glisser-déposer, délai sous-titres/audio mémorisé par fichier,
+chapitres, épisode suivant automatique, sous-titres externes appariés
+localement, historique + progression sur affiches, affiche intégrée
+MKV/MP4, miniatures au survol désactivables, OSD discret, informations
+média, bouton Passer l’intro. 64 tests verts côté Muse. Poussée sur
+`main` après son accord explicite le 15 déc. 2026 à 23 h 31
+(commit `38917d5`), récupérée par `git pull`, lancée chez lui, retour
+positif sur les nouvelles intégrations. Restent à prouver en détail
+chez lui : miniatures, glisser-déposer, chapitres, épisode suivant,
+RAM du second mpv des miniatures.
+
+### Affiches : refus de la dépendance à une clé, cascade sans clé
+
+Retour de Redouane sur la 0.4.0 : en haut à gauche, le panda de
+secours au lieu de la vraie affiche ; il veut l’image du média, titre à
+droite, dans l’en-tête et la Bibliothèque. Recherche avec les IA :
+un film téléchargé ne contient presque jamais son affiche intégrée,
+c’est pour cela que Plex et Jellyfin cherchent sur Internet. TMDB
+était la référence, mais Redouane a refusé toute solution dépendant de
+sa clé personnelle ou d’un compte à créer par l’utilisateur : Pandia
+open source doit chercher l’affiche automatiquement par le titre quand
+Internet est là, sans compte, et continuer à vivre même s’il n’est
+plus là. Son idée d’un micro-moteur de recherche d’images caché,
+invisible et réservé aux affiches, a été retenue en renfort
+désactivable.
+
+**0.4.1** codée en battle royale (69 tests verts côté Muse) :
+cascade locale/intégrée, puis TVmaze (séries), AniList (anime),
+Wikipedia stricte titre + année (films), micro-moteur DuckDuckGo
+désactivable, image extraite du film en secours hors-ligne. Zéro
+compte, zéro clé, zéro serveur ; seuls le titre propre et l’année
+quittent la machine ; cache local persistant. Poussée après accord le
+16 déc. 2026 à 00 h 04 (commit `7e1a949`), récupérée chez lui.
+
+Problème rencontré aussitôt : affiche Clayface zoomée, on ne voyait
+que « YE », alors que chez son ami l’affiche était entière et nette.
+Cause : Wikipedia renvoyait un logo paysage 500×167, affiché en plein
+cadre portrait. **0.4.2** codée avec le conseil IA au maximum
+(Gemini, Groq, OpenRouter, Cohere, Z.AI et Cloudflare ont répondu) :
+affiches en `contain`, entières visibles sans zoom, fond sombre
+harmonieux, rejet des images non portrait (logos et bannières refusés),
+purge automatique de l’ancien cache invalide. 70 tests verts côté
+Muse. Poussée après accord le 16 déc. 2026 (commit `2938f91`).
+
+Essai du bouton **Mettre à jour** chez Redouane : ensuite,
+`git -C D:\dev\Pandia pull` répondait « Already up to date », donc le
+téléchargement était déjà fait, puis compilation manuelle
+`cargo run --release` réussie en 2 min 02. La relance automatique
+complète par le bouton n’est donc toujours pas prouvée formellement.
+**Affiche Clayface entière validée par Redouane le 16 déc. 2026 à
+00 h 28**, en haut à gauche et en Bibliothèque.
+
+---
+
 ## 9. Limites des IA consultées observées le 15 décembre 2026
 
 À revérifier avant réutilisation, ces limites sont datées :
@@ -1639,11 +1757,11 @@ Règle durable : toujours rapporter quelles IA ont répondu, quelles images et q
 
 À choisir avec Redouane, une étape à la fois :
 
-1. Tester la Bibliothèque avec son vrai dossier de films et ses vraies affiches.
+1. Prouver en détail chez Redouane : miniatures au survol, glisser-déposer, chapitres, épisode suivant automatique, et observer la cascade d’affiches sur d’autres films, séries et anime.
 2. Vérifier l’icône panda sur le bureau, la barre des tâches et l’explorateur, en tenant compte du cache d’icônes Windows.
 3. Prouver une mise à jour complète par le bouton depuis la version installée, journal à l’appui.
 4. Décider si le lancement quotidien reste depuis le HDD ou passe au raccourci bureau installé.
-5. Extraire l’affiche intégrée au MKV, seulement si une voie légère en Rust existe.
+5. Surveiller le micro-moteur d’affiches DuckDuckGo dans la durée (blocage possible) ; il reste un renfort désactivable, jamais la seule source.
 6. Mesurer RAM, fluidité, démarrage, processeur, carte graphique et images perdues sur plusieurs films réels, y compris 4K.
 7. Continuer l’optimisation et le nettoyage du code sans changer le logiciel que Redouane veut comme il est maintenant, sauf demande explicite.
 8. Préparer plus tard un vrai installeur de distribution, sans compilation chez les utilisateurs.
@@ -1654,4 +1772,4 @@ Règle durable : toujours rapporter quelles IA ont répondu, quelles images et q
 
 ## 12. Résumé en une phrase
 
-Pandia est passé en deux jours d’une idée de lecteur Python à un lecteur Windows Rust + Slint + libmpv au design Apple et panda, validé en lecture réelle chez Redouane en version 0.3.3, après avoir traversé les problèmes de design, de bibliothèque, d’affiches, de mise à jour prisonnière du groupe Cargo, de plantage à l’ouverture et d’icône Windows, avec une méthode durable : battle royale des IA, code propre, push seulement après accord, test réel avant de déclarer victoire.
+Pandia est passé en deux jours d’une idée de lecteur Python à un lecteur Windows Rust + Slint + libmpv au design Apple et panda, validé en lecture réelle chez Redouane jusqu’à la 0.4.2 (affiche entière automatique sans compte ni clé), après avoir traversé les problèmes de design, de bibliothèque, d’affiches, de mise à jour prisonnière du groupe Cargo, de plantage à l’ouverture et d’icône Windows, avec une méthode durable : battle royale des IA gratuites, code propre, push seulement après accord, test réel avant de déclarer victoire.

@@ -204,7 +204,7 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
 - Compilée et lancée chez Redouane depuis son HDD le 15 décembre 2026,
   film ouvert comme avant : **« tout est bon comme avant »**.
 
-### 0.4.0 — Top 10 de l'audit Patina / Vivi / StarPlay (préparée, à valider chez Redouane)
+### 0.4.0 — Top 10 de l'audit Patina / Vivi / StarPlay (15 décembre 2026)
 
 - Raccourcis clavier complets + aide `?`/`H` : J/L ±10 s, 0–9 pourcentages,
   Page ↑/↓ chapitres, Z/X délai sous-titres, C/V délai audio, N épisode
@@ -227,7 +227,12 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
   Informations média (codec, résolution, images perdues, décodage),
   bouton « Passer l'intro » dans les chapitres d'intro/générique.
 - Design inchangé : pilule lisible, sidebar En cours/Bibliothèque/Favoris,
-  panda. Rien poussé sur GitHub avant validation de Redouane.
+  panda.
+- Poussée sur `main` après accord explicite de Redouane le 15 décembre
+  2026 à 23 h 31 (commit `38917d5`), récupérée et lancée chez lui,
+  retour positif sur les nouvelles intégrations. Restent à prouver en
+  détail chez lui : miniatures, glisser-déposer, chapitres, épisode
+  suivant, RAM du second mpv.
 - Relecture battle royale (Gemini, Groq, Cohere) appliquée : pas de
   miniature périmée, JPEG de miniature complet puis renommé, chapitres
   réessayés si mpv les livre après la durée, ouverture sans scan disque
@@ -236,7 +241,7 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
 - Tests Linux : `cargo check` et `cargo test` verts, 64 tests passés,
   2 ignorés (Windows + vraie DLL + vrai MKV requis).
 
-### 0.4.1 — Cascade d'affiches automatique (15 décembre 2026, préparée, non poussée)
+### 0.4.1 — Cascade d'affiches automatique (16 décembre 2026)
 - Affiche automatique sans compte, sans clé, sans serveur Pandia :
   locale/intégrée, TVmaze (séries), AniList (anime), Wikipedia FR/EN
   (films, titre + année stricts), micro-moteur d'images DuckDuckGo en
@@ -249,10 +254,16 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
 - Client HTTPS léger `ureq` + rustls, aucune autre dépendance.
 - Battle royale : Groq, Kilo, Z.AI consultés avant code, relecture Groq
   et Cohere après code ; corrections retenues appliquées.
-- À prouver chez Redouane : vraie affiche en haut à gauche et en
-  Bibliothèque, micro-moteur non bloqué, image de secours.
+- Contexte : Redouane a refusé toute dépendance à une clé TMDB
+  personnelle ou à un compte utilisateur ; Pandia open source doit
+  trouver l'affiche tout seul et vivre sans lui. Son idée de
+  micro-moteur d'images caché, invisible et réservé aux affiches, est
+  le renfort désactivable ci-dessus.
+- Poussée sur `main` après accord le 16 décembre 2026 à 00 h 04
+  (commit `7e1a949`), récupérée chez Redouane. Affiche Clayface
+  trouvée mais zoomée (voir 0.4.2).
 
-### 0.4.2 — Affiche entière, plus de zoom (16 décembre 2026, préparée, non poussée)
+### 0.4.2 — Affiche entière, plus de zoom (16 décembre 2026)
 - Cause trouvée sur Clayface : Wikipedia renvoyait un logo paysage
   500x167, affiché en `cover` dans un cadre portrait = lettres zoomées.
 - Affiches en-tête et Bibliothèque en `contain` : affiche entière
@@ -267,5 +278,10 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
   Z.AI, Cloudflare ont répondu ; NVIDIA NIM erreur, Kilo réponse vide.
   Convergence : contain + rejet ratio + fond sombre. Avis cover écartés
   car ils reproduisent le zoom refusé par Redouane.
-- À prouver chez Redouane : affiche Clayface entière en haut à gauche
-  et en Bibliothèque.
+- Poussée sur `main` après accord le 16 décembre 2026
+  (commit `2938f91`). Essai du bouton Mettre à jour chez Redouane :
+  `git pull` ensuite « Already up to date », compilation manuelle
+  réussie en 2 min 02 ; relance automatique complète toujours non
+  prouvée formellement.
+- **Validé chez Redouane le 16 décembre 2026 à 00 h 28** : affiche
+  Clayface entière en haut à gauche et en Bibliothèque.

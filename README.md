@@ -10,7 +10,7 @@ Pandia — *panda + média* — lit vos films et vidéos locales avec une interf
 inspirée d'Apple et de macOS, un petit panda comme mascotte, et une priorité
 constante : rester léger, même sur un PC portable modeste.
 
-**Version actuelle : 0.3.3** · Rust + Slint + libmpv · Windows 10/11 64 bits
+**Version actuelle : 0.4.2** · Rust + Slint + libmpv · Windows 10/11 64 bits
 
 </div>
 
@@ -26,8 +26,10 @@ simples mais datés. Pandia cherche le juste milieu :
   bords arrondis, animations douces de 120 à 220 ms, jamais lentes ;
 - **léger** : démarrage rapide, RAM très faible, caches bornés, aucun
   navigateur embarqué, aucun flou temps réel coûteux sur la vidéo ;
-- **local uniquement** : vos vidéos restent sur votre PC, aucune télémétrie,
-  aucune recherche d'affiche sur Internet par défaut.
+- **local d'abord** : vos vidéos restent sur votre PC, aucune télémétrie.
+  Les affiches sont cherchées automatiquement sans compte ni clé
+  (voir plus bas) ; seuls le titre propre et l'année quittent la
+  machine, et le renfort par moteur d'images est désactivable.
 
 ## Fonctionnalités
 
@@ -36,8 +38,8 @@ simples mais datés. Pandia cherche le juste milieu :
 - Formats vidéo courants, notamment **MKV et MP4**, en 720p, 1080p et 4K.
 - Moteur **libmpv** : AV1, HEVC, EAC3, sous-titres intégrés, décodage
   matériel quand il est disponible.
-- Titre propre du film en haut à gauche, avec affiche locale, année et durée
-  — jamais le nom de fichier technique, jamais le genre.
+- Titre propre du film en haut à gauche, avec affiche entière, année et
+  durée — jamais le nom de fichier technique, jamais le genre.
 - Pilule de contrôles flottante :
   - temps écoulé à gauche de la barre de progression, durée totale à droite ;
   - barre de volume permanente en bas à gauche, à glisser ;
@@ -54,6 +56,12 @@ simples mais datés. Pandia cherche le juste milieu :
 - Barres masquées automatiquement pendant la lecture après environ
   1,8 seconde ; elles reviennent au moindre mouvement de souris.
 - **Reprise de lecture** à la position précédente.
+- **Raccourcis clavier complets** avec aide (`?`), **glisser-déposer**
+  depuis l'Explorateur, **chapitres**, **épisode suivant automatique**,
+  **délai sous-titres/audio** mémorisé par fichier, **sous-titres
+  externes** appariés localement, **historique** avec progression sur
+  les affiches, **miniatures au survol** de la progression
+  (désactivables), bouton **Passer l'intro**.
 
 ### Bibliothèque
 
@@ -62,9 +70,14 @@ simples mais datés. Pandia cherche le juste milieu :
 - **Dossier de films choisissable** par l'utilisateur et gardé dans les
   réglages ; scan léger hors de l'interface.
 - **Favoris** avec cœur.
-- Affiches cherchées localement : image du même nom que le film, ou fichier
-  `poster`, `cover` ou `folder` dans le dossier. Cache local, repli sur le
-  panda si aucune affiche n'est trouvée.
+- **Affiches automatiques, zéro compte, zéro clé, zéro serveur** :
+  d'abord l'image locale (même nom que le film, ou `poster`, `cover`,
+  `folder`) et l'affiche intégrée MKV/MP4, puis TVmaze pour les séries,
+  AniList pour l'anime, Wikipedia pour les films (titre + année
+  stricts), un micro-moteur d'images caché en renfort désactivable, et
+  en secours hors-ligne une image extraite du film. Affiche toujours
+  entière, jamais zoomée, jamais une mauvaise affiche plutôt que rien.
+  Cache local persistant.
 - Titre nettoyé automatiquement : un fichier technique devient par exemple
   **Clayface 2026**.
 
@@ -159,7 +172,7 @@ de tests et la checklist de non-régression.
 - 📋 [**Cahier des charges**](docs/CAHIER_DES_CHARGES.md) — vision,
   exigences produit, design, performances et méthode de travail.
 - 🕘 [**Historique des versions**](docs/CHANGELOG.md) — de la première
-  version Python à Pandia 0.3.3.
+  version Python à Pandia 0.4.2.
 - 🎨 [**Design**](docs/design/README.md) — logo, références visuelles et
   direction artistique.
 - 🧹 [Principes de code épuré](docs/principes-code-epure.md)
@@ -167,8 +180,9 @@ de tests et la checklist de non-régression.
 
 ## État du projet
 
-Pandia 0.3.3 a été compilée, lancée et validée en lecture réelle sous
-Windows le 15 décembre 2026. Restent notamment à prouver : la bibliothèque
-avec un vrai dossier de films et ses affiches, une mise à jour complète par
+Pandia 0.4.2 a été compilée, lancée et validée en lecture réelle sous
+Windows le 16 décembre 2026, affiche automatique entière comprise.
+Restent notamment à prouver en détail : miniatures au survol,
+glisser-déposer, chapitres, épisode suivant, une mise à jour complète par
 le bouton de bout en bout, et les mesures RAM/fluidité sur plusieurs films.
 Détail complet dans [`ETAT_PROJET.md`](ETAT_PROJET.md).

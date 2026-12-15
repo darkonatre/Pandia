@@ -285,3 +285,26 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
   prouvée formellement.
 - **Validé chez Redouane le 16 décembre 2026 à 00 h 28** : affiche
   Clayface entière en haut à gauche et en Bibliothèque.
+
+### 0.4.3 — Mise à jour prouvée, cahier des charges dédié (16 décembre 2026)
+- Gros audit mise à jour + `docs/CAHIER_MISE_A_JOUR.md` : flux complet,
+  hors Job, handshake, staging, DLL, rollback, preuve prête, journal,
+  cas `cargo run` vs installé, antivirus, échecs.
+- Battle royale : conseil IA 7/7 (Gemini, Groq, Cohere, Z.AI, Kilo,
+  NVIDIA NIM, OpenRouter) + recherche Microsoft/GitHub. Verdict :
+  garder l'assistant hors Job, rejeter `self-replace` +
+  `DETACHED_PROCESS` comme système complet.
+- **Repli direct sans breakaway supprimé** : échappement du Job
+  prouvé (breakaway, tâche planifiée interactive, WMI assistant
+  seulement) ou refus propre, Pandia reste ouvert.
+- **Preuve prête** : la nouvelle version écrit nonce + PID + version
+  + libmpv après fenêtre créée et chargement libmpv tenté ;
+  l'assistant attend 30 s max, sinon rollback. Fini le simple
+  « vivant 5 s » et le PID deviné par nom d'image comme preuve.
+- Sauvegarde et rollback **exe + `libmpv-2.dll`** ensemble,
+  réessais bornés sur verrou antivirus, verrou anti double mise
+  à jour, manifeste d'état du swap, journal enrichi.
+- Préparée et testée côté Muse, **non poussée, non validée chez
+  Redouane** : le vrai test sera un clic Mettre à jour depuis
+  `cargo run`, fermeture, compilation, réouverture automatique
+  prouvée au journal.

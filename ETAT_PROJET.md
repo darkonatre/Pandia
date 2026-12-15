@@ -10,7 +10,7 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ## 1. État actuel
 
-- **Version actuelle : Pandia 0.4.2**, poussée sur `main` le 16 déc. 2026 (commit `2938f91`), récupérée et compilée chez Redouane en 2 min 02, affiche entière validée par lui le 16 déc. 2026 à 00 h 28 ; branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
+- **Version validée chez Redouane : Pandia 0.4.2** ; 0.4.3 mise à jour prouvée préparée localement, non poussée, non validée, poussée sur `main` le 16 déc. 2026 (commit `2938f91`), récupérée et compilée chez Redouane en 2 min 02, affiche entière validée par lui le 16 déc. 2026 à 00 h 28 ; branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
 - Pandia est un lecteur multimédia Windows pour MKV et MP4.
 - Technologie actuelle : **Rust + Slint + libmpv**.
 - Objectif principal : lecteur léger, fluide, beau, simple, capable de tourner sur le maximum de machines Windows modestes, avec très peu de RAM.
@@ -1773,3 +1773,18 @@ Règle durable : toujours rapporter quelles IA ont répondu, quelles images et q
 ## 12. Résumé en une phrase
 
 Pandia est passé en deux jours d’une idée de lecteur Python à un lecteur Windows Rust + Slint + libmpv au design Apple et panda, validé en lecture réelle chez Redouane jusqu’à la 0.4.2 (affiche entière automatique sans compte ni clé), après avoir traversé les problèmes de design, de bibliothèque, d’affiches, de mise à jour prisonnière du groupe Cargo, de plantage à l’ouverture et d’icône Windows, avec une méthode durable : battle royale des IA gratuites, code propre, push seulement après accord, test réel avant de déclarer victoire.
+
+
+### 0.4.3 préparée — gros audit mise à jour (16 décembre 2026, non poussée)
+
+Demande de Redouane : vrai audit, gros cahier des charges avec les IA,
+mise à jour qui ferme puis se rouvre toute seule, prouvé. Cahier :
+`docs/CAHIER_MISE_A_JOUR.md`. Battle royale conseil IA 7/7 + recherche
+Microsoft/GitHub. Correctifs : repli direct dans le Job supprimé
+(échappement prouvé ou refus propre), preuve prête nonce après
+fenêtre + libmpv (30 s max), rollback exe + DLL, réessais antivirus,
+verrou anti double update, manifeste d'état. Proposition
+`self-replace` rejetée comme système complet. **Non poussée, non
+validée chez Redouane** : test exact = clic Mettre à jour depuis
+`cargo run`, réouverture automatique, journal `SUCCÈS` avec preuve
+prête. Ne pas déclarer la mise à jour automatique validée avant.

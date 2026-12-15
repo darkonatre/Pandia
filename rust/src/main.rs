@@ -556,9 +556,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // libmpv est optionnel au démarrage : sans DLL, le lecteur s'affiche
     // quand même et le statut explique quoi faire (voir README).
     let player: Rc<RefCell<Option<mpv::Mpv>>> = Rc::new(RefCell::new(None));
-    match mpv::Mpv::new() {
-        Ok(m) => *player.borrow_mut() = Some(m),
-        Err(e) => app.set_notice(e.into()),
+    let mpv_ok = match mpv::Mpv::new() {
+        Ok(m) => {
+            *player.borrow_mut() = Some(m);
+            true
+        }
+        Err(e) => {
+            app.set_notice(e.into());
+            false
+        }
+    };
+    // Preuve prête demandée par l'assistant de mise à jour :
+    // fenêtre créée + libmpv tentée, nonce de la tentative.
+    if let Some((ready_file, nonce)) = update::parse_update_ready(&args) {
+        update::write_ready_proof(&ready_file, &nonce, env!("CARGO_PKG_VERSION"), mpv_ok);
+        update::log_line(&format!(
+            "INFO Preuve prête écrite : version {}, libmpv {}.",
+            env!("CARGO_PKG_VERSION"),
+            if mpv_ok { "ok" } else { "ko" }
+        ));
     }
 
     // Rendu vidéo sous l'interface Slint.

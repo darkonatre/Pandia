@@ -262,7 +262,7 @@ fn program_candidates(prog: &str) -> Vec<PathBuf> {
                 out.push(p);
             }
         }
-        "tasklist" | "schtasks" => {
+        "tasklist" | "schtasks" | "taskkill" => {
             if let Some(p) = env_path("SystemRoot", &format!(r"System32\{prog}.exe")) {
                 out.push(p);
             }
@@ -849,8 +849,8 @@ fn delete_scheduled_task(name: &str, workdir: &Path) {
 /// WMI `Win32_Process.Create` pour l'assistant (sans fenêtre),
 /// tâche planifiée interactive pour la relance (fenêtre visible
 /// dans la session), chacun en repli de l'autre quand c'est sûr.
-/// Dernier recours journalisé : lancement direct sans breakaway,
-/// mieux que rien si tout le reste échoue.
+/// Aucun repli direct sans breakaway : refus propre plutôt
+/// qu'un assistant tué par le Job après fermeture du parent.
 /// Sécurité : programme et dossier absolus exigés, arguments
 /// échappés Windows, script PowerShell encodé, aucune injection
 /// possible depuis un nom de chemin.
@@ -905,48 +905,46 @@ fn spawn_outside_job(
                         method: "schtasks",
                     })
                 }
-                Err(e) => log_line(&format!("INFO {e} Repli direct sans breakaway.")),
+                Err(e) => log_line(&format!("INFO {e}")),
             }
         } else {
-            match spawn_via_wmi(program, args, workdir, label) {
-                Ok(pid) => {
+            // Tâche planifiée interactive d'abord (session
+            // utilisateur, environnement cohérent), WMI en
+            // dernier recours (session 0, environnement divergent).
+            match spawn_via_schtasks(program, args, workdir, label) {
+                Ok(name) => {
                     return Ok(SpawnedOutside {
-                        pid: Some(pid),
+                        pid: None,
                         child: None,
-                        task_name: None,
-                        method: "WMI",
+                        task_name: Some(name),
+                        method: "schtasks",
                     })
                 }
                 Err(e) => {
-                    log_line(&format!("INFO {e} Repli tâche planifiée."));
-                    match spawn_via_schtasks(program, args, workdir, label) {
-                        Ok(name) => {
+                    log_line(&format!("INFO {e} Repli WMI."));
+                    match spawn_via_wmi(program, args, workdir, label) {
+                        Ok(pid) => {
                             return Ok(SpawnedOutside {
-                                pid: None,
+                                pid: Some(pid),
                                 child: None,
-                                task_name: Some(name),
-                                method: "schtasks",
+                                task_name: None,
+                                method: "WMI",
                             })
                         }
-                        Err(e2) => {
-                            log_line(&format!("INFO {e2} Repli direct sans breakaway."))
-                        }
+                        Err(e2) => log_line(&format!("INFO {e2}")),
                     }
                 }
             }
         }
     }
-    let child = spawn_direct(program, args, workdir, false, label)?;
-    log_line(&format!(
-        "INFO {label} lancé détaché sans breakaway (dernier recours) : pid {}.",
-        child.id()
-    ));
-    Ok(SpawnedOutside {
-        pid: Some(child.id()),
-        child: Some(child),
-        task_name: None,
-        method: "direct sans breakaway",
-    })
+    // Aucun repli direct sans breakaway : lancé dans le Job
+    // Object de cargo run, l'assistant mourrait à la fermeture
+    // du parent après un handshake trompeur (cause n°1 des
+    // échecs passés, audit 0.4.3). Refus propre : l'appelant
+    // garde Pandia ouvert et explique.
+    Err(format!(
+        "{label} : échappement du Job Object impossible (breakaway, tâche planifiée et WMI en échec), mise à jour refusée plutôt que risquer une fermeture sans relance."
+    ))
 }
 
 /// Fichier de handshake : l'assistant y écrit son PID dès son
@@ -973,6 +971,17 @@ pub fn parse_handshake(content: &str) -> Option<u32> {
 /// unique par processus : une copie précédente encore en cours
 /// ne bloque pas la copie.
 pub fn spawn_updater(repo: &Path) -> Result<u32, String> {
+    let lock = acquire_update_lock()?;
+    match spawn_updater_locked(repo) {
+        Ok(pid) => Ok(pid),
+        Err(e) => {
+            let _ = std::fs::remove_file(&lock);
+            Err(e)
+        }
+    }
+}
+
+fn spawn_updater_locked(repo: &Path) -> Result<u32, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let pid = std::process::id();
     cleanup_stale_helpers(pid);
@@ -1171,7 +1180,27 @@ fn absolute(path: &Path) -> PathBuf {
 /// Remplace l'exe installé par celui du staging, Pandia fermé :
 /// sauvegarde de l'ancien, copie en `.new` dans le même dossier,
 /// puis renommage. Tout échec restaure l'ancien exe en place.
-fn install_staged_exe(repo: &Path, target: &Path) -> Result<Option<PathBuf>, String> {
+/// DLL libmpv candidates : voisine de la cible installée et
+/// dans rust/ en développement. Sauvegardées avec l'exe,
+/// restaurées ensemble en cas de rollback.
+pub fn dll_candidates(repo: &Path, target: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(dir) = target.parent() {
+        out.push(dir.join("libmpv-2.dll"));
+    }
+    let dev = repo.join("rust/libmpv-2.dll");
+    if !out.contains(&dev) {
+        out.push(dev);
+    }
+    out
+}
+
+pub struct InstallBackup {
+    pub exe: Option<PathBuf>,
+    pub dlls: Vec<(PathBuf, PathBuf)>,
+}
+
+fn install_staged_exe(repo: &Path, target: &Path) -> Result<InstallBackup, String> {
     let staged = staged_exe(repo);
     if !staged.is_file() {
         return Err(format!(
@@ -1196,29 +1225,58 @@ fn install_staged_exe(repo: &Path, target: &Path) -> Result<Option<PathBuf>, Str
     } else {
         None
     };
+    // Sauvegarde DLL dans le temporaire, par candidat existant.
+    let mut dll_backups: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (i, dll) in dll_candidates(repo, target).into_iter().enumerate() {
+        if dll.is_file() {
+            let saved = std::env::temp_dir()
+                .join(format!("pandia-libmpv-backup-{}-{i}.dll", std::process::id()));
+            match retry_io("Sauvegarde libmpv-2.dll", || std::fs::copy(&dll, &saved)) {
+                Ok(_) => {
+                    log_line(&format!("INFO libmpv-2.dll sauvegardée : {} -> {}", dll.display(), saved.display()));
+                    dll_backups.push((dll, saved));
+                }
+                Err(e) => return Err(format!("Sauvegarde libmpv-2.dll impossible ({}) : {e}", dll.display())),
+            }
+        }
+    }
+    write_update_state("swap-en-cours", target);
     let incoming = target.with_extension("exe.new");
     let installed = (|| -> Result<(), String> {
-        std::fs::copy(&staged, &incoming)
+        retry_io("Copie du nouvel exécutable", || std::fs::copy(&staged, &incoming))
             .map_err(|e| format!("Copie du nouvel exécutable impossible : {e}"))?;
         if target.exists() {
-            std::fs::remove_file(target)
+            retry_io("Retrait de l'ancien exécutable", || std::fs::remove_file(target))
                 .map_err(|e| format!("Ancien exécutable impossible à retirer : {e}"))?;
         }
-        std::fs::rename(&incoming, target)
+        retry_io("Mise en place du nouvel exécutable", || std::fs::rename(&incoming, target))
             .map_err(|e| format!("Nouvel exécutable impossible à mettre en place : {e}"))
     })();
     if let Err(e) = installed {
         let _ = std::fs::remove_file(&incoming);
         if let Some(previous) = &backup {
-            let _ = std::fs::copy(previous, target);
+            let _ = retry_io("Restauration ancien exécutable", || std::fs::copy(previous, target));
         }
+        restore_dll_backups(&dll_backups);
         return Err(e);
     }
     log_line(&format!(
         "INFO Nouvel exécutable en place : {} (libmpv-2.dll voisine conservée).",
         target.display()
     ));
-    Ok(backup)
+    write_update_state("nouvel-exe-en-place", target);
+    Ok(InstallBackup { exe: backup, dlls: dll_backups })
+}
+
+fn restore_dll_backups(dlls: &[(PathBuf, PathBuf)]) {
+    for (dll, saved) in dlls {
+        if saved.is_file() {
+            match retry_io("Restauration libmpv-2.dll", || std::fs::copy(saved, dll)) {
+                Ok(_) => log_line(&format!("INFO libmpv-2.dll restaurée : {}", dll.display())),
+                Err(e) => log_line(&format!("INFO Restauration libmpv-2.dll impossible ({}) : {e}", dll.display())),
+            }
+        }
+    }
 }
 
 fn restore_previous_exe(target: &Path, backup: &Path) -> Result<(), String> {
@@ -1294,6 +1352,127 @@ fn restore_previous_exe(target: &Path, backup: &Path) -> Result<(), String> {
     }
 }
 
+/// Verrou anti double mise à jour : fichier créé en exclusif
+/// au clic, retiré par l'assistant à la fin. Périmé après 2 h
+/// (assistant tué), il ne bloque plus les tentatives suivantes.
+pub fn update_lock_path() -> PathBuf {
+    std::env::temp_dir().join("pandia-update.lock")
+}
+
+fn acquire_update_lock() -> Result<PathBuf, String> {
+    let path = update_lock_path();
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(mut f) => {
+            let _ = writeln!(f, "{}", std::process::id());
+            Ok(path)
+        }
+        Err(_) => {
+            let stale = std::fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .map(|m| m.elapsed().map(|a| a.as_secs() > 2 * 3600).unwrap_or(false))
+                .unwrap_or(false);
+            if stale {
+                let _ = std::fs::remove_file(&path);
+                return acquire_update_lock();
+            }
+            Err("Une mise à jour est déjà en cours.".into())
+        }
+    }
+}
+
+/// Manifeste d'état du swap, écrit avant chaque étape : si
+/// l'assistant est tué en plein remplacement, le journal et ce
+/// fichier disent exactement où il s'est arrêté.
+pub fn update_state_path() -> PathBuf {
+    std::env::temp_dir().join("pandia-update-state.txt")
+}
+
+fn write_update_state(step: &str, target: &Path) {
+    let _ = std::fs::write(
+        update_state_path(),
+        format!("etape={step}\ncible={}\nassistant={}\n", target.display(), std::process::id()),
+    );
+    log_line(&format!("INFO État mise à jour : {step} (cible {}).", target.display()));
+}
+
+/// Réessais bornés sur verrou transitoire (antivirus, indexeur) :
+/// erreurs Windows 5/32/33 typiques, backoff court, journalisé.
+fn retry_io<T>(label: &str, mut op: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let delays = [100u64, 250, 500, 1000, 2000, 4000];
+    let mut attempt = 0;
+    loop {
+        match op() {
+            Ok(v) => return Ok(v),
+            Err(e) if attempt < delays.len() => {
+                log_line(&format!(
+                    "INFO {label} verrouillé ({e}), nouvel essai dans {} ms.",
+                    delays[attempt]
+                ));
+                std::thread::sleep(std::time::Duration::from_millis(delays[attempt]));
+                attempt += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Preuve « prête » de la nouvelle version : fichier écrit par
+/// Pandia relancée après fenêtre créée et chargement libmpv
+/// tenté, avec nonce unique de la tentative. Fonction pure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadyProof {
+    pub nonce: String,
+    pub pid: u32,
+    pub version: String,
+    pub mpv_ok: bool,
+}
+
+pub fn parse_ready_proof(content: &str) -> Option<ReadyProof> {
+    let mut nonce = None;
+    let mut pid = None;
+    let mut version = None;
+    let mut mpv_ok = None;
+    for line in content.lines() {
+        let (k, v) = line.split_once('=')?;
+        match k.trim() {
+            "nonce" => nonce = Some(v.trim().to_string()),
+            "pid" => pid = v.trim().parse().ok(),
+            "version" => version = Some(v.trim().to_string()),
+            "mpv" => mpv_ok = Some(v.trim() == "ok"),
+            _ => {}
+        }
+    }
+    Some(ReadyProof { nonce: nonce?, pid: pid?, version: version?, mpv_ok: mpv_ok? })
+}
+
+/// Arguments `--update-ready <fichier> <nonce>` transmis à la
+/// nouvelle version relancée par l'assistant.
+pub fn parse_update_ready(args: &[String]) -> Option<(PathBuf, String)> {
+    let i = args.iter().position(|a| a == "--update-ready")?;
+    let file = PathBuf::from(args.get(i + 1)?);
+    let nonce = args.get(i + 2)?.clone();
+    if nonce.is_empty() || !is_absolute_argument(&file) {
+        return None;
+    }
+    Some((file, nonce))
+}
+
+/// Écrit la preuve prête de façon atomique (temporaire + rename).
+pub fn write_ready_proof(file: &Path, nonce: &str, version: &str, mpv_ok: bool) {
+    let tmp = file.with_extension("ready.tmp");
+    let content = format!(
+        "nonce={nonce}\npid={}\nversion={version}\nmpv={}\n",
+        std::process::id(),
+        if mpv_ok { "ok" } else { "ko" }
+    );
+    if std::fs::write(&tmp, content).is_ok() {
+        let _ = std::fs::remove_file(file);
+        if retry_io("Écriture preuve prête", || std::fs::rename(&tmp, file)).is_err() {
+            log_line("INFO Preuve prête impossible à écrire.");
+        }
+    }
+}
+
 /// Fenêtre de vérification d'une relance : assez longue pour
 /// attraper une mort différée (DLL manquante, job qui tue après
 /// coup), assez courte pour ne pas retarder le verdict.
@@ -1314,7 +1493,27 @@ pub const RELAUNCH_VERIFY_WINDOW: std::time::Duration = std::time::Duration::fro
 /// localisée, PID réutilisé, lecture ratée), on ne conclut pas à
 /// un échec et on ne restaure surtout pas l'ancien exe par-dessus
 /// une nouvelle version vivante.
-fn relaunch_verified(repo: &Path, target: &Path, label: &str) -> Result<u32, String> {
+fn kill_process(pid: u32) {
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new(resolve_program("taskkill"));
+        cmd.args(["/PID", &pid.to_string(), "/F"]);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let _ = cmd.output();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("kill").args(["-9", &pid.to_string()]).output();
+    }
+    for _ in 0..50 {
+        if !process_alive(pid) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+fn relaunch_verified(repo: &Path, target: &Path, label: &str, require_ready: bool) -> Result<u32, String> {
     let exe = absolute(target);
     if !exe.is_file() {
         return Err(format!("Exécutable introuvable : {}", exe.display()));
@@ -1325,11 +1524,21 @@ fn relaunch_verified(repo: &Path, target: &Path, label: &str) -> Result<u32, Str
         exe.display(),
         workdir.display()
     ));
+    // Preuve prête exigée pour la nouvelle version : nonce
+    // unique, fichier écrit par Pandia après fenêtre + libmpv.
+    let nonce = format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    let ready_file = std::env::temp_dir().join(format!("pandia-ready-{nonce}.ready"));
+    let _ = std::fs::remove_file(&ready_file);
+    let args: Vec<String> = if require_ready {
+        vec!["--update-ready".into(), ready_file.to_string_lossy().into_owned(), nonce.clone()]
+    } else {
+        Vec::new()
+    };
     // Visible=true : tâche planifiée interactive si le breakaway
     // est refusé, jamais WMI (session 0 invisible).
     let mut spawned = spawn_outside_job(
         &exe,
-        &[],
+        &args,
         &workdir,
         &format!("Relance {label}"),
         true,
@@ -1415,7 +1624,67 @@ fn relaunch_verified(repo: &Path, target: &Path, label: &str) -> Result<u32, Str
     if let Some(name) = &spawned.task_name {
         delete_scheduled_task(name, &workdir);
     }
-    result
+    let pid = result?;
+    if !require_ready {
+        return Ok(pid);
+    }
+    // Attente preuve prête, 30 s max : Defender scanne souvent
+    // le nouvel exe au premier lancement, 5 s donnaient de faux
+    // échecs. Nonce + PID vivant + libmpv tranchent, pas le nom
+    // d'image.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        if let Ok(content) = std::fs::read_to_string(&ready_file) {
+            if let Some(proof) = parse_ready_proof(&content) {
+                if proof.nonce == nonce {
+                    let _ = std::fs::remove_file(&ready_file);
+                    if !process_alive(proof.pid) {
+                        return Err(format!("Relance {label} : preuve prête reçue mais pid {} déjà mort.", proof.pid));
+                    }
+                    if spawned.child.is_some() && proof.pid != pid {
+                        kill_process(proof.pid);
+                        return Err(format!("Relance {label} : preuve prête d'un autre pid {} (attendu {pid}).", proof.pid));
+                    }
+                    if !proof.mpv_ok {
+                        let dll_existed = dll_candidates(repo, target).iter().any(|d| d.is_file());
+                        if dll_existed {
+                            kill_process(proof.pid);
+                            return Err(format!("Relance {label} : fenêtre ouverte mais libmpv non chargée malgré DLL présente (version {}).", proof.version));
+                        }
+                        log_line(&format!("INFO Relance {label} prête en mode dégradé sans libmpv (aucune DLL présente, version {}).", proof.version));
+                    }
+                    // Survie courte après preuve : un plantage
+                    // juste après l'écriture ne doit pas valider.
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    if !process_alive(proof.pid) {
+                        return Err(format!("Relance {label} : pid {} mort juste après preuve prête.", proof.pid));
+                    }
+                    log_line(&format!(
+                        "INFO Relance {label} prouvée prête : pid {}, version {}, libmpv {}.",
+                        proof.pid, proof.version, if proof.mpv_ok { "ok" } else { "ko" }
+                    ));
+                    return Ok(proof.pid);
+                }
+            }
+        }
+        if let Some(child) = &mut spawned.child {
+            if let Ok(Some(status)) = child.try_wait() {
+                return Err(format!("Relance {label} : pid {pid} mort avant preuve prête (statut {status})."));
+            }
+        }
+        if !process_alive(pid) && spawned.child.is_none() {
+            // Tâche planifiée : pid retrouvé par nom, sa disparition
+            // avant preuve = mort différée.
+            return Err(format!("Relance {label} : pid {pid} disparu avant preuve prête."));
+        }
+        if std::time::Instant::now() >= deadline {
+            // Tuer avant rollback : restaurer exe+DLL sous la
+            // nouvelle version vivante créerait un doublon mixte.
+            kill_process(pid);
+            return Err(format!("Relance {label} : aucune preuve prête en 30 s (fenêtre/libmpv non confirmés), processus arrêté avant rollback."));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
 }
 
 /// PID d'un processus par nom d'image via `tasklist`, pour la
@@ -1453,7 +1722,8 @@ pub fn parse_tasklist_csv_pid(output: &str, image: &str) -> Option<u32> {
 /// prouver, journaliser l'échec en dernier pour le statut au
 /// prochain démarrage.
 fn fail_and_relaunch_old(repo: &Path, target: &Path, error: &str) {
-    match relaunch_verified(repo, target, "ancienne version") {
+    write_update_state("echec-rollback", target);
+    match relaunch_verified(repo, target, "ancienne version", false) {
         Ok(pid) => log_line(&format!(
             "ÉCHEC {error} Ancienne version relancée et vérifiée (pid {pid}) ; le bouton reproposera la recompilation."
         )),
@@ -1461,6 +1731,7 @@ fn fail_and_relaunch_old(repo: &Path, target: &Path, error: &str) {
             "ÉCHEC {error} {relaunch_error}"
         )),
     }
+    let _ = std::fs::remove_file(update_lock_path());
 }
 
 /// Mode assistant, exécuté par la copie temporaire : handshake,
@@ -1485,6 +1756,7 @@ pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
             "ÉCHEC Handshake assistant impossible à écrire ({}) : {e}",
             handshake.display()
         ));
+        let _ = std::fs::remove_file(update_lock_path());
         return;
     }
     log_line(&format!(
@@ -1508,6 +1780,7 @@ pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
         log_line(&format!(
             "ÉCHEC Pandia (pid {pid}) toujours ouvert après 60 s : mise à jour abandonnée, rien touché."
         ));
+        let _ = std::fs::remove_file(update_lock_path());
         return;
     }
     log_line("INFO Pandia fermé, début du téléchargement.");
@@ -1541,14 +1814,20 @@ pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
             return;
         }
     };
-    match relaunch_verified(repo, target, "nouvelle version") {
+    match relaunch_verified(repo, target, "nouvelle version", true) {
         Ok(new_pid) => {
             // Relance vérifiée : la sauvegarde a fait son office.
             // La retirer garde le dossier installé propre
             // (Pandia.exe, libmpv-2.dll, repo-path.txt seulement).
-            if let Some(previous) = &backup {
+            if let Some(previous) = &backup.exe {
                 let _ = std::fs::remove_file(previous);
             }
+            for (_, saved) in &backup.dlls {
+                let _ = std::fs::remove_file(saved);
+            }
+            write_update_state("succes", target);
+            let _ = std::fs::remove_file(update_state_path());
+            let _ = std::fs::remove_file(update_lock_path());
             // Même ménage pour un `.dead` laissé par une
             // restauration précédente, une fois déverrouillé.
             let _ = std::fs::remove_file(dead_exe_for(target));
@@ -1559,7 +1838,8 @@ pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
         Err(e) => {
             // Nouvelle version morte dès la relance : remettre
             // l'ancienne en place avant de la relancer.
-            if let Some(previous) = &backup {
+            restore_dll_backups(&backup.dlls);
+            if let Some(previous) = &backup.exe {
                 match restore_previous_exe(target, previous) {
                     Ok(()) => log_line(
                         "INFO Ancien exécutable restauré après échec de relance.",
@@ -1578,6 +1858,21 @@ pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preuve_prete_parsee_et_nonce_exige() {
+        let proof = parse_ready_proof("nonce=abc-123\npid=42\nversion=0.4.3\nmpv=ok\n").unwrap();
+        assert_eq!(proof.nonce, "abc-123");
+        assert_eq!(proof.pid, 42);
+        assert!(proof.mpv_ok);
+        assert!(parse_ready_proof("pid=42\n").is_none());
+        let args: Vec<String> = ["pandia", "--update-ready", "/tmp/pandia-ready-x.ready", "abc"]
+            .iter().map(|s| s.to_string()).collect();
+        assert!(parse_update_ready(&args).is_some());
+        let bad: Vec<String> = ["pandia", "--update-ready", "relatif.ready", "abc"]
+            .iter().map(|s| s.to_string()).collect();
+        assert!(parse_update_ready(&bad).is_none());
+    }
 
     #[test]
     fn restauration_renomme_en_dead_si_cible_non_supprimable() {

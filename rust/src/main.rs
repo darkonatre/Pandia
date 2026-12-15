@@ -147,17 +147,29 @@ fn select_track(
     kind: logic::TrackKind,
     index: i32,
 ) {
-    let id = match kind {
-        logic::TrackKind::Audio => state
-            .audio_ids
-            .get(index as usize)
-            .copied()
-            .map(Some),
-        logic::TrackKind::Subtitle => state.subtitle_ids.get(index as usize).copied(),
-        logic::TrackKind::Other => None,
+    // Index négatif (aucune piste sélectionnée côté Slint) : ne
+    // jamais le convertir en usize géant, ne rien envoyer à mpv.
+    // L'index 0 des sous-titres vaut None = « Désactivés », et doit
+    // bien envoyer sid no + sub-visibility no (voir track_commands).
+    let id = if index < 0 {
+        None
+    } else {
+        match kind {
+            logic::TrackKind::Audio => state
+                .audio_ids
+                .get(index as usize)
+                .copied()
+                .map(Some),
+            logic::TrackKind::Subtitle => {
+                state.subtitle_ids.get(index as usize).copied()
+            }
+            logic::TrackKind::Other => None,
+        }
     };
     if let (Some(id), Some(m)) = (id, player.as_ref()) {
-        m.command_owned(&logic::track_command(kind, id));
+        for command in logic::track_commands(kind, id) {
+            m.command_owned(&command);
+        }
         match kind {
             logic::TrackKind::Audio => app.set_audio_selected(index),
             logic::TrackKind::Subtitle => app.set_subtitle_selected(index),
@@ -181,7 +193,11 @@ fn mark_ended(app: &AppWindow, player: Option<&mpv::Mpv>, state: &mut UiState) {
     app.set_paused(true);
     app.set_bars_visible(true);
     app.set_position(app.get_duration());
-    app.set_seek_ratio(1.0);
+    // EOF pendant un glissement de poignée : ne pas écraser le ratio
+    // sous le doigt, le relâchement décidera (seek_released).
+    if !state.dragging {
+        app.set_seek_ratio(1.0);
+    }
     app.set_notice(
         "Lecture terminée — Espace pour relire, Ctrl+O pour ouvrir un autre fichier.".into(),
     );
@@ -200,6 +216,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.set_speed_labels(labels_model(
         logic::SPEEDS.iter().map(|v| logic::speed_label(*v)).collect(),
     ));
+    app.set_speed_selected(logic::NORMAL_SPEED_INDEX);
+    app.set_speed_short_label(logic::speed_short_label(1.0).into());
+    app.set_volume_ratio(1.0);
     app.set_app_version(
         format!("{} ({})", env!("CARGO_PKG_VERSION"), env!("PANDIA_GIT_HASH")).into(),
     );
@@ -302,7 +321,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_position(0.0);
                 app.set_duration(0.0);
                 app.set_seek_ratio(0.0);
-                app.set_speed_selected(2);
+                app.set_speed_selected(logic::NORMAL_SPEED_INDEX);
+                app.set_speed_short_label(logic::speed_short_label(1.0).into());
                 app.set_file_title(logic::file_title(&path).into());
                 app.set_notice("".into());
                 ui.borrow_mut().wake(&app);
@@ -313,10 +333,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let open_dialog = {
         let open_path = open_path.clone();
         let player = player.clone();
+        let ui = ui.clone();
         let weak = app.as_weak();
         let click_timer = click_timer.clone();
         move || {
             click_timer.stop();
+            // Fermer le menu ici, sans wake : open_path réveillera
+            // une seule fois (avant, close-menu + open_path = double
+            // wake pour le même clic dans le menu).
+            if let Some(app) = weak.upgrade() {
+                app.set_menu_open(false);
+            }
             // Pause pendant le dialogue : la lecture ne défile pas
             // derrière, reprise si annulation.
             let resume = weak
@@ -333,12 +360,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .pick_file()
             {
                 Some(path) => open_path(path.to_string_lossy().into_owned()),
-                None if resume => {
-                    if let Some(m) = player.borrow().as_ref() {
-                        m.set_paused(false);
+                None => {
+                    if resume {
+                        if let Some(m) = player.borrow().as_ref() {
+                            m.set_paused(false);
+                        }
+                    }
+                    if let Some(app) = weak.upgrade() {
+                        ui.borrow_mut().wake(&app);
                     }
                 }
-                None => {}
             }
         }
     };
@@ -425,6 +456,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(app) = weak.upgrade() {
                 let mut ui = ui.borrow_mut();
                 ui.dragging = false;
+                // Le glissement a déplacé le ratio sans seek : le
+                // remettre sur la position réelle. En EOF le tick ne
+                // le recalculera pas, donc 1.0 explicite via ended.
+                app.set_seek_ratio(if ui.ended {
+                    1.0
+                } else {
+                    logic::progress_ratio(
+                        app.get_position() as f64,
+                        app.get_duration() as f64,
+                    ) as f32
+                });
                 ui.wake(&app);
             }
         });
@@ -441,8 +483,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.get_duration() as f64,
                 ));
                 app.set_position(target as f32);
+                app.set_seek_ratio(ratio.clamp(0.0, 1.0));
                 let mut ui = ui.borrow_mut();
                 ui.dragging = false;
+                // Seek en arrière depuis la fin : ce n'est plus EOF,
+                // sinon Espace relirait depuis le début au lieu de
+                // reprendre là où la poignée a été relâchée.
+                if target < app.get_duration() as f64 {
+                    ui.ended = false;
+                }
                 // Garde temporaire : le tick ne doit pas réafficher
                 // l'ancienne position mpv le temps que le seek
                 // aboutisse (retour arrière bref de la poignée).
@@ -452,10 +501,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // Volume sans curseur dans la pilule (image de référence) :
+    // Volume visible dans la pilule : icône muet + slider, plus
     // molette sur la vidéo et la pilule, flèches haut/bas, menu
-    // clic droit. Retour éphémère « Volume : 65 % » au-dessus de
-    // la pilule, aucune icône permanente.
+    // clic droit. Retour éphémère « Volume : 65 % » au-dessus.
     let apply_volume = {
         let player = player.clone();
         let ui = ui.clone();
@@ -473,7 +521,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 m.set_volume(volume);
                 app.set_volume(volume as f32);
-                if volume > 0.0 {
+                app.set_volume_ratio((volume / 100.0) as f32);
+                // Pendant le mute, baisser le volume ne doit pas
+                // écraser le volume à restaurer au démute.
+                if volume > 0.0 && !ui.muted {
                     ui.previous_volume = volume;
                 }
                 app.set_volume_label(
@@ -513,6 +564,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    {
+        let apply_volume = apply_volume.clone();
+        let weak = app.as_weak();
+        app.on_volume_set(move |volume| {
+            if let Some(app) = weak.upgrade() {
+                let volume = volume as f64;
+                apply_volume(volume, volume > app.get_volume() as f64);
+            }
+        });
+    }
     let toggle_mute = {
         let player = player.clone();
         let ui = ui.clone();
@@ -521,10 +582,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let (Some(app), Some(m)) = (weak.upgrade(), player.borrow().as_ref()) {
                 let mut ui = ui.borrow_mut();
                 if ui.muted {
-                    // Démuter : le volume réglé n'a pas bougé.
+                    // Démuter restaure le volume d'avant le mute,
+                    // même si la molette l'a baissé entre-temps
+                    // (previous_volume n'est pas écrasé pendant mute).
+                    let volume = logic::clamp_volume(ui.previous_volume);
                     ui.muted = false;
                     m.set_muted(false);
                     app.set_muted(false);
+                    m.set_volume(volume);
+                    app.set_volume(volume as f32);
+                    app.set_volume_ratio((volume / 100.0) as f32);
                 } else if app.get_volume() > 0.0 {
                     ui.previous_volume = app.get_volume() as f64;
                     ui.muted = true;
@@ -535,6 +602,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let volume = ui.previous_volume;
                     m.set_volume(volume);
                     app.set_volume(volume as f32);
+                    app.set_volume_ratio((volume / 100.0) as f32);
                 }
                 app.set_volume_label(
                     if ui.muted {
@@ -607,19 +675,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // Menu clic droit / Ctrl+virgule / sous-titres / Aa : pistes
-    // relues à chaque ouverture, donc toujours à jour.
+    // Menus séparés : sous-titres, audio, vitesse ; clic droit et
+    // Ctrl+virgule ouvrent le menu complet. Pistes relues à chaque
+    // ouverture, donc toujours à jour.
     let request_menu = {
         let player = player.clone();
         let ui = ui.clone();
         let weak = app.as_weak();
-        move || {
+        move |kind: &str| {
             if let Some(app) = weak.upgrade() {
                 let mut ui = ui.borrow_mut();
-                if app.get_menu_open() {
+                if app.get_menu_open() && app.get_menu_kind() == kind {
                     app.set_menu_open(false);
                 } else {
                     refresh_tracks(&app, &player.borrow(), &mut ui);
+                    app.set_menu_kind(kind.into());
                     app.set_menu_open(true);
                 }
                 ui.wake(&app);
@@ -628,7 +698,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     {
         let request_menu = request_menu.clone();
-        app.on_request_menu(move || request_menu());
+        app.on_request_menu(move |kind| request_menu(kind.as_str()));
     }
     {
         let ui = ui.clone();
@@ -674,20 +744,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    {
+    let apply_speed = {
         let player = player.clone();
         let ui = ui.clone();
         let weak = app.as_weak();
-        app.on_select_speed(move |index| {
+        move |index: i32| {
             if let (Some(app), Some(m)) = (weak.upgrade(), player.borrow().as_ref()) {
+                let index = logic::speed_index_step(index, 0);
                 m.set_speed(logic::speed_at(index));
                 app.set_speed_selected(index);
+                app.set_speed_short_label(
+                    logic::speed_short_label(logic::speed_at(index)).into(),
+                );
                 app.set_menu_open(false);
                 let mut ui = ui.borrow_mut();
                 ui.pending_speed_reset = false;
                 ui.wake(&app);
             }
-        });
+        }
+    };
+    {
+        let apply_speed = apply_speed.clone();
+        app.on_select_speed(move |index| apply_speed(index));
     }
 
 
@@ -731,6 +809,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ui.wake(&app);
                 } else {
                     ui.pill_hover_sources.retain(|s| s != source.as_str());
+                    // Sortie du survol = activité : le délai de
+                    // masquage repart de là, pas de l'entrée.
+                    ui.wake(&app);
                 }
             }
         });
@@ -749,6 +830,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let open_dialog = open_dialog.clone();
         let apply_volume = apply_volume.clone();
         let request_menu = request_menu.clone();
+        let apply_speed = apply_speed.clone();
         app.on_key_pressed(move |key| {
             let Some(app) = weak.upgrade() else { return };
             match logic::key_action(&key, app.get_playing()) {
@@ -762,8 +844,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(logic::KeyAction::VolumeDown) => {
                     apply_volume(logic::volume_step(app.get_volume() as f64, -5.0), false)
                 }
-                Some(logic::KeyAction::OpenSettings) => request_menu(),
+                Some(logic::KeyAction::OpenSettings) => request_menu("full"),
                 Some(logic::KeyAction::ToggleMute) => toggle_mute(),
+                Some(logic::KeyAction::SpeedDown) => {
+                    apply_speed(logic::speed_index_step(app.get_speed_selected(), -1))
+                }
+                Some(logic::KeyAction::SpeedUp) => {
+                    apply_speed(logic::speed_index_step(app.get_speed_selected(), 1))
+                }
+                Some(logic::KeyAction::SpeedNormal) => {
+                    apply_speed(logic::NORMAL_SPEED_INDEX)
+                }
                 Some(logic::KeyAction::ToggleFullscreen) => toggle_fullscreen(),
                 Some(logic::KeyAction::ExitFullscreenOrMenu) => {
                     if app.get_menu_open() {
@@ -828,7 +919,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         );
                         match update::spawn_updater(&repo) {
                             Ok(()) => {
-                                let _ = slint::invoke_from_event_loop(|| { let _ = slint::quit_event_loop(); });
+                                // Assistant vérifié lancé : fermer
+                                // proprement, puis filet de sécurité.
+                                // Le journal réel a montré quit seul
+                                // insuffisant (pid encore vivant après
+                                // 60 s) : si la boucle Slint reste
+                                // bloquée, sortir du processus après
+                                // un court délai pour libérer l'exe.
+                                update::log_line(
+                                    "INFO Assistant lancé : fermeture de Pandia demandée.",
+                                );
+                                let weak = weak.clone();
+                                let invoked = slint::invoke_from_event_loop(move || {
+                                    if let Some(app) = weak.upgrade() {
+                                        let _ = app.hide();
+                                    }
+                                    let _ = slint::quit_event_loop();
+                                });
+                                if invoked.is_err() {
+                                    update::log_line(
+                                        "INFO Boucle interface injoignable : sortie directe.",
+                                    );
+                                    std::process::exit(0);
+                                }
+                                std::thread::spawn(|| {
+                                    std::thread::sleep(Duration::from_millis(700));
+                                    update::log_line(
+                                        "INFO Filet fermeture : sortie du processus pour libérer l'exe.",
+                                    );
+                                    std::process::exit(0);
+                                });
                             }
                             Err(e) => set(false, e),
                         }
@@ -929,7 +1049,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let (dragging, idle_ms, hovered) = {
                 let ui = ui.borrow();
                 (
-                    ui.dragging,
+                    ui.dragging || app.get_volume_thumb_dragging(),
                     ui.last_activity.elapsed().as_millis() as u64,
                     !ui.pill_hover_sources.is_empty(),
                 )

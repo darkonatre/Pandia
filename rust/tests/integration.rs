@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use pandia_prototype::logic::{
     clamp_volume, dll_candidates, fill_width, is_supported_video, key_action, load_command,
     progress_ratio, ratio_from_pointer, seek_absolute_command, seek_from_ratio,
-    seek_relative_target, should_hide_pill, speed_at, speed_label, thumb_center_x,
-    track_command, track_label, video_arg, volume_from_wheel, volume_step, KeyAction, Track,
-    TrackKind,
-    MPV_OPTIONS, SPEEDS, VIDEO_EXTENSIONS,
+    seek_relative_target, should_hide_pill, speed_at, speed_index_step, speed_label,
+    speed_short_label, thumb_center_x,
+    track_command, track_commands, track_label, video_arg, volume_from_wheel, volume_step,
+    KeyAction, Track, TrackKind,
+    MPV_OPTIONS, NORMAL_SPEED_INDEX, SPEEDS, VIDEO_EXTENSIONS,
 };
 use pandia_prototype::mpv::check_dll;
 
@@ -167,6 +168,26 @@ fn menu_pistes_libelles_et_commandes() {
     assert_eq!(track_label(&sub_full), "Français · Complet");
     assert_eq!(track_command(TrackKind::Audio, Some(audio.id)), ["set", "aid", "1"]);
     assert_eq!(track_command(TrackKind::Subtitle, None), ["set", "sid", "no"]);
+    // « Désactivés » envoie vraiment sid no + sub-visibility no.
+    assert_eq!(
+        track_commands(TrackKind::Subtitle, None),
+        [["set", "sid", "no"], ["set", "sub-visibility", "no"]]
+    );
+    assert_eq!(
+        track_commands(TrackKind::Subtitle, Some(1)),
+        [["set", "sid", "1"], ["set", "sub-visibility", "yes"]]
+    );
+}
+
+#[test]
+fn seek_duree_zero_ou_nan_ne_produit_rien_d_absurde() {
+    assert_eq!(seek_from_ratio(0.5, 0.0), 0.0);
+    assert_eq!(seek_from_ratio(0.5, f64::NAN), 0.0);
+    assert_eq!(seek_from_ratio(f64::NAN, 6509.0), 0.0);
+    assert_eq!(progress_ratio(100.0, 0.0), 0.0);
+    assert_eq!(progress_ratio(100.0, f64::NAN), 0.0);
+    assert_eq!(seek_relative_target(100.0, 10.0, 0.0), 0.0);
+    assert_eq!(seek_absolute_command(100.0, f64::NAN), ["seek", "0", "absolute"]);
 }
 
 #[test]
@@ -180,6 +201,14 @@ fn menu_vitesses_et_raccourcis() {
     assert_eq!(key_action("space", true), Some(KeyAction::TogglePause));
     assert_eq!(key_action("f", true), Some(KeyAction::ToggleFullscreen));
     assert_eq!(key_action("escape", true), Some(KeyAction::ExitFullscreenOrMenu));
+    assert_eq!(SPEEDS.len(), 6);
+    // Index 1× cherché dans SPEEDS, pas codé en dur.
+    assert_eq!(speed_at(NORMAL_SPEED_INDEX), 1.0);
+    assert_eq!(speed_short_label(1.0), "1×");
+    assert_eq!(speed_index_step(2, 1), 3);
+    assert_eq!(key_action("[", true), Some(KeyAction::SpeedDown));
+    assert_eq!(key_action("]", true), Some(KeyAction::SpeedUp));
+    assert_eq!(key_action("\\", true), Some(KeyAction::SpeedNormal));
 }
 
 #[test]
@@ -318,5 +347,40 @@ fn resolution_outil_hors_path() {
         resolve_in("cargo", None, &[]),
         std::path::PathBuf::from("cargo")
     );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn nettoyage_anciens_assistants_temporaires_sur() {
+    use pandia_prototype::update::{cleanup_stale_helpers_in, is_stale_helper_name};
+    assert!(is_stale_helper_name("pandia-updater-4242.exe", 9999));
+    // Jamais l'assistant du processus courant, jamais un autre fichier.
+    assert!(!is_stale_helper_name("pandia-updater-9999.exe", 9999));
+    assert!(!is_stale_helper_name("pandia-updater-abc.exe", 9999));
+    assert!(!is_stale_helper_name("autre-4242.exe", 9999));
+    assert!(!is_stale_helper_name("pandia-updater-4242.dll", 9999));
+
+    let base = std::env::temp_dir().join(format!("pandia-helpers-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    for name in [
+        "pandia-updater-4242.exe",
+        "pandia-updater-9999.exe",
+        "pandia-update.log",
+    ] {
+        std::fs::write(base.join(name), "").unwrap();
+    }
+    // Trop récents pour le seuil production : rien ne part.
+    assert_eq!(
+        cleanup_stale_helpers_in(&base, 9999, std::time::Duration::from_secs(24 * 3600)),
+        0
+    );
+    // Seuil zéro (test) : seul l'ancien assistant part.
+    assert_eq!(
+        cleanup_stale_helpers_in(&base, 9999, std::time::Duration::ZERO),
+        1
+    );
+    assert!(!base.join("pandia-updater-4242.exe").exists());
+    assert!(base.join("pandia-updater-9999.exe").exists());
+    assert!(base.join("pandia-update.log").exists());
     let _ = std::fs::remove_dir_all(&base);
 }

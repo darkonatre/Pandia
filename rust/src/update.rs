@@ -82,7 +82,7 @@ pub fn log_path() -> PathBuf {
     std::env::temp_dir().join("pandia-update.log")
 }
 
-fn log_line(message: &str) {
+pub fn log_line(message: &str) {
     let path = log_path();
     // Journal borné : au-delà de 256 Kio, on repart d'un fichier
     // neuf plutôt que de laisser grossir sans fin.
@@ -314,6 +314,71 @@ pub fn update_decision(repo: &Path, compiled_hash: &str) -> Result<UpdateDecisio
     Ok(decision)
 }
 
+/// Nom d'assistant temporaire reconnu pour le nettoyage :
+/// `pandia-updater-<pid>.exe`, pid uniquement numérique. Tout
+/// autre fichier du dossier temporaire est intouchable.
+pub fn is_stale_helper_name(name: &str, current_pid: u32) -> bool {
+    let Some(pid) = name
+        .strip_prefix("pandia-updater-")
+        .and_then(|rest| rest.strip_suffix(".exe"))
+    else {
+        return false;
+    };
+    !pid.is_empty()
+        && pid.bytes().all(|b| b.is_ascii_digit())
+        && pid.parse::<u32>().map(|p| p != current_pid).unwrap_or(false)
+}
+
+/// Nettoie les assistants temporaires abandonnés (un par mise à
+/// jour, jamais supprimés sinon). Sûr : uniquement le motif exact
+/// ci-dessus, jamais l'assistant du processus courant, uniquement
+/// les fichiers plus vieux que `max_age` (24 h en production : une
+/// mise à jour en cours n'est jamais touchée), erreurs ignorées
+/// (un assistant encore verrouillé par Windows reste en place).
+pub fn cleanup_stale_helpers_in(
+    dir: &Path,
+    current_pid: u32,
+    max_age: std::time::Duration,
+) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !is_stale_helper_name(name, current_pid) {
+            continue;
+        }
+        let old_enough = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .map(|modified| {
+                modified.elapsed().map(|age| age >= max_age).unwrap_or(false)
+            })
+            .unwrap_or(false);
+        if old_enough && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+fn cleanup_stale_helpers(current_pid: u32) {
+    let removed = cleanup_stale_helpers_in(
+        &std::env::temp_dir(),
+        current_pid,
+        std::time::Duration::from_secs(24 * 3600),
+    );
+    if removed > 0 {
+        log_line(&format!(
+            "INFO Nettoyage : {removed} ancien(s) assistant(s) temporaire(s) supprimé(s)."
+        ));
+    }
+}
+
 /// Lance l'assistant de mise à jour : copie de l'exe courant dans
 /// le dossier temporaire (Windows verrouille l'exe en cours, la
 /// copie temporaire peut donc attendre, tirer, compiler et
@@ -323,6 +388,7 @@ pub fn update_decision(repo: &Path, compiled_hash: &str) -> Result<UpdateDecisio
 pub fn spawn_updater(repo: &Path) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let pid = std::process::id();
+    cleanup_stale_helpers(pid);
     let helper = std::env::temp_dir().join(format!("pandia-updater-{pid}.exe"));
     log_line(&format!(
         "INFO Début mise à jour : exe {}, assistant {}, pid {pid}, dépôt {}",

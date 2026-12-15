@@ -191,6 +191,20 @@ pub fn fill_width(ratio: f64, width: f64, thumb_radius: f64) -> f64 {
 /// Vitesses proposées dans le menu, comme la version Python validée.
 pub const SPEEDS: &[f64] = &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
+/// Index de la vitesse normale, cherché dans `SPEEDS` à la
+/// compilation : jamais un `2` codé en dur qui casserait en silence
+/// si la liste des vitesses change.
+pub const NORMAL_SPEED_INDEX: i32 = {
+    let mut index = 0;
+    while index < SPEEDS.len() {
+        if SPEEDS[index] == 1.0 {
+            break;
+        }
+        index += 1;
+    }
+    index as i32
+};
+
 pub fn speed_label(speed: f64) -> String {
     if speed == 1.0 {
         "Normale (1×)".to_string()
@@ -201,6 +215,17 @@ pub fn speed_label(speed: f64) -> String {
 
 pub fn speed_at(index: i32) -> f64 {
     SPEEDS[index.clamp(0, SPEEDS.len() as i32 - 1) as usize]
+}
+
+/// Libellé court du bouton vitesse dans la pilule (« 1× »).
+pub fn speed_short_label(speed: f64) -> String {
+    format!("{}×", format!("{speed}").replace('.', ","))
+}
+
+/// Index de vitesse après `[` (plus lent), `]` (plus rapide) ou
+/// `\` (retour à la normale), borné aux choix proposés.
+pub fn speed_index_step(current: i32, delta: i32) -> i32 {
+    (current + delta).clamp(0, SPEEDS.len() as i32 - 1)
 }
 
 
@@ -332,6 +357,22 @@ pub fn track_command(kind: TrackKind, id: Option<i64>) -> Vec<String> {
     vec!["set".to_string(), property.to_string(), value]
 }
 
+/// Commandes complètes de choix de piste. Pour les sous-titres,
+/// `sid no` seul ne suffit pas toujours à faire disparaître une
+/// piste déjà affichée : on coupe aussi `sub-visibility`, et on la
+/// rétablit quand une vraie piste est choisie.
+pub fn track_commands(kind: TrackKind, id: Option<i64>) -> Vec<Vec<String>> {
+    let mut commands = vec![track_command(kind, id)];
+    if kind == TrackKind::Subtitle {
+        commands.push(vec![
+            "set".to_string(),
+            "sub-visibility".to_string(),
+            if id.is_some() { "yes" } else { "no" }.to_string(),
+        ]);
+    }
+    commands
+}
+
 /// Auto-masquage de la pilule : seulement en lecture active, après
 /// le délai d'inactivité, jamais en pause, menu ouvert, souris sur
 /// la pilule ou pendant un glissement de poignée.
@@ -366,6 +407,9 @@ pub enum KeyAction {
     OpenSettings,
     ToggleFullscreen,
     ExitFullscreenOrMenu,
+    SpeedDown,
+    SpeedUp,
+    SpeedNormal,
 }
 
 pub fn key_action(key: &str, playing: bool) -> Option<KeyAction> {
@@ -386,6 +430,9 @@ pub fn key_action(key: &str, playing: bool) -> Option<KeyAction> {
         "up" => Some(KeyAction::VolumeUp),
         "down" => Some(KeyAction::VolumeDown),
         "m" | "M" => Some(KeyAction::ToggleMute),
+        "[" => Some(KeyAction::SpeedDown),
+        "]" => Some(KeyAction::SpeedUp),
+        "\\" => Some(KeyAction::SpeedNormal),
         _ => None,
     }
 }
@@ -417,6 +464,13 @@ mod tests {
         assert_eq!(clamp_seek(500.0, 100.0), 100.0);
         assert_eq!(clamp_seek(30.0, 0.0), 0.0); // durée inconnue
         assert_eq!(clamp_seek(f64::NAN, 100.0), 0.0);
+        assert_eq!(clamp_seek(30.0, f64::NAN), 0.0);
+        assert_eq!(clamp_seek(f64::INFINITY, 100.0), 0.0);
+        assert_eq!(seek_from_ratio(0.5, 0.0), 0.0);
+        assert_eq!(seek_from_ratio(0.5, f64::NAN), 0.0);
+        assert_eq!(seek_from_ratio(f64::NAN, 100.0), 0.0);
+        assert_eq!(progress_ratio(50.0, f64::NAN), 0.0);
+        assert_eq!(seek_absolute_command(50.0, 0.0), ["seek", "0", "absolute"]);
     }
 
     #[test]
@@ -535,9 +589,15 @@ mod tests {
         assert_eq!(speed_label(1.0), "Normale (1×)");
         assert_eq!(speed_label(1.5), "1,5×");
         assert_eq!(speed_label(0.75), "0,75×");
-        assert_eq!(speed_at(2), 1.0);
+        assert_eq!(speed_at(NORMAL_SPEED_INDEX), 1.0);
+        assert_eq!(SPEEDS[NORMAL_SPEED_INDEX as usize], 1.0);
         assert_eq!(speed_at(-3), 0.5);
         assert_eq!(speed_at(99), 2.0);
+        assert_eq!(speed_short_label(1.0), "1×");
+        assert_eq!(speed_short_label(1.25), "1,25×");
+        assert_eq!(speed_index_step(2, 1), 3);
+        assert_eq!(speed_index_step(0, -1), 0);
+        assert_eq!(speed_index_step(5, 1), 5);
     }
 
     fn track(kind: TrackKind, lang: Option<&str>, title: Option<&str>) -> Track {
@@ -583,6 +643,20 @@ mod tests {
         assert_eq!(track_command(TrackKind::Audio, Some(2)), ["set", "aid", "2"]);
         assert_eq!(track_command(TrackKind::Subtitle, Some(3)), ["set", "sid", "3"]);
         assert_eq!(track_command(TrackKind::Subtitle, None), ["set", "sid", "no"]);
+        // Désactivés : sid no ET sub-visibility no, sinon la piste
+        // déjà affichée peut rester à l'écran.
+        assert_eq!(
+            track_commands(TrackKind::Subtitle, None),
+            [["set", "sid", "no"], ["set", "sub-visibility", "no"]]
+        );
+        assert_eq!(
+            track_commands(TrackKind::Subtitle, Some(3)),
+            [["set", "sid", "3"], ["set", "sub-visibility", "yes"]]
+        );
+        assert_eq!(
+            track_commands(TrackKind::Audio, Some(2)),
+            [["set", "aid", "2"]]
+        );
     }
 
     #[test]
@@ -611,6 +685,9 @@ mod tests {
         assert_eq!(key_action("f", false), Some(KeyAction::ToggleFullscreen));
         assert_eq!(key_action("o", false), Some(KeyAction::OpenFile));
         assert_eq!(key_action("escape", false), Some(KeyAction::ExitFullscreenOrMenu));
+        assert_eq!(key_action("[", true), Some(KeyAction::SpeedDown));
+        assert_eq!(key_action("]", true), Some(KeyAction::SpeedUp));
+        assert_eq!(key_action("\\", true), Some(KeyAction::SpeedNormal));
         assert_eq!(key_action("x", true), None);
     }
 

@@ -384,3 +384,46 @@ fn nettoyage_anciens_assistants_temporaires_sur() {
     assert!(base.join("pandia-update.log").exists());
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn titre_propre_et_bibliotheque() {
+    use pandia_prototype::library::{list_section_in, useful_resume, Section, Store};
+    use pandia_prototype::logic::clean_title;
+    assert_eq!(
+        clean_title("D:\\Films\\Clayface.2026.MULTi.VFF.1080p.WEB-DL.x265.mkv"),
+        "Clayface 2026"
+    );
+    assert_eq!(
+        clean_title("Ma.Serie.S01E02.VOSTFR.720p.mkv"),
+        "Ma Serie S01 E02"
+    );
+    assert_eq!(useful_resume(1200.0, 6509.0), Some(1200.0));
+    assert_eq!(useful_resume(5.0, 6509.0), None);
+
+    let base = std::env::temp_dir().join(format!("pandia-lib-int-{}", std::process::id()));
+    let videos = base.join("Videos");
+    let downloads = base.join("Downloads");
+    std::fs::create_dir_all(&videos).unwrap();
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::write(videos.join("Clayface.2026.MULTi.1080p.mkv"), b"x").unwrap();
+    std::fs::write(downloads.join("Autre.2023.mp4"), b"x").unwrap();
+    let mut store = Store::default();
+    let clayface = videos
+        .join("Clayface.2026.MULTi.1080p.mkv")
+        .to_string_lossy()
+        .into_owned();
+    store.toggle_favorite(&clayface);
+    store.set_resume(&clayface, 1200.0, 6509.0);
+    let library = list_section_in(Section::Library, &store, Some(&videos), Some(&downloads));
+    assert_eq!(library.len(), 2);
+    let entry = library.iter().find(|e| e.title == "Clayface 2026").unwrap();
+    assert!(entry.favorite);
+    assert_eq!(entry.resume, Some(1200.0));
+    let favorites = list_section_in(Section::Favorites, &store, Some(&videos), Some(&downloads));
+    assert_eq!(favorites.len(), 1);
+    // Persistance JSON aller-retour sur disque.
+    let store_file = base.join("config").join("library.json");
+    store.save(&store_file).unwrap();
+    assert_eq!(Store::load(&store_file), store);
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -13,7 +13,7 @@
 //!
 //! Usage : `cargo run --release -- [chemin\vers\video.mkv]`
 
-use pandia_prototype::{logic, mpv, update};
+use pandia_prototype::{library, logic, mpv, update};
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,8 +48,6 @@ extern "C" fn on_mpv_frame(userdata: *mut std::ffi::c_void) {
     }
 }
 
-const SOON_NOTICE: &str = "Bientôt";
-
 /// État d'interface qui ne vit pas dans Slint.
 struct UiState {
     last_activity: Instant,
@@ -61,8 +59,10 @@ struct UiState {
     previous_volume: f64,
     muted: bool,
     ended: bool,
-    notice_until: Option<Instant>,
     volume_label_until: Option<Instant>,
+    current_path: Option<String>,
+    pending_resume: Option<f64>,
+    last_resume_save: Instant,
     audio_ids: Vec<i64>,
     subtitle_ids: Vec<Option<i64>>, // index 0 = désactivés
 }
@@ -79,19 +79,16 @@ impl UiState {
             previous_volume: 100.0,
             muted: false,
             ended: false,
-            notice_until: None,
             volume_label_until: None,
+            current_path: None,
+            pending_resume: None,
+            last_resume_save: Instant::now(),
             audio_ids: Vec::new(),
             subtitle_ids: vec![None],
         }
     }
 
     fn wake(&mut self, app: &AppWindow) {
-        // Toute action efface la notice éphémère « Bientôt ».
-        if app.get_notice() == SOON_NOTICE {
-            app.set_notice("".into());
-            self.notice_until = None;
-        }
         self.last_activity = Instant::now();
         if !app.get_bars_visible() {
             app.set_bars_visible(true);
@@ -105,6 +102,102 @@ fn labels_model(labels: Vec<String>) -> ModelRc<SharedString> {
     ))
 }
 
+/// Modèle Slint des lignes de bibliothèque.
+fn library_model(entries: &[library::LibraryEntry]) -> ModelRc<LibraryItem> {
+    ModelRc::new(VecModel::from(
+        entries
+            .iter()
+            .map(|entry| LibraryItem {
+                title: entry.title.clone().into(),
+                detail: entry.detail.clone().into(),
+                resume_label: entry
+                    .resume
+                    .map(|pos| format!("Reprendre à {}", format_clock(pos)))
+                    .unwrap_or_default()
+                    .into(),
+                favorite: entry.favorite,
+            })
+            .collect::<Vec<_>>(),
+    ))
+}
+
+fn format_clock(seconds: f64) -> String {
+    let total = seconds.max(0.0) as u64;
+    let (h, m, sec) = (total / 3600, (total / 60) % 60, total % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{sec:02}")
+    } else {
+        format!("{m}:{sec:02}")
+    }
+}
+
+fn library_status(count: usize) -> String {
+    match count {
+        0 => "Aucune vidéo ici pour le moment.".to_string(),
+        1 => "1 vidéo".to_string(),
+        n => format!("{n} vidéos"),
+    }
+}
+
+fn save_store(store: &library::Store, path: &Option<std::path::PathBuf>) {
+    if let Some(path) = path {
+        let _ = store.save(path);
+    }
+}
+
+/// Sauvegarde explicite de la reprise du film courant, écriture
+/// atomique du store. Appelée toutes les 5 s, avant de remplacer
+/// le film, à la fermeture, et avant de lancer l'assistant de
+/// mise à jour : le filet de fermeture forcée (exit après 700 ms)
+/// ne doit jamais tuer une sauvegarde en cours ni perdre la
+/// position si la boucle Slint est bloquée.
+fn save_resume_now(
+    app: &AppWindow,
+    state: &UiState,
+    store: &mut library::Store,
+    store_path: &Option<std::path::PathBuf>,
+) {
+    if app.get_playing() && !state.ended && app.get_duration() > 0.0 {
+        if let Some(path) = &state.current_path {
+            store.set_resume(
+                path,
+                app.get_position() as f64,
+                app.get_duration() as f64,
+            );
+            save_store(store, store_path);
+        }
+    }
+}
+
+/// Applique un état volume décidé par `logic` (slider, molette,
+/// flèches, menu, bouton muet partagent ce seul chemin) : mpv,
+/// interface, slider et libellé éphémère toujours d'accord.
+fn apply_volume_state(
+    app: &AppWindow,
+    player: &mpv::Mpv,
+    state: &mut UiState,
+    volume: logic::VolumeState,
+) {
+    state.muted = volume.muted;
+    state.previous_volume = volume.previous;
+    player.set_muted(volume.muted);
+    player.set_volume(volume.volume);
+    app.set_muted(volume.muted);
+    app.set_volume(volume.volume as f32);
+    app.set_volume_ratio((volume.volume / 100.0) as f32);
+    app.set_volume_label(logic::volume_label(volume).into());
+    state.volume_label_until = Some(Instant::now() + Duration::from_millis(1200));
+    state.wake(app);
+}
+
+fn volume_state(app: &AppWindow, state: &UiState) -> logic::VolumeState {
+    logic::VolumeState {
+        volume: app.get_volume() as f64,
+        muted: state.muted,
+        previous: state.previous_volume,
+    }
+}
+
 /// Relit les pistes du film et remplit le menu (libellés par langue).
 fn refresh_tracks(app: &AppWindow, player: &Option<mpv::Mpv>, state: &mut UiState) {
     let tracks = player.as_ref().map(|m| m.tracks()).unwrap_or_default();
@@ -113,7 +206,9 @@ fn refresh_tracks(app: &AppWindow, player: &Option<mpv::Mpv>, state: &mut UiStat
     state.audio_ids.clear();
     state.subtitle_ids = vec![None];
     let mut audio_selected = -1;
-    let mut subtitle_selected = 0;
+    // -1 tant qu'aucune piste sous-titres ne porte le drapeau :
+    // le repli sid décidera (0 = Désactivés si sid absent).
+    let mut subtitle_selected = -1;
     for track in &tracks {
         match track.kind {
             logic::TrackKind::Audio => {
@@ -133,6 +228,22 @@ fn refresh_tracks(app: &AppWindow, player: &Option<mpv::Mpv>, state: &mut UiStat
             logic::TrackKind::Other => {}
         }
     }
+    // Drapeau `selected` périmé (juste après un choix ou un
+    // chargement) : repli sur l'id courant aid/sid de mpv.
+    let audio_ids: Vec<Option<i64>> = state.audio_ids.iter().map(|id| Some(*id)).collect();
+    let audio_selected = logic::selected_track_index(
+        &audio_ids,
+        audio_selected,
+        player.as_ref().and_then(|m| m.selected_track_id(logic::TrackKind::Audio)),
+    );
+    let subtitle_selected = logic::selected_track_index(
+        &state.subtitle_ids,
+        subtitle_selected,
+        player
+            .as_ref()
+            .and_then(|m| m.selected_track_id(logic::TrackKind::Subtitle)),
+    )
+    .max(0);
     app.set_audio_labels(labels_model(audio_labels));
     app.set_subtitle_labels(labels_model(subtitle_labels));
     app.set_audio_selected(audio_selected);
@@ -183,8 +294,20 @@ fn select_track(
 /// Fin de fichier, un seul endroit pour les branches pause et
 /// lecture du tick : mpv ET interface en pause, barres visibles,
 /// position/seek à la fin, notice claire.
-fn mark_ended(app: &AppWindow, player: Option<&mpv::Mpv>, state: &mut UiState) {
+fn mark_ended(
+    app: &AppWindow,
+    player: Option<&mpv::Mpv>,
+    state: &mut UiState,
+    store: &mut library::Store,
+    store_path: &Option<std::path::PathBuf>,
+) {
     state.ended = true;
+    state.pending_resume = None;
+    // Film fini : plus de reprise à proposer.
+    if let Some(path) = state.current_path.clone() {
+        store.clear_resume(&path);
+        save_store(store, store_path);
+    }
     state.pending_speed_reset = false;
     state.seek_hold = None;
     if let Some(m) = player {
@@ -228,6 +351,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.set_update_status(notice.into());
     }
     let ui: Rc<RefCell<UiState>> = Rc::new(RefCell::new(UiState::new()));
+    // Bibliothèque : favoris et reprises persistants, lignes
+    // affichées et génération de scan (un scan lent ne doit pas
+    // écraser une section choisie entre-temps).
+    let store_path = library::store_path();
+    let store: Rc<RefCell<library::Store>> = Rc::new(RefCell::new(
+        store_path
+            .as_deref()
+            .map(library::Store::load)
+            .unwrap_or_default(),
+    ));
+    // Arc<Mutex> : le résultat du scan revient par
+    // invoke_from_event_loop, qui exige des captures Send.
+    let library_entries: std::sync::Arc<std::sync::Mutex<Vec<library::LibraryEntry>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let scan_generation: std::sync::Arc<std::sync::Mutex<u64>> =
+        std::sync::Arc::new(std::sync::Mutex::new(0));
 
     // libmpv est optionnel au démarrage : sans DLL, le lecteur s'affiche
     // quand même et le statut explique quoi faire (voir README).
@@ -290,6 +429,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let open_path = {
         let player = player.clone();
         let ui = ui.clone();
+        let store = store.clone();
+        let store_path = store_path.clone();
         let weak = app.as_weak();
         let click_timer = click_timer.clone();
         move |path: String| {
@@ -301,6 +442,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             if let Some(m) = player.borrow().as_ref() {
+                // Sauvegarder la reprise du film précédent avant de
+                // le remplacer, puis préparer celle du nouveau.
+                {
+                    let mut ui = ui.borrow_mut();
+                    if ui
+                        .current_path
+                        .as_deref()
+                        .is_some_and(|previous| !library::same_path(previous, &path))
+                    {
+                        save_resume_now(&app, &ui, &mut store.borrow_mut(), &store_path);
+                    }
+                    ui.pending_resume = store.borrow().resume_position(&path);
+                    ui.current_path = Some(path.clone());
+                    ui.last_resume_save = Instant::now();
+                }
+                app.set_section("now".into());
                 // Vitesse normale avant et après loadfile, puis
                 // réaffirmée par le tick jusqu'à durée connue :
                 // le chargement asynchrone ne doit pas la désynchroniser.
@@ -323,7 +480,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_seek_ratio(0.0);
                 app.set_speed_selected(logic::NORMAL_SPEED_INDEX);
                 app.set_speed_short_label(logic::speed_short_label(1.0).into());
-                app.set_file_title(logic::file_title(&path).into());
+                app.set_file_title(logic::clean_title(&path).into());
                 app.set_notice("".into());
                 ui.borrow_mut().wake(&app);
                 app.window().request_redraw();
@@ -504,39 +661,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Volume visible dans la pilule : icône muet + slider, plus
     // molette sur la vidéo et la pilule, flèches haut/bas, menu
     // clic droit. Retour éphémère « Volume : 65 % » au-dessus.
+    // `explicit` = slider glissé à une position choisie (fait foi,
+    // 0 compris) ; molette, flèches et menu sont relatifs.
     let apply_volume = {
         let player = player.clone();
         let ui = ui.clone();
         let weak = app.as_weak();
-        move |volume: f64, raise: bool| {
+        move |target: f64, explicit: bool| {
             if let (Some(app), Some(m)) = (weak.upgrade(), player.borrow().as_ref()) {
-                let volume = logic::clamp_volume(volume);
                 let mut ui = ui.borrow_mut();
-                // Monter le volume démute ; le baisser (molette bas,
-                // flèche bas, menu) garde le son coupé.
-                if raise && ui.muted {
-                    m.set_muted(false);
-                    ui.muted = false;
-                    app.set_muted(false);
-                }
-                m.set_volume(volume);
-                app.set_volume(volume as f32);
-                app.set_volume_ratio((volume / 100.0) as f32);
-                // Pendant le mute, baisser le volume ne doit pas
-                // écraser le volume à restaurer au démute.
-                if volume > 0.0 && !ui.muted {
-                    ui.previous_volume = volume;
-                }
-                app.set_volume_label(
-                    if ui.muted || volume == 0.0 {
-                        "Son coupé".to_string()
-                    } else {
-                        format!("Volume : {} %", volume.round() as i64)
-                    }
-                    .into(),
-                );
-                ui.volume_label_until = Some(Instant::now() + Duration::from_millis(1200));
-                ui.wake(&app);
+                let next = logic::volume_apply(volume_state(&app, &ui), target, explicit);
+                apply_volume_state(&app, m, &mut ui, next);
             }
         }
     };
@@ -547,7 +682,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(app) = weak.upgrade() {
                 apply_volume(
                     logic::volume_from_wheel(app.get_volume() as f64, delta_y_px as f64),
-                    delta_y_px > 0.0,
+                    false,
                 );
             }
         });
@@ -559,20 +694,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(app) = weak.upgrade() {
                 apply_volume(
                     logic::volume_step(app.get_volume() as f64, delta as f64),
-                    delta > 0.0,
+                    false,
                 );
             }
         });
     }
     {
         let apply_volume = apply_volume.clone();
-        let weak = app.as_weak();
-        app.on_volume_set(move |volume| {
-            if let Some(app) = weak.upgrade() {
-                let volume = volume as f64;
-                apply_volume(volume, volume > app.get_volume() as f64);
-            }
-        });
+        app.on_volume_set(move |volume| apply_volume(volume as f64, true));
     }
     let toggle_mute = {
         let player = player.clone();
@@ -581,39 +710,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         move || {
             if let (Some(app), Some(m)) = (weak.upgrade(), player.borrow().as_ref()) {
                 let mut ui = ui.borrow_mut();
-                if ui.muted {
-                    // Démuter restaure le volume d'avant le mute,
-                    // même si la molette l'a baissé entre-temps
-                    // (previous_volume n'est pas écrasé pendant mute).
-                    let volume = logic::clamp_volume(ui.previous_volume);
-                    ui.muted = false;
-                    m.set_muted(false);
-                    app.set_muted(false);
-                    m.set_volume(volume);
-                    app.set_volume(volume as f32);
-                    app.set_volume_ratio((volume / 100.0) as f32);
-                } else if app.get_volume() > 0.0 {
-                    ui.previous_volume = app.get_volume() as f64;
-                    ui.muted = true;
-                    m.set_muted(true);
-                    app.set_muted(true);
-                } else {
-                    // Volume à 0 sans mute : restaurer le précédent.
-                    let volume = ui.previous_volume;
-                    m.set_volume(volume);
-                    app.set_volume(volume as f32);
-                    app.set_volume_ratio((volume / 100.0) as f32);
-                }
-                app.set_volume_label(
-                    if ui.muted {
-                        "Son coupé".to_string()
-                    } else {
-                        format!("Volume : {} %", app.get_volume().round() as i64)
-                    }
-                    .into(),
-                );
-                ui.volume_label_until = Some(Instant::now() + Duration::from_millis(1200));
-                ui.wake(&app);
+                let next = logic::volume_toggle_mute(volume_state(&app, &ui));
+                apply_volume_state(&app, m, &mut ui, next);
             }
         }
     };
@@ -769,17 +867,122 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
 
-    // Sections et icônes sans fonction réelle pour l'instant :
-    // statut honnête, aucune fausse action.
+    // Bibliothèque : sections réelles. Le scan (métadonnées
+    // seulement, dossiers Vidéos et Téléchargements) tourne hors du
+    // thread d'interface ; « En cours » revient au lecteur.
     {
+        let player = player.clone();
+        let ui = ui.clone();
+        let store = store.clone();
+        let library_entries = library_entries.clone();
+        let scan_generation = scan_generation.clone();
+        let weak = app.as_weak();
+        app.on_select_section(move |name| {
+            let Some(app) = weak.upgrade() else { return };
+            app.set_section(name.clone());
+            app.set_menu_open(false);
+            ui.borrow_mut().wake(&app);
+            if name.as_str() == "now" {
+                // Un scan en vol ne doit pas repeupler le panneau
+                // derrière le lecteur.
+                *scan_generation.lock().unwrap() += 1;
+                return;
+            }
+            let Some(section) = library::Section::from_name(name.as_str()) else {
+                return;
+            };
+            // Parcourir la liste met le film en pause, pas de son
+            // qui continue derrière le panneau.
+            if app.get_playing() && !app.get_paused() {
+                if let Some(m) = player.borrow().as_ref() {
+                    m.set_paused(true);
+                }
+                app.set_paused(true);
+            }
+            app.set_library_title(section.title().into());
+            app.set_library_status("Analyse des dossiers…".into());
+            app.set_library_items(library_model(&[]));
+            *library_entries.lock().unwrap() = Vec::new();
+            let generation = {
+                let mut current = scan_generation.lock().unwrap();
+                *current += 1;
+                *current
+            };
+            let store_snapshot = store.borrow().clone();
+            let weak = weak.clone();
+            let library_entries = library_entries.clone();
+            let scan_generation = scan_generation.clone();
+            std::thread::spawn(move || {
+                let entries = library::list_section(section, &store_snapshot);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if *scan_generation.lock().unwrap() != generation {
+                        return; // section changée entre-temps
+                    }
+                    if let Some(app) = weak.upgrade() {
+                        app.set_library_status(library_status(entries.len()).into());
+                        app.set_library_items(library_model(&entries));
+                        *library_entries.lock().unwrap() = entries;
+                    }
+                });
+            });
+        });
+    }
+    {
+        let open_path = open_path.clone();
+        let library_entries = library_entries.clone();
         let ui = ui.clone();
         let weak = app.as_weak();
-        app.on_soon(move || {
+        app.on_open_library_item(move |index| {
+            let path = library_entries
+                .lock()
+                .unwrap()
+                .get(index.max(0) as usize)
+                .map(|entry| entry.path.clone());
+            if let Some(path) = path {
+                if std::path::Path::new(&path).exists() {
+                    open_path(path);
+                } else if let Some(app) = weak.upgrade() {
+                    app.set_notice("Fichier introuvable, il a peut-être été déplacé.".into());
+                    ui.borrow_mut().wake(&app);
+                }
+            }
+        });
+    }
+    {
+        let store = store.clone();
+        let store_path = store_path.clone();
+        let library_entries = library_entries.clone();
+        let scan_generation = scan_generation.clone();
+        let weak = app.as_weak();
+        app.on_toggle_favorite(move |index| {
+            let path = library_entries
+                .lock()
+                .unwrap()
+                .get(index.max(0) as usize)
+                .map(|entry| entry.path.clone());
+            let Some(path) = path else { return };
+            // Invalider tout scan en vol : son instantané du store
+            // date d'avant cette bascule et l'écraserait à l'arrivée.
+            *scan_generation.lock().unwrap() += 1;
+            store.borrow_mut().toggle_favorite(&path);
+            save_store(&store.borrow(), &store_path);
             if let Some(app) = weak.upgrade() {
-                let mut ui = ui.borrow_mut();
-                ui.wake(&app);
-                app.set_notice(SOON_NOTICE.into());
-                ui.notice_until = Some(Instant::now() + Duration::from_secs(3));
+                if app.get_section().as_str() == "favorites" {
+                    // Retirer des favoris retire la ligne tout de suite.
+                    let entries = library::list_section(
+                        library::Section::Favorites,
+                        &store.borrow(),
+                    );
+                    app.set_library_status(library_status(entries.len()).into());
+                    app.set_library_items(library_model(&entries));
+                    *library_entries.lock().unwrap() = entries;
+                } else {
+                    let mut entries = library_entries.lock().unwrap();
+                    if let Some(entry) = entries.get_mut(index.max(0) as usize) {
+                        entry.favorite = store.borrow().is_favorite(&path);
+                    }
+                    app.set_library_items(library_model(&entries[..]));
+                }
             }
         });
     }
@@ -839,7 +1042,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(logic::KeyAction::SeekBack5) => seek_relative(-5.0),
                 Some(logic::KeyAction::SeekForward5) => seek_relative(5.0),
                 Some(logic::KeyAction::VolumeUp) => {
-                    apply_volume(logic::volume_step(app.get_volume() as f64, 5.0), true)
+                    apply_volume(logic::volume_step(app.get_volume() as f64, 5.0), false)
                 }
                 Some(logic::KeyAction::VolumeDown) => {
                     apply_volume(logic::volume_step(app.get_volume() as f64, -5.0), false)
@@ -874,6 +1077,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // temporaire prend le relais (il relance Pandia tout seul).
     {
         let weak = app.as_weak();
+        let ui = ui.clone();
+        let store = store.clone();
+        let store_path = store_path.clone();
         app.on_check_update(move || {
             // Garde immédiate : busy posé dès le clic, avant le thread.
             if let Some(app) = weak.upgrade() {
@@ -882,6 +1088,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 app.set_update_busy(true);
                 app.set_update_status("Vérification…".into());
+                // Reprise sauvegardée explicitement avant toute
+                // mise à jour : la fermeture forcée qui suit le
+                // lancement de l'assistant ne doit ni la perdre ni
+                // tuer la sauvegarde de fin de app.run() (le tick
+                // continue de sauvegarder toutes les 5 s pendant
+                // la vérification).
+                save_resume_now(&app, &ui.borrow(), &mut store.borrow_mut(), &store_path);
             }
             let weak = weak.clone();
             std::thread::spawn(move || {
@@ -927,26 +1140,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 // bloquée, sortir du processus après
                                 // un court délai pour libérer l'exe.
                                 update::log_line(
-                                    "INFO Assistant lancé : fermeture de Pandia demandée.",
+                                    "INFO Assistant lancé : fermeture de Pandia demandée (reprise déjà sauvegardée).",
                                 );
+                                // Le filet ne doit tuer que si la
+                                // boucle est vraiment bloquée : si
+                                // quit a été exécuté, laisser app.run
+                                // revenir et la sauvegarde finale se
+                                // faire, avec un dernier délai long
+                                // seulement si la sortie reste coincée.
+                                let quit_done =
+                                    std::sync::Arc::new(AtomicBool::new(false));
+                                let quit_flag = quit_done.clone();
                                 let weak = weak.clone();
                                 let invoked = slint::invoke_from_event_loop(move || {
                                     if let Some(app) = weak.upgrade() {
                                         let _ = app.hide();
                                     }
                                     let _ = slint::quit_event_loop();
+                                    quit_flag.store(true, Ordering::Release);
                                 });
                                 if invoked.is_err() {
                                     update::log_line(
-                                        "INFO Boucle interface injoignable : sortie directe.",
+                                        "INFO Boucle interface injoignable : sortie directe (reprise déjà sauvegardée).",
                                     );
                                     std::process::exit(0);
                                 }
-                                std::thread::spawn(|| {
+                                std::thread::spawn(move || {
                                     std::thread::sleep(Duration::from_millis(700));
-                                    update::log_line(
-                                        "INFO Filet fermeture : sortie du processus pour libérer l'exe.",
-                                    );
+                                    if quit_done.load(Ordering::Acquire) {
+                                        // Fermeture propre en cours :
+                                        // ne pas tuer la sauvegarde
+                                        // finale, attendre la sortie
+                                        // normale du processus.
+                                        std::thread::sleep(Duration::from_millis(2300));
+                                        update::log_line(
+                                            "INFO Filet fermeture : sortie toujours coincée après quit, sortie du processus.",
+                                        );
+                                    } else {
+                                        update::log_line(
+                                            "INFO Filet fermeture : boucle bloquée, sortie du processus pour libérer l'exe.",
+                                        );
+                                    }
                                     std::process::exit(0);
                                 });
                             }
@@ -967,17 +1201,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let player = player.clone();
         let ui = ui.clone();
+        let store = store.clone();
+        let store_path = store_path.clone();
         let weak = app.as_weak();
         timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
             let Some(app) = weak.upgrade() else { return };
             {
                 let mut ui = ui.borrow_mut();
-                if ui.notice_until.is_some_and(|t| Instant::now() >= t) {
-                    ui.notice_until = None;
-                    if app.get_notice() == SOON_NOTICE {
-                        app.set_notice("".into());
-                    }
-                }
                 if ui.volume_label_until.is_some_and(|t| Instant::now() >= t) {
                     ui.volume_label_until = None;
                     app.set_volume_label("".into());
@@ -1007,6 +1237,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.set_duration(logic::sanitize_seconds(dur) as f32);
                     }
                 }
+                // Reprise : dès que la durée est connue, sauter à la
+                // position sauvegardée (déjà filtrée : > 10 s, pas
+                // quasi fini, voir library::useful_resume).
+                let pending_resume = ui.borrow().pending_resume;
+                if let Some(target) = pending_resume {
+                    if app.get_duration() > 0.0 {
+                        ui.borrow_mut().pending_resume = None;
+                        if library::useful_resume(target, app.get_duration() as f64)
+                            .is_some()
+                        {
+                            m.command_owned(&logic::seek_absolute_command(
+                                target,
+                                app.get_duration() as f64,
+                            ));
+                            app.set_position(target as f32);
+                            app.set_seek_ratio(
+                                logic::progress_ratio(target, app.get_duration() as f64)
+                                    as f32,
+                            );
+                            ui.borrow_mut().seek_hold =
+                                Some((target, Instant::now() + Duration::from_secs(1)));
+                        }
+                    }
+                }
                 if ui.borrow().pending_speed_reset {
                     m.set_speed(1.0);
                     if app.get_duration() > 0.0 {
@@ -1014,7 +1268,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 if m.property_flag("eof-reached") {
-                    mark_ended(&app, Some(m), &mut ui.borrow_mut());
+                    mark_ended(&app, Some(m), &mut ui.borrow_mut(), &mut store.borrow_mut(), &store_path);
                     return;
                 }
                 if !app.get_paused() {
@@ -1038,6 +1292,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                     }
+                }
+            }
+            // Reprise sauvegardée toutes les 5 s pendant la lecture
+            // (et à la fermeture, voir après app.run).
+            {
+                let mut ui = ui.borrow_mut();
+                if ui.last_resume_save.elapsed() >= Duration::from_secs(5) {
+                    ui.last_resume_save = Instant::now();
+                    save_resume_now(&app, &ui, &mut store.borrow_mut(), &store_path);
                 }
             }
             if app.get_paused() {
@@ -1079,5 +1342,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     app.run()?;
+    // Fermeture : dernière position sauvegardée pour la reprise.
+    // (Mise à jour : déjà sauvegardée au clic, celle-ci ne fait
+    // que la rafraîchir si la fermeture a été propre.)
+    save_resume_now(&app, &ui.borrow(), &mut store.borrow_mut(), &store_path);
     Ok(())
 }

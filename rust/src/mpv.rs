@@ -370,6 +370,17 @@ impl Mpv {
         rc >= 0 && value != 0
     }
 
+    /// Id de la piste courante (`aid` / `sid`), `None` si aucune
+    /// (`no`, `auto` ou propriété illisible). Sert de repli quand
+    /// le drapeau `selected` de `track-list` est périmé.
+    pub fn selected_track_id(&self, kind: crate::logic::TrackKind) -> Option<i64> {
+        match kind {
+            crate::logic::TrackKind::Audio => self.property_i64("aid"),
+            crate::logic::TrackKind::Subtitle => self.property_i64("sid"),
+            crate::logic::TrackKind::Other => None,
+        }
+    }
+
     /// Pistes du film courant via `track-list` de libmpv.
     /// Les libellés simplifiés sont construits dans `logic`.
     pub fn tracks(&self) -> Vec<crate::logic::Track> {

@@ -1,4 +1,4 @@
-// Pandia 0.2.7 — un seul écran lecteur, design de référence
+// Pandia 0.2.8 — un seul écran lecteur, design de référence
 // Nano Banana : sidebar translucide, barre supérieure au survol,
 // vidéo plein cadre, pilule de verre flottante en bas.
 // La vidéo libmpv est dessinée SOUS cette interface (src/main.rs).
@@ -18,13 +18,9 @@ component Icon inherits Rectangle {
         kind == "mute" ? "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" :
         "M0 0";
     private property <string> stroke-commands:
-        kind == "back10" ? "M12.2 3.9a8.6 8.6 0 1 1-8.3 5.7M3.9 3.6v6h6" :
-        kind == "fwd10" ? "M11.8 3.9a8.6 8.6 0 1 0 8.3 5.7M20.1 3.6v6h-6" :
         kind == "fullscreen" ? "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" :
         kind == "check" ? "M4.5 12.8l4.8 4.8L19.5 6.8" :
         kind == "subtitles" ? "M3 6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5zM6.5 10h4M13.5 10H18M6.5 14h7M16.5 14H18" :
-        kind == "pip" ? "M3.5 5.5h17v13h-17zM12.5 12h6v4.5h-6z" :
-        kind == "playlist" ? "M4 6h13M4 10.5h13M4 15h8M16.5 13.5l5 3-5 3z" :
         kind == "volume" ? "M15 9.5a4 4 0 0 1 0 5M17.5 7a7.5 7.5 0 0 1 0 10" :
         kind == "mute" ? "M15.5 9.5l5 5M20.5 9.5l-5 5" :
         kind == "library" ? "M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.7A1.7 1.7 0 0 0 5 19.7zM5 19.5A1.5 1.5 0 0 1 6.5 18H19v3H6.5A1.5 1.5 0 0 1 5 19.5z" :
@@ -45,21 +41,10 @@ component Icon inherits Rectangle {
         viewbox-width: 24; viewbox-height: 24;
         commands: stroke-commands;
         stroke: tint;
-        stroke-width: kind == "back10" || kind == "fwd10"
-            ? root.width * 0.096 : root.width * 0.079;
+        stroke-width: root.width * 0.079;
         stroke-line-cap: round;
         stroke-line-join: round;
         fill: transparent;
-    }
-    if kind == "back10" || kind == "fwd10": Text {
-        text: "10";
-        color: tint;
-        font-size: root.width * 0.40;
-        font-weight: 800;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        width: 100%; height: 100%;
-        y: root.height * 0.03;
     }
 }
 
@@ -67,6 +52,10 @@ component Icon inherits Rectangle {
 // partagent activité, survol et molette sans répéter 3 branchements
 // par instance. Handlers posés côté Rust sur le global exporté.
 export global PillBridge {
+    // Source unique « barres visibles » : les composants lisent
+    // ici au lieu de recevoir chacun une propriété active dupliquée
+    // à chaque instance. Liée à root.bars-visible plus bas.
+    in-out property <bool> bars-visible: true;
     callback activity;
     callback hover-changed(string, bool);
     callback volume-wheel(float);
@@ -76,7 +65,6 @@ component PillButton inherits Rectangle {
     in property <string> icon;
     in property <string> label;
     in property <length> icon-size: 22px;
-    in property <bool> active: true;
     in property <bool> disc: false;
     in property <string> hover-id;
     callback clicked;
@@ -100,7 +88,63 @@ component PillButton inherits Rectangle {
         width: 100%; height: 100%;
     }
     touch := TouchArea {
-        enabled: root.active;
+        enabled: PillBridge.bars-visible;
+        mouse-cursor: pointer;
+        clicked => { PillBridge.activity(); root.clicked(); }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.move) { PillBridge.activity(); }
+        }
+        changed has-hover => { PillBridge.hover-changed(root.hover-id, self.has-hover); }
+        scroll-event(event) => {
+            PillBridge.volume-wheel(event.delta-y / 1px);
+            return accept;
+        }
+    }
+}
+
+// Bouton -10 s / +10 s : grand arc ouvert autour du « 10 »,
+// jamais de trait sur le chiffre. À l'appui, l'arc pivote dans le
+// sens du saut (antihoraire en arrière, horaire en avant) avec une
+// légère impulsion, 200 ms, façon Apple.
+component Seek10Button inherits Rectangle {
+    in property <bool> forward: false;
+    in property <string> hover-id;
+    callback clicked;
+    width: 52px; height: 52px;
+    border-radius: 26px;
+    background: touch.pressed ? #ffffff33
+        : touch.has-hover ? #ffffff1a : transparent;
+    animate background { duration: 140ms; }
+    transform-scale: touch.pressed ? 0.92 : 1;
+    animate transform-scale { duration: 180ms; easing: ease-out; }
+    Rectangle {
+        width: 48px; height: 48px;
+        x: 2px; y: 2px;
+        transform-rotation: touch.pressed ? (root.forward ? 38deg : -38deg) : 0deg;
+        animate transform-rotation { duration: 200ms; easing: ease-out; }
+        Path {
+            width: 100%; height: 100%;
+            viewbox-width: 48; viewbox-height: 48;
+            commands: root.forward
+                ? "M30.5 6.2A19 19 0 1 1 17.5 6.2M23.5 1.2L31 6.2L23 10.5"
+                : "M17.5 6.2A19 19 0 1 0 30.5 6.2M24.5 1.2L17 6.2L25 10.5";
+            stroke: white;
+            stroke-width: 2.6px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            fill: transparent;
+        }
+    }
+    Text {
+        text: "10";
+        color: white;
+        font-size: 15px; font-weight: 800;
+        horizontal-alignment: center; vertical-alignment: center;
+        width: 100%; height: 100%;
+        y: 1px;
+    }
+    touch := TouchArea {
+        enabled: PillBridge.bars-visible;
         mouse-cursor: pointer;
         clicked => { PillBridge.activity(); root.clicked(); }
         pointer-event(event) => {
@@ -119,7 +163,6 @@ component PillButton inherits Rectangle {
 component ThumbSlider inherits Rectangle {
     in-out property <float> ratio: 0;
     in property <string> drag-label;
-    in property <bool> active: true;
     in property <bool> blue: false;
     in-out property <bool> dragging: false;
     in property <string> hover-id;
@@ -165,7 +208,7 @@ component ThumbSlider inherits Rectangle {
         }
     }
     touch := TouchArea {
-        enabled: root.active;
+        enabled: PillBridge.bars-visible;
         mouse-cursor: pointer;
         pointer-event(event) => {
             if (event.button != PointerEventButton.left) { return; }
@@ -221,7 +264,6 @@ component SidebarItem inherits Rectangle {
     in property <string> icon;
     in property <string> label;
     in property <bool> selected: false;
-    in property <bool> active: true;
     callback clicked;
     height: 40px;
     border-radius: 9px;
@@ -243,7 +285,66 @@ component SidebarItem inherits Rectangle {
         }
     }
     touch := TouchArea {
-        enabled: root.active;
+        enabled: PillBridge.bars-visible;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Une ligne de bibliothèque, façon Finder : titre propre, détail
+// discret, reprise éventuelle, coeur favori à droite.
+export struct LibraryItem {
+    title: string,
+    detail: string,
+    resume-label: string,
+    favorite: bool,
+}
+
+component LibraryRow inherits Rectangle {
+    in property <LibraryItem> item;
+    callback clicked;
+    callback toggle-favorite;
+    height: 58px;
+    border-radius: 12px;
+    background: touch.has-hover ? #ffffff14 : transparent;
+    animate background { duration: 120ms; }
+    HorizontalLayout {
+        padding-left: 16px; padding-right: 8px; spacing: 14px;
+        Icon {
+            kind: "film"; width: 22px; height: 22px;
+            y: (parent.height - self.height) / 2;
+            tint: #93a3b8;
+        }
+        VerticalLayout {
+            alignment: center; spacing: 3px;
+            Text {
+                text: item.title; color: white;
+                font-size: 15px; font-weight: 600; overflow: elide;
+            }
+            Text {
+                text: item.resume-label != "" ? item.detail + "  ·  " + item.resume-label : item.detail;
+                color: #93a3b8; font-size: 12.5px; overflow: elide;
+            }
+        }
+        Rectangle { }
+        Rectangle {
+            width: 44px; height: 44px; border-radius: 22px;
+            y: (parent.height - self.height) / 2;
+            background: heart-touch.has-hover ? #ffffff1f : transparent;
+            Text {
+                text: item.favorite ? "♥" : "♡";
+                color: item.favorite ? #ff5a76 : #93a3b8;
+                font-size: 21px;
+                horizontal-alignment: center; vertical-alignment: center;
+                width: 100%; height: 100%;
+            }
+            heart-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.toggle-favorite(); }
+            }
+        }
+    }
+    touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -254,7 +355,6 @@ component SidebarItem inherits Rectangle {
 component UpdatePill inherits Rectangle {
     in property <string> version;
     in property <bool> busy;
-    in property <bool> active: true;
     callback clicked;
     width: min(320px, layout.preferred-width);
     height: 36px;
@@ -281,7 +381,7 @@ component UpdatePill inherits Rectangle {
         }
     }
     touch := TouchArea {
-        enabled: root.active && !busy;
+        enabled: PillBridge.bars-visible && !busy;
         mouse-cursor: busy ? MouseCursor.default : MouseCursor.pointer;
         clicked => { root.clicked(); }
     }
@@ -303,7 +403,7 @@ export component AppWindow inherits Window {
     in-out property <bool> muted: false;
     in-out property <string> file-title: "";
     in-out property <string> notice: "";
-    in-out property <bool> bars-visible: true;
+    in-out property <bool> bars-visible <=> PillBridge.bars-visible;
     in-out property <bool> menu-open: false;
     in-out property <string> menu-kind: "full";
     in-out property <bool> is-fullscreen: false;
@@ -320,6 +420,10 @@ export component AppWindow inherits Window {
     in-out property <bool> seek-thumb-dragging: false;
     in-out property <string> volume-label: "";
     in property <string> app-version: "";
+    in-out property <string> section: "now";
+    in property <string> library-title: "";
+    in property <string> library-status: "";
+    in property <[LibraryItem]> library-items;
     in-out property <string> update-status: "";
     in-out property <bool> update-busy: false;
     private property <length> menu-content-height:
@@ -349,7 +453,9 @@ export component AppWindow inherits Window {
     callback select-speed(int);
     callback key-pressed(string);
     callback check-update;
-    callback soon;
+    callback select-section(string);
+    callback open-library-item(int);
+    callback toggle-favorite(int);
     callback video-clicked;
     callback video-double-clicked;
 
@@ -423,7 +529,7 @@ export component AppWindow inherits Window {
             }
 
             // Sans vidéo : petit panda au centre, clic = ouvrir.
-            if !root.playing: VerticalLayout {
+            if !root.playing && root.section == "now": VerticalLayout {
                 x: 208px; width: parent.width - 208px;
                 alignment: center; spacing: 18px;
                 HorizontalLayout {
@@ -485,11 +591,11 @@ export component AppWindow inherits Window {
                 }
                 VerticalLayout {
                     padding: 16px; padding-top: 72px; spacing: 4px;
-                    SidebarItem { icon: "now"; label: "En cours"; selected: true; active: root.bars-visible; }
-                    SidebarItem { icon: "library"; label: "Bibliothèque"; active: root.bars-visible; clicked => { root.soon(); } }
-                    SidebarItem { icon: "film"; label: "Vidéos"; active: root.bars-visible; clicked => { root.soon(); } }
-                    SidebarItem { icon: "download"; label: "Téléchargements"; active: root.bars-visible; clicked => { root.soon(); } }
-                    SidebarItem { icon: "heart"; label: "Favoris"; active: root.bars-visible; clicked => { root.soon(); } }
+                    SidebarItem { icon: "now"; label: "En cours"; selected: root.section == "now"; clicked => { root.select-section("now"); } }
+                    SidebarItem { icon: "library"; label: "Bibliothèque"; selected: root.section == "library"; clicked => { root.select-section("library"); } }
+                    SidebarItem { icon: "film"; label: "Vidéos"; selected: root.section == "videos"; clicked => { root.select-section("videos"); } }
+                    SidebarItem { icon: "download"; label: "Téléchargements"; selected: root.section == "downloads"; clicked => { root.select-section("downloads"); } }
+                    SidebarItem { icon: "heart"; label: "Favoris"; selected: root.section == "favorites"; clicked => { root.select-section("favorites"); } }
                     Rectangle { }
                     if root.notice != "" && root.playing: Text {
                         text: root.notice; color: #93a3b8; font-size: 13px;
@@ -534,7 +640,6 @@ export component AppWindow inherits Window {
                         UpdatePill {
                             version: root.app-version;
                             busy: root.update-busy;
-                            active: root.bars-visible;
                             clicked => { root.check-update(); }
                         }
                     }
@@ -545,7 +650,8 @@ export component AppWindow inherits Window {
             // Lisible sur 24 pouces : hauteur 84, cibles 40, centre
             // recul 10 / pause disque 44 / avance 10 seulement,
             // droite volume visible, sous-titres, Audio, vitesse,
-            // PiP, playlist, plein écran.
+            // plein écran. Centre : grands arcs ouverts autour du
+            // « 10 », animés à l'appui, aucun trait sur le chiffre.
             if root.playing: Rectangle {
                 x: 232px; width: parent.width - 256px;
                 height: 84px;
@@ -575,7 +681,6 @@ export component AppWindow inherits Window {
                         height: 20px;
                         track-height: 4px;
                         thumb-diameter: 12px;
-                        active: root.bars-visible;
                         ratio <=> root.seek-ratio;
                         dragging <=> root.seek-thumb-dragging;
                         drag-label: root.fmt(self.ratio * root.duration);
@@ -601,22 +706,19 @@ export component AppWindow inherits Window {
                         Rectangle { }
                         HorizontalLayout {
                             spacing: 6px;
-                            PillButton {
-                                icon: "back10"; hover-id: "back10"; icon-size: 32px; width: 48px;
-                                active: root.bars-visible;
+                            Seek10Button {
+                                forward: false; hover-id: "back10";
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.seek-relative(-10); }
                             }
                             PillButton {
                                 icon: root.paused ? "play" : "pause"; hover-id: "play-pause";
                                 icon-size: 24px; disc: true;
-                                active: root.bars-visible;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.play-pause(); }
                             }
-                            PillButton {
-                                icon: "fwd10"; hover-id: "fwd10"; icon-size: 32px; width: 48px;
-                                active: root.bars-visible;
+                            Seek10Button {
+                                forward: true; hover-id: "fwd10";
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.seek-relative(10); }
                             }
@@ -627,7 +729,6 @@ export component AppWindow inherits Window {
                             PillButton {
                                 icon: root.muted || root.volume == 0 ? "mute" : "volume";
                                 hover-id: "mute"; icon-size: 22px;
-                                active: root.bars-visible;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.toggle-mute(); }
                             }
@@ -638,7 +739,6 @@ export component AppWindow inherits Window {
                                     height: 24px;
                                     track-height: 4px;
                                     thumb-diameter: 12px;
-                                    active: root.bars-visible;
                                     ratio <=> root.volume-ratio;
                                     dragging <=> root.volume-thumb-dragging;
                                     drag-label: round(self.ratio * 100) + " %";
@@ -649,39 +749,61 @@ export component AppWindow inherits Window {
                             }
                             PillButton {
                                 icon: "subtitles"; hover-id: "subtitles"; icon-size: 22px;
-                                active: root.bars-visible;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.request-menu("subtitles"); }
                             }
                             PillButton {
                                 label: "Audio"; hover-id: "audio"; width: 58px;
-                                active: root.bars-visible;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.request-menu("audio"); }
                             }
                             PillButton {
                                 label: root.speed-short-label; hover-id: "speed"; width: 52px;
-                                active: root.bars-visible;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.request-menu("speed"); }
                             }
                             PillButton {
-                                icon: "pip"; hover-id: "pip"; icon-size: 22px;
-                                active: root.bars-visible;
-                                y: (parent.height - self.height) / 2;
-                                clicked => { root.soon(); }
-                            }
-                            PillButton {
-                                icon: "playlist"; hover-id: "playlist"; icon-size: 22px;
-                                active: root.bars-visible;
-                                y: (parent.height - self.height) / 2;
-                                clicked => { root.soon(); }
-                            }
-                            PillButton {
                                 icon: "fullscreen"; hover-id: "fullscreen"; icon-size: 22px;
-                                active: root.bars-visible;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.toggle-fullscreen(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Panneau bibliothèque : liste épurée façon Finder, pas
+            // de tuiles. Clic ligne = ouvrir (avec reprise), coeur =
+            // favori. « En cours » dans la sidebar revient au lecteur.
+            if root.section != "now": Rectangle {
+                x: 208px; width: parent.width - 208px;
+                y: 56px; height: parent.height - 56px;
+                background: #070b12f5;
+                TouchArea {
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.move) { PillBridge.activity(); }
+                    }
+                }
+                VerticalLayout {
+                    padding-left: 36px; padding-right: 36px;
+                    padding-top: 28px; padding-bottom: 24px; spacing: 6px;
+                    Text {
+                        text: root.library-title; color: white;
+                        font-size: 26px; font-weight: 800;
+                    }
+                    Text {
+                        text: root.library-status; color: #93a3b8;
+                        font-size: 13.5px; height: 22px;
+                    }
+                    Flickable {
+                        content-width: self.width;
+                        content-height: root.library-items.length * 60px;
+                        VerticalLayout {
+                            spacing: 2px;
+                            for item[i] in root.library-items: LibraryRow {
+                                item: item;
+                                clicked => { root.open-library-item(i); }
+                                toggle-favorite => { root.toggle-favorite(i); }
                             }
                         }
                     }

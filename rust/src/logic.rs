@@ -93,6 +93,81 @@ pub fn volume_from_wheel(current: f64, delta_y_px: f64) -> f64 {
     volume_step(current, (delta_y_px / 20.0).clamp(-10.0, 10.0))
 }
 
+/// État volume complet, décidé ici une seule fois pour le slider,
+/// la molette, les flèches, le menu et le bouton muet : volume
+/// affiché, son coupé ou non, et volume à restaurer au démute.
+/// `previous` vaut 0 quand il n'y a rien à restaurer (slider mis
+/// explicitement à 0 : le bouton muet ne doit pas ressusciter un
+/// ancien volume par surprise).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VolumeState {
+    pub volume: f64,
+    pub muted: bool,
+    pub previous: f64,
+}
+
+/// Applique un volume cible. `explicit` = slider glissé à une
+/// position choisie : il fait foi (démute si > 0 et changé, et
+/// met `previous` à la valeur choisie, 0 compris). Sinon
+/// (molette, flèches, menu) : monter démute, baisser pendant le
+/// mute garde le son coupé sans écraser le volume à restaurer.
+pub fn volume_apply(state: VolumeState, target: f64, explicit: bool) -> VolumeState {
+    let volume = clamp_volume(target);
+    if explicit {
+        // Annulation du glissement : le slider renvoie le volume
+        // courant, rien ne doit changer (surtout pas `previous`).
+        if (volume - clamp_volume(state.volume)).abs() <= f64::EPSILON {
+            return VolumeState {
+                volume,
+                muted: state.muted,
+                previous: clamp_volume(state.previous),
+            };
+        }
+        VolumeState {
+            volume,
+            muted: state.muted && volume == 0.0,
+            previous: volume,
+        }
+    } else {
+        let raise = volume > clamp_volume(state.volume);
+        let muted = state.muted && !raise;
+        VolumeState {
+            volume,
+            muted,
+            previous: if volume > 0.0 && !muted {
+                volume
+            } else {
+                clamp_volume(state.previous)
+            },
+        }
+    }
+}
+
+/// Bascule muet : couper mémorise le volume courant, rétablir le
+/// restaure. Volume à 0 sans mute (molette descendue à fond) :
+/// rétablir le précédent s'il existe ; slider explicitement à 0
+/// (`previous` = 0) : rien à restaurer, on reste à 0.
+pub fn volume_toggle_mute(state: VolumeState) -> VolumeState {
+    let volume = clamp_volume(state.volume);
+    let previous = clamp_volume(state.previous);
+    if state.muted {
+        VolumeState { volume: previous, muted: false, previous }
+    } else if volume > 0.0 {
+        VolumeState { volume, muted: true, previous: volume }
+    } else {
+        VolumeState { volume: previous, muted: false, previous }
+    }
+}
+
+/// Libellé éphémère unique du volume, slider et bouton muet.
+pub fn volume_label(state: VolumeState) -> String {
+    if state.muted || clamp_volume(state.volume) == 0.0 {
+        "Son coupé".to_string()
+    } else {
+        format!("Volume : {} %", clamp_volume(state.volume).round() as i64)
+    }
+}
+
 /// Nettoie une position/durée lue depuis mpv avant affichage.
 pub fn sanitize_seconds(value: f64) -> f64 {
     if value.is_finite() && value > 0.0 {
@@ -110,16 +185,163 @@ pub fn is_supported_video(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Premier argument en ligne de commande = vidéo à ouvrir, s'il existe.
-/// (`args[0]` est le nom du programme, comme avant.)
-/// Titre affiché dans la pilule : nom de fichier sans extension.
-pub fn file_title(path: &str) -> String {
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    match name.rsplit_once('.') {
-        Some((stem, _)) if !stem.is_empty() => stem.to_string(),
-        _ => name.to_string(),
+/// Tags techniques / langue qui marquent la fin du vrai titre dans
+/// un nom de fichier de film ou de série. Comparés en minuscules,
+/// sans ponctuation.
+const TITLE_TAGS: &[&str] = &[
+    // Langues et versions.
+    "multi", "vff", "vfq", "vf", "vo", "vostfr", "vost", "truefrench", "french",
+    "english", "subfrench", "fansub", "dual", "ita", "spanish", "german",
+    // Résolutions et image.
+    "480p", "576p", "720p", "1080p", "1440p", "2160p", "4k", "uhd", "hdr",
+    "hdr10", "dv", "dovi", "10bit", "8bit", "60fps", "120fps",
+    // Sources.
+    "web", "webdl", "webrip", "bluray", "bdrip", "brrip", "dvdrip", "hdtv",
+    "hdrip", "cam", "ts", "tc", "remux", "proper", "repack", "extended",
+    "theatrical", "uncut", "complete", "limited", "internal", "final",
+    // Codecs vidéo et audio.
+    "x264", "x265", "h264", "h265", "hevc", "av1", "xvid", "divx", "aac",
+    "ac3", "eac3", "dts", "dtshd", "truehd", "atmos", "flac", "mp3", "opus",
+    "51", "71", "20",
+    // Divers.
+    "amzn", "nf", "dsnp", "hmax", "atvp", "pcok", "pmtp", "yts", "yify",
+    "rarbg", "galaxyrg", "tgx", "sample", "trailer",
+];
+
+fn is_year_token(token: &str) -> bool {
+    token.len() == 4
+        && token.bytes().all(|b| b.is_ascii_digit())
+        && token
+            .parse::<u32>()
+            .is_ok_and(|year| (1900..=2099).contains(&year))
+}
+
+/// `S01E02`, `s1e2`, `S01` : renvoie (« S01 E02 » ou « S01 »).
+fn season_episode(token: &str) -> Option<String> {
+    let upper = token.to_ascii_uppercase();
+    let rest = upper.strip_prefix('S')?;
+    let (season, episode) = match rest.split_once('E') {
+        Some((season, episode)) => (season, Some(episode)),
+        None => (rest, None),
+    };
+    if season.is_empty()
+        || season.len() > 2
+        || !season.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let season: u32 = season.parse().ok()?;
+    match episode {
+        Some(episode) => {
+            if episode.is_empty()
+                || episode.len() > 3
+                || !episode.bytes().all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
+            let episode: u32 = episode.parse().ok()?;
+            Some(format!("S{season:02} E{episode:02}"))
+        }
+        None => Some(format!("S{season:02}")),
     }
 }
+
+/// `1x02` : saison × épisode.
+fn season_episode_x(token: &str) -> Option<String> {
+    let (season, episode) = token.split_once(['x', 'X'])?;
+    if season.len() > 2
+        || episode.len() > 3
+        || season.is_empty()
+        || episode.is_empty()
+        || !season.bytes().all(|b| b.is_ascii_digit())
+        || !episode.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(format!(
+        "S{:02} E{:02}",
+        season.parse::<u32>().ok()?,
+        episode.parse::<u32>().ok()?
+    ))
+}
+
+/// Titre propre affiché dans la pilule et la bibliothèque :
+/// `Clayface.2026.MULTi.VFF.1080p.WEB-DL.x265.mkv` devient
+/// « Clayface 2026 », `Ma.Serie.S01E02.VOSTFR.720p.mkv` devient
+/// « Ma Serie S01 E02 ». Sans tag reconnu, le nom est simplement
+/// déponctué (« Nuit à Paris » reste « Nuit à Paris »).
+pub fn clean_title(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let stem = match name.rsplit_once('.') {
+        Some((stem, ext))
+            if !stem.is_empty()
+                && VIDEO_EXTENSIONS.iter().any(|v| v.eq_ignore_ascii_case(ext)) =>
+        {
+            stem
+        }
+        _ => name,
+    };
+    // Crochets et parenthèses : leur contenu est presque toujours
+    // technique ([1080p], [YTS.MX]), sauf une année entre
+    // parenthèses, qu'on garde comme token normal.
+    let mut spaced = String::with_capacity(stem.len());
+    let mut chars = stem.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '[' | '(' => {
+                let close = if c == '[' { ']' } else { ')' };
+                let inner: String = chars.by_ref().take_while(|&c| c != close).collect();
+                if is_year_token(inner.trim()) {
+                    spaced.push(' ');
+                    spaced.push_str(inner.trim());
+                    spaced.push(' ');
+                } else {
+                    spaced.push(' ');
+                }
+            }
+            '.' | '_' | '+' | '~' => spaced.push(' '),
+            _ => spaced.push(c),
+        }
+    }
+    let tokens: Vec<&str> = spaced.split_whitespace().collect();
+    if tokens.is_empty() {
+        return stem.to_string();
+    }
+    let mut kept: Vec<String> = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let lower = token.to_ascii_lowercase();
+        if index > 0 {
+            if let Some(se) = season_episode(token).or_else(|| season_episode_x(token)) {
+                kept.push(se);
+                break;
+            }
+            if is_year_token(token) {
+                // Année du film : gardée, puis tout le reste est
+                // technique (langue, résolution, groupe…).
+                kept.push(token.to_string());
+                break;
+            }
+            // « WEB-DL », « MULTi-VFF » : le premier morceau suffit.
+            if TITLE_TAGS.contains(&lower.as_str())
+                || lower
+                    .split('-')
+                    .next()
+                    .is_some_and(|first| TITLE_TAGS.contains(&first))
+            {
+                break;
+            }
+        }
+        kept.push(token.to_string());
+    }
+    if kept.is_empty() {
+        stem.to_string()
+    } else {
+        kept.join(" ")
+    }
+}
+
+/// Premier argument en ligne de commande = vidéo à ouvrir, s'il existe.
+/// (`args[0]` est le nom du programme, comme avant.)
 
 pub fn video_arg(args: &[String]) -> Option<String> {
     args.get(1).filter(|a| !a.is_empty()).cloned()
@@ -373,6 +595,23 @@ pub fn track_commands(kind: TrackKind, id: Option<i64>) -> Vec<Vec<String>> {
     commands
 }
 
+/// Index sélectionné dans le menu des pistes. Le drapeau
+/// `selected` de `track-list` peut être périmé juste après un
+/// choix (ou un chargement) : si aucune piste ne le porte, on
+/// retombe sur l'id courant de mpv (`aid` / `sid`). `ids` contient
+/// un `None` en tête pour les sous-titres (« Désactivés »), donc
+/// un id courant absent y sélectionne naturellement l'index 0.
+/// Renvoie -1 si rien ne correspond (audio sans piste choisie).
+pub fn selected_track_index(ids: &[Option<i64>], flagged: i32, current: Option<i64>) -> i32 {
+    if flagged >= 0 {
+        return flagged;
+    }
+    ids.iter()
+        .position(|id| *id == current)
+        .map(|index| index as i32)
+        .unwrap_or(-1)
+}
+
 /// Auto-masquage de la pilule : seulement en lecture active, après
 /// le délai d'inactivité, jamais en pause, menu ouvert, souris sur
 /// la pilule ou pendant un glissement de poignée.
@@ -455,6 +694,48 @@ mod tests {
         assert_eq!(volume_from_wheel(50.0, -100.0), 45.0);
         assert_eq!(volume_from_wheel(50.0, 10000.0), 60.0);
         assert_eq!(volume_from_wheel(50.0, f64::NAN), 50.0);
+    }
+
+    #[test]
+    fn volume_muet_slider_zero_pas_de_restauration_surprise() {
+        let state = VolumeState { volume: 65.0, muted: false, previous: 65.0 };
+        // Couper puis baisser à la molette : previous préservé.
+        let muted = volume_toggle_mute(state);
+        assert_eq!(muted, VolumeState { volume: 65.0, muted: true, previous: 65.0 });
+        let lowered = volume_apply(muted, 30.0, false);
+        assert_eq!(lowered, VolumeState { volume: 30.0, muted: true, previous: 65.0 });
+        assert_eq!(volume_toggle_mute(lowered).volume, 65.0);
+        // Slider explicitement à 0 pendant le mute : plus rien à
+        // restaurer, le bouton muet ne ressuscite pas 65.
+        let zeroed = volume_apply(muted, 0.0, true);
+        assert_eq!(zeroed, VolumeState { volume: 0.0, muted: true, previous: 0.0 });
+        assert_eq!(volume_toggle_mute(zeroed).volume, 0.0);
+        assert_eq!(volume_label(zeroed), "Son coupé");
+        // Slider à 0 sans mute, puis bouton muet : idem, reste à 0.
+        let zeroed = volume_apply(state, 0.0, true);
+        assert_eq!(volume_toggle_mute(zeroed).volume, 0.0);
+        // Molette descendue à 0 sans mute : M restaure le précédent.
+        let floored = volume_apply(state, 0.0, false);
+        assert_eq!(floored.previous, 65.0);
+        assert_eq!(volume_toggle_mute(floored).volume, 65.0);
+        // Slider remonté pendant le mute : démute à la valeur choisie.
+        let raised = volume_apply(muted, 40.0, true);
+        assert_eq!(raised, VolumeState { volume: 40.0, muted: false, previous: 40.0 });
+        // Annulation du slider (volume courant renvoyé) : inchangé.
+        assert_eq!(volume_apply(lowered, 30.0, true), lowered);
+        assert_eq!(volume_label(raised), "Volume : 40 %");
+    }
+
+    #[test]
+    fn piste_selectionnee_id_courant_si_drapeau_perime() {
+        let audio = [Some(1), Some(2)];
+        assert_eq!(selected_track_index(&audio, 0, Some(2)), 0); // drapeau d'abord
+        assert_eq!(selected_track_index(&audio, -1, Some(2)), 1); // repli aid
+        assert_eq!(selected_track_index(&audio, -1, None), -1);
+        assert_eq!(selected_track_index(&audio, -1, Some(9)), -1);
+        let subs = [None, Some(3), Some(4)];
+        assert_eq!(selected_track_index(&subs, -1, None), 0); // Désactivés
+        assert_eq!(selected_track_index(&subs, -1, Some(4)), 2);
     }
 
     #[test]
@@ -545,10 +826,28 @@ mod tests {
     }
 
     #[test]
-    fn titre_fichier_sans_extension() {
-        assert_eq!(file_title("D:/videos/Clayface.mkv"), "Clayface");
-        assert_eq!(file_title("D:\\videos\\Nuit à Paris.mp4"), "Nuit à Paris");
-        assert_eq!(file_title("film"), "film");
+    fn titre_propre_films_et_series() {
+        // Le cas réel de Redouane.
+        assert_eq!(
+            clean_title("D:\\Films\\Clayface.2026.MULTi.VFF.1080p.WEB-DL.x265-GRP.mkv"),
+            "Clayface 2026"
+        );
+        assert_eq!(
+            clean_title("Le.Panda.Geant.2024.TRUEFRENCH.2160p.UHD.BluRay.HEVC.mkv"),
+            "Le Panda Geant 2024"
+        );
+        assert_eq!(
+            clean_title("Ma.Serie.S01E02.VOSTFR.720p.WEB.H264.mkv"),
+            "Ma Serie S01 E02"
+        );
+        assert_eq!(clean_title("Autre.Serie.2x05.FRENCH.HDTV.mkv"), "Autre Serie S02 E05");
+        assert_eq!(clean_title("Film (2023) [1080p] [YTS.MX].mp4"), "Film 2023");
+        assert_eq!(clean_title("Nuit à Paris.mp4"), "Nuit à Paris");
+        assert_eq!(clean_title("Spider-Man.No.Way.Home.2021.mkv"), "Spider-Man No Way Home 2021");
+        // Année en tête de titre : pas coupée.
+        assert_eq!(clean_title("1917.2019.MULTI.1080p.mkv"), "1917 2019");
+        assert_eq!(clean_title("film"), "film");
+        assert_eq!(clean_title("D:/videos/Clayface.mkv"), "Clayface");
     }
 
     #[test]

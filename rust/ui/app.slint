@@ -1,9 +1,9 @@
-// Pandia 0.2.4 — un seul écran lecteur, design de référence
+// Pandia 0.2.5 — un seul écran lecteur, design de référence
 // Nano Banana : sidebar translucide, barre supérieure au survol,
 // vidéo plein cadre, pilule de verre flottante en bas.
 // La vidéo libmpv est dessinée SOUS cette interface (src/main.rs).
 // Sans vidéo : fond noir, petit panda au centre, barres visibles.
-// En lecture : barres masquées après 2,5 s, fondu 170 ms,
+// En lecture : barres masquées après 1,8 s, glissement 160 ms,
 // réapparition au mouvement de souris, jamais cliquables masquées.
 
 component Icon inherits Rectangle {
@@ -72,9 +72,10 @@ component PillButton inherits Rectangle {
     in property <length> icon-size: 22px;
     in property <bool> active: true;
     in property <bool> disc: false;
+    in property <string> hover-id;
     callback clicked;
     callback activity;
-    callback hover-changed(bool);
+    callback hover-changed(string, bool);
     width: disc ? 46px : 40px;
     height: disc ? 46px : 40px;
     border-radius: disc ? 23px : 12px;
@@ -91,11 +92,11 @@ component PillButton inherits Rectangle {
     touch := TouchArea {
         enabled: root.active;
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        clicked => { root.activity(); root.clicked(); }
         pointer-event(event) => {
             if (event.kind == PointerEventKind.move) { root.activity(); }
         }
-        changed has-hover => { root.hover-changed(self.has-hover); }
+        changed has-hover => { root.hover-changed(root.hover-id, self.has-hover); }
     }
 }
 
@@ -107,11 +108,12 @@ component ThumbSlider inherits Rectangle {
     in property <bool> active: true;
     in property <bool> blue: false;
     in-out property <bool> dragging: false;
+    in property <string> hover-id;
     callback dragged(float);
     callback released(float);
     callback cancelled;
     callback activity;
-    callback hover-changed(bool);
+    callback hover-changed(string, bool);
     height: 22px;
     private property <length> thumb-size: touch.pressed || touch.has-hover ? 15px : 12px;
     Rectangle {
@@ -160,9 +162,11 @@ component ThumbSlider inherits Rectangle {
                 root.activity();
             } else if (event.kind == PointerEventKind.up && root.dragging) {
                 root.dragging = false;
+                root.activity();
                 root.released(root.ratio);
             } else if (event.kind == PointerEventKind.cancel && root.dragging) {
                 root.dragging = false;
+                root.activity();
                 root.cancelled();
             }
         }
@@ -173,7 +177,7 @@ component ThumbSlider inherits Rectangle {
                 root.dragged(root.ratio);
             }
         }
-        changed has-hover => { root.hover-changed(self.has-hover); }
+        changed has-hover => { root.hover-changed(root.hover-id, self.has-hover); }
     }
 }
 
@@ -234,13 +238,15 @@ component UpdatePill inherits Rectangle {
     in property <bool> busy;
     in property <bool> active: true;
     callback clicked;
+    width: min(320px, layout.preferred-width);
     height: 36px;
+    clip: true;
     border-radius: 18px;
     background: touch.has-hover && !busy ? #2b3a55e6 : #1d2a42e6;
     border-width: 1px;
     border-color: #3b9bff66;
     animate background { duration: 140ms; }
-    HorizontalLayout {
+    layout := HorizontalLayout {
         padding-left: 15px; padding-right: 15px;
         spacing: 8px; alignment: center;
         Rectangle {
@@ -253,6 +259,7 @@ component UpdatePill inherits Rectangle {
             color: busy ? #a1a1aa : white;
             font-size: 13.5px; font-weight: 700;
             vertical-alignment: center;
+            overflow: elide;
         }
     }
     touch := TouchArea {
@@ -293,6 +300,9 @@ export component AppWindow inherits Window {
     in property <string> app-version: "";
     in-out property <string> update-status: "";
     in-out property <bool> update-busy: false;
+    private property <length> menu-content-height: 214px
+        + (audio-labels.length + subtitle-labels.length
+            + speed-labels.length) * 32px;
 
     callback open-file;
     callback play-pause;
@@ -309,10 +319,12 @@ export component AppWindow inherits Window {
     callback select-subtitle(int);
     callback select-speed(int);
     callback activity;
-    callback pill-hover-changed(bool);
+    callback pill-hover-changed(string, bool);
     callback key-pressed(string);
     callback check-update;
     callback soon;
+    callback video-clicked;
+    callback video-double-clicked;
 
     pure function fmt(seconds: float) -> string {
         let total = max(0, floor(seconds));
@@ -342,8 +354,9 @@ export component AppWindow inherits Window {
         Rectangle {
             background: root.playing ? transparent : #05070c;
 
-            // Zone film : mouvement réveille les barres, clic droit
-            // menu, clic gauche ferme le menu, double-clic plein écran.
+            // Zone film : mouvement réveille les barres, clic gauche
+            // play/pause (différé côté Rust pour laisser le double-clic
+            // plein écran gagner), clic droit menu, menu ouvert = fermer.
             bg-touch := TouchArea {
                 mouse-cursor: root.bars-visible ? MouseCursor.default : MouseCursor.none;
                 pointer-event(event) => {
@@ -352,12 +365,16 @@ export component AppWindow inherits Window {
                     } else if (event.kind == PointerEventKind.down
                         && event.button == PointerEventButton.right && root.playing) {
                         root.request-menu();
-                    } else if (event.kind == PointerEventKind.down
-                        && event.button == PointerEventButton.left && root.menu-open) {
-                        root.close-menu();
                     }
                 }
-                double-clicked => { root.toggle-fullscreen(); }
+                clicked => {
+                    if (root.menu-open) {
+                        root.close-menu();
+                    } else if (root.playing) {
+                        root.video-clicked();
+                    }
+                }
+                double-clicked => { root.video-double-clicked(); }
             }
 
             // Sans vidéo : petit panda au centre, clic = ouvrir.
@@ -411,11 +428,16 @@ export component AppWindow inherits Window {
             // Barre latérale gauche translucide.
             sidebar := Rectangle {
                 width: 208px; height: parent.height;
-                x: root.bars-visible ? 0px : -208px;
-                opacity: root.bars-visible ? 1 : 0;
-                animate x, opacity { duration: 170ms; easing: ease-out; }
+                x: root.bars-visible ? 0px : -210px;
+                animate x { duration: 160ms; easing: ease-out; }
                 background: #0d1420e6;
                 border-width: 1px; border-color: #ffffff14;
+                TouchArea {
+                    enabled: root.bars-visible;
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.move) { root.activity(); }
+                    }
+                }
                 VerticalLayout {
                     padding: 16px; padding-top: 72px; spacing: 4px;
                     SidebarItem { icon: "now"; label: "En cours"; selected: true; active: root.bars-visible; }
@@ -435,11 +457,16 @@ export component AppWindow inherits Window {
             // visible au survol / sans vidéo / en pause.
             topbar := Rectangle {
                 x: 208px; width: parent.width - 208px; height: 56px;
-                y: root.bars-visible ? 0px : -56px;
-                opacity: root.bars-visible ? 1 : 0;
-                animate y, opacity { duration: 170ms; easing: ease-out; }
+                y: root.bars-visible ? 0px : -58px;
+                animate y { duration: 160ms; easing: ease-out; }
                 background: #0a101ae0;
                 border-width: 1px; border-color: #ffffff14;
+                TouchArea {
+                    enabled: root.bars-visible;
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.move) { root.activity(); }
+                    }
+                }
                 HorizontalLayout {
                     padding-left: 18px; padding-right: 18px; spacing: 12px;
                     Image {
@@ -474,9 +501,8 @@ export component AppWindow inherits Window {
                 x: 232px; width: parent.width - 256px;
                 height: 88px;
                 y: parent.height - self.height - 20px
-                    + (root.bars-visible ? 0px : 24px);
-                opacity: root.bars-visible ? 1 : 0;
-                animate y, opacity { duration: 170ms; easing: ease-out; }
+                    + (root.bars-visible ? 0px : 112px);
+                animate y { duration: 160ms; easing: ease-out; }
                 border-radius: 18px;
                 background: #111826e0;
                 border-width: 1px; border-color: #ffffff26;
@@ -485,12 +511,13 @@ export component AppWindow inherits Window {
                     pointer-event(event) => {
                         if (event.kind == PointerEventKind.move) { root.activity(); }
                     }
-                    changed has-hover => { root.pill-hover-changed(self.has-hover); }
+                    changed has-hover => { root.pill-hover-changed("pill", self.has-hover); }
                 }
                 VerticalLayout {
                     padding-left: 18px; padding-right: 18px;
                     padding-top: 8px; padding-bottom: 8px; spacing: 2px;
                     seek-slider := ThumbSlider {
+                        hover-id: "seek";
                         blue: true;
                         active: root.bars-visible;
                         ratio <=> root.seek-ratio;
@@ -500,7 +527,7 @@ export component AppWindow inherits Window {
                         released(r) => { root.seek-released(r); }
                         cancelled => { root.seek-cancelled(); }
                         activity => { root.activity(); }
-                        hover-changed(h) => { root.pill-hover-changed(h); }
+                        hover-changed(id, h) => { root.pill-hover-changed(id, h); }
                     }
                     HorizontalLayout {
                         spacing: 6px;
@@ -519,56 +546,57 @@ export component AppWindow inherits Window {
                         }
                         Rectangle { }
                         PillButton {
-                            icon: "back10"; icon-size: 30px; width: 46px;
+                            icon: "back10"; hover-id: "back10"; icon-size: 30px; width: 46px;
                             active: root.bars-visible;
                             y: (parent.height - self.height) / 2;
                             clicked => { root.seek-relative(-10); }
                             activity => { root.activity(); }
-                            hover-changed(h) => { root.pill-hover-changed(h); }
+                            hover-changed(id, h) => { root.pill-hover-changed(id, h); }
                         }
                         PillButton {
-                            icon: "prev"; icon-size: 22px;
+                            icon: "prev"; hover-id: "prev"; icon-size: 22px;
                             active: root.bars-visible;
                             y: (parent.height - self.height) / 2;
                             clicked => { root.soon(); }
                             activity => { root.activity(); }
-                            hover-changed(h) => { root.pill-hover-changed(h); }
+                            hover-changed(id, h) => { root.pill-hover-changed(id, h); }
                         }
                         PillButton {
-                            icon: root.paused ? "play" : "pause";
+                            icon: root.paused ? "play" : "pause"; hover-id: "play-pause";
                             icon-size: 24px; disc: true;
                             active: root.bars-visible;
                             y: (parent.height - self.height) / 2;
                             clicked => { root.play-pause(); }
                             activity => { root.activity(); }
-                            hover-changed(h) => { root.pill-hover-changed(h); }
+                            hover-changed(id, h) => { root.pill-hover-changed(id, h); }
                         }
                         PillButton {
-                            icon: "next"; icon-size: 22px;
+                            icon: "next"; hover-id: "next"; icon-size: 22px;
                             active: root.bars-visible;
                             y: (parent.height - self.height) / 2;
                             clicked => { root.soon(); }
                             activity => { root.activity(); }
-                            hover-changed(h) => { root.pill-hover-changed(h); }
+                            hover-changed(id, h) => { root.pill-hover-changed(id, h); }
                         }
                         PillButton {
-                            icon: "fwd10"; icon-size: 30px; width: 46px;
+                            icon: "fwd10"; hover-id: "fwd10"; icon-size: 30px; width: 46px;
                             active: root.bars-visible;
                             y: (parent.height - self.height) / 2;
                             clicked => { root.seek-relative(10); }
                             activity => { root.activity(); }
-                            hover-changed(h) => { root.pill-hover-changed(h); }
+                            hover-changed(id, h) => { root.pill-hover-changed(id, h); }
                         }
                         Rectangle { }
                         PillButton {
-                            icon: root.volume > 0 && !root.muted ? "volume" : "volume-off";
+                            icon: root.volume > 0 && !root.muted ? "volume" : "volume-off"; hover-id: "mute";
                             active: root.bars-visible;
                             y: (parent.height - self.height) / 2;
                             clicked => { root.toggle-mute(); }
                             activity => { root.activity(); }
-                            hover-changed(h) => { root.pill-hover-changed(h); }
+                            hover-changed(id, h) => { root.pill-hover-changed(id, h); }
                         }
                         volume-slider := ThumbSlider {
+                            hover-id: "volume";
                             width: 72px;
                             active: root.bars-visible;
                             y: (parent.height - self.height) / 2;
@@ -577,56 +605,56 @@ export component AppWindow inherits Window {
                             dragged(r) => { root.volume-dragged(r); }
                             released(r) => { root.volume-dragged(r); }
                             activity => { root.activity(); }
-                            hover-changed(h) => { root.pill-hover-changed(h); }
+                            hover-changed(id, h) => { root.pill-hover-changed(id, h); }
                         }
                         PillButton {
-                            icon: "subtitles"; active: root.bars-visible;
+                            icon: "subtitles"; hover-id: "subtitles"; active: root.bars-visible;
                             y: (parent.height - self.height) / 2;
                             clicked => { root.request-menu(); }
                             activity => { root.activity(); }
-                            hover-changed(h) => { root.pill-hover-changed(h); }
+                            hover-changed(id, h) => { root.pill-hover-changed(id, h); }
                         }
                         PillButton {
-                            icon: "audio"; active: root.bars-visible;
+                            icon: "audio"; hover-id: "audio"; active: root.bars-visible;
                             y: (parent.height - self.height) / 2;
                             clicked => { root.request-menu(); }
                             activity => { root.activity(); }
-                            hover-changed(h) => { root.pill-hover-changed(h); }
+                            hover-changed(id, h) => { root.pill-hover-changed(id, h); }
                         }
                         PillButton {
-                            icon: "pip"; active: root.bars-visible;
+                            icon: "pip"; hover-id: "pip"; active: root.bars-visible;
                             y: (parent.height - self.height) / 2;
                             clicked => { root.soon(); }
                             activity => { root.activity(); }
-                            hover-changed(h) => { root.pill-hover-changed(h); }
+                            hover-changed(id, h) => { root.pill-hover-changed(id, h); }
                         }
                         PillButton {
-                            icon: "playlist"; active: root.bars-visible;
+                            icon: "playlist"; hover-id: "playlist"; active: root.bars-visible;
                             y: (parent.height - self.height) / 2;
                             clicked => { root.soon(); }
                             activity => { root.activity(); }
-                            hover-changed(h) => { root.pill-hover-changed(h); }
+                            hover-changed(id, h) => { root.pill-hover-changed(id, h); }
                         }
                         PillButton {
-                            icon: "folder"; active: root.bars-visible;
+                            icon: "folder"; hover-id: "folder"; active: root.bars-visible;
                             y: (parent.height - self.height) / 2;
                             clicked => { root.open-file(); }
                             activity => { root.activity(); }
-                            hover-changed(h) => { root.pill-hover-changed(h); }
+                            hover-changed(id, h) => { root.pill-hover-changed(id, h); }
                         }
                         PillButton {
-                            icon: "gear"; active: root.bars-visible;
+                            icon: "gear"; hover-id: "gear"; active: root.bars-visible;
                             y: (parent.height - self.height) / 2;
                             clicked => { root.request-menu(); }
                             activity => { root.activity(); }
-                            hover-changed(h) => { root.pill-hover-changed(h); }
+                            hover-changed(id, h) => { root.pill-hover-changed(id, h); }
                         }
                         PillButton {
-                            icon: "fullscreen"; active: root.bars-visible;
+                            icon: "fullscreen"; hover-id: "fullscreen"; active: root.bars-visible;
                             y: (parent.height - self.height) / 2;
                             clicked => { root.toggle-fullscreen(); }
                             activity => { root.activity(); }
-                            hover-changed(h) => { root.pill-hover-changed(h); }
+                            hover-changed(id, h) => { root.pill-hover-changed(id, h); }
                         }
                     }
                 }
@@ -636,9 +664,7 @@ export component AppWindow inherits Window {
             // vitesse, application.
             if root.menu-open && root.playing: Rectangle {
                 width: 330px;
-                height: min(560px, 214px
-                    + (audio-labels.length + subtitle-labels.length
-                        + speed-labels.length) * 32px);
+                height: min(560px, root.menu-content-height);
                 x: parent.width - self.width - 28px;
                 y: parent.height - self.height - 120px;
                 border-radius: 18px;
@@ -646,9 +672,7 @@ export component AppWindow inherits Window {
                 border-width: 1px; border-color: #ffffff2e;
                 TouchArea { } // clic sur la marge : ne ferme pas le menu
                 Flickable {
-                    content-height: 214px
-                        + (audio-labels.length + subtitle-labels.length
-                            + speed-labels.length) * 32px;
+                    content-height: root.menu-content-height;
                     VerticalLayout {
                         padding: 14px; spacing: 2px;
                         Text { text: "Audio"; color: #93a3b8; font-size: 12px; font-weight: 700; }

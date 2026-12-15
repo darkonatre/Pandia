@@ -269,3 +269,55 @@ fn parse_self_update_args() {
         None
     );
 }
+
+#[test]
+fn decision_mise_a_jour_compare_exe_code_et_github() {
+    use pandia_prototype::update::{decide, UpdateDecision};
+    let hash = "84077c347a890e374433273d85e86e1714961eda";
+    // Tout aligné.
+    assert_eq!(decide("84077c3", hash, hash), UpdateDecision::UpToDate);
+    // GitHub a avancé.
+    assert_eq!(
+        decide("84077c3", hash, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        UpdateDecision::PullAndBuild
+    );
+    // Cas réel 0.2.3 -> 0.2.4 : code téléchargé, exe ancien,
+    // HEAD local = origin/main. Recompiler, pas « Déjà à jour ».
+    assert_eq!(
+        decide("6daf723", hash, hash),
+        UpdateDecision::RebuildOnly
+    );
+    // Hash compilé inconnu : ne prouve rien, recompiler.
+    assert_eq!(decide("inconnu", hash, hash), UpdateDecision::RebuildOnly);
+    assert_eq!(decide("", hash, hash), UpdateDecision::RebuildOnly);
+}
+
+#[test]
+fn tasklist_pid_exact() {
+    use pandia_prototype::update::tasklist_contains_pid;
+    let output = "pandia-prototype.exe          4242 Console                    1    123 456 Ko";
+    assert!(tasklist_contains_pid(output, 4242));
+    // 424 ne doit pas matcher le pid 4242 ni la mémoire.
+    assert!(!tasklist_contains_pid(output, 424));
+    assert!(!tasklist_contains_pid("INFO: aucune tâche.", 4242));
+}
+
+#[test]
+fn resolution_outil_hors_path() {
+    use pandia_prototype::update::resolve_in;
+    let base = std::env::temp_dir().join(format!("pandia-tools-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let cargo = base.join("cargo.exe");
+    std::fs::write(&cargo, "").unwrap();
+    // PATH vide : l'emplacement connu de repli est utilisé.
+    assert_eq!(
+        resolve_in("cargo", Some(std::ffi::OsStr::new("")), &[cargo.clone()]),
+        cargo
+    );
+    // Introuvable partout : nom nu, l'erreur le dira clairement.
+    assert_eq!(
+        resolve_in("cargo", None, &[]),
+        std::path::PathBuf::from("cargo")
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}

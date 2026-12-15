@@ -322,7 +322,7 @@ pub fn track_command(kind: TrackKind, id: Option<i64>) -> Vec<String> {
 /// Auto-masquage de la pilule : seulement en lecture active, après
 /// le délai d'inactivité, jamais en pause, menu ouvert, souris sur
 /// la pilule ou pendant un glissement de poignée.
-pub const PILL_HIDE_AFTER_MS: u64 = 2500;
+pub const PILL_HIDE_AFTER_MS: u64 = 1800;
 
 pub fn should_hide_pill(
     idle_ms: u64,
@@ -565,8 +565,8 @@ mod tests {
 
     #[test]
     fn auto_masquage_pilule() {
-        assert!(should_hide_pill(2500, true, false, false, false, false));
-        assert!(!should_hide_pill(2499, true, false, false, false, false));
+        assert!(should_hide_pill(1800, true, false, false, false, false));
+        assert!(!should_hide_pill(1799, true, false, false, false, false));
         assert!(!should_hide_pill(9999, true, true, false, false, false)); // pause
         assert!(!should_hide_pill(9999, true, false, true, false, false)); // menu
         assert!(!should_hide_pill(9999, true, false, false, true, false)); // souris dessus

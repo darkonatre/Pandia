@@ -48,11 +48,16 @@ extern "C" fn on_mpv_frame(userdata: *mut std::ffi::c_void) {
     }
 }
 
+const SOON_NOTICE: &str = "Bientôt";
+
 /// État d'interface qui ne vit pas dans Slint.
 struct UiState {
     last_activity: Instant,
     dragging: bool,
-    pill_hover_count: i32,
+    pill_hover_sources: Vec<String>,
+    menu_closed_by_click_at: Option<Instant>,
+    pending_speed_reset: bool,
+    tick_count: u64,
     previous_volume: f64,
     muted: bool,
     ended: bool,
@@ -66,7 +71,10 @@ impl UiState {
         UiState {
             last_activity: Instant::now(),
             dragging: false,
-            pill_hover_count: 0,
+            pill_hover_sources: Vec::new(),
+            menu_closed_by_click_at: None,
+            pending_speed_reset: false,
+            tick_count: 0,
             previous_volume: 100.0,
             muted: false,
             ended: false,
@@ -78,7 +86,7 @@ impl UiState {
 
     fn wake(&mut self, app: &AppWindow) {
         // Toute action efface la notice éphémère « Bientôt ».
-        if app.get_notice() == "Bientôt" {
+        if app.get_notice() == SOON_NOTICE {
             app.set_notice("".into());
             self.notice_until = None;
         }
@@ -129,6 +137,35 @@ fn refresh_tracks(app: &AppWindow, player: &Option<mpv::Mpv>, state: &mut UiStat
     app.set_subtitle_selected(subtitle_selected);
 }
 
+/// Sélectionne une piste audio ou sous-titres et ferme le menu.
+fn select_track(
+    app: &AppWindow,
+    player: &Option<mpv::Mpv>,
+    state: &mut UiState,
+    kind: logic::TrackKind,
+    index: i32,
+) {
+    let id = match kind {
+        logic::TrackKind::Audio => state
+            .audio_ids
+            .get(index as usize)
+            .copied()
+            .map(Some),
+        logic::TrackKind::Subtitle => state.subtitle_ids.get(index as usize).copied(),
+        logic::TrackKind::Other => None,
+    };
+    if let (Some(id), Some(m)) = (id, player.as_ref()) {
+        m.command_owned(&logic::track_command(kind, id));
+        match kind {
+            logic::TrackKind::Audio => app.set_audio_selected(index),
+            logic::TrackKind::Subtitle => app.set_subtitle_selected(index),
+            logic::TrackKind::Other => {}
+        }
+    }
+    app.set_menu_open(false);
+    state.wake(app);
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Mode assistant de mise à jour : copie temporaire de Pandia,
     // aucune fenêtre, elle tire, compile et relance (voir update.rs).
@@ -145,6 +182,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.set_app_version(
         format!("{} ({})", env!("CARGO_PKG_VERSION"), env!("PANDIA_GIT_HASH")).into(),
     );
+    // Échec de mise à jour récent : le dire tout de suite, le
+    // bouton sait reproposer la recompilation (voir update.rs).
+    if let Some(notice) = update::last_failure_notice() {
+        app.set_update_status(notice.into());
+    }
     let ui: Rc<RefCell<UiState>> = Rc::new(RefCell::new(UiState::new()));
 
     // libmpv est optionnel au démarrage : sans DLL, le lecteur s'affiche
@@ -158,6 +200,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Rendu vidéo sous l'interface Slint.
     {
         let player = player.clone();
+        // Fuite volontaire : le callback mpv peut être appelé depuis
+        // un autre thread pendant toute la durée de vie du lecteur.
+        // Cette unique allocation n'est jamais libérée, ce qui évite
+        // tout use-after-free si mpv survit à la fenêtre.
         let weak_box = Box::new(app.as_weak());
         let weak_ptr = Box::into_raw(weak_box) as *mut std::ffi::c_void;
         let weak = app.as_weak();
@@ -204,10 +250,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             if let Some(m) = player.borrow().as_ref() {
+                // Vitesse normale avant et après loadfile, puis
+                // réaffirmée par le tick jusqu'à durée connue :
+                // le chargement asynchrone ne doit pas la désynchroniser.
+                m.set_speed(1.0);
                 m.load(&path);
-                m.command_owned(&logic::speed_command(1.0));
+                m.set_speed(1.0);
                 m.set_paused(false);
-                ui.borrow_mut().ended = false;
+                {
+                    let mut ui = ui.borrow_mut();
+                    ui.ended = false;
+                    ui.pending_speed_reset = true;
+                    ui.pill_hover_sources.clear();
+                }
                 app.set_playing(true);
                 app.set_paused(false);
                 app.set_menu_open(false);
@@ -260,12 +315,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         open_path(path);
     }
 
+    // Clic vidéo différé, créé avant toggle_pause pour que
+    // Espace / bouton annulent un clic simple en attente.
+    let click_timer = Rc::new(Timer::default());
+
     // Lecture / pause (bouton et touche Espace partagent ce chemin).
     let toggle_pause = {
         let player = player.clone();
         let ui = ui.clone();
         let weak = app.as_weak();
+        let click_timer = click_timer.clone();
         move || {
+            click_timer.stop();
             if let (Some(app), Some(m)) = (weak.upgrade(), player.borrow().as_ref()) {
                 if !app.get_playing() {
                     return;
@@ -428,6 +489,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.on_toggle_fullscreen(move || toggle_fullscreen());
     }
 
+    // Clic gauche sur le film : play/pause différé de 220 ms pour
+    // laisser le double-clic plein écran annuler l'action simple.
+    {
+        let click_timer = click_timer.clone();
+        let toggle_pause = toggle_pause.clone();
+        let ui = ui.clone();
+        let weak = app.as_weak();
+        app.on_video_clicked(move || {
+            if let Some(app) = weak.upgrade() {
+                ui.borrow_mut().wake(&app);
+            }
+            let toggle_pause = toggle_pause.clone();
+            click_timer.start(TimerMode::SingleShot, Duration::from_millis(220), move || {
+                toggle_pause();
+            });
+        });
+    }
+    {
+        let click_timer = click_timer.clone();
+        let toggle_fullscreen = toggle_fullscreen.clone();
+        let ui = ui.clone();
+        app.on_video_double_clicked(move || {
+            click_timer.stop();
+            // Premier clic ayant fermé le menu : pas de plein écran.
+            let mut ui = ui.borrow_mut();
+            if ui
+                .menu_closed_by_click_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(400))
+            {
+                ui.menu_closed_by_click_at = None;
+                return;
+            }
+            drop(ui);
+            toggle_fullscreen();
+        });
+    }
+
     // Menu engrenage / clic droit : pistes relues à chaque ouverture,
     // donc toujours à jour (film chargé, piste changée…).
     {
@@ -448,10 +546,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
+        let ui = ui.clone();
         let weak = app.as_weak();
         app.on_close_menu(move || {
             if let Some(app) = weak.upgrade() {
                 app.set_menu_open(false);
+                let mut ui = ui.borrow_mut();
+                ui.menu_closed_by_click_at = Some(Instant::now());
+                ui.wake(&app);
             }
         });
     }
@@ -460,17 +562,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ui = ui.clone();
         let weak = app.as_weak();
         app.on_select_audio(move |index| {
-            if let (Some(app), Some(m)) = (weak.upgrade(), player.borrow().as_ref()) {
-                let mut ui = ui.borrow_mut();
-                if let Some(id) = ui.audio_ids.get(index as usize) {
-                    m.command_owned(&logic::track_command(
-                        logic::TrackKind::Audio,
-                        Some(*id),
-                    ));
-                    app.set_audio_selected(index);
-                }
-                app.set_menu_open(false);
-                ui.wake(&app);
+            if let Some(app) = weak.upgrade() {
+                select_track(
+                    &app,
+                    &player.borrow(),
+                    &mut ui.borrow_mut(),
+                    logic::TrackKind::Audio,
+                    index,
+                );
             }
         });
     }
@@ -479,17 +578,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ui = ui.clone();
         let weak = app.as_weak();
         app.on_select_subtitle(move |index| {
-            if let (Some(app), Some(m)) = (weak.upgrade(), player.borrow().as_ref()) {
-                let mut ui = ui.borrow_mut();
-                if let Some(id) = ui.subtitle_ids.get(index as usize) {
-                    m.command_owned(&logic::track_command(
-                        logic::TrackKind::Subtitle,
-                        *id,
-                    ));
-                    app.set_subtitle_selected(index);
-                }
-                app.set_menu_open(false);
-                ui.wake(&app);
+            if let Some(app) = weak.upgrade() {
+                select_track(
+                    &app,
+                    &player.borrow(),
+                    &mut ui.borrow_mut(),
+                    logic::TrackKind::Subtitle,
+                    index,
+                );
             }
         });
     }
@@ -499,10 +595,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         app.on_select_speed(move |index| {
             if let (Some(app), Some(m)) = (weak.upgrade(), player.borrow().as_ref()) {
-                m.command_owned(&logic::speed_command(logic::speed_at(index)));
+                m.set_speed(logic::speed_at(index));
                 app.set_speed_selected(index);
                 app.set_menu_open(false);
-                ui.borrow_mut().wake(&app);
+                let mut ui = ui.borrow_mut();
+                ui.pending_speed_reset = false;
+                ui.wake(&app);
             }
         });
     }
@@ -517,7 +615,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(app) = weak.upgrade() {
                 let mut ui = ui.borrow_mut();
                 ui.wake(&app);
-                app.set_notice("Bientôt".into());
+                app.set_notice(SOON_NOTICE.into());
                 ui.notice_until = Some(Instant::now() + Duration::from_secs(3));
             }
         });
@@ -536,12 +634,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let ui = ui.clone();
         let weak = app.as_weak();
-        app.on_pill_hover_changed(move |hovered| {
+        app.on_pill_hover_changed(move |source, hovered| {
             if let Some(app) = weak.upgrade() {
                 let mut ui = ui.borrow_mut();
-                ui.pill_hover_count = (ui.pill_hover_count + if hovered { 1 } else { -1 }).max(0);
+                // Sources dédupliquées : un true répété ou un false
+                // perdu ne fait plus dériver un compteur.
                 if hovered {
+                    if !ui.pill_hover_sources.iter().any(|s| s == source.as_str()) {
+                        ui.pill_hover_sources.push(source.to_string());
+                    }
                     ui.wake(&app);
+                } else {
+                    ui.pill_hover_sources.retain(|s| s != source.as_str());
                 }
             }
         });
@@ -609,11 +713,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         "Dépôt Pandia introuvable : mise à jour impossible depuis cet emplacement."
                             .to_string()
                     })
-                    .and_then(|repo| update::update_available(&repo).map(|a| (repo, a)));
+                    .and_then(|repo| {
+                        update::update_decision(&repo, env!("PANDIA_GIT_HASH"))
+                            .map(|d| (repo, d))
+                    });
                 match checked {
-                    Ok((_, false)) => set(false, "Déjà à jour.".into()),
-                    Ok((repo, true)) => {
-                        set(true, "Mise à jour en cours, Pandia va redémarrer…".into());
+                    Ok((_, update::UpdateDecision::UpToDate)) => {
+                        set(false, "Déjà à jour.".into())
+                    }
+                    Ok((repo, decision)) => {
+                        set(
+                            true,
+                            if decision == update::UpdateDecision::RebuildOnly {
+                                "Recompilation de la version téléchargée, Pandia va redémarrer…"
+                                    .into()
+                            } else {
+                                "Mise à jour en cours, Pandia va redémarrer…".into()
+                            },
+                        );
                         match update::spawn_updater(&repo) {
                             Ok(()) => {
                                 let _ = slint::invoke_from_event_loop(|| { let _ = slint::quit_event_loop(); });
@@ -628,7 +745,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Position / durée + auto-masquage : interrogation légère,
-    // 4 fois par seconde, uniquement pendant la lecture.
+    // complète seulement en lecture active. Hors lecture, pause
+    // ou fin de fichier : notice, durée manquante et EOF seulement.
     let timer = Timer::default();
     {
         let player = player.clone();
@@ -638,27 +756,86 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(app) = weak.upgrade() else { return };
             {
                 let mut ui = ui.borrow_mut();
+                ui.tick_count = ui.tick_count.wrapping_add(1);
                 if ui.notice_until.is_some_and(|t| Instant::now() >= t) {
                     ui.notice_until = None;
-                    if app.get_notice() == "Bientôt" {
+                    if app.get_notice() == SOON_NOTICE {
                         app.set_notice("".into());
                     }
+                }
+                // Anti-blocage survol : souris immobile sur la pilule
+                // depuis 10 s, on oublie les sources de survol.
+                if !ui.pill_hover_sources.is_empty()
+                    && ui.last_activity.elapsed() >= Duration::from_secs(10)
+                {
+                    ui.pill_hover_sources.clear();
                 }
             }
             if !app.get_playing() {
                 return;
             }
+            if ui.borrow().ended {
+                // Fin de fichier : position et seek restent à la fin,
+                // le tick ne les fait jamais repartir en arrière.
+                if !app.get_bars_visible() {
+                    app.set_bars_visible(true);
+                }
+                return;
+            }
+            if app.get_paused() {
+                if let Some(m) = player.borrow().as_ref() {
+                    if app.get_duration() == 0.0 {
+                        if let Some(dur) = m.property_f64("duration") {
+                            app.set_duration(logic::sanitize_seconds(dur) as f32);
+                        }
+                    }
+                    if ui.borrow().pending_speed_reset {
+                        m.set_speed(1.0);
+                        if app.get_duration() > 0.0 {
+                            ui.borrow_mut().pending_speed_reset = false;
+                        }
+                    }
+                    if m.property_flag("eof-reached") {
+                        let mut ui = ui.borrow_mut();
+                        ui.ended = true;
+                        ui.pending_speed_reset = false;
+                        app.set_bars_visible(true);
+                        app.set_position(app.get_duration());
+                        app.set_seek_ratio(1.0);
+                        app.set_notice(
+                            "Lecture terminée — Espace pour relire, Ctrl+O pour ouvrir un autre fichier."
+                                .into(),
+                        );
+                    }
+                }
+                if !app.get_bars_visible() {
+                    app.set_bars_visible(true); // jamais masquée en pause
+                }
+                return;
+            }
+            // Lecture active uniquement à partir d'ici.
             if let Some(m) = player.borrow().as_ref() {
                 if let Some(pos) = m.property_f64("time-pos") {
                     app.set_position(logic::sanitize_seconds(pos) as f32);
                 }
-                if let Some(dur) = m.property_f64("duration") {
-                    app.set_duration(logic::sanitize_seconds(dur) as f32);
+                // Durée relue seulement si inconnue, puis 1 fois/s.
+                if app.get_duration() == 0.0 || ui.borrow().tick_count % 4 == 0 {
+                    if let Some(dur) = m.property_f64("duration") {
+                        app.set_duration(logic::sanitize_seconds(dur) as f32);
+                    }
+                }
+                if ui.borrow().pending_speed_reset {
+                    m.set_speed(1.0);
+                    if app.get_duration() > 0.0 {
+                        ui.borrow_mut().pending_speed_reset = false;
+                    }
                 }
                 // Fin de fichier : état cohérent, barres visibles,
                 // Espace relit, dossier/Ctrl+O ouvre autre chose.
-                if m.property_flag("eof-reached") && !ui.borrow().ended {
-                    ui.borrow_mut().ended = true;
+                if m.property_flag("eof-reached") {
+                    let mut ui = ui.borrow_mut();
+                    ui.ended = true;
+                    ui.pending_speed_reset = false;
                     m.set_paused(true);
                     app.set_paused(true);
                     app.set_bars_visible(true);
@@ -668,10 +845,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         "Lecture terminée — Espace pour relire, Ctrl+O pour ouvrir un autre fichier."
                             .into(),
                     );
+                    return;
                 }
             }
-            let ui = ui.borrow();
-            if !ui.dragging && app.get_duration() > 0.0 {
+            let (dragging, idle_ms, hovered) = {
+                let ui = ui.borrow();
+                (
+                    ui.dragging,
+                    ui.last_activity.elapsed().as_millis() as u64,
+                    !ui.pill_hover_sources.is_empty(),
+                )
+            };
+            if !dragging && app.get_duration() > 0.0 {
                 app.set_seek_ratio(
                     logic::progress_ratio(
                         app.get_position() as f64,
@@ -679,17 +864,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ) as f32,
                 );
             }
-            if app.get_paused() && !app.get_bars_visible() {
-                app.set_bars_visible(true); // jamais masquée en pause
-            } else if logic::should_hide_pill(
-                ui.last_activity.elapsed().as_millis() as u64,
+            if logic::should_hide_pill(
+                idle_ms,
                 true,
-                app.get_paused(),
+                false,
                 app.get_menu_open(),
-                ui.pill_hover_count > 0,
-                ui.dragging,
+                hovered,
+                dragging,
             ) {
                 app.set_bars_visible(false);
+                // Les zones masquées ne signaleront pas toujours
+                // leur false : repartir d'un survol propre.
+                ui.borrow_mut().pill_hover_sources.clear();
             }
         });
     }

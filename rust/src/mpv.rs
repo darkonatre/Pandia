@@ -281,6 +281,19 @@ impl Mpv {
         };
     }
 
+    pub fn set_speed(&self, speed: f64) {
+        let name = CString::new("speed").unwrap();
+        let mut value = if speed.is_finite() && speed > 0.0 { speed } else { 1.0 };
+        unsafe {
+            (self.api.set_property)(
+                self.handle,
+                name.as_ptr(),
+                FORMAT_DOUBLE,
+                &mut value as *mut _ as *mut c_void,
+            )
+        };
+    }
+
     pub fn set_volume(&self, volume: f64) {
         let name = CString::new("volume").unwrap();
         let mut value = crate::logic::clamp_volume(volume);

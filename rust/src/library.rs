@@ -7,7 +7,7 @@
 //! un cache `%APPDATA%\Pandia\posters`. Stockage JSON maison dans
 //! `%APPDATA%\Pandia\library.json` sous Windows.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -157,19 +157,31 @@ pub fn poster_cache_dir() -> Option<PathBuf> {
 /// Extensions jpg/jpeg/png/webp, casse indifférente sur Windows.
 pub fn find_local_poster(video: &Path) -> Option<PathBuf> {
     let parent = video.parent()?;
-    let stem = video.file_stem()?.to_string_lossy().into_owned();
-    let mut stems = vec![stem.clone(), format!("{stem}-poster"), format!("{stem}.poster")];
-    stems.extend(["poster", "cover", "folder"].iter().map(|s| s.to_string()));
+    let stem = video.file_stem()?.to_string_lossy();
+    let stems = [
+        stem.clone(),
+        format!("{stem}-poster").into(),
+        format!("{stem}.poster").into(),
+        "poster".into(),
+        "cover".into(),
+        "folder".into(),
+    ];
     for candidate_stem in &stems {
         for ext in POSTER_EXTENSIONS {
             let candidate = parent.join(format!("{candidate_stem}.{ext}"));
             if candidate.is_file() {
                 return Some(candidate);
             }
-            // Variante extension en majuscules (systèmes sensibles).
-            let upper = parent.join(format!("{candidate_stem}.{}", ext.to_ascii_uppercase()));
-            if upper.is_file() {
-                return Some(upper);
+            // Variante extension en majuscules seulement hors
+            // Windows : son système de fichiers est insensible à
+            // la casse, chaque stat supplémentaire est du disque
+            // lu pour rien (24 candidats par film sans affiche).
+            if !cfg!(windows) {
+                let upper =
+                    parent.join(format!("{candidate_stem}.{}", ext.to_ascii_uppercase()));
+                if upper.is_file() {
+                    return Some(upper);
+                }
             }
         }
     }
@@ -225,7 +237,8 @@ pub fn poster_for_video(path: &str) -> Option<String> {
 fn entry_for(
     path: &Path,
     source: &str,
-    store: &Store,
+    favorite: bool,
+    resume: Option<f64>,
     poster_cache: Option<&Path>,
 ) -> LibraryEntry {
     let path_string = path.to_string_lossy().into_owned();
@@ -241,8 +254,8 @@ fn entry_for(
         title_detail: parts.detail,
         poster_path: cached_poster(path, poster_cache)
             .map(|p| p.to_string_lossy().into_owned()),
-        favorite: store.is_favorite(&path_string),
-        resume: store.resume_position(&path_string),
+        favorite,
+        resume,
         path: path_string,
         detail,
     }
@@ -272,10 +285,10 @@ impl ScanBudget {
 /// extensions vidéo connues, dossiers cachés ignorés.
 fn scan_dir(
     dir: &Path,
-    source: &str,
+    source: &std::rc::Rc<str>,
     depth: usize,
     budget: &mut ScanBudget,
-    out: &mut Vec<(PathBuf, String)>,
+    out: &mut Vec<(PathBuf, std::rc::Rc<str>)>,
 ) {
     if depth > MAX_DEPTH || budget.exhausted(out.len()) {
         return;
@@ -291,14 +304,17 @@ fn scan_dir(
         }
         budget.items += 1;
         let path = item.path();
-        let name = item.file_name().to_string_lossy().into_owned();
+        let file_name = item.file_name();
+        let name = file_name.to_string_lossy();
         if name.starts_with('.') || name.starts_with('$') {
             continue;
         }
         match item.file_type() {
             Ok(kind) if kind.is_dir() => dirs.push(path),
             Ok(kind) if kind.is_file() && logic::is_supported_video(&path) => {
-                out.push((path, source.to_string()));
+                // Source partagée par tout le dossier scanné,
+                // pas une copie de chaîne par film trouvé.
+                out.push((path, source.clone()));
             }
             _ => {}
         }
@@ -340,7 +356,7 @@ fn list_section_inner(
     downloads: Option<&Path>,
     poster_cache: Option<&Path>,
 ) -> Vec<LibraryEntry> {
-    let mut found: Vec<(PathBuf, String)> = Vec::new();
+    let mut found: Vec<(PathBuf, std::rc::Rc<str>)> = Vec::new();
     let mut budget = ScanBudget::new();
     match section {
         Section::Library => {
@@ -356,13 +372,13 @@ fn list_section_inner(
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "Bibliothèque".to_string());
-                scan_dir(dir, &source, 0, &mut budget, &mut found);
+                scan_dir(dir, &source.into(), 0, &mut budget, &mut found);
             } else {
                 if let Some(dir) = videos {
-                    scan_dir(dir, "Vidéos", 0, &mut budget, &mut found);
+                    scan_dir(dir, &"Vidéos".into(), 0, &mut budget, &mut found);
                 }
                 if let Some(dir) = downloads {
-                    scan_dir(dir, "Téléchargements", 0, &mut budget, &mut found);
+                    scan_dir(dir, &"Téléchargements".into(), 0, &mut budget, &mut found);
                 }
             }
         }
@@ -381,23 +397,45 @@ fn list_section_inner(
                     .and_then(|p| p.file_name())
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "Favoris".to_string());
-                found.push((path, source));
+                found.push((path, source.into()));
             }
         }
     }
+    // Favoris et reprises indexés une fois par clé normalisée :
+    // sans cela, chaque film rescannait les deux listes en
+    // renormalisant chaque chemin à chaque comparaison.
+    let favorite_keys: HashSet<String> =
+        store.favorites.iter().map(|f| path_key(f)).collect();
+    let mut resume_by_key: HashMap<String, Option<f64>> = HashMap::new();
+    for (path, position, duration) in &store.resume {
+        // Première reprise du chemin, comme Store::resume_position.
+        resume_by_key
+            .entry(path_key(path))
+            .or_insert_with(|| useful_resume(*position, *duration));
+    }
     // Dédoublonnage aux séparateurs, casse et accents près.
     let mut seen = HashSet::new();
-    let mut entries: Vec<LibraryEntry> = found
-        .into_iter()
-        .filter(|(path, _)| seen.insert(path_key(&path.to_string_lossy())))
-        .map(|(path, source)| {
-            entry_for(&path, &source, store, poster_cache)
-        })
-        .collect();
+    let mut entries: Vec<LibraryEntry> = Vec::new();
+    for (path, source) in found {
+        let key = path_key(&path.to_string_lossy());
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        entries.push(entry_for(
+            &path,
+            &source,
+            favorite_keys.contains(&key),
+            resume_by_key.get(&key).copied().flatten(),
+            poster_cache,
+        ));
+    }
+    // Tri insensible à la casse sans allouer deux chaînes
+    // minuscules à chaque comparaison.
     entries.sort_by(|a, b| {
         a.title
-            .to_lowercase()
-            .cmp(&b.title.to_lowercase())
+            .chars()
+            .flat_map(char::to_lowercase)
+            .cmp(b.title.chars().flat_map(char::to_lowercase))
             .then_with(|| a.path.cmp(&b.path))
     });
     entries
@@ -454,13 +492,33 @@ impl Store {
             .and_then(|(_, position, duration)| useful_resume(*position, *duration))
     }
 
-    /// Enregistre (ou efface si inutile / fini) la reprise d'un film.
-    pub fn set_resume(&mut self, path: &str, position: f64, duration: f64) {
+    /// Enregistre (ou efface si inutile / fini) la reprise d'un
+    /// film. Renvoie vrai seulement si le stockage a changé :
+    /// en pause, la même position revient toutes les 5 s et ne
+    /// doit pas réécrire library.json à chaque passage.
+    pub fn set_resume(&mut self, path: &str, position: f64, duration: f64) -> bool {
+        let existing = self
+            .resume
+            .iter()
+            .find(|(p, _, _)| same_path(p, path));
+        match (existing, useful_resume(position, duration)) {
+            (Some((_, old_position, old_duration)), Some(_))
+                if *old_position == position
+                    && *old_duration == duration
+                    && self.resume.iter().filter(|(p, _, _)| same_path(p, path)).count()
+                        == 1 =>
+            {
+                return false;
+            }
+            (None, None) => return false,
+            _ => {}
+        }
         self.resume
             .retain(|(p, _, _)| !same_path(p, path));
         if useful_resume(position, duration).is_some() {
             self.resume.push((path.to_string(), position, duration));
         }
+        true
     }
 
     pub fn clear_resume(&mut self, path: &str) {
@@ -682,7 +740,12 @@ fn parse_value(chars: &[char], pos: &mut usize, depth: usize) -> Option<Json> {
 
 fn parse_literal(chars: &[char], pos: &mut usize, literal: &str, value: Json) -> Option<Json> {
     let end = *pos + literal.len();
-    if chars.get(*pos..end).map(|s| s.iter().collect::<String>()) == Some(literal.to_string()) {
+    // Comparaison caractère par caractère, sans allouer ni la
+    // tranche lue ni une copie du littéral attendu.
+    if chars
+        .get(*pos..end)
+        .is_some_and(|s| s.iter().copied().eq(literal.chars()))
+    {
         *pos = end;
         Some(value)
     } else {
@@ -798,10 +861,14 @@ mod tests {
         assert!(same_path("D:\\Films\\Œuvre.mkv", "d:/films/oeuvre.mkv"));
         assert!(!same_path("D:\\Films\\A.mkv", "D:\\Films\\B.mkv"));
         assert!(!store.toggle_favorite("D:\\Films\\Clayface.mkv"));
-        store.set_resume("D:\\Films\\Clayface.mkv", 1200.0, 6509.0);
+        assert!(store.set_resume("D:\\Films\\Clayface.mkv", 1200.0, 6509.0));
+        // Même position en pause : aucun changement, pas de
+        // réécriture du fichier toutes les 5 s.
+        assert!(!store.set_resume("D:\\Films\\Clayface.mkv", 1200.0, 6509.0));
         assert_eq!(store.resume_position("D:\\Films\\Clayface.mkv"), Some(1200.0));
         // Quasi fini : la reprise est effacée.
-        store.set_resume("D:\\Films\\Clayface.mkv", 6490.0, 6509.0);
+        assert!(store.set_resume("D:\\Films\\Clayface.mkv", 6490.0, 6509.0));
+        assert!(!store.set_resume("D:\\Films\\Clayface.mkv", 6490.0, 6509.0));
         assert_eq!(store.resume_position("D:\\Films\\Clayface.mkv"), None);
     }
 
@@ -894,7 +961,7 @@ mod tests {
         }
         let mut budget = ScanBudget { dirs: 0, items: 0, max_dirs: 5, max_items: 1000 };
         let mut found = Vec::new();
-        scan_dir(&empty, "Vidéos", 0, &mut budget, &mut found);
+        scan_dir(&empty, &"Vidéos".into(), 0, &mut budget, &mut found);
         assert!(found.is_empty());
         assert!(budget.dirs <= 6, "dossiers visités bornés : {}", budget.dirs);
         let _ = std::fs::remove_dir_all(&base);

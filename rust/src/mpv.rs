@@ -78,13 +78,13 @@ struct Api {
     render_set_callback: FnRenderSetCallback,
 }
 
-/// Essaie de charger la DLL depuis ces chemins, sans créer de lecteur.
-/// Erreur propre et lisible si aucun chemin ne marche (testable partout).
-pub fn check_dll(candidates: &[std::path::PathBuf]) -> Result<(), String> {
+/// Charge la DLL depuis le premier chemin qui marche. Erreur
+/// propre et lisible si aucun ne marche.
+fn load_library(candidates: &[std::path::PathBuf]) -> Result<libloading::Library, String> {
     let mut last_err = String::new();
     for path in candidates {
         match unsafe { libloading::Library::new(path) } {
-            Ok(_lib) => return Ok(()),
+            Ok(lib) => return Ok(lib),
             Err(e) => last_err = format!("{}: {e}", path.display()),
         }
     }
@@ -99,44 +99,31 @@ fn load_api() -> Result<Api, String> {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|d| d.to_path_buf()));
-    let candidates = crate::logic::dll_candidates(exe_dir.as_deref());
-
-    let mut last_err = String::new();
-    for path in &candidates {
-        match unsafe { libloading::Library::new(path) } {
-            Ok(lib) => {
-                macro_rules! sym {
-                    ($name:literal) => {{
-                        let s: libloading::Symbol<_> = unsafe {
-                            lib.get($name)
-                                .map_err(|e| format!("symbole {} introuvable: {e}", stringify!($name)))?
-                        };
-                        *s
-                    }};
-                }
-                return Ok(Api {
-                    create: sym!(b"mpv_create\0"),
-                    initialize: sym!(b"mpv_initialize\0"),
-                    set_option_string: sym!(b"mpv_set_option_string\0"),
-                    command: sym!(b"mpv_command\0"),
-                    set_property: sym!(b"mpv_set_property\0"),
-                    get_property: sym!(b"mpv_get_property\0"),
-                    terminate_destroy: sym!(b"mpv_terminate_destroy\0"),
-                    free: sym!(b"mpv_free\0"),
-                    render_create: sym!(b"mpv_render_context_create\0"),
-                    render: sym!(b"mpv_render_context_render\0"),
-                    render_free: sym!(b"mpv_render_context_free\0"),
-                    render_set_callback: sym!(b"mpv_render_context_set_update_callback\0"),
-                    _lib: lib,
-                });
-            }
-            Err(e) => last_err = format!("{}: {e}", path.display()),
-        }
+    let lib = load_library(&crate::logic::dll_candidates(exe_dir.as_deref()))?;
+    macro_rules! sym {
+        ($name:literal) => {{
+            let s: libloading::Symbol<_> = unsafe {
+                lib.get($name)
+                    .map_err(|e| format!("symbole {} introuvable: {e}", stringify!($name)))?
+            };
+            *s
+        }};
     }
-    Err(format!(
-        "libmpv-2.dll introuvable ({last_err}). Place-la à côté de l'exécutable \
-         ou dans le dossier du prototype (voir README)."
-    ))
+    Ok(Api {
+        create: sym!(b"mpv_create\0"),
+        initialize: sym!(b"mpv_initialize\0"),
+        set_option_string: sym!(b"mpv_set_option_string\0"),
+        command: sym!(b"mpv_command\0"),
+        set_property: sym!(b"mpv_set_property\0"),
+        get_property: sym!(b"mpv_get_property\0"),
+        terminate_destroy: sym!(b"mpv_terminate_destroy\0"),
+        free: sym!(b"mpv_free\0"),
+        render_create: sym!(b"mpv_render_context_create\0"),
+        render: sym!(b"mpv_render_context_render\0"),
+        render_free: sym!(b"mpv_render_context_free\0"),
+        render_set_callback: sym!(b"mpv_render_context_set_update_callback\0"),
+        _lib: lib,
+    })
 }
 
 /// Résolution des fonctions OpenGL pour mpv (wglGetProcAddress + opengl32).
@@ -255,70 +242,57 @@ impl Mpv {
         self.command_owned(&crate::logic::load_command(path));
     }
 
-    pub fn set_paused(&self, paused: bool) {
-        let name = CString::new("pause").unwrap();
-        let mut value: c_int = if paused { 1 } else { 0 };
+    fn set_property<T>(&self, name: &str, format: c_int, value: &mut T) {
+        let Ok(name) = CString::new(name) else { return };
         unsafe {
             (self.api.set_property)(
                 self.handle,
                 name.as_ptr(),
-                FORMAT_FLAG,
-                &mut value as *mut _ as *mut c_void,
+                format,
+                value as *mut _ as *mut c_void,
             )
         };
+    }
+
+    fn set_flag(&self, name: &str, enabled: bool) {
+        let mut value: c_int = if enabled { 1 } else { 0 };
+        self.set_property(name, FORMAT_FLAG, &mut value);
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.set_flag("pause", paused);
     }
 
     pub fn set_muted(&self, muted: bool) {
-        let name = CString::new("mute").unwrap();
-        let mut value: c_int = if muted { 1 } else { 0 };
-        unsafe {
-            (self.api.set_property)(
-                self.handle,
-                name.as_ptr(),
-                FORMAT_FLAG,
-                &mut value as *mut _ as *mut c_void,
-            )
-        };
+        self.set_flag("mute", muted);
     }
 
     pub fn set_speed(&self, speed: f64) {
-        let name = CString::new("speed").unwrap();
         let mut value = if speed.is_finite() && speed > 0.0 { speed } else { 1.0 };
-        unsafe {
-            (self.api.set_property)(
-                self.handle,
-                name.as_ptr(),
-                FORMAT_DOUBLE,
-                &mut value as *mut _ as *mut c_void,
-            )
-        };
+        self.set_property("speed", FORMAT_DOUBLE, &mut value);
     }
 
     pub fn set_volume(&self, volume: f64) {
-        let name = CString::new("volume").unwrap();
         let mut value = crate::logic::clamp_volume(volume);
-        unsafe {
-            (self.api.set_property)(
-                self.handle,
-                name.as_ptr(),
-                FORMAT_DOUBLE,
-                &mut value as *mut _ as *mut c_void,
-            )
-        };
+        self.set_property("volume", FORMAT_DOUBLE, &mut value);
     }
 
-    pub fn property_f64(&self, name: &str) -> Option<f64> {
+    fn property<T: Copy>(&self, name: &str, format: c_int, default: T) -> Option<T> {
         let cname = CString::new(name).ok()?;
-        let mut value: f64 = 0.0;
+        let mut value = default;
         let rc = unsafe {
             (self.api.get_property)(
                 self.handle,
                 cname.as_ptr(),
-                FORMAT_DOUBLE,
+                format,
                 &mut value as *mut _ as *mut c_void,
             )
         };
         if rc < 0 { None } else { Some(value) }
+    }
+
+    pub fn property_f64(&self, name: &str) -> Option<f64> {
+        self.property(name, FORMAT_DOUBLE, 0.0)
     }
 
     fn property_string(&self, name: &str) -> Option<String> {
@@ -343,31 +317,11 @@ impl Mpv {
     }
 
     fn property_i64(&self, name: &str) -> Option<i64> {
-        let cname = CString::new(name).ok()?;
-        let mut value: i64 = 0;
-        let rc = unsafe {
-            (self.api.get_property)(
-                self.handle,
-                cname.as_ptr(),
-                FORMAT_INT64,
-                &mut value as *mut _ as *mut c_void,
-            )
-        };
-        if rc < 0 { None } else { Some(value) }
+        self.property(name, FORMAT_INT64, 0)
     }
 
     pub fn property_flag(&self, name: &str) -> bool {
-        let Ok(cname) = CString::new(name) else { return false };
-        let mut value: c_int = 0;
-        let rc = unsafe {
-            (self.api.get_property)(
-                self.handle,
-                cname.as_ptr(),
-                FORMAT_FLAG,
-                &mut value as *mut _ as *mut c_void,
-            )
-        };
-        rc >= 0 && value != 0
+        self.property(name, FORMAT_FLAG, 0).is_some_and(|v| v != 0)
     }
 
     /// Id de la piste courante (`aid` / `sid`), `None` si aucune
@@ -417,5 +371,21 @@ impl Drop for Mpv {
             }
             (self.api.terminate_destroy)(self.handle);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dll_absente_erreur_propre_pas_de_crash() {
+        let candidates = vec![
+            std::path::PathBuf::from("dossier-inexistant-pandia/libmpv-2.dll"),
+            std::path::PathBuf::from("autre-dossier-inexistant/libmpv-2.dll"),
+        ];
+        let err = super::load_library(&candidates)
+            .err()
+            .expect("une DLL absente doit donner une erreur");
+        assert!(err.contains("libmpv-2.dll introuvable"), "{err}");
+        assert!(err.contains("README"), "{err}");
     }
 }

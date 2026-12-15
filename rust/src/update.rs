@@ -70,26 +70,88 @@ pub fn decide(compiled: &str, local: &str, remote: &str) -> UpdateDecision {
     UpdateDecision::UpToDate
 }
 
-/// Racine du dépôt déduite du chemin de l'exécutable : on remonte
-/// jusqu'à trouver `.git` et `rust/Cargo.toml`. Aucun chemin codé
-/// en dur (le dépôt peut vivre ailleurs que `D:\dev\Pandia`).
-pub fn repo_root_from(exe: &Path) -> Option<PathBuf> {
-    exe.ancestors()
+fn is_repo_root(dir: &Path) -> bool {
+    dir.join(".git").exists() && dir.join("rust/Cargo.toml").exists()
+}
+
+/// Lit un fichier `repo-path.txt` : première ligne non vide,
+/// guillemets et BOM tolérés (PowerShell 5.1 écrit en UTF-8 BOM).
+/// Le chemin n'est accepté que s'il désigne un vrai dépôt Pandia.
+fn repo_from_path_file(file: &Path) -> Option<PathBuf> {
+    let content = std::fs::read_to_string(file).ok()?;
+    let line = content
+        .lines()
+        .map(|line| line.trim().trim_start_matches('\u{feff}').trim())
+        .find(|line| !line.is_empty())?;
+    let repo = PathBuf::from(line.trim_matches('"'));
+    is_repo_root(&repo).then_some(repo)
+}
+
+/// Emplacement AppData du pointeur dépôt : même dossier Pandia
+/// que library.json sous Windows, config Pandia ailleurs.
+fn appdata_repo_path_file() -> Option<PathBuf> {
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return Some(
+            PathBuf::from(appdata)
+                .join("Pandia")
+                .join("repo-path.txt"),
+        );
+    }
+    std::env::var_os("HOME").map(|home| {
+        PathBuf::from(home)
+            .join(".config")
+            .join("pandia")
+            .join("repo-path.txt")
+    })
+}
+
+/// Racine du dépôt pour un exécutable donné, dans l'ordre :
+/// 1. `repo-path.txt` à côté de l'exe (installation réelle hors
+///    dépôt, `%LOCALAPPDATA%\Programs\Pandia`) ;
+/// 2. ancêtre du dépôt (développement, `cargo run`) ;
+/// 3. `repo-path.txt` AppData (repli si le fichier voisin a été
+///    perdu). Aucun chemin codé en dur.
+pub fn repo_root_from_with_appdata(
+    exe: &Path,
+    appdata_file: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(dir) = exe.parent() {
+        if let Some(repo) = repo_from_path_file(&dir.join("repo-path.txt")) {
+            return Some(repo);
+        }
+    }
+    if let Some(repo) = exe
+        .ancestors()
         .skip(1)
-        .find(|d| d.join(".git").exists() && d.join("rust/Cargo.toml").exists())
+        .find(|d| is_repo_root(d))
         .map(Path::to_path_buf)
+    {
+        return Some(repo);
+    }
+    appdata_file.and_then(repo_from_path_file)
+}
+
+pub fn repo_root_from(exe: &Path) -> Option<PathBuf> {
+    repo_root_from_with_appdata(exe, None)
 }
 
 pub fn repo_root() -> Option<PathBuf> {
-    repo_root_from(&std::env::current_exe().ok()?)
+    repo_root_from_with_appdata(
+        &std::env::current_exe().ok()?,
+        appdata_repo_path_file().as_deref(),
+    )
 }
 
-/// Arguments du mode assistant : `--self-update <pid> <repo>`.
-pub fn parse_self_update(args: &[String]) -> Option<(u32, PathBuf)> {
+/// Arguments du mode assistant :
+/// `--self-update <pid> <repo> [exe à remplacer et relancer]`.
+/// La cible est l'exécutable réellement lancé (installation hors
+/// dépôt comprise) ; absente, ancien comportement dépôt.
+pub fn parse_self_update(args: &[String]) -> Option<(u32, PathBuf, Option<PathBuf>)> {
     let i = args.iter().position(|a| a == "--self-update")?;
     let pid: u32 = args.get(i + 1)?.parse().ok()?;
     let repo = PathBuf::from(args.get(i + 2)?);
-    Some((pid, repo))
+    let target = args.get(i + 3).map(PathBuf::from);
+    Some((pid, repo, target))
 }
 
 // --- Journal %TEMP%\pandia-update.log ---
@@ -165,8 +227,16 @@ fn program_candidates(prog: &str) -> Vec<PathBuf> {
                 out.push(p);
             }
         }
-        "tasklist" => {
-            if let Some(p) = env_path("SystemRoot", r"System32\tasklist.exe") {
+        "tasklist" | "schtasks" => {
+            if let Some(p) = env_path("SystemRoot", &format!(r"System32\{prog}.exe")) {
+                out.push(p);
+            }
+        }
+        "powershell" => {
+            if let Some(p) = env_path(
+                "SystemRoot",
+                r"System32\WindowsPowerShell\v1.0\powershell.exe",
+            ) {
                 out.push(p);
             }
         }
@@ -502,54 +572,346 @@ fn cleanup_stale_helpers(current_pid: u32) {
     }
 }
 
-/// Lance un processus détaché qui doit survivre à Pandia
-/// (assistant de mise à jour, relance de la nouvelle version) :
-/// un seul endroit pour les drapeaux Windows, les flux standard
-/// coupés (aucun handle hérité de la console `cargo run`, qui
-/// retiendrait sinon le processus), et le repli journalisé si
-/// Windows refuse `CREATE_BREAKAWAY_FROM_JOB` (job sans droit de
-/// sortie) : on retente sans, plutôt que de ne rien lancer.
-fn spawn_detached(cmd: &mut Command, label: &str) -> Result<Child, String> {
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        let flags = detached_creation_flags(true);
-        cmd.creation_flags(flags);
-        match cmd.spawn() {
-            Ok(child) => {
-                log_line(&format!(
-                    "INFO {label} lancé détaché : pid {}, drapeaux 0x{flags:08X} (sortie du Job Object demandée).",
-                    child.id()
-                ));
-                return Ok(child);
+/// Échappement d'un argument selon les règles Windows
+/// (`CommandLineToArgvW`) : guillemets seulement si nécessaire,
+/// antislashs doublés devant un guillemet ou en fin d'argument
+/// quoté. Fonction pure, testée : les chemins avec espaces,
+/// guillemets ou antislash final ne peuvent pas casser la ligne
+/// de commande ni injecter un argument supplémentaire.
+pub fn quote_windows_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.bytes().any(|b| matches!(b, b' ' | b'\t' | b'\n' | b'"')) {
+        return arg.to_string();
+    }
+    let mut out = String::from("\"");
+    let mut backslashes = 0usize;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
             }
-            Err(e) => {
-                let fallback = detached_creation_flags(false);
-                log_line(&format!(
-                    "INFO {label} : sortie du Job Object refusée ({e}), nouvel essai sans breakaway, drapeaux 0x{fallback:08X}."
-                ));
-                cmd.creation_flags(fallback);
-                return cmd.spawn().map(|child| {
-                    log_line(&format!(
-                        "INFO {label} lancé détaché sans breakaway : pid {}.",
-                        child.id()
-                    ));
-                    child
-                }).map_err(|e| format!("{label} impossible à lancer : {e}"));
+            _ => {
+                out.extend(std::iter::repeat_n('\\', backslashes));
+                backslashes = 0;
+                out.push(c);
             }
         }
     }
-    #[cfg(not(windows))]
-    {
-        cmd.spawn()
-            .map(|child| {
-                log_line(&format!("INFO {label} lancé détaché : pid {}.", child.id()));
-                child
-            })
-            .map_err(|e| format!("{label} impossible à lancer : {e}"))
+    out.extend(std::iter::repeat_n('\\', backslashes * 2));
+    out.push('"');
+    out
+}
+
+/// Ligne de commande Windows complète : programme toujours quoté
+/// (chemin absolu vérifié par l'appelant), arguments échappés.
+pub fn windows_command_line(program: &Path, args: &[String]) -> String {
+    let mut line = quote_windows_arg(&program.to_string_lossy());
+    for arg in args {
+        line.push(' ');
+        line.push_str(&quote_windows_arg(arg));
     }
+    line
+}
+
+/// Chaîne PowerShell entre apostrophes : la seule échappatoire
+/// est l'apostrophe doublée, aucun `$`, backtick ou guillemet ne
+/// peut sortir de la chaîne. Fonction pure, testée.
+pub fn powershell_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+/// Script PowerShell de création WMI : `Win32_Process.Create`
+/// lance le processus depuis le service WMI, donc hors du Job
+/// Object de `cargo run` qui tue l'assistant au repli sans
+/// breakaway (journal réel : breakaway refusé, os error 5).
+/// Chemins absolus, dossier courant explicite, `ReturnValue` et
+/// `ProcessId` imprimés pour le journal.
+pub fn wmi_create_script(command_line: &str, current_dir: &Path) -> String {
+    format!(
+        "$ErrorActionPreference='Stop'; \
+         $r=Invoke-CimMethod -ClassName Win32_Process -MethodName Create \
+         -Arguments @{{CommandLine={};CurrentDirectory={}}}; \
+         Write-Output ('PANDIA_WMI_RETURN=' + $r.ReturnValue); \
+         Write-Output ('PANDIA_WMI_PID=' + $r.ProcessId); \
+         if ($r.ReturnValue -ne 0) {{ exit 1 }}",
+        powershell_single_quote(command_line),
+        powershell_single_quote(&current_dir.to_string_lossy()),
+    )
+}
+
+/// Base64 standard, maison : aucune dépendance pour encoder le
+/// script PowerShell en `-EncodedCommand` (UTF-16LE), ce qui
+/// supprime tout problème d'échappement de la ligne de commande
+/// de powershell.exe elle-même.
+pub fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(TABLE[(n >> 18) as usize & 63] as char);
+        out.push(TABLE[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+pub fn powershell_encoded_command(script: &str) -> String {
+    let utf16: Vec<u8> = script.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    base64_encode(&utf16)
+}
+
+/// Lit `PANDIA_WMI_RETURN` / `PANDIA_WMI_PID` imprimés par le
+/// script. Fonction pure, testée.
+pub fn parse_wmi_output(output: &str) -> Option<(u32, u32)> {
+    let mut ret = None;
+    let mut pid = None;
+    for line in output.lines() {
+        if let Some(v) = line.trim().strip_prefix("PANDIA_WMI_RETURN=") {
+            ret = v.trim().parse().ok();
+        }
+        if let Some(v) = line.trim().strip_prefix("PANDIA_WMI_PID=") {
+            pid = v.trim().parse().ok();
+        }
+    }
+    Some((ret?, pid?))
+}
+
+/// Nom de tâche planifiée unique et sûr (aucun caractère spécial
+/// venu d'un chemin) : pid du lanceur + horodatage.
+pub fn scheduled_task_name(pid: u32, secs: u64) -> String {
+    format!("PandiaUpdate-{pid}-{secs}")
+}
+
+struct SpawnedOutside {
+    pid: Option<u32>,
+    child: Option<Child>,
+    task_name: Option<String>,
+    method: &'static str,
+}
+
+fn spawn_direct(
+    program: &Path,
+    args: &[String],
+    workdir: &Path,
+    breakaway: bool,
+    label: &str,
+) -> Result<Child, String> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .current_dir(workdir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(detached_creation_flags(breakaway));
+    #[cfg(not(windows))]
+    let _ = breakaway;
+    cmd.spawn().map_err(|e| format!("{label} lancement direct impossible : {e}"))
+}
+
+#[cfg(windows)]
+fn spawn_via_wmi(
+    program: &Path,
+    args: &[String],
+    workdir: &Path,
+    label: &str,
+) -> Result<u32, String> {
+    let script = wmi_create_script(&windows_command_line(program, args), workdir);
+    let encoded = powershell_encoded_command(&script);
+    let out = run_with_timeout(
+        workdir,
+        "powershell",
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-EncodedCommand",
+            &encoded,
+        ],
+        std::time::Duration::from_secs(20),
+    )
+    .map_err(|e| format!("{label} WMI impossible : {e}"))?;
+    match parse_wmi_output(&out) {
+        Some((0, pid)) if pid > 0 => {
+            log_line(&format!(
+                "INFO {label} lancé via WMI Win32_Process.Create : ReturnValue 0, pid {pid}, dossier {}.",
+                workdir.display()
+            ));
+            Ok(pid)
+        }
+        Some((ret, pid)) => Err(format!(
+            "{label} WMI refusé : ReturnValue {ret}, ProcessId {pid}."
+        )),
+        None => Err(format!("{label} WMI sans réponse lisible : {out}")),
+    }
+}
+
+#[cfg(windows)]
+fn spawn_via_schtasks(
+    program: &Path,
+    args: &[String],
+    workdir: &Path,
+    label: &str,
+) -> Result<String, String> {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let name = scheduled_task_name(std::process::id(), secs);
+    // /TR reçoit la ligne de commande entière ; schtasks exige
+    // les guillemets du programme échappés dans son argument.
+    // /IT : tâche interactive, fenêtre visible dans la session
+    // de l'utilisateur (indispensable pour la relance, WMI
+    // lancerait en session 0 invisible). /RL LIMITED : aucun
+    // droit administrateur. Horaire passé : /Run déclenche quand
+    // même, la tâche est supprimée après handshake/vérification.
+    let task_run = windows_command_line(program, args);
+    run(
+        workdir,
+        "schtasks",
+        &[
+            "/Create", "/TN", &name, "/TR", &task_run, "/SC", "ONCE", "/ST", "00:00",
+            "/IT", "/RL", "LIMITED", "/F",
+        ],
+    )
+    .map_err(|e| format!("{label} schtasks création impossible : {e}"))?;
+    if let Err(e) = run(workdir, "schtasks", &["/Run", "/TN", &name]) {
+        let _ = run(workdir, "schtasks", &["/Delete", "/TN", &name, "/F"]);
+        return Err(format!("{label} schtasks lancement impossible : {e}"));
+    }
+    log_line(&format!(
+        "INFO {label} lancé via tâche planifiée interactive {name} (hors Job Object)."
+    ));
+    Ok(name)
+}
+
+fn delete_scheduled_task(name: &str, workdir: &Path) {
+    match run(workdir, "schtasks", &["/Delete", "/TN", name, "/F"]) {
+        Ok(_) => log_line(&format!("INFO Tâche planifiée {name} supprimée.")),
+        Err(e) => log_line(&format!(
+            "INFO Tâche planifiée {name} non supprimée (sans gravité, nom unique) : {e}"
+        )),
+    }
+}
+
+/// Lance un processus qui doit survivre à Pandia, hors du Job
+/// Object de `cargo run` : d'abord le breakaway direct ; refusé
+/// (journal réel : os error 5, job sans droit de sortie), on
+/// passe par un lanceur système qui n'hérite pas du job —
+/// WMI `Win32_Process.Create` pour l'assistant (sans fenêtre),
+/// tâche planifiée interactive pour la relance (fenêtre visible
+/// dans la session), chacun en repli de l'autre quand c'est sûr.
+/// Dernier recours journalisé : lancement direct sans breakaway,
+/// mieux que rien si tout le reste échoue.
+/// Sécurité : programme et dossier absolus exigés, arguments
+/// échappés Windows, script PowerShell encodé, aucune injection
+/// possible depuis un nom de chemin.
+fn spawn_outside_job(
+    program: &Path,
+    args: &[String],
+    workdir: &Path,
+    label: &str,
+    visible: bool,
+) -> Result<SpawnedOutside, String> {
+    if !program.is_absolute() || !workdir.is_absolute() {
+        return Err(format!(
+            "{label} chemins non absolus refusés : {} / {}",
+            program.display(),
+            workdir.display()
+        ));
+    }
+    if !program.is_file() {
+        return Err(format!("{label} exécutable introuvable : {}", program.display()));
+    }
+    match spawn_direct(program, args, workdir, true, label) {
+        Ok(child) => {
+            log_line(&format!(
+                "INFO {label} lancé détaché : pid {}, sortie du Job Object acceptée.",
+                child.id()
+            ));
+            return Ok(SpawnedOutside {
+                pid: Some(child.id()),
+                child: Some(child),
+                task_name: None,
+                method: "breakaway",
+            });
+        }
+        Err(e) => log_line(&format!(
+            "INFO {label} : breakaway refusé ({e}), lancement hors Job Object via le système."
+        )),
+    }
+    #[cfg(not(windows))]
+    let _ = visible;
+    #[cfg(windows)]
+    {
+        if visible {
+            // Relance : schtasks interactif d'abord (visible).
+            // WMI écarté ici : processus en session 0, fenêtre
+            // invisible, fausse réussite.
+            match spawn_via_schtasks(program, args, workdir, label) {
+                Ok(name) => {
+                    return Ok(SpawnedOutside {
+                        pid: None,
+                        child: None,
+                        task_name: Some(name),
+                        method: "schtasks",
+                    })
+                }
+                Err(e) => log_line(&format!("INFO {e} Repli direct sans breakaway.")),
+            }
+        } else {
+            match spawn_via_wmi(program, args, workdir, label) {
+                Ok(pid) => {
+                    return Ok(SpawnedOutside {
+                        pid: Some(pid),
+                        child: None,
+                        task_name: None,
+                        method: "WMI",
+                    })
+                }
+                Err(e) => {
+                    log_line(&format!("INFO {e} Repli tâche planifiée."));
+                    match spawn_via_schtasks(program, args, workdir, label) {
+                        Ok(name) => {
+                            return Ok(SpawnedOutside {
+                                pid: None,
+                                child: None,
+                                task_name: Some(name),
+                                method: "schtasks",
+                            })
+                        }
+                        Err(e2) => {
+                            log_line(&format!("INFO {e2} Repli direct sans breakaway."))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let child = spawn_direct(program, args, workdir, false, label)?;
+    log_line(&format!(
+        "INFO {label} lancé détaché sans breakaway (dernier recours) : pid {}.",
+        child.id()
+    ));
+    Ok(SpawnedOutside {
+        pid: Some(child.id()),
+        child: Some(child),
+        task_name: None,
+        method: "direct sans breakaway",
+    })
 }
 
 /// Fichier de handshake : l'assistant y écrit son PID dès son
@@ -583,9 +945,10 @@ pub fn spawn_updater(repo: &Path) -> Result<u32, String> {
     let handshake = handshake_path(pid);
     // Un handshake d'une tentative précédente ne prouve rien.
     let _ = std::fs::remove_file(&handshake);
+    let target_abs = absolute(&exe);
     log_line(&format!(
-        "INFO Début mise à jour : exe {}, assistant {}, pid {pid}, dépôt {}",
-        exe.display(),
+        "INFO Début mise à jour : exe lancé {}, assistant {}, pid {pid}, dépôt {}",
+        target_abs.display(),
         helper.display(),
         repo.display()
     ));
@@ -594,46 +957,74 @@ pub fn spawn_updater(repo: &Path) -> Result<u32, String> {
         log_line(&format!("ÉCHEC {message}"));
         message
     })?;
-    let mut cmd = Command::new(&helper);
-    cmd.arg("--self-update").arg(pid.to_string()).arg(repo);
-    let mut child = spawn_detached(&mut cmd, "Assistant de mise à jour").map_err(|e| {
+    let repo_abs = absolute(repo);
+    let helper_abs = absolute(&helper);
+    let mut spawned = spawn_outside_job(
+        &helper_abs,
+        &[
+            "--self-update".into(),
+            pid.to_string(),
+            repo_abs.to_string_lossy().into_owned(),
+            // Cible à remplacer/relancer : l'exe réellement lancé,
+            // installé hors dépôt ou dans target/release.
+            target_abs.to_string_lossy().into_owned(),
+        ],
+        &repo_abs,
+        "Assistant de mise à jour",
+        false,
+    )
+    .map_err(|e| {
         log_line(&format!("ÉCHEC {e}"));
         e
     })?;
-    let assistant_pid = child.id();
     // Handshake : attendre que l'assistant écrive son PID avant de
     // fermer Pandia. Assistant mort ou muet après 15 s : on arrête
     // tout, Pandia reste ouvert, l'utilisateur peut réessayer.
+    // Le PID attendu est celui du lancement direct/WMI ; via
+    // tâche planifiée il n'est connu que par le handshake.
     for _ in 0..150 {
         if let Ok(content) = std::fs::read_to_string(&handshake) {
-            if parse_handshake(&content) == Some(assistant_pid) {
-                log_line(&format!(
-                    "INFO Handshake assistant reçu : pid {assistant_pid} vivant, Pandia va se fermer."
-                ));
-                return Ok(assistant_pid);
+            if let Some(assistant_pid) = parse_handshake(&content) {
+                if spawned.pid.is_none() || spawned.pid == Some(assistant_pid) {
+                    log_line(&format!(
+                        "INFO Handshake assistant reçu : pid {assistant_pid} vivant (lancement {}), Pandia va se fermer.",
+                        spawned.method
+                    ));
+                    if let Some(name) = &spawned.task_name {
+                        delete_scheduled_task(name, &repo_abs);
+                    }
+                    return Ok(assistant_pid);
+                }
             }
         }
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let message = format!(
-                    "Assistant de mise à jour mort dès le démarrage (pid {assistant_pid}, statut {status})."
-                );
-                log_line(&format!("ÉCHEC {message}"));
-                return Err(message);
-            }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
-            Err(e) => {
-                let message =
-                    format!("Assistant de mise à jour invérifiable (pid {assistant_pid}) : {e}");
-                log_line(&format!("ÉCHEC {message}"));
-                return Err(message);
+        if let Some(child) = &mut spawned.child {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let message = format!(
+                        "Assistant de mise à jour mort dès le démarrage (statut {status})."
+                    );
+                    log_line(&format!("ÉCHEC {message}"));
+                    return Err(message);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    let message = format!("Assistant de mise à jour invérifiable : {e}");
+                    log_line(&format!("ÉCHEC {message}"));
+                    return Err(message);
+                }
             }
         }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    let _ = child.kill();
-    let message = format!(
-        "Assistant de mise à jour sans handshake après 15 s (pid {assistant_pid}) : mise à jour annulée, Pandia reste ouvert."
-    );
+    if let Some(child) = &mut spawned.child {
+        let _ = child.kill();
+    }
+    if let Some(name) = &spawned.task_name {
+        delete_scheduled_task(name, &repo_abs);
+    }
+    let message =
+        "Assistant de mise à jour sans handshake après 15 s : mise à jour annulée, Pandia reste ouvert."
+            .to_string();
     log_line(&format!("ÉCHEC {message}"));
     Err(message)
 }
@@ -696,15 +1087,31 @@ pub fn staged_exe(repo: &Path) -> PathBuf {
     staging_target_dir(repo).join("release").join(exe_name())
 }
 
-/// Sauvegarde de l'ancien exe, pour revenir en arrière si la
-/// nouvelle version meurt dès la relance.
-pub fn previous_exe(repo: &Path) -> PathBuf {
-    let name = if cfg!(windows) {
-        "pandia-prototype.previous.exe"
+/// Sauvegarde de l'ancien exe, à côté de la cible réellement
+/// lancée (`Pandia.previous.exe` en installation,
+/// `pandia-prototype.previous.exe` en développement), pour
+/// revenir en arrière si la nouvelle version meurt à la relance.
+pub fn previous_exe_for(target: &Path) -> PathBuf {
+    if cfg!(windows) {
+        target.with_extension("previous.exe")
     } else {
-        "pandia-prototype.previous"
-    };
-    repo.join("rust/target/release").join(name)
+        target.with_extension("previous")
+    }
+}
+
+/// Dossier courant de relance : `rust/` en développement (la DLL
+/// y vit, hors target/release), dossier de l'exe installé sinon
+/// (`libmpv-2.dll` et `repo-path.txt` y sont conservés tels
+/// quels, la mise à jour ne remplace que l'exécutable).
+pub fn relaunch_workdir(repo: &Path, target: &Path) -> PathBuf {
+    if target.starts_with(repo.join("rust").join("target")) {
+        repo.join("rust")
+    } else {
+        target
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| repo.join("rust"))
+    }
 }
 
 fn absolute(path: &Path) -> PathBuf {
@@ -720,7 +1127,7 @@ fn absolute(path: &Path) -> PathBuf {
 /// Remplace l'exe installé par celui du staging, Pandia fermé :
 /// sauvegarde de l'ancien, copie en `.new` dans le même dossier,
 /// puis renommage. Tout échec restaure l'ancien exe en place.
-fn install_staged_exe(repo: &Path) -> Result<Option<PathBuf>, String> {
+fn install_staged_exe(repo: &Path, target: &Path) -> Result<Option<PathBuf>, String> {
     let staged = staged_exe(repo);
     if !staged.is_file() {
         return Err(format!(
@@ -728,14 +1135,13 @@ fn install_staged_exe(repo: &Path) -> Result<Option<PathBuf>, String> {
             staged.display()
         ));
     }
-    let target = app_exe(repo);
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("Dossier de destination impossible à créer : {e}"))?;
     }
     let backup = if target.is_file() {
-        let previous = previous_exe(repo);
-        std::fs::copy(&target, &previous).map_err(|e| {
+        let previous = previous_exe_for(target);
+        std::fs::copy(target, &previous).map_err(|e| {
             format!("Sauvegarde de l'ancien exécutable impossible : {e}")
         })?;
         log_line(&format!(
@@ -751,36 +1157,35 @@ fn install_staged_exe(repo: &Path) -> Result<Option<PathBuf>, String> {
         std::fs::copy(&staged, &incoming)
             .map_err(|e| format!("Copie du nouvel exécutable impossible : {e}"))?;
         if target.exists() {
-            std::fs::remove_file(&target)
+            std::fs::remove_file(target)
                 .map_err(|e| format!("Ancien exécutable impossible à retirer : {e}"))?;
         }
-        std::fs::rename(&incoming, &target)
+        std::fs::rename(&incoming, target)
             .map_err(|e| format!("Nouvel exécutable impossible à mettre en place : {e}"))
     })();
     if let Err(e) = installed {
         let _ = std::fs::remove_file(&incoming);
         if let Some(previous) = &backup {
-            let _ = std::fs::copy(previous, &target);
+            let _ = std::fs::copy(previous, target);
         }
         return Err(e);
     }
     log_line(&format!(
-        "INFO Nouvel exécutable en place : {}",
+        "INFO Nouvel exécutable en place : {} (libmpv-2.dll voisine conservée).",
         target.display()
     ));
     Ok(backup)
 }
 
-fn restore_previous_exe(repo: &Path, backup: &Path) -> Result<(), String> {
-    let target = app_exe(repo);
+fn restore_previous_exe(target: &Path, backup: &Path) -> Result<(), String> {
     let incoming = target.with_extension("exe.new");
     std::fs::copy(backup, &incoming)
         .map_err(|e| format!("Restauration de l'ancien exécutable impossible : {e}"))?;
     if target.exists() {
-        std::fs::remove_file(&target)
+        std::fs::remove_file(target)
             .map_err(|e| format!("Exécutable défaillant impossible à retirer : {e}"))?;
     }
-    std::fs::rename(&incoming, &target)
+    std::fs::rename(&incoming, target)
         .map_err(|e| format!("Ancien exécutable impossible à remettre en place : {e}"))
 }
 
@@ -790,8 +1195,9 @@ fn restore_previous_exe(repo: &Path, backup: &Path) -> Result<(), String> {
 pub const RELAUNCH_VERIFY_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Relance Pandia détaché (même fonction que l'assistant : sortie
-/// du Job Object, flux coupés), chemin absolu, dossier courant
-/// `rust/` où vit `libmpv-2.dll`, puis vérifie pendant 5 s que le
+/// du Job Object, flux coupés), chemin absolu de la cible
+/// réellement lancée, dossier courant selon `relaunch_workdir`,
+/// puis vérifie pendant 5 s que le
 /// nouveau processus reste vivant. Un spawn accepté ne prouve
 /// rien : l'ancien bug relançait un processus tué aussitôt par
 /// le job, sans que personne le voie.
@@ -803,74 +1209,146 @@ pub const RELAUNCH_VERIFY_WINDOW: std::time::Duration = std::time::Duration::fro
 /// localisée, PID réutilisé, lecture ratée), on ne conclut pas à
 /// un échec et on ne restaure surtout pas l'ancien exe par-dessus
 /// une nouvelle version vivante.
-fn relaunch_verified(repo: &Path, label: &str) -> Result<u32, String> {
-    let exe = absolute(&app_exe(repo));
+fn relaunch_verified(repo: &Path, target: &Path, label: &str) -> Result<u32, String> {
+    let exe = absolute(target);
     if !exe.is_file() {
         return Err(format!("Exécutable introuvable : {}", exe.display()));
     }
-    let workdir = absolute(&repo.join("rust"));
+    let workdir = absolute(&relaunch_workdir(repo, &exe));
     log_line(&format!(
         "INFO Relance {label} : {} (dossier {})",
         exe.display(),
         workdir.display()
     ));
-    let mut cmd = Command::new(&exe);
-    cmd.current_dir(&workdir);
-    let mut child = spawn_detached(&mut cmd, &format!("Relance {label}"))
-        .map_err(|e| format!("Relance {label} impossible ({}) : {e}", exe.display()))?;
-    let pid = child.id();
+    // Visible=true : tâche planifiée interactive si le breakaway
+    // est refusé, jamais WMI (session 0 invisible).
+    let mut spawned = spawn_outside_job(
+        &exe,
+        &[],
+        &workdir,
+        &format!("Relance {label}"),
+        true,
+    )
+    .map_err(|e| format!("Relance {label} impossible ({}) : {e}", exe.display()))?;
     let deadline = std::time::Instant::now() + RELAUNCH_VERIFY_WINDOW;
-    let mut try_wait_error: Option<String>;
-    loop {
-        match child.try_wait() {
-            Ok(None) => try_wait_error = None,
-            Ok(Some(status)) => {
-                return Err(format!(
-                    "Relance {label} : pid {pid} mort pendant la fenêtre de vérification de 5 s (statut {status})."
-                ));
+    let result = if let Some(child) = &mut spawned.child {
+        let pid = child.id();
+        let mut try_wait_error: Option<String>;
+        loop {
+            match child.try_wait() {
+                Ok(None) => try_wait_error = None,
+                Ok(Some(status)) => {
+                    return Err(format!(
+                        "Relance {label} : pid {pid} mort pendant la fenêtre de vérification de 5 s (statut {status})."
+                    ));
+                }
+                Err(e) => try_wait_error = Some(e.to_string()),
             }
-            Err(e) => try_wait_error = Some(e.to_string()),
-        }
-        if std::time::Instant::now() >= deadline {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    match try_wait_error {
-        // try_wait fait foi : processus toujours en cours après
-        // 5 s, relance vérifiée. tasklist absent ou douteux ne
-        // déclenche aucun retour en arrière.
-        None => {
-            if process_alive(pid) {
-                log_line(&format!(
-                    "INFO Relance {label} vérifiée : pid {pid} toujours vivant après 5 s (try_wait et tasklist d'accord)."
-                ));
-            } else {
-                log_line(&format!(
-                    "INFO Relance {label} vérifiée : pid {pid} toujours en cours après 5 s selon try_wait ; tasklist ne le voit pas, contrôle douteux ignoré, aucun retour en arrière."
-                ));
+            if std::time::Instant::now() >= deadline {
+                break;
             }
-            Ok(pid)
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        // try_wait lui-même en erreur : tasklist devient le seul
-        // témoin. Vivant après 5 s = vérifié ; absent = échec.
-        Some(e) if process_alive(pid) => {
-            log_line(&format!(
-                "INFO Relance {label} vérifiée : pid {pid} vivant après 5 s selon tasklist (try_wait en erreur : {e})."
-            ));
-            Ok(pid)
+        match try_wait_error {
+            None => {
+                log_line(&format!(
+                    "INFO Relance {label} vérifiée : pid {pid} toujours en cours après 5 s (try_wait, lancement {}).",
+                    spawned.method
+                ));
+                Ok(pid)
+            }
+            Some(e) if process_alive(pid) => {
+                log_line(&format!(
+                    "INFO Relance {label} vérifiée : pid {pid} vivant après 5 s selon tasklist (try_wait en erreur : {e})."
+                ));
+                Ok(pid)
+            }
+            Some(e) => Err(format!(
+                "Relance {label} : pid {pid} invérifiable après 5 s (try_wait : {e})."
+            )),
         }
-        Some(e) => Err(format!(
-            "Relance {label} : pid {pid} invérifiable après 5 s (try_wait : {e} ; tasklist ne le voit pas)."
-        )),
+    } else {
+        let image_name = exe
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| exe_name().to_string());
+        // Pas de handle enfant (tâche planifiée) : retrouver le
+        // processus par son nom, le suivre pendant la fenêtre.
+        // Vu vivant puis disparu avant la fin = mort différée ;
+        // jamais vu = échec ; vivant à la fin = vérifié.
+        let mut seen_pid: Option<u32> = None;
+        loop {
+            let current = find_process_pid(&image_name);
+            match (seen_pid, current) {
+                (None, Some(pid)) => seen_pid = Some(pid),
+                (Some(pid), None) => {
+                    break Err(format!(
+                        "Relance {label} : pid {pid} disparu pendant la fenêtre de vérification de 5 s (lancement {}).",
+                        spawned.method
+                    ));
+                }
+                _ => {}
+            }
+            if std::time::Instant::now() >= deadline {
+                break match seen_pid {
+                    Some(pid) => {
+                        log_line(&format!(
+                            "INFO Relance {label} vérifiée : pid {pid} vivant après 5 s (lancement {}).",
+                            spawned.method
+                        ));
+                        Ok(pid)
+                    }
+                    None => Err(format!(
+                        "Relance {label} : aucun processus {image_name} vu pendant 5 s (lancement {}).",
+                        spawned.method
+                    )),
+                };
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    };
+    if let Some(name) = &spawned.task_name {
+        delete_scheduled_task(name, &workdir);
     }
+    result
+}
+
+/// PID d'un processus par nom d'image via `tasklist`, pour la
+/// relance par tâche planifiée sans handle enfant.
+fn find_process_pid(image: &str) -> Option<u32> {
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new(resolve_program("tasklist"));
+        cmd.args(["/FI", &format!("IMAGENAME eq {image}"), "/FO", "CSV", "/NH"]);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd.output().ok()?;
+        parse_tasklist_csv_pid(&String::from_utf8_lossy(&out.stdout), image)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = image;
+        None
+    }
+}
+
+/// Première ligne CSV tasklist de cette image : `"nom","pid",…`.
+/// Fonction pure, testée.
+pub fn parse_tasklist_csv_pid(output: &str, image: &str) -> Option<u32> {
+    for line in output.lines() {
+        let mut fields = line.split("\",\"");
+        let name = fields.next()?.trim_matches('"');
+        if name.eq_ignore_ascii_case(image) {
+            return fields.next()?.trim_matches('"').trim().parse().ok();
+        }
+    }
+    None
 }
 
 /// Échec de mise à jour : relancer l'ancienne version et le
 /// prouver, journaliser l'échec en dernier pour le statut au
 /// prochain démarrage.
-fn fail_and_relaunch_old(repo: &Path, error: &str) {
-    match relaunch_verified(repo, "ancienne version") {
+fn fail_and_relaunch_old(repo: &Path, target: &Path, error: &str) {
+    match relaunch_verified(repo, target, "ancienne version") {
         Ok(pid) => log_line(&format!(
             "ÉCHEC {error} Ancienne version relancée et vérifiée (pid {pid}) ; le bouton reproposera la recompilation."
         )),
@@ -886,7 +1364,13 @@ fn fail_and_relaunch_old(repo: &Path, error: &str) {
 /// vérifiée. En cas d'échec, l'ancienne version est restaurée et
 /// relancée ; au prochain lancement, le bouton reproposera la
 /// recompilation grâce au hash compilé.
-pub fn run_self_update(pid: u32, repo: &Path) {
+pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
+    let repo = absolute(repo);
+    let repo = repo.as_path();
+    // Cible réellement lancée ; repli historique dépôt si un
+    // ancien assistant n'a pas transmis la cible.
+    let target = absolute(target.unwrap_or(&app_exe(repo)));
+    let target = target.as_path();
     let assistant_pid = std::process::id();
     // Handshake avant tout : le parent ne se ferme que sur cette
     // preuve que l'assistant tourne vraiment.
@@ -899,8 +1383,9 @@ pub fn run_self_update(pid: u32, repo: &Path) {
         return;
     }
     log_line(&format!(
-        "INFO Assistant démarré : pid assistant {assistant_pid}, attente du pid parent {pid}, dépôt {}",
-        repo.display()
+        "INFO Assistant démarré : pid assistant {assistant_pid}, attente du pid parent {pid}, dépôt {}, cible {}",
+        repo.display(),
+        target.display()
     ));
     // Attente de la fin du processus Pandia (max ~60 s). Sans
     // fermeture, on n'essaie pas de remplacer l'exe, et on ne
@@ -940,18 +1425,18 @@ pub fn run_self_update(pid: u32, repo: &Path) {
     });
 
     if let Err(e) = built {
-        fail_and_relaunch_old(repo, &e);
+        fail_and_relaunch_old(repo, target, &e);
         return;
     }
     log_line("INFO Compilation staging réussie, remplacement de l'exécutable.");
-    let backup = match install_staged_exe(repo) {
+    let backup = match install_staged_exe(repo, target) {
         Ok(backup) => backup,
         Err(e) => {
-            fail_and_relaunch_old(repo, &e);
+            fail_and_relaunch_old(repo, target, &e);
             return;
         }
     };
-    match relaunch_verified(repo, "nouvelle version") {
+    match relaunch_verified(repo, target, "nouvelle version") {
         Ok(new_pid) => log_line(&format!(
             "SUCCÈS Mise à jour terminée, nouvelle version relancée et vérifiée (pid {new_pid})."
         )),
@@ -959,7 +1444,7 @@ pub fn run_self_update(pid: u32, repo: &Path) {
             // Nouvelle version morte dès la relance : remettre
             // l'ancienne en place avant de la relancer.
             if let Some(previous) = &backup {
-                match restore_previous_exe(repo, previous) {
+                match restore_previous_exe(target, previous) {
                     Ok(()) => log_line(
                         "INFO Ancien exécutable restauré après échec de relance.",
                     ),
@@ -969,7 +1454,7 @@ pub fn run_self_update(pid: u32, repo: &Path) {
                     }
                 }
             }
-            fail_and_relaunch_old(repo, &e);
+            fail_and_relaunch_old(repo, target, &e);
         }
     }
 }

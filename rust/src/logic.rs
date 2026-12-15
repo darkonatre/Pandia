@@ -218,9 +218,12 @@ fn is_year_token(token: &str) -> bool {
 
 /// `S01E02`, `s1e2`, `S01` : renvoie (« S01 E02 » ou « S01 »).
 fn season_episode(token: &str) -> Option<String> {
-    let upper = token.to_ascii_uppercase();
-    let rest = upper.strip_prefix('S')?;
-    let (season, episode) = match rest.split_once('E') {
+    // Sans copie majuscule du token : préfixe et séparateur sont
+    // reconnus dans les deux casses, le reste doit être numérique.
+    let rest = token
+        .strip_prefix('S')
+        .or_else(|| token.strip_prefix('s'))?;
+    let (season, episode) = match rest.split_once(['E', 'e']) {
         Some((season, episode)) => (season, Some(episode)),
         None => (rest, None),
     };
@@ -311,14 +314,12 @@ pub fn clean_title_parts(path: &str) -> TitleParts {
             _ => spaced.push(c),
         }
     }
-    let tokens: Vec<&str> = spaced.split_whitespace().collect();
-    if tokens.is_empty() {
-        return TitleParts { title: stem.to_string(), detail: None };
-    }
-    let mut kept: Vec<String> = Vec::new();
+    // Une seule passe, sans vecteur de tokens, sans copie de
+    // chaque mot gardé et sans minuscules allouées pour les tags
+    // (comparaison ASCII insensible à la casse, tags ASCII).
+    let mut title = String::with_capacity(stem.len());
     let mut detail: Option<String> = None;
-    for (index, token) in tokens.iter().enumerate() {
-        let lower = token.to_ascii_lowercase();
+    for (index, token) in spaced.split_whitespace().enumerate() {
         if index > 0 {
             if let Some(se) = season_episode(token).or_else(|| season_episode_x(token)) {
                 detail = Some(se);
@@ -331,19 +332,21 @@ pub fn clean_title_parts(path: &str) -> TitleParts {
                 break;
             }
             // « WEB-DL », « MULTi-VFF » : le premier morceau suffit.
-            if TITLE_TAGS.contains(&lower.as_str())
-                || lower
-                    .split('-')
-                    .next()
-                    .is_some_and(|first| TITLE_TAGS.contains(&first))
+            let first = token.split('-').next().unwrap_or(token);
+            if TITLE_TAGS
+                .iter()
+                .any(|tag| tag.eq_ignore_ascii_case(token) || tag.eq_ignore_ascii_case(first))
             {
                 break;
             }
         }
-        kept.push(token.to_string());
+        if !title.is_empty() {
+            title.push(' ');
+        }
+        title.push_str(token);
     }
     TitleParts {
-        title: if kept.is_empty() { stem.to_string() } else { kept.join(" ") },
+        title: if title.is_empty() { stem.to_string() } else { title },
         detail,
     }
 }

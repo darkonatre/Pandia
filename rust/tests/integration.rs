@@ -5,10 +5,10 @@
 //! marqués `#[ignore]` avec la raison : ils se lancent à la main
 //! sous Windows avec `cargo test -- --ignored` (voir TESTS.md).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use pandia_prototype::logic::{
-    clamp_volume, dll_candidates, fill_width, is_supported_video, key_action, load_command,
+    clamp_volume, fill_width, is_supported_video, key_action, load_command,
     progress_ratio, ratio_from_pointer, seek_absolute_command, seek_from_ratio,
     seek_relative_target, should_hide_pill, speed_at, speed_index_step, speed_label,
     speed_short_label, thumb_center_x,
@@ -16,27 +16,6 @@ use pandia_prototype::logic::{
     KeyAction, Track, TrackKind,
     MPV_OPTIONS, NORMAL_SPEED_INDEX, SPEEDS, VIDEO_EXTENSIONS,
 };
-use pandia_prototype::mpv::check_dll;
-
-#[test]
-fn dll_absente_erreur_propre_pas_de_crash() {
-    let candidates = vec![
-        PathBuf::from("dossier-inexistant-pandia/libmpv-2.dll"),
-        PathBuf::from("autre-dossier-inexistant/libmpv-2.dll"),
-    ];
-    let err = check_dll(&candidates).expect_err("une DLL absente doit donner une erreur");
-    assert!(err.contains("libmpv-2.dll introuvable"), "message clair attendu : {err}");
-    assert!(err.contains("README"), "le message doit dire quoi faire : {err}");
-}
-
-#[test]
-fn chemins_dll_et_chargement_absent_coherents() {
-    // Les chemins construits par logic, pointés vers un dossier vide,
-    // doivent produire la même erreur propre via mpv::check_dll.
-    let dir = Path::new("dossier-vide-pandia/target/release");
-    let err = check_dll(&dll_candidates(Some(dir))).expect_err("aucune DLL dans un dossier vide");
-    assert!(err.contains("introuvable"));
-}
 
 #[test]
 fn options_mpv_completes_et_sans_doublon() {
@@ -227,10 +206,6 @@ fn pilule_auto_masquage_scenarios() {
 #[test]
 #[ignore = "nécessite Windows + vraie libmpv-2.dll à côté du prototype"]
 fn vraie_dll_se_charge_et_lecteur_se_cree() {
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.to_path_buf()));
-    check_dll(&dll_candidates(exe_dir.as_deref())).expect("DLL présente");
     let _mpv = pandia_prototype::mpv::Mpv::new().expect("lecteur libmpv créé");
 }
 
@@ -283,6 +258,43 @@ fn repo_root_introuvable_hors_depot() {
 }
 
 #[test]
+fn repo_root_installation_hors_depot_repo_path() {
+    use pandia_prototype::update::{repo_root_from, repo_root_from_with_appdata};
+    let base = std::env::temp_dir().join(format!("pandia-installe-{}", std::process::id()));
+    let repo = base.join("depot");
+    let install = base.join("Programs/Pandia");
+    let appdata = base.join("AppData/Pandia");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    std::fs::create_dir_all(repo.join("rust")).unwrap();
+    std::fs::write(repo.join("rust/Cargo.toml"), "").unwrap();
+    std::fs::create_dir_all(&install).unwrap();
+    std::fs::create_dir_all(&appdata).unwrap();
+    let exe = install.join("Pandia.exe");
+    // À côté de l'exe installé, BOM PowerShell toléré.
+    std::fs::write(
+        install.join("repo-path.txt"),
+        format!("\u{feff}{}\r\n", repo.display()),
+    )
+    .unwrap();
+    assert_eq!(repo_root_from(&exe), Some(repo.clone()));
+    // Fichier voisin perdu : repli AppData.
+    std::fs::remove_file(install.join("repo-path.txt")).unwrap();
+    let appdata_file = appdata.join("repo-path.txt");
+    std::fs::write(&appdata_file, format!("{}\n", repo.display())).unwrap();
+    assert_eq!(
+        repo_root_from_with_appdata(&exe, Some(&appdata_file)),
+        Some(repo.clone())
+    );
+    // Chemin qui n'est pas un dépôt : refusé.
+    std::fs::write(&appdata_file, format!("{}\n", install.display())).unwrap();
+    assert_eq!(
+        repo_root_from_with_appdata(&exe, Some(&appdata_file)),
+        None
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn parse_self_update_args() {
     let args: Vec<String> = ["pandia", "--self-update", "4242", "D:\\dev\\Pandia"]
         .iter()
@@ -290,7 +302,28 @@ fn parse_self_update_args() {
         .collect();
     assert_eq!(
         pandia_prototype::update::parse_self_update(&args),
-        Some((4242, std::path::PathBuf::from("D:\\dev\\Pandia")))
+        Some((4242, std::path::PathBuf::from("D:\\dev\\Pandia"), None))
+    );
+    // Installation réelle : la cible à remplacer/relancer suit.
+    let installed: Vec<String> = [
+        "pandia",
+        "--self-update",
+        "4242",
+        "D:\\dev\\Pandia",
+        "C:\\Users\\redouane\\AppData\\Local\\Programs\\Pandia\\Pandia.exe",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    assert_eq!(
+        pandia_prototype::update::parse_self_update(&installed),
+        Some((
+            4242,
+            std::path::PathBuf::from("D:\\dev\\Pandia"),
+            Some(std::path::PathBuf::from(
+                "C:\\Users\\redouane\\AppData\\Local\\Programs\\Pandia\\Pandia.exe"
+            )),
+        ))
     );
     assert_eq!(
         pandia_prototype::update::parse_self_update(&["pandia".to_string()]),
@@ -343,8 +376,8 @@ fn drapeaux_detaches_sortie_job_object() {
 #[test]
 fn handshake_et_chemins_staging_mise_a_jour() {
     use pandia_prototype::update::{
-        handshake_path_in, parse_handshake, previous_exe, staged_exe, staging_target_dir,
-        RELAUNCH_VERIFY_WINDOW,
+        handshake_path_in, parse_handshake, previous_exe_for, relaunch_workdir, staged_exe,
+        staging_target_dir, RELAUNCH_VERIFY_WINDOW,
     };
     // Fenêtre de vérification de relance : 5 s, try_wait fait foi.
     assert_eq!(RELAUNCH_VERIFY_WINDOW, std::time::Duration::from_secs(5));
@@ -363,9 +396,19 @@ fn handshake_et_chemins_staging_mise_a_jour() {
         repo.join("rust/target/update-staging")
     );
     assert!(staged_exe(repo).starts_with(staging_target_dir(repo).join("release")));
-    assert!(previous_exe(repo)
+    // Sauvegarde à côté de la cible, installée ou développement.
+    let installed = std::path::Path::new(
+        "C:\\Users\\redouane\\AppData\\Local\\Programs\\Pandia\\Pandia.exe",
+    );
+    assert!(previous_exe_for(installed)
         .to_string_lossy()
-        .contains("pandia-prototype.previous"));
+        .contains("Pandia.previous"));
+    assert_eq!(
+        relaunch_workdir(repo, installed),
+        installed.parent().unwrap()
+    );
+    let dev_exe = repo.join("rust/target/release/pandia-prototype.exe");
+    assert_eq!(relaunch_workdir(repo, &dev_exe), repo.join("rust"));
 }
 
 #[test]
@@ -487,4 +530,54 @@ fn titre_propre_et_bibliotheque() {
     let chosen = list_section_in(Section::Library, &store, Some(&videos), Some(&downloads));
     assert_eq!(chosen.len(), 1);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn echappement_windows_et_powershell_sans_injection() {
+    use pandia_prototype::update::{
+        base64_encode, parse_tasklist_csv_pid, parse_wmi_output, powershell_encoded_command,
+        powershell_single_quote, quote_windows_arg, scheduled_task_name, windows_command_line,
+        wmi_create_script,
+    };
+    // Règles CommandLineToArgvW.
+    assert_eq!(quote_windows_arg("simple"), "simple");
+    assert_eq!(quote_windows_arg(""), "\"\"");
+    assert_eq!(quote_windows_arg(r"D:\Mes Films\a b"), "\"D:\\Mes Films\\a b\"");
+    assert_eq!(quote_windows_arg("a\"b"), "\"a\\\"b\"");
+    assert_eq!(quote_windows_arg("dossier\\"), "dossier\\");
+    assert_eq!(quote_windows_arg("dossier espace\\"), "\"dossier espace\\\\\"");
+    // Un nom hostile ne crée pas d'argument supplémentaire.
+    let line = windows_command_line(
+        Path::new(r"C:\Temp\pandia-updater-1.exe"),
+        &["--self-update".into(), "42".into(), "D:\\dev\\Pandia\"; calc".into()],
+    );
+    assert!(line.contains("\\\"; calc"), "{line}");
+
+    // PowerShell : apostrophe doublée, rien ne sort de la chaîne.
+    assert_eq!(powershell_single_quote("l'été $x `y`"), "'l''été $x `y`'");
+    let script = wmi_create_script(&line, Path::new(r"D:\dev\Pandia"));
+    assert!(script.contains("Win32_Process"));
+    assert!(script.contains("CurrentDirectory='D:\\dev\\Pandia'"));
+    assert!(script.contains("PANDIA_WMI_RETURN="));
+    assert!(script.contains("PANDIA_WMI_PID="));
+
+    // Encodage -EncodedCommand : UTF-16LE + base64 maison.
+    assert_eq!(base64_encode(b""), "");
+    assert_eq!(base64_encode(b"f"), "Zg==");
+    assert_eq!(base64_encode(b"fo"), "Zm8=");
+    assert_eq!(base64_encode(b"foo"), "Zm9v");
+    // "A" en UTF-16LE = 41 00 -> "QQA=".
+    assert_eq!(powershell_encoded_command("A"), "QQA=");
+
+    assert_eq!(
+        parse_wmi_output("PANDIA_WMI_RETURN=0\r\nPANDIA_WMI_PID=23660\r\n"),
+        Some((0, 23660))
+    );
+    assert_eq!(parse_wmi_output("rien"), None);
+    assert_eq!(scheduled_task_name(22472, 1797351399), "PandiaUpdate-22472-1797351399");
+
+    let csv = "\"pandia-prototype.exe\",\"9876\",\"Console\",\"1\",\"123 456 Ko\"";
+    assert_eq!(parse_tasklist_csv_pid(csv, "pandia-prototype.exe"), Some(9876));
+    assert_eq!(parse_tasklist_csv_pid(csv, "autre.exe"), None);
+    assert_eq!(parse_tasklist_csv_pid("INFO: aucune tâche.", "pandia-prototype.exe"), None);
 }

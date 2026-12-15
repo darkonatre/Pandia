@@ -21,7 +21,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, GraphicsAPI, ModelRc, RenderingState, SharedString, Timer, TimerMode, VecModel};
+use slint::{
+    ComponentHandle, GraphicsAPI, Model, ModelRc, RenderingState, SharedString, Timer, TimerMode,
+    VecModel,
+};
 
 slint::include_modules!();
 
@@ -142,11 +145,11 @@ fn library_model(entries: &[library::LibraryEntry]) -> ModelRc<LibraryItem> {
         .filter_map(|entry| entry.poster_path.as_deref())
         .map(library::path_key)
         .collect();
-    if !displayed.is_empty() {
-        POSTER_CACHE.with(|cache| {
-            cache.borrow_mut().retain(|key, _| displayed.contains(key));
-        });
-    }
+    // Même grille vide : aucune affiche décodée ne doit survivre
+    // à la section qui l'affichait.
+    POSTER_CACHE.with(|cache| {
+        cache.borrow_mut().retain(|key, _| displayed.contains(key));
+    });
     ModelRc::new(VecModel::from(
         entries
             .iter()
@@ -220,12 +223,15 @@ fn save_resume_now(
 ) {
     if app.get_playing() && !state.ended && app.get_duration() > 0.0 {
         if let Some(path) = &state.current_path {
-            store.set_resume(
+            // En pause, le tick repasse ici toutes les 5 s avec la
+            // même position : ne pas réécrire le fichier pour rien.
+            if store.set_resume(
                 path,
                 app.get_position() as f64,
                 app.get_duration() as f64,
-            );
-            save_store(store, store_path);
+            ) {
+                save_store(store, store_path);
+            }
         }
     }
 }
@@ -391,8 +397,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Mode assistant de mise à jour : copie temporaire de Pandia,
     // aucune fenêtre, elle tire, compile et relance (voir update.rs).
     let args: Vec<String> = std::env::args().collect();
-    if let Some((pid, repo)) = update::parse_self_update(&args) {
-        update::run_self_update(pid, &repo);
+    if let Some((pid, repo, target)) = update::parse_self_update(&args) {
+        update::run_self_update(pid, &repo, target.as_deref());
         return Ok(());
     }
 
@@ -1107,22 +1113,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Invalider tout scan en vol : son instantané du store
             // date d'avant cette bascule et l'écraserait à l'arrivée.
             *scan_generation.lock().unwrap() += 1;
-            store.borrow_mut().toggle_favorite(&path);
+            let favorite = store.borrow_mut().toggle_favorite(&path);
             save_store(&store.borrow(), &store_path);
             if let Some(app) = weak.upgrade() {
+                let index = index.max(0) as usize;
+                let model = app.get_library_items();
+                let mut entries = library_entries.lock().unwrap();
+                // Mise à jour d'une seule ligne quand le modèle
+                // affiché correspond toujours aux entrées connues :
+                // ni rescan, ni reconstruction de toute la grille.
+                if entries.len() == model.row_count() && index < entries.len() {
+                    entries[index].favorite = favorite;
+                    if app.get_section().as_str() == "favorites" && !favorite {
+                        entries.remove(index);
+                        if model.remove_row(index).is_ok() {
+                            app.set_library_status(library_status(entries.len()).into());
+                            return;
+                        }
+                    } else if let Some(mut item) = model.row_data(index) {
+                        item.favorite = favorite;
+                        model.set_row_data(index, item);
+                        return;
+                    }
+                }
+                // Modèle désynchronisé (scan arrivé entre-temps) :
+                // reconstruction complète, chemin sûr historique.
                 if app.get_section().as_str() == "favorites" {
-                    // Retirer des favoris retire la ligne tout de suite.
-                    let entries = library::list_section(
+                    let refreshed = library::list_section(
                         library::Section::Favorites,
                         &store.borrow(),
                     );
-                    app.set_library_status(library_status(entries.len()).into());
-                    app.set_library_items(library_model(&entries));
-                    *library_entries.lock().unwrap() = entries;
+                    app.set_library_status(library_status(refreshed.len()).into());
+                    app.set_library_items(library_model(&refreshed));
+                    *entries = refreshed;
                 } else {
-                    let mut entries = library_entries.lock().unwrap();
-                    if let Some(entry) = entries.get_mut(index.max(0) as usize) {
-                        entry.favorite = store.borrow().is_favorite(&path);
+                    if let Some(entry) = entries.get_mut(index) {
+                        entry.favorite = favorite;
                     }
                     app.set_library_items(library_model(&entries[..]));
                 }

@@ -10,7 +10,7 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ## 1. État actuel
 
-- **Version actuelle : Pandia 0.4.1 préparée localement (non poussée, à valider chez Redouane) ; 0.4.0 poussée sur main le 15 déc. 2026 et récupérée chez Redouane** ; dernière version validée chez lui : 0.3.3, branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
+- **Version actuelle : Pandia 0.4.2 préparée localement (non poussée, à valider chez Redouane) ; 0.4.1 poussée sur main le 15 déc. 2026 et récupérée chez Redouane** ; dernière version validée chez lui : 0.3.3, branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
 - Pandia est un lecteur multimédia Windows pour MKV et MP4.
 - Technologie actuelle : **Rust + Slint + libmpv**.
 - Objectif principal : lecteur léger, fluide, beau, simple, capable de tourner sur le maximum de machines Windows modestes, avec très peu de RAM.
@@ -79,7 +79,7 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 - Affiche intégrée MKV/MP4 et miniatures au survol : préparées en 0.4.0,
   à prouver chez Redouane avec ses vrais fichiers (second mpv invisible
   pour les miniatures, RAM à remesurer).
-- 0.4.1 cascade d'affiches automatique sans compte/clé/serveur :
+- 0.4.2 affiche entière contain, rejet logos paysage, purge cache invalide. 0.4.1 cascade d'affiches automatique sans compte/clé/serveur :
   locale/intégrée, TVmaze, AniList, Wikipedia strict, micro-moteur
   DuckDuckGo désactivable, image du film en secours hors-ligne.
   Titre + année seulement envoyés, cache local persistant. À prouver

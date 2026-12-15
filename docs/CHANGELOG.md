@@ -251,3 +251,21 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
   et Cohere après code ; corrections retenues appliquées.
 - À prouver chez Redouane : vraie affiche en haut à gauche et en
   Bibliothèque, micro-moteur non bloqué, image de secours.
+
+### 0.4.2 — Affiche entière, plus de zoom (16 décembre 2026, préparée, non poussée)
+- Cause trouvée sur Clayface : Wikipedia renvoyait un logo paysage
+  500x167, affiché en `cover` dans un cadre portrait = lettres zoomées.
+- Affiches en-tête et Bibliothèque en `contain` : affiche entière
+  visible, fond sombre + copie atténuée derrière pour des bandes
+  harmonieuses, design gardé.
+- Toutes les sources en ligne rejettent désormais les images non
+  portrait (ratio hors 0,50–0,85 ou trop petites), dimensions lues
+  dans l'en-tête PNG/JPEG/WebP sans décoder. Anciens caches invalides
+  purgés automatiquement, la cascade cherche alors la vraie affiche
+  (micro-moteur) ou l'image du film.
+- Conseil IA consulté au maximum : Gemini, Groq, OpenRouter, Cohere,
+  Z.AI, Cloudflare ont répondu ; NVIDIA NIM erreur, Kilo réponse vide.
+  Convergence : contain + rejet ratio + fond sombre. Avis cover écartés
+  car ils reproduisent le zoom refusé par Redouane.
+- À prouver chez Redouane : affiche Clayface entière en haut à gauche
+  et en Bibliothèque.

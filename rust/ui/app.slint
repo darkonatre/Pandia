@@ -333,7 +333,12 @@ component LibraryCard inherits Rectangle {
         if item.has-poster: Image {
             source: item.poster;
             width: 100%; height: 100%;
-            image-fit: cover;
+            image-fit: cover; opacity: 0.35;
+        }
+        if item.has-poster: Image {
+            source: item.poster;
+            width: 100%; height: 100%;
+            image-fit: contain;
         }
         if !item.has-poster: Image {
             source: @image-url("../assets/panda_logo.png");
@@ -713,7 +718,11 @@ export component AppWindow inherits Window {
                         background: #151e2e;
                         if root.has-current-poster: Image {
                             source: root.current-poster;
-                            width: 100%; height: 100%; image-fit: cover;
+                            width: 100%; height: 100%; image-fit: cover; opacity: 0.35;
+                        }
+                        if root.has-current-poster: Image {
+                            source: root.current-poster;
+                            width: 100%; height: 100%; image-fit: contain;
                         }
                         if !root.has-current-poster: Image {
                             source: @image-url("../assets/panda_logo.png");

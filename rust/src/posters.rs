@@ -209,6 +209,64 @@ pub fn image_extension(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Dimensions lues dans l'en-tête, sans décoder l'image.
+pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) && bytes.len() >= 24 {
+        let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+        let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+        return Some((w, h));
+    }
+    if bytes.starts_with(&[0xFF, 0xD8]) {
+        let mut i = 2;
+        while i + 9 < bytes.len() {
+            if bytes[i] != 0xFF { i += 1; continue; }
+            let marker = bytes[i + 1];
+            if (0xC0..=0xCF).contains(&marker) && ![0xC4, 0xC8, 0xCC].contains(&marker) {
+                let h = u16::from_be_bytes(bytes[i+5..i+7].try_into().ok()?) as u32;
+                let w = u16::from_be_bytes(bytes[i+7..i+9].try_into().ok()?) as u32;
+                return Some((w, h));
+            }
+            if marker == 0xD9 || marker == 0xDA { break; }
+            let len = u16::from_be_bytes(bytes[i+2..i+4].try_into().ok()?) as usize;
+            if len < 2 { break; }
+            i += 2 + len;
+        }
+        return None;
+    }
+    if bytes.len() > 30 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        match &bytes[12..16] {
+            b"VP8X" => {
+                let w = 1 + (bytes[24] as u32 | (bytes[25] as u32) << 8 | (bytes[26] as u32) << 16);
+                let h = 1 + (bytes[27] as u32 | (bytes[28] as u32) << 8 | (bytes[29] as u32) << 16);
+                return Some((w, h));
+            }
+            b"VP8L" if bytes.len() >= 25 => {
+                let b = u32::from_le_bytes(bytes[21..25].try_into().ok()?);
+                return Some(((b & 0x3FFF) + 1, ((b >> 14) & 0x3FFF) + 1));
+            }
+            b"VP8 " if bytes.len() >= 30 => {
+                let w = u16::from_le_bytes(bytes[26..28].try_into().ok()?) as u32 & 0x3FFF;
+                let h = u16::from_le_bytes(bytes[28..30].try_into().ok()?) as u32 & 0x3FFF;
+                return Some((w, h));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Une vraie affiche est portrait, proche 2:3. Rejette logos et
+/// bannières paysage (ex. logo Wikipedia 500x167 zoomé en cover).
+pub fn is_portrait_poster(bytes: &[u8]) -> bool {
+    match image_dimensions(bytes) {
+        Some((w, h)) if w >= 200 && h >= 300 => {
+            let ratio = w as f32 / h as f32;
+            (0.50..=0.85).contains(&ratio)
+        }
+        _ => false,
+    }
+}
+
 fn download_image(url: &str) -> Option<Vec<u8>> {
     if !url.starts_with("https://") {
         return None;
@@ -216,6 +274,9 @@ fn download_image(url: &str) -> Option<Vec<u8>> {
     let response = agent().get(url).call().ok()?;
     let bytes = read_capped(response, MAX_IMAGE_BYTES)?;
     image_extension(&bytes)?;
+    if !is_portrait_poster(&bytes) {
+        return None;
+    }
     Some(bytes)
 }
 
@@ -250,7 +311,11 @@ fn cached_online(cache: &Path, stem: &str) -> Option<PathBuf> {
     for ext in ["jpg", "png", "webp"] {
         let file = cache.join(format!("{stem}.{ext}"));
         if file.is_file() {
-            return Some(file);
+            // Purge les anciens caches invalides (logo paysage).
+            match std::fs::read(&file) {
+                Ok(bytes) if is_portrait_poster(&bytes) => return Some(file),
+                _ => { let _ = std::fs::remove_file(&file); }
+            }
         }
     }
     None
@@ -558,6 +623,19 @@ pub fn poster_cascade(path: &str, image_search: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejette_logo_paysage_garde_affiche_portrait() {
+        let mut logo = vec![0x89, b'P', b'N', b'G', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        logo.extend_from_slice(&500u32.to_be_bytes());
+        logo.extend_from_slice(&167u32.to_be_bytes());
+        assert_eq!(image_dimensions(&logo), Some((500, 167)));
+        assert!(!is_portrait_poster(&logo));
+        let mut poster = logo.clone();
+        poster[16..20].copy_from_slice(&500u32.to_be_bytes());
+        poster[20..24].copy_from_slice(&750u32.to_be_bytes());
+        assert!(is_portrait_poster(&poster));
+    }
 
     #[test]
     fn normalisation_et_appariement_strict() {

@@ -18,7 +18,7 @@
 // le journal %TEMP%\pandia-update.log fait foi.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use pandia_prototype::{library, logic, mpv, posters, update};
+use pandia_prototype::{library, logic, mpv, posters, process, update};
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -38,7 +38,16 @@ slint::include_modules!();
 /// Slint de redessiner (le rendu se fait en BeforeRendering).
 static REDRAW_PENDING: AtomicBool = AtomicBool::new(false);
 
+/// Fermeture décidée (croix, handshake de mise à jour) : le
+/// callback mpv ne doit plus réveiller l'interface, et le
+/// watchdog de sortie est armé. Évite les redraws en vol qui
+/// ressuscitent une fenêtre en train de mourir.
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
 extern "C" fn on_mpv_frame(userdata: *mut std::ffi::c_void) {
+    if SHUTTING_DOWN.load(Ordering::Acquire) {
+        return;
+    }
     // Coalescence : une seule demande en vol, pas un aller-retour
     // event-loop par image mpv.
     if REDRAW_PENDING.swap(true, Ordering::AcqRel) {
@@ -570,7 +579,12 @@ fn loading_callback(state: Arc<Mutex<LoadingState>>) -> update::ProgressCallback
 /// de la fenêtre interdite pendant le travail. Si Slint échoue
 /// (création, affichage, boucle), la mise à jour continue sans
 /// fenêtre : l'écran est un confort, jamais un garde-fou.
-fn run_update_assistant(pid: u32, repo: &std::path::Path, target: Option<&std::path::Path>) {
+fn run_update_assistant(
+    pid: u32,
+    repo: &std::path::Path,
+    target: Option<&std::path::Path>,
+    parent_identity: Option<&process::ProcessIdentity>,
+) {
     let state = Arc::new(Mutex::new(LoadingState::new(
         update::PROGRESS_ASSISTANT,
         "Fermeture de Pandia…",
@@ -582,7 +596,7 @@ fn run_update_assistant(pid: u32, repo: &std::path::Path, target: Option<&std::p
             update::log_line(&format!(
                 "INFO Écran de chargement impossible à créer ({e}) : mise à jour sans fenêtre."
             ));
-            update::run_self_update_with_progress(pid, repo, target, &callback);
+            update::run_self_update_with_progress(pid, repo, target, parent_identity, &callback);
             return;
         }
     };
@@ -610,7 +624,7 @@ fn run_update_assistant(pid: u32, repo: &std::path::Path, target: Option<&std::p
         update::log_line(&format!(
             "INFO Écran de chargement impossible à afficher ({e}) : mise à jour sans fenêtre."
         ));
-        update::run_self_update_with_progress(pid, repo, target, &callback);
+        update::run_self_update_with_progress(pid, repo, target, parent_identity, &callback);
         return;
     }
     update::log_line("INFO Écran de chargement de la mise à jour affiché, avant handshake.");
@@ -625,10 +639,17 @@ fn run_update_assistant(pid: u32, repo: &std::path::Path, target: Option<&std::p
         let state = state.clone();
         let repo = repo.to_path_buf();
         let target = target.map(std::path::Path::to_path_buf);
+        let parent_identity = parent_identity.cloned();
         let callback = callback.clone();
         Rc::new(RefCell::new(Some(Box::new(move || {
             std::thread::spawn(move || {
-                update::run_self_update_with_progress(pid, &repo, target.as_deref(), &callback);
+                update::run_self_update_with_progress(
+                    pid,
+                    &repo,
+                    target.as_deref(),
+                    parent_identity.as_ref(),
+                    &callback,
+                );
                 if let Ok(mut state) = state.lock() {
                     state.done = true;
                 }
@@ -718,7 +739,7 @@ fn run_update_assistant(pid: u32, repo: &std::path::Path, target: Option<&std::p
             update::log_line(
                 "INFO Écran de chargement jamais rendu : mise à jour sans fenêtre.",
             );
-            update::run_self_update_with_progress(pid, repo, target, &callback);
+            update::run_self_update_with_progress(pid, repo, target, parent_identity, &callback);
         }
     }
 }
@@ -729,9 +750,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // compile et relance (voir update.rs et run_update_assistant).
     let args: Vec<String> = std::env::args().collect();
     if let Some((pid, repo, target)) = update::parse_self_update(&args) {
-        run_update_assistant(pid, &repo, target.as_deref());
+        // Assistant : jamais d'instance unique, il doit pouvoir
+        // tourner pendant que le lecteur se ferme. L'identité du
+        // parent transmise (0.4.7) est relue ici ; absente
+        // (parent ancien), l'assistant la relira sur le handle
+        // ouvert avant le handshake.
+        let parent_identity = process::identity_from_args(&args, pid);
+        run_update_assistant(pid, &repo, target.as_deref(), parent_identity.as_ref());
         return Ok(());
     }
+
+    // Instance unique du lecteur (0.4.7) : mutex Local de
+    // session, tenu jusqu'à la fin de main. Un second lancement
+    // transmet le film demandé au lecteur déjà ouvert et sort
+    // proprement, sans fenêtre doublon ni store concurrent.
+    let _single_instance_guard = match process::acquire_single_instance() {
+        process::SingleInstance::Acquired(guard) => Some(guard),
+        process::SingleInstance::AlreadyRunning => {
+            if let Some(path) = logic::video_arg(&args) {
+                process::write_open_request(&path);
+                update::log_line(&format!(
+                    "INFO Second lancement : film transmis au lecteur déjà ouvert ({path}), sortie propre."
+                ));
+            } else {
+                update::log_line(
+                    "INFO Second lancement sans film : lecteur déjà ouvert, sortie propre.",
+                );
+            }
+            return Ok(());
+        }
+        process::SingleInstance::Unverifiable(reason) => {
+            update::log_line(&format!(
+                "INFO Instance unique invérifiable ({reason}) : démarrage quand même."
+            ));
+            None
+        }
+    };
 
     let app = AppWindow::new()?;
     app.set_speed_labels(labels_model(
@@ -832,9 +886,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 RenderingState::RenderingTeardown => {
-                    // Une demande de redraw en vol à la fermeture ne
-                    // sera jamais exécutée : ne pas laisser le drapeau
-                    // bloqué à true.
+                    // Contexte GL encore courant : c'est ici, et
+                    // seulement ici, que le contexte de rendu mpv
+                    // se libère (callback coupé d'abord, 0.4.7).
+                    // Une demande de redraw en vol à la fermeture
+                    // ne sera jamais exécutée : ne pas laisser le
+                    // drapeau bloqué à true.
+                    if let Some(m) = player.borrow_mut().as_mut() {
+                        m.teardown_render_gl();
+                    }
                     REDRAW_PENDING.store(false, Ordering::Release);
                 }
                 _ => {}
@@ -1168,6 +1228,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(path) = logic::video_arg(&args) {
         open_path(path);
+    }
+
+    // Croix de la fenêtre (0.4.7) : reprise sauvegardée,
+    // callback mpv coupé, watchdog de sortie armé, fenêtre
+    // masquée. Si la sortie normale se coince (détachement DLL
+    // libmpv/GPU, teardown), le watchdog termine le processus
+    // lui-même après 4 s : plus de fenêtre cachée zombie.
+    // Pendant l'écran de chargement de mise à jour, fermeture
+    // refusée comme dans la fenêtre assistant : le protocole
+    // fermera le lecteur lui-même sur le handshake.
+    {
+        let weak = app.as_weak();
+        let ui = ui.clone();
+        let store = store.clone();
+        let store_path = store_path.clone();
+        let player = player.clone();
+        app.window().on_close_requested(move || {
+            let Some(app) = weak.upgrade() else {
+                return slint::CloseRequestResponse::HideWindow;
+            };
+            if app.get_update_overlay_visible() {
+                update::log_line(
+                    "INFO Fermeture refusée : mise à jour en cours, Pandia se fermera sur le handshake.",
+                );
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
+            SHUTTING_DOWN.store(true, Ordering::Release);
+            save_resume_now(&app, &ui.borrow(), &mut store.borrow_mut(), &store_path);
+            if let Some(m) = player.borrow().as_ref() {
+                m.detach_callback();
+            }
+            process::arm_exit_watchdog(Duration::from_secs(4), || {
+                update::log_line(
+                    "INFO Watchdog fermeture : sortie toujours coincée 4 s après la croix, terminaison du processus par lui-même.",
+                );
+            });
+            // Sortie de boucle demandée tout de suite : le
+            // watchdog n'est que le filet si teardown ou sortie
+            // normale se coincent, pas le chemin normal.
+            let _ = slint::quit_event_loop();
+            slint::CloseRequestResponse::HideWindow
+        });
     }
 
     // Lecture / pause (bouton et touche Espace partagent ce chemin).
@@ -2367,57 +2469,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     ),
                                     None,
                                 );
-                                // Assistant vérifié lancé : fermer
-                                // proprement, puis filet de sécurité.
-                                // Le journal réel a montré quit seul
-                                // insuffisant (pid encore vivant après
-                                // 60 s) : si la boucle Slint reste
-                                // bloquée, sortir du processus après
-                                // un court délai pour libérer l'exe.
+                                // Assistant vérifié lancé, handle du
+                                // parent tenu de son côté : fermer
+                                // proprement, watchdog armé. Reprise
+                                // déjà sauvegardée au clic ; callback
+                                // mpv coupé ; si la boucle ou la
+                                // sortie se coince, le watchdog
+                                // termine le processus lui-même après
+                                // 3 s, sans passer par la sortie
+                                // normale coincée dans le détachement
+                                // des DLL (0.4.7). L'assistant, grâce
+                                // courte écoulée, terminera le handle
+                                // tenu si même le watchdog échoue.
                                 update::log_line(&format!(
                                     "INFO Assistant pid {assistant_pid} handshake reçu : fermeture de Pandia demandée (reprise déjà sauvegardée)."
                                 ));
-                                // Le filet ne doit tuer que si la
-                                // boucle est vraiment bloquée : si
-                                // quit a été exécuté, laisser app.run
-                                // revenir et la sauvegarde finale se
-                                // faire, avec un dernier délai long
-                                // seulement si la sortie reste coincée.
-                                let quit_done =
-                                    std::sync::Arc::new(AtomicBool::new(false));
-                                let quit_flag = quit_done.clone();
+                                SHUTTING_DOWN.store(true, Ordering::Release);
+                                // Callback mpv neutralisé par
+                                // SHUTTING_DOWN dès maintenant, coupé
+                                // pour de bon au teardown GL déclenché
+                                // par hide() ci-dessous (thread
+                                // interface, contexte GL courant).
                                 let weak = weak.clone();
                                 let invoked = slint::invoke_from_event_loop(move || {
                                     if let Some(app) = weak.upgrade() {
                                         let _ = app.hide();
                                     }
                                     let _ = slint::quit_event_loop();
-                                    quit_flag.store(true, Ordering::Release);
                                 });
+                                process::arm_exit_watchdog(
+                                    Duration::from_secs(3),
+                                    || {
+                                        update::log_line(
+                                            "INFO Watchdog fermeture mise à jour : sortie toujours coincée 3 s après le handshake, terminaison du processus par lui-même.",
+                                        );
+                                    },
+                                );
                                 if invoked.is_err() {
                                     update::log_line(
-                                        "INFO Boucle interface injoignable : sortie directe (reprise déjà sauvegardée).",
+                                        "INFO Boucle interface injoignable : terminaison directe du processus (reprise déjà sauvegardée).",
                                     );
-                                    std::process::exit(0);
+                                    process::terminate_self();
                                 }
-                                std::thread::spawn(move || {
-                                    std::thread::sleep(Duration::from_millis(700));
-                                    if quit_done.load(Ordering::Acquire) {
-                                        // Fermeture propre en cours :
-                                        // ne pas tuer la sauvegarde
-                                        // finale, attendre la sortie
-                                        // normale du processus.
-                                        std::thread::sleep(Duration::from_millis(2300));
-                                        update::log_line(
-                                            "INFO Filet fermeture : sortie toujours coincée après quit, sortie du processus.",
-                                        );
-                                    } else {
-                                        update::log_line(
-                                            "INFO Filet fermeture : boucle bloquée, sortie du processus pour libérer l'exe.",
-                                        );
-                                    }
-                                    std::process::exit(0);
-                                });
                             }
                             Err(e) => {
                                 overlay(
@@ -2457,6 +2550,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
             let Some(app) = weak.upgrade() else { return };
+            // Film transmis par un second lancement (instance
+            // unique) : relevé ici, jamais pendant l'écran de
+            // chargement de mise à jour.
+            if !app.get_update_overlay_visible() {
+                if let Some(path) = process::take_open_request() {
+                    if std::path::Path::new(&path).is_file() {
+                        update::log_line(&format!(
+                            "INFO Film transmis par un second lancement : {path}"
+                        ));
+                        open_path(path);
+                    }
+                }
+            }
             {
                 let mut ui = ui.borrow_mut();
                 if ui.volume_label_until.is_some_and(|t| Instant::now() >= t) {
@@ -2772,11 +2878,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Même filet si la boucle s'est arrêtée avant le teardown ou
     // avec une demande de redraw encore en file.
     REDRAW_PENDING.store(false, Ordering::Release);
+    SHUTTING_DOWN.store(true, Ordering::Release);
+    // Watchdog de sortie finale (0.4.7) : sauvegarde et
+    // destruction mpv ont 5 s ; si le détachement des DLL
+    // coince la sortie normale ensuite, le processus se termine
+    // lui-même au lieu de rester en zombie sans fenêtre. Déjà
+    // armé par la croix ou le handshake, ce second appel est
+    // sans effet et le premier délai fait foi.
+    process::arm_exit_watchdog(Duration::from_secs(5), || {
+        update::log_line(
+            "INFO Watchdog sortie finale : processus toujours présent 5 s après la boucle, terminaison par lui-même.",
+        );
+    });
     run_result?;
     // Fermeture : dernière position sauvegardée pour la reprise.
     // (Mise à jour : déjà sauvegardée au clic, celle-ci ne fait
     // que la rafraîchir si la fermeture a été propre.)
     save_resume_now(&app, &ui.borrow(), &mut store.borrow_mut(), &store_path);
+    // Destruction mpv explicite, callback coupé ; contexte de
+    // rendu déjà libéré au teardown GL, sinon fui
+    // volontairement (voir mpv::Drop) plutôt que libéré hors
+    // contexte GL courant.
+    if let Some(m) = player.borrow_mut().take() {
+        m.detach_callback();
+        drop(m);
+    }
     Ok(())
 }
 

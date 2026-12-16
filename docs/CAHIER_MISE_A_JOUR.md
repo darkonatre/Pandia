@@ -4,6 +4,12 @@ Date : 16 décembre 2026. Version visée : 0.4.3.
 Objectif de Redouane, en mots simples : cliquer **Mettre à jour**,
 Pandia se ferme, se met à jour, et **se rouvre tout seul, prouvé**.
 
+> Fermeture du parent, anciennes instances et relance sans
+> doublon : protocole 0.4.7 dans
+> [`CAHIER_FERMETURE.md`](CAHIER_FERMETURE.md), qui remplace
+> l'attente de 60 s et les vérifications par nom/PID décrites
+> historiquement ci-dessous.
+
 ## 1. Audit de l'existant (avant 0.4.3)
 
 Ce qui existait déjà et qu'on garde : assistant copie temporaire,

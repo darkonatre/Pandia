@@ -416,3 +416,52 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
   Windows/DLL. **Non validée chez Redouane** : test
   = clic Mettre à jour (overlay immédiat), puis mise à jour
   suivante avec fenêtre panda et pourcentage jusqu'à 100 %.
+
+### 0.4.7 — Fermeture fiable (16 décembre 2026, préparée)
+- Audit complet (`docs/CAHIER_FERMETURE.md`) : sortie normale
+  coincée dans le détachement des DLL libmpv/GPU (fenêtre cachée
+  zombie), teardown mpv hors contexte OpenGL courant et callback
+  jamais coupé, croix sans watchdog, identité du parent vérifiée
+  par PowerShell/`tasklist` en une seule tentative (échec =
+  abandon 60 s), `taskkill` par PID en course contre la
+  réutilisation, aucune instance unique ni énumération des
+  anciennes instances, preuve de relance par nom d'image.
+  Conseil IA 7/8 convergent + sources Microsoft/Slint/mpv ;
+  Reddit/X/Stack Overflow sans résultat pertinent.
+- Identité en faisceau, nouveau module `rust/src/process.rs`,
+  FFI Win32 sans dépendance : PID + création FILETIME + chemin
+  et fichier exe + SID + session. Parent transmet son identité,
+  assistant ouvre le handle avant le handshake, grâce courte
+  6 s, terminaison sur le handle revérifié, sortie prouvée,
+  abandon 15 s. Plus aucun `tasklist`/`taskkill`. Handshake
+  lui-même vérifié par identité de la copie temporaire.
+- Watchdogs : croix (4 s), handshake de mise à jour (3 s),
+  sortie finale (5 s), terminaison du processus par lui-même
+  après sauvegarde de la reprise, plus aucun `exit(0)` de filet.
+  Teardown mpv : callback coupé, contexte de rendu libéré
+  seulement au teardown GL, fuite volontaire sinon.
+- Anciennes instances (même fichier exe ou détentrices de
+  `libmpv-2.dll`) énumérées avant tirage, avant remplacement et
+  avant relance : même utilisateur/session fermées en douceur
+  `WM_CLOSE` puis de force vérifiée ; autre utilisateur/session
+  jamais tué, abandon propre avant remplacement ; invérifiable
+  bloqueur journalisé.
+- Instance unique du lecteur (mutex `Local\` de session,
+  assistant exclu) : second lancement transmet le film au
+  lecteur ouvert et sort proprement.
+- Swap par renommages (`.new` → cible, ancien → `.previous`
+  sauvegarde), relance sans doublon prouvée par identité et PID
+  nouveau, commandes externes toutes bornées (git, compilation
+  30 min, schtasks, PowerShell).
+- Écran de chargement panda 0.4.6, couleurs, progression,
+  rollback, journal et absence de console noire inchangés.
+- Transition honnête : la première installation 0.4.7 reste
+  pilotée par l'ancien assistant (ancien protocole une dernière
+  fois) ; le protocole complet vaut dès la mise à jour suivante.
+- Relecture Gemini + Groq intégrée (identité de relance
+  capturée et exigée avant tout tir, parent ancien validé
+  contre la cible, handles RAII, ouverture en deux temps).
+  Tests Linux : `cargo check` et `cargo test` verts, 85 tests
+  passés (+6 identité/fermeture), 2 ignorés Windows/DLL.
+  **Non poussée, non validée chez Redouane** : croix, double
+  lancement, clic Mettre à jour, puis mise à jour suivante.

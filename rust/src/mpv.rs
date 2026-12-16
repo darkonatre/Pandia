@@ -209,6 +209,39 @@ impl Mpv {
         Ok(())
     }
 
+    /// Coupe le callback de nouvelle image : plus aucun appel
+    /// de mpv vers l'interface pendant la fermeture. À faire
+    /// avant tout `render_free`, avant `terminate_destroy`, et
+    /// dès que la fermeture est décidée (0.4.7).
+    pub fn detach_callback(&self) {
+        if !self.render_ctx.is_null() {
+            unsafe {
+                (self.api.render_set_callback)(self.render_ctx, None, std::ptr::null_mut())
+            };
+        }
+    }
+
+    /// Libère le contexte de rendu. **Uniquement** quand le
+    /// contexte OpenGL de Slint est courant
+    /// (`RenderingState::RenderingTeardown`) : libérer hors
+    /// contexte GL courant est une des causes de fermeture
+    /// coincée de l'audit. Callback coupé d'abord, contexte
+    /// remis à nul pour qu'un nouveau `RenderingSetup` recrée
+    /// proprement le rendu si la fenêtre réapparaît.
+    pub fn teardown_render_gl(&mut self) {
+        if !self.render_ctx.is_null() {
+            self.detach_callback();
+            unsafe { (self.api.render_free)(self.render_ctx) };
+            self.render_ctx = std::ptr::null_mut();
+        }
+    }
+
+    /// Vrai si le contexte de rendu existe encore (teardown GL
+    /// pas encore passé).
+    pub fn has_render_ctx(&self) -> bool {
+        !self.render_ctx.is_null()
+    }
+
     /// Dessine l'image vidéo courante dans le framebuffer par défaut (0),
     /// sous l'interface Slint. À appeler en BeforeRendering.
     pub fn render(&self, width: i32, height: i32) {
@@ -539,11 +572,20 @@ impl Mpv {
 
 impl Drop for Mpv {
     fn drop(&mut self) {
-        unsafe {
-            if !self.render_ctx.is_null() {
-                (self.api.render_free)(self.render_ctx);
-            }
-            (self.api.terminate_destroy)(self.handle);
+        // Fermeture fiable (0.4.7) : callback coupé d'abord,
+        // dans tous les cas. Si le contexte de rendu existe
+        // encore, le teardown GL n'a pas eu lieu : libérer ici,
+        // hors contexte OpenGL courant, ou détruire mpv sous un
+        // contexte de rendu vivant, peut coincer la sortie
+        // (fenêtre cachée zombie). On fuit alors volontairement
+        // contexte et handle : le processus est en train de
+        // sortir, le watchdog de fermeture borne la sortie et
+        // Windows récupère tout. Sans contexte de rendu
+        // (miniatures, teardown déjà passé), destruction
+        // normale et bornée par le même watchdog côté lecteur.
+        self.detach_callback();
+        if self.render_ctx.is_null() {
+            unsafe { (self.api.terminate_destroy)(self.handle) };
         }
     }
 }

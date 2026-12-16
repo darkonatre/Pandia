@@ -384,13 +384,53 @@ fn decision_mise_a_jour_compare_exe_code_et_github() {
 }
 
 #[test]
-fn tasklist_pid_exact() {
-    use pandia_prototype::update::tasklist_contains_pid;
-    let output = "pandia-prototype.exe          4242 Console                    1    123 456 Ko";
-    assert!(tasklist_contains_pid(output, 4242));
-    // 424 ne doit pas matcher le pid 4242 ni la mémoire.
-    assert!(!tasklist_contains_pid(output, 424));
-    assert!(!tasklist_contains_pid("INFO: aucune tâche.", 4242));
+fn identite_processus_faisceau_complet() {
+    use pandia_prototype::process::{
+        classify_candidate, identity_from_args, identity_matches, identity_to_args,
+        CandidateClass, ProcessIdentity,
+    };
+    let parent = ProcessIdentity {
+        pid: 4242,
+        creation_filetime: 133_800_000_000_000_000,
+        exe_path: r"D:\dev\Pandia\rust\target\release\pandia-prototype.exe".into(),
+        exe_file: Some((0x1234_5678, 987_654)),
+        sid: "S-1-5-21-1000-2000-3000-1001".into(),
+        session_id: 1,
+    };
+    // Transmission parent -> assistant en arguments, aller-retour.
+    let mut args: Vec<String> = [
+        "pandia",
+        "--self-update",
+        "4242",
+        r"D:\dev\Pandia",
+        r"D:\dev\Pandia\rust\target\release\pandia-prototype.exe",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    args.extend(identity_to_args(&parent));
+    // Les arguments historiques restent lisibles tels quels :
+    // un assistant ancien ignore l'identité, un assistant 0.4.7
+    // la relit en faisceau complet.
+    assert!(pandia_prototype::update::parse_self_update(&args).is_some());
+    assert_eq!(identity_from_args(&args, 4242), Some(parent.clone()));
+    assert!(identity_matches(&parent, &parent));
+    // PID réutilisé par un nouvel exemplaire du même exe :
+    // création différente, jamais confondu avec le parent.
+    let mut reused = parent.clone();
+    reused.creation_filetime += 10_000_000;
+    assert!(!identity_matches(&parent, &reused));
+    // Autre utilisateur : jamais fermable par l'assistant.
+    let mut other = parent.clone();
+    other.sid = "S-1-5-21-1000-2000-3000-1002".into();
+    assert_eq!(
+        classify_candidate(&other, &parent.sid, parent.session_id),
+        CandidateClass::OtherUserOrSession
+    );
+    assert_eq!(
+        classify_candidate(&parent, &parent.sid, parent.session_id),
+        CandidateClass::SameUserSession
+    );
 }
 
 #[test]
@@ -569,7 +609,7 @@ fn titre_propre_et_bibliotheque() {
 #[test]
 fn echappement_windows_et_powershell_sans_injection() {
     use pandia_prototype::update::{
-        base64_encode, parse_tasklist_csv_pid, parse_wmi_output, powershell_encoded_command,
+        base64_encode, parse_wmi_output, powershell_encoded_command,
         powershell_single_quote, quote_windows_arg, scheduled_task_name, windows_command_line,
         wmi_create_script,
     };
@@ -610,8 +650,4 @@ fn echappement_windows_et_powershell_sans_injection() {
     assert_eq!(parse_wmi_output("rien"), None);
     assert_eq!(scheduled_task_name(22472, 1797351399), "PandiaUpdate-22472-1797351399");
 
-    let csv = "\"pandia-prototype.exe\",\"9876\",\"Console\",\"1\",\"123 456 Ko\"";
-    assert_eq!(parse_tasklist_csv_pid(csv, "pandia-prototype.exe"), Some(9876));
-    assert_eq!(parse_tasklist_csv_pid(csv, "autre.exe"), None);
-    assert_eq!(parse_tasklist_csv_pid("INFO: aucune tâche.", "pandia-prototype.exe"), None);
 }

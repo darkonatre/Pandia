@@ -19,6 +19,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use crate::process::{
+    classify_candidate, current_identity, enumerate_candidates, identity_to_args,
+    open_verified, pid_alive, same_exe_file, CandidateClass, HeldProcess, OpenError,
+    ProcessIdentity,
+};
+
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 #[cfg(windows)]
@@ -30,7 +36,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// graphique (`windows_subsystem`, voir main.rs), donc aucune
 /// console n'est allouée quel que soit le lanceur (breakaway,
 /// tâche planifiée, WMI). Les enfants console (git, cargo,
-/// schtasks, powershell, tasklist, taskkill) reçoivent eux
+/// schtasks, powershell) reçoivent eux
 /// `CREATE_NO_WINDOW` seul, voir `command`.
 /// `DETACHED_PROCESS` seul ne suffit pas quand le
 /// parent tourne dans un Job Object (cas de `cargo run`, qui place
@@ -445,7 +451,7 @@ fn program_candidates(prog: &str) -> Vec<PathBuf> {
                 out.push(p);
             }
         }
-        "tasklist" | "schtasks" | "taskkill" => {
+        "schtasks" => {
             if let Some(p) = env_path("SystemRoot", &format!(r"System32\{prog}.exe")) {
                 out.push(p);
             }
@@ -532,10 +538,10 @@ fn command(dir: &Path, prog: &str, args: &[&str]) -> Command {
     cmd
 }
 
-fn command_failure(prog: &str, args: &[&str], out: &std::process::Output) -> String {
-    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+fn command_failure(prog: &str, args: &[&str], status: std::process::ExitStatus, stderr: &str) -> String {
+    let err = stderr.trim().to_string();
     let detail = if err.is_empty() {
-        format!("{prog} a échoué (code {:?}).", out.status.code())
+        format!("{prog} a échoué (code {:?}).", status.code())
     } else {
         err
     };
@@ -546,33 +552,32 @@ fn command_failure(prog: &str, args: &[&str], out: &std::process::Output) -> Str
     detail
 }
 
-fn run(dir: &Path, prog: &str, args: &[&str]) -> Result<String, String> {
-    let out = command(dir, prog, args).output().map_err(|e| {
-        let detail = format!("{prog} introuvable : {e}");
-        log_line(&format!(
-            "INFO Échec commande {prog} {} : {detail}",
-            args.join(" ")
-        ));
-        detail
-    })?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-    } else {
-        Err(command_failure(prog, args, &out))
-    }
-}
-
-/// Comme `run`, mais borné dans le temps. Réservé aux commandes
-/// réseau de vérification (`git fetch`) : sans borne, un réseau
-/// muet ou une demande d'identifiants laisserait le bouton
-/// « Mettre à jour » occupé indéfiniment. `GIT_TERMINAL_PROMPT=0`
-/// interdit en plus toute question interactive de git.
-fn run_with_timeout(
+/// Exécute une commande externe **toujours bornée** (0.4.7) :
+/// aucune commande critique de la mise à jour ne peut attendre
+/// indéfiniment (réseau muet, demande d'identifiants, outil
+/// coincé). Sorties lues par threads dédiés pour ne pas
+/// bloquer sur un tube plein (cargo écrit beaucoup), entrée
+/// coupée, `GIT_TERMINAL_PROMPT=0`, aucune console. Au-delà du
+/// délai, l'enfant direct est arrêté par son handle et attendu.
+/// Limite assumée : les petits-enfants d'un outil tué (rustc
+/// sous cargo) peuvent survivre un moment dans le staging,
+/// jamais dans le dossier installé.
+fn run_bounded(
     dir: &Path,
     prog: &str,
     args: &[&str],
     timeout: std::time::Duration,
+    label: Option<&str>,
 ) -> Result<String, String> {
+    if let Some(label) = label {
+        log_line(&format!(
+            "INFO {label} : {} {} (dossier {}, borne {} s)",
+            resolve_program(prog).display(),
+            args.join(" "),
+            dir.display(),
+            timeout.as_secs()
+        ));
+    }
     let mut cmd = command(dir, prog, args);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -586,24 +591,32 @@ fn run_with_timeout(
         ));
         detail
     })?;
-    let deadline = std::time::Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => {
-                let out = child.wait_with_output().map_err(|e| {
-                    let detail = format!("{prog} sortie illisible : {e}");
-                    log_line(&format!(
-                        "INFO Échec commande {prog} {} : {detail}",
-                        args.join(" ")
-                    ));
-                    detail
-                })?;
-                return if out.status.success() {
-                    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-                } else {
-                    Err(command_failure(prog, args, &out))
-                };
+    let read_pipe = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(mut pipe) = pipe {
+                use std::io::Read as _;
+                let _ = pipe.read_to_string(&mut text);
             }
+            text
+        })
+    };
+    let stdout_reader = read_pipe(
+        child
+            .stdout
+            .take()
+            .map(|pipe| Box::new(pipe) as Box<dyn std::io::Read + Send>),
+    );
+    let stderr_reader = read_pipe(
+        child
+            .stderr
+            .take()
+            .map(|pipe| Box::new(pipe) as Box<dyn std::io::Read + Send>),
+    );
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
             Ok(None) if std::time::Instant::now() < deadline => {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
@@ -629,43 +642,63 @@ fn run_with_timeout(
                 return Err(detail);
             }
         }
+    };
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    let stdout = stdout.trim().to_string();
+    let stderr = stderr.trim().to_string();
+    if let Some(label) = label {
+        if !stdout.is_empty() {
+            log_line(&format!("INFO {label} sortie : {stdout}"));
+        }
+        if !stderr.is_empty() {
+            log_line(&format!("INFO {label} stderr : {stderr}"));
+        }
+        if status.success() {
+            log_line(&format!("INFO {label} terminé avec succès."));
+            return Ok(stdout);
+        }
+        let detail = if stderr.is_empty() { stdout } else { stderr };
+        return Err(if detail.is_empty() {
+            format!("{label} a échoué (code {:?}).", status.code())
+        } else {
+            format!("{label} a échoué : {detail}")
+        });
+    }
+    if status.success() {
+        Ok(stdout)
+    } else {
+        Err(command_failure(prog, args, status, &stderr))
     }
 }
 
+/// Commande courte bornée à 30 s (git status/rev-parse,
+/// schtasks) : assez pour un HDD lent, jamais un blocage.
+fn run(dir: &Path, prog: &str, args: &[&str]) -> Result<String, String> {
+    run_bounded(dir, prog, args, std::time::Duration::from_secs(30), None)
+}
+
+fn run_with_timeout(
+    dir: &Path,
+    prog: &str,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Result<String, String> {
+    run_bounded(dir, prog, args, timeout, None)
+}
+
 /// Comme `run`, mais journalise début, sortie complète et erreur
-/// exacte : c'est ce qui manquait pour comprendre un échec chez
-/// l'utilisateur sans lui demander de manipulations.
-fn run_logged(dir: &Path, prog: &str, args: &[&str], label: &str) -> Result<String, String> {
-    log_line(&format!(
-        "INFO {label} : {} {} (dossier {})",
-        resolve_program(prog).display(),
-        args.join(" "),
-        dir.display()
-    ));
-    let out = command(dir, prog, args).output().map_err(|e| {
-        let detail = format!("{prog} introuvable : {e}");
-        log_line(&format!("INFO {label} échec de lancement : {detail}"));
-        detail
-    })?;
-    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    if !stdout.is_empty() {
-        log_line(&format!("INFO {label} sortie : {stdout}"));
-    }
-    if !stderr.is_empty() {
-        log_line(&format!("INFO {label} stderr : {stderr}"));
-    }
-    if out.status.success() {
-        log_line(&format!("INFO {label} terminé avec succès."));
-        Ok(stdout)
-    } else {
-        let detail = if stderr.is_empty() { stdout } else { stderr };
-        Err(if detail.is_empty() {
-            format!("{label} a échoué (code {:?}).", out.status.code())
-        } else {
-            format!("{label} a échoué : {detail}")
-        })
-    }
+/// exacte, avec une borne explicite par appelant (tirage,
+/// compilation) : c'est ce qui manquait pour comprendre un
+/// échec chez l'utilisateur sans lui demander de manipulations.
+fn run_logged(
+    dir: &Path,
+    prog: &str,
+    args: &[&str],
+    label: &str,
+    timeout: std::time::Duration,
+) -> Result<String, String> {
+    run_bounded(dir, prog, args, timeout, Some(label))
 }
 
 /// Vérifie sans rien modifier, en comparant exe compilé, code
@@ -1191,16 +1224,34 @@ fn spawn_updater_locked(repo: &Path) -> Result<u32, String> {
     })?;
     let repo_abs = absolute(repo);
     let helper_abs = absolute(&helper);
+    // Identité complète du parent transmise à l'assistant
+    // (0.4.7) : PID + création FILETIME + exe + SID + session.
+    // Un assistant ancien ignore ces arguments supplémentaires ;
+    // un assistant 0.4.7 ouvre le handle du parent avant le
+    // handshake et exige la concordance en faisceau complet.
+    let mut assistant_args = vec![
+        "--self-update".to_string(),
+        pid.to_string(),
+        repo_abs.to_string_lossy().into_owned(),
+        // Cible à remplacer/relancer : l'exe réellement lancé,
+        // installé hors dépôt ou dans target/release.
+        target_abs.to_string_lossy().into_owned(),
+    ];
+    match current_identity() {
+        Some(identity) => {
+            log_line(&format!(
+                "INFO Identité parent transmise : pid {}, création {}, session {}, exe {}.",
+                identity.pid, identity.creation_filetime, identity.session_id, identity.exe_path
+            ));
+            assistant_args.extend(identity_to_args(&identity));
+        }
+        None => log_line(
+            "INFO Identité parent illisible avant lancement : l'assistant la relira sur le handle ouvert avant le handshake.",
+        ),
+    }
     let mut spawned = spawn_outside_job(
         &helper_abs,
-        &[
-            "--self-update".into(),
-            pid.to_string(),
-            repo_abs.to_string_lossy().into_owned(),
-            // Cible à remplacer/relancer : l'exe réellement lancé,
-            // installé hors dépôt ou dans target/release.
-            target_abs.to_string_lossy().into_owned(),
-        ],
+        &assistant_args,
         &repo_abs,
         "Assistant de mise à jour",
         false,
@@ -1214,10 +1265,26 @@ fn spawn_updater_locked(repo: &Path) -> Result<u32, String> {
     // tout, Pandia reste ouvert, l'utilisateur peut réessayer.
     // Le PID attendu est celui du lancement direct/WMI ; via
     // tâche planifiée il n'est connu que par le handshake.
+    let mut handshake_mismatch_logged = false;
     for _ in 0..150 {
         if let Ok(content) = std::fs::read_to_string(&handshake) {
             if let Some(assistant_pid) = parse_handshake(&content) {
-                if spawned.pid.is_none() || spawned.pid == Some(assistant_pid) {
+                // Le PID du handshake ne suffit pas : l'assistant
+                // doit être la copie temporaire lancée, même
+                // utilisateur et même session (0.4.7). Un PID
+                // réutilisé ou un fichier périmé ne déclenche
+                // jamais la fermeture du lecteur.
+                let identity_ok = assistant_identity_ok(assistant_pid, &helper_abs);
+                if !identity_ok && !handshake_mismatch_logged {
+                    handshake_mismatch_logged = true;
+                    log_line(&format!(
+                        "INFO Handshake ignoré : pid {assistant_pid} n'est pas l'assistant attendu {} (identité invérifiable ou divergente).",
+                        helper_abs.display()
+                    ));
+                }
+                if identity_ok
+                    && (spawned.pid.is_none() || spawned.pid == Some(assistant_pid))
+                {
                     log_line(&format!(
                         "INFO Handshake assistant reçu : pid {assistant_pid} vivant (lancement {}), Pandia va se fermer.",
                         spawned.method
@@ -1261,110 +1328,54 @@ fn spawn_updater_locked(repo: &Path) -> Result<u32, String> {
     Err(message)
 }
 
-/// Vrai si une ligne `tasklist` contient exactement ce PID comme
-/// jeton entier, pas comme morceau d'un autre nombre.
-pub fn tasklist_contains_pid(output: &str, pid: u32) -> bool {
-    let wanted = pid.to_string();
-    output
-        .lines()
-        .any(|line| line.split_whitespace().any(|token| token == wanted))
-}
-
+/// Vrai si ce PID tourne encore. Réservé aux preuves déjà
+/// authentifiées par ailleurs (nonce de preuve prête, handle
+/// enfant) : jamais pour décider de tuer, l'identité par
+/// handle (`crate::process`) décide de cela.
 fn process_alive(pid: u32) -> bool {
-    #[cfg(windows)]
-    {
-        let mut cmd = Command::new(resolve_program("tasklist"));
-        cmd.args(["/FI", &format!("PID eq {pid}"), "/NH"]);
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        match cmd.output() {
-            Ok(out) => tasklist_contains_pid(&String::from_utf8_lossy(&out.stdout), pid),
-            // tasklist invérifiable : supposer vivant plutôt que
-            // compiler/remplacer sous un Pandia encore ouvert.
-            Err(_) => true,
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        Command::new("kill")
-            .args(["-0", &pid.to_string()])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    }
+    pid_alive(pid)
 }
 
-/// Nom d'image d'un PID dans une sortie CSV `tasklist` :
-/// `"nom","pid",…`. Fonction pure, testée.
-pub fn parse_tasklist_csv_image(output: &str, pid: u32) -> Option<String> {
-    for line in output.lines() {
-        let mut fields = line.split("\",\"");
-        let name = fields.next()?.trim_matches('"').trim();
-        if let Some(found) = fields.next().and_then(|f| f.trim_matches('"').trim().parse::<u32>().ok()) {
-            if found == pid && !name.is_empty() {
-                return Some(name.to_string());
+/// L'assistant du handshake est-il bien la copie temporaire
+/// lancée, même utilisateur, même session ? Hors Windows, le
+/// PID du fichier suffit (développement seulement).
+fn assistant_identity_ok(assistant_pid: u32, helper: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let Some(own) = current_identity() else {
+            return false;
+        };
+        match open_verified(assistant_pid, None, false) {
+            Ok(held) => {
+                let identity = held.identity();
+                same_exe_file(
+                    &identity.exe_path,
+                    identity.exe_file,
+                    &helper.to_string_lossy(),
+                    None,
+                ) && classify_candidate(identity, &own.sid, own.session_id)
+                    == CandidateClass::SameUserSession
             }
+            Err(_) => false,
         }
     }
-    None
-}
-
-fn process_image_name(pid: u32) -> Option<String> {
-    #[cfg(windows)]
-    {
-        let mut cmd = Command::new(resolve_program("tasklist"));
-        cmd.args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]);
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        let out = cmd.output().ok()?;
-        parse_tasklist_csv_image(&String::from_utf8_lossy(&out.stdout), pid)
-    }
     #[cfg(not(windows))]
     {
-        let _ = pid;
-        None
+        let _ = helper;
+        assistant_pid > 0
     }
 }
 
-/// Date de création d'un processus via WMI, chaîne opaque
-/// comparée à égalité seulement : elle distingue deux instances
-/// du même exécutable ayant successivement porté le même PID.
-/// Aucune console (`CREATE_NO_WINDOW` via `command`), bornée à
-/// 5 s. `None` si invérifiable : dans le doute, on ne tue rien.
-fn process_creation_stamp(pid: u32) -> Option<String> {
-    #[cfg(windows)]
-    {
-        let script = format!(
-            "(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CreationDate.ToString('o')"
-        );
-        let out = run_with_timeout(
-            &std::env::temp_dir(),
-            "powershell",
-            &["-NoProfile", "-NonInteractive", "-Command", &script],
-            std::time::Duration::from_secs(5),
-        )
-        .ok()?;
-        let stamp = out.trim().to_string();
-        (!stamp.is_empty()).then_some(stamp)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = pid;
-        None
-    }
-}
-
-/// Fermeture du parent : le parent a son propre filet de sortie
-/// (700 ms boucle bloquée, 3 s après quit, voir main.rs) et la
-/// reprise est sauvegardée avant le lancement de l'assistant.
-/// Si malgré tout le parent est toujours vivant 12 s après le
-/// handshake — l'échec historique « toujours ouvert après 60 s »
-/// — l'assistant le termine, mais seulement si l'identité du
-/// PID est prouvée : nom d'image de l'exécutable cible ET date
-/// de création identique à celle relevée pendant la grâce. Un
-/// PID réutilisé, même par un nouvel exemplaire du même
-/// exécutable relancé manuellement, n'est jamais tué : il prouve
-/// au contraire que le parent est parti. Identité invérifiable :
-/// on n'essaie rien, l'abandon à 60 s reste le filet. Fonction
-/// pure, testée.
+/// Décision d'attente du parent, fonction pure et testée.
+/// Le parent a son propre watchdog (sortie forcée par
+/// `TerminateProcess` sur soi après sauvegarde, voir main.rs)
+/// et la reprise est sauvegardée avant le lancement. Grâce
+/// courte de 6 s après le handshake ; toujours vivant ensuite,
+/// l'assistant termine **le handle tenu**, identité revérifiée
+/// sur ce handle, attente bornée de 5 s. Abandon à 15 s dans
+/// tous les cas : fini l'attente de 60 s devant un zombie, et
+/// jamais de tir sur un PID réutilisé (l'identité divergente
+/// est détectée à l'ouverture du handle, avant le handshake).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParentCloseAction {
     Wait,
@@ -1373,112 +1384,299 @@ pub enum ParentCloseAction {
     Abandon,
 }
 
-pub const PARENT_CLOSE_GRACE_SECS: f64 = 12.0;
-pub const PARENT_KILL_DEADLINE_SECS: f64 = 25.0;
-pub const PARENT_CLOSE_DEADLINE_SECS: f64 = 60.0;
+pub const PARENT_CLOSE_GRACE_SECS: f64 = 6.0;
+pub const PARENT_CLOSE_DEADLINE_SECS: f64 = 15.0;
 
 pub fn parent_close_action(
     elapsed_secs: f64,
     alive: bool,
-    identity_matches: Option<bool>,
     kill_attempted: bool,
 ) -> ParentCloseAction {
-    if !alive || identity_matches == Some(false) {
+    if !alive {
         return ParentCloseAction::Closed;
     }
     if elapsed_secs >= PARENT_CLOSE_DEADLINE_SECS {
         return ParentCloseAction::Abandon;
     }
-    if kill_attempted && elapsed_secs >= PARENT_KILL_DEADLINE_SECS {
-        return ParentCloseAction::Abandon;
-    }
-    if !kill_attempted
-        && elapsed_secs >= PARENT_CLOSE_GRACE_SECS
-        && identity_matches == Some(true)
-    {
+    if !kill_attempted && elapsed_secs >= PARENT_CLOSE_GRACE_SECS {
         return ParentCloseAction::KillParent;
     }
     ParentCloseAction::Wait
 }
 
-/// Attend la fermeture du parent Pandia après le handshake, avec
-/// le renfort ci-dessus. Vrai si le parent est parti.
-fn wait_parent_closed(pid: u32, target: &Path) -> bool {
-    let target_name = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let start = std::time::Instant::now();
-    // Identité du parent : établie pendant la grâce (image +
-    // date de création relevée dès 3 s, une seule tentative :
-    // relevée plus tard, elle pourrait décrire un PID déjà
-    // réutilisé), revérifiée après la grâce avant tout forçage.
-    let mut identity: Option<bool> = None;
-    let mut creation_initial: Option<String> = None;
-    let mut creation_attempted = false;
-    let mut last_creation_query: Option<std::time::Instant> = None;
-    let mut kill_attempted = false;
-    loop {
-        let elapsed = start.elapsed().as_secs_f64();
-        if identity.is_none() && creation_initial.is_none() && !creation_attempted
-            && (3.0..PARENT_CLOSE_GRACE_SECS).contains(&elapsed)
-        {
-            match process_image_name(pid) {
-                Some(name) if !name.eq_ignore_ascii_case(&target_name) => {
+/// Handle du parent ouvert **avant le handshake** : c'est lui,
+/// et lui seul, qui pourra être terminé après la grâce.
+/// `AlreadyGone` : identité divergente à l'ouverture, le parent
+/// visé est déjà parti (PID réutilisé par autre chose, jamais
+/// tué). `Unverifiable` : ouverture refusée, on attendra sans
+/// jamais tirer, abandon borné.
+enum ParentHandle {
+    Held(HeldProcess),
+    AlreadyGone,
+    Unverifiable,
+}
+
+fn open_parent_handle(
+    pid: u32,
+    expected: Option<&ProcessIdentity>,
+    target: &Path,
+) -> ParentHandle {
+    match open_verified(pid, expected, true) {
+        Ok(held) => {
+            // Parent ancien sans identité transmise : l'identité
+            // relue sur le handle doit au moins prouver le même
+            // fichier exe que la cible, même utilisateur, même
+            // session. Sinon le PID a été réutilisé par autre
+            // chose : parent déjà parti, jamais tué.
+            if expected.is_none() {
+                let identity = held.identity().clone();
+                let own = current_identity();
+                let ok = same_exe_file(
+                    &identity.exe_path,
+                    identity.exe_file,
+                    &target.to_string_lossy(),
+                    None,
+                ) && own.as_ref().is_some_and(|own| {
+                    classify_candidate(&identity, &own.sid, own.session_id)
+                        == CandidateClass::SameUserSession
+                });
+                if !ok {
                     log_line(&format!(
-                        "INFO Parent pid {pid} : image {name} différente de la cible {target_name}, PID réutilisé, parent considéré fermé."
+                        "INFO Parent pid {pid} sans identité transmise et identité relue divergente ({}, session {}) : parent considéré déjà parti, jamais tué.",
+                        identity.exe_path, identity.session_id
                     ));
-                    identity = Some(false);
+                    return ParentHandle::AlreadyGone;
                 }
-                Some(_) => {
-                    creation_attempted = true;
-                    creation_initial = process_creation_stamp(pid);
-                    log_line(&format!(
-                        "INFO Parent pid {pid} : image conforme à {target_name}, date de création {}.",
-                        if creation_initial.is_some() {
-                            "relevée"
-                        } else {
-                            "invérifiable, aucune fermeture forcée ne sera tentée"
-                        }
-                    ));
-                }
-                None => {}
             }
+            let identity = held.identity();
+            log_line(&format!(
+                "INFO Handle parent tenu avant handshake : pid {}, création {}, session {}, exe {}.",
+                identity.pid, identity.creation_filetime, identity.session_id, identity.exe_path
+            ));
+            ParentHandle::Held(held)
         }
-        if identity.is_none() && elapsed >= PARENT_CLOSE_GRACE_SECS {
-            if let Some(initial) = &creation_initial {
-                let retry_due = last_creation_query
-                    .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(5));
-                if retry_due {
-                    last_creation_query = Some(std::time::Instant::now());
-                    if let Some(now_stamp) = process_creation_stamp(pid) {
-                        identity = Some(now_stamp == *initial);
+        Err(OpenError::IdentityMismatch(observed)) => {
+            log_line(&format!(
+                "INFO Parent pid {pid} déjà parti : le PID désigne maintenant {} (création {}, session {}), jamais tué.",
+                observed.exe_path, observed.creation_filetime, observed.session_id
+            ));
+            ParentHandle::AlreadyGone
+        }
+        Err(OpenError::Unverifiable(reason)) => {
+            log_line(&format!(
+                "INFO Parent pid {pid} invérifiable ({reason}) : attente sans fermeture forcée, abandon borné."
+            ));
+            ParentHandle::Unverifiable
+        }
+    }
+}
+
+/// Attend la fermeture du parent après le handshake, sur le
+/// handle tenu. Vrai si le parent est parti.
+fn wait_parent_closed(pid: u32, parent: &ParentHandle) -> bool {
+    match parent {
+        ParentHandle::AlreadyGone => true,
+        ParentHandle::Held(held) => {
+            let start = std::time::Instant::now();
+            let mut kill_attempted = false;
+            loop {
+                let elapsed = start.elapsed().as_secs_f64();
+                match parent_close_action(elapsed, held.is_alive(), kill_attempted) {
+                    ParentCloseAction::Closed => return true,
+                    ParentCloseAction::Abandon => return false,
+                    ParentCloseAction::KillParent => {
+                        kill_attempted = true;
                         log_line(&format!(
-                            "INFO Parent pid {pid} : date de création {} à celle relevée pendant la grâce.",
-                            if identity == Some(true) {
-                                "identique"
-                            } else {
-                                "différente, PID réutilisé, parent considéré fermé"
-                            }
+                            "INFO Parent pid {pid} toujours ouvert {PARENT_CLOSE_GRACE_SECS:.0} s après le handshake malgré son watchdog : fermeture forcée sur le handle tenu, identité revérifiée (reprise déjà sauvegardée)."
                         ));
+                        if held.terminate_and_wait(std::time::Duration::from_secs(5)) {
+                            log_line(&format!(
+                                "INFO Parent pid {pid} fermé de force, sortie vérifiée sur le handle."
+                            ));
+                            return true;
+                        }
+                        log_line(&format!(
+                            "INFO Parent pid {pid} toujours présent après fermeture forcée vérifiée : abandon borné, rien touché."
+                        ));
+                    }
+                    ParentCloseAction::Wait => {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
                     }
                 }
             }
         }
-        match parent_close_action(elapsed, process_alive(pid), identity, kill_attempted) {
-            ParentCloseAction::Closed => return true,
-            ParentCloseAction::Abandon => return false,
-            ParentCloseAction::KillParent => {
-                kill_attempted = true;
-                log_line(&format!(
-                    "INFO Parent pid {pid} toujours ouvert {PARENT_CLOSE_GRACE_SECS:.0} s après le handshake malgré son filet de sortie : fermeture forcée par l'assistant (identité vérifiée image + date de création, reprise déjà sauvegardée avant le lancement)."
-                ));
-                kill_process(pid);
-            }
-            ParentCloseAction::Wait => {
-                std::thread::sleep(std::time::Duration::from_millis(200));
+        ParentHandle::Unverifiable => {
+            // Aucun handle, aucune identité : on observe le PID
+            // sans jamais tirer. Réutilisé par un autre
+            // programme, il fera abandonner à 15 s plutôt que
+            // risquer un remplacement sous un lecteur vivant.
+            let start = std::time::Instant::now();
+            loop {
+                if !process_alive(pid) {
+                    return true;
+                }
+                if start.elapsed().as_secs_f64() >= PARENT_CLOSE_DEADLINE_SECS {
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
             }
         }
+    }
+}
+
+/// Ferme les autres instances qui tiennent le même fichier exe
+/// que la cible ou une DLL Pandia, avant le tirage, avant le
+/// remplacement et avant toute relance (0.4.7). Même SID, même
+/// session : fermeture douce `WM_CLOSE`, grâce 3 s, puis forcée
+/// vérifiée sur handle, sortie prouvée. Autre utilisateur ou
+/// autre session : jamais tué ; avant tirage/remplacement,
+/// bloqueur qui fait avorter proprement ; avant relance de
+/// l'ancienne version dans notre session, il est seulement
+/// journalisé (cette instance préexistait, la restaurer dans
+/// notre session n'est pas un doublon). Invérifiable : bloqueur
+/// dans tous les cas. Ré-énumération de contrôle après
+/// fermeture, bornée à 3 passages.
+fn close_other_instances(
+    repo: &Path,
+    target: &Path,
+    exclude_pids: &[u32],
+    stage: &str,
+    allow_other_session: bool,
+) -> Result<(), String> {
+    let dlls = dll_candidates(repo, target);
+    for pass in 1..=3 {
+        let report = enumerate_candidates(target, &dlls, exclude_pids);
+        for identity in &report.other_session {
+            log_line(&format!(
+                "INFO {stage} : autre instance pid {} ({}, session {}) d'un autre utilisateur ou d'une autre session : jamais fermée de force.",
+                identity.pid, identity.exe_path, identity.session_id
+            ));
+        }
+        for reason in &report.unverifiable {
+            log_line(&format!("INFO {stage} : instance invérifiable : {reason}."));
+        }
+        if !report.unverifiable.is_empty() {
+            return Err(format!(
+                "{stage} : instance Pandia invérifiable ({}), mise à jour abandonnée proprement avant tout remplacement.",
+                report.unverifiable.join(" ; ")
+            ));
+        }
+        if !allow_other_session && !report.other_session.is_empty() {
+            return Err(format!(
+                "{stage} : Pandia tourne dans une autre session ou sous un autre utilisateur (pid {}), mise à jour abandonnée proprement, rien touché.",
+                report
+                    .other_session
+                    .iter()
+                    .map(|identity| identity.pid.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if report.closable.is_empty() {
+            if pass > 1 {
+                log_line(&format!("INFO {stage} : plus aucune autre instance, vérifié."));
+            }
+            return Ok(());
+        }
+        for held in &report.closable {
+            let identity = held.identity();
+            log_line(&format!(
+                "INFO {stage} : ancienne instance pid {} ({}, création {}, session {}) : fermeture douce puis forcée vérifiée si besoin.",
+                identity.pid, identity.exe_path, identity.creation_filetime, identity.session_id
+            ));
+            if held.close_graduated(
+                std::time::Duration::from_secs(3),
+                std::time::Duration::from_secs(5),
+            ) {
+                log_line(&format!(
+                    "INFO {stage} : ancienne instance pid {} fermée, sortie vérifiée.",
+                    identity.pid
+                ));
+            } else {
+                return Err(format!(
+                    "{stage} : ancienne instance pid {} impossible à fermer de façon vérifiée, mise à jour abandonnée proprement.",
+                    identity.pid
+                ));
+            }
+        }
+    }
+    Err(format!(
+        "{stage} : des instances Pandia réapparaissent malgré les fermetures vérifiées, mise à jour abandonnée proprement."
+    ))
+}
+
+/// Termine un processus de relance défaillant, seulement si son
+/// identité relue sur handle prouve le même fichier exe que la
+/// cible, même utilisateur, même session. Sinon, refus
+/// journalisé : le rollback renommera l'exe plutôt que tirer
+/// sur un PID douteux.
+fn terminate_relaunch_pid(
+    pid: u32,
+    target: &Path,
+    label: &str,
+    expected: Option<&ProcessIdentity>,
+) -> bool {
+    #[cfg(windows)]
+    {
+        let Some(own) = current_identity() else {
+            log_line(&format!(
+                "INFO Relance {label} : identité de l'assistant illisible, pid {pid} non terminé."
+            ));
+            return false;
+        };
+        // Identité attendue exigée (relecture IA) : sans elle, le
+        // PID a pu mourir et être réutilisé par un exemplaire
+        // relancé manuellement du même exe ; on refuse de tirer,
+        // l'énumération avant rollback fermera en gradué.
+        let Some(expected) = expected else {
+            log_line(&format!(
+                "INFO Relance {label} : identité du pid {pid} non capturée au lancement, terminaison refusée par prudence."
+            ));
+            return false;
+        };
+        match open_verified(pid, Some(expected), true) {
+            Ok(held) => {
+                let identity = held.identity().clone();
+                let ok = same_exe_file(
+                    &identity.exe_path,
+                    identity.exe_file,
+                    &target.to_string_lossy(),
+                    None,
+                ) && classify_candidate(&identity, &own.sid, own.session_id)
+                    == CandidateClass::SameUserSession;
+                if !ok {
+                    log_line(&format!(
+                        "INFO Relance {label} : pid {pid} ({}, session {}) ne correspond pas à la cible, non terminé.",
+                        identity.exe_path, identity.session_id
+                    ));
+                    return false;
+                }
+                let closed = held.terminate_and_wait(std::time::Duration::from_secs(5));
+                log_line(&format!(
+                    "INFO Relance {label} : pid {pid} {} avant rollback.",
+                    if closed {
+                        "terminé, sortie vérifiée"
+                    } else {
+                        "toujours présent malgré terminaison vérifiée"
+                    }
+                ));
+                closed
+            }
+            Err(error) => {
+                log_line(&format!(
+                    "INFO Relance {label} : pid {pid} invérifiable ({error:?}), non terminé."
+                ));
+                false
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (target, label, expected);
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .output();
+        !process_alive(pid)
     }
 }
 
@@ -1589,19 +1787,6 @@ fn install_staged_exe(repo: &Path, target: &Path) -> Result<InstallBackup, Strin
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("Dossier de destination impossible à créer : {e}"))?;
     }
-    let backup = if target.is_file() {
-        let previous = previous_exe_for(target);
-        std::fs::copy(target, &previous).map_err(|e| {
-            format!("Sauvegarde de l'ancien exécutable impossible : {e}")
-        })?;
-        log_line(&format!(
-            "INFO Ancien exécutable sauvegardé : {}",
-            previous.display()
-        ));
-        Some(previous)
-    } else {
-        None
-    };
     // Sauvegarde DLL dans le temporaire, par candidat existant.
     let mut dll_backups: Vec<(PathBuf, PathBuf)> = Vec::new();
     for (i, dll) in dll_candidates(repo, target).into_iter().enumerate() {
@@ -1618,27 +1803,70 @@ fn install_staged_exe(repo: &Path, target: &Path) -> Result<InstallBackup, Strin
         }
     }
     write_update_state("swap-en-cours", target);
+    // Swap par renommages (0.4.7), jamais suppression de l'exe
+    // en place : copie du nouveau en `.new` dans le même
+    // dossier, ancien renommé en `.previous` (Windows accepte
+    // de renommer un exécutable encore tenu, là où il refuse de
+    // le supprimer), puis `.new` renommé sur le nom cible. Le
+    // `.previous` renommé EST la sauvegarde de rollback, octet
+    // pour octet l'ancien exe. Tout échec remet l'ancien en
+    // place par le renommage inverse avant de rendre la main.
     let incoming = target.with_extension("exe.new");
+    let previous = previous_exe_for(target);
+    let had_target = target.exists();
     let installed = (|| -> Result<(), String> {
         retry_io("Copie du nouvel exécutable", || std::fs::copy(&staged, &incoming))
             .map_err(|e| format!("Copie du nouvel exécutable impossible : {e}"))?;
-        if target.exists() {
-            retry_io("Retrait de l'ancien exécutable", || std::fs::remove_file(target))
-                .map_err(|e| format!("Ancien exécutable impossible à retirer : {e}"))?;
+        if had_target {
+            // Reste d'un rollback précédent : le retirer pour
+            // libérer le nom de sauvegarde ; s'il est verrouillé,
+            // le mettre à l'écart en `.dead`.
+            if previous.exists() && std::fs::remove_file(&previous).is_err() {
+                let dead = dead_exe_for(target);
+                let _ = std::fs::remove_file(&dead);
+                let _ = std::fs::rename(&previous, &dead);
+            }
+            retry_io("Mise à l'écart de l'ancien exécutable", || {
+                std::fs::rename(target, &previous)
+            })
+            .map_err(|e| format!("Ancien exécutable impossible à renommer en sauvegarde : {e}"))?;
         }
-        retry_io("Mise en place du nouvel exécutable", || std::fs::rename(&incoming, target))
-            .map_err(|e| format!("Nouvel exécutable impossible à mettre en place : {e}"))
+        match retry_io("Mise en place du nouvel exécutable", || {
+            std::fs::rename(&incoming, target)
+        }) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                // Remettre l'ancien exe sur le nom cible avant
+                // d'échouer : jamais de dossier sans lecteur.
+                if had_target && previous.exists() {
+                    match std::fs::rename(&previous, target) {
+                        Ok(()) => log_line(
+                            "INFO Ancien exécutable remis en place après échec du swap.",
+                        ),
+                        Err(restore_error) => log_line(&format!(
+                            "INFO Ancien exécutable laissé en {} après échec du swap ({restore_error}).",
+                            previous.display()
+                        )),
+                    }
+                }
+                Err(format!("Nouvel exécutable impossible à mettre en place : {e}"))
+            }
+        }
     })();
     if let Err(e) = installed {
         let _ = std::fs::remove_file(&incoming);
-        if let Some(previous) = &backup {
-            let _ = retry_io("Restauration ancien exécutable", || std::fs::copy(previous, target));
-        }
         restore_dll_backups(&dll_backups);
         return Err(e);
     }
+    let backup = had_target.then(|| {
+        log_line(&format!(
+            "INFO Ancien exécutable renommé en sauvegarde : {}",
+            previous.display()
+        ));
+        previous
+    });
     log_line(&format!(
-        "INFO Nouvel exécutable en place : {} (libmpv-2.dll voisine conservée).",
+        "INFO Nouvel exécutable en place par renommage : {} (libmpv-2.dll voisine conservée).",
         target.display()
     ));
     write_update_state("nouvel-exe-en-place", target);
@@ -1855,46 +2083,38 @@ pub fn write_ready_proof(file: &Path, nonce: &str, version: &str, mpv_ok: bool) 
 /// coup), assez courte pour ne pas retarder le verdict.
 pub const RELAUNCH_VERIFY_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Relance Pandia détaché (même fonction que l'assistant : sortie
-/// du Job Object, flux coupés), chemin absolu de la cible
-/// réellement lancée, dossier courant selon `relaunch_workdir`,
-/// puis vérifie pendant 5 s que le
-/// nouveau processus reste vivant. Un spawn accepté ne prouve
-/// rien : l'ancien bug relançait un processus tué aussitôt par
-/// le job, sans que personne le voie.
+/// Relance Pandia détaché (même fonction que l'assistant :
+/// sortie du Job Object, flux coupés), chemin absolu de la
+/// cible réellement lancée, dossier courant selon
+/// `relaunch_workdir`, puis vérifie que le nouveau processus
+/// reste vivant et, pour la nouvelle version, écrit sa preuve
+/// prête. Un spawn accepté ne prouve rien : l'ancien bug
+/// relançait un processus tué aussitôt par le job, sans que
+/// personne le voie.
 ///
-/// Source principale : `try_wait` sur le handle enfant, qui sait
-/// sans ambiguïté si NOTRE processus tourne encore. `tasklist`
-/// n'est qu'un contrôle secondaire journalisé : s'il ne voit pas
-/// le PID alors que `try_wait` dit « toujours en cours » (sortie
-/// localisée, PID réutilisé, lecture ratée), on ne conclut pas à
-/// un échec et on ne restaure surtout pas l'ancien exe par-dessus
-/// une nouvelle version vivante.
-fn kill_process(pid: u32) {
-    #[cfg(windows)]
-    {
-        let mut cmd = Command::new(resolve_program("taskkill"));
-        cmd.args(["/PID", &pid.to_string(), "/F"]);
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        let _ = cmd.output();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = Command::new("kill").args(["-9", &pid.to_string()]).output();
-    }
-    for _ in 0..50 {
-        if !process_alive(pid) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-}
-
+/// Sans doublon (0.4.7) : avant de relancer, les autres
+/// instances du même fichier exe ou détentrices de la DLL sont
+/// fermées en gradué vérifié (même utilisateur/session) ; un
+/// autre utilisateur est journalisé sans être touché, une
+/// instance invérifiable fait échouer la relance plutôt que
+/// créer un doublon. Preuve par identité : handle enfant
+/// (`try_wait`) quand il existe, sinon énumération par fichier
+/// exe + SID + session sur handle tenu — jamais par nom
+/// d'image. La preuve prête exige en plus nonce, PID nouveau
+/// concordant, identité exe/utilisateur/session vérifiée et
+/// survie après preuve.
 fn relaunch_verified(repo: &Path, target: &Path, label: &str, require_ready: bool, progress: &ProgressCallback) -> Result<u32, String> {
     let exe = absolute(target);
     if !exe.is_file() {
         return Err(format!("Exécutable introuvable : {}", exe.display()));
     }
+    close_other_instances(
+        repo,
+        &exe,
+        &[std::process::id()],
+        &format!("Avant relance {label}"),
+        true,
+    )?;
     if require_ready {
         emit(progress, PROGRESS_RELAUNCH, "Redémarrage de Pandia…");
     }
@@ -1953,7 +2173,7 @@ fn relaunch_verified(repo: &Path, target: &Path, label: &str, require_ready: boo
             }
             Some(e) if process_alive(pid) => {
                 log_line(&format!(
-                    "INFO Relance {label} vérifiée : pid {pid} vivant après 5 s selon tasklist (try_wait en erreur : {e})."
+                    "INFO Relance {label} vérifiée : pid {pid} vivant après 5 s (try_wait en erreur : {e})."
                 ));
                 Ok(pid)
             }
@@ -1962,43 +2182,61 @@ fn relaunch_verified(repo: &Path, target: &Path, label: &str, require_ready: boo
             )),
         }
     } else {
-        let image_name = exe
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| exe_name().to_string());
         // Pas de handle enfant (tâche planifiée) : retrouver le
-        // processus par son nom, le suivre pendant la fenêtre.
+        // processus par identité de fichier exe + utilisateur +
+        // session, handle tenu, le suivre pendant la fenêtre.
         // Vu vivant puis disparu avant la fin = mort différée ;
         // jamais vu = échec ; vivant à la fin = vérifié.
-        let mut seen_pid: Option<u32> = None;
+        let dlls = dll_candidates(repo, &exe);
+        let mut seen: Option<HeldProcess> = None;
         loop {
-            let current = find_process_pid(&image_name);
-            match (seen_pid, current) {
-                (None, Some(pid)) => seen_pid = Some(pid),
-                (Some(pid), None) => {
+            if seen.is_none() {
+                let report =
+                    enumerate_candidates(&exe, &dlls, &[std::process::id()]);
+                seen = report.closable.into_iter().next();
+                if let Some(held) = &seen {
+                    let identity = held.identity();
+                    log_line(&format!(
+                        "INFO Relance {label} : processus retrouvé par identité, pid {}, création {}, session {}, exe {}.",
+                        identity.pid,
+                        identity.creation_filetime,
+                        identity.session_id,
+                        identity.exe_path
+                    ));
+                }
+            }
+            if let Some(held) = &seen {
+                if !held.is_alive() && std::time::Instant::now() < deadline {
                     break Err(format!(
-                        "Relance {label} : pid {pid} disparu pendant la fenêtre de vérification de 5 s (lancement {}).",
+                        "Relance {label} : pid {} disparu pendant la fenêtre de vérification de 5 s (lancement {}).",
+                        held.pid(),
                         spawned.method
                     ));
                 }
-                _ => {}
             }
             if std::time::Instant::now() >= deadline {
-                break match seen_pid {
-                    Some(pid) => {
+                break match seen {
+                    Some(held) if held.is_alive() => {
                         log_line(&format!(
-                            "INFO Relance {label} vérifiée : pid {pid} vivant après 5 s (lancement {}).",
+                            "INFO Relance {label} vérifiée : pid {} vivant après 5 s, identité de fichier concordante (lancement {}).",
+                            held.pid(),
                             spawned.method
                         ));
-                        Ok(pid)
+                        Ok(held.pid())
                     }
+                    Some(held) => Err(format!(
+                        "Relance {label} : pid {} mort pendant la fenêtre de vérification de 5 s (lancement {}).",
+                        held.pid(),
+                        spawned.method
+                    )),
                     None => Err(format!(
-                        "Relance {label} : aucun processus {image_name} vu pendant 5 s (lancement {}).",
+                        "Relance {label} : aucun processus du fichier {} vu pendant 5 s (lancement {}).",
+                        exe.display(),
                         spawned.method
                     )),
                 };
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(std::time::Duration::from_millis(200));
         }
     };
     if let Some(name) = &spawned.task_name {
@@ -2008,28 +2246,98 @@ fn relaunch_verified(repo: &Path, target: &Path, label: &str, require_ready: boo
     if !require_ready {
         return Ok(pid);
     }
+    // Identité du processus lancé capturée maintenant, handle
+    // relu : toute terminaison ultérieure l'exigera en faisceau
+    // complet, un PID réutilisé entre-temps ne sera jamais tué.
+    let launched_identity = match open_verified(pid, None, false) {
+        Ok(held) => Some(held.identity().clone()),
+        Err(error) => {
+            log_line(&format!(
+                "INFO Relance {label} : identité du pid {pid} non capturée ({error:?}), aucune terminaison par PID ne sera tentée."
+            ));
+            None
+        }
+    };
     emit(progress, PROGRESS_SURVIVAL, "Vérification du démarrage…");
     // Attente preuve prête, 30 s max : Defender scanne souvent
     // le nouvel exe au premier lancement, 5 s donnaient de faux
-    // échecs. Nonce + PID vivant + libmpv tranchent, pas le nom
-    // d'image.
+    // échecs. Nonce + PID nouveau + identité vérifiée + libmpv
+    // tranchent, pas le nom d'image.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         if let Ok(content) = std::fs::read_to_string(&ready_file) {
             if let Some(proof) = parse_ready_proof(&content) {
                 if proof.nonce == nonce {
                     let _ = std::fs::remove_file(&ready_file);
-                    if !process_alive(proof.pid) {
-                        return Err(format!("Relance {label} : preuve prête reçue mais pid {} déjà mort.", proof.pid));
+                    if proof.pid != pid {
+                        // PID inconnu : jamais terminé à l'aveugle,
+                        // l'énumération avant rollback fermera les
+                        // instances du même exe en gradué vérifié.
+                        log_line(&format!(
+                            "INFO Relance {label} : preuve prête d'un pid inconnu {}, non terminé par prudence.",
+                            proof.pid
+                        ));
+                        return Err(format!("Relance {label} : preuve prête d'un autre pid {} (attendu {pid}, nouveau processus).", proof.pid));
                     }
-                    if spawned.child.is_some() && proof.pid != pid {
-                        kill_process(proof.pid);
-                        return Err(format!("Relance {label} : preuve prête d'un autre pid {} (attendu {pid}).", proof.pid));
+                    // Identité du processus prouvé : même fichier
+                    // exe, même utilisateur, même session, handle
+                    // tenu pendant la survie après preuve.
+                    let held = match open_verified(proof.pid, None, true) {
+                        Ok(held) => {
+                            let identity = held.identity().clone();
+                            let own = current_identity();
+                            let ok = same_exe_file(
+                                &identity.exe_path,
+                                identity.exe_file,
+                                &exe.to_string_lossy(),
+                                None,
+                            ) && own.as_ref().is_some_and(|own| {
+                                classify_candidate(&identity, &own.sid, own.session_id)
+                                    == CandidateClass::SameUserSession
+                            });
+                            let matches_launched = launched_identity
+                                .as_ref()
+                                .is_none_or(|expected| {
+                                    crate::process::identity_matches(expected, &identity)
+                                });
+                            if !ok || !matches_launched {
+                                return Err(format!(
+                                    "Relance {label} : preuve prête du pid {} mais identité divergente ({}, session {}).",
+                                    proof.pid, identity.exe_path, identity.session_id
+                                ));
+                            }
+                            Some(held)
+                        }
+                        Err(error) => {
+                            #[cfg(windows)]
+                            {
+                                return Err(format!(
+                                    "Relance {label} : preuve prête reçue mais pid {} invérifiable ({error:?}).",
+                                    proof.pid
+                                ));
+                            }
+                            #[cfg(not(windows))]
+                            {
+                                let _ = error;
+                                None
+                            }
+                        }
+                    };
+                    let alive = held
+                        .as_ref()
+                        .map(|held| held.is_alive())
+                        .unwrap_or_else(|| process_alive(proof.pid));
+                    if !alive {
+                        return Err(format!("Relance {label} : preuve prête reçue mais pid {} déjà mort.", proof.pid));
                     }
                     if !proof.mpv_ok {
                         let dll_existed = dll_candidates(repo, target).iter().any(|d| d.is_file());
                         if dll_existed {
-                            kill_process(proof.pid);
+                            if let Some(held) = &held {
+                                held.terminate_and_wait(std::time::Duration::from_secs(5));
+                            } else {
+                                terminate_relaunch_pid(proof.pid, &exe, label, launched_identity.as_ref());
+                            }
                             return Err(format!("Relance {label} : fenêtre ouverte mais libmpv non chargée malgré DLL présente (version {}).", proof.version));
                         }
                         log_line(&format!("INFO Relance {label} prête en mode dégradé sans libmpv (aucune DLL présente, version {}).", proof.version));
@@ -2038,11 +2346,15 @@ fn relaunch_verified(repo: &Path, target: &Path, label: &str, require_ready: boo
                     // Survie courte après preuve : un plantage
                     // juste après l'écriture ne doit pas valider.
                     std::thread::sleep(std::time::Duration::from_secs(2));
-                    if !process_alive(proof.pid) {
+                    let alive = held
+                        .as_ref()
+                        .map(|held| held.is_alive())
+                        .unwrap_or_else(|| process_alive(proof.pid));
+                    if !alive {
                         return Err(format!("Relance {label} : pid {} mort juste après preuve prête.", proof.pid));
                     }
                     log_line(&format!(
-                        "INFO Relance {label} prouvée prête : pid {}, version {}, libmpv {}.",
+                        "INFO Relance {label} prouvée prête : pid nouveau {}, version {}, libmpv {}, identité vérifiée.",
                         proof.pid, proof.version, if proof.mpv_ok { "ok" } else { "ko" }
                     ));
                     return Ok(proof.pid);
@@ -2055,49 +2367,24 @@ fn relaunch_verified(repo: &Path, target: &Path, label: &str, require_ready: boo
             }
         }
         if !process_alive(pid) && spawned.child.is_none() {
-            // Tâche planifiée : pid retrouvé par nom, sa disparition
-            // avant preuve = mort différée.
+            // Tâche planifiée : pid retrouvé par identité, sa
+            // disparition avant preuve = mort différée.
             return Err(format!("Relance {label} : pid {pid} disparu avant preuve prête."));
         }
         if std::time::Instant::now() >= deadline {
-            // Tuer avant rollback : restaurer exe+DLL sous la
-            // nouvelle version vivante créerait un doublon mixte.
-            kill_process(pid);
+            // Terminer avant rollback, sur handle vérifié :
+            // restaurer exe+DLL sous la nouvelle version vivante
+            // créerait un doublon mixte.
+            if let Some(child) = &mut spawned.child {
+                let _ = child.kill();
+                let _ = child.wait();
+            } else {
+                terminate_relaunch_pid(pid, &exe, label, launched_identity.as_ref());
+            }
             return Err(format!("Relance {label} : aucune preuve prête en 30 s (fenêtre/libmpv non confirmés), processus arrêté avant rollback."));
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-}
-
-/// PID d'un processus par nom d'image via `tasklist`, pour la
-/// relance par tâche planifiée sans handle enfant.
-fn find_process_pid(image: &str) -> Option<u32> {
-    #[cfg(windows)]
-    {
-        let mut cmd = Command::new(resolve_program("tasklist"));
-        cmd.args(["/FI", &format!("IMAGENAME eq {image}"), "/FO", "CSV", "/NH"]);
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        let out = cmd.output().ok()?;
-        parse_tasklist_csv_pid(&String::from_utf8_lossy(&out.stdout), image)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = image;
-        None
-    }
-}
-
-/// Première ligne CSV tasklist de cette image : `"nom","pid",…`.
-/// Fonction pure, testée.
-pub fn parse_tasklist_csv_pid(output: &str, image: &str) -> Option<u32> {
-    for line in output.lines() {
-        let mut fields = line.split("\",\"");
-        let name = fields.next()?.trim_matches('"');
-        if name.eq_ignore_ascii_case(image) {
-            return fields.next()?.trim_matches('"').trim().parse().ok();
-        }
-    }
-    None
 }
 
 /// Échec de mise à jour : relancer l'ancienne version et le
@@ -2130,7 +2417,7 @@ fn fail_and_relaunch_old(repo: &Path, target: &Path, error: &str, progress: &Pro
 /// relancée ; au prochain lancement, le bouton reproposera la
 /// recompilation grâce au hash compilé.
 pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
-    run_self_update_with_progress(pid, repo, target, &no_progress());
+    run_self_update_with_progress(pid, repo, target, None, &no_progress());
 }
 
 /// Même protocole, avec émission de la progression vers l'écran
@@ -2141,6 +2428,7 @@ pub fn run_self_update_with_progress(
     pid: u32,
     repo: &Path,
     target: Option<&Path>,
+    parent_identity: Option<&ProcessIdentity>,
     progress: &ProgressCallback,
 ) {
     let repo = absolute(repo);
@@ -2151,7 +2439,17 @@ pub fn run_self_update_with_progress(
     let target = target.as_path();
     let assistant_pid = std::process::id();
     emit(progress, PROGRESS_ASSISTANT, "Fermeture de Pandia…");
-    // Handshake avant tout : le parent ne se ferme que sur cette
+    // Handle du parent ouvert AVANT le handshake (0.4.7) :
+    // identité transmise exigée en faisceau complet, ou relue
+    // sur ce handle si un parent ancien ne l'a pas transmise.
+    // Le handshake ne part qu'ensuite : le parent ne se ferme
+    // que sur un assistant qui tient déjà son handle.
+    let parent = if pid == assistant_pid {
+        ParentHandle::AlreadyGone
+    } else {
+        open_parent_handle(pid, parent_identity, target)
+    };
+    // Handshake : le parent ne se ferme que sur cette
     // preuve que l'assistant tourne vraiment. La fenêtre de
     // chargement est déjà ouverte à ce stade (main.rs).
     let handshake = handshake_path(pid);
@@ -2169,12 +2467,12 @@ pub fn run_self_update_with_progress(
         repo.display(),
         target.display()
     ));
-    // Attente de la fin du processus Pandia : filet de sortie du
-    // parent d'abord, fermeture forcée vérifiée à 12 s si besoin,
-    // abandon à 25/60 s (voir parent_close_action). Sans
-    // fermeture, on n'essaie pas de remplacer l'exe, et on ne
-    // relance pas un doublon.
-    let closed = pid == assistant_pid || wait_parent_closed(pid, target);
+    // Attente de la fin du parent sur le handle tenu : watchdog
+    // du parent d'abord, grâce courte de 6 s, fermeture forcée
+    // vérifiée sur le handle, abandon à 15 s (voir
+    // parent_close_action). Sans fermeture, on n'essaie pas de
+    // remplacer l'exe, et on ne relance pas un doublon.
+    let closed = wait_parent_closed(pid, &parent);
     let _ = std::fs::remove_file(&handshake);
     if !closed {
         log_line(&format!(
@@ -2184,7 +2482,26 @@ pub fn run_self_update_with_progress(
         let _ = std::fs::remove_file(update_lock_path());
         return;
     }
-    log_line("INFO Pandia fermé, début du téléchargement.");
+    log_line("INFO Pandia fermé, vérification des autres instances.");
+    // Anciennes instances (même fichier exe ou DLL Pandia)
+    // fermées avant le tirage : un zombie verrouillant l'exe ou
+    // la DLL, ou un doublon qui survivrait à la relance, est
+    // traité maintenant, pas découvert au remplacement. Autre
+    // utilisateur/session ou invérifiable : abandon propre,
+    // ancienne version relancée dans notre session.
+    if let Err(e) = close_other_instances(
+        repo,
+        target,
+        // Parent non exclu : déjà fermé et prouvé ; si son PID a
+        // été réutilisé par un nouvel exemplaire, l'énumération
+        // doit le voir et le fermer en vérifié.
+        &[assistant_pid],
+        "Avant téléchargement",
+        false,
+    ) {
+        fail_and_relaunch_old(repo, target, &e, progress);
+        return;
+    }
     emit(progress, PROGRESS_PARENT_CLOSED, "Téléchargement de la nouvelle version…");
 
     // Tirage puis compilation, étapes scindées pour la
@@ -2196,6 +2513,7 @@ pub fn run_self_update_with_progress(
         "git",
         &["pull", "--ff-only", "origin", "main"],
         "git pull",
+        std::time::Duration::from_secs(180),
     ) {
         fail_and_relaunch_old(repo, target, &e, progress);
         return;
@@ -2211,11 +2529,29 @@ pub fn run_self_update_with_progress(
         "cargo",
         &["build", "--release", "--target-dir", &staging_arg],
         "cargo build --release (staging)",
+        // Borne généreuse pour un HDD modeste, mais une borne :
+        // une compilation coincée ne bloque pas l'écran pour
+        // toujours, le rollback relance l'ancienne version.
+        std::time::Duration::from_secs(30 * 60),
     ) {
         fail_and_relaunch_old(repo, target, &e, progress);
         return;
     }
     emit(progress, PROGRESS_BUILD_DONE, "Compilation terminée…");
+    // Re-vérification juste avant le remplacement : une instance
+    // relancée manuellement pendant la compilation (ou un
+    // détenteur de DLL apparu entre-temps) est fermée en gradué
+    // vérifié, un autre utilisateur fait avorter avant le swap.
+    if let Err(e) = close_other_instances(
+        repo,
+        target,
+        &[assistant_pid],
+        "Avant remplacement",
+        false,
+    ) {
+        fail_and_relaunch_old(repo, target, &e, progress);
+        return;
+    }
     log_line("INFO Compilation staging réussie, remplacement de l'exécutable.");
     emit(progress, PROGRESS_INSTALL_START, "Installation de la nouvelle version…");
     let backup = match install_staged_exe(repo, target) {
@@ -2378,30 +2714,18 @@ mod tests {
     #[test]
     fn fermeture_parent_decision_sure() {
         use ParentCloseAction::*;
-        // Parti, ou PID réutilisé par un autre programme : fermé.
-        assert_eq!(parent_close_action(1.0, false, None, false), Closed);
-        assert_eq!(parent_close_action(13.0, true, Some(false), false), Closed);
-        // Grâce : on laisse le filet du parent travailler.
-        assert_eq!(parent_close_action(11.9, true, Some(true), false), Wait);
-        // Toujours vivant après la grâce, image vérifiée : on force.
-        assert_eq!(parent_close_action(12.0, true, Some(true), false), KillParent);
-        // Image invérifiable : jamais de fermeture forcée à l'aveugle.
-        assert_eq!(parent_close_action(30.0, true, None, false), Wait);
-        assert_eq!(parent_close_action(60.0, true, None, false), Abandon);
-        // Forçage tenté mais parent toujours là : abandon à 25 s.
-        assert_eq!(parent_close_action(20.0, true, Some(true), true), Wait);
-        assert_eq!(parent_close_action(25.0, true, Some(true), true), Abandon);
-    }
-
-    #[test]
-    fn image_parent_parsee_depuis_tasklist_csv() {
-        let out = "\"pandia-prototype.exe\",\"4242\",\"Console\",\"1\",\"120 000 Ko\"";
-        assert_eq!(
-            parse_tasklist_csv_image(out, 4242).as_deref(),
-            Some("pandia-prototype.exe")
-        );
-        assert_eq!(parse_tasklist_csv_image(out, 9999), None);
-        assert_eq!(parse_tasklist_csv_image("INFO: aucune tâche", 4242), None);
+        // Parti : fermé, quel que soit le délai.
+        assert_eq!(parent_close_action(1.0, false, false), Closed);
+        assert_eq!(parent_close_action(20.0, false, true), Closed);
+        // Grâce courte : le watchdog du parent travaille d'abord.
+        assert_eq!(parent_close_action(5.9, true, false), Wait);
+        // Toujours vivant après la grâce : fermeture forcée sur
+        // le handle tenu, une seule fois.
+        assert_eq!(parent_close_action(6.0, true, false), KillParent);
+        assert_eq!(parent_close_action(10.0, true, true), Wait);
+        // Abandon borné à 15 s, fini l'attente de 60 s.
+        assert_eq!(parent_close_action(15.0, true, true), Abandon);
+        assert_eq!(parent_close_action(15.0, true, false), Abandon);
     }
 
     #[test]

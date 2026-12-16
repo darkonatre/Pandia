@@ -10,7 +10,7 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ## 1. État actuel
 
-- **Version validée chez Redouane : Pandia 0.4.4** (refactoring poussé sur `main` après accord le 16 déc. 2026, commit `a3923e6` ; **mise à jour automatique prouvée de bout en bout chez lui le 16 déc. 2026 vers 01 h 26** : depuis la 0.4.3 ouverte, clic **Mettre à jour**, Pandia s'est fermée, a compilé, puis s'est rouverte toute seule en 0.4.4, version confirmée par Redouane) ; **0.4.5 fenêtre console noire supprimée et 0.4.6 écran de chargement de la mise à jour, préparées localement, non poussées, non validées** ; branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
+- **Version validée chez Redouane : Pandia 0.4.4** (refactoring poussé sur `main` après accord le 16 déc. 2026, commit `a3923e6` ; **mise à jour automatique prouvée de bout en bout chez lui le 16 déc. 2026 vers 01 h 26** : depuis la 0.4.3 ouverte, clic **Mettre à jour**, Pandia s'est fermée, a compilé, puis s'est rouverte toute seule en 0.4.4, version confirmée par Redouane) ; **0.4.5 fenêtre console noire supprimée, 0.4.6 écran de chargement de la mise à jour et 0.4.7 fermeture fiable, préparées localement, non poussées, non validées** ; branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
 - Pandia est un lecteur multimédia Windows pour MKV et MP4.
 - Technologie actuelle : **Rust + Slint + libmpv**.
 - Objectif principal : lecteur léger, fluide, beau, simple, capable de tourner sur le maximum de machines Windows modestes, avec très peu de RAM.
@@ -1759,7 +1759,7 @@ Règle durable : toujours rapporter quelles IA ont répondu, quelles images et q
 
 1. Prouver en détail chez Redouane : miniatures au survol, glisser-déposer, chapitres, épisode suivant automatique, et observer la cascade d’affiches sur d’autres films, séries et anime.
 2. Vérifier l’icône panda sur le bureau, la barre des tâches et l’explorateur, en tenant compte du cache d’icônes Windows.
-3. Valider les 0.4.5 et 0.4.6 chez Redouane (clic Mettre à jour, réouverture, puis mise à jour suivante sans fenêtre console noire et avec écran de chargement panda complet, overlay dès le clic puis fenêtre assistant jusqu'à 100 %) ; prouver un jour la mise à jour depuis la version installée bureau, journal à l’appui.
+3. Valider les 0.4.5, 0.4.6 et 0.4.7 chez Redouane (clic Mettre à jour, réouverture, puis mise à jour suivante sans fenêtre console noire, avec écran de chargement panda complet overlay dès le clic puis fenêtre assistant jusqu'à 100 %, fermeture fiable prouvée : croix sans zombie, double lancement sans doublon, ancienne instance fermée en vérifié au journal) ; prouver un jour la mise à jour depuis la version installée bureau, journal à l’appui.
 4. Décider si le lancement quotidien reste depuis le HDD ou passe au raccourci bureau installé.
 5. Surveiller le micro-moteur d’affiches DuckDuckGo dans la durée (blocage possible) ; il reste un renfort désactivable, jamais la seule source.
 6. Mesurer RAM, fluidité, démarrage, processeur, carte graphique et images perdues sur plusieurs films réels, y compris 4K.
@@ -1896,3 +1896,44 @@ par l'assistant 0.4.5, écran absent pendant cette mise à jour,
 visible dès la suivante. Tests Linux : `cargo check` et
 `cargo test` verts, 79 tests passés (+7), 2 ignorés.
 **Non poussée, non validée chez Redouane.**
+
+### 0.4.7 préparée — fermeture fiable (16 décembre 2026, non poussée)
+
+Demande : en finir avec « Pandia toujours ouvert après 60 s » et
+la première tentative de mise à jour échouée. Audit complet
+dans `docs/CAHIER_FERMETURE.md` : `exit(0)` coincé dans le
+détachement DLL libmpv/GPU (zombie fenêtre cachée), `Mpv::Drop`
+libérant le rendu hors contexte GL courant, callback jamais
+coupé, `terminate_destroy` sans borne, croix sans watchdog,
+identité assistant par PowerShell/`tasklist` en tentative
+unique (échec = abandon 60 s), nom seul, `taskkill` par PID en
+course, aucune instance unique ni énumération des anciennes
+instances, rollback doublon, preuve par nom. Conseil 7/8 IA +
+Microsoft/Slint/mpv convergents ; Reddit/X/Stack Overflow sans
+résultat pertinent. Correctif : nouveau `rust/src/process.rs`,
+FFI Win32 sans dépendance, identité en faisceau PID + création
+FILETIME + chemin/fichier exe + SID + session, parent transmet
+son identité, assistant ouvre le handle avant handshake, grâce
+6 s, `TerminateProcess` sur handle revérifié + attente bornée,
+abandon 15 s, handshake vérifié par identité ; énumération
+anciennes instances même fichier exe et détentrices DLL même
+SID/session avant tirage, avant remplacement et avant relance,
+fermeture douce `WM_CLOSE` puis forcée vérifiée, autre
+utilisateur/session jamais tué et abandon propre avant swap,
+invérifiable bloqueur journalisé ; instance unique mutex
+`Local\` lecteur sauf assistant, second lancement transmet le
+film et sort proprement ; watchdogs croix 4 s, handshake 3 s,
+sortie finale 5 s, terminaison par soi-même après sauvegarde ;
+teardown mpv callback coupé et rendu libéré seulement au
+teardown GL ; swap par renommage, relance sans doublon prouvée
+par identité et PID nouveau ; commandes critiques toutes
+bornées. Relecture Gemini + Groq intégrée (identité de
+relance capturée et exigée avant tout tir, parent ancien
+validé contre la cible, handles RAII, ouverture en deux
+temps). Écran panda 0.4.6, couleurs, progression, rollback,
+journal, aucune console noire inchangés. Tests Linux :
+`cargo check`/`cargo test` verts, 85 passés (+6), 2 ignorés.
+Transition honnête : première installation 0.4.7 pilotée par
+l'ancien assistant, ancien protocole une dernière fois ;
+protocole complet dès la mise à jour suivante. **Non poussée,
+non validée chez Redouane.**

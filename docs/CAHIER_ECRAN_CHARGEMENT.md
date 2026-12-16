@@ -141,6 +141,12 @@ promettrait ce que le protocole n'a pas encore fait.
 
 ## Fermeture fiable du lecteur
 
+> Section historique 0.4.6, **remplacée en 0.4.7** par
+> [`CAHIER_FERMETURE.md`](CAHIER_FERMETURE.md) : identité en
+> faisceau par handle tenu avant handshake, grâce 6 s, abandon
+> 15 s, plus aucun `tasklist`/`taskkill`. L'écran, les couleurs
+> et la progression décrits ici restent inchangés.
+
 L'échec historique « Pandia toujours ouvert après 60 s » a déjà
 son filet côté lecteur (sortie du processus à 700 ms si la
 boucle est bloquée, 3 s après quit si la sortie est coincée,

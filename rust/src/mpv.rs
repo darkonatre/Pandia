@@ -442,6 +442,26 @@ impl Mpv {
         let mut value = crate::logic::aspect_ratio_value(ratio);
         self.set_property("video-aspect-override", FORMAT_DOUBLE, &mut value);
     }
+    /// Image 0.6.1 : appliquée seulement au démarrage et au
+    /// changement, jamais en polling. Propriétés de l'égaliseur
+    /// GPU libmpv ; `sharpen` est le masque flou du renderer GPU
+    /// (pas un filtre vidéo logiciel, décodage matériel intact).
+    /// Si une propriété n'existe pas dans la DLL, libmpv la
+    /// refuse silencieusement : aucun plantage, effet absent.
+    pub fn set_image(&self, image: &crate::logic::ImageSettings) {
+        let image = image.sanitized();
+        for (name, mut value) in [
+            ("brightness", image.brightness),
+            ("contrast", image.contrast),
+            ("saturation", image.saturation),
+            ("gamma", image.gamma),
+        ] {
+            self.set_property(name, FORMAT_INT64, &mut value);
+        }
+        let mut sharpen = crate::logic::sharpness_value(image.sharpness);
+        self.set_property("sharpen", FORMAT_DOUBLE, &mut sharpen);
+        self.command(&["set", "tone-mapping", &image.tone_mapping]);
+    }
     pub fn set_secondary_subtitle(&self, id: Option<i64>) {
         match id {
             Some(id) => self.command(&["set", "secondary-sid", &id.to_string()]),

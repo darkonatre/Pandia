@@ -398,6 +398,20 @@ component PanelChip inherits Rectangle {
     }
 }
 
+// Ligne image 0.6.1 : un seul composant pour les cinq
+// réglages, aucun bloc copié cinq fois.
+component ImageRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <int> value;
+    callback down;
+    callback up;
+    spacing: 10px;
+    Text { text: root.label + " : " + root.value; color: white; font-size: 14px; vertical-alignment: center; width: 220px; }
+    PanelChip { label: "−"; width: 52px; clicked => { root.down(); } }
+    PanelChip { label: "+"; width: 52px; clicked => { root.up(); } }
+    Rectangle { }
+}
+
 component SidebarItem inherits Rectangle {
     in property <string> icon;
     in property <string> label;
@@ -783,6 +797,12 @@ export component AppWindow inherits Window {
     in-out property <bool> always-on-top-enabled: false;
     in-out property <string> aspect-ratio: "auto";
     in-out property <bool> secondary-subtitles: false;
+    in-out property <int> image-brightness: 0;
+    in-out property <int> image-contrast: 0;
+    in-out property <int> image-saturation: 0;
+    in-out property <int> image-gamma: 0;
+    in-out property <int> image-sharpness: 0;
+    in-out property <string> tone-mapping: "auto";
     in-out property <bool> mini-mode: false;
     in-out property <bool> music-mode: false;
     in-out property <string> update-status: "";
@@ -1609,7 +1629,7 @@ export component AppWindow inherits Window {
                 TouchArea { pointer-event(event) => { if (event.kind == PointerEventKind.move) { PillBridge.activity(); } } }
                 Flickable {
                     width: parent.width; height: parent.height;
-                    content-width: self.width; content-height: 760px;
+                    content-width: self.width; content-height: 1180px;
                     VerticalLayout {
                         padding-left: 32px; padding-right: 32px; padding-top: 24px; spacing: 14px;
                         Text { text: "Réglages"; color: white; font-size: 24px; font-weight: 700; }
@@ -1654,6 +1674,25 @@ export component AppWindow inherits Window {
                         HorizontalLayout { spacing: 10px;
                             PanelChip { label: "Capture d'image du film"; width: 240px; clicked => { root.setting-action("screenshot"); } }
                             Text { text: "Enregistrée dans Images\\Pandia."; color: #93a3b8; font-size: 12.5px; vertical-alignment: center; }
+                            Rectangle { }
+                        }
+                        Text { text: "Image avancée"; color: #93a3b8; font-size: 13px; font-weight: 700; }
+                        ImageRow { label: "Luminosité"; value: root.image-brightness; down => { root.setting-action("image-brightness-down"); } up => { root.setting-action("image-brightness-up"); } }
+                        ImageRow { label: "Contraste"; value: root.image-contrast; down => { root.setting-action("image-contrast-down"); } up => { root.setting-action("image-contrast-up"); } }
+                        ImageRow { label: "Saturation"; value: root.image-saturation; down => { root.setting-action("image-saturation-down"); } up => { root.setting-action("image-saturation-up"); } }
+                        ImageRow { label: "Gamma"; value: root.image-gamma; down => { root.setting-action("image-gamma-down"); } up => { root.setting-action("image-gamma-up"); } }
+                        ImageRow { label: "Netteté (0 à 5)"; value: root.image-sharpness; down => { root.setting-action("image-sharpness-down"); } up => { root.setting-action("image-sharpness-up"); } }
+                        HorizontalLayout { spacing: 10px;
+                            Text { text: "Courbe HDR :"; color: white; font-size: 14px; vertical-alignment: center; width: 220px; }
+                            PanelChip { label: "Auto"; width: 84px; active: root.tone-mapping == "auto"; clicked => { root.setting-action("tone-auto"); } }
+                            PanelChip { label: "Mobius"; width: 96px; active: root.tone-mapping == "mobius"; clicked => { root.setting-action("tone-mobius"); } }
+                            PanelChip { label: "Hable"; width: 84px; active: root.tone-mapping == "hable"; clicked => { root.setting-action("tone-hable"); } }
+                            PanelChip { label: "Clip"; width: 84px; active: root.tone-mapping == "clip"; clicked => { root.setting-action("tone-clip"); } }
+                            Rectangle { }
+                        }
+                        Text { text: "La courbe HDR adapte les films HDR à ton écran, sans promettre un affichage HDR : le résultat dépend du film, de la DLL et de l'écran. Zéro partout = image d'origine."; color: #93a3b8; font-size: 12.5px; wrap: word-wrap; }
+                        HorizontalLayout { spacing: 10px;
+                            PanelChip { label: "Réinitialiser l'image"; width: 220px; clicked => { root.setting-action("image-reset"); } }
                             Rectangle { }
                         }
                         Text { text: "Raccourcis : Ctrl+, ouvre ce panneau, ? affiche l'aide. Les raccourcis personnalisables sont reportés pour garder Pandia simple et stable."; color: #93a3b8; font-size: 12.5px; wrap: word-wrap; }

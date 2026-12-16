@@ -891,6 +891,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.set_always_on_top_enabled(s.always_on_top);
         app.set_aspect_ratio(s.aspect_ratio.clone().into());
         app.set_secondary_subtitles(s.secondary_subtitles);
+        app.set_image_brightness(s.image.brightness as i32);
+        app.set_image_contrast(s.image.contrast as i32);
+        app.set_image_saturation(s.image.saturation as i32);
+        app.set_image_gamma(s.image.gamma as i32);
+        app.set_image_sharpness(s.image.sharpness as i32);
+        app.set_tone_mapping(s.image.tone_mapping.clone().into());
     }
     // Arc<Mutex> : le résultat du scan revient par
     // invoke_from_event_loop, qui exige des captures Send.
@@ -920,6 +926,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let s = store.borrow();
         m.set_sub_scale(s.subtitle_scale);
         m.set_aspect_ratio(&s.aspect_ratio);
+        m.set_image(&s.image);
     }
     // Preuve prête demandée par l'assistant de mise à jour :
     // fenêtre créée + libmpv tentée, nonce de la tentative.
@@ -2325,6 +2332,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "double-pause" => s.double_click_action = "pause".into(),
                     "always-on-top" => s.always_on_top = !s.always_on_top,
                     "secondary" => s.secondary_subtitles = !s.secondary_subtitles,
+                    "image-brightness-up" => s.image.brightness = logic::image_value_step(s.image.brightness, 5),
+                    "image-brightness-down" => s.image.brightness = logic::image_value_step(s.image.brightness, -5),
+                    "image-contrast-up" => s.image.contrast = logic::image_value_step(s.image.contrast, 5),
+                    "image-contrast-down" => s.image.contrast = logic::image_value_step(s.image.contrast, -5),
+                    "image-saturation-up" => s.image.saturation = logic::image_value_step(s.image.saturation, 5),
+                    "image-saturation-down" => s.image.saturation = logic::image_value_step(s.image.saturation, -5),
+                    "image-gamma-up" => s.image.gamma = logic::image_value_step(s.image.gamma, 5),
+                    "image-gamma-down" => s.image.gamma = logic::image_value_step(s.image.gamma, -5),
+                    "image-sharpness-up" => s.image.sharpness = logic::sharpness_step(s.image.sharpness, 1),
+                    "image-sharpness-down" => s.image.sharpness = logic::sharpness_step(s.image.sharpness, -1),
+                    "image-reset" => s.image = logic::ImageSettings::default(),
+                    _ if action.starts_with("tone-") => {
+                        s.image.tone_mapping = logic::valid_tone_mapping(&action[5..]).into()
+                    }
                     _ if action.starts_with("aspect-") => {
                         s.aspect_ratio = logic::valid_aspect_ratio(&action[7..]).into()
                     }
@@ -2332,9 +2353,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             save_store(&store.borrow(), &store_path);
-            let (scale, wheel, double, top, aspect, secondary) = {
+            let (scale, wheel, double, top, aspect, secondary, image) = {
                 let s = store.borrow();
-                (s.subtitle_scale, s.wheel_action.clone(), s.double_click_action.clone(), s.always_on_top, s.aspect_ratio.clone(), s.secondary_subtitles)
+                (s.subtitle_scale, s.wheel_action.clone(), s.double_click_action.clone(), s.always_on_top, s.aspect_ratio.clone(), s.secondary_subtitles, s.image.clone())
             };
             app.set_subtitle_scale_label(logic::subtitle_scale_label(scale).into());
             app.set_wheel_action(wheel.into());
@@ -2342,9 +2363,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_always_on_top_enabled(top);
             app.set_aspect_ratio(aspect.clone().into());
             app.set_secondary_subtitles(secondary);
+            app.set_image_brightness(image.brightness as i32);
+            app.set_image_contrast(image.contrast as i32);
+            app.set_image_saturation(image.saturation as i32);
+            app.set_image_gamma(image.gamma as i32);
+            app.set_image_sharpness(image.sharpness as i32);
+            app.set_tone_mapping(image.tone_mapping.clone().into());
             if let Some(m) = player.borrow().as_ref() {
                 m.set_sub_scale(scale);
                 m.set_aspect_ratio(&aspect);
+                m.set_image(&image);
                 if action == "secondary" {
                     if secondary {
                         refresh_tracks(&app, &player.borrow(), &mut ui.borrow_mut());

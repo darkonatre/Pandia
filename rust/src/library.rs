@@ -602,6 +602,8 @@ pub struct Store {
     pub always_on_top: bool,
     pub aspect_ratio: String,
     pub secondary_subtitles: bool,
+    /// Image avancée 0.6.1 persistée, validée par logic.
+    pub image: logic::ImageSettings,
 }
 
 impl Default for Store {
@@ -623,6 +625,7 @@ impl Default for Store {
             always_on_top: false,
             aspect_ratio: "auto".to_string(),
             secondary_subtitles: false,
+            image: logic::ImageSettings::default(),
         }
     }
 }
@@ -860,7 +863,7 @@ impl Store {
             })
             .collect();
         format!(
-            "{{\"library_dir\":{},\"favorites\":[{}],\"resume\":[{}],\"history\":[{}],\"playlist\":[{}],\"playlist_original\":[{}],\"playlist_loop\":{},\"delays\":[{}],\"thumbnails\":{},\"poster_search\":{},\"subtitle_scale\":{},\"wheel_action\":{},\"double_click_action\":{},\"always_on_top\":{},\"aspect_ratio\":{},\"secondary_subtitles\":{}}}\n",
+            "{{\"library_dir\":{},\"favorites\":[{}],\"resume\":[{}],\"history\":[{}],\"playlist\":[{}],\"playlist_original\":[{}],\"playlist_loop\":{},\"delays\":[{}],\"thumbnails\":{},\"poster_search\":{},\"subtitle_scale\":{},\"wheel_action\":{},\"double_click_action\":{},\"always_on_top\":{},\"aspect_ratio\":{},\"secondary_subtitles\":{},\"image\":{{\"brightness\":{},\"contrast\":{},\"saturation\":{},\"gamma\":{},\"sharpness\":{},\"tone_mapping\":{}}}}}\n",
             library_dir,
             favorites.join(","),
             resume.join(","),
@@ -876,7 +879,13 @@ impl Store {
             json_string(logic::valid_double_click_action(&self.double_click_action)),
             self.always_on_top,
             json_string(logic::valid_aspect_ratio(&self.aspect_ratio)),
-            self.secondary_subtitles
+            self.secondary_subtitles,
+            self.image.sanitized().brightness,
+            self.image.sanitized().contrast,
+            self.image.sanitized().saturation,
+            self.image.sanitized().gamma,
+            self.image.sanitized().sharpness,
+            json_string(logic::valid_tone_mapping(&self.image.tone_mapping))
         )
     }
 
@@ -977,6 +986,23 @@ impl Store {
             store.aspect_ratio = logic::valid_aspect_ratio(v).to_string();
         }
         if let Some(Json::Bool(v)) = value.get("secondary_subtitles") { store.secondary_subtitles = *v; }
+        if let Some(image) = value.get("image") {
+            let number = |key: &str| match image.get(key) {
+                Some(Json::Number(n)) => *n,
+                _ => 0.0,
+            };
+            store.image = logic::ImageSettings {
+                brightness: logic::valid_image_value(number("brightness")),
+                contrast: logic::valid_image_value(number("contrast")),
+                saturation: logic::valid_image_value(number("saturation")),
+                gamma: logic::valid_image_value(number("gamma")),
+                sharpness: logic::valid_sharpness(number("sharpness")),
+                tone_mapping: match image.get("tone_mapping") {
+                    Some(Json::String(v)) => logic::valid_tone_mapping(v).into(),
+                    _ => "auto".into(),
+                },
+            };
+        }
         Some(store)
     }
 }
@@ -1443,6 +1469,9 @@ mod tests {
         store.always_on_top = true;
         store.aspect_ratio = "21:9".into();
         store.secondary_subtitles = true;
+        store.image.brightness = 10;
+        store.image.sharpness = 3;
+        store.image.tone_mapping = "mobius".into();
         assert_eq!(
             store.next_in_playlist("D:\\Films\\B.mkv").as_deref(),
             Some("D:\\Films\\A.mkv")
@@ -1469,10 +1498,14 @@ mod tests {
         assert!(loaded.always_on_top);
         assert_eq!(loaded.aspect_ratio, "21:9");
         assert!(loaded.secondary_subtitles);
+        assert_eq!(loaded.image.brightness, 10);
+        assert_eq!(loaded.image.sharpness, 3);
+        assert_eq!(loaded.image.tone_mapping, "mobius");
         // Ancien JSON sans réglages : défauts sûrs.
         let old = Store::from_json("{\"favorites\":[]}").unwrap();
         assert_eq!(old.subtitle_scale, 1.0);
         assert_eq!(old.wheel_action, "volume");
+        assert_eq!(old.image, logic::ImageSettings::default());
         // Recherche : accents et casse ignorés, tous les mots.
         let entry = LibraryEntry {
             path: "D:\\Films\\Nuit à Paris.mkv".into(),

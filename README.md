@@ -10,7 +10,7 @@ Pandia — *panda + média* — lit vos films et vidéos locales avec une interf
 inspirée d'Apple et de macOS, un petit panda comme mascotte, et une priorité
 constante : rester léger, même sur un PC portable modeste.
 
-**Version actuelle : 0.6.0 mode Musique façon IINA poussée le 16 décembre 2026 au soir après validation de Redouane à 23 h 33** (fichiers audio, panneau compact pochette/métadonnées, playlist existante ; 0.5.9 mini-lecteur validée chez Redouane) ·
+**Version actuelle : 0.6.1 image avancée façon IINA poussée le 16 décembre 2026 après validation de Redouane à 23 h 52** (luminosité, contraste, saturation, gamma, netteté, courbe HDR, réinitialisation ; 0.6.0 mode Musique poussée après validation de Redouane à 23 h 33) ·
 Rust + Slint + libmpv · Windows 10/11 64 bits
 
 </div>
@@ -61,6 +61,10 @@ simples mais datés. Pandia cherche le juste milieu :
 - Barres masquées automatiquement pendant la lecture après environ
   1,8 seconde ; elles reviennent au moindre mouvement de souris.
 - **Reprise de lecture** à la position précédente.
+- **Image avancée** dans Réglages : luminosité, contraste, saturation,
+  gamma, netteté et courbe HDR (Auto/Mobius/Hable/Clip), valeurs
+  persistées et réinitialisables, égaliseur GPU libmpv sans filtre
+  logiciel coûteux.
 - **Raccourcis clavier complets** avec aide (`?`), **glisser-déposer**
   depuis l'Explorateur, **chapitres**, **épisode suivant automatique**,
   **délai sous-titres/audio** mémorisé par fichier, **sous-titres

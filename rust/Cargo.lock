@@ -3003,7 +3003,7 @@ dependencies = [
 
 [[package]]
 name = "pandia-prototype"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "libloading",
  "rfd",

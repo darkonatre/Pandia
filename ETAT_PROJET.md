@@ -1,12 +1,26 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 16 décembre 2026 (soir, 0.5.9 mini-lecteur validée chez Redouane, 0.6.0 mode Musique poussée après validation de Redouane à 23 h 33)
+Dernière mise à jour : 16 décembre 2026 (soir, 0.6.1 image avancée poussée après validation de Redouane à 23 h 52)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
 ---
+
+## Reprise — 16 décembre 2026 soir : 0.6.1 image avancée poussée après validation de Redouane à 23 h 52
+
+- **Morceau validé par Redouane le 16 décembre 2026 à 23 h 46** : image avancée façon IINA, en suivant la ligne directrice du plan (menus, mise à jour, playlist/historique, réglages, mini-lecteur, musique, puis image). Tête distante attendue avant préparation : `fd31f7c` (0.6.0).
+- **Étude** : FilterWindowController d'IINA (60 fonctions à l'analyse Ghidra, presets interactifs dont sharpen 0–1,5 côté code public) compris comme comportement — réglages image interactifs, valeurs visibles, réinitialisation — puis réécrit en Rust pour Windows, aucun code Mac copié.
+- **0.6.1 poussée sur `main` après validation explicite de Redouane le 16 décembre 2026 à 23 h 52** : section « Image avancée » dans le panneau Réglages existant (aucun écran doublon) : luminosité, contraste, saturation, gamma par pas de 5 bornés à ±50 (mpv accepte ±100, choix prudent), netteté 0 à 5, courbe HDR Auto/Mobius/Hable/Clip, bouton « Réinitialiser l'image ». Zéro partout = image d'origine.
+- **Technique** : propriétés de l'égaliseur GPU libmpv (`brightness`, `contrast`, `saturation`, `gamma`), masque flou du renderer GPU (`sharpen` 0,0–1,5) et `tone-mapping`, appliqués seulement au démarrage et au changement, jamais en polling. Aucun filtre vidéo logiciel (`vf unsharp` écarté : copies CPU, risque pour le décodage matériel `auto-safe`). Aucune dépendance, aucun second moteur.
+- **Persistance prudente** : valeurs dans le store JSON existant, bornées et listes fermées validées par `logic`, ancien JSON compatible (défauts neutres), réinitialisation complète en un clic.
+- **HDR honnête** : la courbe adapte les films HDR à l'écran, sans promettre un affichage HDR ; résultat selon film, DLL et écran. Si une propriété n'existe pas dans la DLL, libmpv la refuse silencieusement, effet absent sans plantage.
+- **Couleurs/logo intacts** : aucune valeur hexadécimale nouvelle (seules 2 occurrences supplémentaires du gris-bleu existant `#93a3b8`), aucun asset touché. Lignes : `app.slint` 2071→2110, `main.rs` 3413→3441, `logic.rs` 1654→1720, `library.rs` 1586→1619, `mpv.rs` 644→664.
+- **Preuves** : `cargo test` Linux **86 verts** (60+3+23), 0 échec, 2 ignorés Windows/DLL/MKV ; nouvelles assertions bornes/pas/listes fermées et persistance image.
+- **Conseil IA gratuit, brief public, aucun code privé, aucun paiement** : Gemini architecture, Groq UX, Z.AI cas limites, OpenRouter `:free` performance, tous répondus sans transfert. Retenus : égaliseur GPU, pas de `vf`, application au changement seulement, reset. Rejetés : API inventées (`mpv_observe_property` absent du wrapper, `equalizer-gain`, sliders+steppers doublons, « simulation HDR », seuils et benchmarks inventés).
+- **Performance** : aucun chiffre promis ; à mesurer chez Redouane sur le même film, réglages à zéro puis modifiés (fluidité, RAM gestionnaire des tâches), avant de déclarer quoi que ce soit.
+- **En attente** : test chez Redouane une question à la fois. Prochain morceau ensuite : sous-titres en ligne seulement s'il le demande.
 
 ## Reprise — 16 décembre 2026 soir : 0.5.9 validée chez Redouane, 0.6.0 mode Musique poussée après validation de Redouane à 23 h 33
 

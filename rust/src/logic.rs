@@ -999,6 +999,62 @@ pub fn aspect_ratio_value(v: &str) -> f64 {
 pub fn valid_aspect_ratio(v: &str) -> &'static str {
     match v { "16:9" => "16:9", "4:3" => "4:3", "21:9" => "21:9", "1:1" => "1:1", _ => "auto" }
 }
+/// Image avancée 0.6.1, inspirée du comportement des filtres
+/// IINA puis réécrite pour libmpv/Windows : égaliseur GPU natif
+/// (luminosité, contraste, saturation, gamma), netteté du
+/// renderer GPU et courbe HDR. Aucun filtre vidéo logiciel :
+/// il forcerait des copies CPU et risquerait le décodage
+/// matériel. Valeurs volontairement prudentes, par pas de 5,
+/// bornées à ±50 alors que mpv accepte ±100.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageSettings {
+    pub brightness: i64,
+    pub contrast: i64,
+    pub saturation: i64,
+    pub gamma: i64,
+    /// 0..=5, converti en 0,0..=1,5 pour `sharpen`.
+    pub sharpness: i64,
+    pub tone_mapping: String,
+}
+impl Default for ImageSettings {
+    fn default() -> Self {
+        Self { brightness: 0, contrast: 0, saturation: 0, gamma: 0,
+               sharpness: 0, tone_mapping: "auto".into() }
+    }
+}
+pub fn valid_image_value(value: f64) -> i64 {
+    if !value.is_finite() { return 0; }
+    ((value.clamp(-50.0, 50.0) / 5.0).round() as i64) * 5
+}
+pub fn image_value_step(current: i64, delta: i64) -> i64 {
+    valid_image_value((current + delta) as f64)
+}
+pub fn valid_sharpness(value: f64) -> i64 {
+    if !value.is_finite() { return 0; }
+    value.round().clamp(0.0, 5.0) as i64
+}
+pub fn sharpness_step(current: i64, delta: i64) -> i64 {
+    valid_sharpness((current + delta) as f64)
+}
+pub fn sharpness_value(level: i64) -> f64 {
+    valid_sharpness(level as f64) as f64 * 0.3
+}
+pub fn valid_tone_mapping(v: &str) -> &'static str {
+    match v { "mobius" => "mobius", "hable" => "hable", "clip" => "clip", _ => "auto" }
+}
+impl ImageSettings {
+    pub fn sanitized(&self) -> Self {
+        Self {
+            brightness: valid_image_value(self.brightness as f64),
+            contrast: valid_image_value(self.contrast as f64),
+            saturation: valid_image_value(self.saturation as f64),
+            gamma: valid_image_value(self.gamma as f64),
+            sharpness: valid_sharpness(self.sharpness as f64),
+            tone_mapping: valid_tone_mapping(&self.tone_mapping).into(),
+        }
+    }
+}
+
 /// Seconde piste sous-titres distincte de la principale.
 pub fn secondary_subtitle_id(ids: &[Option<i64>], primary: Option<i64>) -> Option<i64> {
     ids.iter().flatten().copied().find(|id| Some(*id) != primary)
@@ -1601,6 +1657,16 @@ mod tests {
         assert_eq!(aspect_ratio_value("auto"), -1.0);
         assert_eq!(secondary_subtitle_id(&[None, Some(2), Some(3)], Some(2)), Some(3));
         assert_eq!(secondary_subtitle_id(&[None, Some(2)], Some(2)), None);
+        // Image 0.6.1 : bornes prudentes, pas de 5, listes fermées.
+        assert_eq!(image_value_step(50, 5), 50);
+        assert_eq!(image_value_step(-50, -5), -50);
+        assert_eq!(valid_image_value(7.0), 5);
+        assert_eq!(valid_image_value(f64::NAN), 0);
+        assert_eq!(sharpness_step(5, 1), 5);
+        assert_eq!(sharpness_value(5), 1.5);
+        assert_eq!(valid_tone_mapping("mobius"), "mobius");
+        assert_eq!(valid_tone_mapping("nimporte"), "auto");
+        assert_eq!(ImageSettings::default().sanitized(), ImageSettings::default());
     }
 
     #[test]

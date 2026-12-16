@@ -18,12 +18,13 @@ global Design {
     out property <length> toolbar-height: 64px;
     out property <length> row-height: 40px;
     out property <length> icon-sidebar: 18px;
-    out property <length> pill-height: 92px;
+    out property <length> pill-width: 460px;
+    out property <length> pill-height: 67px;
     out property <length> pill-radius: 20px;
-    out property <length> pill-button: 40px;
-    out property <length> pill-disc: 44px;
-    out property <length> pill-seek: 52px;
-    out property <length> radius-pill-button: 10px;
+    out property <length> pill-button: 28px;
+    out property <length> pill-disc: 32px;
+    out property <length> pill-seek: 30px;
+    out property <length> radius-pill-button: 8px;
     out property <length> space-4: 4px;
     out property <length> space-8: 8px;
     out property <length> space-12: 12px;
@@ -45,6 +46,7 @@ component Icon inherits Rectangle {
         kind == "pause" ? "M6.8 6.9a1.9 1.9 0 0 1 3.8 0v10.2a1.9 1.9 0 0 1-3.8 0zM13.4 6.9a1.9 1.9 0 0 1 3.8 0v10.2a1.9 1.9 0 0 1-3.8 0z" :
         kind == "volume" ? "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" :
         kind == "mute" ? "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" :
+        kind == "next" ? "M6 5.5v13l9-6.5zM16.6 5.5h2.9v13h-2.9z" :
         "M0 0";
     private property <string> stroke-commands:
         kind == "fullscreen" ? "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" :
@@ -56,6 +58,7 @@ component Icon inherits Rectangle {
         kind == "heart" ? "M12 20s-7.5-4.6-9.3-9A5 5 0 0 1 12 6.4 5 5 0 0 1 21.3 11C19.5 15.4 12 20 12 20z" :
         kind == "folder" ? "M3.5 6.5A1.5 1.5 0 0 1 5 5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9v8A1.5 1.5 0 0 1 19 18.5H5A1.5 1.5 0 0 1 3.5 17z" :
         kind == "now" ? "M12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM10.2 9.2l5 2.8-5 2.8z" :
+        kind == "audio" ? "M6 4v16M12 4v16M18 4v16M3.6 9h4.8M9.6 15h4.8M15.6 7h4.8" :
         "M0 0";
     Path {
         width: 100%; height: 100%;
@@ -89,16 +92,40 @@ export global PillBridge {
     callback volume-wheel(float);
 }
 
+// Étiquette flottante partagée : infobulle des boutons et temps
+// exact pendant un glissement. Fond/bord repris de l'ancienne
+// étiquette de drag, aucune couleur nouvelle dans la barre.
+component PillPopup inherits Rectangle {
+    in property <string> text;
+    in property <length> label-size: 12px;
+    in property <int> label-weight: 600;
+    width: label.preferred-width + 16px;
+    height: label.preferred-height + 8px;
+    border-radius: Design.radius-row;
+    background: #10141ce6;
+    border-width: 1px; border-color: #ffffff40;
+    label := Text {
+        text: root.text; color: white;
+        font-family: Design.font-family;
+        font-size: root.label-size; font-weight: root.label-weight;
+        horizontal-alignment: center; vertical-alignment: center;
+        width: 100%; height: 100%;
+    }
+}
+
 component PillButton inherits Rectangle {
     in property <string> icon;
     in property <string> label;
     in property <length> icon-size: 22px;
     in property <bool> disc: false;
     in property <string> hover-id;
+    in property <string> tooltip-text;
+    in property <bool> tooltip-suppressed: false;
+    in property <length> label-size: 13.5px;
     callback clicked;
     width: disc ? Design.pill-disc : Design.pill-button;
     height: disc ? Design.pill-disc : Design.pill-button;
-    border-radius: disc ? Design.pill-disc / 2 : Design.radius-pill-button;
+    border-radius: disc ? self.height / 2 : Design.radius-pill-button;
     background: disc ? (touch.pressed ? #ffffff : touch.has-hover ? #ffffff : #ffffffe6)
         : (touch.pressed ? #ffffff33 : touch.has-hover ? #ffffff2e : transparent);
     animate background { duration: Design.anim-hover; easing: ease-out; }
@@ -114,9 +141,13 @@ component PillButton inherits Rectangle {
     if label != "": Text {
         text: label; color: white;
         font-family: Design.font-family;
-        font-size: 13.5px; font-weight: 600;
+        font-size: root.label-size; font-weight: 600;
         horizontal-alignment: center; vertical-alignment: center;
         width: 100%; height: 100%;
+    }
+    if root.tooltip-text != "" && PillBridge.bars-visible
+        && !root.tooltip-suppressed: Tooltip {
+        PillPopup { text: root.tooltip-text; }
     }
     touch := TouchArea {
         enabled: PillBridge.bars-visible;
@@ -140,16 +171,19 @@ component PillButton inherits Rectangle {
 component Seek10Button inherits Rectangle {
     in property <bool> forward: false;
     in property <string> hover-id;
+    in property <string> tooltip-text;
+    in property <bool> tooltip-suppressed: false;
+    in property <length> label-size: 11px;
     callback clicked;
     width: Design.pill-seek; height: Design.pill-seek;
-    border-radius: Design.pill-seek / 2;
+    border-radius: self.height / 2;
     background: touch.pressed ? #ffffff33
         : touch.has-hover ? #ffffff1a : transparent;
     animate background { duration: 140ms; }
     transform-scale: touch.pressed ? 0.92 : 1;
     animate transform-scale { duration: 180ms; easing: ease-out; }
     Rectangle {
-        width: 48px; height: 48px;
+        width: parent.width - 4px; height: parent.height - 4px;
         x: 2px; y: 2px;
         transform-rotation: touch.pressed ? (root.forward ? 38deg : -38deg) : 0deg;
         animate transform-rotation { duration: 200ms; easing: ease-out; }
@@ -160,7 +194,7 @@ component Seek10Button inherits Rectangle {
                 ? "M30.5 6.2A19 19 0 1 1 17.5 6.2M23.5 1.2L31 6.2L23 10.5"
                 : "M17.5 6.2A19 19 0 1 0 30.5 6.2M24.5 1.2L17 6.2L25 10.5";
             stroke: white;
-            stroke-width: 2.6px;
+            stroke-width: 2.2px;
             stroke-line-cap: round;
             stroke-line-join: round;
             fill: transparent;
@@ -170,10 +204,14 @@ component Seek10Button inherits Rectangle {
         text: "10";
         color: white;
         font-family: Design.font-family;
-        font-size: 15px; font-weight: 700;
+        font-size: root.label-size; font-weight: 700;
         horizontal-alignment: center; vertical-alignment: center;
         width: 100%; height: 100%;
         y: 1px;
+    }
+    if root.tooltip-text != "" && PillBridge.bars-visible
+        && !root.tooltip-suppressed: Tooltip {
+        PillPopup { text: root.tooltip-text; }
     }
     touch := TouchArea {
         enabled: PillBridge.bars-visible;
@@ -200,6 +238,7 @@ component ThumbSlider inherits Rectangle {
     in property <string> hover-id;
     in property <length> track-height: 4px;
     in property <length> thumb-diameter: 12px;
+    in property <length> drag-label-y: -32px;
     callback dragged(float);
     callback released(float);
     callback cancelled;
@@ -238,17 +277,11 @@ component ThumbSlider inherits Rectangle {
         border-width: 1px; border-color: #00000033;
         animate width, height { duration: 120ms; easing: ease-out; }
     }
-    if dragging: Rectangle {
-        width: 64px; height: 26px; border-radius: Design.radius-row;
-        background: #10141ce6;
-        border-width: 1px; border-color: #ffffff40;
+    if dragging: PillPopup {
+        width: 64px; height: 26px;
+        text: drag-label; label-size: 13px; label-weight: 700;
         x: clamp(8px + (parent.width - 16px) * root.ratio - 32px, 0px, parent.width - 64px);
-        y: -32px;
-        Text {
-            text: drag-label; color: white;
-            font-size: 13px; font-weight: 700;
-            horizontal-alignment: center; vertical-alignment: center;
-        }
+        y: root.drag-label-y;
     }
     touch := TouchArea {
         enabled: PillBridge.bars-visible;
@@ -681,6 +714,65 @@ export component AppWindow inherits Window {
             // 340px) : comptée, sinon le bas du menu est coupé.
             + (root.update-status != "" ? 44px : 0px);
 
+    // Géométrie barre flottante 0.5.3 (460x67, voir
+    // docs/COTATION_IINA.md) : source unique pour la barre et ses
+    // satellites (miniature, toast, Passer l'intro, menus).
+    // Centrée dans la zone à droite de la sidebar, plancher 360
+    // plutôt que d'écraser les cibles ; tout en px logiques, le
+    // DPI Windows/Slint multiplie. Paliers compact/serré pilotés
+    // par pill-w, resserrés aussi quand Suivant est visible pour
+    // garder le centre absolu sans recouvrement.
+    private property <length> pill-w:
+        clamp(root.width - Design.sidebar-width - 32px, 360px, Design.pill-width);
+    private property <length> pill-x:
+        Design.sidebar-width + (root.width - Design.sidebar-width - root.pill-w) / 2;
+    private property <length> pill-top:
+        root.height - 20px - Design.pill-height;
+    private property <bool> pill-compact: root.pill-w < 440px;
+    private property <bool> pill-tight: root.pill-w < 380px;
+    private property <length> pill-btn:
+        pill-tight ? (root.next-episode-visible ? 22px : 24px)
+        : pill-compact ? (root.next-episode-visible ? 24px : 26px)
+        : Design.pill-button;
+    private property <length> pill-disc-size:
+        pill-tight ? (root.next-episode-visible ? 26px : 28px)
+        : pill-compact ? (root.next-episode-visible ? 28px : 30px)
+        : Design.pill-disc;
+    private property <length> pill-seek-size:
+        pill-tight ? (root.next-episode-visible ? 24px : 26px)
+        : pill-compact ? (root.next-episode-visible ? 26px : 28px)
+        : Design.pill-seek;
+    private property <length> pill-centre-gap:
+        pill-tight ? (root.next-episode-visible ? 4px : 6px)
+        : pill-compact ? (root.next-episode-visible ? 6px : 8px) : 10px;
+    private property <length> pill-centre-w:
+        root.pill-seek-size * 2 + root.pill-disc-size + root.pill-centre-gap * 2;
+    private property <length> pill-vol-w:
+        pill-tight ? 40px : pill-compact ? 52px : 70px;
+    private property <length> pill-left-w:
+        root.pill-btn + 4px + root.pill-vol-w;
+    private property <length> pill-speed-w:
+        pill-tight ? (root.next-episode-visible ? 28px : 32px)
+        : pill-compact ? (root.next-episode-visible ? 28px : 34px)
+        : (root.next-episode-visible && root.pill-w < 460px ? 30px : 36px);
+    private property <length> pill-right-gap:
+        root.next-episode-visible && (pill-compact || root.pill-w < 460px)
+            ? 1px : 2px;
+    private property <length> pill-right-w:
+        (root.next-episode-visible
+            ? root.pill-btn + root.pill-right-gap : 0px)
+        + root.pill-btn * 3 + root.pill-speed-w + root.pill-right-gap * 3;
+    private property <length> pill-icon:
+        pill-tight ? 14px : pill-compact ? 15px : 16px;
+    private property <length> pill-time-w:
+        pill-tight ? 38px : pill-compact ? 42px : 46px;
+    private property <length> pill-seek-slider-w:
+        root.pill-w - 16px - root.pill-time-w * 2 - 4px;
+    // Centre de piste progression, relatif au bord gauche barre :
+    // padding 8 + temps + écart 2 + inset poignée 8.
+    private property <length> pill-track-x:
+        18px + root.pill-time-w;
+
     callback open-file;
     callback play-pause;
     callback seek-released(float);
@@ -965,17 +1057,17 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Pilule de verre flottante en bas, lecture uniquement.
-            // Lisible sur 24 pouces : hauteur 92, cibles 40, centre
-            // recul 10 / pause disque 44 / avance 10 seulement,
-            // droite volume visible, sous-titres, Audio, vitesse,
-            // plein écran. Centre : grands arcs ouverts autour du
-            // « 10 », animés à l'appui, aucun trait sur le chiffre.
+            // Barre flottante 460x67 (0.5.3, cotation IINA
+            // adaptée, docs/COTATION_IINA.md) : contrôles en haut,
+            // progression en bas, centre absolu symétrique
+            // -10 / play / +10, volume permanent à gauche,
+            // Suivant conditionnel + Audio icône + sous-titres +
+            // vitesse + plein écran à droite. Rayon r20 et
+            // couleurs Pandia inchangés, aucun flou sur vidéo.
             if root.playing: Rectangle {
-                x: 232px; width: parent.width - 256px;
+                x: root.pill-x; width: root.pill-w;
                 height: Design.pill-height;
-                y: parent.height - self.height - 20px
-                    + (root.bars-visible ? 0px : 116px);
+                y: root.pill-top + (root.bars-visible ? 0px : 91px);
                 animate y { duration: 160ms; easing: ease-out; }
                 border-radius: Design.pill-radius;
                 background: #111826d9;
@@ -996,120 +1088,158 @@ export component AppWindow inherits Window {
                     y: 1px; height: 1px;
                     background: #ffffff26;
                 }
-                VerticalLayout {
-                    padding-left: Design.space-16; padding-right: Design.space-16;
-                    padding-top: 6px; padding-bottom: 6px; spacing: 0px;
-                    // Temps écoulé à gauche, durée totale à droite de
-                    // la barre de progression.
-                    HorizontalLayout {
-                        spacing: Design.space-8; height: 24px;
-                        Text {
-                            text: root.fmt(root.position);
-                            color: #d7e1ef; font-family: Design.font-family; font-size: 12.5px; font-weight: 600;
-                            width: 54px; horizontal-alignment: right;
-                            vertical-alignment: center;
-                            opacity: root.seek-thumb-dragging ? 0 : 1;
-                        }
-                        seek-slider := ThumbSlider {
-                            hover-id: "seek";
-                            blue: true;
-                            height: 20px;
-                            y: 2px;
-                            track-height: 4px;
-                            thumb-diameter: 12px;
-                            ratio <=> root.seek-ratio;
-                            dragging <=> root.seek-thumb-dragging;
-                            drag-label: root.fmt(self.ratio * root.duration);
-                            ticks: root.chapter-ticks;
-                            hover-ratio(r, on) => { root.seek-hover(r, on); }
-                            dragged(r) => { root.seek-dragging(r); }
-                            released(r) => { root.seek-released(r); }
-                            cancelled => { root.seek-cancelled(); }
-                        }
-                        Text {
-                            text: root.fmt(root.duration);
-                            color: #aebbd0; font-family: Design.font-family; font-size: 12.5px; font-weight: 600;
-                            width: 54px; horizontal-alignment: left;
-                            vertical-alignment: center;
+                // Rangée contrôles : y 6, hauteur 34.
+                HorizontalLayout {
+                    x: 12px; y: 6px;
+                    width: root.pill-left-w; height: 34px; spacing: 4px;
+                    PillButton {
+                        icon: root.muted || root.volume == 0 ? "mute" : "volume";
+                        hover-id: "mute"; icon-size: root.pill-icon + 1px;
+                        width: root.pill-btn; height: root.pill-btn;
+                        tooltip-text: root.muted || root.volume == 0
+                            ? "Rétablir le son (M)" : "Couper le son (M)";
+                        tooltip-suppressed: root.menu-open;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.toggle-mute(); }
+                    }
+                    Rectangle {
+                        width: root.pill-vol-w; height: 34px;
+                        volume-slider := ThumbSlider {
+                            hover-id: "volume";
+                            width: 100%; height: 24px; y: 5px;
+                            track-height: 3px;
+                            thumb-diameter: 10px;
+                            ratio <=> root.volume-ratio;
+                            dragging <=> root.volume-thumb-dragging;
+                            drag-label: round(self.ratio * 100) + " %";
+                            dragged(r) => { root.volume-set(r * 100); }
+                            released(r) => { root.volume-set(r * 100); }
+                            cancelled => { root.volume-set(root.volume); }
                         }
                     }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        // Volume en bas à gauche.
-                        HorizontalLayout {
-                            width: 190px; spacing: 4px;
-                            PillButton {
-                                icon: root.muted || root.volume == 0 ? "mute" : "volume";
-                                hover-id: "mute"; icon-size: 22px;
-                                y: (parent.height - self.height) / 2;
-                                clicked => { root.toggle-mute(); }
-                            }
-                            VerticalLayout {
-                                width: 110px; alignment: center;
-                                volume-slider := ThumbSlider {
-                                    hover-id: "volume";
-                                    height: 24px;
-                                    track-height: 4px;
-                                    thumb-diameter: 12px;
-                                    ratio <=> root.volume-ratio;
-                                    dragging <=> root.volume-thumb-dragging;
-                                    drag-label: round(self.ratio * 100) + " %";
-                                    dragged(r) => { root.volume-set(r * 100); }
-                                    released(r) => { root.volume-set(r * 100); }
-                                    cancelled => { root.volume-set(root.volume); }
-                                }
-                            }
-                            Rectangle { }
-                        }
-                        Rectangle { }
-                        HorizontalLayout {
-                            spacing: Design.space-8;
-                            Seek10Button {
-                                forward: false; hover-id: "back10";
-                                y: (parent.height - self.height) / 2;
-                                clicked => { root.seek-relative(-10); }
-                            }
-                            PillButton {
-                                icon: root.paused ? "play" : "pause"; hover-id: "play-pause";
-                                icon-size: 24px; disc: true;
-                                y: (parent.height - self.height) / 2;
-                                clicked => { root.play-pause(); }
-                            }
-                            Seek10Button {
-                                forward: true; hover-id: "fwd10";
-                                y: (parent.height - self.height) / 2;
-                                clicked => { root.seek-relative(10); }
-                            }
-                        }
-                        Rectangle { }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            if root.next-episode-visible: PillButton {
-                                label: "Suivant"; hover-id: "next-episode"; width: 72px;
-                                y: (parent.height - self.height) / 2;
-                                clicked => { root.next-episode(); }
-                            }
-                            PillButton {
-                                label: "Audio"; hover-id: "audio"; width: 58px;
-                                y: (parent.height - self.height) / 2;
-                                clicked => { root.request-menu("audio"); }
-                            }
-                            PillButton {
-                                icon: "subtitles"; hover-id: "subtitles"; icon-size: 22px;
-                                y: (parent.height - self.height) / 2;
-                                clicked => { root.request-menu("subtitles"); }
-                            }
-                            PillButton {
-                                label: root.speed-short-label; hover-id: "speed"; width: 52px;
-                                y: (parent.height - self.height) / 2;
-                                clicked => { root.request-menu("speed"); }
-                            }
-                            PillButton {
-                                icon: "fullscreen"; hover-id: "fullscreen"; icon-size: 22px;
-                                y: (parent.height - self.height) / 2;
-                                clicked => { root.toggle-fullscreen(); }
-                            }
-                        }
+                }
+                HorizontalLayout {
+                    x: (root.pill-w - root.pill-centre-w) / 2; y: 6px;
+                    width: root.pill-centre-w; height: 34px;
+                    spacing: root.pill-centre-gap;
+                    Seek10Button {
+                        forward: false; hover-id: "back10";
+                        width: root.pill-seek-size; height: root.pill-seek-size;
+                        label-size: root.pill-tight ? 10px
+                            : root.pill-compact ? 10.5px : 11px;
+                        tooltip-text: "Reculer de 10 s (J)";
+                        tooltip-suppressed: root.menu-open;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.seek-relative(-10); }
+                    }
+                    PillButton {
+                        icon: root.paused ? "play" : "pause"; hover-id: "play-pause";
+                        icon-size: root.pill-disc-size * 0.56; disc: true;
+                        width: root.pill-disc-size; height: root.pill-disc-size;
+                        tooltip-text: root.paused
+                            ? "Lecture (Espace)" : "Pause (Espace)";
+                        tooltip-suppressed: root.menu-open;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.play-pause(); }
+                    }
+                    Seek10Button {
+                        forward: true; hover-id: "fwd10";
+                        width: root.pill-seek-size; height: root.pill-seek-size;
+                        label-size: root.pill-tight ? 10px
+                            : root.pill-compact ? 10.5px : 11px;
+                        tooltip-text: "Avancer de 10 s (L)";
+                        tooltip-suppressed: root.menu-open;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.seek-relative(10); }
+                    }
+                }
+                HorizontalLayout {
+                    x: root.pill-w - 12px - root.pill-right-w; y: 6px;
+                    width: root.pill-right-w; height: 34px;
+                    spacing: root.pill-right-gap;
+                    if root.next-episode-visible: PillButton {
+                        icon: "next"; hover-id: "next-episode";
+                        icon-size: root.pill-icon;
+                        width: root.pill-btn; height: root.pill-btn;
+                        tooltip-text: "Épisode suivant (N)";
+                        tooltip-suppressed: root.menu-open;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.next-episode(); }
+                    }
+                    PillButton {
+                        icon: "audio"; hover-id: "audio";
+                        icon-size: root.pill-icon;
+                        width: root.pill-btn; height: root.pill-btn;
+                        tooltip-text: "Piste audio";
+                        tooltip-suppressed: root.menu-open;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.request-menu("audio"); }
+                    }
+                    PillButton {
+                        icon: "subtitles"; hover-id: "subtitles";
+                        icon-size: root.pill-icon;
+                        width: root.pill-btn; height: root.pill-btn;
+                        tooltip-text: "Sous-titres";
+                        tooltip-suppressed: root.menu-open;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.request-menu("subtitles"); }
+                    }
+                    PillButton {
+                        label: root.speed-short-label; hover-id: "speed";
+                        label-size: root.pill-compact ? 10.5px : 11px;
+                        width: root.pill-speed-w; height: root.pill-btn;
+                        tooltip-text: "Vitesse de lecture";
+                        tooltip-suppressed: root.menu-open;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.request-menu("speed"); }
+                    }
+                    PillButton {
+                        icon: "fullscreen"; hover-id: "fullscreen";
+                        icon-size: root.pill-icon;
+                        width: root.pill-btn; height: root.pill-btn;
+                        tooltip-text: "Plein écran (F)";
+                        tooltip-suppressed: root.menu-open;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.toggle-fullscreen(); }
+                    }
+                }
+                // Rangée progression : y 44, hauteur 17, padding
+                // bas 6. Temps 11 px, réserves fixes anti-saut.
+                HorizontalLayout {
+                    x: 8px; y: 44px;
+                    width: root.pill-w - 16px; height: 17px; spacing: 2px;
+                    Text {
+                        text: root.fmt(root.position);
+                        color: #d7e1ef; font-family: Design.font-family;
+                        font-size: root.pill-tight ? 10.5px : 11px;
+                        font-weight: 600;
+                        width: root.pill-time-w; horizontal-alignment: right;
+                        vertical-alignment: center;
+                        opacity: root.seek-thumb-dragging ? 0 : 1;
+                    }
+                    seek-slider := ThumbSlider {
+                        hover-id: "seek";
+                        blue: true;
+                        width: root.pill-seek-slider-w; height: 17px;
+                        track-height: 3px;
+                        thumb-diameter: 11px;
+                        drag-label-y: -54px;
+                        ratio <=> root.seek-ratio;
+                        dragging <=> root.seek-thumb-dragging;
+                        drag-label: root.fmt(self.ratio * root.duration);
+                        ticks: root.chapter-ticks;
+                        hover-ratio(r, on) => { root.seek-hover(r, on); }
+                        dragged(r) => { root.seek-dragging(r); }
+                        released(r) => { root.seek-released(r); }
+                        cancelled => { root.seek-cancelled(); }
+                    }
+                    Text {
+                        text: root.fmt(root.duration);
+                        color: #aebbd0; font-family: Design.font-family;
+                        font-size: root.pill-tight ? 10.5px : 11px;
+                        font-weight: 600;
+                        width: root.pill-time-w; horizontal-alignment: left;
+                        vertical-alignment: center;
                     }
                 }
             }
@@ -1197,7 +1327,7 @@ export component AppWindow inherits Window {
             if root.playing && root.skip-intro-visible && root.bars-visible: Rectangle {
                 width: 168px; height: 44px; border-radius: 22px;
                 x: parent.width - self.width - 36px;
-                y: parent.height - 176px;
+                y: root.pill-top - 64px;
                 background: skip-touch.pressed ? #ffffff : skip-touch.has-hover ? #ffffff : #ffffffe6;
                 animate background { duration: 130ms; }
                 Text {
@@ -1214,8 +1344,10 @@ export component AppWindow inherits Window {
             // Miniature au survol de la progression, au-dessus de la pilule.
             if root.playing && root.thumb-visible && root.bars-visible: Rectangle {
                 width: 176px; height: 118px; border-radius: Design.radius-card; clip: true;
-                x: clamp(232px + (parent.width - 256px - 40px) * root.thumb-ratio - 88px + 20px, 224px, parent.width - 200px);
-                y: parent.height - 252px;
+                x: clamp(root.pill-x + root.pill-track-x
+                    + (root.pill-seek-slider-w - 16px) * root.thumb-ratio - 88px,
+                    216px, parent.width - 184px);
+                y: root.pill-top - 126px;
                 background: #10141ce6;
                 border-width: 1px; border-color: #ffffff40;
                 if root.has-thumb-image: Image {
@@ -1248,8 +1380,8 @@ export component AppWindow inherits Window {
             // au-dessus de la pilule, sans icône permanente.
             if root.playing && root.volume-label != "": Rectangle {
                 width: 150px; height: 34px; border-radius: 17px;
-                x: (parent.width - self.width) / 2;
-                y: parent.height - 160px;
+                x: root.pill-x + (root.pill-w - self.width) / 2;
+                y: root.pill-top - 42px;
                 background: #10141cd9;
                 border-width: 1px; border-color: #ffffff2e;
                 Text {
@@ -1287,9 +1419,13 @@ export component AppWindow inherits Window {
             // vers le haut, 6 choix visibles sans défilement.
             if root.menu-open: Rectangle {
                 width: 340px;
-                height: min(parent.height - 132px, root.menu-content-height);
-                x: parent.width - self.width - 28px;
-                y: parent.height - self.height - (root.playing ? 124px : 24px);
+                height: min(parent.height - (root.playing ? 111px : 132px),
+                    root.menu-content-height);
+                x: root.playing
+                    ? clamp(root.pill-x + root.pill-w - self.width,
+                        216px, max(216px, parent.width - self.width - 28px))
+                    : parent.width - self.width - 28px;
+                y: parent.height - self.height - (root.playing ? 99px : 24px);
                 border-radius: 18px;
                 background: #101826f2;
                 border-width: 1px; border-color: #ffffff2e;

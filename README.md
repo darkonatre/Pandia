@@ -10,7 +10,7 @@ Pandia — *panda + média* — lit vos films et vidéos locales avec une interf
 inspirée d'Apple et de macOS, un petit panda comme mascotte, et une priorité
 constante : rester léger, même sur un PC portable modeste.
 
-**Version actuelle : 0.5.2** (design macOS ensemble 3 pilule lecteur préparé, en attente de validation visuelle ; ensembles 1 et 2 validés) ·
+**Version actuelle : 0.5.3** (barre flottante 460 × 67 façon IINA préparée, en attente de validation visuelle ; ensembles macOS 1 et 2 validés) ·
 Rust + Slint + libmpv · Windows 10/11 64 bits
 
 </div>
@@ -41,13 +41,15 @@ simples mais datés. Pandia cherche le juste milieu :
   matériel quand il est disponible.
 - Titre propre du film en haut à gauche, avec affiche entière, année et
   durée — jamais le nom de fichier technique, jamais le genre.
-- Pilule de contrôles flottante :
-  - temps écoulé à gauche de la barre de progression, durée totale à droite ;
-  - barre de volume permanente en bas à gauche, à glisser ;
-  - recul et avance de **10 secondes** avec un grand arc animé autour du
-    chiffre 10, lisible, sans trait sur le chiffre ;
-  - play/pause au centre ;
-  - **Audio**, **sous-titres**, **vitesse** et **plein écran** à droite.
+- Barre de contrôles flottante **460 × 67** façon IINA (cotation dans
+  `docs/COTATION_IINA.md`, couleurs et coins arrondis Pandia conservés) :
+  - volume permanent à gauche, à glisser ;
+  - recul et avance de **10 secondes** symétriques autour du play/pause
+    central, arc animé autour du chiffre 10, sans trait sur le chiffre ;
+  - **Audio** (icône), **sous-titres**, **vitesse** et **plein écran** à
+    droite, plus **épisode suivant** quand il existe, avec infobulles ;
+  - temps écoulé à gauche de la barre de progression, durée totale à droite,
+    miniature au survol.
 - Menus audio et sous-titres séparés, pistes affichées **par langue
   d'abord** : « Français · Dolby Digital 5.1 », « Français · Forcé »,
   jamais de jargon technique.

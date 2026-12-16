@@ -2,6 +2,13 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.5.3 — Barre flottante 460 × 67 façon IINA (préparée, non poussée)
+
+- Décision Redouane : reproduction de la référence 460 × 67 malgré la densité, en remplacement de l'empreinte 92 px de la 0.5.2. Contrôles en haut, progression en bas, centre absolu symétrique −10/play/+10, volume permanent slider 70 à gauche, Suivant conditionnel en icône + Audio en icône égaliseur + sous-titres + vitesse + plein écran à droite, infobulles natives Slint, miniature de progression repositionnée sur la piste réelle.
+- Cotation complète dans `docs/COTATION_IINA.md` : mesures IINA v1.5.0 source/calculé/inconnu, avant/après, différences justifiées, licence GPL-3.0 — aucun code ni asset IINA copié, icônes originales Pandia aux proportions de la référence, coins arrondis r20 conservés.
+- Responsive px logiques/DPI : paliers 380/440, plancher 360, resserrement quand Suivant est visible, aucun recouvrement 360–460 avec/sans Suivant (calcul exhaustif). Slint uniquement, `main.rs` inchangé.
+- Couleurs Pandia strictement identiques, inventaire hexadécimal avant/après diff vide occurrences comprises (42 valeurs, 112 occurrences). 85 tests cargo verts côté Muse, 2 ignorés Windows/DLL. Validation visuelle Redouane requise avant push.
+
 ## 0.5.2 — Design macOS, ensemble 3 pilule lecteur (préparée, non poussée)
 
 - Même empreinte lisible 92 px, jamais densifiée : jetons pilule centralisés, marges grille 16, centre −10/play/+10 espacé grille 8, groupe droit espacé 6.

@@ -10,7 +10,8 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ## 1. État actuel
 
-- **0.5.0 design macOS ensembles 0 fondation + 1 shell préparée localement le 16 déc. 2026, non poussée, non validée** : jetons centralisés, sidebar source-list, en-tête toolbar, accueil halo panda, typographie Inter/Segoe UI Variable, couleurs Pandia strictement identiques (inventaire hex avant/après diff vide), 85 tests verts. Plan validé par Redouane le 16 déc. à 03 h 45.
+- **0.5.1 design macOS ensemble 2 Bibliothèque/Favoris préparée localement le 16 déc. 2026, non poussée, non validée** : cartes-surface r16, affiches r12 entières, cœur vectoriel, progression capsule, bouton dossier r10, grille 176×304, affiche 150×225 ratio 2:3, cœur non-favori révélé au survol, progression 3–97 %, couleurs Pandia strictement identiques, 85 tests verts.
+- **0.5.0 design macOS ensembles 0+1 validée visuellement chez Redouane le 16 déc. 2026** (capture sidebar LECTEUR, en-tête, affiche entière) : jetons centralisés, sidebar source-list, en-tête toolbar, accueil halo panda, couleurs identiques.
 
 - **Version validée chez Redouane : Pandia 0.4.4** (refactoring poussé sur `main` après accord le 16 déc. 2026, commit `a3923e6` ; **mise à jour automatique prouvée de bout en bout chez lui le 16 déc. 2026 vers 01 h 26** : depuis la 0.4.3 ouverte, clic **Mettre à jour**, Pandia s'est fermée, a compilé, puis s'est rouverte toute seule en 0.4.4, version confirmée par Redouane) ; **0.4.5 fenêtre console noire supprimée, 0.4.6 écran de chargement de la mise à jour et 0.4.7 fermeture fiable, préparées localement, non poussées, non validées** ; branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
 - Pandia est un lecteur multimédia Windows pour MKV et MP4.

@@ -48,6 +48,7 @@ component Icon inherits Rectangle {
         kind == "mute" ? "M15.5 9.5l5 5M20.5 9.5l-5 5" :
         kind == "library" ? "M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.7A1.7 1.7 0 0 0 5 19.7zM5 19.5A1.5 1.5 0 0 1 6.5 18H19v3H6.5A1.5 1.5 0 0 1 5 19.5z" :
         kind == "heart" ? "M12 20s-7.5-4.6-9.3-9A5 5 0 0 1 12 6.4 5 5 0 0 1 21.3 11C19.5 15.4 12 20 12 20z" :
+        kind == "folder" ? "M3.5 6.5A1.5 1.5 0 0 1 5 5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9v8A1.5 1.5 0 0 1 19 18.5H5A1.5 1.5 0 0 1 3.5 17z" :
         kind == "now" ? "M12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM10.2 9.2l5 2.8-5 2.8z" :
         "M0 0";
     Path {
@@ -345,18 +346,32 @@ component LibraryCard inherits Rectangle {
     in property <LibraryItem> item;
     callback clicked;
     callback toggle-favorite;
-    width: 150px; height: 264px;
+    private property <bool> hovered: touch.has-hover || heart-touch.has-hover;
+    // Ensemble 2 macOS : carte-surface r16, affiche r12 entière
+    // (contain sur fond atténué), états hover/pressed, coeur icône
+    // vectorielle, progression capsule. Couleurs existantes only.
+    width: 160px; height: 287px;
+    border-radius: Design.radius-surface;
+    background: touch.pressed ? #3b9bff26
+        : root.hovered ? #ffffff14 : transparent;
+    border-width: 1px;
+    border-color: touch.pressed ? #3b9bff66
+        : root.hovered ? #ffffff2e : transparent;
+    animate background, border-color { duration: Design.anim-hover; easing: ease-out; }
+    transform-scale: touch.pressed ? 0.985 : root.hovered ? 1.02 : 1;
+    animate transform-scale { duration: Design.anim-hover; easing: ease-out; }
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
     Rectangle {
-        width: 150px; height: 210px;
-        border-radius: 14px; clip: true;
+        x: 5px; y: 5px;
+        width: 150px; height: 225px;
+        border-radius: Design.radius-card; clip: true;
         background: #151e2e;
         border-width: 1px;
-        border-color: touch.has-hover ? #ffffff55 : #ffffff1f;
-        animate border-color { duration: 130ms; }
+        border-color: root.hovered ? #ffffff55 : #ffffff1f;
+        animate border-color { duration: Design.anim-hover; easing: ease-out; }
         if item.has-poster: Image {
             source: item.poster;
             width: 100%; height: 100%;
@@ -370,44 +385,54 @@ component LibraryCard inherits Rectangle {
         if !item.has-poster: Image {
             source: @image-url("../assets/panda_logo.png");
             width: 112px; height: 112px;
-            x: 19px; y: 42px;
+            x: 19px; y: 50px;
             image-fit: contain;
         }
         Rectangle {
-            width: 38px; height: 38px; border-radius: 19px;
-            x: 104px; y: 8px;
-            background: heart-touch.has-hover ? #10141ce6 : #10141cb3;
-            Text {
-                text: item.favorite ? "♥" : "♡";
-                color: item.favorite ? #ff5a76 : white;
-                font-size: 20px;
-                horizontal-alignment: center; vertical-alignment: center;
-                width: 100%; height: 100%;
+            width: 36px; height: 36px; border-radius: 18px;
+            x: 106px; y: 8px;
+            background: heart-touch.pressed ? #10141ce6
+                : heart-touch.has-hover ? #10141ce6 : #10141cb3;
+            border-width: 1px;
+            border-color: item.favorite ? #ff5a76 : #ffffff2e;
+            opacity: item.favorite || root.hovered ? 1 : 0;
+            animate opacity { duration: Design.anim-hover; easing: ease-out; }
+            animate background, border-color { duration: Design.anim-hover; easing: ease-out; }
+            transform-scale: heart-touch.pressed ? 0.92 : 1;
+            animate transform-scale { duration: Design.anim-hover; easing: ease-out; }
+            Icon {
+                kind: "heart";
+                tint: item.favorite ? #ff5a76 : white;
+                width: 19px; height: 19px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
             }
             heart-touch := TouchArea {
+                enabled: item.favorite || root.hovered;
                 mouse-cursor: pointer;
                 clicked => { root.toggle-favorite(); }
             }
         }
-    }
-    if item.progress > 0: Rectangle {
-        x: 0px; y: 206px; width: 150px; height: 4px;
-        background: #ffffff33;
-        Rectangle {
-            width: parent.width * clamp(item.progress, 0, 1);
-            height: 100%; background: #3b9bff;
+        if item.progress > 0.03 && item.progress < 0.97: Rectangle {
+            x: 8px; y: 213px; width: 134px; height: 4px;
+            border-radius: 2px;
+            background: #10141cb3;
+            Rectangle {
+                width: parent.width * clamp(item.progress, 0, 1);
+                height: 100%; border-radius: 2px; background: #3b9bff;
+            }
         }
     }
     Text {
         text: item.title; color: white;
-        font-size: 14.5px; font-weight: 700; overflow: elide;
-        x: 2px; y: 218px; width: 146px; height: 20px;
+        font-size: 14px; font-weight: 600; overflow: elide;
+        x: 8px; y: 238px; width: 144px; height: 20px;
     }
     Text {
         text: item.resume-label != "" ? item.resume-label
             : item.title-detail != "" ? item.title-detail + "  ·  " + item.detail : item.detail;
         color: #93a3b8; font-size: 12px; overflow: elide;
-        x: 2px; y: 240px; width: 146px; height: 18px;
+        x: 8px; y: 260px; width: 144px; height: 18px;
     }
 }
 
@@ -1075,11 +1100,11 @@ export component AppWindow inherits Window {
             // clic affiche = ouvrir (avec reprise), coeur = favori.
             // « En cours » dans la sidebar revient au lecteur.
             if root.section != "now": library-panel := Rectangle {
-                x: 208px; width: parent.width - 208px;
-                y: 64px; height: parent.height - 64px;
+                x: Design.sidebar-width; width: parent.width - Design.sidebar-width;
+                y: Design.toolbar-height; height: parent.height - Design.toolbar-height;
                 background: #070b12f5;
                 private property <int> columns:
-                    max(1, floor((self.width - 72px + 18px) / 168px));
+                    max(1, floor((self.width - 64px + 16px) / 176px));
                 private property <int> rows:
                     floor((root.library-items.length + self.columns - 1) / self.columns);
                 TouchArea {
@@ -1088,15 +1113,15 @@ export component AppWindow inherits Window {
                     }
                 }
                 VerticalLayout {
-                    padding-left: 36px; padding-right: 36px;
-                    padding-top: 24px; padding-bottom: 20px; spacing: 6px;
+                    padding-left: 32px; padding-right: 32px;
+                    padding-top: 24px; padding-bottom: 24px; spacing: 16px;
                     HorizontalLayout {
                         spacing: 16px;
                         VerticalLayout {
-                            spacing: 2px;
+                            spacing: 4px;
                             Text {
                                 text: root.library-title; color: white;
-                                font-size: 26px; font-weight: 800;
+                                font-size: 24px; font-weight: 700;
                             }
                             Text {
                                 text: root.library-folder != ""
@@ -1110,15 +1135,24 @@ export component AppWindow inherits Window {
                         if root.section == "library": VerticalLayout {
                             alignment: center;
                             Rectangle {
-                                width: 190px; height: 42px; border-radius: 21px;
-                                background: choose-touch.has-hover ? #ffffff26 : #ffffff14;
+                                width: 196px; height: 40px; border-radius: 10px;
+                                background: choose-touch.pressed ? #3b9bff26
+                                    : choose-touch.has-hover ? #ffffff26 : #ffffff14;
                                 border-width: 1px; border-color: #ffffff2e;
-                                animate background { duration: 130ms; }
-                                Text {
-                                    text: "Choisir le dossier…";
-                                    color: white; font-size: 14px; font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
+                                animate background { duration: Design.anim-hover; easing: ease-out; }
+                                HorizontalLayout {
+                                    padding-left: 16px; padding-right: 16px;
+                                    spacing: 8px; alignment: center;
+                                    Icon {
+                                        kind: "folder"; tint: #3b9bff;
+                                        width: 18px; height: 18px;
+                                        y: (parent.height - self.height) / 2;
+                                    }
+                                    Text {
+                                        text: "Choisir le dossier…";
+                                        color: white; font-size: 13.5px; font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
                                 }
                                 choose-touch := TouchArea {
                                     mouse-cursor: pointer;
@@ -1129,11 +1163,11 @@ export component AppWindow inherits Window {
                     }
                     Flickable {
                         content-width: self.width;
-                        content-height: library-panel.rows * 282px;
+                        content-height: library-panel.rows * 304px;
                         for item[i] in root.library-items: LibraryCard {
                             item: item;
-                            x: mod(i, library-panel.columns) * 168px;
-                            y: floor(i / library-panel.columns) * 282px;
+                            x: 4px + mod(i, library-panel.columns) * 176px;
+                            y: 4px + floor(i / library-panel.columns) * 304px;
                             clicked => { root.open-library-item(i); }
                             toggle-favorite => { root.toggle-favorite(i); }
                         }

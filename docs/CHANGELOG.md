@@ -2,7 +2,13 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
-## 0.5.0 — Design macOS, ensembles 0 et 1 (préparée, non poussée)
+## 0.5.1 — Design macOS, ensemble 2 Bibliothèque/Favoris (préparée, non poussée)
+
+- Cartes-surface r16, affiches r12 entières en contain sur fond atténué, états hover/pressed, cœur favori vectoriel, progression capsule sur l'affiche.
+- En-tête Bibliothèque/Favoris hiérarchisé, bouton dossier r10 avec icône dossier, grille 176×304, affiche 150×225 ratio 2:3, cœur non-favori révélé au survol, progression 3–97 % espacements grille 8.
+- Couleurs Pandia strictement identiques, aucune nouvelle couleur, fonctionnalités intactes. 85 tests verts côté Muse, 2 ignorés Windows/DLL. Validation visuelle Redouane requise avant push.
+
+## 0.5.0 — Design macOS, ensembles 0 et 1 (validée visuellement chez Redouane)
 
 - Fondation : jetons centralisés rayons/espacements/animations/typographie, inventaire couleurs avant/après identique.
 - Shell : sidebar source-list macOS (section LECTEUR, lignes r8, icône active accent existant, état appuyé), en-tête toolbar 64 px, accueil panda en halo, hiérarchie typographique Inter si présente sinon Segoe UI Variable/Segoe UI système documenté.

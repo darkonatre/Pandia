@@ -10,7 +10,7 @@ Pandia — *panda + média* — lit vos films et vidéos locales avec une interf
 inspirée d'Apple et de macOS, un petit panda comme mascotte, et une priorité
 constante : rester léger, même sur un PC portable modeste.
 
-**Version actuelle : 0.5.0** (design macOS ensemble 0+1 préparé, en attente de validation visuelle) ·
+**Version actuelle : 0.5.1** (design macOS ensemble 2 Bibliothèque/Favoris préparé, en attente de validation visuelle ; ensemble 1 validé) ·
 Rust + Slint + libmpv · Windows 10/11 64 bits
 
 </div>

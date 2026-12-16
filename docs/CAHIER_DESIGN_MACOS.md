@@ -275,3 +275,11 @@ Typographie et icônes intégrées dans la fondation puis validées avec
 chaque ensemble, jamais couplées aveuglément à un changement de forme.
 Chaque ensemble : capture avant/après, test chez Redouane, validation
 avant le suivant, retour arrière simple, push après accord explicite.
+
+
+## Ensemble 2 réalisé en 0.5.1, en attente validation
+
+Bibliothèque/Favoris : cartes-surface r16, affiches r12 entières en
+contain, hover/pressed, cœur vectoriel, progression capsule, bouton
+dossier r10 avec icône, grille 176×304, affiche 150×225 ratio 2:3, cœur non-favori révélé au survol, progression 3–97 %. Couleurs gelées, aucune
+nouvelle couleur. Validation visuelle Redouane avant ensemble 3.

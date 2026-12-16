@@ -95,7 +95,7 @@ celles d'IINA.
 2. **Fenêtre de lecture** (0.7.1, poussée le 17 décembre 2026 après validation de Redouane à 00 h 38) :
    vidéo bord à bord, titre fin 44 au survol, panneaux dockés
    à droite à la demande (600 max), sidebar/en-tête retirés.
-3. Menus et popovers : listes, coches, séparateurs façon macOS.
+3. **Menus et popovers** (0.7.2, poussée le 17 décembre 2026 après validation de Redouane à 00 h 54) : menu 340, lignes 32, coche 14, raccourcis/valeurs à droite, chevrons, séparateurs inset, surbrillance bleue Pandia, OSD capsule rayon plein ; débordements du panneau docké corrigés (libellés/pastilles resserrés) sans refaire les Réglages.
 4. Réglages : fenêtre/panneau groupes + interrupteurs.
 5. Playlist/chapitres : panneau latéral lignes fines.
 6. Musique et mini-lecteur : compositions IINA dédiées.

@@ -1,5 +1,5 @@
 // Pandia — un seul écran lecteur, design de référence
-// Écran 2 refonte IINA : vidéo bord à bord, titre fin au survol,
+// Écran 3 refonte IINA : menus/popovers macOS, vidéo bord à bord,
 // panneaux à la demande, pilule de verre flottante en bas.
 // La vidéo libmpv est dessinée SOUS cette interface (src/main.rs).
 // Sans vidéo : fond noir, petit panda au centre, barres visibles.
@@ -22,6 +22,9 @@ global Design {
     out property <length> pill-disc: 24px;
     out property <length> pill-seek: 24px;
     out property <length> radius-pill-button: 8px;
+    out property <length> menu-width: 340px;
+    out property <length> menu-row: 32px;
+    out property <length> menu-radius: 12px;
     out property <length> space-8: 8px;
     out property <length> space-20: 20px;
     out property <duration> anim-hover: 150ms;
@@ -245,42 +248,63 @@ component ThumbSlider inherits Rectangle {
     }
 }
 
+// Ligne de menu façon macOS/IINA (écran 3) : 32 px logiques
+// (1 pt = 1 px logique, DPI multiplie), coche 14 à gauche,
+// libellé 13,5, raccourci/valeur grise alignée à droite,
+// chevron des sous-menus, surbrillance bleue Pandia arrondie 6
+// inset 6 — aucun asset Apple/IINA, glyphes redessinés.
 component MenuRow inherits Rectangle {
     in property <string> label;
-    // Valeur courante à droite (délais) : séparée du libellé,
-    // jamais concaténée puis tronquée au milieu (0.5.6).
     in property <string> detail: "";
+    in property <string> shortcut: "";
+    in property <bool> chevron: false;
     in property <bool> selected;
-    // État façon IINA : une action impossible est grisée et
-    // inactive, jamais présentée comme cliquable. Couleur grise
-    // déjà dans la palette Pandia, aucune nouvelle teinte.
     in property <bool> enabled: true;
     callback clicked;
-    height: 40px;
-    border-radius: 9px;
-    background: root.enabled && touch.has-hover ? #ffffff26 : transparent;
+    height: Design.menu-row;
+    border-radius: 6px;
+    background: root.enabled && touch.pressed ? #3b9bff
+        : root.enabled && touch.has-hover ? #3b9bff : transparent;
+    animate background { duration: 90ms; easing: ease-out; }
     HorizontalLayout {
-        padding-left: 10px; padding-right: 10px; spacing: 8px;
+        padding-left: 8px; padding-right: 10px; spacing: 6px;
         Rectangle {
-            width: 20px;
+            width: 18px;
             if selected: Icon {
-                kind: "check"; width: 19px; height: 19px; y: 10.5px;
+                kind: "check"; width: 14px; height: 14px;
+                y: (parent.height - self.height) / 2;
                 tint: root.enabled ? white : #71717a;
             }
         }
         Text {
             text: label;
             color: root.enabled ? white : #71717a;
+            font-family: Design.font-family;
             font-size: 14px; vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
         }
         if detail != "": Text {
             text: detail;
-            color: #93a3b8;
-            font-size: 13px; vertical-alignment: center;
+            color: touch.has-hover && root.enabled ? white : #93a3b8;
+            font-family: Design.font-family;
+            font-size: 12.5px; vertical-alignment: center;
             horizontal-alignment: right;
             overflow: elide;
+        }
+        if shortcut != "": Text {
+            text: shortcut;
+            color: touch.has-hover && root.enabled ? white : #93a3b8;
+            font-family: Design.font-family;
+            font-size: 12.5px; vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+        if chevron: Text {
+            text: "›";
+            color: touch.has-hover && root.enabled ? white : #93a3b8;
+            font-family: Design.font-family;
+            font-size: 16px; vertical-alignment: center;
+            horizontal-alignment: right; width: 12px;
         }
     }
     touch := TouchArea {
@@ -293,7 +317,8 @@ component MenuRow inherits Rectangle {
 // Retour vers l'index unique, une seule définition pour les
 // six vues secondaires : zéro ligne dupliquée.
 component MenuBackRow inherits MenuRow {
-    label: "‹  Retour";
+    label: "Retour";
+    shortcut: "‹";
     selected: false;
     callback back;
     clicked => { root.back(); }
@@ -301,8 +326,19 @@ component MenuBackRow inherits MenuRow {
 
 // En-tête de section du menu, une seule définition.
 component MenuHeader inherits Text {
-    color: #93a3b8; font-size: 12px; font-weight: 700;
+    color: #93a3b8; font-size: 11px; font-weight: 700;
+    font-family: Design.font-family;
     height: 24px; vertical-alignment: center;
+    x: 26px;
+}
+
+// Séparateur de menu macOS : filet 1 px inset, respiration 4+4.
+component MenuSeparator inherits Rectangle {
+    height: 9px;
+    Rectangle {
+        x: 26px; width: parent.width - 36px; height: 1px;
+        y: 4px; background: #ffffff1f;
+    }
 }
 
 // Bouton-pastille des panneaux (playlist) : une définition,
@@ -337,7 +373,7 @@ component ImageRow inherits HorizontalLayout {
     callback down;
     callback up;
     spacing: 10px;
-    Text { text: root.label + " : " + root.value; color: white; font-size: 14px; vertical-alignment: center; width: 220px; }
+    Text { text: root.label + " : " + root.value; color: white; font-size: 14px; vertical-alignment: center; width: 168px; }
     PanelChip { label: "−"; width: 52px; clicked => { root.down(); } }
     PanelChip { label: "+"; width: 52px; clicked => { root.up(); } }
     Rectangle { }
@@ -865,24 +901,26 @@ export component AppWindow inherits Window {
     // Hauteur comptée par vue, ligne Retour comprise dans les
     // vues secondaires et délais comptés partout (le cas audio
     // seul les oubliait avant 0.5.5).
+    // Hauteur menu écran 3 : padding 12, en-tête 24, lignes 32,
+    // séparateurs 9. Même comptage par vue qu'avant, resserré.
     private property <length> menu-content-height:
-        menu-kind == "speed" ? 28px + 24px + (1 + speed-labels.length) * 42px :
-        menu-kind == "audio" ? 28px + 24px
-            + (3 + max(1, audio-labels.length)) * 42px :
-        menu-kind == "subtitles" ? 28px + 24px
+        menu-kind == "speed" ? 12px + 24px + (1 + speed-labels.length) * 32px :
+        menu-kind == "audio" ? 12px + 24px + 9px
+            + (3 + max(1, audio-labels.length)) * 32px :
+        menu-kind == "subtitles" ? 12px + 24px + 9px
             + (3 + subtitle-labels.length
-               + (subtitle-labels.length <= 1 ? 1 : 0)) * 42px :
-        menu-kind == "chapters" ? 28px + 24px
-            + (1 + max(1, chapter-labels.length)) * 42px :
-        menu-kind == "info" ? 28px + 24px
-            + (1 + max(1, info-labels.length)) * 42px :
-        menu-kind == "help" ? 28px + 24px + 16 * 42px :
-        // Index unique : Lecture (12 lignes + Suivant éventuel)
-        // puis Application. Les sections vivent dans leurs vues.
-        28px + 2 * 24px
-            + (15 + (root.next-episode-visible ? 1 : 0)) * 42px + 86px
-            + (root.update-status != "" ? 44px : 0px);
-
+               + (subtitle-labels.length <= 1 ? 1 : 0)) * 32px :
+        menu-kind == "chapters" ? 12px + 24px
+            + (1 + max(1, chapter-labels.length)) * 32px :
+        menu-kind == "info" ? 12px + 24px
+            + (1 + max(1, info-labels.length)) * 32px :
+        menu-kind == "help" ? 12px + 24px + 16 * 32px :
+        // Index : Lecture (16 lignes + Suivant éventuel, 3
+        // séparateurs) puis Application (en-tête, mise à jour
+        // 36, version) ; statut éventuel en plus.
+        12px + 2 * 24px + 4 * 9px
+            + (16 + (root.next-episode-visible ? 1 : 0)) * 32px + 62px
+            + (root.update-status != "" ? 36px : 0px);
     // Géométrie barre flottante 0.5.3 (460x67, voir
     // docs/COTATION_IINA.md) : source unique pour la barre et ses
     // satellites (miniature, toast, Passer l'intro, menus).
@@ -1252,7 +1290,7 @@ export component AppWindow inherits Window {
             }
             if root.playing && root.notice != "" && root.section == "now": Rectangle {
                 width: min(parent.width - 32px, max(220px, notice-text.preferred-width + 32px));
-                height: 34px; border-radius: 17px;
+                height: 36px; border-radius: 18px;
                 x: (parent.width - self.width) / 2; y: 56px;
                 background: #10141cd9;
                 border-width: 1px; border-color: #ffffff2e;
@@ -1600,7 +1638,7 @@ x: (parent.width - card-w) / 2;
                     if root.section == "playlist" || root.section == "history": HorizontalLayout {
                         spacing: 10px;
                         Rectangle {
-                            width: root.playing ? 160px : 320px; height: 40px; border-radius: 10px;
+                            width: root.playing ? 140px : 320px; height: 40px; border-radius: 10px;
                             background: #ffffff14;
                             border-width: 1px; border-color: #ffffff2e;
                             if root.search-query == "": Text {
@@ -1618,17 +1656,17 @@ x: (parent.width - card-w) / 2;
                             }
                         }
                         if root.section == "playlist": PanelChip {
-                            label: root.playing ? "Ajouter le média" : "Ajouter le média en cours"; width: root.playing ? 150px : 212px;
+                            label: root.playing ? "Ajouter le média" : "Ajouter le média en cours"; width: root.playing ? 140px : 212px;
                             clicked => { root.playlist-action("add-current", -1); }
                         }
                         if root.section == "playlist": PanelChip {
                             label: root.playlist-loop ? "Boucle : oui" : "Boucle : non";
-                            width: root.playing ? 110px : 132px; active: root.playlist-loop;
+                            width: root.playing ? 100px : 132px; active: root.playlist-loop;
                             clicked => { root.playlist-action("loop", -1); }
                         }
                         if root.section == "playlist": PanelChip {
                             label: root.playlist-shuffled ? "Démélanger" : "Mélanger";
-                            width: root.playing ? 110px : 132px; active: root.playlist-shuffled;
+                            width: root.playing ? 100px : 132px; active: root.playlist-shuffled;
                             clicked => { root.playlist-action("shuffle", -1); }
                         }
                         Rectangle { }
@@ -1728,40 +1766,40 @@ x: (parent.width - card-w) / 2;
                         Text { text: "Réglages"; color: white; font-size: 24px; font-weight: 700; }
                         Text { text: "Sous-titres"; color: #93a3b8; font-size: 13px; font-weight: 700; }
                         HorizontalLayout { spacing: 10px;
-                            Text { text: "Taille du texte : " + root.subtitle-scale-label; color: white; font-size: 14px; vertical-alignment: center; width: 220px; }
+                            Text { text: "Taille du texte : " + root.subtitle-scale-label; color: white; font-size: 14px; vertical-alignment: center; width: 168px; }
                             PanelChip { label: "−"; width: 52px; clicked => { root.setting-action("sub-scale-down"); } }
                             PanelChip { label: "+"; width: 52px; clicked => { root.setting-action("sub-scale-up"); } }
-                            PanelChip { label: root.secondary-subtitles ? "Secondaire : oui" : "Secondaire : non"; width: 180px; active: root.secondary-subtitles; clicked => { root.setting-action("secondary"); } }
+                            PanelChip { label: root.secondary-subtitles ? "Secondaire : oui" : "Secondaire : non"; width: 164px; active: root.secondary-subtitles; clicked => { root.setting-action("secondary"); } }
                             Rectangle { }
                         }
                         Text { text: "Le délai se règle dans le menu Sous-titres (Z / X). Le secondaire affiche une autre piste en plus, si le film en a une."; color: #93a3b8; font-size: 12.5px; wrap: word-wrap; }
                         Text { text: "Souris"; color: #93a3b8; font-size: 13px; font-weight: 700; }
                         HorizontalLayout { spacing: 10px;
-                            Text { text: "Molette :"; color: white; font-size: 14px; vertical-alignment: center; width: 220px; }
-                            PanelChip { label: "Volume"; width: 120px; active: root.wheel-action == "volume"; clicked => { root.setting-action("wheel-volume"); } }
-                            PanelChip { label: "Avance / recul"; width: 150px; active: root.wheel-action == "seek"; clicked => { root.setting-action("wheel-seek"); } }
-                            PanelChip { label: "Rien"; width: 90px; active: root.wheel-action == "none"; clicked => { root.setting-action("wheel-none"); } }
+                            Text { text: "Molette :"; color: white; font-size: 14px; vertical-alignment: center; width: 168px; }
+                            PanelChip { label: "Volume"; width: 104px; active: root.wheel-action == "volume"; clicked => { root.setting-action("wheel-volume"); } }
+                            PanelChip { label: "Avance / recul"; width: 132px; active: root.wheel-action == "seek"; clicked => { root.setting-action("wheel-seek"); } }
+                            PanelChip { label: "Rien"; width: 76px; active: root.wheel-action == "none"; clicked => { root.setting-action("wheel-none"); } }
                             Rectangle { }
                         }
                         HorizontalLayout { spacing: 10px;
-                            Text { text: "Double-clic sur le film :"; color: white; font-size: 14px; vertical-alignment: center; width: 220px; }
-                            PanelChip { label: "Plein écran"; width: 140px; active: root.double-click-action == "fullscreen"; clicked => { root.setting-action("double-fullscreen"); } }
-                            PanelChip { label: "Lecture / pause"; width: 170px; active: root.double-click-action == "pause"; clicked => { root.setting-action("double-pause"); } }
+                            Text { text: "Double-clic sur le film :"; color: white; font-size: 14px; vertical-alignment: center; width: 168px; }
+                            PanelChip { label: "Plein écran"; width: 124px; active: root.double-click-action == "fullscreen"; clicked => { root.setting-action("double-fullscreen"); } }
+                            PanelChip { label: "Lecture / pause"; width: 148px; active: root.double-click-action == "pause"; clicked => { root.setting-action("double-pause"); } }
                             Rectangle { }
                         }
                         Text { text: "Fenêtre et image"; color: #93a3b8; font-size: 13px; font-weight: 700; }
                         HorizontalLayout { spacing: 10px;
-                            Text { text: "Toujours au premier plan :"; color: white; font-size: 14px; vertical-alignment: center; width: 220px; }
+                            Text { text: "Toujours au premier plan :"; color: white; font-size: 14px; vertical-alignment: center; width: 168px; }
                             PanelChip { label: root.always-on-top-enabled ? "Oui" : "Non"; width: 100px; active: root.always-on-top-enabled; clicked => { root.setting-action("always-on-top"); } }
                             Rectangle { }
                         }
                         HorizontalLayout { spacing: 10px;
-                            Text { text: "Format d'image :"; color: white; font-size: 14px; vertical-alignment: center; width: 220px; }
-                            PanelChip { label: "Auto"; width: 84px; active: root.aspect-ratio == "auto"; clicked => { root.setting-action("aspect-auto"); } }
-                            PanelChip { label: "16:9"; width: 84px; active: root.aspect-ratio == "16:9"; clicked => { root.setting-action("aspect-16:9"); } }
-                            PanelChip { label: "4:3"; width: 84px; active: root.aspect-ratio == "4:3"; clicked => { root.setting-action("aspect-4:3"); } }
-                            PanelChip { label: "21:9"; width: 84px; active: root.aspect-ratio == "21:9"; clicked => { root.setting-action("aspect-21:9"); } }
-                            PanelChip { label: "1:1"; width: 84px; active: root.aspect-ratio == "1:1"; clicked => { root.setting-action("aspect-1:1"); } }
+                            Text { text: "Format d'image :"; color: white; font-size: 14px; vertical-alignment: center; width: 168px; }
+                            PanelChip { label: "Auto"; width: 68px; active: root.aspect-ratio == "auto"; clicked => { root.setting-action("aspect-auto"); } }
+                            PanelChip { label: "16:9"; width: 68px; active: root.aspect-ratio == "16:9"; clicked => { root.setting-action("aspect-16:9"); } }
+                            PanelChip { label: "4:3"; width: 68px; active: root.aspect-ratio == "4:3"; clicked => { root.setting-action("aspect-4:3"); } }
+                            PanelChip { label: "21:9"; width: 68px; active: root.aspect-ratio == "21:9"; clicked => { root.setting-action("aspect-21:9"); } }
+                            PanelChip { label: "1:1"; width: 68px; active: root.aspect-ratio == "1:1"; clicked => { root.setting-action("aspect-1:1"); } }
                             Rectangle { }
                         }
                         HorizontalLayout { spacing: 10px;
@@ -1776,11 +1814,11 @@ x: (parent.width - card-w) / 2;
                         ImageRow { label: "Gamma"; value: root.image-gamma; down => { root.setting-action("image-gamma-down"); } up => { root.setting-action("image-gamma-up"); } }
                         ImageRow { label: "Netteté (0 à 5)"; value: root.image-sharpness; down => { root.setting-action("image-sharpness-down"); } up => { root.setting-action("image-sharpness-up"); } }
                         HorizontalLayout { spacing: 10px;
-                            Text { text: "Courbe HDR :"; color: white; font-size: 14px; vertical-alignment: center; width: 220px; }
-                            PanelChip { label: "Auto"; width: 84px; active: root.tone-mapping == "auto"; clicked => { root.setting-action("tone-auto"); } }
-                            PanelChip { label: "Mobius"; width: 96px; active: root.tone-mapping == "mobius"; clicked => { root.setting-action("tone-mobius"); } }
-                            PanelChip { label: "Hable"; width: 84px; active: root.tone-mapping == "hable"; clicked => { root.setting-action("tone-hable"); } }
-                            PanelChip { label: "Clip"; width: 84px; active: root.tone-mapping == "clip"; clicked => { root.setting-action("tone-clip"); } }
+                            Text { text: "Courbe HDR :"; color: white; font-size: 14px; vertical-alignment: center; width: 168px; }
+                            PanelChip { label: "Auto"; width: 72px; active: root.tone-mapping == "auto"; clicked => { root.setting-action("tone-auto"); } }
+                            PanelChip { label: "Mobius"; width: 84px; active: root.tone-mapping == "mobius"; clicked => { root.setting-action("tone-mobius"); } }
+                            PanelChip { label: "Hable"; width: 72px; active: root.tone-mapping == "hable"; clicked => { root.setting-action("tone-hable"); } }
+                            PanelChip { label: "Clip"; width: 72px; active: root.tone-mapping == "clip"; clicked => { root.setting-action("tone-clip"); } }
                             Rectangle { }
                         }
                         Text { text: "La courbe HDR adapte les films HDR à ton écran, sans promettre un affichage HDR : le résultat dépend du film, de la DLL et de l'écran. Zéro partout = image d'origine."; color: #93a3b8; font-size: 12.5px; wrap: word-wrap; }
@@ -1879,7 +1917,7 @@ x: (parent.width - card-w) / 2;
             // même index ; chaque section est une vue avec
             // retour, aucune section dupliquée en ligne.
             if root.menu-open: Rectangle {
-                width: 340px;
+                width: min(Design.menu-width, parent.width - 16px);
                 height: min(parent.height - (root.playing ? root.pill-h + 44px : 132px),
                     root.menu-content-height);
                 x: root.playing
@@ -1887,7 +1925,7 @@ x: (parent.width - card-w) / 2;
                         8px, max(8px, parent.width - self.width - 28px))
                     : parent.width - self.width - 28px;
                 y: parent.height - self.height - (root.playing ? root.pill-h + 32px : 24px);
-                border-radius: 18px;
+                border-radius: Design.menu-radius;
                 background: #101826f2;
                 border-width: 1px; border-color: #ffffff2e;
                 TouchArea { } // clic sur la marge : ne ferme pas le menu
@@ -1897,7 +1935,7 @@ x: (parent.width - card-w) / 2;
                     content-width: parent.width;
                     content-height: root.menu-content-height;
                     VerticalLayout {
-                        padding: 14px; spacing: 2px;
+                        padding: 6px; spacing: 0px;
                         // Index unique : actions de lecture puis
                         // entrées vers les vues. Une action
                         // impossible sans film/piste/chapitre est
@@ -1905,66 +1943,68 @@ x: (parent.width - card-w) / 2;
                         // mais l'état est dérivé des propriétés
                         // déjà présentes : zéro modèle en plus.
                         if root.menu-kind == "full": VerticalLayout {
-                            spacing: 2px;
+                            spacing: 0px;
                             MenuHeader { text: "Lecture"; }
                             MenuRow {
-                                label: "Ouvrir un média…  (Ctrl+O)";
+                                label: "Ouvrir un média…"; shortcut: "Ctrl+O";
                                 selected: false;
                                 clicked => { root.open-file(); }
                             }
                             MenuRow {
-                                label: "Volume +  (↑)   " + round(root.volume) + " %";
+                                label: "Volume +"; detail: round(root.volume) + " %"; shortcut: "↑";
                                 selected: false;
                                 enabled: root.playing;
                                 clicked => { root.volume-step(5); }
                             }
                             MenuRow {
-                                label: "Volume −  (↓)";
+                                label: "Volume −"; shortcut: "↓";
                                 selected: false;
                                 enabled: root.playing;
                                 clicked => { root.volume-step(-5); }
                             }
                             MenuRow {
-                                label: root.muted ? "Rétablir le son  (M)" : "Couper le son  (M)";
+                                label: root.muted ? "Rétablir le son" : "Couper le son"; shortcut: "M";
                                 selected: root.muted;
                                 enabled: root.playing;
                                 clicked => { root.toggle-mute(); }
                             }
+                            MenuSeparator { }
                             MenuRow {
-                                label: "Pistes audio  ›";
+                                label: "Pistes audio"; chevron: true;
                                 selected: false;
                                 enabled: root.audio-labels.length > 0;
                                 clicked => { root.request-menu("audio"); }
                             }
                             MenuRow {
-                                label: "Sous-titres  ›";
+                                label: "Sous-titres"; chevron: true;
                                 selected: false;
                                 enabled: root.subtitle-labels.length > 1;
                                 clicked => { root.request-menu("subtitles"); }
                             }
                             MenuRow {
-                                label: "Vitesse  ›";
+                                label: "Vitesse"; chevron: true;
                                 selected: false;
                                 enabled: root.playing;
                                 clicked => { root.request-menu("speed"); }
                             }
                             MenuRow {
-                                label: "Chapitres  (Page ↑/↓)  ›";
+                                label: "Chapitres"; shortcut: "Page ↑/↓"; chevron: true;
                                 selected: false;
                                 enabled: root.chapter-labels.length > 0;
                                 clicked => { root.request-menu("chapters"); }
                             }
                             if root.next-episode-visible: MenuRow {
-                                label: "Épisode suivant  (N)";
+                                label: "Épisode suivant"; shortcut: "N";
                                 selected: false;
                                 clicked => { root.next-episode(); }
                             }
                             MenuRow {
-                                label: "Informations média  (I)";
+                                label: "Informations média"; shortcut: "I";
                                 selected: false;
                                 enabled: root.info-labels.length > 0;
                                 clicked => { root.request-menu("info"); }
                             }
+                            MenuSeparator { }
                             MenuRow {
                                 label: root.thumbnails-enabled ? "Miniatures au survol : oui" : "Miniatures au survol : non";
                                 selected: root.thumbnails-enabled;
@@ -1982,24 +2022,25 @@ x: (parent.width - card-w) / 2;
                                 clicked => { root.setting-action("screenshot"); }
                             }
                             MenuRow {
-                                label: root.mini-mode ? "Quitter le mini-lecteur  (P)" : "Mini-lecteur  (P)";
+                                label: root.mini-mode ? "Quitter le mini-lecteur" : "Mini-lecteur"; shortcut: "P";
                                 selected: root.mini-mode;
                                 enabled: root.playing;
                                 clicked => { root.toggle-mini(); }
                             }
+                            MenuSeparator { }
                             MenuRow {
-                                label: "Réglages  (Ctrl+,)";
+                                label: "Réglages"; shortcut: "Ctrl+,";
                                 selected: false;
                                 clicked => { root.select-section("settings"); }
                             }
                             MenuRow {
-                                label: "Aide raccourcis  (?)";
+                                label: "Aide raccourcis"; shortcut: "?";
                                 selected: false;
                                 clicked => { root.request-menu("help"); }
                             }
                         }
                         if root.menu-kind == "audio": VerticalLayout {
-                            spacing: 2px;
+                            spacing: 0px;
                             MenuBackRow {
                                 back => { root.request-menu("full"); }
                             }
@@ -2014,22 +2055,23 @@ x: (parent.width - card-w) / 2;
                                 selected: false;
                                 enabled: false;
                             }
+                            MenuSeparator { }
                             MenuRow {
-                                label: "Délai audio −0,1 s  (C)";
+                                label: "Délai audio −0,1 s"; shortcut: "C";
                                 detail: root.audio-delay-label;
                                 selected: false;
                                 enabled: root.audio-labels.length > 0;
                                 clicked => { root.delay-step("audio", -0.1); }
                             }
                             MenuRow {
-                                label: "Délai audio +0,1 s  (V)";
+                                label: "Délai audio +0,1 s"; shortcut: "V";
                                 selected: false;
                                 enabled: root.audio-labels.length > 0;
                                 clicked => { root.delay-step("audio", 0.1); }
                             }
                         }
                         if root.menu-kind == "subtitles": VerticalLayout {
-                            spacing: 2px;
+                            spacing: 0px;
                             MenuBackRow {
                                 back => { root.request-menu("full"); }
                             }
@@ -2044,22 +2086,23 @@ x: (parent.width - card-w) / 2;
                                 selected: false;
                                 enabled: false;
                             }
+                            MenuSeparator { }
                             MenuRow {
-                                label: "Délai sous-titres −0,1 s  (Z)";
+                                label: "Délai sous-titres −0,1 s"; shortcut: "Z";
                                 detail: root.sub-delay-label;
                                 selected: false;
                                 enabled: root.subtitle-selected > 0;
                                 clicked => { root.delay-step("sub", -0.1); }
                             }
                             MenuRow {
-                                label: "Délai sous-titres +0,1 s  (X)";
+                                label: "Délai sous-titres +0,1 s"; shortcut: "X";
                                 selected: false;
                                 enabled: root.subtitle-selected > 0;
                                 clicked => { root.delay-step("sub", 0.1); }
                             }
                         }
                         if root.menu-kind == "chapters": VerticalLayout {
-                            spacing: 2px;
+                            spacing: 0px;
                             MenuBackRow {
                                 back => { root.request-menu("full"); }
                             }
@@ -2076,23 +2119,23 @@ x: (parent.width - card-w) / 2;
                             }
                         }
                         if root.menu-kind == "info": VerticalLayout {
-                            spacing: 2px;
+                            spacing: 0px;
                             MenuBackRow {
                                 back => { root.request-menu("full"); }
                             }
                             MenuHeader { text: "Informations"; }
                             for label in info-labels: Text {
-                                text: label; color: white; font-size: 14px;
-                                height: 40px; vertical-alignment: center; overflow: elide;
+                                text: label; color: white; font-size: 13px;
+                                height: 32px; vertical-alignment: center; overflow: elide;
                             }
                             if info-labels.length == 0: Text {
                                 text: "Aucune information pour le moment";
-                                color: #71717a; font-size: 14px; height: 40px;
+                                color: #71717a; font-size: 13px; height: 32px;
                                 vertical-alignment: center;
                             }
                         }
                         if root.menu-kind == "help": VerticalLayout {
-                            spacing: 2px;
+                            spacing: 0px;
                             MenuBackRow {
                                 back => { root.request-menu("full"); }
                             }
@@ -2114,12 +2157,12 @@ x: (parent.width - card-w) / 2;
                                 ", / . : image précédente / suivante",
                                 "Glisser un film ici pour le lire",
                             ]: Text {
-                                text: label; color: white; font-size: 13.5px;
-                                height: 40px; vertical-alignment: center; overflow: elide;
+                                text: label; color: white; font-size: 12.5px;
+                                height: 32px; vertical-alignment: center; overflow: elide;
                             }
                         }
                         if root.menu-kind == "speed": VerticalLayout {
-                            spacing: 2px;
+                            spacing: 0px;
                             MenuBackRow {
                                 back => { root.request-menu("full"); }
                             }
@@ -2131,7 +2174,8 @@ x: (parent.width - card-w) / 2;
                             }
                         }
                         if root.menu-kind == "full": VerticalLayout {
-                            spacing: 6px;
+                            spacing: 4px;
+                            MenuSeparator { }
                             MenuHeader { text: "Application"; }
                             UpdatePill {
                                 version: root.app-version;
@@ -2145,7 +2189,7 @@ x: (parent.width - card-w) / 2;
                             }
                             Text {
                                 text: "Version " + root.app-version;
-                                color: #71717a; font-size: 12px;
+                                color: #71717a; font-size: 11.5px;
                             }
                         }
                     }
@@ -2162,7 +2206,7 @@ x: (parent.width - card-w) / 2;
                     max(150px, osd-text.preferred-width + 36px));
                 height: 34px; border-radius: 17px;
                 x: root.pill-x + (root.pill-w - self.width) / 2;
-                y: root.pill-top - 42px;
+                y: root.pill-top - 44px;
                 background: #10141cd9;
                 border-width: 1px; border-color: #ffffff2e;
                 osd-text := Text {

@@ -2,6 +2,16 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.7.2 — Refonte visuelle façon IINA, écran 3 : menus et popovers (poussée le 17 décembre 2026 après validation de Redouane à 00 h 54)
+
+- Validée à coder par Redouane le 17 décembre 2026 à 00 h 47, après test 0.7.1 chez lui (accueil propre, vidéo bord à bord et panneaux dockés prouvés par captures et vidéo ; boutons Réglages coupés à droite dans le panneau docké).
+- Menu unique façon menu macOS/IINA : largeur 340 px logiques (1 point macOS = 1 pixel logique, DPI Windows multiplie), rayon 12, padding 6, lignes fines de 32 (au lieu de 40), coche 14 à gauche, libellé 14, raccourcis et valeurs (volume %, délais) gris alignés à droite au lieu d'être concaténés au libellé, chevrons des sous-menus, séparateurs filet inset, en-têtes de section 11, surbrillance bleue Pandia arrondie 6 au survol. Vues pistes audio/sous-titres/vitesse/chapitres/infos/aide resserrées au même rythme, retour et coches conservés, entrées impossibles toujours grisées.
+- OSD : capsule 36 de haut, rayon plein, au-dessus de la barre, même contenu.
+- Débordements panneaux corrigés sans refaire les Réglages (écran 4) : colonne libellé 220→168 et pastilles resserrées (molette, double-clic, format d'image, courbe HDR, secondaire) pour tenir dans le panneau docké de 600 ; ligne recherche/playlist resserrée de même. Aucun contrôle retiré ni déplacé d'écran.
+- Aucune couleur nouvelle (occurrences de teintes existantes seulement), aucun asset copié, aucune dépendance, aucun polling. Lignes : `app.slint` 2203→2247, `main.rs` inchangé. Tests Linux : 86 verts, 0 échec, 2 ignorés Windows/DLL/MKV.
+- Conseil IA gratuit, brief public, aucun code privé/paiement : Gemini 503 transféré à Cohere architecture, Groq UX, OpenRouter `:free` performance, Z.AI cas limites répondus ; lignes 32/largeur 340/rayon 12 retenus après désaccord, inventions filtrées (raccourcis ⌘, API CSS/Slint, couleurs nouvelles).
+- **Préparée, non poussée** : accord explicite de Redouane requis avant push, puis test chez lui une question à la fois.
+
 ## 0.7.1 — Refonte visuelle façon IINA, écran 2 : fenêtre de lecture bord à bord (poussée le 17 décembre 2026 après validation de Redouane à 00 h 38)
 
 - Validée à coder par Redouane le 17 décembre 2026 à 00 h 32, après test 0.7.0 chez lui (accueil sans sidebar, reprise Hunter x Hunter à 11:27 prouvées par captures ; sidebar/en-tête encore anciens en lecture, message « Format non pris en charge. » traînant sur l'accueil).

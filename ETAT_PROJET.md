@@ -1,12 +1,21 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 17 décembre 2026 (nuit, 0.7.1 refonte visuelle écran 2 poussée après validation de Redouane à 00 h 38 ; 0.7.0 poussée après validation de Redouane à 00 h 23)
+Dernière mise à jour : 17 décembre 2026 (nuit, 0.7.2 refonte visuelle écran 3 menus/popovers poussée après validation de Redouane à 00 h 54 ; 0.7.1 poussée après validation de Redouane à 00 h 38)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
 ---
+
+## Reprise — 17 décembre 2026 nuit : refonte visuelle écran 3 menus/popovers poussé après validation de Redouane à 00 h 54 (0.7.2)
+
+- Test 0.7.1 chez Redouane : accueil propre sans message traînant, vidéo bord à bord titre fin, panneaux dockés/navigation/retour Film prouvés par captures et vidéo ; défaut vu : boutons Réglages coupés à droite dans le panneau docké. Redouane a validé à 00 h 47 de coder l'écran 3 menus et popovers.
+- **0.7.2 poussée après validation de Redouane le 17 décembre 2026 à 00 h 54** (tête distante précédente `bfd7a3a` vérifiée conforme avant push) : menu unique façon macOS/IINA 340 px logiques, rayon 12, lignes 32, coche 14, raccourcis/valeurs gris à droite, chevrons, séparateurs inset, surbrillance bleue Pandia ; vues audio/sous-titres/vitesse/chapitres/infos/aide au même rythme ; OSD capsule 36 rayon plein. 1 point macOS = 1 pixel logique, DPI multiplie, juste couleur Pandia.
+- Débordements panneaux corrigés sans refaire les Réglages (écran 4) : libellés 220→168, pastilles resserrées, recherche/playlist resserrées, aucun contrôle retiré.
+- Aucune couleur nouvelle, aucun asset copié, aucune dépendance/polling. Lignes `app.slint` 2203→2247, `main.rs` inchangé. Tests Linux 86 verts, 2 ignorés Windows/DLL/MKV.
+- Conseil IA gratuit, brief public, aucun code privé/paiement : Gemini 503 transféré à Cohere architecture, Groq UX, OpenRouter `:free` performance, Z.AI cas limites répondus ; lignes 32/largeur 340/rayon 12 retenus après désaccord, inventions filtrées (raccourcis ⌘, API CSS/Slint, couleurs nouvelles).
+- Limites honnêtes : réglages groupes/interrupteurs, playlist lignes fines, musique/mini gardent leur visuel actuel (écrans 4 à 6) ; pas de sous-menus en cascade comme les menus natifs macOS (vues avec retour conservées, plus simple sous Windows) ; rendu Windows/DPI à prouver chez Redouane. **Accord explicite requis avant push, puis test une question à la fois.**
 
 ## Reprise — 17 décembre 2026 nuit : refonte visuelle écran 2 poussé après validation de Redouane à 00 h 38 (0.7.1)
 

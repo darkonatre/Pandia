@@ -1,4 +1,4 @@
-# Cotation IINA — barre flottante Pandia 0.5.3
+# Cotation IINA — barre flottante Pandia 0.5.3 → 0.5.4
 
 Date : 16 décembre 2026. Objet : reproduire la barre flottante de
 référence **460 × 67** (décision de Redouane, prioritaire malgré la
@@ -113,3 +113,27 @@ contrôles à droite, assumé et sans recouvrement à aucune largeur
   infobulles natives (délai, clic/molette dessous, menu ouvert),
   miniature aux ratios 0 / 0,5 / 1, rendus DPI 125/150 %, petite
   fenêtre et plein écran.
+
+## 0.5.4 — Échelle confort (diagnostic 1080p)
+
+Cause du « trop petit » : la cotation 460 × 67 était une taille
+figée en px logiques, identique en 720p et en 1080p. Elle devient
+l'unité de base, multipliée par une échelle bornée pilotée par la
+fenêtre logique Slint :
+
+`échelle = clamp(min((largeur − 240) / 460, hauteur / 620), 0,78, 1,38)`
+
+| Fenêtre logique | Échelle | Barre | Bouton / disque / icône / temps |
+|---|---:|---:|---:|
+| 800 × 450 (petite) | 0,78 | 359 × 52 | paliers compacts absolus 22–24 / 26–28 / 14 / 10,5 |
+| 1280 × 720 (720p, ou 1080p DPI 150 %) | 1,16 | 534 × 78 | 32,5 / 37 / 18,6 / 12,8 |
+| 1536 × 864 (1080p DPI 125 %) | 1,38 | 635 × 92 logiques | 38,6 / 44 / 22 / 15,2 logiques |
+| 1920 × 1080 (1080p) | 1,38 | 635 × 92 | 38,6 / 44 / 22 / 15,2 |
+| 2560 × 1440 / 3840 × 2160 | 1,38 plafond | 635 × 92 logiques | idem, DPI multiplie le physique |
+
+Toutes les proportions internes de la cotation sont multipliées par
+la même échelle (centre absolu conservé, écarts centre→droite avec
+Suivant : 6 × échelle). Exceptions strictes : **rayon r20 non
+scalé**, couleurs inchangées, paliers compacts sous échelle 1 gardés
+en valeurs absolues 0.5.3 pour ne pas rétrécir deux fois. Position
+clampée dans la fenêtre au resize : jamais de débordement.

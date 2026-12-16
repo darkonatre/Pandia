@@ -2,6 +2,14 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.5.4 — Barre IINA échelle confort responsive (préparée, non poussée)
+
+- Diagnostic : la cotation 460 × 67 était appliquée comme taille figée en px logiques, donc trop petite en 1080p (boutons 28, icônes 16, temps 11).
+- La cotation devient l'unité de base : échelle bornée `clamp(min((largeur − 240) / 460, hauteur / 620), 0,78, 1,38)` en px logiques Slint. 720p : 534 × 78 ; 1080p : 635 × 92 (boutons 39, disque play 44, icônes 22, temps 15) ; plafond conservé en 1440p/4K, le DPI Windows multiplie les px logiques sans double scaling.
+- Proportions IINA conservées à toutes les échelles, centre absolu, clamp horizontal anti-débordement au resize, paliers compacts non rétrécis deux fois en petite fenêtre.
+- Rayon r20 strictement conservé et non scalé, couleurs Pandia strictement identiques (diff hexadécimal vide), barre uniquement.
+- Validation visuelle Redouane requise : 1080p, petite fenêtre, plein écran, DPI 125/150 %.
+
 ## 0.5.3 — Barre flottante 460 × 67 façon IINA (préparée, non poussée)
 
 - Décision Redouane : reproduction de la référence 460 × 67 malgré la densité, en remplacement de l'empreinte 92 px de la 0.5.2. Contrôles en haut, progression en bas, centre absolu symétrique −10/play/+10, volume permanent slider 70 à gauche, Suivant conditionnel en icône + Audio en icône égaliseur + sous-titres + vitesse + plein écran à droite, infobulles natives Slint, miniature de progression repositionnée sur la piste réelle.

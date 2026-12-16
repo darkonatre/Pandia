@@ -722,56 +722,73 @@ export component AppWindow inherits Window {
     // DPI Windows/Slint multiplie. Paliers compact/serré pilotés
     // par pill-w, resserrés aussi quand Suivant est visible pour
     // garder le centre absolu sans recouvrement.
-    private property <length> pill-w:
-        clamp(root.width - Design.sidebar-width - 32px, 360px, Design.pill-width);
+    // 0.5.4 : la cotation IINA 460x67 est l'unité de base, pas
+    // une taille figée. Échelle logique bornée par la fenêtre :
+    // hauteur/620 donne 1,16 en 720p et le plafond confort 1,38
+    // dès 1080p (635x92, hauteur de l'ancienne pilule lisible).
+    // Le DPI Windows/Slint multiplie ensuite les px logiques :
+    // aucun double scaling. Largeur disponible et clamp final
+    // empêchent tout débordement au resize. Rayon r20 NON scalé.
+    private property <float> pill-scale:
+        clamp(min((root.width - Design.sidebar-width - 32px) / Design.pill-width,
+                  root.height / 620px), 0.78, 1.38);
+    private property <length> pill-w: Design.pill-width * root.pill-scale;
+    private property <length> pill-h: Design.pill-height * root.pill-scale;
     private property <length> pill-x:
-        Design.sidebar-width + (root.width - Design.sidebar-width - root.pill-w) / 2;
+        clamp(Design.sidebar-width
+              + (root.width - Design.sidebar-width - root.pill-w) / 2,
+              8px, max(8px, root.width - root.pill-w - 8px));
     private property <length> pill-top:
-        root.height - 20px - Design.pill-height;
-    private property <bool> pill-compact: root.pill-w < 440px;
-    private property <bool> pill-tight: root.pill-w < 380px;
+        root.height - 20px - root.pill-h;
+    // Sous 1, les paliers compacts 0.5.3 sont déjà absolus :
+    // ne pas les rétrécir une seconde fois.
+    private property <float> pill-ui-scale: max(root.pill-scale, 1);
+    private property <bool> pill-compact: root.pill-scale < 0.96;
+    private property <bool> pill-tight: root.pill-scale < 0.86;
     private property <length> pill-btn:
-        pill-tight ? (root.next-episode-visible ? 22px : 24px)
+        (pill-tight ? (root.next-episode-visible ? 22px : 24px)
         : pill-compact ? (root.next-episode-visible ? 24px : 26px)
-        : Design.pill-button;
+        : Design.pill-button) * root.pill-ui-scale;
     private property <length> pill-disc-size:
-        pill-tight ? (root.next-episode-visible ? 26px : 28px)
+        (pill-tight ? (root.next-episode-visible ? 26px : 28px)
         : pill-compact ? (root.next-episode-visible ? 28px : 30px)
-        : Design.pill-disc;
+        : Design.pill-disc) * root.pill-ui-scale;
     private property <length> pill-seek-size:
-        pill-tight ? (root.next-episode-visible ? 24px : 26px)
+        (pill-tight ? (root.next-episode-visible ? 24px : 26px)
         : pill-compact ? (root.next-episode-visible ? 26px : 28px)
-        : Design.pill-seek;
+        : Design.pill-seek) * root.pill-ui-scale;
     private property <length> pill-centre-gap:
-        pill-tight ? (root.next-episode-visible ? 4px : 6px)
-        : pill-compact ? (root.next-episode-visible ? 6px : 8px) : 10px;
+        (pill-tight ? (root.next-episode-visible ? 4px : 6px)
+        : pill-compact ? (root.next-episode-visible ? 6px : 8px) : 10px)
+        * root.pill-ui-scale;
     private property <length> pill-centre-w:
         root.pill-seek-size * 2 + root.pill-disc-size + root.pill-centre-gap * 2;
     private property <length> pill-vol-w:
-        pill-tight ? 40px : pill-compact ? 52px : 70px;
+        (pill-tight ? 40px : pill-compact ? 52px : 70px) * root.pill-ui-scale;
     private property <length> pill-left-w:
-        root.pill-btn + 4px + root.pill-vol-w;
+        root.pill-btn + 4px * root.pill-ui-scale + root.pill-vol-w;
     private property <length> pill-speed-w:
-        pill-tight ? (root.next-episode-visible ? 28px : 32px)
+        (pill-tight ? (root.next-episode-visible ? 28px : 32px)
         : pill-compact ? (root.next-episode-visible ? 28px : 34px)
-        : (root.next-episode-visible && root.pill-w < 460px ? 30px : 36px);
+        : (root.next-episode-visible && root.pill-scale < 1 ? 30px : 36px))
+        * root.pill-ui-scale;
     private property <length> pill-right-gap:
-        root.next-episode-visible && (pill-compact || root.pill-w < 460px)
-            ? 1px : 2px;
+        (root.next-episode-visible && (pill-compact || root.pill-scale < 1)
+            ? 1px : 2px) * root.pill-ui-scale;
     private property <length> pill-right-w:
         (root.next-episode-visible
             ? root.pill-btn + root.pill-right-gap : 0px)
         + root.pill-btn * 3 + root.pill-speed-w + root.pill-right-gap * 3;
     private property <length> pill-icon:
-        pill-tight ? 14px : pill-compact ? 15px : 16px;
+        (pill-tight ? 14px : pill-compact ? 15px : 16px) * root.pill-ui-scale;
     private property <length> pill-time-w:
-        pill-tight ? 38px : pill-compact ? 42px : 46px;
+        (pill-tight ? 38px : pill-compact ? 42px : 46px) * root.pill-ui-scale;
     private property <length> pill-seek-slider-w:
-        root.pill-w - 16px - root.pill-time-w * 2 - 4px;
+        root.pill-w - 16px * root.pill-scale - root.pill-time-w * 2 - 4px * root.pill-scale;
     // Centre de piste progression, relatif au bord gauche barre :
     // padding 8 + temps + écart 2 + inset poignée 8.
     private property <length> pill-track-x:
-        18px + root.pill-time-w;
+        10px * root.pill-scale + root.pill-time-w + 8px;
 
     callback open-file;
     callback play-pause;
@@ -1066,8 +1083,8 @@ export component AppWindow inherits Window {
             // couleurs Pandia inchangés, aucun flou sur vidéo.
             if root.playing: Rectangle {
                 x: root.pill-x; width: root.pill-w;
-                height: Design.pill-height;
-                y: root.pill-top + (root.bars-visible ? 0px : 91px);
+                height: root.pill-h;
+                y: root.pill-top + (root.bars-visible ? 0px : root.pill-h + 24px);
                 animate y { duration: 160ms; easing: ease-out; }
                 border-radius: Design.pill-radius;
                 background: #111826d9;
@@ -1084,17 +1101,17 @@ export component AppWindow inherits Window {
                     }
                 }
                 Rectangle {
-                    x: Design.space-16; width: parent.width - 32px;
+                    x: 16px * root.pill-scale; width: parent.width - 32px * root.pill-scale;
                     y: 1px; height: 1px;
                     background: #ffffff26;
                 }
                 // Rangée contrôles : y 6, hauteur 34.
                 HorizontalLayout {
-                    x: 12px; y: 6px;
-                    width: root.pill-left-w; height: 34px; spacing: 4px;
+                    x: 12px * root.pill-scale; y: 6px * root.pill-scale;
+                    width: root.pill-left-w; height: 34px * root.pill-scale; spacing: 4px * root.pill-scale;
                     PillButton {
                         icon: root.muted || root.volume == 0 ? "mute" : "volume";
-                        hover-id: "mute"; icon-size: root.pill-icon + 1px;
+                        hover-id: "mute"; icon-size: root.pill-icon + 1px * root.pill-scale;
                         width: root.pill-btn; height: root.pill-btn;
                         tooltip-text: root.muted || root.volume == 0
                             ? "Rétablir le son (M)" : "Couper le son (M)";
@@ -1103,12 +1120,12 @@ export component AppWindow inherits Window {
                         clicked => { root.toggle-mute(); }
                     }
                     Rectangle {
-                        width: root.pill-vol-w; height: 34px;
+                        width: root.pill-vol-w; height: 34px * root.pill-scale;
                         volume-slider := ThumbSlider {
                             hover-id: "volume";
-                            width: 100%; height: 24px; y: 5px;
-                            track-height: 3px;
-                            thumb-diameter: 10px;
+                            width: 100%; height: 24px * root.pill-scale; y: 5px * root.pill-scale;
+                            track-height: 3px * root.pill-ui-scale;
+                            thumb-diameter: 10px * root.pill-ui-scale;
                             ratio <=> root.volume-ratio;
                             dragging <=> root.volume-thumb-dragging;
                             drag-label: round(self.ratio * 100) + " %";
@@ -1119,14 +1136,14 @@ export component AppWindow inherits Window {
                     }
                 }
                 HorizontalLayout {
-                    x: (root.pill-w - root.pill-centre-w) / 2; y: 6px;
-                    width: root.pill-centre-w; height: 34px;
+                    x: (root.pill-w - root.pill-centre-w) / 2; y: 6px * root.pill-scale;
+                    width: root.pill-centre-w; height: 34px * root.pill-scale;
                     spacing: root.pill-centre-gap;
                     Seek10Button {
                         forward: false; hover-id: "back10";
                         width: root.pill-seek-size; height: root.pill-seek-size;
-                        label-size: root.pill-tight ? 10px
-                            : root.pill-compact ? 10.5px : 11px;
+                        label-size: (root.pill-tight ? 10px
+                            : root.pill-compact ? 10.5px : 11px) * root.pill-ui-scale;
                         tooltip-text: "Reculer de 10 s (J)";
                         tooltip-suppressed: root.menu-open;
                         y: (parent.height - self.height) / 2;
@@ -1145,8 +1162,8 @@ export component AppWindow inherits Window {
                     Seek10Button {
                         forward: true; hover-id: "fwd10";
                         width: root.pill-seek-size; height: root.pill-seek-size;
-                        label-size: root.pill-tight ? 10px
-                            : root.pill-compact ? 10.5px : 11px;
+                        label-size: (root.pill-tight ? 10px
+                            : root.pill-compact ? 10.5px : 11px) * root.pill-ui-scale;
                         tooltip-text: "Avancer de 10 s (L)";
                         tooltip-suppressed: root.menu-open;
                         y: (parent.height - self.height) / 2;
@@ -1154,8 +1171,8 @@ export component AppWindow inherits Window {
                     }
                 }
                 HorizontalLayout {
-                    x: root.pill-w - 12px - root.pill-right-w; y: 6px;
-                    width: root.pill-right-w; height: 34px;
+                    x: root.pill-w - 12px * root.pill-scale - root.pill-right-w; y: 6px * root.pill-scale;
+                    width: root.pill-right-w; height: 34px * root.pill-scale;
                     spacing: root.pill-right-gap;
                     if root.next-episode-visible: PillButton {
                         icon: "next"; hover-id: "next-episode";
@@ -1186,7 +1203,7 @@ export component AppWindow inherits Window {
                     }
                     PillButton {
                         label: root.speed-short-label; hover-id: "speed";
-                        label-size: root.pill-compact ? 10.5px : 11px;
+                        label-size: (root.pill-compact ? 10.5px : 11px) * root.pill-ui-scale;
                         width: root.pill-speed-w; height: root.pill-btn;
                         tooltip-text: "Vitesse de lecture";
                         tooltip-suppressed: root.menu-open;
@@ -1206,12 +1223,12 @@ export component AppWindow inherits Window {
                 // Rangée progression : y 44, hauteur 17, padding
                 // bas 6. Temps 11 px, réserves fixes anti-saut.
                 HorizontalLayout {
-                    x: 8px; y: 44px;
-                    width: root.pill-w - 16px; height: 17px; spacing: 2px;
+                    x: 8px * root.pill-scale; y: 44px * root.pill-scale;
+                    width: root.pill-w - 16px * root.pill-scale; height: 17px * root.pill-scale; spacing: 2px * root.pill-scale;
                     Text {
                         text: root.fmt(root.position);
                         color: #d7e1ef; font-family: Design.font-family;
-                        font-size: root.pill-tight ? 10.5px : 11px;
+                        font-size: (root.pill-tight ? 10.5px : 11px) * root.pill-ui-scale;
                         font-weight: 600;
                         width: root.pill-time-w; horizontal-alignment: right;
                         vertical-alignment: center;
@@ -1220,10 +1237,10 @@ export component AppWindow inherits Window {
                     seek-slider := ThumbSlider {
                         hover-id: "seek";
                         blue: true;
-                        width: root.pill-seek-slider-w; height: 17px;
-                        track-height: 3px;
-                        thumb-diameter: 11px;
-                        drag-label-y: -54px;
+                        width: root.pill-seek-slider-w; height: 17px * root.pill-scale;
+                        track-height: 3px * root.pill-ui-scale;
+                        thumb-diameter: 11px * root.pill-ui-scale;
+                        drag-label-y: -54px * root.pill-scale;
                         ratio <=> root.seek-ratio;
                         dragging <=> root.seek-thumb-dragging;
                         drag-label: root.fmt(self.ratio * root.duration);
@@ -1236,7 +1253,7 @@ export component AppWindow inherits Window {
                     Text {
                         text: root.fmt(root.duration);
                         color: #aebbd0; font-family: Design.font-family;
-                        font-size: root.pill-tight ? 10.5px : 11px;
+                        font-size: (root.pill-tight ? 10.5px : 11px) * root.pill-ui-scale;
                         font-weight: 600;
                         width: root.pill-time-w; horizontal-alignment: left;
                         vertical-alignment: center;
@@ -1419,13 +1436,13 @@ export component AppWindow inherits Window {
             // vers le haut, 6 choix visibles sans défilement.
             if root.menu-open: Rectangle {
                 width: 340px;
-                height: min(parent.height - (root.playing ? 111px : 132px),
+                height: min(parent.height - (root.playing ? root.pill-h + 44px : 132px),
                     root.menu-content-height);
                 x: root.playing
                     ? clamp(root.pill-x + root.pill-w - self.width,
                         216px, max(216px, parent.width - self.width - 28px))
                     : parent.width - self.width - 28px;
-                y: parent.height - self.height - (root.playing ? 99px : 24px);
+                y: parent.height - self.height - (root.playing ? root.pill-h + 32px : 24px);
                 border-radius: 18px;
                 background: #101826f2;
                 border-width: 1px; border-color: #ffffff2e;

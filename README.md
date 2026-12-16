@@ -10,7 +10,7 @@ Pandia — *panda + média* — lit vos films et vidéos locales avec une interf
 inspirée d'Apple et de macOS, un petit panda comme mascotte, et une priorité
 constante : rester léger, même sur un PC portable modeste.
 
-**Version actuelle : 0.5.4** (barre façon IINA à échelle confort responsive poussée, test chez Redouane en attente ; ensembles macOS 1 et 2 validés, barre IINA 0.5.3 jugée trop petite en 1080p) ·
+**Version actuelle : 0.5.5** (poussée après validation de Redouane le 16 décembre 2026 à 21 h 57) (menus et états façon IINA réécrits en Rust : engrenage unique, pistes par langue avec coche, entrées grisées, OSD complet ; 0.5.4 barre confort poussée, test chez Redouane en attente) ·
 Rust + Slint + libmpv · Windows 10/11 64 bits
 
 </div>

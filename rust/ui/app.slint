@@ -51,14 +51,13 @@ component Icon inherits Rectangle {
     private property <string> stroke-commands:
         kind == "fullscreen" ? "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" :
         kind == "check" ? "M4.5 12.8l4.8 4.8L19.5 6.8" :
-        kind == "subtitles" ? "M3 6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5zM6.5 10h4M13.5 10H18M6.5 14h7M16.5 14H18" :
         kind == "volume" ? "M15 9.5a4 4 0 0 1 0 5M17.5 7a7.5 7.5 0 0 1 0 10" :
         kind == "mute" ? "M15.5 9.5l5 5M20.5 9.5l-5 5" :
         kind == "library" ? "M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.7A1.7 1.7 0 0 0 5 19.7zM5 19.5A1.5 1.5 0 0 1 6.5 18H19v3H6.5A1.5 1.5 0 0 1 5 19.5z" :
         kind == "heart" ? "M12 20s-7.5-4.6-9.3-9A5 5 0 0 1 12 6.4 5 5 0 0 1 21.3 11C19.5 15.4 12 20 12 20z" :
         kind == "folder" ? "M3.5 6.5A1.5 1.5 0 0 1 5 5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9v8A1.5 1.5 0 0 1 19 18.5H5A1.5 1.5 0 0 1 3.5 17z" :
         kind == "now" ? "M12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM10.2 9.2l5 2.8-5 2.8z" :
-        kind == "audio" ? "M6 4v16M12 4v16M18 4v16M3.6 9h4.8M9.6 15h4.8M15.6 7h4.8" :
+        kind == "gear" ? "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 3.5v2.6M12 17.9v2.6M3.5 12h2.6M17.9 12h2.6M6 6l1.8 1.8M16.2 16.2L18 18M18 6l-1.8 1.8M7.8 16.2L6 18" :
         "M0 0";
     Path {
         width: 100%; height: 100%;
@@ -115,13 +114,11 @@ component PillPopup inherits Rectangle {
 
 component PillButton inherits Rectangle {
     in property <string> icon;
-    in property <string> label;
     in property <length> icon-size: 22px;
     in property <bool> disc: false;
     in property <string> hover-id;
     in property <string> tooltip-text;
     in property <bool> tooltip-suppressed: false;
-    in property <length> label-size: 13.5px;
     callback clicked;
     width: disc ? Design.pill-disc : Design.pill-button;
     height: disc ? Design.pill-disc : Design.pill-button;
@@ -131,19 +128,12 @@ component PillButton inherits Rectangle {
     animate background { duration: Design.anim-hover; easing: ease-out; }
     transform-scale: touch.pressed ? 0.96 : (disc && touch.has-hover ? 1.03 : 1);
     animate transform-scale { duration: 120ms; easing: ease-out; }
-    if label == "": Icon {
+    Icon {
         kind: icon;
         tint: disc ? #10141c : white;
         width: icon-size; height: icon-size;
         x: (parent.width - self.width) / 2 + (icon == "play" ? 1px : 0px);
         y: (parent.height - self.height) / 2;
-    }
-    if label != "": Text {
-        text: label; color: white;
-        font-family: Design.font-family;
-        font-size: root.label-size; font-weight: 600;
-        horizontal-alignment: center; vertical-alignment: center;
-        width: 100%; height: 100%;
     }
     if root.tooltip-text != "" && PillBridge.bars-visible
         && !root.tooltip-suppressed: Tooltip {
@@ -325,19 +315,50 @@ component ThumbSlider inherits Rectangle {
 component MenuRow inherits Rectangle {
     in property <string> label;
     in property <bool> selected;
+    // État façon IINA : une action impossible est grisée et
+    // inactive, jamais présentée comme cliquable. Couleur grise
+    // déjà dans la palette Pandia, aucune nouvelle teinte.
+    in property <bool> enabled: true;
     callback clicked;
     height: 40px;
     border-radius: 9px;
-    background: touch.has-hover ? #ffffff26 : transparent;
+    background: root.enabled && touch.has-hover ? #ffffff26 : transparent;
     HorizontalLayout {
         padding-left: 10px; padding-right: 10px; spacing: 8px;
         Rectangle {
             width: 20px;
-            if selected: Icon { kind: "check"; width: 19px; height: 19px; y: 10.5px; }
+            if selected: Icon {
+                kind: "check"; width: 19px; height: 19px; y: 10.5px;
+                tint: root.enabled ? white : #71717a;
+            }
         }
-        Text { text: label; color: white; font-size: 14px; vertical-alignment: center; }
+        Text {
+            text: label;
+            color: root.enabled ? white : #71717a;
+            font-size: 14px; vertical-alignment: center;
+            overflow: elide;
+        }
     }
-    touch := TouchArea { clicked => { root.clicked(); } }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Retour vers l'index unique, une seule définition pour les
+// six vues secondaires : zéro ligne dupliquée.
+component MenuBackRow inherits MenuRow {
+    label: "‹  Retour";
+    selected: false;
+    callback back;
+    clicked => { root.back(); }
+}
+
+// En-tête de section du menu, une seule définition.
+component MenuHeader inherits Text {
+    color: #93a3b8; font-size: 12px; font-weight: 700;
+    height: 24px; vertical-alignment: center;
 }
 
 component SidebarItem inherits Rectangle {
@@ -669,7 +690,6 @@ export component AppWindow inherits Window {
     in-out property <float> seek-ratio: 0;
     in-out property <float> volume-ratio: 1;
     in-out property <bool> volume-thumb-dragging: false;
-    in property <string> speed-short-label: "1×";
     in-out property <bool> seek-thumb-dragging: false;
     in-out property <string> volume-label: "";
     in property <[string]> chapter-labels;
@@ -701,17 +721,25 @@ export component AppWindow inherits Window {
     in property <float> update-progress: 0;
     in property <int> update-percent: 0;
     in property <string> update-phase: "";
+    // Hauteur comptée par vue, ligne Retour comprise dans les
+    // vues secondaires et délais comptés partout (le cas audio
+    // seul les oubliait avant 0.5.5).
     private property <length> menu-content-height:
-        menu-kind == "speed" ? 28px + 24px + speed-labels.length * 42px :
-        menu-kind == "audio" ? 28px + 24px + max(1, audio-labels.length) * 42px :
-        menu-kind == "subtitles" ? 28px + 24px + subtitle-labels.length * 42px + 86px :
-        menu-kind == "chapters" ? 28px + 24px + max(1, chapter-labels.length) * 42px :
-        menu-kind == "info" ? 28px + 24px + max(1, info-labels.length) * 42px :
-        menu-kind == "help" ? 28px + 24px + 14 * 42px :
-        28px + 5 * 24px + (10 + max(1, audio-labels.length)
-            + subtitle-labels.length + speed-labels.length) * 42px + 86px
-            // Ligne update-status (souvent 2 lignes en wrap dans
-            // 340px) : comptée, sinon le bas du menu est coupé.
+        menu-kind == "speed" ? 28px + 24px + (1 + speed-labels.length) * 42px :
+        menu-kind == "audio" ? 28px + 24px
+            + (3 + max(1, audio-labels.length)) * 42px :
+        menu-kind == "subtitles" ? 28px + 24px
+            + (3 + subtitle-labels.length
+               + (subtitle-labels.length <= 1 ? 1 : 0)) * 42px :
+        menu-kind == "chapters" ? 28px + 24px
+            + (1 + max(1, chapter-labels.length)) * 42px :
+        menu-kind == "info" ? 28px + 24px
+            + (1 + max(1, info-labels.length)) * 42px :
+        menu-kind == "help" ? 28px + 24px + 15 * 42px :
+        // Index unique : Lecture (12 lignes + Suivant éventuel)
+        // puis Application. Les sections vivent dans leurs vues.
+        28px + 2 * 24px
+            + (12 + (root.next-episode-visible ? 1 : 0)) * 42px + 86px
             + (root.update-status != "" ? 44px : 0px);
 
     // Géométrie barre flottante 0.5.3 (460x67, voir
@@ -767,18 +795,13 @@ export component AppWindow inherits Window {
         (pill-tight ? 40px : pill-compact ? 52px : 70px) * root.pill-ui-scale;
     private property <length> pill-left-w:
         root.pill-btn + 4px * root.pill-ui-scale + root.pill-vol-w;
-    private property <length> pill-speed-w:
-        (pill-tight ? (root.next-episode-visible ? 28px : 32px)
-        : pill-compact ? (root.next-episode-visible ? 28px : 34px)
-        : (root.next-episode-visible && root.pill-scale < 1 ? 30px : 36px))
-        * root.pill-ui-scale;
     private property <length> pill-right-gap:
         (root.next-episode-visible && (pill-compact || root.pill-scale < 1)
             ? 1px : 2px) * root.pill-ui-scale;
     private property <length> pill-right-w:
         (root.next-episode-visible
             ? root.pill-btn + root.pill-right-gap : 0px)
-        + root.pill-btn * 3 + root.pill-speed-w + root.pill-right-gap * 3;
+        + root.pill-btn * 2 + root.pill-right-gap;
     private property <length> pill-icon:
         (pill-tight ? 14px : pill-compact ? 15px : 16px) * root.pill-ui-scale;
     private property <length> pill-time-w:
@@ -889,7 +912,7 @@ export component AppWindow inherits Window {
 
             // Zone film : mouvement réveille les barres, clic gauche
             // play/pause (différé côté Rust pour laisser le double-clic
-            // plein écran gagner), clic droit menu, menu ouvert = fermer.
+            // plein écran gagner), clic droit = menu unique.
             bg-touch := TouchArea {
                 mouse-cursor: root.bars-visible ? MouseCursor.default : MouseCursor.none;
                 pointer-event(event) => {
@@ -982,6 +1005,10 @@ export component AppWindow inherits Window {
                     enabled: root.bars-visible;
                     pointer-event(event) => {
                         if (event.kind == PointerEventKind.move) { PillBridge.activity(); }
+                        if (event.kind == PointerEventKind.down
+                            && event.button == PointerEventButton.right) {
+                            root.request-menu("full");
+                        }
                     }
                 }
                 VerticalLayout {
@@ -1078,8 +1105,8 @@ export component AppWindow inherits Window {
             // adaptée, docs/COTATION_IINA.md) : contrôles en haut,
             // progression en bas, centre absolu symétrique
             // -10 / play / +10, volume permanent à gauche,
-            // Suivant conditionnel + Audio icône + sous-titres +
-            // vitesse + plein écran à droite. Rayon r20 et
+            // Suivant conditionnel + engrenage unique +
+            // plein écran à droite. Rayon r20 et
             // couleurs Pandia inchangés, aucun flou sur vidéo.
             if root.playing: Rectangle {
                 x: root.pill-x; width: root.pill-w;
@@ -1183,32 +1210,18 @@ export component AppWindow inherits Window {
                         y: (parent.height - self.height) / 2;
                         clicked => { root.next-episode(); }
                     }
+                    // Engrenage unique (0.5.5) : remplace les
+                    // trois boutons audio/sous-titres/vitesse,
+                    // la barre n'est pas densifiée, elle
+                    // s'allège. Même menu que le clic droit.
                     PillButton {
-                        icon: "audio"; hover-id: "audio";
+                        icon: "gear"; hover-id: "settings";
                         icon-size: root.pill-icon;
                         width: root.pill-btn; height: root.pill-btn;
-                        tooltip-text: "Piste audio";
+                        tooltip-text: "Réglages de lecture";
                         tooltip-suppressed: root.menu-open;
                         y: (parent.height - self.height) / 2;
-                        clicked => { root.request-menu("audio"); }
-                    }
-                    PillButton {
-                        icon: "subtitles"; hover-id: "subtitles";
-                        icon-size: root.pill-icon;
-                        width: root.pill-btn; height: root.pill-btn;
-                        tooltip-text: "Sous-titres";
-                        tooltip-suppressed: root.menu-open;
-                        y: (parent.height - self.height) / 2;
-                        clicked => { root.request-menu("subtitles"); }
-                    }
-                    PillButton {
-                        label: root.speed-short-label; hover-id: "speed";
-                        label-size: (root.pill-compact ? 10.5px : 11px) * root.pill-ui-scale;
-                        width: root.pill-speed-w; height: root.pill-btn;
-                        tooltip-text: "Vitesse de lecture";
-                        tooltip-suppressed: root.menu-open;
-                        y: (parent.height - self.height) / 2;
-                        clicked => { root.request-menu("speed"); }
+                        clicked => { root.request-menu("full"); }
                     }
                     PillButton {
                         icon: "fullscreen"; hover-id: "fullscreen";
@@ -1393,21 +1406,6 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Retour volume éphémère (molette, flèches, slider, menu),
-            // au-dessus de la pilule, sans icône permanente.
-            if root.playing && root.volume-label != "": Rectangle {
-                width: 150px; height: 34px; border-radius: 17px;
-                x: root.pill-x + (root.pill-w - self.width) / 2;
-                y: root.pill-top - 42px;
-                background: #10141cd9;
-                border-width: 1px; border-color: #ffffff2e;
-                Text {
-                    text: root.volume-label; color: white;
-                    font-size: 13.5px; font-weight: 700;
-                    horizontal-alignment: center; vertical-alignment: center;
-                }
-            }
-
             // Menu ouvert : voile transparent SOUS le menu mais SUR
             // tout le reste (panda, bouton, sidebar, barre, pilule).
             // Sans lui, leurs TouchArea enfants avalent le clic et le
@@ -1424,16 +1422,19 @@ export component AppWindow inherits Window {
                 pointer-event(event) => {
                     if (event.kind == PointerEventKind.down
                         && event.button == PointerEventButton.right) {
-                        root.close-menu();
+                        // Clic droit menu ouvert : retour à
+                        // l'index unique, ou fermeture si on y
+                        // est déjà (bascule côté Rust).
+                        root.request-menu("full");
                     }
                 }
                 scroll-event(event) => { return accept; }
             }
 
-            // Menus séparés : sous-titres, audio et vitesse ouvrent
-            // uniquement leur section ; clic droit / Ctrl+virgule
-            // ouvrent le menu complet. Le menu vitesse tient entier
-            // vers le haut, 6 choix visibles sans défilement.
+            // Menu unique à deux niveaux (0.5.5, façon IINA) :
+            // engrenage, clic droit et Ctrl+virgule ouvrent le
+            // même index ; chaque section est une vue avec
+            // retour, aucune section dupliquée en ligne.
             if root.menu-open: Rectangle {
                 width: 340px;
                 height: min(parent.height - (root.playing ? root.pill-h + 44px : 132px),
@@ -1454,34 +1455,60 @@ export component AppWindow inherits Window {
                     content-height: root.menu-content-height;
                     VerticalLayout {
                         padding: 14px; spacing: 2px;
+                        // Index unique : actions de lecture puis
+                        // entrées vers les vues. Une action
+                        // impossible sans film/piste/chapitre est
+                        // grisée, comme les états de menu IINA,
+                        // mais l'état est dérivé des propriétés
+                        // déjà présentes : zéro modèle en plus.
                         if root.menu-kind == "full": VerticalLayout {
                             spacing: 2px;
-                            Text { text: "Lecture"; color: #93a3b8; font-size: 12px; font-weight: 700; height: 24px; vertical-alignment: center; }
+                            MenuHeader { text: "Lecture"; }
                             MenuRow {
                                 label: "Ouvrir une vidéo…  (Ctrl+O)";
                                 selected: false;
-                                // open-file ferme le menu côté Rust
-                                // (un seul wake, pas close-menu + open).
                                 clicked => { root.open-file(); }
                             }
                             MenuRow {
                                 label: "Volume +  (↑)   " + round(root.volume) + " %";
                                 selected: false;
+                                enabled: root.playing;
                                 clicked => { root.volume-step(5); }
                             }
                             MenuRow {
                                 label: "Volume −  (↓)";
                                 selected: false;
+                                enabled: root.playing;
                                 clicked => { root.volume-step(-5); }
                             }
                             MenuRow {
                                 label: root.muted ? "Rétablir le son  (M)" : "Couper le son  (M)";
                                 selected: root.muted;
+                                enabled: root.playing;
                                 clicked => { root.toggle-mute(); }
                             }
                             MenuRow {
-                                label: "Chapitres  (Page ↑/↓)";
+                                label: "Pistes audio  ›";
                                 selected: false;
+                                enabled: root.audio-labels.length > 0;
+                                clicked => { root.request-menu("audio"); }
+                            }
+                            MenuRow {
+                                label: "Sous-titres  ›";
+                                selected: false;
+                                enabled: root.subtitle-labels.length > 1;
+                                clicked => { root.request-menu("subtitles"); }
+                            }
+                            MenuRow {
+                                label: "Vitesse  ›";
+                                selected: false;
+                                enabled: root.playing;
+                                clicked => { root.request-menu("speed"); }
+                            }
+                            MenuRow {
+                                label: "Chapitres  (Page ↑/↓)  ›";
+                                selected: false;
+                                enabled: root.chapter-labels.length > 0;
                                 clicked => { root.request-menu("chapters"); }
                             }
                             if root.next-episode-visible: MenuRow {
@@ -1492,6 +1519,7 @@ export component AppWindow inherits Window {
                             MenuRow {
                                 label: "Informations média  (I)";
                                 selected: false;
+                                enabled: root.info-labels.length > 0;
                                 clicked => { root.request-menu("info"); }
                             }
                             MenuRow {
@@ -1510,69 +1538,87 @@ export component AppWindow inherits Window {
                                 clicked => { root.request-menu("help"); }
                             }
                         }
-                        if root.menu-kind == "full" || root.menu-kind == "audio": VerticalLayout {
+                        if root.menu-kind == "audio": VerticalLayout {
                             spacing: 2px;
-                            Text { text: "Audio"; color: #93a3b8; font-size: 12px; font-weight: 700; height: 24px; vertical-alignment: center; }
+                            MenuBackRow {
+                                back => { root.request-menu("full"); }
+                            }
+                            MenuHeader { text: "Pistes audio"; }
                             for label[i] in audio-labels: MenuRow {
                                 label: label;
                                 selected: root.audio-selected >= 0 && i == root.audio-selected;
                                 clicked => { root.select-audio(i); }
                             }
+                            if audio-labels.length == 0: MenuRow {
+                                label: "Aucune piste audio";
+                                selected: false;
+                                enabled: false;
+                            }
                             MenuRow {
                                 label: "Délai audio −0,1 s  (C)   " + root.audio-delay-label;
                                 selected: false;
+                                enabled: root.audio-labels.length > 0;
                                 clicked => { root.delay-step("audio", -0.1); }
                             }
                             MenuRow {
                                 label: "Délai audio +0,1 s  (V)";
                                 selected: false;
+                                enabled: root.audio-labels.length > 0;
                                 clicked => { root.delay-step("audio", 0.1); }
                             }
-                            if audio-labels.length == 0: Text {
-                                text: "Aucune piste audio";
-                                color: #71717a; font-size: 14px; height: 40px;
-                                vertical-alignment: center;
-                            }
                         }
-                        if root.menu-kind == "full" || root.menu-kind == "subtitles": VerticalLayout {
+                        if root.menu-kind == "subtitles": VerticalLayout {
                             spacing: 2px;
-                            Text { text: "Sous-titres"; color: #93a3b8; font-size: 12px; font-weight: 700; height: 24px; vertical-alignment: center; }
+                            MenuBackRow {
+                                back => { root.request-menu("full"); }
+                            }
+                            MenuHeader { text: "Sous-titres"; }
                             for label[i] in subtitle-labels: MenuRow {
                                 label: label;
                                 selected: i == root.subtitle-selected;
                                 clicked => { root.select-subtitle(i); }
                             }
-                        }
-                        if root.menu-kind == "subtitles": VerticalLayout {
-                            spacing: 2px;
+                            if subtitle-labels.length <= 1: MenuRow {
+                                label: "Aucune piste de sous-titres";
+                                selected: false;
+                                enabled: false;
+                            }
                             MenuRow {
                                 label: "Délai sous-titres −0,1 s  (Z)   " + root.sub-delay-label;
                                 selected: false;
+                                enabled: root.subtitle-selected > 0;
                                 clicked => { root.delay-step("sub", -0.1); }
                             }
                             MenuRow {
                                 label: "Délai sous-titres +0,1 s  (X)";
                                 selected: false;
+                                enabled: root.subtitle-selected > 0;
                                 clicked => { root.delay-step("sub", 0.1); }
                             }
                         }
                         if root.menu-kind == "chapters": VerticalLayout {
                             spacing: 2px;
-                            Text { text: "Chapitres"; color: #93a3b8; font-size: 12px; font-weight: 700; height: 24px; vertical-alignment: center; }
+                            MenuBackRow {
+                                back => { root.request-menu("full"); }
+                            }
+                            MenuHeader { text: "Chapitres"; }
                             for label[i] in chapter-labels: MenuRow {
                                 label: label;
                                 selected: i == root.chapter-selected;
                                 clicked => { root.select-chapter(i); }
                             }
-                            if chapter-labels.length == 0: Text {
-                                text: "Aucun chapitre dans ce fichier";
-                                color: #71717a; font-size: 14px; height: 40px;
-                                vertical-alignment: center;
+                            if chapter-labels.length == 0: MenuRow {
+                                label: "Aucun chapitre dans ce fichier";
+                                selected: false;
+                                enabled: false;
                             }
                         }
                         if root.menu-kind == "info": VerticalLayout {
                             spacing: 2px;
-                            Text { text: "Informations"; color: #93a3b8; font-size: 12px; font-weight: 700; height: 24px; vertical-alignment: center; }
+                            MenuBackRow {
+                                back => { root.request-menu("full"); }
+                            }
+                            MenuHeader { text: "Informations"; }
                             for label in info-labels: Text {
                                 text: label; color: white; font-size: 14px;
                                 height: 40px; vertical-alignment: center; overflow: elide;
@@ -1585,7 +1631,10 @@ export component AppWindow inherits Window {
                         }
                         if root.menu-kind == "help": VerticalLayout {
                             spacing: 2px;
-                            Text { text: "Raccourcis clavier"; color: #93a3b8; font-size: 12px; font-weight: 700; height: 24px; vertical-alignment: center; }
+                            MenuBackRow {
+                                back => { root.request-menu("full"); }
+                            }
+                            MenuHeader { text: "Raccourcis clavier"; }
                             for label in [
                                 "Espace : lecture / pause",
                                 "← → : −5 s / +5 s · J / L : −10 s / +10 s",
@@ -1606,9 +1655,12 @@ export component AppWindow inherits Window {
                                 height: 40px; vertical-alignment: center; overflow: elide;
                             }
                         }
-                        if root.menu-kind == "full" || root.menu-kind == "speed": VerticalLayout {
+                        if root.menu-kind == "speed": VerticalLayout {
                             spacing: 2px;
-                            Text { text: "Vitesse"; color: #93a3b8; font-size: 12px; font-weight: 700; height: 24px; vertical-alignment: center; }
+                            MenuBackRow {
+                                back => { root.request-menu("full"); }
+                            }
+                            MenuHeader { text: "Vitesse"; }
                             for label[i] in speed-labels: MenuRow {
                                 label: label;
                                 selected: i == root.speed-selected;
@@ -1617,7 +1669,7 @@ export component AppWindow inherits Window {
                         }
                         if root.menu-kind == "full": VerticalLayout {
                             spacing: 6px;
-                            Text { text: "Application"; color: #93a3b8; font-size: 12px; font-weight: 700; height: 24px; vertical-alignment: center; }
+                            MenuHeader { text: "Application"; }
                             UpdatePill {
                                 version: root.app-version;
                                 busy: root.update-busy;
@@ -1633,6 +1685,27 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+                }
+            }
+
+            // OSD éphémère (volume, vitesse, piste, chapitre,
+            // délais) : capsule au-dessus de la pilule, largeur
+            // adaptée au texte et bornée à la barre, déclarée
+            // APRÈS le menu plus bas pour rester visible quand
+            // l'action vient du menu ouvert.
+            if root.playing && root.volume-label != "": Rectangle {
+                width: min(root.pill-w,
+                    max(150px, osd-text.preferred-width + 36px));
+                height: 34px; border-radius: 17px;
+                x: root.pill-x + (root.pill-w - self.width) / 2;
+                y: root.pill-top - 42px;
+                background: #10141cd9;
+                border-width: 1px; border-color: #ffffff2e;
+                osd-text := Text {
+                    text: root.volume-label; color: white;
+                    font-size: 13.5px; font-weight: 700;
+                    horizontal-alignment: center; vertical-alignment: center;
+                    width: 100%; height: 100%; overflow: elide;
                 }
             }
 

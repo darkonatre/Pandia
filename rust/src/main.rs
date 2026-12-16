@@ -89,6 +89,10 @@ struct UiState {
     last_resume_save: Instant,
     audio_ids: Vec<i64>,
     subtitle_ids: Vec<Option<i64>>, // index 0 = désactivés
+    // Libellés affichés, gardés à côté des ids pour l'OSD de
+    // confirmation sans relire mpv ni le modèle Slint.
+    audio_labels: Vec<String>,
+    subtitle_labels: Vec<String>,
     chapters: Vec<logic::Chapter>,
     sub_delay: f64,
     audio_delay: f64,
@@ -153,6 +157,8 @@ impl UiState {
             last_resume_save: Instant::now(),
             audio_ids: Vec::new(),
             subtitle_ids: vec![None],
+            audio_labels: Vec::new(),
+            subtitle_labels: vec!["Désactivés".to_string()],
             chapters: Vec::new(),
             sub_delay: 0.0,
             audio_delay: 0.0,
@@ -211,10 +217,10 @@ fn labels_model(labels: Vec<String>) -> ModelRc<SharedString> {
     ))
 }
 
-/// Synchro menu vitesse + libellé court, toujours ensemble.
+/// Synchro de la coche vitesse dans le menu. Le retour visible
+/// passe par l'OSD, pas par un bouton permanent dans la barre.
 fn set_speed_ui(app: &AppWindow, index: i32) {
     app.set_speed_selected(index);
-    app.set_speed_short_label(logic::speed_short_label(logic::speed_at(index)).into());
 }
 
 /// Libellés délais sous-titres/audio, toujours ensemble.
@@ -356,6 +362,18 @@ fn show_osd(app: &AppWindow, state: &mut UiState, label: String) {
     state.wake(app);
 }
 
+/// Libellé OSD du chapitre visé par un seek clavier : même
+/// règle que le choix dans le menu, un seul format.
+fn chapter_label_at(chapters: &[logic::Chapter], target: f64) -> Option<String> {
+    chapters
+        .iter()
+        .enumerate()
+        .find(|(_, chapter)| (chapter.start - target).abs() < 0.001)
+        .map(|(index, chapter)| {
+            logic::chapter_osd_label(&chapter.title, index as i32)
+        })
+}
+
 /// Étiquettes et graduations des chapitres pour l'interface.
 fn refresh_chapters(app: &AppWindow, state: &UiState) {
     let duration = app.get_duration() as f64;
@@ -431,6 +449,12 @@ fn refresh_tracks(app: &AppWindow, player: &Option<mpv::Mpv>, state: &mut UiStat
             .and_then(|m| m.selected_track_id(logic::TrackKind::Subtitle)),
     )
     .max(0);
+    // Doublons de libellés départagés avant affichage et OSD :
+    // même liste pour le menu et la confirmation, zéro écart.
+    let audio_labels = logic::dedupe_labels(audio_labels);
+    let subtitle_labels = logic::dedupe_labels(subtitle_labels);
+    state.audio_labels.clone_from(&audio_labels);
+    state.subtitle_labels.clone_from(&subtitle_labels);
     app.set_audio_labels(labels_model(audio_labels));
     app.set_subtitle_labels(labels_model(subtitle_labels));
     app.set_audio_selected(audio_selected);
@@ -468,10 +492,20 @@ fn select_track(
         for command in logic::track_commands(kind, id) {
             m.command_owned(&command);
         }
-        match kind {
-            logic::TrackKind::Audio => app.set_audio_selected(index),
-            logic::TrackKind::Subtitle => app.set_subtitle_selected(index),
-            logic::TrackKind::Other => {}
+        let label = match kind {
+            logic::TrackKind::Audio => {
+                app.set_audio_selected(index);
+                state.audio_labels.get(index as usize)
+            }
+            logic::TrackKind::Subtitle => {
+                app.set_subtitle_selected(index);
+                state.subtitle_labels.get(index as usize)
+            }
+            logic::TrackKind::Other => None,
+        };
+        if let Some(label) = label {
+            let label = logic::track_osd_label(kind, label);
+            show_osd(app, state, label);
         }
     }
     app.set_menu_open(false);
@@ -1509,9 +1543,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // Menus séparés : sous-titres, audio, vitesse ; clic droit et
-    // Ctrl+virgule ouvrent le menu complet. Pistes relues à chaque
-    // ouverture, donc toujours à jour.
+    // Menu unique à deux niveaux : engrenage, clic droit et
+    // Ctrl+virgule ouvrent le même index. Pistes relues à chaque
+    // ouverture, donc toujours à jour sans polling.
     let request_menu = {
         let player = player.clone();
         let ui = ui.clone();
@@ -1521,6 +1555,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mut ui = ui.borrow_mut();
                 if app.get_menu_open() && app.get_menu_kind() == kind {
                     app.set_menu_open(false);
+                    ui.menu_closed_by_click_at = Some(Instant::now());
                 } else {
                     refresh_tracks(&app, &player.borrow(), &mut ui);
                     if let Some(m) = player.borrow().as_ref() {
@@ -1603,6 +1638,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     Some(logic::speed_at(index))
                 };
+                show_osd(
+                    &app,
+                    &mut ui,
+                    logic::speed_osd_label(logic::speed_at(index)),
+                );
                 ui.wake(&app);
             }
         }
@@ -1873,11 +1913,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 show_osd(
                     &app,
                     &mut ui,
-                    if title.trim().is_empty() {
-                        format!("Chapitre {}", index + 1)
-                    } else {
-                        title
-                    },
+                    logic::chapter_osd_label(&title, index),
                 );
             }
         });
@@ -2246,6 +2282,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     m.command_owned(&logic::seek_absolute_command(target, duration));
                                     app.set_position(target as f32);
                                     ui.hold_seek(target);
+                                    if let Some(label) =
+                                        chapter_label_at(&ui.chapters, target)
+                                    {
+                                        show_osd(&app, &mut ui, label);
+                                    }
                                 }
                             }
                             Some(logic::KeyAction::ChapterPrevious) => {
@@ -2254,6 +2295,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 m.command_owned(&logic::seek_absolute_command(target, duration));
                                 app.set_position(target as f32);
                                 ui.hold_seek(target);
+                                if let Some(label) =
+                                    chapter_label_at(&ui.chapters, target)
+                                {
+                                    show_osd(&app, &mut ui, label);
+                                }
                             }
                             Some(logic::KeyAction::FrameStep) => {
                                 m.command(&["frame-step"]);

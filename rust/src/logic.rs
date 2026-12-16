@@ -472,6 +472,58 @@ pub fn speed_label(speed: f64) -> String {
     }
 }
 
+/// Libellé OSD après un choix de vitesse (menu ou raccourci,
+/// même chemin) : retour immédiat façon IINA, sans garder un
+/// bouton vitesse permanent dans la barre.
+pub fn speed_osd_label(speed: f64) -> String {
+    format!("Vitesse : {}", speed_short_label(speed))
+}
+
+/// Libellé OSD après un choix de piste : la langue d'abord,
+/// comme dans le menu, pour confirmer ce qui vient de changer.
+pub fn track_osd_label(kind: TrackKind, label: &str) -> String {
+    match kind {
+        TrackKind::Audio => format!("Audio : {label}"),
+        TrackKind::Subtitle => format!("Sous-titres : {label}"),
+        TrackKind::Other => label.to_string(),
+    }
+}
+
+/// Libellé OSD d'un chapitre choisi (menu ou Page ↑/↓) : titre
+/// réel si présent, sinon numéro, jamais un libellé vide.
+pub fn chapter_osd_label(title: &str, index: i32) -> String {
+    if title.trim().is_empty() {
+        format!("Chapitre {}", index + 1)
+    } else {
+        format!("Chapitre : {}", title.trim())
+    }
+}
+
+/// Deux pistes de même langue et même type donneraient des
+/// libellés identiques dans le menu : on départage les doublons
+/// par un numéro, sans jamais montrer d'identifiant technique.
+pub fn dedupe_labels(labels: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(labels.len());
+    for label in labels {
+        if !out.contains(&label) {
+            out.push(label);
+            continue;
+        }
+        // Le suffixe peut lui-même exister comme libellé réel :
+        // avancer jusqu'au premier numéro libre.
+        let mut count = 2;
+        loop {
+            let candidate = format!("{label} ({count})");
+            if !out.contains(&candidate) {
+                out.push(candidate);
+                break;
+            }
+            count += 1;
+        }
+    }
+    out
+}
+
 pub fn speed_at(index: i32) -> f64 {
     SPEEDS[index.clamp(0, SPEEDS.len() as i32 - 1) as usize]
 }
@@ -1261,6 +1313,40 @@ mod tests {
         assert_eq!(speed_at(99), 2.0);
         assert_eq!(speed_short_label(1.0), "1×");
         assert_eq!(speed_short_label(1.25), "1,25×");
+        assert_eq!(speed_osd_label(1.5), "Vitesse : 1,5×");
+        assert_eq!(speed_osd_label(1.0), "Vitesse : 1×");
+        assert_eq!(
+            track_osd_label(TrackKind::Audio, "Français · Dolby Digital 5.1"),
+            "Audio : Français · Dolby Digital 5.1"
+        );
+        assert_eq!(
+            track_osd_label(TrackKind::Subtitle, "Désactivés"),
+            "Sous-titres : Désactivés"
+        );
+        assert_eq!(chapter_osd_label("  Ouverture  ", 0), "Chapitre : Ouverture");
+        assert_eq!(chapter_osd_label("", 2), "Chapitre 3");
+        assert_eq!(
+            dedupe_labels(vec![
+                "Français · Complet".to_string(),
+                "Anglais · Complet".to_string(),
+                "Français · Complet".to_string(),
+                "Français · Complet".to_string(),
+            ]),
+            vec![
+                "Français · Complet",
+                "Anglais · Complet",
+                "Français · Complet (2)",
+                "Français · Complet (3)",
+            ]
+        );
+        assert_eq!(
+            dedupe_labels(vec![
+                "A".to_string(),
+                "A".to_string(),
+                "A (2)".to_string(),
+            ]),
+            vec!["A", "A (2)", "A (2) (2)"]
+        );
         assert_eq!(speed_index_step(2, 1), 3);
         assert_eq!(speed_index_step(0, -1), 0);
         assert_eq!(speed_index_step(5, 1), 5);

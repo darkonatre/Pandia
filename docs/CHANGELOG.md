@@ -2,6 +2,16 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.5.5 — Menus et états façon IINA (poussée après validation de Redouane le 16 décembre 2026 à 21 h 57)
+
+- Premier ensemble du défi IINA validé par Redouane le 16 décembre 2026 à 21 h 37 : comportement des menus IINA compris (MenuController 238 fonctions, MainMenuActionHandler 52, analyse Ghidra 17 008 fonctions), puis réécrit en Rust propre, sans copier ni traduire le code Mac/Swift.
+- Menu unique à deux niveaux : engrenage dans la barre (remplace les trois boutons audio/sous-titres/vitesse, barre allégée et non densifiée), clic droit et Ctrl+virgule ouvrent le même index ; vues Pistes audio, Sous-titres, Vitesse 0,5×–2×, Chapitres, Informations, Aide, chacune avec retour. Sections dupliquées en ligne supprimées.
+- États façon IINA : coche sur piste/vitesse/chapitre actifs, libellés par langue d'abord, doublons de pistes départagés par numéro, entrées grisées et inactives quand l'action est impossible (sans film, sans piste, sans chapitre, délai sans piste choisie).
+- OSD unique Slint complété : volume, vitesse, piste audio/sous-titres choisie, chapitre (menu et Page ↑/↓), délais ; capsule à largeur adaptée, visible même quand l'action vient du menu ouvert.
+- Optimisation : listes pistes relues à l'ouverture du menu seulement, aucun polling ajouté, aucun modèle d'état dupliqué (états grisés dérivés des propriétés existantes), code mort des anciennes icônes retiré, hauteurs de menu recomptées par vue (délais audio oubliés corrigés).
+- Couleurs et logo Pandia intacts : diff hexadécimal avant/après vide, occurrences comprises. Tests cargo côté Linux : 85 verts, 2 ignorés Windows/DLL. Conseil IA gratuit consulté à rôles distincts (Cohere, Groq, OpenRouter :free, Z.AI ont répondu ; Gemini timeout et NVIDIA NIM 503, rôles transférés).
+- **Non poussée** : push seulement après accord explicite de Redouane pour cette version, puis test chez lui par captures (MKV multi-pistes, fichier sans sous-titres/chapitres, plein écran, barre 0.5.4 incluse).
+
 ## 0.5.4 — Barre IINA échelle confort responsive (poussée, test en attente)
 
 - Diagnostic : la cotation 460 × 67 était appliquée comme taille figée en px logiques, donc trop petite en 1080p (boutons 28, icônes 16, temps 11).

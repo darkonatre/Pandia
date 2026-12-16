@@ -1,10 +1,21 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 16 décembre 2026 (après-midi, après la clôture de 05 h 53, commit `01c2ceb`)
+Dernière mise à jour : 16 décembre 2026 (soir, 0.5.5 menus/états poussée après validation de Redouane le 16 décembre 2026 à 21 h 57)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
+
+---
+
+## Reprise — 16 décembre 2026 soir : Ghidra a analysé IINA, 0.5.5 menus/états préparée
+
+- **REA sous Windows ne peut pas analyser le programme Mac d'IINA**, prouvé chez Redouane le 16 décembre 2026 au soir : son fournisseur Ghidra n'accepte que les programmes Windows natifs, et `inspect-macho` exige un vrai Mac. Ne plus reproposer ces deux voies sous Windows ; REA reste utile pour les programmes Windows comme Pandia.
+- **Ghidra direct a réussi** : analyse complète du programme IINA 1.5.2 extrait dans `D:\Pandia-analyse\IINA\extrait\IINA\IINA.app\Contents\MacOS\IINA`, en 350 secondes, projet gardé dans `D:\Pandia-analyse\IINA\ghidra-projet`. Résumé reçu : **17 008 fonctions**, Mac Intel 64 bits, plus grosse famille nommée **MenuController (238)**, puis MainWindowController (80), FilterWindowController (60), MainMenuActionHandler (52), SidebarPlaylistPane (40), MiniPlayerWindowController (27), HistoryWindowController (26). Leçon : les scripts Ghidra écrits par PowerShell doivent être en ASCII sans BOM, sinon caractères `???` en tête et refus.
+- **Redouane a validé le 16 décembre 2026 à 21 h 37** le premier ensemble menus/états, avec les autres IA gratuites en aide/relecture, et précisé à 21 h 40 : **ne jamais copier-coller ni traduire le langage Mac en Rust** ; comprendre ce qu'on prend d'IINA, puis réécrire un meilleur code Rust optimisé (léger, fluide, RAM faible, zéro doublon, zéro code mort, événements plutôt que polling, mesures réelles).
+- **Pandia 0.5.5 poussée sur `main` après validation explicite de Redouane le 16 décembre 2026 à 21 h 57** : engrenage unique remplaçant les trois boutons audio/sous-titres/vitesse de la barre (allégée, non densifiée), menu unique à deux niveaux ouvert aussi par clic droit et Ctrl+virgule, vues Pistes audio / Sous-titres / Vitesse 0,5×–2× / Chapitres avec retour, coches sur l'actif, libellés par langue, doublons départagés, entrées grisées et inactives quand l'action est impossible, OSD unique complété (volume, vitesse, piste choisie, chapitre menu et clavier, délais) à largeur adaptée et visible depuis le menu. Sections dupliquées en ligne et code mort des anciennes icônes supprimés ; listes relues à l'ouverture du menu seulement, aucun polling ajouté ; hauteurs de menu recomptées par vue.
+- Preuves côté Muse (Linux) : **85 tests cargo verts, 2 ignorés** (Windows + vraie DLL + vrai MKV), **diff hexadécimal des couleurs vide, occurrences comprises**, logo intact. Conseil IA gratuit à rôles distincts : Cohere, Groq, OpenRouter `:free` et Z.AI ont répondu ; Gemini timeout 180 s et NVIDIA NIM HTTP 503, rôles transférés ; SambaNova non appelé, aucun paiement.
+- **En attente** : test chez Redouane par captures après mise à jour : barre 0.5.4 incluse (1080p, petite fenêtre, plein écran), engrenage et clic droit, MKV multi-pistes (changer audio/sous-titres/vitesse/chapitre, OSD à chaque fois), fichier sans sous-titres ni chapitres (états grisés), menu sans film. Ne rien déclarer terminé avant ce test réel.
 
 ---
 

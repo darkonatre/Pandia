@@ -2,6 +2,14 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.6.0 — Mode Musique façon IINA (poussée le 16 décembre 2026 après validation de Redouane à 23 h 33)
+
+- Validée à coder par Redouane le 16 décembre 2026 à 23 h 29, après validation chez lui de la 0.5.9 (bouton « À jour », mini-lecteur prouvé par vidéo).
+- Comportement IINA compris puis réécrit en Rust pour Windows, aucun code Mac copié : ouvrir un fichier audio (MP3, FLAC, M4A, AAC, OGG, Opus, WAV, WMA, AIFF, ALAC, MKA, APE) par dialogue, glisser-déposer, argument ou playlist/historique bascule en panneau compact dans la même fenêtre et le même libmpv.
+- Pochette locale (`cover`, `folder`, même nom, intégrée si le conteneur la porte) ou panda, titre/artiste/album depuis les métadonnées libmpv lues une seule fois au chargement, repli nom de fichier. Contrôles, playlist, boucle/mélange, historique et mini-lecteur existants réutilisés ; aucun réseau, aucune miniature, aucune capture ni épisode suivant en musique.
+- Couleurs/logo Pandia intacts, aucune valeur hexadécimale nouvelle, aucun polling ni dépendance. Tests Linux : 86 verts, 2 ignorés Windows/DLL/MKV. Conseil IA gratuit filtré : Gemini, Groq, Cohere après transfert Z.AI 429, OpenRouter `:free` répondus, aucun paiement/code privé.
+- Limites : pas de fenêtre séparée, pochette intégrée ID3/FLAC non extraite par Pandia, détection par extension. **Non poussée** : accord explicite de Redouane requis, puis test chez lui une question à la fois.
+
 ## 0.5.9 — Mini-lecteur façon IINA (poussée le 16 décembre 2026 après validation de Redouane à 23 h 20)
 
 - Mini-lecteur dans la même fenêtre et le même rendu libmpv : fenêtre compacte 560×340 toujours visible, sidebar/en-tête masqués, menu ou touche P pour entrer/sortir, Échap sort aussi, taille/position/premier plan restaurés.

@@ -471,6 +471,24 @@ impl Mpv {
     }
 
     /// Infos média lisibles pour le menu Informations.
+    /// Métadonnées musique lues une seule fois au chargement
+    /// (titre, artiste, album). Les clés varient selon le format
+    /// (ID3, Vorbis, MP4) : variantes usuelles essayées, aucune
+    /// lecture répétée ensuite, aucun polling.
+    pub fn music_metadata(&self) -> (Option<String>, Option<String>, Option<String>) {
+        let read = |keys: &[&str]| {
+            keys.iter().find_map(|key| {
+                self.property_string(&format!("metadata/by-key/{key}"))
+                    .filter(|value| !value.trim().is_empty())
+            })
+        };
+        (
+            read(&["title", "Title", "TITLE"]),
+            read(&["artist", "Artist", "ARTIST", "album_artist", "AlbumArtist"]),
+            read(&["album", "Album", "ALBUM"]),
+        )
+    }
+
     pub fn media_info(&self) -> Vec<String> {
         let mut lines = Vec::new();
         if let Some(codec) = self.property_string("video-codec") {

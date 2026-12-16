@@ -1,12 +1,20 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 16 décembre 2026 (soir, 0.5.8 réglages validée chez Redouane, 0.5.9 mini-lecteur poussée après validation de Redouane à 23 h 20)
+Dernière mise à jour : 16 décembre 2026 (soir, 0.5.9 mini-lecteur validée chez Redouane, 0.6.0 mode Musique poussée après validation de Redouane à 23 h 33)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
 ---
+
+## Reprise — 16 décembre 2026 soir : 0.5.9 validée chez Redouane, 0.6.0 mode Musique poussée après validation de Redouane à 23 h 33
+
+- **0.5.9 validée chez Redouane le 16 décembre 2026 au soir** : bouton « À jour » confirmé, vidéo prouvant mini-lecteur ouvert/fermé plusieurs fois, lecture continue et retour propre à la grande fenêtre. Redouane a validé à 23 h 29 le morceau mode Musique façon IINA.
+- **0.6.0 poussée sur `main` après validation explicite de Redouane le 16 décembre 2026 à 23 h 33** (tête distante avant push `2d5d0e6`) : fichiers audio courants (MP3, FLAC, M4A, AAC, OGG, Opus, WAV, WMA, AIFF, ALAC, MKA, APE) ouverts par dialogue, glisser-déposer, argument et playlist/historique ; panneau compact dans la même fenêtre et le même libmpv, pochette locale (`cover`/`folder`/même nom, intégrée si conteneur porté) ou panda, titre/artiste/album lus une seule fois dans les métadonnées libmpv avec repli nom de fichier, contrôles, playlist, boucle/mélange et mini-lecteur existants réutilisés. Musique : aucun réseau d'affiche, aucun épisode suivant, aucun sous-titre externe, aucune miniature ni capture vidéo.
+- Optimisation : détection par liste fermée d'extensions, un seul état musique, métadonnées bornées à quelques essais au chargement puis plus relues, aucun polling, aucune dépendance, aucun second moteur. Couleurs/logo intacts : aucune valeur hexadécimale nouvelle. Tests Linux : **86 verts, 0 échec, 2 ignorés** Windows/DLL/MKV.
+- Conseil IA gratuit, brief public, aucun code privé, aucun paiement : Gemini architecture répondu après 503 Gemini/NVIDIA transférés, Groq UX répondu (API inventées rejetées), Z.AI 429 transféré à Cohere répondu générique, OpenRouter `:free` performance répondu (détection fausse rejetée), SambaNova non appelé. Retenu : une fenêtre/un libmpv, pochette ou panda jamais noir, playlist existante, pas de bibliothèque persistante ni scraping.
+- Limites honnêtes : pas de fenêtre séparée comme IINA Mac ; pochette intégrée ID3/FLAC non extraite par Pandia (locale seulement, libmpv peut l'afficher en fond selon le fichier) ; détection par extension, un MKV audio seul reste en mode vidéo ; pas de paroles, visualiseur, EQ ni bibliothèque musicale persistante. **Push seulement après accord explicite de Redouane, puis test chez lui une question à la fois.**
 
 ## Reprise — 16 décembre 2026 soir : 0.5.8 validée chez Redouane, 0.5.9 mini-lecteur poussée
 

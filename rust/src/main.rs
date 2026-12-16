@@ -114,6 +114,11 @@ struct UiState {
     /// Géométrie avant mini-lecteur (taille, position, premier
     /// plan) en px logiques, restaurée à la sortie du mini.
     mini_restore: Option<(f32, f32, f32, f32, bool)>,
+    /// Mode Musique 0.6.0 : le média courant est un fichier
+    /// audio. Pilote panneau compact, métadonnées et les
+    /// fonctions vidéo écartées (miniatures, capture, épisode).
+    music_mode: bool,
+    music_metadata_loaded: bool,
 }
 
 /// Commandes du thread miniatures. `Release` détruit vraiment le
@@ -173,6 +178,8 @@ impl UiState {
             open_generation: 0,
             pending_dropped_subtitle: None,
             mini_restore: None,
+            music_mode: false,
+            music_metadata_loaded: false,
         }
     }
 
@@ -1135,8 +1142,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         move |path: String| {
             click_timer.stop();
             let Some(app) = weak.upgrade() else { return };
-            if !logic::is_supported_video(std::path::Path::new(&path)) {
-                app.set_notice("Format vidéo non pris en charge.".into());
+            let music = logic::is_supported_audio(std::path::Path::new(&path));
+            if !logic::is_supported_media(std::path::Path::new(&path)) {
+                app.set_notice("Format non pris en charge.".into());
                 ui.borrow_mut().wake(&app);
                 return;
             }
@@ -1175,8 +1183,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ui.open_generation = ui.open_generation.wrapping_add(1);
                     generation = ui.open_generation;
                     ui.pending_dropped_subtitle = None;
+                    ui.music_mode = music;
+                    ui.music_metadata_loaded = false;
                     ui.current_path = Some(path.clone());
-                    ui.current_detail = logic::clean_title_parts(&path).detail;
+                    ui.current_detail = if music {
+                        None
+                    } else {
+                        logic::clean_title_parts(&path).detail
+                    };
                     ui.last_resume_save = Instant::now();
                 }
                 // Épisode suivant, affiche (parse MKV/MP4 possible)
@@ -1192,13 +1206,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let poster_search = store.borrow().poster_search;
                     std::thread::spawn(move || {
                         let video = std::path::Path::new(&path);
-                        let next_episode = library::next_episode_path(video)
-                            .map(|p| p.to_string_lossy().into_owned());
-                        // Cascade affiches 0.4.1 : locale/intégrée,
-                        // TVmaze/AniList/Wikipedia, micro-moteur
-                        // désactivable, image du film en secours.
-                        let poster = posters::poster_cascade(&path, poster_search);
-                        let subtitles = library::find_external_subtitles(video);
+                        // Musique : pochette locale seulement
+                        // (cover/folder/même nom, intégrée si le
+                        // conteneur la porte), aucun réseau, aucun
+                        // épisode suivant, aucun sous-titre externe.
+                        // Vidéo : cascade affiches 0.4.1 inchangée.
+                        let (next_episode, poster, subtitles) = if music {
+                            (None, library::poster_for_video(&path), Vec::new())
+                        } else {
+                            (
+                                library::next_episode_path(video)
+                                    .map(|p| p.to_string_lossy().into_owned()),
+                                posters::poster_cascade(&path, poster_search),
+                                library::find_external_subtitles(video),
+                            )
+                        };
                         if let Ok(mut pending) = pending_open.lock() {
                             if pending.generation == generation {
                                 pending.next_episode = Some(next_episode);
@@ -1223,7 +1245,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 m.set_sub_delay(sub_delay);
                 m.set_audio_delay(audio_delay);
-                {
+                if !music {
                     let s = store.borrow();
                     m.set_sub_scale(s.subtitle_scale);
                     m.set_aspect_ratio(&s.aspect_ratio);
@@ -1250,11 +1272,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_duration(0.0);
                 app.set_seek_ratio(0.0);
                 set_speed_ui(&app, logic::NORMAL_SPEED_INDEX);
-                let parts = logic::clean_title_parts(&path);
-                app.set_file_title(parts.title.into());
-                app.set_file_subtitle(
-                    logic::header_subtitle(parts.detail.as_deref(), 0.0).into(),
-                );
+                app.set_music_mode(music);
+                if music {
+                    // Nom de fichier d'abord, métadonnées libmpv
+                    // dès la durée connue (tick, une lecture).
+                    let (title, subtitle) =
+                        logic::music_labels(&path, None, None, None);
+                    app.set_file_title(title.into());
+                    app.set_file_subtitle(subtitle.into());
+                } else {
+                    let parts = logic::clean_title_parts(&path);
+                    app.set_file_title(parts.title.into());
+                    app.set_file_subtitle(
+                        logic::header_subtitle(parts.detail.as_deref(), 0.0).into(),
+                    );
+                }
                 // Affiche appliquée par le tick quand le thread
                 // disque l'a trouvée (voir PendingOpen).
                 app.set_has_current_poster(false);
@@ -1292,6 +1324,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             match rfd::FileDialog::new()
                 .add_filter("Vidéos", logic::VIDEO_EXTENSIONS)
+                .add_filter("Musique", logic::AUDIO_EXTENSIONS)
                 .pick_file()
             {
                 Some(path) => open_path(path.to_string_lossy().into_owned()),
@@ -2078,7 +2111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_thumb_visible(true);
             // Nom du chapitre + temps toujours affichés au survol
             // (IINA 1.5) ; la miniature, elle, reste optionnelle.
-            ui.thumb_hover = if app.get_thumbnails_enabled() {
+            ui.thumb_hover = if app.get_thumbnails_enabled() && !ui.music_mode {
                 Some((position, Instant::now()))
             } else {
                 None
@@ -2261,7 +2294,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let action = action.as_str();
             if action == "screenshot" {
                 app.set_menu_open(false);
-                if !app.get_playing() {
+                if !app.get_playing() || ui.borrow().music_mode {
                     show_osd(&app, &mut ui.borrow_mut(), "Ouvrez un film pour capturer une image".to_string());
                     return;
                 }
@@ -2434,16 +2467,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .iter()
                                 .find(|p| logic::is_subtitle_file(p))
                                 .cloned();
-                            // Vidéo d'abord : un dépôt vidéo + sous-titre
+                            // Média d'abord : un dépôt vidéo + sous-titre
                             // est une paire, le sous-titre suivra dès
                             // que le nouveau film est chargé (tick).
-                            if let Some(video) =
-                                paths.iter().find(|p| logic::is_supported_video(p))
+                            // Musique déposée : mode Musique direct.
+                            if let Some(media) =
+                                paths.iter().find(|p| logic::is_supported_media(p))
                             {
-                                open_path(video.to_string_lossy().into_owned());
-                                if let Some(subtitle) = subtitle {
-                                    ui.borrow_mut().pending_dropped_subtitle =
-                                        Some(subtitle.to_string_lossy().into_owned());
+                                let is_video = logic::is_supported_video(media);
+                                open_path(media.to_string_lossy().into_owned());
+                                if is_video {
+                                    if let Some(subtitle) = subtitle {
+                                        ui.borrow_mut().pending_dropped_subtitle =
+                                            Some(subtitle.to_string_lossy().into_owned());
+                                    }
                                 }
                                 return;
                             }
@@ -2966,7 +3003,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(dur) = m.property_f64("duration") {
                         let dur = logic::sanitize_seconds(dur);
                         app.set_duration(dur as f32);
-                        if dur > 0.0 {
+                        if dur > 0.0 && !ui.borrow().music_mode {
                             app.set_file_subtitle(
                                 logic::header_subtitle(
                                     ui.borrow().current_detail.as_deref(),
@@ -3022,6 +3059,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
+                // Métadonnées musique : lues dès la durée connue,
+                // quelques essais bornés si libmpv les publie après,
+                // puis plus jamais relues (aucun polling).
+                if app.get_duration() > 0.0 {
+                    let (music, loaded, attempts, path) = {
+                        let ui = ui.borrow();
+                        (
+                            ui.music_mode,
+                            ui.music_metadata_loaded,
+                            ui.metadata_attempts,
+                            ui.current_path.clone(),
+                        )
+                    };
+                    if music && !loaded {
+                        let (title, artist, album) = m.music_metadata();
+                        let found = title.is_some() || artist.is_some() || album.is_some();
+                        if found || attempts >= 4 {
+                            if let Some(path) = path {
+                                let (title, subtitle) = logic::music_labels(
+                                    &path,
+                                    title.as_deref(),
+                                    artist.as_deref(),
+                                    album.as_deref(),
+                                );
+                                app.set_file_title(title.into());
+                                app.set_file_subtitle(subtitle.into());
+                            }
+                            ui.borrow_mut().music_metadata_loaded = true;
+                        }
+                    }
+                }
                 // Chapitres et infos : réessayés quelques secondes,
                 // mpv peut connaître la durée avant `chapter-list`.
                 // Un film sans chapitres arrête après 20 ticks (5 s).
@@ -3055,7 +3123,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             app.set_info_labels(labels_model(info));
                         }
                     }
-                    if ui.borrow().metadata_attempts == 4 && store.borrow().secondary_subtitles {
+                    if ui.borrow().metadata_attempts == 4
+                        && !ui.borrow().music_mode
+                        && store.borrow().secondary_subtitles
+                    {
                         refresh_tracks(&app, &player.borrow(), &mut ui.borrow_mut());
                         let primary = m.selected_track_id(logic::TrackKind::Subtitle);
                         let id = logic::secondary_subtitle_id(&ui.borrow().subtitle_ids, primary);

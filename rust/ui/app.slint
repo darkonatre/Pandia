@@ -784,6 +784,7 @@ export component AppWindow inherits Window {
     in-out property <string> aspect-ratio: "auto";
     in-out property <bool> secondary-subtitles: false;
     in-out property <bool> mini-mode: false;
+    in-out property <bool> music-mode: false;
     in-out property <string> update-status: "";
     in-out property <bool> update-busy: false;
     in-out property <string> update-state: "idle";
@@ -1047,7 +1048,7 @@ export component AppWindow inherits Window {
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: root.notice != "" ? root.notice : "Vos vidéos, simplement.";
+                    text: root.notice != "" ? root.notice : "Vos vidéos et votre musique, simplement.";
                     color: #93a3b8; font-size: 15px;
                     horizontal-alignment: center;
                 }
@@ -1060,7 +1061,7 @@ export component AppWindow inherits Window {
                         transform-scale: open-touch.pressed ? 0.97 : 1;
                         animate transform-scale { duration: Design.anim-hover; easing: ease-out; }
                         Text {
-                            text: "Ouvrir une vidéo";
+                            text: "Ouvrir un média";
                             color: white; font-size: 15px; font-weight: 600;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
@@ -1178,6 +1179,90 @@ export component AppWindow inherits Window {
                             busy: root.update-busy;
                             state: root.update-state;
                             clicked => { root.check-update(); }
+                        }
+                    }
+                }
+            }
+
+            // Mode Musique 0.6.0 façon IINA, réécrit pour
+            // Windows : panneau compact dans la même fenêtre,
+            // pochette locale ou panda, métadonnées libmpv,
+            // contrôles et playlist existants réutilisés.
+            // Aucun second moteur, aucune couleur nouvelle.
+            if root.playing && root.music-mode && root.section == "now": Rectangle {
+                private property <length> card-w:
+                    min(560px, parent.width - root.sidebar-offset - 48px);
+                private property <length> card-h: root.mini-mode
+                    ? min(220px, parent.height - root.pill-h - 64px)
+                    : min(340px, parent.height - root.pill-h - 170px);
+                width: card-w; height: card-h;
+                x: root.sidebar-offset
+                    + (parent.width - root.sidebar-offset - card-w) / 2;
+                y: max(root.mini-mode ? 16px : 84px,
+                    (parent.height - root.pill-h - 40px - card-h) / 2
+                    + (root.mini-mode ? 0px : 32px));
+                border-radius: Design.radius-surface;
+                background: #101826f2;
+                border-width: 1px; border-color: #ffffff26;
+                TouchArea {
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.move) {
+                            PillBridge.activity();
+                        } else if (event.kind == PointerEventKind.down
+                            && event.button == PointerEventButton.right) {
+                            root.request-menu("full");
+                        }
+                    }
+                    clicked => {
+                        if (root.menu-open) { root.close-menu(); }
+                        else { root.video-clicked(); }
+                    }
+                    double-clicked => { root.video-double-clicked(); }
+                    scroll-event(event) => {
+                        PillBridge.volume-wheel(event.delta-y / 1px);
+                        return accept;
+                    }
+                }
+                HorizontalLayout {
+                    padding: Design.space-20; spacing: Design.space-20;
+                    Rectangle {
+                        width: parent.height - 40px;
+                        height: parent.height - 40px;
+                        border-radius: Design.radius-card; clip: true;
+                        background: #151e2e;
+                        if root.has-current-poster: Image {
+                            source: root.current-poster;
+                            width: 100%; height: 100%;
+                            image-fit: cover; opacity: 0.35;
+                        }
+                        if root.has-current-poster: Image {
+                            source: root.current-poster;
+                            width: 100%; height: 100%; image-fit: contain;
+                        }
+                        if !root.has-current-poster: Image {
+                            source: @image-url("../assets/panda_logo.png");
+                            width: 100%; height: 100%; image-fit: contain;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center; spacing: Design.space-8;
+                        Text {
+                            text: "MODE MUSIQUE"; color: #93a3b8;
+                            font-size: 11px; font-weight: 700;
+                        }
+                        Text {
+                            text: root.file-title; color: white;
+                            font-size: root.mini-mode ? 20px : 28px;
+                            font-weight: 700; overflow: elide;
+                        }
+                        Text {
+                            text: root.file-subtitle; color: #aebbd0;
+                            font-size: root.mini-mode ? 13px : 16px;
+                            overflow: elide;
+                        }
+                        if !root.mini-mode: Text {
+                            text: "Playlist dans la barre latérale · P pour le mini-lecteur";
+                            color: #93a3b8; font-size: 13px; overflow: elide;
                         }
                     }
                 }
@@ -1442,7 +1527,7 @@ export component AppWindow inherits Window {
                             }
                         }
                         if root.section == "playlist": PanelChip {
-                            label: "Ajouter le film en cours"; width: 196px;
+                            label: "Ajouter le média en cours"; width: 212px;
                             clicked => { root.playlist-action("add-current", -1); }
                         }
                         if root.section == "playlist": PanelChip {
@@ -1691,7 +1776,7 @@ export component AppWindow inherits Window {
                             spacing: 2px;
                             MenuHeader { text: "Lecture"; }
                             MenuRow {
-                                label: "Ouvrir une vidéo…  (Ctrl+O)";
+                                label: "Ouvrir un média…  (Ctrl+O)";
                                 selected: false;
                                 clicked => { root.open-file(); }
                             }

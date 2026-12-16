@@ -6,9 +6,17 @@
 
 use std::path::{Path, PathBuf};
 
-/// Extensions proposées dans le dialogue « Ouvrir une vidéo ».
+/// Extensions proposées dans le dialogue d'ouverture.
 pub const VIDEO_EXTENSIONS: &[&str] =
     &["mkv", "mp4", "avi", "mov", "webm", "m4v", "ts", "wmv"];
+
+/// Formats audio courants lus par libmpv, mode Musique 0.6.0.
+/// Liste fermée volontairement : un fichier inconnu est refusé
+/// proprement au lieu d'être confié au hasard au moteur.
+pub const AUDIO_EXTENSIONS: &[&str] = &[
+    "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma", "aiff",
+    "aif", "alac", "mka", "ape",
+];
 
 /// Réglages libmpv : décodage matériel prudent, pas d'interface mpv
 /// par-dessus la nôtre, aucun accès réseau, caches bornés.
@@ -180,12 +188,53 @@ pub fn sanitize_seconds(value: f64) -> f64 {
     }
 }
 
-/// Le fichier a-t-il une extension vidéo connue ? (casse ignorée)
-pub fn is_supported_video(path: &Path) -> bool {
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|e| VIDEO_EXTENSIONS.iter().any(|v| v.eq_ignore_ascii_case(e)))
-        .unwrap_or(false)
+        .is_some_and(|e| extensions.iter().any(|v| v.eq_ignore_ascii_case(e)))
+}
+
+/// Le fichier a-t-il une extension vidéo connue ? (casse ignorée)
+pub fn is_supported_video(path: &Path) -> bool {
+    has_extension(path, VIDEO_EXTENSIONS)
+}
+
+/// Le fichier ouvre-t-il le mode Musique ? (casse ignorée)
+pub fn is_supported_audio(path: &Path) -> bool {
+    has_extension(path, AUDIO_EXTENSIONS)
+}
+
+/// Tout média que Pandia sait ouvrir : vidéo ou musique.
+pub fn is_supported_media(path: &Path) -> bool {
+    is_supported_video(path) || is_supported_audio(path)
+}
+
+/// Titre et sous-titre du mode Musique. Les métadonnées libmpv
+/// priment ; à défaut, le nom de fichier reste lisible sans
+/// appliquer le nettoyage « film » qui tronquerait un titre de
+/// chanson contenant une année ou un mot technique.
+pub fn music_labels(
+    path: &str,
+    title: Option<&str>,
+    artist: Option<&str>,
+    album: Option<&str>,
+) -> (String, String) {
+    fn clean<'a>(value: Option<&'a str>) -> Option<&'a str> {
+        value.map(str::trim).filter(|value| !value.is_empty())
+    }
+    let fallback = Path::new(path)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().replace('_', " "))
+        .filter(|stem| !stem.trim().is_empty())
+        .unwrap_or_else(|| "Musique".to_string());
+    let title = clean(title).map(str::to_string).unwrap_or(fallback);
+    let subtitle = match (clean(artist), clean(album)) {
+        (Some(artist), Some(album)) => format!("{artist} · {album}"),
+        (Some(artist), None) => artist.to_string(),
+        (None, Some(album)) => album.to_string(),
+        (None, None) => "Mode Musique".to_string(),
+    };
+    (title, subtitle)
 }
 
 /// Tags techniques / langue qui marquent la fin du vrai titre dans
@@ -289,7 +338,8 @@ pub fn clean_title_parts(path: &str) -> TitleParts {
     let stem = match name.rsplit_once('.') {
         Some((stem, ext))
             if !stem.is_empty()
-                && VIDEO_EXTENSIONS.iter().any(|v| v.eq_ignore_ascii_case(ext)) =>
+                && (VIDEO_EXTENSIONS.iter().any(|v| v.eq_ignore_ascii_case(ext))
+                || AUDIO_EXTENSIONS.iter().any(|v| v.eq_ignore_ascii_case(ext))) =>
         {
             stem
         }
@@ -1224,6 +1274,27 @@ mod tests {
         assert!(is_supported_video(Path::new("D:/videos/film.webm")));
         assert!(!is_supported_video(Path::new("notes.txt")));
         assert!(!is_supported_video(Path::new("sans-extension")));
+    }
+
+    #[test]
+    fn extensions_audio_et_musique() {
+        assert!(is_supported_audio(Path::new("chanson.mp3")));
+        assert!(is_supported_audio(Path::new("Album.FLAC")));
+        assert!(is_supported_media(Path::new("chanson.opus")));
+        assert!(is_supported_media(Path::new("film.mkv")));
+        assert!(!is_supported_audio(Path::new("film.mkv")));
+        assert!(!is_supported_media(Path::new("notes.txt")));
+        assert_eq!(
+            music_labels(
+                "D:/Musique/Artiste_Titre.mp3",
+                Some(" Titre "), Some("Artiste"), Some("Album")
+            ),
+            ("Titre".to_string(), "Artiste · Album".to_string())
+        );
+        assert_eq!(
+            music_labels("D:/Musique/Artiste_Titre.mp3", None, None, None),
+            ("Artiste Titre".to_string(), "Mode Musique".to_string())
+        );
     }
 
     #[test]

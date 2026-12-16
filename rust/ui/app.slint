@@ -18,6 +18,12 @@ global Design {
     out property <length> toolbar-height: 64px;
     out property <length> row-height: 40px;
     out property <length> icon-sidebar: 18px;
+    out property <length> pill-height: 92px;
+    out property <length> pill-radius: 20px;
+    out property <length> pill-button: 40px;
+    out property <length> pill-disc: 44px;
+    out property <length> pill-seek: 52px;
+    out property <length> radius-pill-button: 10px;
     out property <length> space-4: 4px;
     out property <length> space-8: 8px;
     out property <length> space-12: 12px;
@@ -90,22 +96,25 @@ component PillButton inherits Rectangle {
     in property <bool> disc: false;
     in property <string> hover-id;
     callback clicked;
-    width: disc ? 44px : 40px;
-    height: disc ? 44px : 40px;
-    border-radius: disc ? 22px : 12px;
-    background: disc ? (touch.has-hover ? #ffffff : #ffffffe6)
-        : (touch.has-hover ? #ffffff2e : transparent);
-    animate background { duration: 130ms; }
+    width: disc ? Design.pill-disc : Design.pill-button;
+    height: disc ? Design.pill-disc : Design.pill-button;
+    border-radius: disc ? Design.pill-disc / 2 : Design.radius-pill-button;
+    background: disc ? (touch.pressed ? #ffffff : touch.has-hover ? #ffffff : #ffffffe6)
+        : (touch.pressed ? #ffffff33 : touch.has-hover ? #ffffff2e : transparent);
+    animate background { duration: Design.anim-hover; easing: ease-out; }
+    transform-scale: touch.pressed ? 0.96 : (disc && touch.has-hover ? 1.03 : 1);
+    animate transform-scale { duration: 120ms; easing: ease-out; }
     if label == "": Icon {
         kind: icon;
         tint: disc ? #10141c : white;
         width: icon-size; height: icon-size;
-        x: (parent.width - self.width) / 2;
+        x: (parent.width - self.width) / 2 + (icon == "play" ? 1px : 0px);
         y: (parent.height - self.height) / 2;
     }
     if label != "": Text {
         text: label; color: white;
-        font-size: 14px; font-weight: 700;
+        font-family: Design.font-family;
+        font-size: 13.5px; font-weight: 600;
         horizontal-alignment: center; vertical-alignment: center;
         width: 100%; height: 100%;
     }
@@ -132,8 +141,8 @@ component Seek10Button inherits Rectangle {
     in property <bool> forward: false;
     in property <string> hover-id;
     callback clicked;
-    width: 52px; height: 52px;
-    border-radius: 26px;
+    width: Design.pill-seek; height: Design.pill-seek;
+    border-radius: Design.pill-seek / 2;
     background: touch.pressed ? #ffffff33
         : touch.has-hover ? #ffffff1a : transparent;
     animate background { duration: 140ms; }
@@ -160,7 +169,8 @@ component Seek10Button inherits Rectangle {
     Text {
         text: "10";
         color: white;
-        font-size: 15px; font-weight: 800;
+        font-family: Design.font-family;
+        font-size: 15px; font-weight: 700;
         horizontal-alignment: center; vertical-alignment: center;
         width: 100%; height: 100%;
         y: 1px;
@@ -197,17 +207,20 @@ component ThumbSlider inherits Rectangle {
     in property <[float]> ticks;
     height: 22px;
     private property <length> thumb-size: touch.pressed || touch.has-hover ? thumb-diameter + 3px : thumb-diameter;
+    private property <length> visual-track-height: touch.pressed || touch.has-hover ? track-height + 2px : track-height;
     Rectangle {
         x: 8px; width: parent.width - 16px;
         y: (parent.height - self.height) / 2;
-        height: track-height; border-radius: track-height / 2;
+        height: visual-track-height; border-radius: visual-track-height / 2;
+        animate height { duration: 120ms; easing: ease-out; }
         background: #ffffff38;
     }
     Rectangle {
         x: 8px;
         width: (parent.width - 16px) * clamp(root.ratio, 0, 1);
         y: (parent.height - self.height) / 2;
-        height: track-height; border-radius: track-height / 2;
+        height: visual-track-height; border-radius: visual-track-height / 2;
+        animate height { duration: 120ms; easing: ease-out; }
         background: blue ? #3b9bff : white;
     }
     for tick in ticks: Rectangle {
@@ -226,7 +239,7 @@ component ThumbSlider inherits Rectangle {
         animate width, height { duration: 120ms; easing: ease-out; }
     }
     if dragging: Rectangle {
-        width: 64px; height: 26px; border-radius: 8px;
+        width: 64px; height: 26px; border-radius: Design.radius-row;
         background: #10141ce6;
         border-width: 1px; border-color: #ffffff40;
         x: clamp(8px + (parent.width - 16px) * root.ratio - 32px, 0px, parent.width - 64px);
@@ -953,18 +966,18 @@ export component AppWindow inherits Window {
             }
 
             // Pilule de verre flottante en bas, lecture uniquement.
-            // Lisible sur 24 pouces : hauteur 84, cibles 40, centre
+            // Lisible sur 24 pouces : hauteur 92, cibles 40, centre
             // recul 10 / pause disque 44 / avance 10 seulement,
             // droite volume visible, sous-titres, Audio, vitesse,
             // plein écran. Centre : grands arcs ouverts autour du
             // « 10 », animés à l'appui, aucun trait sur le chiffre.
             if root.playing: Rectangle {
                 x: 232px; width: parent.width - 256px;
-                height: 92px;
+                height: Design.pill-height;
                 y: parent.height - self.height - 20px
                     + (root.bars-visible ? 0px : 116px);
                 animate y { duration: 160ms; easing: ease-out; }
-                border-radius: 20px;
+                border-radius: Design.pill-radius;
                 background: #111826d9;
                 border-width: 1px; border-color: #ffffff26;
                 TouchArea {
@@ -978,16 +991,21 @@ export component AppWindow inherits Window {
                         return accept;
                     }
                 }
+                Rectangle {
+                    x: Design.space-16; width: parent.width - 32px;
+                    y: 1px; height: 1px;
+                    background: #ffffff26;
+                }
                 VerticalLayout {
-                    padding-left: 20px; padding-right: 20px;
+                    padding-left: Design.space-16; padding-right: Design.space-16;
                     padding-top: 6px; padding-bottom: 6px; spacing: 0px;
                     // Temps écoulé à gauche, durée totale à droite de
                     // la barre de progression.
                     HorizontalLayout {
-                        spacing: 10px; height: 24px;
+                        spacing: Design.space-8; height: 24px;
                         Text {
                             text: root.fmt(root.position);
-                            color: #d7e1ef; font-size: 12.5px; font-weight: 600;
+                            color: #d7e1ef; font-family: Design.font-family; font-size: 12.5px; font-weight: 600;
                             width: 54px; horizontal-alignment: right;
                             vertical-alignment: center;
                             opacity: root.seek-thumb-dragging ? 0 : 1;
@@ -1010,7 +1028,7 @@ export component AppWindow inherits Window {
                         }
                         Text {
                             text: root.fmt(root.duration);
-                            color: #aebbd0; font-size: 12.5px; font-weight: 600;
+                            color: #aebbd0; font-family: Design.font-family; font-size: 12.5px; font-weight: 600;
                             width: 54px; horizontal-alignment: left;
                             vertical-alignment: center;
                         }
@@ -1045,7 +1063,7 @@ export component AppWindow inherits Window {
                         }
                         Rectangle { }
                         HorizontalLayout {
-                            spacing: 6px;
+                            spacing: Design.space-8;
                             Seek10Button {
                                 forward: false; hover-id: "back10";
                                 y: (parent.height - self.height) / 2;
@@ -1065,7 +1083,7 @@ export component AppWindow inherits Window {
                         }
                         Rectangle { }
                         HorizontalLayout {
-                            spacing: 4px;
+                            spacing: 6px;
                             if root.next-episode-visible: PillButton {
                                 label: "Suivant"; hover-id: "next-episode"; width: 72px;
                                 y: (parent.height - self.height) / 2;
@@ -1180,7 +1198,7 @@ export component AppWindow inherits Window {
                 width: 168px; height: 44px; border-radius: 22px;
                 x: parent.width - self.width - 36px;
                 y: parent.height - 176px;
-                background: skip-touch.has-hover ? #ffffff : #ffffffe6;
+                background: skip-touch.pressed ? #ffffff : skip-touch.has-hover ? #ffffff : #ffffffe6;
                 animate background { duration: 130ms; }
                 Text {
                     text: "Passer l'intro";
@@ -1195,7 +1213,7 @@ export component AppWindow inherits Window {
 
             // Miniature au survol de la progression, au-dessus de la pilule.
             if root.playing && root.thumb-visible && root.bars-visible: Rectangle {
-                width: 176px; height: 118px; border-radius: 14px; clip: true;
+                width: 176px; height: 118px; border-radius: Design.radius-card; clip: true;
                 x: clamp(232px + (parent.width - 256px - 40px) * root.thumb-ratio - 88px + 20px, 224px, parent.width - 200px);
                 y: parent.height - 252px;
                 background: #10141ce6;

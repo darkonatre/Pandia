@@ -277,9 +277,22 @@ Chaque ensemble : capture avant/après, test chez Redouane, validation
 avant le suivant, retour arrière simple, push après accord explicite.
 
 
-## Ensemble 2 réalisé en 0.5.1, en attente validation
+## Ensemble 2 réalisé en 0.5.1, validé chez Redouane
 
 Bibliothèque/Favoris : cartes-surface r16, affiches r12 entières en
 contain, hover/pressed, cœur vectoriel, progression capsule, bouton
 dossier r10 avec icône, grille 176×304, affiche 150×225 ratio 2:3, cœur non-favori révélé au survol, progression 3–97 %. Couleurs gelées, aucune
-nouvelle couleur. Validation visuelle Redouane avant ensemble 3.
+nouvelle couleur. Validé visuellement par Redouane le 16 déc. 2026
+(« c'est très bien on continue »).
+
+## Ensemble 3 réalisé en 0.5.2, en attente validation
+
+Pilule lecteur seule, même empreinte 92 px lisible, jamais densifiée :
+jetons pilule, marges grille 16, boutons r10, états hover/pressed
+(échelle 0,96, disque play 1,03 au survol), piste progression/volume
+épaissie au survol sans géométrie changée, miniature r12, reflet
+supérieur fin. Conseil IA réel 5/7 (Groq, OpenRouter, Cohere, Z.AI,
+NVIDIA NIM ; Gemini et Kilo sans réponse exploitable). Couleurs
+gelées, inventaire hexadécimal avant/après diff vide, aucun flou
+vidéo, fonctionnalités intactes, 85 tests verts. Validation visuelle
+Redouane avant ensemble 4 menus/états.

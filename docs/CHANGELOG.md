@@ -2,7 +2,14 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
-## 0.5.1 — Design macOS, ensemble 2 Bibliothèque/Favoris (préparée, non poussée)
+## 0.5.2 — Design macOS, ensemble 3 pilule lecteur (préparée, non poussée)
+
+- Même empreinte lisible 92 px, jamais densifiée : jetons pilule centralisés, marges grille 16, centre −10/play/+10 espacé grille 8, groupe droit espacé 6.
+- Boutons r10, états hover/pressed complets (fond alpha existant, échelle 0,96 à l'appui, disque play 1,03 au survol, décalage optique Play), labels et temps en typographie du système de design.
+- Piste progression et volume épaissie au survol/glissement sans changer la géométrie, poignée grandie, miniature survol r12, reflet supérieur fin de la pilule.
+- Couleurs Pandia strictement identiques, inventaire hexadécimal avant/après diff vide, aucun flou sur la vidéo, fonctionnalités intactes (clic play/pause, double-clic plein écran, miniature, menus). 85 tests verts côté Muse, 2 ignorés Windows/DLL. Validation visuelle Redouane requise avant push.
+
+## 0.5.1 — Design macOS, ensemble 2 Bibliothèque/Favoris (validée chez Redouane)
 
 - Cartes-surface r16, affiches r12 entières en contain sur fond atténué, états hover/pressed, cœur favori vectoriel, progression capsule sur l'affiche.
 - En-tête Bibliothèque/Favoris hiérarchisé, bouton dossier r10 avec icône dossier, grille 176×304, affiche 150×225 ratio 2:3, cœur non-favori révélé au survol, progression 3–97 % espacements grille 8.

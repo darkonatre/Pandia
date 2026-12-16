@@ -6,6 +6,29 @@
 // En lecture : barres masquées après 1,8 s, glissement 160 ms,
 // réapparition au mouvement de souris, jamais cliquables masquées.
 
+// Ensemble 0 — fondation design macOS (0.5.0) : jetons uniques
+// géométrie/typographie/animation. Aucune couleur ici : palette
+// Pandia gelée, vérifiée par inventaire hexadécimal avant/après.
+global Design {
+    out property <length> radius-row: 8px;
+    out property <length> radius-card: 12px;
+    out property <length> radius-popover: 12px;
+    out property <length> radius-surface: 16px;
+    out property <length> sidebar-width: 208px;
+    out property <length> toolbar-height: 64px;
+    out property <length> row-height: 40px;
+    out property <length> icon-sidebar: 18px;
+    out property <length> space-4: 4px;
+    out property <length> space-8: 8px;
+    out property <length> space-12: 12px;
+    out property <length> space-16: 16px;
+    out property <length> space-20: 20px;
+    out property <length> space-24: 24px;
+    out property <duration> anim-hover: 150ms;
+    out property <duration> anim-shell: 180ms;
+    out property <string> font-family: "Inter, Segoe UI Variable, Segoe UI";
+}
+
 component Icon inherits Rectangle {
     in property <string> kind;
     in property <color> tint: white;
@@ -39,7 +62,7 @@ component Icon inherits Rectangle {
         viewbox-width: 24; viewbox-height: 24;
         commands: stroke-commands;
         stroke: tint;
-        stroke-width: root.width * 0.079;
+        stroke-width: root.width * 0.072;
         stroke-line-cap: round;
         stroke-line-join: round;
         fill: transparent;
@@ -275,22 +298,26 @@ component SidebarItem inherits Rectangle {
     in property <string> label;
     in property <bool> selected: false;
     callback clicked;
-    height: 40px;
-    border-radius: 9px;
-    background: selected ? #3b9bff33 : (touch.has-hover ? #ffffff1a : transparent);
-    animate background { duration: 140ms; }
+    height: Design.row-height;
+    border-radius: Design.radius-row;
+    background: touch.pressed ? #3b9bff33
+        : selected ? #3b9bff33 : (touch.has-hover ? #ffffff1a : transparent);
+    border-width: selected ? 1px : 0px;
+    border-color: #3b9bff66;
+    animate background { duration: Design.anim-hover; easing: ease-out; }
     HorizontalLayout {
-        padding-left: 12px; spacing: 11px; alignment: start;
+        padding-left: Design.space-12; padding-right: Design.space-8;
+        spacing: 10px; alignment: start;
         Icon {
-            kind: icon; width: 19px; height: 19px;
+            kind: icon; width: Design.icon-sidebar; height: Design.icon-sidebar;
             y: (parent.height - self.height) / 2;
-            tint: selected ? white : #c7d0dd;
+            tint: selected ? #3b9bff : #c7d0dd;
         }
         Text {
             text: label;
             color: selected ? white : #c7d0dd;
-            font-size: 14px;
-            font-weight: selected ? 700 : 400;
+            font-size: 13.5px;
+            font-weight: selected ? 600 : 400;
             vertical-alignment: center;
         }
     }
@@ -517,6 +544,7 @@ component UpdateCard inherits Rectangle {
 // elle prend le relais de l'overlay du lecteur sans rupture.
 export component UpdateWindow inherits Window {
     title: "Pandia — Mise à jour";
+    default-font-family: Design.font-family;
     icon: @image-url("../assets/panda_logo.png");
     preferred-width: 620px;
     preferred-height: 520px;
@@ -538,6 +566,7 @@ export component UpdateWindow inherits Window {
 
 export component AppWindow inherits Window {
     title: "Pandia";
+    default-font-family: Design.font-family;
     icon: @image-url("../assets/panda_logo.png");
     preferred-width: 1280px;
     preferred-height: 760px;
@@ -744,14 +773,18 @@ export component AppWindow inherits Window {
             // Sans vidéo : petit panda au centre, clic = ouvrir.
             if !root.playing && root.section == "now": VerticalLayout {
                 x: 208px; width: parent.width - 208px;
-                alignment: center; spacing: 18px;
+                alignment: center; spacing: Design.space-16;
                 HorizontalLayout {
                     alignment: center;
                     Rectangle {
-                        width: 168px; height: 168px;
+                        width: 184px; height: 184px;
+                        border-radius: 92px;
+                        background: #1d2a42;
+                        border-width: 1px; border-color: #ffffff14;
                         Image {
                             source: @image-url("../assets/panda_logo.png");
                             width: 168px; height: 168px;
+                            x: 8px; y: 8px;
                             image-fit: contain;
                         }
                         TouchArea {
@@ -762,7 +795,7 @@ export component AppWindow inherits Window {
                 }
                 Text {
                     text: "Pandia";
-                    color: white; font-size: 34px; font-weight: 800;
+                    color: white; font-size: 32px; font-weight: 700;
                     horizontal-alignment: center;
                 }
                 Text {
@@ -775,10 +808,12 @@ export component AppWindow inherits Window {
                     Rectangle {
                         width: 210px; height: 48px; border-radius: 24px;
                         background: open-touch.has-hover ? #4aa8ff : #3b9bff;
-                        animate background { duration: 140ms; }
+                        animate background { duration: Design.anim-hover; easing: ease-out; }
+                        transform-scale: open-touch.pressed ? 0.97 : 1;
+                        animate transform-scale { duration: Design.anim-hover; easing: ease-out; }
                         Text {
                             text: "Ouvrir une vidéo";
-                            color: white; font-size: 16px; font-weight: 700;
+                            color: white; font-size: 15px; font-weight: 600;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
                         open-touch := TouchArea {
@@ -791,9 +826,9 @@ export component AppWindow inherits Window {
 
             // Barre latérale gauche translucide.
             sidebar := Rectangle {
-                width: 208px; height: parent.height;
+                width: Design.sidebar-width; height: parent.height;
                 x: root.bars-visible ? 0px : -210px;
-                animate x { duration: 160ms; easing: ease-out; }
+                animate x { duration: Design.anim-shell; easing: ease-out; }
                 background: #0d1420e6;
                 border-width: 1px; border-color: #ffffff14;
                 TouchArea {
@@ -803,7 +838,12 @@ export component AppWindow inherits Window {
                     }
                 }
                 VerticalLayout {
-                    padding: 16px; padding-top: 80px; spacing: 4px;
+                    padding: Design.space-12; padding-top: 76px; spacing: 2px;
+                    Text {
+                        text: "LECTEUR"; color: #93a3b8;
+                        font-size: 11px; font-weight: 600;
+                        height: 24px; vertical-alignment: center;
+                    }
                     SidebarItem { icon: "now"; label: "En cours"; selected: root.section == "now"; clicked => { root.select-section("now"); } }
                     SidebarItem { icon: "library"; label: "Bibliothèque"; selected: root.section == "library"; clicked => { root.select-section("library"); } }
                     SidebarItem { icon: "heart"; label: "Favoris"; selected: root.section == "favorites"; clicked => { root.select-section("favorites"); } }
@@ -818,9 +858,10 @@ export component AppWindow inherits Window {
             // Barre supérieure interne, sous la barre de titre Windows,
             // visible au survol / sans vidéo / en pause.
             topbar := Rectangle {
-                x: 208px; width: parent.width - 208px; height: 64px;
+                x: Design.sidebar-width; width: parent.width - Design.sidebar-width;
+                height: Design.toolbar-height;
                 y: root.bars-visible ? 0px : -66px;
-                animate y { duration: 160ms; easing: ease-out; }
+                animate y { duration: Design.anim-shell; easing: ease-out; }
                 background: #0a101ae0;
                 border-width: 1px; border-color: #ffffff14;
                 TouchArea {
@@ -830,11 +871,11 @@ export component AppWindow inherits Window {
                     }
                 }
                 HorizontalLayout {
-                    padding-left: 18px; padding-right: 18px; spacing: 12px;
+                    padding-left: Design.space-20; padding-right: Design.space-16; spacing: Design.space-12;
                     if root.playing: Rectangle {
                         width: 38px; height: 52px;
                         y: (parent.height - self.height) / 2;
-                        border-radius: 6px; clip: true;
+                        border-radius: Design.radius-row; clip: true;
                         background: #151e2e;
                         if root.has-current-poster: Image {
                             source: root.current-poster;
@@ -853,7 +894,7 @@ export component AppWindow inherits Window {
                         width: 380px; alignment: center; spacing: 1px;
                         Text {
                             text: root.file-title; color: white;
-                            font-size: 17px; font-weight: 800; overflow: elide;
+                            font-size: 16px; font-weight: 600; overflow: elide;
                         }
                         if root.file-subtitle != "": Text {
                             text: root.file-subtitle; color: #aebbd0;
@@ -867,7 +908,7 @@ export component AppWindow inherits Window {
                     }
                     if !root.playing: Text {
                         text: "Pandia"; color: white;
-                        font-size: 17px; font-weight: 800;
+                        font-size: 16px; font-weight: 600;
                         vertical-alignment: center;
                     }
                     Rectangle { }

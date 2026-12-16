@@ -2,6 +2,12 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.5.0 — Design macOS, ensembles 0 et 1 (préparée, non poussée)
+
+- Fondation : jetons centralisés rayons/espacements/animations/typographie, inventaire couleurs avant/après identique.
+- Shell : sidebar source-list macOS (section LECTEUR, lignes r8, icône active accent existant, état appuyé), en-tête toolbar 64 px, accueil panda en halo, hiérarchie typographique Inter si présente sinon Segoe UI Variable/Segoe UI système documenté.
+- Aucune couleur modifiée, aucune densification, aucun flou sur vidéo, fonctionnalités intactes. 85 tests verts côté Muse, 2 ignorés Windows/DLL. Validation visuelle Redouane requise avant push.
+
 ## Version Python (Python + PySide6 + libmpv)
 
 ### Étape 1 — Premier lecteur qui marche

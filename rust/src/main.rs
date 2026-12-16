@@ -504,12 +504,232 @@ fn mark_ended(
     );
 }
 
+/// État partagé de l'écran de chargement (overlay parent dès le
+/// clic, puis fenêtre de l'assistant) : le thread de travail y
+/// pose cible et phase, le timer 16 ms de l'interface lisse
+/// l'affichage via `update::ProgressTracker`. Aucune console,
+/// aucun recul, gel en rollback (voir update.rs).
+#[derive(Clone)]
+struct LoadingState {
+    target: f32,
+    phase: String,
+    frozen: bool,
+    build_since: Option<Instant>,
+    done: bool,
+}
+
+impl LoadingState {
+    fn new(target: f32, phase: &str) -> Self {
+        Self {
+            target,
+            phase: phase.to_string(),
+            frozen: false,
+            build_since: None,
+            done: false,
+        }
+    }
+
+    fn apply(&mut self, progress: update::UpdateProgress) {
+        if progress.frozen {
+            self.frozen = true;
+        } else if !self.frozen {
+            self.target = self.target.max(progress.target);
+            if progress.building && self.build_since.is_none() {
+                self.build_since = Some(Instant::now());
+            }
+        }
+        self.phase = progress.phase;
+    }
+
+    /// Cible effective : pendant la compilation, l'asymptote du
+    /// temps écoulé prend le relais, sans jamais redescendre ni
+    /// dépasser le plafond, et le gel l'arrête net.
+    fn effective_target(&self) -> f32 {
+        match self.build_since {
+            Some(since) if !self.frozen => self
+                .target
+                .max(update::build_progress(since.elapsed().as_secs_f64())),
+            _ => self.target,
+        }
+    }
+}
+
+fn loading_callback(state: Arc<Mutex<LoadingState>>) -> update::ProgressCallback {
+    Arc::new(move |progress| {
+        if let Ok(mut state) = state.lock() {
+            state.apply(progress);
+        }
+    })
+}
+
+/// Mode assistant de mise à jour avec écran de chargement : la
+/// fenêtre Slint est créée et montrée AVANT le handshake (le
+/// parent, overlay affiché, ne se ferme que sur le handshake),
+/// le protocole tourne dans un thread de travail, la boucle
+/// Slint principale lisse la barre toutes les 16 ms. Fermeture
+/// de la fenêtre interdite pendant le travail. Si Slint échoue
+/// (création, affichage, boucle), la mise à jour continue sans
+/// fenêtre : l'écran est un confort, jamais un garde-fou.
+fn run_update_assistant(pid: u32, repo: &std::path::Path, target: Option<&std::path::Path>) {
+    let state = Arc::new(Mutex::new(LoadingState::new(
+        update::PROGRESS_ASSISTANT,
+        "Fermeture de Pandia…",
+    )));
+    let callback = loading_callback(state.clone());
+    let window = match UpdateWindow::new() {
+        Ok(window) => window,
+        Err(e) => {
+            update::log_line(&format!(
+                "INFO Écran de chargement impossible à créer ({e}) : mise à jour sans fenêtre."
+            ));
+            update::run_self_update_with_progress(pid, repo, target, &callback);
+            return;
+        }
+    };
+    window.set_progress(update::PROGRESS_ASSISTANT / 100.0);
+    window.set_percent(update::PROGRESS_ASSISTANT as i32);
+    window.set_phase("Fermeture de Pandia…".into());
+    {
+        let state = state.clone();
+        let logged = AtomicBool::new(false);
+        window.window().on_close_requested(move || {
+            let done = state.lock().map(|s| s.done).unwrap_or(true);
+            if done {
+                slint::CloseRequestResponse::HideWindow
+            } else {
+                if !logged.swap(true, Ordering::AcqRel) {
+                    update::log_line(
+                        "INFO Fermeture de l'écran de chargement refusée : mise à jour en cours.",
+                    );
+                }
+                slint::CloseRequestResponse::KeepWindowShown
+            }
+        });
+    }
+    if let Err(e) = window.show() {
+        update::log_line(&format!(
+            "INFO Écran de chargement impossible à afficher ({e}) : mise à jour sans fenêtre."
+        ));
+        update::run_self_update_with_progress(pid, repo, target, &callback);
+        return;
+    }
+    update::log_line("INFO Écran de chargement de la mise à jour affiché, avant handshake.");
+    // Le protocole ne démarre qu'au premier tick du timer, donc
+    // après le premier rendu de la fenêtre : le handshake (qui
+    // fait fermer le lecteur et son overlay) ne peut pas partir
+    // avant que l'écran de chargement soit réellement dessiné,
+    // pas de trou visuel entre les deux écrans.
+    let worker: Rc<RefCell<Option<std::thread::JoinHandle<()>>>> =
+        Rc::new(RefCell::new(None));
+    let spawn_slot: Rc<RefCell<Option<Box<dyn FnOnce() -> std::thread::JoinHandle<()>>>>> = {
+        let state = state.clone();
+        let repo = repo.to_path_buf();
+        let target = target.map(std::path::Path::to_path_buf);
+        let callback = callback.clone();
+        Rc::new(RefCell::new(Some(Box::new(move || {
+            std::thread::spawn(move || {
+                update::run_self_update_with_progress(pid, &repo, target.as_deref(), &callback);
+                if let Ok(mut state) = state.lock() {
+                    state.done = true;
+                }
+            })
+        }))))
+    };
+    let timer = Timer::default();
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        let tracker = Rc::new(RefCell::new(update::ProgressTracker::new(
+            update::PROGRESS_ASSISTANT,
+        )));
+        let last_tick = Rc::new(RefCell::new(Instant::now()));
+        let done_since: Rc<RefCell<Option<Instant>>> = Rc::new(RefCell::new(None));
+        let full_since: Rc<RefCell<Option<Instant>>> = Rc::new(RefCell::new(None));
+        let last_phase = Rc::new(RefCell::new("Fermeture de Pandia…".to_string()));
+        let quit_sent = Rc::new(RefCell::new(false));
+        let worker = worker.clone();
+        timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+            let Some(window) = weak.upgrade() else { return };
+            if let Some(spawn) = spawn_slot.borrow_mut().take() {
+                *worker.borrow_mut() = Some(spawn());
+            }
+            let now = Instant::now();
+            let dt = now.duration_since(*last_tick.borrow()).as_secs_f32();
+            *last_tick.borrow_mut() = now;
+            let snapshot = match state.lock() {
+                Ok(state) => state.clone(),
+                Err(_) => return,
+            };
+            let mut tracker = tracker.borrow_mut();
+            if snapshot.frozen {
+                tracker.freeze();
+            } else {
+                tracker.set_target(snapshot.effective_target());
+            }
+            tracker.advance(dt);
+            window.set_progress(tracker.displayed() / 100.0);
+            window.set_percent(tracker.percent());
+            if *last_phase.borrow() != snapshot.phase {
+                *last_phase.borrow_mut() = snapshot.phase.clone();
+                window.set_phase(snapshot.phase.clone().into());
+            }
+            if !snapshot.done {
+                return;
+            }
+            // Travail fini : laisser lire le résultat. Succès :
+            // 100 % affiché puis 600 ms. Échec/annulation :
+            // pourcentage gelé et texte de restauration 1,5 s.
+            if tracker.displayed() >= update::PROGRESS_DONE {
+                let since = *full_since.borrow_mut().get_or_insert(now);
+                if now.duration_since(since) >= Duration::from_millis(600)
+                    && !*quit_sent.borrow()
+                {
+                    *quit_sent.borrow_mut() = true;
+                    let _ = window.hide();
+                    let _ = slint::quit_event_loop();
+                }
+            } else if tracker.target() < update::PROGRESS_DONE || snapshot.frozen {
+                let since = *done_since.borrow_mut().get_or_insert(now);
+                if now.duration_since(since) >= Duration::from_millis(1500)
+                    && !*quit_sent.borrow()
+                {
+                    *quit_sent.borrow_mut() = true;
+                    let _ = window.hide();
+                    let _ = slint::quit_event_loop();
+                }
+            }
+        });
+    }
+    if let Err(e) = slint::run_event_loop() {
+        update::log_line(&format!(
+            "INFO Boucle de l'écran de chargement interrompue ({e}) : la mise à jour continue sans fenêtre."
+        ));
+    }
+    timer.stop();
+    let worker = worker.borrow_mut().take();
+    match worker {
+        Some(worker) => {
+            let _ = worker.join();
+        }
+        None => {
+            // Boucle jamais démarrée (premier tick jamais venu) :
+            // le protocole n'a pas commencé, on le lance sans
+            // fenêtre plutôt que de perdre la mise à jour.
+            update::log_line(
+                "INFO Écran de chargement jamais rendu : mise à jour sans fenêtre.",
+            );
+            update::run_self_update_with_progress(pid, repo, target, &callback);
+        }
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Mode assistant de mise à jour : copie temporaire de Pandia,
-    // aucune fenêtre, elle tire, compile et relance (voir update.rs).
+    // écran de chargement (panda, barre, pourcentage), elle tire,
+    // compile et relance (voir update.rs et run_update_assistant).
     let args: Vec<String> = std::env::args().collect();
     if let Some((pid, repo, target)) = update::parse_self_update(&args) {
-        update::run_self_update(pid, &repo, target.as_deref());
+        run_update_assistant(pid, &repo, target.as_deref());
         return Ok(());
     }
 
@@ -1868,6 +2088,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let player_keys = player.clone();
         app.on_key_pressed(move |key| {
             let Some(app) = weak.upgrade() else { return };
+            // Écran de chargement mise à jour : clavier muet, le
+            // lecteur est en train de se fermer ou de vérifier.
+            if app.get_update_overlay_visible() {
+                return;
+            }
             match logic::key_action(&key, app.get_playing()) {
                 Some(logic::KeyAction::OpenFile) => open_dialog(),
                 Some(logic::KeyAction::TogglePause) => toggle_pause(),
@@ -1961,14 +2186,72 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // Bouton « Mettre à jour » : vérification en thread de fond,
-    // statuts en français, fermeture propre quand l'assistant
-    // temporaire prend le relais (il relance Pandia tout seul).
+    // Bouton « Mettre à jour » : overlay de chargement instantané
+    // au clic (panda, barre, pourcentage), vérification en thread
+    // de fond, statuts en français, fermeture propre quand
+    // l'assistant temporaire prend le relais avec la même carte
+    // dans sa fenêtre (il relance Pandia tout seul).
+    let overlay_state = Arc::new(Mutex::new((
+        LoadingState::new(0.0, ""),
+        None::<Instant>,
+        0u64,
+    )));
+    let overlay_timer = Rc::new(Timer::default());
+    {
+        let weak = app.as_weak();
+        let overlay_state = overlay_state.clone();
+        let timer = overlay_timer.clone();
+        let tracker = Rc::new(RefCell::new(update::ProgressTracker::new(0.0)));
+        let last_tick = Rc::new(RefCell::new(Instant::now()));
+        let seen_generation = Rc::new(RefCell::new(0u64));
+        let last_phase = Rc::new(RefCell::new(String::new()));
+        overlay_timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+            let Some(app) = weak.upgrade() else { return };
+            if !app.get_update_overlay_visible() {
+                return;
+            }
+            let now = Instant::now();
+            let (snapshot, hide_at, generation) = match overlay_state.lock() {
+                Ok(state) => state.clone(),
+                Err(_) => return,
+            };
+            if generation != *seen_generation.borrow() {
+                *seen_generation.borrow_mut() = generation;
+                *tracker.borrow_mut() = update::ProgressTracker::new(0.0);
+                *last_tick.borrow_mut() = now;
+            }
+            let dt = now.duration_since(*last_tick.borrow()).as_secs_f32();
+            *last_tick.borrow_mut() = now;
+            let mut tracker = tracker.borrow_mut();
+            if snapshot.frozen {
+                tracker.freeze();
+            } else {
+                tracker.set_target(snapshot.effective_target());
+            }
+            tracker.advance(dt);
+            app.set_update_progress(tracker.displayed() / 100.0);
+            app.set_update_percent(tracker.percent());
+            if *last_phase.borrow() != snapshot.phase {
+                *last_phase.borrow_mut() = snapshot.phase.clone();
+                app.set_update_phase(snapshot.phase.clone().into());
+            }
+            if hide_at.is_some_and(|at| now >= at) {
+                app.set_update_overlay_visible(false);
+                // busy relâché seulement ici, overlay retiré :
+                // tant qu'il est visible, aucune relance possible.
+                app.set_update_busy(false);
+                timer.stop();
+            }
+        });
+        overlay_timer.stop();
+    }
     {
         let weak = app.as_weak();
         let ui = ui.clone();
         let store = store.clone();
         let store_path = store_path.clone();
+        let overlay_state = overlay_state.clone();
+        let overlay_timer = overlay_timer.clone();
         app.on_check_update(move || {
             // Garde immédiate : busy posé dès le clic, avant le thread.
             if let Some(app) = weak.upgrade() {
@@ -1977,6 +2260,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 app.set_update_busy(true);
                 app.set_update_status("Vérification…".into());
+                // Overlay instantané, avant même le thread : la
+                // carte de chargement remplace le lecteur dès le
+                // clic, à 5 %, phase vérification.
+                if let Ok(mut state) = overlay_state.lock() {
+                    state.2 += 1;
+                    state.0 = LoadingState::new(
+                        update::PROGRESS_CLICK,
+                        "Vérification de la mise à jour…",
+                    );
+                    state.1 = None;
+                }
+                app.set_update_progress(0.0);
+                app.set_update_percent(0);
+                app.set_update_phase("Vérification de la mise à jour…".into());
+                app.set_update_overlay_visible(true);
+                // restart() réactive le timer avec le callback
+                // posé à sa création (start() le remplacerait).
+                overlay_timer.restart();
                 // Reprise sauvegardée explicitement avant toute
                 // mise à jour : la fermeture forcée qui suit le
                 // lancement de l'assistant ne doit ni la perdre ni
@@ -1986,7 +2287,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 save_resume_now(&app, &ui.borrow(), &mut store.borrow_mut(), &store_path);
             }
             let weak = weak.clone();
+            let overlay_state = overlay_state.clone();
             std::thread::spawn(move || {
+                // Progression overlay : cible/phase posées dans
+                // l'état partagé, le timer 16 ms lisse l'affichage.
+                let overlay = |progress: update::UpdateProgress, hide_after: Option<Duration>| {
+                    if let Ok(mut state) = overlay_state.lock() {
+                        state.0.apply(progress);
+                        if let Some(delay) = hide_after {
+                            state.1 = Some(Instant::now() + delay);
+                        }
+                    }
+                };
                 let set = |busy: bool, msg: String| {
                     let weak = weak.clone();
                     let _ = slint::invoke_from_event_loop(move || {
@@ -2007,9 +2319,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     });
                 match checked {
                     Ok((_, update::UpdateDecision::UpToDate)) => {
-                        set(false, "Déjà à jour.".into())
+                        // Rien à faire : barre complétée en douceur,
+                        // overlay retiré après lecture du verdict.
+                        overlay(
+                            update::UpdateProgress::new(update::PROGRESS_DONE, "Déjà à jour"),
+                            Some(Duration::from_millis(1500)),
+                        );
+                        set(true, "Déjà à jour.".into())
                     }
                     Ok((repo, decision)) => {
+                        overlay(
+                            update::UpdateProgress::new(
+                                update::PROGRESS_DECISION,
+                                if decision == update::UpdateDecision::RebuildOnly {
+                                    "Version téléchargée à recompiler…"
+                                } else {
+                                    "Mise à jour trouvée…"
+                                },
+                            ),
+                            None,
+                        );
                         set(
                             true,
                             if decision == update::UpdateDecision::RebuildOnly {
@@ -2019,8 +2348,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 "Mise à jour en cours, Pandia va redémarrer…".into()
                             },
                         );
+                        overlay(
+                            update::UpdateProgress::new(
+                                update::PROGRESS_ASSISTANT,
+                                "Préparation de la mise à jour…",
+                            ),
+                            None,
+                        );
                         match update::spawn_updater(&repo) {
                             Ok(assistant_pid) => {
+                                // La fenêtre de l'assistant est déjà
+                                // affichée (avant handshake) avec la
+                                // même carte à 15 % : continuité.
+                                overlay(
+                                    update::UpdateProgress::new(
+                                        update::PROGRESS_ASSISTANT,
+                                        "Fermeture de Pandia…",
+                                    ),
+                                    None,
+                                );
                                 // Assistant vérifié lancé : fermer
                                 // proprement, puis filet de sécurité.
                                 // Le journal réel a montré quit seul
@@ -2073,10 +2419,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     std::process::exit(0);
                                 });
                             }
-                            Err(e) => set(false, e),
+                            Err(e) => {
+                                overlay(
+                                    update::UpdateProgress::frozen("Mise à jour impossible"),
+                                    Some(Duration::from_millis(1800)),
+                                );
+                                set(true, e)
+                            }
                         }
                     }
-                    Err(e) => set(false, e),
+                    Err(e) => {
+                        overlay(
+                            update::UpdateProgress::frozen("Mise à jour impossible"),
+                            Some(Duration::from_millis(1800)),
+                        );
+                        set(true, e)
+                    }
                 }
             });
         });

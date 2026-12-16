@@ -47,3 +47,6 @@ desktop.ini
 .vscode/
 .idea/
 *.swp
+
+# Panda détouré généré par build.rs depuis le base64 texte versionné
+rust/assets/panda_transparent.png

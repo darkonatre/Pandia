@@ -10,7 +10,7 @@ Pandia — *panda + média* — lit vos films et vidéos locales avec une interf
 inspirée d'Apple et de macOS, un petit panda comme mascotte, et une priorité
 constante : rester léger, même sur un PC portable modeste.
 
-**Version actuelle : 0.4.5** (préparée, en attente de validation) ·
+**Version actuelle : 0.4.6** (préparée, en attente de validation) ·
 Rust + Slint + libmpv · Windows 10/11 64 bits
 
 </div>
@@ -92,6 +92,12 @@ simples mais datés. Pandia cherche le juste milieu :
   en 0.4.4.
 - Aucune fenêtre console noire : application graphique Windows en
   release (0.4.5), assistant de mise à jour compris.
+- Écran de chargement façon Apple (0.4.6) : dès le clic, carte
+  bleu nuit, panda détouré, barre bleue et pourcentage réel et
+  monotone (vérification, téléchargement, compilation,
+  installation, redémarrage), puis même carte dans la fenêtre de
+  l'assistant jusqu'à la réouverture. Voir
+  [`docs/CAHIER_ECRAN_CHARGEMENT.md`](docs/CAHIER_ECRAN_CHARGEMENT.md).
 - Journal de mise à jour et restauration de l'ancienne version en cas
   d'échec.
 
@@ -178,7 +184,7 @@ de tests et la checklist de non-régression.
 - 📋 [**Cahier des charges**](docs/CAHIER_DES_CHARGES.md) — vision,
   exigences produit, design, performances et méthode de travail.
 - 🕘 [**Historique des versions**](docs/CHANGELOG.md) — de la première
-  version Python à Pandia 0.4.5.
+  version Python à Pandia 0.4.6.
 - 🎨 [**Design**](docs/design/README.md) — logo, références visuelles et
   direction artistique.
 - 🧹 [Principes de code épuré](docs/principes-code-epure.md)
@@ -192,6 +198,9 @@ glisser-déposer), et la mise à jour complète par le bouton a été
 prouvée de bout en bout le même jour : fermeture, compilation,
 réouverture automatique en nouvelle version. La 0.4.5 préparée
 supprime la fenêtre console noire aperçue pendant cette mise à
-jour. Restent notamment à prouver en détail : chapitres, épisode
+jour, et la 0.4.6 préparée ajoute l'écran de chargement panda
+avec pourcentage pendant toute la mise à jour (visible dès la
+mise à jour qui suit son installation, l'assistant 0.4.5 ne le
+connaissant pas encore). Restent notamment à prouver en détail : chapitres, épisode
 suivant, et les mesures RAM/fluidité sur plusieurs films.
 Détail complet dans [`ETAT_PROJET.md`](ETAT_PROJET.md).

@@ -10,7 +10,7 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ## 1. État actuel
 
-- **Version validée chez Redouane : Pandia 0.4.4** (refactoring poussé sur `main` après accord le 16 déc. 2026, commit `a3923e6` ; **mise à jour automatique prouvée de bout en bout chez lui le 16 déc. 2026 vers 01 h 26** : depuis la 0.4.3 ouverte, clic **Mettre à jour**, Pandia s'est fermée, a compilé, puis s'est rouverte toute seule en 0.4.4, version confirmée par Redouane) ; **0.4.5 fenêtre console noire supprimée, préparée localement, non poussée, non validée** ; branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
+- **Version validée chez Redouane : Pandia 0.4.4** (refactoring poussé sur `main` après accord le 16 déc. 2026, commit `a3923e6` ; **mise à jour automatique prouvée de bout en bout chez lui le 16 déc. 2026 vers 01 h 26** : depuis la 0.4.3 ouverte, clic **Mettre à jour**, Pandia s'est fermée, a compilé, puis s'est rouverte toute seule en 0.4.4, version confirmée par Redouane) ; **0.4.5 fenêtre console noire supprimée et 0.4.6 écran de chargement de la mise à jour, préparées localement, non poussées, non validées** ; branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
 - Pandia est un lecteur multimédia Windows pour MKV et MP4.
 - Technologie actuelle : **Rust + Slint + libmpv**.
 - Objectif principal : lecteur léger, fluide, beau, simple, capable de tourner sur le maximum de machines Windows modestes, avec très peu de RAM.
@@ -1759,7 +1759,7 @@ Règle durable : toujours rapporter quelles IA ont répondu, quelles images et q
 
 1. Prouver en détail chez Redouane : miniatures au survol, glisser-déposer, chapitres, épisode suivant automatique, et observer la cascade d’affiches sur d’autres films, séries et anime.
 2. Vérifier l’icône panda sur le bureau, la barre des tâches et l’explorateur, en tenant compte du cache d’icônes Windows.
-3. Valider la 0.4.5 chez Redouane (clic Mettre à jour, réouverture, puis mise à jour suivante sans fenêtre console noire) ; prouver un jour la mise à jour depuis la version installée bureau, journal à l’appui.
+3. Valider les 0.4.5 et 0.4.6 chez Redouane (clic Mettre à jour, réouverture, puis mise à jour suivante sans fenêtre console noire et avec écran de chargement panda complet, overlay dès le clic puis fenêtre assistant jusqu'à 100 %) ; prouver un jour la mise à jour depuis la version installée bureau, journal à l’appui.
 4. Décider si le lancement quotidien reste depuis le HDD ou passe au raccourci bureau installé.
 5. Surveiller le micro-moteur d’affiches DuckDuckGo dans la durée (blocage possible) ; il reste un renfort désactivable, jamais la seule source.
 6. Mesurer RAM, fluidité, démarrage, processeur, carte graphique et images perdues sur plusieurs films réels, y compris 4K.
@@ -1854,3 +1854,45 @@ suivantes n'en montreront plus. Tests Linux : `cargo check` et
 **Non poussée, non validée chez Redouane** : test = clic Mettre à
 jour depuis la 0.4.4, réouverture en 0.4.5, film lisible, puis
 mise à jour suivante sans aucune fenêtre noire.
+
+### 0.4.6 préparée — écran de chargement de la mise à jour (16 décembre 2026, non poussée)
+
+Demande : pendant la mise à jour, un bel écran de chargement
+façon Apple avec le panda et un pourcentage, au lieu d'attendre
+devant rien. Cahier complet : `docs/CAHIER_ECRAN_CHARGEMENT.md`.
+Deux écrans, une seule carte Slint `UpdateCard` : overlay plein
+cadre instantané au clic dans le lecteur (clics/molette/clavier
+avalés), puis fenêtre `UpdateWindow` de l'assistant
+`--self-update` créée et montrée avant le handshake, protocole
+en thread de travail, boucle Slint principale, fermeture
+interdite pendant le travail, échec Slint = mise à jour
+continuée sans fenêtre. Palette exacte sans noir : fond
+`#1d2a42`, carte `#101826`, barre `#3b9bff` 420×10 rayon 5 sur
+piste `#ffffff33`, bordure `#3b9bff66`, blanc et `#93a3b8`,
+panda détouré 512 RGBA versionné en texte
+`rust/assets/panda_transparent.b64.txt` (base64, push snapshot
+UTF-8 seulement), décodé par `build.rs` en PNG généré ignoré
+par Git, logo 256 gardé pour l'icône incrusté dans un halo rond, pourcentage entier
+au-dessus de la barre, texte de phase. Progression réelle
+monotone jamais en recul, callback scindé pull/build et
+install/relaunch : clic 5, décision 10, assistant + handshake
+15, lecteur fermé 20, pull 25 → 35, compilation asymptote douce
+plafond 75 (τ ~45 s), terminée 80, installation 85 → 90,
+relance 92, survie 95, preuve 98, 100 seulement preuve + 2 s ;
+rollback pourcentage gelé et texte de restauration, « Déjà à
+jour » complète en douceur. Animation timer 16 ms, lissage
+exponentiel τ = 375 ms, dt borné 50 ms, vitesse max 60 %/s,
+pourcentage plancher, reflet de tête discret. Fermeture
+lecteur renforcée côté assistant : grâce 12 s après handshake
+(les filets du lecteur 700 ms / 3 s d'abord), parent toujours
+vivant terminé seulement si son identité est prouvée (nom
+d'image de la cible et date de création du processus identique
+à celle relevée pendant la grâce), PID réutilisé jamais tué,
+identité invérifiable = abandon 60 s, journalisé. Relecture
+Gemini + Groq intégrée (premier rendu avant handshake, identité
+par date de création, busy jusqu'au masquage de l'overlay). Aucune console, hors Job Object et
+rollback inchangés. Transition honnête : 0.4.5 → 0.4.6 pilotée
+par l'assistant 0.4.5, écran absent pendant cette mise à jour,
+visible dès la suivante. Tests Linux : `cargo check` et
+`cargo test` verts, 79 tests passés (+7), 2 ignorés.
+**Non poussée, non validée chez Redouane.**

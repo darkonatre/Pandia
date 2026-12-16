@@ -1,4 +1,5 @@
 fn main() {
+    materialize_transparent_panda();
     slint_build::compile("ui/app.slint").expect("compilation Slint");
 
     // Hash court du commit compilé, affiché à côté de la version :
@@ -239,4 +240,107 @@ fn png_to_ico(png: &[u8]) -> Result<Vec<u8>, String> {
     ico.extend_from_slice(&22u32.to_le_bytes()); // décalage image
     ico.extend_from_slice(png);
     Ok(ico)
+}
+
+/// Matérialise le panda détouré de l'écran de chargement.
+///
+/// La source versionnée est `assets/panda_transparent.b64.txt`
+/// (base64 texte, lignes `#` ignorées) car le push snapshot
+/// GitHub n'accepte que des fichiers UTF-8, pas le PNG binaire.
+/// Avant la compilation Slint, on décode ce texte en
+/// `assets/panda_transparent.png` (généré, ignoré par Git),
+/// octet pour octet identique au PNG d'origine. Aucune
+/// dépendance ajoutée : décodeur base64 minimal ci-dessous.
+/// Si le décodage échoue, la compilation échoue franchement
+/// plutôt que de produire un écran sans panda.
+fn materialize_transparent_panda() {
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
+        .expect("CARGO_MANIFEST_DIR fourni par Cargo");
+    let manifest_dir = std::path::Path::new(&manifest_dir);
+    let encoded_path = manifest_dir.join("assets/panda_transparent.b64.txt");
+    let png_path = manifest_dir.join("assets/panda_transparent.png");
+    println!("cargo:rerun-if-changed={}", encoded_path.display());
+
+    let encoded = std::fs::read_to_string(&encoded_path).unwrap_or_else(|error| {
+        panic!(
+            "lecture de {} impossible ({error}) : panda détouré introuvable",
+            encoded_path.display()
+        )
+    });
+    let payload: String = encoded
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    let png = decode_base64(&payload).unwrap_or_else(|error| {
+        panic!(
+            "décodage base64 de {} impossible : {error}",
+            encoded_path.display()
+        )
+    });
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+        panic!(
+            "{} ne décode pas en PNG valide",
+            encoded_path.display()
+        );
+    }
+    // N'écrit que si le contenu diffère : évite de relancer
+    // Slint à chaque compilation et de toucher un fichier
+    // déjà correct chez l'utilisateur.
+    if std::fs::read(&png_path).ok().as_deref() != Some(png.as_slice()) {
+        std::fs::write(&png_path, &png).unwrap_or_else(|error| {
+            panic!(
+                "écriture de {} impossible ({error})",
+                png_path.display()
+            )
+        });
+    }
+}
+
+/// Décodeur base64 standard minimal (alphabet `A-Za-z0-9+/`,
+/// remplissage `=`), sans dépendance. Rejette tout caractère
+/// hors alphabet et toute longueur impossible.
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    fn value(byte: u8) -> Result<u32, String> {
+        match byte {
+            b'A'..=b'Z' => Ok(u32::from(byte - b'A')),
+            b'a'..=b'z' => Ok(u32::from(byte - b'a') + 26),
+            b'0'..=b'9' => Ok(u32::from(byte - b'0') + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            other => Err(format!("caractère base64 invalide : {:?}", other as char)),
+        }
+    }
+
+    let bytes = input.as_bytes();
+    if bytes.len() % 4 != 0 {
+        return Err(format!("longueur base64 {} non multiple de 4", bytes.len()));
+    }
+    let padding = bytes.iter().rev().take_while(|&&b| b == b'=').count();
+    if padding > 2 {
+        return Err("remplissage base64 excessif".into());
+    }
+    let mut output = Vec::with_capacity(bytes.len() / 4 * 3);
+    for (index, chunk) in bytes.chunks_exact(4).enumerate() {
+        let last = (index + 1) * 4 == bytes.len();
+        let mut accumulator: u32 = 0;
+        for (position, &byte) in chunk.iter().enumerate() {
+            accumulator <<= 6;
+            if byte == b'=' {
+                if !last || position < 2 {
+                    return Err("remplissage base64 mal placé".into());
+                }
+            } else {
+                accumulator |= value(byte)?;
+            }
+        }
+        output.push((accumulator >> 16) as u8);
+        if !(last && padding == 2) {
+            output.push((accumulator >> 8) as u8);
+        }
+        if !(last && padding >= 1) {
+            output.push(accumulator as u8);
+        }
+    }
+    Ok(output)
 }

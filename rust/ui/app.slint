@@ -421,6 +421,121 @@ component UpdatePill inherits Rectangle {
     }
 }
 
+// Écran de chargement de la mise à jour (0.4.6) : même carte
+// dans l'overlay du lecteur (dès le clic) et dans la fenêtre de
+// l'assistant (après fermeture du lecteur), pour une continuité
+// visuelle totale. Palette bleu nuit exacte, jamais de noir :
+// fond #1d2a42, carte #101826, barre #3b9bff sur piste #ffffff33,
+// bordure #3b9bff66, textes blanc et #93a3b8. Panda détouré
+// (assets/panda_transparent.png) incrusté au centre, pourcentage
+// entier au-dessus de la barre, texte de phase dessous le titre.
+// La progression est lissée côté Rust (timer 16 ms), Slint ne
+// fait qu'afficher : aucune animation déclarative ici, sinon la
+// barre promettrait ce que le protocole n'a pas encore fait.
+component UpdateCard inherits Rectangle {
+    in property <float> progress: 0;
+    in property <int> percent: 0;
+    in property <string> phase: "";
+    width: 520px;
+    height: 424px;
+    border-radius: 28px;
+    background: #101826;
+    border-width: 1px;
+    border-color: #3b9bff66;
+    VerticalLayout {
+        padding: 34px;
+        spacing: 13px;
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 168px; height: 168px;
+                border-radius: 84px;
+                background: #1d2a42;
+                Image {
+                    source: @image-url("../assets/panda_transparent.png");
+                    width: 150px; height: 150px;
+                    x: 9px; y: 9px;
+                    image-fit: contain;
+                }
+            }
+        }
+        Text {
+            text: "Pandia";
+            color: white; font-size: 26px; font-weight: 800;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.phase;
+            color: #93a3b8; font-size: 15px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: min(420px, root.width - 68px);
+                height: 26px;
+                Text {
+                    text: root.percent + " %";
+                    color: white; font-size: 19px; font-weight: 700;
+                    horizontal-alignment: right;
+                    width: 100%; height: 100%;
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: min(420px, root.width - 68px);
+                height: 10px;
+                border-radius: 5px;
+                background: #ffffff33;
+                border-width: 1px;
+                border-color: #3b9bff66;
+                clip: true;
+                Rectangle {
+                    width: parent.width * clamp(root.progress, 0, 1);
+                    height: 100%;
+                    border-radius: 5px;
+                    background: #3b9bff;
+                    clip: true;
+                    // Reflet discret en tête de barre.
+                    Rectangle {
+                        width: 28px; height: 100%;
+                        x: parent.width - self.width;
+                        background: @linear-gradient(90deg, #ffffff00 0%, #ffffff4d 100%);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fenêtre de l'assistant de mise à jour : ouverte avant le
+// handshake, fermeture interdite pendant le travail (main.rs),
+// elle prend le relais de l'overlay du lecteur sans rupture.
+export component UpdateWindow inherits Window {
+    title: "Pandia — Mise à jour";
+    icon: @image-url("../assets/panda_logo.png");
+    preferred-width: 620px;
+    preferred-height: 520px;
+    min-width: 480px;
+    min-height: 460px;
+    background: #1d2a42;
+    in property <float> progress: 0;
+    in property <int> percent: 0;
+    in property <string> phase: "";
+    UpdateCard {
+        width: min(520px, parent.width - 48px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        progress: root.progress;
+        percent: root.percent;
+        phase: root.phase;
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Pandia";
     icon: @image-url("../assets/panda_logo.png");
@@ -481,6 +596,11 @@ export component AppWindow inherits Window {
     in property <[LibraryItem]> library-items;
     in-out property <string> update-status: "";
     in-out property <bool> update-busy: false;
+    // Overlay de chargement mise à jour, dès le clic (0.4.6).
+    in-out property <bool> update-overlay-visible: false;
+    in property <float> update-progress: 0;
+    in property <int> update-percent: 0;
+    in property <string> update-phase: "";
     private property <length> menu-content-height:
         menu-kind == "speed" ? 28px + 24px + speed-labels.length * 42px :
         menu-kind == "audio" ? 28px + 24px + max(1, audio-labels.length) * 42px :
@@ -1267,6 +1387,31 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+                }
+            }
+
+            // Overlay de chargement de la mise à jour : plein
+            // cadre, opaque, au-dessus de tout (vidéo comprise),
+            // affiché instantanément au clic sur Mettre à jour.
+            // Il avale tous les clics : pendant la vérification et
+            // la fermeture, le lecteur ne répond plus, c'est
+            // l'écran de chargement qui parle. Même carte que la
+            // fenêtre de l'assistant qui prend ensuite le relais.
+            if root.update-overlay-visible: Rectangle {
+                x: 0px; y: 0px;
+                width: parent.width; height: parent.height;
+                background: #1d2a42;
+                TouchArea {
+                    width: 100%; height: 100%;
+                    scroll-event(event) => { return accept; }
+                }
+                UpdateCard {
+                    width: min(520px, parent.width - 48px);
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    progress: root.update-progress;
+                    percent: root.update-percent;
+                    phase: root.update-phase;
                 }
             }
         }

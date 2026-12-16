@@ -196,6 +196,182 @@ pub fn parse_self_update(args: &[String]) -> Option<(u32, PathBuf, Option<PathBu
     Some((pid, repo, target))
 }
 
+// --- Écran de chargement de la mise à jour (0.4.6) ---
+//
+// Progression réelle et monotone, jamais de recul : chaque étape
+// du protocole a un pourcentage cible, l'affichage lisse vers la
+// cible sans jamais la dépasser ni redescendre. Le parent affiche
+// l'overlay dès le clic (5 %), l'assistant prend le relais à 15 %
+// dans sa propre fenêtre, ouverte avant le handshake. 100 %
+// seulement après la preuve prête + 2 s de survie (voir
+// `relaunch_verified`). En cas d'échec, le pourcentage se gèle et
+// le texte annonce la restauration : jamais de barre qui recule
+// ni de faux 100 %.
+
+pub const PROGRESS_CLICK: f32 = 5.0;
+pub const PROGRESS_DECISION: f32 = 10.0;
+pub const PROGRESS_ASSISTANT: f32 = 15.0;
+pub const PROGRESS_PARENT_CLOSED: f32 = 20.0;
+pub const PROGRESS_PULL_START: f32 = 25.0;
+pub const PROGRESS_PULL_DONE: f32 = 35.0;
+/// Plafond de l'asymptote de compilation : la barre avance
+/// toujours, de plus en plus doucement, sans jamais promettre
+/// la fin avant qu'elle soit réelle.
+pub const PROGRESS_BUILD_CAP: f32 = 75.0;
+pub const PROGRESS_BUILD_DONE: f32 = 80.0;
+pub const PROGRESS_INSTALL_START: f32 = 85.0;
+pub const PROGRESS_INSTALL_DONE: f32 = 90.0;
+pub const PROGRESS_RELAUNCH: f32 = 92.0;
+pub const PROGRESS_SURVIVAL: f32 = 95.0;
+pub const PROGRESS_PROOF: f32 = 98.0;
+pub const PROGRESS_DONE: f32 = 100.0;
+
+/// Un événement de progression émis par le protocole de mise à
+/// jour vers l'écran de chargement (overlay parent ou fenêtre
+/// assistant). `building` signale la compilation : la cible est
+/// alors calculée par l'interface selon le temps écoulé
+/// (`build_progress`). `frozen` gèle l'affichage (rollback).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UpdateProgress {
+    pub target: f32,
+    pub phase: String,
+    pub building: bool,
+    pub frozen: bool,
+}
+
+impl UpdateProgress {
+    pub fn new(target: f32, phase: &str) -> Self {
+        Self {
+            target,
+            phase: phase.to_string(),
+            building: false,
+            frozen: false,
+        }
+    }
+
+    pub fn building(target: f32, phase: &str) -> Self {
+        Self {
+            building: true,
+            ..Self::new(target, phase)
+        }
+    }
+
+    pub fn frozen(phase: &str) -> Self {
+        Self {
+            frozen: true,
+            ..Self::new(0.0, phase)
+        }
+    }
+}
+
+/// Callback de progression, appelé depuis le thread de travail
+/// (vérification parent ou assistant). L'interface le reçoit via
+/// un état partagé et lisse l'affichage sur son timer 16 ms.
+pub type ProgressCallback = std::sync::Arc<dyn Fn(UpdateProgress) + Send + Sync>;
+
+pub fn no_progress() -> ProgressCallback {
+    std::sync::Arc::new(|_| {})
+}
+
+fn emit(progress: &ProgressCallback, target: f32, phase: &str) {
+    progress(UpdateProgress::new(target, phase));
+}
+
+/// Cible pendant la compilation : asymptote douce de 35 % vers
+/// le plafond 75 %, constante de temps ~45 s. À 45 s on est vers
+/// 60 %, à 2 min vers 72 % ; la fin réelle de la compilation
+/// pose ensuite 80 %. Fonction pure, monotone, toujours < 75.
+pub fn build_progress(elapsed_secs: f64) -> f32 {
+    let t = elapsed_secs.max(0.0);
+    let start = PROGRESS_PULL_DONE as f64;
+    let cap = PROGRESS_BUILD_CAP as f64;
+    let value = start + (cap - start) * (1.0 - (-t / 45.0).exp());
+    (value as f32).min(PROGRESS_BUILD_CAP - 0.1)
+}
+
+/// Lissage d'affichage : exponentiel (τ = 375 ms), dt borné pour
+/// qu'un hoquet de l'interface ne fasse pas sauter la barre,
+/// vitesse maximale pour les grands écarts, jamais de recul,
+/// jamais de dépassement de la cible. Le pourcentage affiché est
+/// le plancher de la valeur lissée : on ne promet jamais un
+/// pour-cent pas encore atteint. Seul accroc assumé : à cible
+/// 100, on accroche exactement 100 dès 99,5 (l'asymptote du
+/// lissage n'y arriverait jamais, et 100 n'est émis qu'après la
+/// preuve + 2 s).
+pub struct ProgressTracker {
+    displayed: f32,
+    target: f32,
+    frozen: bool,
+}
+
+const SMOOTH_TAU_SECS: f32 = 0.375;
+const MAX_SPEED_PER_SEC: f32 = 60.0;
+const MAX_DT_SECS: f32 = 0.05;
+
+impl ProgressTracker {
+    pub fn new(start: f32) -> Self {
+        let start = start.clamp(0.0, PROGRESS_DONE);
+        Self {
+            displayed: start,
+            target: start,
+            frozen: false,
+        }
+    }
+
+    /// Nouvelle cible : monotone, une cible plus basse que
+    /// l'actuelle est ignorée, et tout est ignoré une fois gelé.
+    pub fn set_target(&mut self, target: f32) {
+        if self.frozen {
+            return;
+        }
+        self.target = self.target.max(target.clamp(0.0, PROGRESS_DONE));
+    }
+
+    /// Gel rollback : l'affichage s'arrête là où il est, le texte
+    /// de phase seul continue de changer.
+    pub fn freeze(&mut self) {
+        self.frozen = true;
+        self.target = self.displayed;
+    }
+
+    pub fn is_frozen(&self) -> bool {
+        self.frozen
+    }
+
+    pub fn displayed(&self) -> f32 {
+        self.displayed
+    }
+
+    pub fn target(&self) -> f32 {
+        self.target
+    }
+
+    pub fn percent(&self) -> i32 {
+        (self.displayed.floor() as i32).clamp(0, 100)
+    }
+
+    /// Avance l'affichage de `dt_secs` (timer 16 ms côté
+    /// interface) et renvoie la nouvelle valeur affichée.
+    pub fn advance(&mut self, dt_secs: f32) -> f32 {
+        if self.frozen || self.displayed >= self.target {
+            return self.displayed;
+        }
+        let dt = dt_secs.clamp(0.0, MAX_DT_SECS);
+        if dt <= 0.0 {
+            return self.displayed;
+        }
+        let alpha = 1.0 - (-dt / SMOOTH_TAU_SECS).exp();
+        let step = ((self.target - self.displayed) * alpha).min(MAX_SPEED_PER_SEC * dt);
+        self.displayed += step;
+        if self.target >= PROGRESS_DONE && self.displayed >= 99.5 {
+            self.displayed = PROGRESS_DONE;
+        } else if self.target - self.displayed < 0.01 {
+            self.displayed = self.target;
+        }
+        self.displayed
+    }
+}
+
 // --- Journal %TEMP%\pandia-update.log ---
 
 pub fn log_path() -> PathBuf {
@@ -1117,6 +1293,195 @@ fn process_alive(pid: u32) -> bool {
     }
 }
 
+/// Nom d'image d'un PID dans une sortie CSV `tasklist` :
+/// `"nom","pid",…`. Fonction pure, testée.
+pub fn parse_tasklist_csv_image(output: &str, pid: u32) -> Option<String> {
+    for line in output.lines() {
+        let mut fields = line.split("\",\"");
+        let name = fields.next()?.trim_matches('"').trim();
+        if let Some(found) = fields.next().and_then(|f| f.trim_matches('"').trim().parse::<u32>().ok()) {
+            if found == pid && !name.is_empty() {
+                return Some(name.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn process_image_name(pid: u32) -> Option<String> {
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new(resolve_program("tasklist"));
+        cmd.args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd.output().ok()?;
+        parse_tasklist_csv_image(&String::from_utf8_lossy(&out.stdout), pid)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Date de création d'un processus via WMI, chaîne opaque
+/// comparée à égalité seulement : elle distingue deux instances
+/// du même exécutable ayant successivement porté le même PID.
+/// Aucune console (`CREATE_NO_WINDOW` via `command`), bornée à
+/// 5 s. `None` si invérifiable : dans le doute, on ne tue rien.
+fn process_creation_stamp(pid: u32) -> Option<String> {
+    #[cfg(windows)]
+    {
+        let script = format!(
+            "(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CreationDate.ToString('o')"
+        );
+        let out = run_with_timeout(
+            &std::env::temp_dir(),
+            "powershell",
+            &["-NoProfile", "-NonInteractive", "-Command", &script],
+            std::time::Duration::from_secs(5),
+        )
+        .ok()?;
+        let stamp = out.trim().to_string();
+        (!stamp.is_empty()).then_some(stamp)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Fermeture du parent : le parent a son propre filet de sortie
+/// (700 ms boucle bloquée, 3 s après quit, voir main.rs) et la
+/// reprise est sauvegardée avant le lancement de l'assistant.
+/// Si malgré tout le parent est toujours vivant 12 s après le
+/// handshake — l'échec historique « toujours ouvert après 60 s »
+/// — l'assistant le termine, mais seulement si l'identité du
+/// PID est prouvée : nom d'image de l'exécutable cible ET date
+/// de création identique à celle relevée pendant la grâce. Un
+/// PID réutilisé, même par un nouvel exemplaire du même
+/// exécutable relancé manuellement, n'est jamais tué : il prouve
+/// au contraire que le parent est parti. Identité invérifiable :
+/// on n'essaie rien, l'abandon à 60 s reste le filet. Fonction
+/// pure, testée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParentCloseAction {
+    Wait,
+    KillParent,
+    Closed,
+    Abandon,
+}
+
+pub const PARENT_CLOSE_GRACE_SECS: f64 = 12.0;
+pub const PARENT_KILL_DEADLINE_SECS: f64 = 25.0;
+pub const PARENT_CLOSE_DEADLINE_SECS: f64 = 60.0;
+
+pub fn parent_close_action(
+    elapsed_secs: f64,
+    alive: bool,
+    identity_matches: Option<bool>,
+    kill_attempted: bool,
+) -> ParentCloseAction {
+    if !alive || identity_matches == Some(false) {
+        return ParentCloseAction::Closed;
+    }
+    if elapsed_secs >= PARENT_CLOSE_DEADLINE_SECS {
+        return ParentCloseAction::Abandon;
+    }
+    if kill_attempted && elapsed_secs >= PARENT_KILL_DEADLINE_SECS {
+        return ParentCloseAction::Abandon;
+    }
+    if !kill_attempted
+        && elapsed_secs >= PARENT_CLOSE_GRACE_SECS
+        && identity_matches == Some(true)
+    {
+        return ParentCloseAction::KillParent;
+    }
+    ParentCloseAction::Wait
+}
+
+/// Attend la fermeture du parent Pandia après le handshake, avec
+/// le renfort ci-dessus. Vrai si le parent est parti.
+fn wait_parent_closed(pid: u32, target: &Path) -> bool {
+    let target_name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let start = std::time::Instant::now();
+    // Identité du parent : établie pendant la grâce (image +
+    // date de création relevée dès 3 s, une seule tentative :
+    // relevée plus tard, elle pourrait décrire un PID déjà
+    // réutilisé), revérifiée après la grâce avant tout forçage.
+    let mut identity: Option<bool> = None;
+    let mut creation_initial: Option<String> = None;
+    let mut creation_attempted = false;
+    let mut last_creation_query: Option<std::time::Instant> = None;
+    let mut kill_attempted = false;
+    loop {
+        let elapsed = start.elapsed().as_secs_f64();
+        if identity.is_none() && creation_initial.is_none() && !creation_attempted
+            && (3.0..PARENT_CLOSE_GRACE_SECS).contains(&elapsed)
+        {
+            match process_image_name(pid) {
+                Some(name) if !name.eq_ignore_ascii_case(&target_name) => {
+                    log_line(&format!(
+                        "INFO Parent pid {pid} : image {name} différente de la cible {target_name}, PID réutilisé, parent considéré fermé."
+                    ));
+                    identity = Some(false);
+                }
+                Some(_) => {
+                    creation_attempted = true;
+                    creation_initial = process_creation_stamp(pid);
+                    log_line(&format!(
+                        "INFO Parent pid {pid} : image conforme à {target_name}, date de création {}.",
+                        if creation_initial.is_some() {
+                            "relevée"
+                        } else {
+                            "invérifiable, aucune fermeture forcée ne sera tentée"
+                        }
+                    ));
+                }
+                None => {}
+            }
+        }
+        if identity.is_none() && elapsed >= PARENT_CLOSE_GRACE_SECS {
+            if let Some(initial) = &creation_initial {
+                let retry_due = last_creation_query
+                    .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(5));
+                if retry_due {
+                    last_creation_query = Some(std::time::Instant::now());
+                    if let Some(now_stamp) = process_creation_stamp(pid) {
+                        identity = Some(now_stamp == *initial);
+                        log_line(&format!(
+                            "INFO Parent pid {pid} : date de création {} à celle relevée pendant la grâce.",
+                            if identity == Some(true) {
+                                "identique"
+                            } else {
+                                "différente, PID réutilisé, parent considéré fermé"
+                            }
+                        ));
+                    }
+                }
+            }
+        }
+        match parent_close_action(elapsed, process_alive(pid), identity, kill_attempted) {
+            ParentCloseAction::Closed => return true,
+            ParentCloseAction::Abandon => return false,
+            ParentCloseAction::KillParent => {
+                kill_attempted = true;
+                log_line(&format!(
+                    "INFO Parent pid {pid} toujours ouvert {PARENT_CLOSE_GRACE_SECS:.0} s après le handshake malgré son filet de sortie : fermeture forcée par l'assistant (identité vérifiée image + date de création, reprise déjà sauvegardée avant le lancement)."
+                ));
+                kill_process(pid);
+            }
+            ParentCloseAction::Wait => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+    }
+}
+
 fn exe_name() -> &'static str {
     if cfg!(windows) {
         "pandia-prototype.exe"
@@ -1525,10 +1890,13 @@ fn kill_process(pid: u32) {
     }
 }
 
-fn relaunch_verified(repo: &Path, target: &Path, label: &str, require_ready: bool) -> Result<u32, String> {
+fn relaunch_verified(repo: &Path, target: &Path, label: &str, require_ready: bool, progress: &ProgressCallback) -> Result<u32, String> {
     let exe = absolute(target);
     if !exe.is_file() {
         return Err(format!("Exécutable introuvable : {}", exe.display()));
+    }
+    if require_ready {
+        emit(progress, PROGRESS_RELAUNCH, "Redémarrage de Pandia…");
     }
     let workdir = absolute(&relaunch_workdir(repo, &exe));
     log_line(&format!(
@@ -1640,6 +2008,7 @@ fn relaunch_verified(repo: &Path, target: &Path, label: &str, require_ready: boo
     if !require_ready {
         return Ok(pid);
     }
+    emit(progress, PROGRESS_SURVIVAL, "Vérification du démarrage…");
     // Attente preuve prête, 30 s max : Defender scanne souvent
     // le nouvel exe au premier lancement, 5 s donnaient de faux
     // échecs. Nonce + PID vivant + libmpv tranchent, pas le nom
@@ -1665,6 +2034,7 @@ fn relaunch_verified(repo: &Path, target: &Path, label: &str, require_ready: boo
                         }
                         log_line(&format!("INFO Relance {label} prête en mode dégradé sans libmpv (aucune DLL présente, version {}).", proof.version));
                     }
+                    emit(progress, PROGRESS_PROOF, "Presque terminé…");
                     // Survie courte après preuve : un plantage
                     // juste après l'écriture ne doit pas valider.
                     std::thread::sleep(std::time::Duration::from_secs(2));
@@ -1733,15 +2103,22 @@ pub fn parse_tasklist_csv_pid(output: &str, image: &str) -> Option<u32> {
 /// Échec de mise à jour : relancer l'ancienne version et le
 /// prouver, journaliser l'échec en dernier pour le statut au
 /// prochain démarrage.
-fn fail_and_relaunch_old(repo: &Path, target: &Path, error: &str) {
+fn fail_and_relaunch_old(repo: &Path, target: &Path, error: &str, progress: &ProgressCallback) {
     write_update_state("echec-rollback", target);
-    match relaunch_verified(repo, target, "ancienne version", false) {
-        Ok(pid) => log_line(&format!(
-            "ÉCHEC {error} Ancienne version relancée et vérifiée (pid {pid}) ; le bouton reproposera la recompilation."
-        )),
-        Err(relaunch_error) => log_line(&format!(
-            "ÉCHEC {error} {relaunch_error}"
-        )),
+    // Rollback : pourcentage gelé là où il est, seul le texte
+    // annonce la restauration, jamais de barre qui recule.
+    progress(UpdateProgress::frozen("Restauration de l'ancienne version…"));
+    match relaunch_verified(repo, target, "ancienne version", false, progress) {
+        Ok(pid) => {
+            progress(UpdateProgress::frozen("Ancienne version relancée"));
+            log_line(&format!(
+                "ÉCHEC {error} Ancienne version relancée et vérifiée (pid {pid}) ; le bouton reproposera la recompilation."
+            ))
+        }
+        Err(relaunch_error) => {
+            progress(UpdateProgress::frozen("Échec de la mise à jour"));
+            log_line(&format!("ÉCHEC {error} {relaunch_error}"))
+        }
     }
     let _ = std::fs::remove_file(update_lock_path());
 }
@@ -1753,6 +2130,19 @@ fn fail_and_relaunch_old(repo: &Path, target: &Path, error: &str) {
 /// relancée ; au prochain lancement, le bouton reproposera la
 /// recompilation grâce au hash compilé.
 pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
+    run_self_update_with_progress(pid, repo, target, &no_progress());
+}
+
+/// Même protocole, avec émission de la progression vers l'écran
+/// de chargement de l'assistant (voir constantes PROGRESS_*).
+/// Le callback ne change aucun garde-fou : hors Job Object,
+/// handshake, rollback et preuve prête sont inchangés.
+pub fn run_self_update_with_progress(
+    pid: u32,
+    repo: &Path,
+    target: Option<&Path>,
+    progress: &ProgressCallback,
+) {
     let repo = absolute(repo);
     let repo = repo.as_path();
     // Cible réellement lancée ; repli historique dépôt si un
@@ -1760,14 +2150,17 @@ pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
     let target = absolute(target.unwrap_or(&app_exe(repo)));
     let target = target.as_path();
     let assistant_pid = std::process::id();
+    emit(progress, PROGRESS_ASSISTANT, "Fermeture de Pandia…");
     // Handshake avant tout : le parent ne se ferme que sur cette
-    // preuve que l'assistant tourne vraiment.
+    // preuve que l'assistant tourne vraiment. La fenêtre de
+    // chargement est déjà ouverte à ce stade (main.rs).
     let handshake = handshake_path(pid);
     if let Err(e) = std::fs::write(&handshake, assistant_pid.to_string()) {
         log_line(&format!(
             "ÉCHEC Handshake assistant impossible à écrire ({}) : {e}",
             handshake.display()
         ));
+        progress(UpdateProgress::frozen("Mise à jour annulée"));
         let _ = std::fs::remove_file(update_lock_path());
         return;
     }
@@ -1776,58 +2169,68 @@ pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
         repo.display(),
         target.display()
     ));
-    // Attente de la fin du processus Pandia (max ~60 s). Sans
+    // Attente de la fin du processus Pandia : filet de sortie du
+    // parent d'abord, fermeture forcée vérifiée à 12 s si besoin,
+    // abandon à 25/60 s (voir parent_close_action). Sans
     // fermeture, on n'essaie pas de remplacer l'exe, et on ne
     // relance pas un doublon.
-    let mut closed = pid == assistant_pid;
-    for _ in 0..600 {
-        if closed || !process_alive(pid) {
-            closed = true;
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
+    let closed = pid == assistant_pid || wait_parent_closed(pid, target);
     let _ = std::fs::remove_file(&handshake);
     if !closed {
         log_line(&format!(
-            "ÉCHEC Pandia (pid {pid}) toujours ouvert après 60 s : mise à jour abandonnée, rien touché."
+            "ÉCHEC Pandia (pid {pid}) toujours ouvert : mise à jour abandonnée, rien touché."
         ));
+        progress(UpdateProgress::frozen("Mise à jour annulée — Pandia toujours ouvert"));
         let _ = std::fs::remove_file(update_lock_path());
         return;
     }
     log_line("INFO Pandia fermé, début du téléchargement.");
+    emit(progress, PROGRESS_PARENT_CLOSED, "Téléchargement de la nouvelle version…");
 
-    let staging = staging_target_dir(repo);
-    let staging_arg = staging.to_string_lossy().into_owned();
-    let built = run_logged(
+    // Tirage puis compilation, étapes scindées pour la
+    // progression : pull 25 → 35, compilation asymptote vers 75
+    // (cible calculée par l'interface), terminée 80.
+    emit(progress, PROGRESS_PULL_START, "Téléchargement de la nouvelle version…");
+    if let Err(e) = run_logged(
         repo,
         "git",
         &["pull", "--ff-only", "origin", "main"],
         "git pull",
-    )
-    .and_then(|_| {
-        run_logged(
-            &repo.join("rust"),
-            "cargo",
-            &["build", "--release", "--target-dir", &staging_arg],
-            "cargo build --release (staging)",
-        )
-    });
-
-    if let Err(e) = built {
-        fail_and_relaunch_old(repo, target, &e);
+    ) {
+        fail_and_relaunch_old(repo, target, &e, progress);
         return;
     }
+    progress(UpdateProgress::building(
+        PROGRESS_PULL_DONE,
+        "Compilation de la nouvelle version…",
+    ));
+    let staging = staging_target_dir(repo);
+    let staging_arg = staging.to_string_lossy().into_owned();
+    if let Err(e) = run_logged(
+        &repo.join("rust"),
+        "cargo",
+        &["build", "--release", "--target-dir", &staging_arg],
+        "cargo build --release (staging)",
+    ) {
+        fail_and_relaunch_old(repo, target, &e, progress);
+        return;
+    }
+    emit(progress, PROGRESS_BUILD_DONE, "Compilation terminée…");
     log_line("INFO Compilation staging réussie, remplacement de l'exécutable.");
+    emit(progress, PROGRESS_INSTALL_START, "Installation de la nouvelle version…");
     let backup = match install_staged_exe(repo, target) {
         Ok(backup) => backup,
         Err(e) => {
-            fail_and_relaunch_old(repo, target, &e);
+            fail_and_relaunch_old(repo, target, &e, progress);
             return;
         }
     };
-    match relaunch_verified(repo, target, "nouvelle version", true) {
+    emit(progress, PROGRESS_INSTALL_DONE, "Redémarrage de Pandia…");
+    match relaunch_verified(repo, target, "nouvelle version", true, progress) {
         Ok(new_pid) => {
+            // 100 % seulement ici : relaunch_verified ne revient
+            // qu'après preuve prête + 2 s de survie.
+            emit(progress, PROGRESS_DONE, "Mise à jour terminée");
             // Relance vérifiée : la sauvegarde a fait son office.
             // La retirer garde le dossier installé propre
             // (Pandia.exe, libmpv-2.dll, repo-path.txt seulement).
@@ -1849,7 +2252,9 @@ pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
         }
         Err(e) => {
             // Nouvelle version morte dès la relance : remettre
-            // l'ancienne en place avant de la relancer.
+            // l'ancienne en place avant de la relancer. Le
+            // pourcentage se gèle dès l'annonce de restauration.
+            progress(UpdateProgress::frozen("Restauration de l'ancienne version…"));
             restore_dll_backups(&backup.dlls);
             if let Some(previous) = &backup.exe {
                 match restore_previous_exe(target, previous) {
@@ -1857,12 +2262,13 @@ pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
                         "INFO Ancien exécutable restauré après échec de relance.",
                     ),
                     Err(restore_error) => {
+                        progress(UpdateProgress::frozen("Échec de la mise à jour"));
                         log_line(&format!("ÉCHEC {e} {restore_error}"));
                         return;
                     }
                 }
             }
-            fail_and_relaunch_old(repo, target, &e);
+            fail_and_relaunch_old(repo, target, &e, progress);
         }
     }
 }
@@ -1870,6 +2276,133 @@ pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progression_mapping_strictement_croissant() {
+        let steps = [
+            PROGRESS_CLICK,
+            PROGRESS_DECISION,
+            PROGRESS_ASSISTANT,
+            PROGRESS_PARENT_CLOSED,
+            PROGRESS_PULL_START,
+            PROGRESS_PULL_DONE,
+            PROGRESS_BUILD_CAP,
+            PROGRESS_BUILD_DONE,
+            PROGRESS_INSTALL_START,
+            PROGRESS_INSTALL_DONE,
+            PROGRESS_RELAUNCH,
+            PROGRESS_SURVIVAL,
+            PROGRESS_PROOF,
+            PROGRESS_DONE,
+        ];
+        assert_eq!(steps[0], 5.0);
+        assert_eq!(*steps.last().unwrap(), 100.0);
+        for pair in steps.windows(2) {
+            assert!(pair[0] < pair[1], "mapping non croissant : {pair:?}");
+        }
+    }
+
+    #[test]
+    fn progression_cible_monotone_et_affichee_sans_recul() {
+        let mut tracker = ProgressTracker::new(0.0);
+        let mut last = 0.0;
+        for target in [5.0, 10.0, 7.0, 15.0, 35.0, 20.0, 80.0, 100.0] {
+            tracker.set_target(target);
+            for _ in 0..600 {
+                let shown = tracker.advance(0.016);
+                assert!(shown >= last, "recul : {last} -> {shown}");
+                assert!(shown <= tracker.target(), "dépassement de la cible");
+                last = shown;
+            }
+        }
+        assert_eq!(tracker.displayed(), 100.0);
+        assert_eq!(tracker.percent(), 100);
+    }
+
+    #[test]
+    fn progression_lissage_doux_et_pourcentage_plancher() {
+        let mut tracker = ProgressTracker::new(0.0);
+        tracker.set_target(PROGRESS_PULL_DONE);
+        // Un seul tick 16 ms : avance visible mais loin de la
+        // cible, pourcentage entier en plancher.
+        let shown = tracker.advance(0.016);
+        assert!(shown > 0.0 && shown < 2.0, "premier tick : {shown}");
+        assert_eq!(tracker.percent(), shown.floor() as i32);
+        // dt aberrant borné : pas de saut d'un coup.
+        let before = tracker.displayed();
+        tracker.advance(10.0);
+        assert!(tracker.displayed() - before <= MAX_SPEED_PER_SEC * MAX_DT_SECS + 0.001);
+        // Convergence exacte sur une cible intermédiaire.
+        for _ in 0..2000 {
+            tracker.advance(0.016);
+        }
+        assert_eq!(tracker.displayed(), PROGRESS_PULL_DONE);
+        assert_eq!(tracker.percent(), 35);
+    }
+
+    #[test]
+    fn progression_gelee_ne_bouge_plus() {
+        let mut tracker = ProgressTracker::new(PROGRESS_ASSISTANT);
+        tracker.set_target(60.0);
+        for _ in 0..30 {
+            tracker.advance(0.016);
+        }
+        let frozen_at = tracker.displayed();
+        tracker.freeze();
+        tracker.set_target(100.0);
+        for _ in 0..600 {
+            assert_eq!(tracker.advance(0.016), frozen_at);
+        }
+        assert!(tracker.is_frozen());
+    }
+
+    #[test]
+    fn compilation_asymptote_monotone_sous_plafond() {
+        assert_eq!(build_progress(0.0), PROGRESS_PULL_DONE);
+        assert_eq!(build_progress(-5.0), PROGRESS_PULL_DONE);
+        let mut last = build_progress(0.0);
+        for secs in [1.0, 10.0, 45.0, 90.0, 120.0, 300.0, 3600.0] {
+            let value = build_progress(secs);
+            assert!(value >= last, "asymptote en recul à {secs} s");
+            if secs <= 120.0 {
+                assert!(value > last, "asymptote figée trop tôt à {secs} s");
+            }
+            assert!(value < PROGRESS_BUILD_CAP, "plafond atteint à {secs} s");
+            last = value;
+        }
+        // Ordres de grandeur annoncés : ~60 % à 45 s, ~72 % à 2 min.
+        assert!((build_progress(45.0) - 60.3).abs() < 0.5);
+        assert!((build_progress(120.0) - 72.2).abs() < 0.5);
+    }
+
+    #[test]
+    fn fermeture_parent_decision_sure() {
+        use ParentCloseAction::*;
+        // Parti, ou PID réutilisé par un autre programme : fermé.
+        assert_eq!(parent_close_action(1.0, false, None, false), Closed);
+        assert_eq!(parent_close_action(13.0, true, Some(false), false), Closed);
+        // Grâce : on laisse le filet du parent travailler.
+        assert_eq!(parent_close_action(11.9, true, Some(true), false), Wait);
+        // Toujours vivant après la grâce, image vérifiée : on force.
+        assert_eq!(parent_close_action(12.0, true, Some(true), false), KillParent);
+        // Image invérifiable : jamais de fermeture forcée à l'aveugle.
+        assert_eq!(parent_close_action(30.0, true, None, false), Wait);
+        assert_eq!(parent_close_action(60.0, true, None, false), Abandon);
+        // Forçage tenté mais parent toujours là : abandon à 25 s.
+        assert_eq!(parent_close_action(20.0, true, Some(true), true), Wait);
+        assert_eq!(parent_close_action(25.0, true, Some(true), true), Abandon);
+    }
+
+    #[test]
+    fn image_parent_parsee_depuis_tasklist_csv() {
+        let out = "\"pandia-prototype.exe\",\"4242\",\"Console\",\"1\",\"120 000 Ko\"";
+        assert_eq!(
+            parse_tasklist_csv_image(out, 4242).as_deref(),
+            Some("pandia-prototype.exe")
+        );
+        assert_eq!(parse_tasklist_csv_image(out, 9999), None);
+        assert_eq!(parse_tasklist_csv_image("INFO: aucune tâche", 4242), None);
+    }
 
     #[test]
     fn preuve_prete_parsee_et_nonce_exige() {

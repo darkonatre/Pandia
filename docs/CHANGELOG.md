@@ -371,3 +371,48 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
   passés, 2 ignorés Windows/DLL. **Non poussée, non validée chez
   Redouane** : test = clic Mettre à jour, réouverture en 0.4.5,
   puis mise à jour suivante sans aucune fenêtre noire.
+
+### 0.4.6 — Écran de chargement de la mise à jour (16 décembre 2026, préparée)
+- Fini l'attente devant rien : au clic **Mettre à jour**, un
+  overlay plein cadre s'affiche instantanément dans le lecteur
+  (carte bleu nuit `#101826` sur fond `#1d2a42`, jamais de noir,
+  panda détouré incrusté dans un
+  halo, titre, texte de phase `#93a3b8`, pourcentage entier
+  au-dessus d'une barre bleue `#3b9bff` 420×10 rayon 5 sur piste
+  `#ffffff33`, bordure `#3b9bff66`, reflet discret en tête).
+  Clics, molette et clavier sont avalés pendant l'écran.
+- L'assistant `--self-update` ouvre la même carte dans sa propre
+  fenêtre Slint **avant le handshake**, protocole en thread de
+  travail, boucle Slint principale, fermeture de la fenêtre
+  interdite pendant le travail. Échec Slint = mise à jour
+  continuée sans fenêtre, journalisée. Aucune console, hors Job
+  Object, handshake, rollback et preuve prête inchangés.
+- Progression réelle et monotone, jamais de recul : clic 5 %,
+  décision 10 %, assistant + handshake 15 %, lecteur fermé 20 %,
+  pull 25 → 35 %, compilation asymptote douce plafond 75 %
+  (τ ~45 s), terminée 80 %, installation 85 → 90 %, relance
+  92 %, survie 95 %, preuve 98 %, 100 % seulement après preuve
+  + 2 s. Rollback : pourcentage gelé, texte de restauration.
+  « Déjà à jour » complète la barre en douceur.
+- Animation : timer 16 ms, lissage exponentiel τ = 375 ms,
+  dt borné à 50 ms, vitesse max 60 %/s, pourcentage en plancher.
+  Cahier complet : `docs/CAHIER_ECRAN_CHARGEMENT.md`.
+- Fermeture du lecteur renforcée côté assistant : après 12 s de
+  grâce (les filets du lecteur ont eu leur chance), parent
+  toujours vivant terminé seulement si son PID porte encore le
+  nom d'image de l'exécutable cible ; PID réutilisé jamais tué,
+  image invérifiable = abandon à 60 s comme avant, le tout
+  journalisé.
+- Transition honnête : la mise à jour 0.4.5 → 0.4.6 sera encore
+  pilotée par l'assistant 0.4.5, **sans écran de chargement**
+  (ni overlay, ni fenêtre) ; l'écran complet apparaît dès la
+  mise à jour suivante.
+- Asset panda détouré versionné en texte base64
+  (`assets/panda_transparent.b64.txt`, le push snapshot GitHub
+  n'accepte que l'UTF-8), décodé par `build.rs` sans dépendance
+  en PNG généré ignoré par Git, identique octet pour octet.
+- Tests Linux : `cargo check` et `cargo test` verts, 79 tests
+  passés (+7 monotonie/mapping/lissage/fermeture), 2 ignorés
+  Windows/DLL. **Non validée chez Redouane** : test
+  = clic Mettre à jour (overlay immédiat), puis mise à jour
+  suivante avec fenêtre panda et pourcentage jusqu'à 100 %.

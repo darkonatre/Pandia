@@ -10,22 +10,22 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ## 1. État actuel
 
-- **0.5.4 barre IINA échelle confort responsive préparée localement le 16 déc. 2026, non poussée** : diagnostic taille figée 460 × 67 trop petite en 1080p ; cotation IINA devenue unité de base, échelle logique bornée 0,78–1,38 (720p 534 × 78, 1080p 635 × 92, plafond 1440p/4K, DPI sans double scaling), clamp anti-débordement, rayon r20 non scalé et couleurs Pandia strictement identiques, barre uniquement. Reste validation visuelle Redouane 1080p/petite fenêtre/DPI.
-- **0.5.3 barre flottante 460 × 67 façon IINA préparée localement le 16 déc. 2026, non poussée, en attente validation visuelle** : décision Redouane de reproduire la référence 460 × 67 malgré la densité (remplace l'empreinte 92 px 0.5.2) ; contrôles en haut, progression en bas, centre absolu −10/play/+10, volume slider 70 permanent, Suivant conditionnel icône + Audio icône + sous-titres + vitesse + plein écran, infobulles natives, miniature repositionnée, responsive paliers 360/380/440 px logiques, coins r20 et couleurs Pandia inchangés (diff hex vide occurrences comprises), cotation et licence GPL-3.0 dans `docs/COTATION_IINA.md`, aucun code/asset IINA copié, Slint uniquement (`main.rs` inchangé), 85 tests cargo verts, 2 ignorés Windows/DLL. Reste à prouver chez Redouane : lisibilité cibles 28, infobulles, miniature ratios 0/0,5/1, DPI 125/150 %, petite fenêtre, plein écran.
-- **0.5.2 design macOS ensemble 3 pilule lecteur préparée localement le 16 déc. 2026, non poussée, en attente validation visuelle** : même empreinte 92 px lisible, boutons r10, états hover/pressed échelle 0,96, disque play survol 1,03, piste progression/volume épaissie au survol, marges grille 16, miniature r12, couleurs Pandia strictement identiques (inventaire hexadécimal avant/après, diff vide), aucun flou vidéo, fonctionnalités intactes, 85 tests verts.
+- **0.5.4 barre IINA échelle confort responsive poussée le 16 déc. 2026 (commit `25c85e1`), test chez Redouane en attente à la reprise** : diagnostic taille figée 460 × 67 trop petite en 1080p ; cotation IINA devenue unité de base, échelle logique bornée 0,78–1,38 (720p 534 × 78, 1080p 635 × 92, plafond 1440p/4K, DPI sans double scaling), clamp anti-débordement, rayon r20 non scalé et couleurs Pandia strictement identiques, barre uniquement. Redouane a arrêté la journée avant ce test : à reprendre demain, validation visuelle 1080p/petite fenêtre/plein écran/DPI, capture à l'appui.
+- **0.5.3 barre flottante 460 × 67 façon IINA poussée le 16 déc. 2026 (commit `872c4d0`), testée chez Redouane : trop petite en 1080p plein écran (capture)** : décision Redouane de reproduire la référence 460 × 67 malgré la densité (remplace l'empreinte 92 px 0.5.2) ; contrôles en haut, progression en bas, centre absolu −10/play/+10, volume slider 70 permanent, Suivant conditionnel icône + Audio icône + sous-titres + vitesse + plein écran, infobulles natives, miniature repositionnée, responsive paliers 360/380/440 px logiques, coins r20 et couleurs Pandia inchangés (diff hex vide occurrences comprises), cotation et licence GPL-3.0 dans `docs/COTATION_IINA.md`, aucun code/asset IINA copié, Slint uniquement (`main.rs` inchangé), 85 tests cargo verts, 2 ignorés Windows/DLL. Sa taille figée a motivé l'échelle confort responsive 0.5.4 ; restent à observer infobulles, miniature, DPI 125/150 % et petite fenêtre.
+- **0.5.2 design macOS ensemble 3 pilule lecteur poussée le 16 déc. 2026 (commit `73cc765`), photographiée chez Redouane, puis remplacée à sa demande par la barre IINA 0.5.3** : même empreinte 92 px lisible, boutons r10, états hover/pressed échelle 0,96, disque play survol 1,03, piste progression/volume épaissie au survol, marges grille 16, miniature r12, couleurs Pandia strictement identiques (inventaire hexadécimal avant/après, diff vide), aucun flou vidéo, fonctionnalités intactes, 85 tests verts.
 - **0.5.1 design macOS ensemble 2 Bibliothèque/Favoris validée chez Redouane le 16 déc. 2026** (« c'est très bien on continue ») : cartes-surface r16, affiches r12 entières, cœur vectoriel, progression capsule, bouton dossier r10, grille 176×304, affiche 150×225 ratio 2:3, cœur non-favori révélé au survol, progression 3–97 %, couleurs Pandia strictement identiques, 85 tests verts.
 - **0.5.0 design macOS ensembles 0+1 validée visuellement chez Redouane le 16 déc. 2026** (capture sidebar LECTEUR, en-tête, affiche entière) : jetons centralisés, sidebar source-list, en-tête toolbar, accueil halo panda, couleurs identiques.
 
-- **Version validée chez Redouane : Pandia 0.4.4** (refactoring poussé sur `main` après accord le 16 déc. 2026, commit `a3923e6` ; **mise à jour automatique prouvée de bout en bout chez lui le 16 déc. 2026 vers 01 h 26** : depuis la 0.4.3 ouverte, clic **Mettre à jour**, Pandia s'est fermée, a compilé, puis s'est rouverte toute seule en 0.4.4, version confirmée par Redouane) ; **0.4.5 fenêtre console noire supprimée, 0.4.6 écran de chargement de la mise à jour et 0.4.7 fermeture fiable, préparées localement, non poussées, non validées** ; branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
+- **Dernière version validée chez Redouane : Pandia 0.5.3** (barre IINA poussée commit `872c4d0`, ouverte chez lui, jugée trop petite en 1080p) ; **0.5.4 échelle confort poussée commit `25c85e1`, test en attente à la reprise**. Jalons du 16 déc. : 0.4.3 audit mise à jour validée, 0.4.4 refactoring et **mise à jour automatique prouvée de bout en bout vers 01 h 26**, 0.4.5 console noire supprimée et rouverte chez lui, 0.4.6 écran panda validée en lecture, 0.4.7 fermeture fiable avec écran panda instantané et réouverture validés, design macOS ensembles 1 (0.5.0) et 2 (0.5.1) validés, ensemble 3 pilule (0.5.2) photographié puis remplacé par IINA. Branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
 - Pandia est un lecteur multimédia Windows pour MKV et MP4.
 - Technologie actuelle : **Rust + Slint + libmpv**.
 - Objectif principal : lecteur léger, fluide, beau, simple, capable de tourner sur le maximum de machines Windows modestes, avec très peu de RAM.
 - Design : épuré, inspiré d’Apple et de macOS, petit panda comme logo et mascotte.
 - Le 15 décembre 2026 à 18 h 07, Redouane a compilé et lancé la 0.3.3 depuis son HDD `D:\dev\Pandia`, ouvert son film comme avant et confirmé : **« tout est bon comme avant »**.
 - Redouane préfère pour l’instant continuer le développement depuis son HDD `D:\dev\Pandia`, plutôt que depuis la copie installée dans les programmes Windows.
-- La mise à jour automatique par le bouton est **prouvée de bout en bout** depuis `cargo run` (0.4.3 → 0.4.4 chez Redouane, 16 déc. 2026 vers 01 h 26). Reste à la prouver depuis la copie installée `%LOCALAPPDATA%\Programs\Pandia` si Redouane choisit ce mode un jour. Défaut repéré pendant ce test : fenêtre console noire visible pendant la compilation, corrigée en 0.4.5 préparée (subsystem graphique Windows en release).
+- La mise à jour automatique par le bouton est **prouvée de bout en bout** depuis `cargo run` (0.4.3 → 0.4.4 chez Redouane, 16 déc. 2026 vers 01 h 26). Reste à la prouver depuis la copie installée `%LOCALAPPDATA%\Programs\Pandia` si Redouane choisit ce mode un jour. Défaut repéré pendant ce test : fenêtre console noire visible pendant la compilation, corrigée en 0.4.5 (subsystem graphique Windows en release), puis écran panda 0.4.6 et fermeture fiable 0.4.7 validés chez Redouane.
 
-### Ce que Pandia sait faire en 0.4.4
+### Ce que Pandia sait faire (état 0.5.4, test de la barre en attente)
 
 - Lire les vidéos MKV et MP4 avec image et son.
 - Utiliser le décodage matériel quand il est disponible.
@@ -84,19 +84,20 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ### Limites connues
 
-- Miniatures au survol, glisser-déposer, chapitres, épisode suivant
-  automatique : préparés en 0.4.0, à prouver chez Redouane avec ses
-  vrais fichiers (second mpv invisible pour les miniatures, RAM à
-  remesurer).
+- Miniatures au survol et glisser-déposer : prouvés chez Redouane
+  le 16 déc. 2026 (0.4.3). Chapitres et épisode suivant automatique :
+  préparés en 0.4.0, encore à prouver en détail avec ses vrais
+  fichiers ; RAM du second mpv des miniatures à remesurer.
 - Affiche Clayface entière validée chez Redouane le 16 déc. 2026 en
   0.4.2, en haut à gauche et en Bibliothèque. Reste à observer sur
   d’autres films, séries et anime, et le comportement du micro-moteur
   DuckDuckGo dans la durée (blocage possible, renfort désactivable).
-- La mise à jour complète par le bouton reste à prouver formellement
-  de bout en bout : le 16 déc. 2026, après l’essai du bouton,
-  `git pull` répondait déjà « Already up to date », puis compilation
-  manuelle en 2 min 02 ; la relance automatique complète n’est donc
-  pas prouvée.
+- Mise à jour par le bouton prouvée plusieurs fois le 16 déc. 2026
+  (0.4.3 → 0.4.4, puis 0.4.5, 0.4.6, 0.4.7, 0.5.0, 0.5.1, 0.5.2,
+  0.5.3 rouvertes chez Redouane), avec écran panda dès la 0.4.7.
+  Échecs intermédiaires documentés : fermeture 60 s et ancienne
+  instance verrouillant l'exe, corrigés en 0.4.7. Reste à prouver
+  depuis la copie installée bureau.
 - Les mesures complètes de RAM, fluidité, démarrage et images perdues sur plusieurs films réels restent à faire.
 - La distribution future devra passer par un vrai installeur, sans demander aux utilisateurs de compiler le code.
 
@@ -1763,9 +1764,9 @@ Règle durable : toujours rapporter quelles IA ont répondu, quelles images et q
 
 À choisir avec Redouane, une étape à la fois :
 
-1. Prouver en détail chez Redouane : miniatures au survol, glisser-déposer, chapitres, épisode suivant automatique, et observer la cascade d’affiches sur d’autres films, séries et anime.
+1. **Reprise immédiate : tester la 0.5.4 chez Redouane** (clic Mettre à jour depuis la 0.5.3, capture barre en 1080p, petite fenêtre, plein écran, DPI si possible). Puis prouver en détail chapitres et épisode suivant automatique, et observer la cascade d’affiches sur d’autres films, séries et anime.
 2. Vérifier l’icône panda sur le bureau, la barre des tâches et l’explorateur, en tenant compte du cache d’icônes Windows.
-3. Valider les 0.4.5, 0.4.6 et 0.4.7 chez Redouane (clic Mettre à jour, réouverture, puis mise à jour suivante sans fenêtre console noire, avec écran de chargement panda complet overlay dès le clic puis fenêtre assistant jusqu'à 100 %, fermeture fiable prouvée : croix sans zombie, double lancement sans doublon, ancienne instance fermée en vérifié au journal) ; prouver un jour la mise à jour depuis la version installée bureau, journal à l’appui.
+3. Design macOS restant : ensemble 4 menus/états, ensemble 5 écran mise à jour/états système, ensemble 6 vérification finale (captures, DPI, vidéo claire/sombre, checklist, performance), chacun capture + test chez Redouane + validation + accord avant push. Prouver un jour la mise à jour depuis la version installée bureau, journal à l’appui.
 4. Décider si le lancement quotidien reste depuis le HDD ou passe au raccourci bureau installé.
 5. Surveiller le micro-moteur d’affiches DuckDuckGo dans la durée (blocage possible) ; il reste un renfort désactivable, jamais la seule source.
 6. Mesurer RAM, fluidité, démarrage, processeur, carte graphique et images perdues sur plusieurs films réels, y compris 4K.
@@ -1778,7 +1779,7 @@ Règle durable : toujours rapporter quelles IA ont répondu, quelles images et q
 
 ## 12. Résumé en une phrase
 
-Pandia est passé en deux jours d’une idée de lecteur Python à un lecteur Windows Rust + Slint + libmpv au design Apple et panda, validé en lecture réelle chez Redouane jusqu’à la 0.4.4 (affiche entière automatique sans compte ni clé, refactoring sans changement, mise à jour automatique prouvée de bout en bout : fermeture, compilation, réouverture toute seule), après avoir traversé les problèmes de design, de bibliothèque, d’affiches, de mise à jour prisonnière du groupe Cargo, de plantage à l’ouverture, d’icône Windows et de fenêtre console noire, avec une méthode durable : battle royale des IA gratuites, code propre, push seulement après accord, test réel avant de déclarer victoire.
+Pandia est passé en deux jours d’une idée de lecteur Python à un lecteur Windows Rust + Slint + libmpv au design Apple et panda, validé en lecture réelle chez Redouane jusqu’à la 0.5.3 (affiche entière automatique sans compte ni clé, refactoring sans changement, mise à jour automatique prouvée de bout en bout avec écran panda et fermeture fiable, design macOS ensembles 1-2 validés, barre IINA jugée trop petite puis recalibrée en 0.5.4 en attente de test), après avoir traversé les problèmes de design, de bibliothèque, d’affiches, de mise à jour prisonnière du groupe Cargo, de plantage à l’ouverture, d’icône Windows, de fenêtre console noire et d’instances invisibles, avec une méthode durable : battle royale des IA gratuites, code propre, push seulement après accord, test réel avant de déclarer victoire.
 
 
 ### 0.4.3 — gros audit mise à jour (16 décembre 2026, poussée et validée)
@@ -1830,7 +1831,7 @@ Seul défaut repéré par Redouane pendant le test, capture à l'appui :
 une fenêtre console noire visible (titre chemin `AppData`) pendant
 la compilation, corrigée en 0.4.5.
 
-### 0.4.5 préparée — fenêtre console noire supprimée (16 décembre 2026, non poussée)
+### 0.4.5 — fenêtre console noire supprimée (16 décembre 2026, poussée et rouverte chez Redouane)
 
 Demande de Redouane : faire disparaître la fenêtre noire aperçue
 pendant la mise à jour 0.4.3 → 0.4.4. Cause : sans attribut
@@ -1857,11 +1858,11 @@ l'assistant 0.4.4 console, fenêtre possible une dernière fois
 pendant cette compilation ; la 0.4.5 relancée et toutes les
 suivantes n'en montreront plus. Tests Linux : `cargo check` et
 `cargo test` verts, 72 tests passés, 2 ignorés Windows/DLL.
-**Non poussée, non validée chez Redouane** : test = clic Mettre à
-jour depuis la 0.4.4, réouverture en 0.4.5, film lisible, puis
-mise à jour suivante sans aucune fenêtre noire.
+**Poussée commit `2ae7106`** : première tentative échouée
+(fermeture 60 s, journal lu avec Redouane), deuxième réussie,
+réouverture en 0.4.5 confirmée, film lisible.
 
-### 0.4.6 préparée — écran de chargement de la mise à jour (16 décembre 2026, non poussée)
+### 0.4.6 — écran de chargement de la mise à jour (16 décembre 2026, poussée et validée en lecture)
 
 Demande : pendant la mise à jour, un bel écran de chargement
 façon Apple avec le panda et un pourcentage, au lieu d'attendre
@@ -1901,9 +1902,9 @@ rollback inchangés. Transition honnête : 0.4.5 → 0.4.6 pilotée
 par l'assistant 0.4.5, écran absent pendant cette mise à jour,
 visible dès la suivante. Tests Linux : `cargo check` et
 `cargo test` verts, 79 tests passés (+7), 2 ignorés.
-**Non poussée, non validée chez Redouane.**
+**Poussée commit `9c75419`** (asset panda en texte base64 après refus binaire du snapshot) ; installation mouvementée (ancienne instance verrouillant l'exe, fermeture manuelle), puis 0.4.6 validée chez Redouane : version, film image et son, affiche entière. Écran panda visible à la mise à jour suivante.
 
-### 0.4.7 préparée — fermeture fiable (16 décembre 2026, non poussée)
+### 0.4.7 — fermeture fiable (16 décembre 2026, poussée et validée)
 
 Demande : en finir avec « Pandia toujours ouvert après 60 s » et
 la première tentative de mise à jour échouée. Audit complet
@@ -1939,7 +1940,51 @@ validé contre la cible, handles RAII, ouverture en deux
 temps). Écran panda 0.4.6, couleurs, progression, rollback,
 journal, aucune console noire inchangés. Tests Linux :
 `cargo check`/`cargo test` verts, 85 passés (+6), 2 ignorés.
-Transition honnête : première installation 0.4.7 pilotée par
-l'ancien assistant, ancien protocole une dernière fois ;
-protocole complet dès la mise à jour suivante. **Non poussée,
-non validée chez Redouane.**
+**Poussée commit `c6f8cc6`, validée chez Redouane** : clic
+Mettre à jour depuis la 0.4.6, écran panda bleu apparu
+instantanément, barre et pourcentage smooth, réouverture toute
+seule en 0.4.7, film et affiche validés.
+
+
+### Clôture du 16 décembre 2026 — design macOS, barre IINA, reprise
+
+Après la 0.4.7, Redouane a donné une directive design macOS
+ambitieuse (géométrie macOS seulement, couleurs/fonds/dégradés/
+identité Pandia intacts et vérifiés par diff hexadécimal vide,
+typographie et icônes modifiables en esprit macOS, pas de feux
+tricolores, pas de flou sur vidéo, pilule jamais densifiée),
+plan en ensembles validé avant code :
+
+- **Ensemble 1 — 0.5.0** (commit `4521494`) : sidebar source-list
+  section LECTEUR, en-tête toolbar, accueil halo panda. **Validé
+  visuellement chez Redouane** (capture Hunter x Hunter, affiche
+  entière, couleurs intactes) ; vide bas de sidebar à équilibrer
+  plus tard.
+- **Ensemble 2 — 0.5.1** (commit `e1c84ca`) : Bibliothèque/
+  Favoris cartes r16, affiches r12 entières, cœur, progression,
+  bouton dossier. **Validé chez Redouane** (« c'est très bien on
+  continue »).
+- **Ensemble 3 — 0.5.2** (commit `73cc765`) : pilule lecteur
+  macOS même empreinte lisible, photographiée chez Redouane.
+  Redouane insatisfait ensuite : nouvelles directives, **pilule
+  remplacée par la reproduction de la barre flottante IINA 1.5.0**
+  (cotation exacte depuis le code source, `docs/COTATION_IINA.md`,
+  licence GPL-3.0, aucun code/asset copié, couleurs Pandia et
+  coins arrondis conservés, barre uniquement).
+- **0.5.3** (commit `872c4d0`) : barre IINA 460 × 67 centrée,
+  contrôles haut, progression bas, Audio en icône. Testée chez
+  Redouane en 1080p plein écran : **trop petite** (capture).
+- **0.5.4** (commit `25c85e1`) : échelle confort responsive
+  bornée, 635 × 92 en 1080p, plafond 1440p/4K, DPI sans double
+  scaling, clamp anti-débordement, rayon et couleurs inchangés,
+  85 tests verts. **Poussée, test chez Redouane en attente** :
+  il a arrêté la journée le 16 déc. à 05 h 51 avant le test.
+
+**Reprise demain, dans l'ordre** : 1) test 0.5.4 chez Redouane
+(clic Mettre à jour, capture, questions une par une : taille
+1080p, petite fenêtre, plein écran, DPI) ; 2) ensemble 4
+menus/états ; 3) ensemble 5 écran mise à jour/états système ;
+4) ensemble 6 vérification finale ; 5) prouver chapitres,
+épisode suivant et RAM du second mpv/miniatures sur vrais
+fichiers. Chaque ensemble : capture + test chez lui + validation
++ accord explicite avant push, directement sur `main`.

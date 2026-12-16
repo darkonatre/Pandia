@@ -2,39 +2,39 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
-## 0.5.4 — Barre IINA échelle confort responsive (préparée, non poussée)
+## 0.5.4 — Barre IINA échelle confort responsive (poussée, test en attente)
 
 - Diagnostic : la cotation 460 × 67 était appliquée comme taille figée en px logiques, donc trop petite en 1080p (boutons 28, icônes 16, temps 11).
 - La cotation devient l'unité de base : échelle bornée `clamp(min((largeur − 240) / 460, hauteur / 620), 0,78, 1,38)` en px logiques Slint. 720p : 534 × 78 ; 1080p : 635 × 92 (boutons 39, disque play 44, icônes 22, temps 15) ; plafond conservé en 1440p/4K, le DPI Windows multiplie les px logiques sans double scaling.
 - Proportions IINA conservées à toutes les échelles, centre absolu, clamp horizontal anti-débordement au resize, paliers compacts non rétrécis deux fois en petite fenêtre.
 - Rayon r20 strictement conservé et non scalé, couleurs Pandia strictement identiques (diff hexadécimal vide), barre uniquement.
-- Validation visuelle Redouane requise : 1080p, petite fenêtre, plein écran, DPI 125/150 %.
+- Poussée sur `main` après accord le 16 décembre 2026 (commit `25c85e1`). Test chez Redouane en attente à la reprise : 1080p, petite fenêtre, plein écran, DPI 125/150 %, capture.
 
-## 0.5.3 — Barre flottante 460 × 67 façon IINA (préparée, non poussée)
+## 0.5.3 — Barre flottante 460 × 67 façon IINA (poussée, trop petite en 1080p)
 
 - Décision Redouane : reproduction de la référence 460 × 67 malgré la densité, en remplacement de l'empreinte 92 px de la 0.5.2. Contrôles en haut, progression en bas, centre absolu symétrique −10/play/+10, volume permanent slider 70 à gauche, Suivant conditionnel en icône + Audio en icône égaliseur + sous-titres + vitesse + plein écran à droite, infobulles natives Slint, miniature de progression repositionnée sur la piste réelle.
 - Cotation complète dans `docs/COTATION_IINA.md` : mesures IINA v1.5.0 source/calculé/inconnu, avant/après, différences justifiées, licence GPL-3.0 — aucun code ni asset IINA copié, icônes originales Pandia aux proportions de la référence, coins arrondis r20 conservés.
 - Responsive px logiques/DPI : paliers 380/440, plancher 360, resserrement quand Suivant est visible, aucun recouvrement 360–460 avec/sans Suivant (calcul exhaustif). Slint uniquement, `main.rs` inchangé.
-- Couleurs Pandia strictement identiques, inventaire hexadécimal avant/après diff vide occurrences comprises (42 valeurs, 112 occurrences). 85 tests cargo verts côté Muse, 2 ignorés Windows/DLL. Validation visuelle Redouane requise avant push.
+- Couleurs Pandia strictement identiques, inventaire hexadécimal avant/après diff vide occurrences comprises (42 valeurs, 112 occurrences). 85 tests cargo verts côté Muse, 2 ignorés Windows/DLL. Poussée après accord (commit `872c4d0`), testée chez Redouane en 1080p plein écran : barre trop petite (capture), d'où l'échelle confort 0.5.4.
 
-## 0.5.2 — Design macOS, ensemble 3 pilule lecteur (préparée, non poussée)
+## 0.5.2 — Design macOS, ensemble 3 pilule lecteur (poussée, photographiée, remplacée par IINA)
 
 - Même empreinte lisible 92 px, jamais densifiée : jetons pilule centralisés, marges grille 16, centre −10/play/+10 espacé grille 8, groupe droit espacé 6.
 - Boutons r10, états hover/pressed complets (fond alpha existant, échelle 0,96 à l'appui, disque play 1,03 au survol, décalage optique Play), labels et temps en typographie du système de design.
 - Piste progression et volume épaissie au survol/glissement sans changer la géométrie, poignée grandie, miniature survol r12, reflet supérieur fin de la pilule.
-- Couleurs Pandia strictement identiques, inventaire hexadécimal avant/après diff vide, aucun flou sur la vidéo, fonctionnalités intactes (clic play/pause, double-clic plein écran, miniature, menus). 85 tests verts côté Muse, 2 ignorés Windows/DLL. Validation visuelle Redouane requise avant push.
+- Couleurs Pandia strictement identiques, inventaire hexadécimal avant/après diff vide, aucun flou sur la vidéo, fonctionnalités intactes (clic play/pause, double-clic plein écran, miniature, menus). 85 tests verts côté Muse, 2 ignorés Windows/DLL. Poussée après accord (commit `73cc765`), pilule photographiée chez Redouane, puis remplacée à sa demande par la barre IINA 0.5.3.
 
 ## 0.5.1 — Design macOS, ensemble 2 Bibliothèque/Favoris (validée chez Redouane)
 
 - Cartes-surface r16, affiches r12 entières en contain sur fond atténué, états hover/pressed, cœur favori vectoriel, progression capsule sur l'affiche.
 - En-tête Bibliothèque/Favoris hiérarchisé, bouton dossier r10 avec icône dossier, grille 176×304, affiche 150×225 ratio 2:3, cœur non-favori révélé au survol, progression 3–97 % espacements grille 8.
-- Couleurs Pandia strictement identiques, aucune nouvelle couleur, fonctionnalités intactes. 85 tests verts côté Muse, 2 ignorés Windows/DLL. Validation visuelle Redouane requise avant push.
+- Couleurs Pandia strictement identiques, aucune nouvelle couleur, fonctionnalités intactes. 85 tests verts côté Muse, 2 ignorés Windows/DLL. Poussée après accord (commit `e1c84ca`), validée chez Redouane (« c'est très bien on continue »).
 
 ## 0.5.0 — Design macOS, ensembles 0 et 1 (validée visuellement chez Redouane)
 
 - Fondation : jetons centralisés rayons/espacements/animations/typographie, inventaire couleurs avant/après identique.
 - Shell : sidebar source-list macOS (section LECTEUR, lignes r8, icône active accent existant, état appuyé), en-tête toolbar 64 px, accueil panda en halo, hiérarchie typographique Inter si présente sinon Segoe UI Variable/Segoe UI système documenté.
-- Aucune couleur modifiée, aucune densification, aucun flou sur vidéo, fonctionnalités intactes. 85 tests verts côté Muse, 2 ignorés Windows/DLL. Validation visuelle Redouane requise avant push.
+- Aucune couleur modifiée, aucune densification, aucun flou sur vidéo, fonctionnalités intactes. 85 tests verts côté Muse, 2 ignorés Windows/DLL. Poussée après accord (commit `4521494`), validée visuellement chez Redouane (capture sidebar/en-tête).
 
 ## Version Python (Python + PySide6 + libmpv)
 
@@ -374,7 +374,7 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
   une **fenêtre console noire** visible (titre chemin `AppData`)
   pendant la mise à jour. Corrigé en 0.4.5 ci-dessous.
 
-### 0.4.5 — Fenêtre console noire supprimée (16 décembre 2026, préparée)
+### 0.4.5 — Fenêtre console noire supprimée (16 décembre 2026, poussée et rouverte chez Redouane)
 - Cause : sans attribut `windows_subsystem`, l'exe Rust est en
   subsystem **console** ; lancé sans terminal parent (tâche
   planifiée de l'assistant de mise à jour, relance automatique,
@@ -402,11 +402,12 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
   compilation ; la 0.4.5 relancée, et toutes les suivantes,
   n'en montreront plus.
 - Tests Linux : `cargo check` et `cargo test` verts, 72 tests
-  passés, 2 ignorés Windows/DLL. **Non poussée, non validée chez
-  Redouane** : test = clic Mettre à jour, réouverture en 0.4.5,
-  puis mise à jour suivante sans aucune fenêtre noire.
+  passés, 2 ignorés Windows/DLL. Poussée après accord (commit
+  `2ae7106`) : première tentative échouée (fermeture 60 s),
+  deuxième réussie, réouverture en 0.4.5 confirmée chez Redouane,
+  film lisible.
 
-### 0.4.6 — Écran de chargement de la mise à jour (16 décembre 2026, préparée)
+### 0.4.6 — Écran de chargement de la mise à jour (16 décembre 2026, poussée et validée en lecture)
 - Fini l'attente devant rien : au clic **Mettre à jour**, un
   overlay plein cadre s'affiche instantanément dans le lecteur
   (carte bleu nuit `#101826` sur fond `#1d2a42`, jamais de noir,
@@ -447,11 +448,12 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
   en PNG généré ignoré par Git, identique octet pour octet.
 - Tests Linux : `cargo check` et `cargo test` verts, 79 tests
   passés (+7 monotonie/mapping/lissage/fermeture), 2 ignorés
-  Windows/DLL. **Non validée chez Redouane** : test
-  = clic Mettre à jour (overlay immédiat), puis mise à jour
-  suivante avec fenêtre panda et pourcentage jusqu'à 100 %.
+  Windows/DLL. Poussée après accord (commit `9c75419`) ;
+  installation mouvementée (ancienne instance verrouillant l'exe),
+  puis 0.4.6 validée chez Redouane : version, film, affiche
+  entière. Écran panda vu à la mise à jour suivante (0.4.7).
 
-### 0.4.7 — Fermeture fiable (16 décembre 2026, préparée)
+### 0.4.7 — Fermeture fiable (16 décembre 2026, poussée et validée)
 - Audit complet (`docs/CAHIER_FERMETURE.md`) : sortie normale
   coincée dans le détachement des DLL libmpv/GPU (fenêtre cachée
   zombie), teardown mpv hors contexte OpenGL courant et callback
@@ -497,5 +499,6 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
   contre la cible, handles RAII, ouverture en deux temps).
   Tests Linux : `cargo check` et `cargo test` verts, 85 tests
   passés (+6 identité/fermeture), 2 ignorés Windows/DLL.
-  **Non poussée, non validée chez Redouane** : croix, double
-  lancement, clic Mettre à jour, puis mise à jour suivante.
+  Poussée après accord (commit `c6f8cc6`), **validée chez
+  Redouane** : écran panda instantané au clic, barre smooth,
+  réouverture toute seule en 0.4.7, film et affiche validés.

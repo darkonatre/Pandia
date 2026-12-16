@@ -10,7 +10,7 @@ Pandia — *panda + média* — lit vos films et vidéos locales avec une interf
 inspirée d'Apple et de macOS, un petit panda comme mascotte, et une priorité
 constante : rester léger, même sur un PC portable modeste.
 
-**Version actuelle : 0.5.4** (barre façon IINA à échelle confort responsive préparée, en attente de validation visuelle ; ensembles macOS 1 et 2 validés) ·
+**Version actuelle : 0.5.4** (barre façon IINA à échelle confort responsive poussée, test chez Redouane en attente ; ensembles macOS 1 et 2 validés, barre IINA 0.5.3 jugée trop petite en 1080p) ·
 Rust + Slint + libmpv · Windows 10/11 64 bits
 
 </div>
@@ -41,8 +41,10 @@ simples mais datés. Pandia cherche le juste milieu :
   matériel quand il est disponible.
 - Titre propre du film en haut à gauche, avec affiche entière, année et
   durée — jamais le nom de fichier technique, jamais le genre.
-- Barre de contrôles flottante **460 × 67** façon IINA (cotation dans
-  `docs/COTATION_IINA.md`, couleurs et coins arrondis Pandia conservés) :
+- Barre de contrôles flottante façon IINA à échelle confort
+  responsive (cotation 460 × 67 en unité de base dans
+  `docs/COTATION_IINA.md`, **635 × 92 en 1080p**, plafond 1440p/4K,
+  couleurs et coins arrondis Pandia conservés) :
   - volume permanent à gauche, à glisser ;
   - recul et avance de **10 secondes** symétriques autour du play/pause
     central, arc animé autour du chiffre 10, sans trait sur le chiffre ;
@@ -192,7 +194,7 @@ de tests et la checklist de non-régression.
 - 📋 [**Cahier des charges**](docs/CAHIER_DES_CHARGES.md) — vision,
   exigences produit, design, performances et méthode de travail.
 - 🕘 [**Historique des versions**](docs/CHANGELOG.md) — de la première
-  version Python à Pandia 0.4.7.
+  version Python à Pandia 0.5.4.
 - 🚪 [**Fermeture fiable**](docs/CAHIER_FERMETURE.md) — audit et protocole
   de fermeture (0.4.7) : identité par handle, watchdog, instance unique.
 - 🎨 [**Design**](docs/design/README.md) — logo, références visuelles et
@@ -202,19 +204,16 @@ de tests et la checklist de non-régression.
 
 ## État du projet
 
-Pandia 0.4.4 a été validée en lecture réelle sous Windows le
-16 décembre 2026 (affiche automatique entière, miniature au survol,
-glisser-déposer), et la mise à jour complète par le bouton a été
-prouvée de bout en bout le même jour : fermeture, compilation,
-réouverture automatique en nouvelle version. La 0.4.5 préparée
-supprime la fenêtre console noire aperçue pendant cette mise à
-jour, la 0.4.6 préparée ajoute l'écran de chargement panda
-avec pourcentage pendant toute la mise à jour (visible dès la
-mise à jour qui suit son installation, l'assistant 0.4.5 ne le
-connaissant pas encore), et la 0.4.7 préparée rend la fermeture
-fiable de bout en bout (watchdog, identité de processus par
-handle, anciennes instances fermées en vérifié, instance
-unique ; protocole complet dès la mise à jour qui suit son
-installation, l'ancien assistant pilotant encore la première). Restent notamment à prouver en détail : chapitres, épisode
-suivant, et les mesures RAM/fluidité sur plusieurs films.
+Journée du 16 décembre 2026 : 0.4.3 audit mise à jour validée,
+0.4.4 refactoring et mise à jour automatique prouvée de bout en
+bout (fermeture, compilation, réouverture toute seule), 0.4.5
+fenêtre console noire supprimée, 0.4.6 écran de chargement
+panda, 0.4.7 fermeture fiable validée avec écran instantané,
+design macOS ensembles 1 (sidebar/en-tête) et 2
+(Bibliothèque/Favoris) validés chez Redouane, ensemble 3 pilule
+remplacé à sa demande par la barre flottante IINA 1.5.0
+(0.5.3, jugée trop petite en 1080p), recalibrée en 0.5.4 à
+échelle confort responsive, poussée et en attente de son test.
+Restent : menus/états, écran système, vérification finale, et à
+prouver en détail chapitres, épisode suivant et RAM.
 Détail complet dans [`ETAT_PROJET.md`](ETAT_PROJET.md).

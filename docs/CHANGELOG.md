@@ -2,6 +2,16 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.5.7 — Playlist et historique façon IINA
+
+- Validée à coder par Redouane le 16 décembre 2026 à 22 h 50, après le test réel de la 0.5.6 chez lui (bouton « À jour • 0.5.6 », délai « −0,2 s » propre).
+- Comportement IINA compris (SidebarPlaylistPane, HistoryWindowController, démélange 1.5, nom de chapitre sur le curseur) puis réécrit en Rust : sections Playlist et Historique dans la sidebar, panneau bibliothèque réutilisé, aucun écran doublon.
+- Playlist persistante éditable : ajouter le film en cours, réordonner ↑/↓, retirer, boucle, mélange/démélange (ordre d'origine restauré si rien n'a changé depuis le mélange), enchaînement automatique en fin de film prioritaire sur l'épisode suivant.
+- Historique cherchable : recherche instantanée en mémoire sur les entrées déjà listées, accents et casse ignorés, aucun rescan disque.
+- Nom du chapitre + temps au survol de la progression toujours affichés, même si les miniatures sont désactivées (carte réduite au libellé, image seulement si activée).
+- Couleurs/logo Pandia intacts : aucune valeur hexadécimale nouvelle. Conseil IA gratuit : Gemini, Groq, Z.AI répondus, NVIDIA NIM 503 transféré à OpenRouter `:free`, aucun paiement, aucun code privé envoyé.
+- **Poussée sur `main`** après validation explicite de Redouane le 16 décembre 2026 à 22 h 55 ; test chez lui ensuite, une question à la fois.
+
 ## 0.5.6 — Écran de mise à jour et états système façon IINA
 
 - Validée à coder par Redouane le 16 décembre 2026 à 22 h 34, après le test réel de la 0.5.5 chez lui (barre confort gardée, menu engrenage/clic droit identique, pistes audio avec coche, sous-titres français avec OSD, vitesse 1,5× cochée).

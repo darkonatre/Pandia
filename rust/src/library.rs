@@ -23,6 +23,8 @@ pub use embedded::embedded_poster;
 pub enum Section {
     Library,
     Favorites,
+    Playlist,
+    History,
 }
 
 impl Section {
@@ -30,6 +32,8 @@ impl Section {
         match name {
             "library" => Some(Section::Library),
             "favorites" => Some(Section::Favorites),
+            "playlist" => Some(Section::Playlist),
+            "history" => Some(Section::History),
             _ => None,
         }
     }
@@ -38,6 +42,8 @@ impl Section {
         match self {
             Section::Library => "Bibliothèque",
             Section::Favorites => "Favoris",
+            Section::Playlist => "Playlist",
+            Section::History => "Historique",
         }
     }
 }
@@ -454,6 +460,27 @@ fn list_section_inner(
                 found.push((path, source.into()));
             }
         }
+        // Playlist et historique : ordre stocké respecté tel quel
+        // (ordre choisi / plus récent d'abord), jamais retrié.
+        Section::Playlist | Section::History => {
+            let paths = if section == Section::Playlist {
+                &store.playlist
+            } else {
+                &store.history
+            };
+            for path in paths {
+                let path = PathBuf::from(path);
+                if !path.is_file() {
+                    continue;
+                }
+                let source = path
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| section.title().to_string());
+                found.push((path, source.into()));
+            }
+        }
     }
     // Favoris et reprises indexés une fois par clé normalisée :
     // sans cela, chaque film rescannait les deux listes en
@@ -496,6 +523,9 @@ fn list_section_inner(
         .enumerate()
         .map(|(i, path)| (path_key(path), i))
         .collect();
+    if matches!(section, Section::Playlist | Section::History) {
+        return entries;
+    }
     entries.sort_by(|a, b| {
         let rank = |e: &LibraryEntry| {
             history_rank.get(&path_key(&e.path)).copied().unwrap_or(usize::MAX)
@@ -509,6 +539,23 @@ fn list_section_inner(
         })
     });
     entries
+}
+
+/// Recherche historique/playlist : tous les mots de la requête
+/// doivent apparaître dans le titre ou le chemin, casse et
+/// accents ignorés (même normalisation que les chemins).
+pub fn entry_matches(entry: &LibraryEntry, query: &str) -> bool {
+    let query = path_key(query.trim());
+    if query.is_empty() {
+        return true;
+    }
+    let haystack = path_key(&format!(
+        "{} {} {}",
+        entry.title,
+        entry.title_detail.as_deref().unwrap_or(""),
+        entry.path
+    ));
+    query.split_whitespace().all(|word| haystack.contains(word))
 }
 
 /// Reprise utile : plus de 10 s regardées et pas quasi fini
@@ -535,6 +582,13 @@ pub struct Store {
     pub resume: Vec<(String, f64, f64)>,
     /// Historique : chemins ouverts, plus récent en premier (borné).
     pub history: Vec<String>,
+    /// Playlist éditable : ordre choisi par l'utilisateur (bornée).
+    pub playlist: Vec<String>,
+    /// Ordre d'avant mélange, pour démélanger si rien n'a changé
+    /// depuis (comportement IINA 1.5). Vide = pas mélangée.
+    pub playlist_original: Vec<String>,
+    /// Boucle playlist : repartir au début après le dernier.
+    pub playlist_loop: bool,
     /// Délais mémorisés par fichier : (chemin, sous-titres, audio).
     pub delays: Vec<(String, f64, f64)>,
     /// Miniatures au survol activées (désactivable, machine modeste).
@@ -550,6 +604,9 @@ impl Default for Store {
             favorites: Vec::new(),
             resume: Vec::new(),
             history: Vec::new(),
+            playlist: Vec::new(),
+            playlist_original: Vec::new(),
+            playlist_loop: false,
             delays: Vec::new(),
             thumbnails: true,
             poster_search: true,
@@ -563,6 +620,90 @@ impl Store {
         self.history.retain(|p| !same_path(p, path));
         self.history.insert(0, path.to_string());
         self.history.truncate(100);
+    }
+
+    /// Ajoute à la playlist (sans doublon, bornée). Toute
+    /// édition annule le démélange : l'ordre d'origine ne
+    /// correspond plus à la liste actuelle.
+    pub fn add_to_playlist(&mut self, path: &str) -> bool {
+        if self.playlist.iter().any(|p| same_path(p, path)) {
+            return false;
+        }
+        self.playlist.push(path.to_string());
+        self.playlist.truncate(500);
+        self.playlist_original.clear();
+        true
+    }
+
+    pub fn remove_from_playlist(&mut self, path: &str) -> bool {
+        let before = self.playlist.len();
+        self.playlist.retain(|p| !same_path(p, path));
+        if self.playlist.len() != before {
+            self.playlist_original.clear();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Déplace un élément d'un cran (-1/+1), borné aux extrémités.
+    pub fn move_in_playlist(&mut self, path: &str, delta: i32) -> bool {
+        let Some(index) = self.playlist.iter().position(|p| same_path(p, path))
+        else {
+            return false;
+        };
+        let target = index as i32 + delta;
+        if target < 0 || target as usize >= self.playlist.len() {
+            return false;
+        }
+        self.playlist.swap(index, target as usize);
+        self.playlist_original.clear();
+        true
+    }
+
+    pub fn playlist_shuffled(&self) -> bool {
+        !self.playlist_original.is_empty()
+    }
+
+    /// Mélange (Fisher-Yates, générateur xorshift local : aucune
+    /// dépendance, graine fournie par l'appelant) ou démélange
+    /// en restaurant l'ordre d'avant mélange. Renvoie le nouvel
+    /// état mélangé.
+    pub fn toggle_playlist_shuffle(&mut self, seed: u64) -> bool {
+        if self.playlist_shuffled() {
+            self.playlist = std::mem::take(&mut self.playlist_original);
+            return false;
+        }
+        if self.playlist.len() < 2 {
+            return false;
+        }
+        self.playlist_original = self.playlist.clone();
+        let mut state = seed | 1;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for i in (1..self.playlist.len()).rev() {
+            let j = (next() % (i as u64 + 1)) as usize;
+            self.playlist.swap(i, j);
+        }
+        true
+    }
+
+    /// Élément suivant de la playlist après `current` ; boucle
+    /// vers le premier si activée. None si absent ou dernier
+    /// sans boucle : l'appelant retombe sur l'épisode suivant.
+    pub fn next_in_playlist(&self, current: &str) -> Option<String> {
+        let index = self.playlist.iter().position(|p| same_path(p, current))?;
+        match self.playlist.get(index + 1) {
+            Some(next) => Some(next.clone()),
+            None if self.playlist_loop && self.playlist.len() > 1 => {
+                self.playlist.first().cloned()
+            }
+            None => None,
+        }
     }
 
     pub fn delays_for(&self, path: &str) -> (f64, f64) {
@@ -686,6 +827,13 @@ impl Store {
         };
         let history: Vec<String> =
             self.history.iter().map(|p| json_string(p)).collect();
+        let playlist: Vec<String> =
+            self.playlist.iter().map(|p| json_string(p)).collect();
+        let playlist_original: Vec<String> = self
+            .playlist_original
+            .iter()
+            .map(|p| json_string(p))
+            .collect();
         let delays: Vec<String> = self
             .delays
             .iter()
@@ -699,11 +847,14 @@ impl Store {
             })
             .collect();
         format!(
-            "{{\"library_dir\":{},\"favorites\":[{}],\"resume\":[{}],\"history\":[{}],\"delays\":[{}],\"thumbnails\":{},\"poster_search\":{}}}\n",
+            "{{\"library_dir\":{},\"favorites\":[{}],\"resume\":[{}],\"history\":[{}],\"playlist\":[{}],\"playlist_original\":[{}],\"playlist_loop\":{},\"delays\":[{}],\"thumbnails\":{},\"poster_search\":{}}}\n",
             library_dir,
             favorites.join(","),
             resume.join(","),
             history.join(","),
+            playlist.join(","),
+            playlist_original.join(","),
+            self.playlist_loop,
             delays.join(","),
             self.thumbnails,
             self.poster_search
@@ -747,6 +898,32 @@ impl Store {
                 }
             }
             store.history.truncate(100);
+        }
+        for (key, target, bound) in [
+            ("playlist", &mut store.playlist, 500usize),
+            ("playlist_original", &mut store.playlist_original, 500),
+        ] {
+            if let Some(Json::Array(items)) = value.get(key) {
+                for item in items {
+                    if let Json::String(path) = item {
+                        target.push(path.clone());
+                    }
+                }
+                target.truncate(bound);
+            }
+        }
+        // Démélange seulement si l'ordre d'origine correspond
+        // encore exactement à la playlist (même ensemble).
+        if store.playlist_original.len() != store.playlist.len()
+            || !store
+                .playlist_original
+                .iter()
+                .all(|p| store.playlist.iter().any(|q| same_path(p, q)))
+        {
+            store.playlist_original.clear();
+        }
+        if let Some(Json::Bool(enabled)) = value.get("playlist_loop") {
+            store.playlist_loop = *enabled;
         }
         if let Some(Json::Array(items)) = value.get("delays") {
             for item in items {
@@ -1211,6 +1388,57 @@ mod tests {
         assert_eq!(loaded.delays_for("d:/films/a.mkv"), (0.3, -0.1));
         assert!(!loaded.thumbnails);
         assert_eq!(loaded.history.len(), 2);
+        // Playlist : ajout sans doublon, déplacement, boucle,
+        // mélange/démélange, persistance.
+        let mut store = Store::default();
+        assert!(store.add_to_playlist("D:\\Films\\A.mkv"));
+        assert!(store.add_to_playlist("D:\\Films\\B.mkv"));
+        assert!(store.add_to_playlist("D:\\Films\\C.mkv"));
+        assert!(!store.add_to_playlist("d:/films/a.mkv"));
+        assert!(store.move_in_playlist("D:\\Films\\C.mkv", -1));
+        assert!(same_path(&store.playlist[1], "D:\\Films\\C.mkv"));
+        assert!(!store.move_in_playlist("D:\\Films\\A.mkv", -1));
+        assert_eq!(
+            store.next_in_playlist("D:\\Films\\A.mkv").as_deref(),
+            Some("D:\\Films\\C.mkv")
+        );
+        assert_eq!(store.next_in_playlist("D:\\Films\\B.mkv"), None);
+        store.playlist_loop = true;
+        assert_eq!(
+            store.next_in_playlist("D:\\Films\\B.mkv").as_deref(),
+            Some("D:\\Films\\A.mkv")
+        );
+        let original = store.playlist.clone();
+        assert!(store.toggle_playlist_shuffle(42));
+        assert!(store.playlist_shuffled());
+        let mut sorted = store.playlist.clone();
+        sorted.sort();
+        let mut expected = original.clone();
+        expected.sort();
+        assert_eq!(sorted, expected, "mélange = même ensemble");
+        assert!(!store.toggle_playlist_shuffle(7));
+        assert_eq!(store.playlist, original, "démélange restaure l'ordre");
+        assert!(store.toggle_playlist_shuffle(42));
+        assert!(store.remove_from_playlist("D:\\Films\\B.mkv"));
+        assert!(!store.playlist_shuffled(), "édition annule le démélange");
+        let loaded = Store::from_json(&store.to_json()).unwrap();
+        assert_eq!(loaded.playlist, store.playlist);
+        assert!(loaded.playlist_loop);
+        // Recherche : accents et casse ignorés, tous les mots.
+        let entry = LibraryEntry {
+            path: "D:\\Films\\Nuit à Paris.mkv".into(),
+            title: "Nuit à Paris".into(),
+            title_detail: Some("2024".into()),
+            detail: String::new(),
+            poster_path: None,
+            favorite: false,
+            resume: None,
+            progress: 0.0,
+        };
+        assert!(entry_matches(&entry, "nuit paris"));
+        assert!(entry_matches(&entry, "PARIS 2024"));
+        assert!(!entry_matches(&entry, "nuit lyon"));
+        assert!(entry_matches(&entry, "  "));
         // Ancien JSON sans les nouveaux champs : valeurs par défaut.
         let old = Store::from_json("{\"favorites\":[],\"resume\":[]}").unwrap();
         assert!(old.thumbnails && old.history.is_empty());

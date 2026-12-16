@@ -1,10 +1,20 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 16 décembre 2026 (soir, 0.5.5 testée chez Redouane, 0.5.6 poussée après validation de Redouane à 22 h 40)
+Dernière mise à jour : 16 décembre 2026 (soir, 0.5.6 validée chez Redouane, 0.5.7 playlist/historique poussée après validation de Redouane à 22 h 55)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
+
+---
+
+## Reprise — 16 décembre 2026 soir : 0.5.6 validée chez Redouane, 0.5.7 poussée
+
+- **Test 0.5.6 chez Redouane réussi le 16 décembre 2026 au soir** : bouton « À jour • 0.5.6 » vu en capture, ligne de délai « −0,2 s » propre à droite. Redouane a ensuite validé à 22 h 50 le morceau playlist et historique façon IINA.
+- **0.5.7 poussée sur `main` après validation explicite de Redouane le 16 décembre 2026 à 22 h 55** (tête avant push `09e2567` vérifiée) : sections Playlist et Historique dans la sidebar réutilisant le panneau bibliothèque existant ; playlist persistante éditable (ajouter le film en cours, ↑/↓ réordonner, retirer, boucle, mélange/démélange restaurant l'ordre d'origine si rien n'a changé depuis, comme IINA 1.5), enchaînement automatique playlist prioritaire sur l'épisode suivant en fin de film ; historique cherchable (recherche en mémoire, accents/casse ignorés, aucun rescan) ; nom du chapitre + temps au survol de la progression toujours affichés, même miniatures coupées (carte réduite au libellé). Comportement IINA compris (SidebarPlaylistPane 40 fonctions, HistoryWindowController 26, analyse Ghidra) puis réécrit en Rust, aucun code Mac copié.
+- Optimisation : un seul panneau et un seul modèle d'entrées réutilisés, filtre recherche sur entrées déjà listées, aucun polling, mélange Fisher-Yates local sans dépendance, bornes playlist 500 / historique 100. Aucune valeur de couleur nouvelle (occurrences de teintes existantes seulement), logo intact.
+- Conseil IA gratuit à rôles distincts, brief public, aucun code privé, aucun paiement : Gemini (architecture), Groq (UX historique), Z.AI (cas limites) répondus ; NVIDIA NIM HTTP 503, rôle performance transféré à OpenRouter `:free` répondu. Retenus : ordre canonique + démélange, recherche locale, chapitre au survol par position. Rejetés : playlist native libmpv comme vérité, SQLite/FTS, snap chapitre au relâchement.
+- **En attente** : test 0.5.7 chez Redouane, une question à la fois.
 
 ---
 

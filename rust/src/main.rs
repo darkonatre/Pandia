@@ -864,12 +864,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
     app.set_thumbnails_enabled(store.borrow().thumbnails);
     app.set_poster_search_enabled(store.borrow().poster_search);
+    app.set_playlist_loop(store.borrow().playlist_loop);
+    app.set_playlist_shuffled(store.borrow().playlist_shuffled());
     // Arc<Mutex> : le résultat du scan revient par
     // invoke_from_event_loop, qui exige des captures Send.
     let library_entries: std::sync::Arc<std::sync::Mutex<Vec<library::LibraryEntry>>> =
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let scan_generation: std::sync::Arc<std::sync::Mutex<u64>> =
         std::sync::Arc::new(std::sync::Mutex::new(0));
+    // Entrées complètes de la section, avant filtre recherche :
+    // taper dans la recherche ne rescane jamais le disque.
+    let section_entries: std::sync::Arc<std::sync::Mutex<Vec<library::LibraryEntry>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
 
     // libmpv est optionnel au démarrage : sans DLL, le lecteur s'affiche
     // quand même et le statut explique quoi faire (voir README).
@@ -1677,11 +1683,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ui = ui.clone();
         let store = store.clone();
         let library_entries = library_entries.clone();
+        let section_entries = section_entries.clone();
         let scan_generation = scan_generation.clone();
         let weak = app.as_weak();
         move |name: String| {
             let Some(app) = weak.upgrade() else { return };
             app.set_section(name.clone().into());
+            app.set_search_query("".into());
             app.set_menu_open(false);
             ui.borrow_mut().wake(&app);
             if name == "now" {
@@ -1717,6 +1725,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_library_status("Analyse des dossiers…".into());
             app.set_library_items(library_model(&[]));
             *library_entries.lock().unwrap() = Vec::new();
+            *section_entries.lock().unwrap() = Vec::new();
             let generation = {
                 let mut current = scan_generation.lock().unwrap();
                 *current += 1;
@@ -1725,6 +1734,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let store_snapshot = store.borrow().clone();
             let weak = weak.clone();
             let library_entries = library_entries.clone();
+            let section_entries = section_entries.clone();
             let scan_generation = scan_generation.clone();
             std::thread::spawn(move || {
                 let entries = library::list_section(section, &store_snapshot);
@@ -1735,6 +1745,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(app) = weak.upgrade() {
                         app.set_library_status(logic::library_status(entries.len()).into());
                         app.set_library_items(library_model(&entries));
+                        *section_entries.lock().unwrap() = entries.clone();
                         *library_entries.lock().unwrap() = entries;
                     }
                 });
@@ -1863,6 +1874,121 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // Recherche playlist/historique : filtre en mémoire sur les
+    // entrées déjà listées, aucun rescan, accents ignorés.
+    {
+        let library_entries = library_entries.clone();
+        let section_entries = section_entries.clone();
+        let weak = app.as_weak();
+        app.on_search_changed(move |query| {
+            let Some(app) = weak.upgrade() else { return };
+            let filtered: Vec<library::LibraryEntry> = section_entries
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|entry| library::entry_matches(entry, query.as_str()))
+                .cloned()
+                .collect();
+            app.set_library_status(logic::library_status(filtered.len()).into());
+            app.set_library_items(library_model(&filtered));
+            *library_entries.lock().unwrap() = filtered;
+        });
+    }
+    // Playlist éditable : ajout du film en cours, réordonner,
+    // retirer, boucle, mélange/démélange. État persisté dans le
+    // store, liste relue depuis le store après chaque édition.
+    {
+        let store = store.clone();
+        let store_path = store_path.clone();
+        let ui = ui.clone();
+        let library_entries = library_entries.clone();
+        let section_entries = section_entries.clone();
+        let scan_generation = scan_generation.clone();
+        let weak = app.as_weak();
+        app.on_playlist_action(move |action, index| {
+            let Some(app) = weak.upgrade() else { return };
+            *scan_generation.lock().unwrap() += 1;
+            let path = library_entries
+                .lock()
+                .unwrap()
+                .get(index.max(0) as usize)
+                .map(|entry| entry.path.clone());
+            let current = ui.borrow().current_path.clone();
+            let notice = {
+                let mut store = store.borrow_mut();
+                match action.as_str() {
+                    "add-current" => match current {
+                        Some(path) if store.add_to_playlist(&path) => {
+                            "Ajouté à la playlist".to_string()
+                        }
+                        Some(_) => "Déjà dans la playlist".to_string(),
+                        None => "Ouvrez d'abord un film".to_string(),
+                    },
+                    "up" => {
+                        if let Some(path) = &path {
+                            store.move_in_playlist(path, -1);
+                        }
+                        String::new()
+                    }
+                    "down" => {
+                        if let Some(path) = &path {
+                            store.move_in_playlist(path, 1);
+                        }
+                        String::new()
+                    }
+                    "remove" => {
+                        if let Some(path) = &path {
+                            store.remove_from_playlist(path);
+                        }
+                        String::new()
+                    }
+                    "loop" => {
+                        store.playlist_loop = !store.playlist_loop;
+                        if store.playlist_loop {
+                            "Boucle playlist activée".to_string()
+                        } else {
+                            "Boucle playlist désactivée".to_string()
+                        }
+                    }
+                    "shuffle" => {
+                        let seed = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_nanos() as u64)
+                            .unwrap_or(1);
+                        if store.toggle_playlist_shuffle(seed) {
+                            "Playlist mélangée".to_string()
+                        } else {
+                            "Playlist démélangée".to_string()
+                        }
+                    }
+                    _ => String::new(),
+                }
+            };
+            save_store(&store.borrow(), &store_path);
+            app.set_playlist_loop(store.borrow().playlist_loop);
+            app.set_playlist_shuffled(store.borrow().playlist_shuffled());
+            if app.get_section().as_str() == "playlist" {
+                let entries = library::list_section(
+                    library::Section::Playlist,
+                    &store.borrow(),
+                );
+                let query = app.get_search_query().to_string();
+                let filtered: Vec<library::LibraryEntry> = entries
+                    .iter()
+                    .filter(|entry| library::entry_matches(entry, &query))
+                    .cloned()
+                    .collect();
+                app.set_library_status(logic::library_status(filtered.len()).into());
+                app.set_library_items(library_model(&filtered));
+                *section_entries.lock().unwrap() = entries;
+                *library_entries.lock().unwrap() = filtered;
+            }
+            if !notice.is_empty() {
+                show_osd(&app, &mut ui.borrow_mut(), notice);
+            }
+        });
+    }
+
     // Survol de la progression : libellé immédiat, miniature
     // demandée par le tick après 250 ms de survol stable.
     {
@@ -1872,7 +1998,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.on_seek_hover(move |ratio, on| {
             let Some(app) = weak.upgrade() else { return };
             let mut ui = ui.borrow_mut();
-            if !on || !app.get_thumbnails_enabled() || app.get_duration() <= 0.0 {
+            if !on || app.get_duration() <= 0.0 {
                 ui.thumb_hover = None;
                 ui.thumb_bucket = None;
                 thumb_generation.fetch_add(1, Ordering::AcqRel);
@@ -1900,7 +2026,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .into(),
             );
             app.set_thumb_visible(true);
-            ui.thumb_hover = Some((position, Instant::now()));
+            // Nom du chapitre + temps toujours affichés au survol
+            // (IINA 1.5) ; la miniature, elle, reste optionnelle.
+            ui.thumb_hover = if app.get_thumbnails_enabled() {
+                Some((position, Instant::now()))
+            } else {
+                None
+            };
         });
     }
 
@@ -2840,8 +2972,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     seek_hold_target,
                     app.get_duration() as f64,
                 ) {
-                    // Épisode suivant automatique dans le même dossier.
-                    let next = ui.borrow().next_episode.clone();
+                    // Playlist d'abord (ordre choisi, boucle
+                    // éventuelle), sinon épisode suivant du dossier.
+                    let playlist_next = ui
+                        .borrow()
+                        .current_path
+                        .as_deref()
+                        .and_then(|current| {
+                            store.borrow().next_in_playlist(current)
+                        })
+                        .filter(|next| std::path::Path::new(next).is_file());
+                    let from_playlist = playlist_next.is_some();
+                    let next = playlist_next
+                        .or_else(|| ui.borrow().next_episode.clone());
                     if let Some(next) = next {
                         if let Some(path) = ui.borrow().current_path.clone() {
                             store.borrow_mut().clear_resume(&path);
@@ -2852,7 +2995,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             show_osd(
                                 &app,
                                 &mut ui.borrow_mut(),
-                                "Épisode suivant".to_string(),
+                                if from_playlist {
+                                    "Playlist : suivant".to_string()
+                                } else {
+                                    "Épisode suivant".to_string()
+                                },
                             );
                         }
                         return;

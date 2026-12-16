@@ -57,6 +57,8 @@ component Icon inherits Rectangle {
         kind == "heart" ? "M12 20s-7.5-4.6-9.3-9A5 5 0 0 1 12 6.4 5 5 0 0 1 21.3 11C19.5 15.4 12 20 12 20z" :
         kind == "folder" ? "M3.5 6.5A1.5 1.5 0 0 1 5 5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9v8A1.5 1.5 0 0 1 19 18.5H5A1.5 1.5 0 0 1 3.5 17z" :
         kind == "now" ? "M12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM10.2 9.2l5 2.8-5 2.8z" :
+        kind == "playlist" ? "M4 6h13M4 12h13M4 18h8M19 15l5 3-5 3z" :
+        kind == "history" ? "M12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM12 8v4.5l3 1.8" :
         kind == "gear" ? "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 3.5v2.6M12 17.9v2.6M3.5 12h2.6M17.9 12h2.6M6 6l1.8 1.8M16.2 16.2L18 18M18 6l-1.8 1.8M7.8 16.2L6 18" :
         "M0 0";
     Path {
@@ -370,6 +372,30 @@ component MenuBackRow inherits MenuRow {
 component MenuHeader inherits Text {
     color: #93a3b8; font-size: 12px; font-weight: 700;
     height: 24px; vertical-alignment: center;
+}
+
+// Bouton-pastille des panneaux (playlist) : une définition,
+// couleurs existantes seulement, état actif accent Pandia.
+component PanelChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked;
+    height: 40px; border-radius: 10px;
+    background: touch.pressed ? #3b9bff26
+        : root.active ? #3b9bff33
+        : touch.has-hover ? #ffffff26 : #ffffff14;
+    border-width: 1px;
+    border-color: root.active ? #3b9bff66 : #ffffff2e;
+    animate background { duration: Design.anim-hover; easing: ease-out; }
+    Text {
+        text: root.label; color: white;
+        font-size: 13.5px; font-weight: 600;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
 }
 
 component SidebarItem inherits Rectangle {
@@ -747,6 +773,9 @@ export component AppWindow inherits Window {
     in property <string> library-status: "";
     in property <string> library-folder: "";
     in property <[LibraryItem]> library-items;
+    in-out property <string> search-query: "";
+    in-out property <bool> playlist-loop: false;
+    in-out property <bool> playlist-shuffled: false;
     in-out property <string> update-status: "";
     in-out property <bool> update-busy: false;
     in-out property <string> update-state: "idle";
@@ -877,6 +906,8 @@ export component AppWindow inherits Window {
     callback toggle-thumbnails;
     callback toggle-poster-search;
     callback seek-hover(float, bool);
+    callback search-changed(string);
+    callback playlist-action(string, int);
 
     pure function fmt(seconds: float) -> string {
         let total = max(0, floor(seconds));
@@ -1055,6 +1086,8 @@ export component AppWindow inherits Window {
                     SidebarItem { icon: "now"; label: "En cours"; selected: root.section == "now"; clicked => { root.select-section("now"); } }
                     SidebarItem { icon: "library"; label: "Bibliothèque"; selected: root.section == "library"; clicked => { root.select-section("library"); } }
                     SidebarItem { icon: "heart"; label: "Favoris"; selected: root.section == "favorites"; clicked => { root.select-section("favorites"); } }
+                    SidebarItem { icon: "playlist"; label: "Playlist"; selected: root.section == "playlist"; clicked => { root.select-section("playlist"); } }
+                    SidebarItem { icon: "history"; label: "Historique"; selected: root.section == "history"; clicked => { root.select-section("history"); } }
                     Rectangle { }
                     if root.notice != "" && root.playing: Text {
                         text: root.notice; color: #93a3b8; font-size: 13px;
@@ -1374,7 +1407,87 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
-                    Flickable {
+                    if root.section == "playlist" || root.section == "history": HorizontalLayout {
+                        spacing: 10px;
+                        Rectangle {
+                            width: 320px; height: 40px; border-radius: 10px;
+                            background: #ffffff14;
+                            border-width: 1px; border-color: #ffffff2e;
+                            if root.search-query == "": Text {
+                                text: "Rechercher…"; color: #93a3b8;
+                                font-size: 13.5px;
+                                x: 14px; vertical-alignment: center;
+                            }
+                            search-input := TextInput {
+                                x: 14px; width: parent.width - 28px;
+                                height: 100%;
+                                text <=> root.search-query;
+                                color: white; font-size: 13.5px;
+                                vertical-alignment: center;
+                                edited => { root.search-changed(self.text); }
+                            }
+                        }
+                        if root.section == "playlist": PanelChip {
+                            label: "Ajouter le film en cours"; width: 196px;
+                            clicked => { root.playlist-action("add-current", -1); }
+                        }
+                        if root.section == "playlist": PanelChip {
+                            label: root.playlist-loop ? "Boucle : oui" : "Boucle : non";
+                            width: 132px; active: root.playlist-loop;
+                            clicked => { root.playlist-action("loop", -1); }
+                        }
+                        if root.section == "playlist": PanelChip {
+                            label: root.playlist-shuffled ? "Démélanger" : "Mélanger";
+                            width: 132px; active: root.playlist-shuffled;
+                            clicked => { root.playlist-action("shuffle", -1); }
+                        }
+                        Rectangle { }
+                    }
+                    if root.section == "playlist": Flickable {
+                        content-width: self.width;
+                        content-height: root.library-items.length * 56px;
+                        for item[i] in root.library-items: Rectangle {
+                            y: i * 56px; width: parent.width; height: 52px;
+                            border-radius: Design.radius-card;
+                            background: row-touch.has-hover ? #ffffff14 : transparent;
+                            HorizontalLayout {
+                                padding-left: 16px; padding-right: 8px; spacing: 8px;
+                                Text {
+                                    text: (i + 1) + "  ·  " + item.title
+                                        + (item.title-detail != "" ? "  ·  " + item.title-detail : "");
+                                    color: white; font-size: 14px; font-weight: 600;
+                                    vertical-alignment: center; overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                Text {
+                                    text: item.detail; color: #93a3b8;
+                                    font-size: 12.5px; vertical-alignment: center;
+                                }
+                                PanelChip {
+                                    label: "↑"; width: 44px;
+                                    clicked => { root.playlist-action("up", i); }
+                                }
+                                PanelChip {
+                                    label: "↓"; width: 44px;
+                                    clicked => { root.playlist-action("down", i); }
+                                }
+                                PanelChip {
+                                    label: "Retirer"; width: 84px;
+                                    clicked => { root.playlist-action("remove", i); }
+                                }
+                            }
+                            row-touch := TouchArea {
+                                x: 0px; width: parent.width - 228px; height: 100%;
+                                mouse-cursor: pointer;
+                                clicked => { root.open-library-item(i); }
+                            }
+                        }
+                        if root.library-items.length == 0: Text {
+                            text: "Playlist vide : ajoutez le film en cours, puis réordonnez avec ↑ ↓.";
+                            color: #93a3b8; font-size: 13.5px;
+                        }
+                    }
+                    if root.section != "playlist": Flickable {
                         content-width: self.width;
                         content-height: library-panel.rows * 304px;
                         for item[i] in root.library-items: LibraryCard {
@@ -1408,11 +1521,13 @@ export component AppWindow inherits Window {
 
             // Miniature au survol de la progression, au-dessus de la pilule.
             if root.playing && root.thumb-visible && root.bars-visible: Rectangle {
-                width: 176px; height: 118px; border-radius: Design.radius-card; clip: true;
+                width: 176px;
+                height: root.has-thumb-image ? 118px : 36px;
+                border-radius: Design.radius-card; clip: true;
                 x: clamp(root.pill-x + root.pill-track-x
                     + (root.pill-seek-slider-w - 16px) * root.thumb-ratio - 88px,
                     216px, parent.width - 184px);
-                y: root.pill-top - 126px;
+                y: root.pill-top - (root.has-thumb-image ? 126px : 44px);
                 background: #10141ce6;
                 border-width: 1px; border-color: #ffffff40;
                 if root.has-thumb-image: Image {
@@ -1423,7 +1538,8 @@ export component AppWindow inherits Window {
                     text: root.thumb-label; color: white;
                     font-size: 13px; font-weight: 700;
                     horizontal-alignment: center;
-                    y: 96px; width: 100%; height: 20px;
+                    y: root.has-thumb-image ? 96px : 8px;
+                    width: 100%; height: 20px; overflow: elide;
                 }
             }
 

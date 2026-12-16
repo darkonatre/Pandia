@@ -7,6 +7,17 @@
 //!
 //! Usage : `cargo run --release -- [chemin\vers\video.mkv]`
 
+// Release = application graphique Windows, jamais de fenêtre
+// console noire : sans cet attribut, l'exe est en subsystem
+// console et Windows lui alloue une console visible quand il est
+// lancé sans terminal parent (tâche planifiée de l'assistant de
+// mise à jour, relance automatique, double-clic). L'assistant de
+// mise à jour étant une copie de ce même exe, il hérite du
+// correctif. Debug garde la console pour les diagnostics.
+// Contrepartie assumée en release : println/panics invisibles,
+// le journal %TEMP%\pandia-update.log fait foi.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use pandia_prototype::{library, logic, mpv, posters, update};
 
 use std::cell::RefCell;

@@ -329,4 +329,45 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
   1 623 → 1 309 lignes) ; commentaires périmés corrigés.
 - Zones à risque intactes : `update.rs`, `mpv.rs`, design Slint.
 - Tests Linux : `cargo check` et `cargo test` verts, 72 tests passés,
-  2 ignorés Windows/DLL. **Non poussée, non validée chez Redouane.**
+  2 ignorés Windows/DLL.
+- Poussée sur `main` après accord (commit `a3923e6`). **Vrai test
+  bouton Mettre à jour réussi chez Redouane le 16 décembre 2026
+  vers 01 h 26** : depuis la 0.4.3 ouverte, clic **Mettre à jour**,
+  Pandia s'est fermée, a compilé, puis **s'est rouverte toute
+  seule en 0.4.4**, version confirmée par Redouane. La mise à
+  jour automatique de bout en bout est enfin prouvée.
+- Défaut repéré par Redouane pendant ce test, capture à l'appui :
+  une **fenêtre console noire** visible (titre chemin `AppData`)
+  pendant la mise à jour. Corrigé en 0.4.5 ci-dessous.
+
+### 0.4.5 — Fenêtre console noire supprimée (16 décembre 2026, préparée)
+- Cause : sans attribut `windows_subsystem`, l'exe Rust est en
+  subsystem **console** ; lancé sans terminal parent (tâche
+  planifiée de l'assistant de mise à jour, relance automatique,
+  double-clic), Windows lui alloue une console noire visible.
+  L'assistant étant une copie temporaire du même exe, il montrait
+  la même fenêtre pendant toute la compilation.
+- Correctif à la source, idiome Slint documenté :
+  `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`
+  en tête de `main.rs`. Release = application graphique, aucune
+  console quel que soit le lanceur ; debug garde la console pour
+  les diagnostics. Aucun design, aucune fonction, aucun
+  comportement changé ; le protocole de mise à jour prouvé en
+  0.4.3 → 0.4.4 est intact.
+- Audit de tous les lancements de processus : enfants console
+  (git, cargo, schtasks, powershell, tasklist, taskkill) déjà en
+  `CREATE_NO_WINDOW` seul ; entrée standard explicitement coupée
+  (`Stdio::null`) pour git/cargo ; lancement détaché de
+  l'assistant/relance inchangé (`CREATE_NO_WINDOW` y serait
+  ignoré par Windows, combiné à `DETACHED_PROCESS`).
+- Contrepartie assumée : en release, messages console et panics
+  invisibles ; le journal `%TEMP%\pandia-update.log` fait foi.
+- Transition honnête : la mise à jour 0.4.4 → 0.4.5 sera encore
+  pilotée par l'assistant 0.4.4 (console), la fenêtre noire peut
+  donc apparaître **une dernière fois** pendant cette
+  compilation ; la 0.4.5 relancée, et toutes les suivantes,
+  n'en montreront plus.
+- Tests Linux : `cargo check` et `cargo test` verts, 72 tests
+  passés, 2 ignorés Windows/DLL. **Non poussée, non validée chez
+  Redouane** : test = clic Mettre à jour, réouverture en 0.4.5,
+  puis mise à jour suivante sans aucune fenêtre noire.

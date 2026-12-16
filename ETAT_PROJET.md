@@ -10,16 +10,16 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ## 1. État actuel
 
-- **Version validée chez Redouane : Pandia 0.4.3** (poussée sur `main` le 16 déc. 2026, commit `66c2549`, lancée chez lui après fermeture de l'ancienne instance qui verrouillait l'exe : version, affiche Clayface entière, son, avance/recul, miniature au survol et glisser-déposer Explorateur validés par lui le 16 déc. 2026 à 01 h 08) ; **0.4.4 refactoring préparée localement, non poussée, non validée** ; branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
+- **Version validée chez Redouane : Pandia 0.4.4** (refactoring poussé sur `main` après accord le 16 déc. 2026, commit `a3923e6` ; **mise à jour automatique prouvée de bout en bout chez lui le 16 déc. 2026 vers 01 h 26** : depuis la 0.4.3 ouverte, clic **Mettre à jour**, Pandia s'est fermée, a compilé, puis s'est rouverte toute seule en 0.4.4, version confirmée par Redouane) ; **0.4.5 fenêtre console noire supprimée, préparée localement, non poussée, non validée** ; branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
 - Pandia est un lecteur multimédia Windows pour MKV et MP4.
 - Technologie actuelle : **Rust + Slint + libmpv**.
 - Objectif principal : lecteur léger, fluide, beau, simple, capable de tourner sur le maximum de machines Windows modestes, avec très peu de RAM.
 - Design : épuré, inspiré d’Apple et de macOS, petit panda comme logo et mascotte.
 - Le 15 décembre 2026 à 18 h 07, Redouane a compilé et lancé la 0.3.3 depuis son HDD `D:\dev\Pandia`, ouvert son film comme avant et confirmé : **« tout est bon comme avant »**.
 - Redouane préfère pour l’instant continuer le développement depuis son HDD `D:\dev\Pandia`, plutôt que depuis la copie installée dans les programmes Windows.
-- La mise à jour automatique par le bouton existe, mais sa preuve complète de bout en bout depuis une version installée reste à faire.
+- La mise à jour automatique par le bouton est **prouvée de bout en bout** depuis `cargo run` (0.4.3 → 0.4.4 chez Redouane, 16 déc. 2026 vers 01 h 26). Reste à la prouver depuis la copie installée `%LOCALAPPDATA%\Programs\Pandia` si Redouane choisit ce mode un jour. Défaut repéré pendant ce test : fenêtre console noire visible pendant la compilation, corrigée en 0.4.5 préparée (subsystem graphique Windows en release).
 
-### Ce que Pandia sait faire en 0.4.2
+### Ce que Pandia sait faire en 0.4.4
 
 - Lire les vidéos MKV et MP4 avec image et son.
 - Utiliser le décodage matériel quand il est disponible.
@@ -1748,7 +1748,7 @@ Règle durable : toujours rapporter quelles IA ont répondu, quelles images et q
 - Ne pas fermer les autres programmes de Redouane sans accord, même pour libérer de la mémoire graphique.
 - Ne pas supprimer ni réorganiser `D:\dev`.
 - Ne pas mélanger le dépôt Pandia et l’ancien dépôt de tâches AgentIA.
-- Ne pas déclarer la mise à jour automatique complètement validée avant une vraie mise à jour réussie de bout en bout depuis une version installée.
+- Mise à jour automatique validée de bout en bout depuis `cargo run` le 16 déc. 2026 (0.4.3 → 0.4.4) ; ne pas la déclarer validée depuis la copie installée bureau avant un vrai test dans ce mode.
 - Ne pas déclarer une fonction terminée avant test réel chez Redouane.
 
 ---
@@ -1759,7 +1759,7 @@ Règle durable : toujours rapporter quelles IA ont répondu, quelles images et q
 
 1. Prouver en détail chez Redouane : miniatures au survol, glisser-déposer, chapitres, épisode suivant automatique, et observer la cascade d’affiches sur d’autres films, séries et anime.
 2. Vérifier l’icône panda sur le bureau, la barre des tâches et l’explorateur, en tenant compte du cache d’icônes Windows.
-3. Prouver une mise à jour complète par le bouton depuis la version installée, journal à l’appui.
+3. Valider la 0.4.5 chez Redouane (clic Mettre à jour, réouverture, puis mise à jour suivante sans fenêtre console noire) ; prouver un jour la mise à jour depuis la version installée bureau, journal à l’appui.
 4. Décider si le lancement quotidien reste depuis le HDD ou passe au raccourci bureau installé.
 5. Surveiller le micro-moteur d’affiches DuckDuckGo dans la durée (blocage possible) ; il reste un renfort désactivable, jamais la seule source.
 6. Mesurer RAM, fluidité, démarrage, processeur, carte graphique et images perdues sur plusieurs films réels, y compris 4K.
@@ -1772,7 +1772,7 @@ Règle durable : toujours rapporter quelles IA ont répondu, quelles images et q
 
 ## 12. Résumé en une phrase
 
-Pandia est passé en deux jours d’une idée de lecteur Python à un lecteur Windows Rust + Slint + libmpv au design Apple et panda, validé en lecture réelle chez Redouane jusqu’à la 0.4.2 (affiche entière automatique sans compte ni clé), après avoir traversé les problèmes de design, de bibliothèque, d’affiches, de mise à jour prisonnière du groupe Cargo, de plantage à l’ouverture et d’icône Windows, avec une méthode durable : battle royale des IA gratuites, code propre, push seulement après accord, test réel avant de déclarer victoire.
+Pandia est passé en deux jours d’une idée de lecteur Python à un lecteur Windows Rust + Slint + libmpv au design Apple et panda, validé en lecture réelle chez Redouane jusqu’à la 0.4.4 (affiche entière automatique sans compte ni clé, refactoring sans changement, mise à jour automatique prouvée de bout en bout : fermeture, compilation, réouverture toute seule), après avoir traversé les problèmes de design, de bibliothèque, d’affiches, de mise à jour prisonnière du groupe Cargo, de plantage à l’ouverture, d’icône Windows et de fenêtre console noire, avec une méthode durable : battle royale des IA gratuites, code propre, push seulement après accord, test réel avant de déclarer victoire.
 
 
 ### 0.4.3 — gros audit mise à jour (16 décembre 2026, poussée et validée)
@@ -1795,7 +1795,7 @@ bouton Mettre à jour à la prochaine version : fermeture, compilation,
 réouverture automatique, journal `SUCCÈS` avec preuve prête. Ne pas
 déclarer la relance automatique validée avant.
 
-### 0.4.4 préparée — refactoring, ménage sans changement (16 décembre 2026, non poussée)
+### 0.4.4 — refactoring, ménage sans changement (16 décembre 2026, poussée et validée par mise à jour automatique)
 
 Demande de Redouane : prendre du recul, réorganiser le code
 (refactoring), audit + cahier des charges avec les IA, petit ménage.
@@ -1813,6 +1813,44 @@ affiche intégrée MKV/MP4 déplacée en `library/embedded.rs`
 (`library.rs` 1 623 → 1 309 lignes, `main.rs` 2 478 → 2 453) ;
 commentaires périmés corrigés. Zones à risque intactes : `update.rs`,
 `mpv.rs`, design Slint (commentaire seul). Tests Linux : 72 passés
-(71 + 1 nouveau), 2 ignorés Windows/DLL ; rustfmt/clippy absents de
-la toolchain locale. **Non poussée, non validée chez Redouane** :
-test = même comportement qu'en 0.4.3, point par point.
+(71 + 1 nouveau), 2 ignorés Windows/DLL. Poussée sur `main` après
+accord de Redouane (commit `a3923e6`). **Victoire mise à jour
+automatique** : le 16 déc. 2026 vers 01 h 26, depuis la 0.4.3
+ouverte chez Redouane, clic **Mettre à jour**, Pandia s'est fermée,
+a compilé, puis **s'est rouverte toute seule en 0.4.4**, version
+confirmée par lui. C'est la preuve de bout en bout attendue depuis
+la 0.2.3 : le gros audit et le cahier des charges 0.4.3 ont payé.
+Seul défaut repéré par Redouane pendant le test, capture à l'appui :
+une fenêtre console noire visible (titre chemin `AppData`) pendant
+la compilation, corrigée en 0.4.5.
+
+### 0.4.5 préparée — fenêtre console noire supprimée (16 décembre 2026, non poussée)
+
+Demande de Redouane : faire disparaître la fenêtre noire aperçue
+pendant la mise à jour 0.4.3 → 0.4.4. Cause : sans attribut
+`windows_subsystem`, l'exe Rust est en subsystem console ; lancé
+sans terminal parent (tâche planifiée de l'assistant de mise à
+jour, relance automatique, double-clic), Windows lui alloue une
+console visible avant `main`. L'assistant étant une copie
+temporaire du même exe dans `%TEMP%` (d'où le titre `AppData`), il
+la montrait pendant toute la compilation. Correctif à la source,
+idiome Slint documenté et relu par le conseil IA :
+`#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`
+en tête de `main.rs` ; release = application graphique, aucune
+console quel que soit le lanceur, debug garde sa console. Audit de
+tous les lancements : enfants console (git, cargo, schtasks,
+powershell, tasklist, taskkill) déjà en `CREATE_NO_WINDOW` seul,
+entrée standard de git/cargo explicitement coupée ; assistant et
+relance détachés inchangés, protocole de mise à jour prouvé intact
+(`CREATE_NO_WINDOW` combiné à `DETACHED_PROCESS` serait ignoré par
+Windows). Aucun design, aucune fonction, aucun comportement
+changé. Contrepartie : messages console et panics invisibles en
+release, journal `%TEMP%\pandia-update.log` fait foi. Transition
+honnête : la mise à jour 0.4.4 → 0.4.5 sera encore pilotée par
+l'assistant 0.4.4 console, fenêtre possible une dernière fois
+pendant cette compilation ; la 0.4.5 relancée et toutes les
+suivantes n'en montreront plus. Tests Linux : `cargo check` et
+`cargo test` verts, 72 tests passés, 2 ignorés Windows/DLL.
+**Non poussée, non validée chez Redouane** : test = clic Mettre à
+jour depuis la 0.4.4, réouverture en 0.4.5, film lisible, puis
+mise à jour suivante sans aucune fenêtre noire.

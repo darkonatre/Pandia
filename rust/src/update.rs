@@ -25,7 +25,14 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Drapeaux de création Windows d'un processus qui doit survivre à
-/// son parent. `DETACHED_PROCESS` seul ne suffit pas quand le
+/// son parent. Pas de `CREATE_NO_WINDOW` ici : Microsoft l'ignore
+/// combiné à `DETACHED_PROCESS`, et l'exe release est en subsystem
+/// graphique (`windows_subsystem`, voir main.rs), donc aucune
+/// console n'est allouée quel que soit le lanceur (breakaway,
+/// tâche planifiée, WMI). Les enfants console (git, cargo,
+/// schtasks, powershell, tasklist, taskkill) reçoivent eux
+/// `CREATE_NO_WINDOW` seul, voir `command`.
+/// `DETACHED_PROCESS` seul ne suffit pas quand le
 /// parent tourne dans un Job Object (cas de `cargo run`, qui place
 /// l'application dans un job tué à sa sortie) : sans
 /// `CREATE_BREAKAWAY_FROM_JOB`, l'assistant de mise à jour et la
@@ -339,6 +346,11 @@ fn command(dir: &Path, prog: &str, args: &[&str]) -> Command {
             cmd.env("PATH", joined);
         }
     }
+    // Aucune entrée interactive : git/cargo ne doivent jamais
+    // attendre une réponse dans une console invisible. Explicite
+    // car le parent release (subsystem graphique) n'a pas de
+    // handles console à hériter.
+    cmd.stdin(Stdio::null());
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd

@@ -10,7 +10,8 @@ Pandia — *panda + média* — lit vos films et vidéos locales avec une interf
 inspirée d'Apple et de macOS, un petit panda comme mascotte, et une priorité
 constante : rester léger, même sur un PC portable modeste.
 
-**Version actuelle : 0.4.2** · Rust + Slint + libmpv · Windows 10/11 64 bits
+**Version actuelle : 0.4.5** (préparée, en attente de validation) ·
+Rust + Slint + libmpv · Windows 10/11 64 bits
 
 </div>
 
@@ -86,6 +87,11 @@ simples mais datés. Pandia cherche le juste milieu :
 - Bouton **Mettre à jour** avec la version exacte affichée.
 - Vérification de la branche `main`, téléchargement, compilation séparée,
   remplacement de l'exécutable, relance automatique vérifiée.
+- **Prouvé de bout en bout le 16 décembre 2026** : clic depuis la
+  0.4.3, Pandia s'est fermée, mise à jour, puis rouverte toute seule
+  en 0.4.4.
+- Aucune fenêtre console noire : application graphique Windows en
+  release (0.4.5), assistant de mise à jour compris.
 - Journal de mise à jour et restauration de l'ancienne version en cas
   d'échec.
 
@@ -172,7 +178,7 @@ de tests et la checklist de non-régression.
 - 📋 [**Cahier des charges**](docs/CAHIER_DES_CHARGES.md) — vision,
   exigences produit, design, performances et méthode de travail.
 - 🕘 [**Historique des versions**](docs/CHANGELOG.md) — de la première
-  version Python à Pandia 0.4.2.
+  version Python à Pandia 0.4.5.
 - 🎨 [**Design**](docs/design/README.md) — logo, références visuelles et
   direction artistique.
 - 🧹 [Principes de code épuré](docs/principes-code-epure.md)
@@ -180,9 +186,12 @@ de tests et la checklist de non-régression.
 
 ## État du projet
 
-Pandia 0.4.2 a été compilée, lancée et validée en lecture réelle sous
-Windows le 16 décembre 2026, affiche automatique entière comprise.
-Restent notamment à prouver en détail : miniatures au survol,
-glisser-déposer, chapitres, épisode suivant, une mise à jour complète par
-le bouton de bout en bout, et les mesures RAM/fluidité sur plusieurs films.
+Pandia 0.4.4 a été validée en lecture réelle sous Windows le
+16 décembre 2026 (affiche automatique entière, miniature au survol,
+glisser-déposer), et la mise à jour complète par le bouton a été
+prouvée de bout en bout le même jour : fermeture, compilation,
+réouverture automatique en nouvelle version. La 0.4.5 préparée
+supprime la fenêtre console noire aperçue pendant cette mise à
+jour. Restent notamment à prouver en détail : chapitres, épisode
+suivant, et les mesures RAM/fluidité sur plusieurs films.
 Détail complet dans [`ETAT_PROJET.md`](ETAT_PROJET.md).

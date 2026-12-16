@@ -131,3 +131,42 @@ compile, se rouvre seul en nouvelle version, affiche entière,
 film lisible. Journal montrant échappement, handshake, swap,
 preuve ready, `SUCCÈS`. Tant que ce test n'est pas passé chez
 lui, la mise à jour automatique n'est pas déclarée validée.
+
+**Résultat : test passé chez Redouane le 16 décembre 2026 vers
+01 h 26**, de la 0.4.3 (refactoring 0.4.4 poussée, commit
+`a3923e6`) : clic **Mettre à jour**, Pandia s'est fermée, a
+compilé, puis s'est rouverte toute seule en 0.4.4, version
+confirmée par Redouane. La mise à jour automatique de bout en
+bout est validée.
+
+## 7. Aucune fenêtre console noire (0.4.5)
+
+Défaut repéré par Redouane pendant le test ci-dessus, capture à
+l'appui : fenêtre console noire visible, titre chemin `AppData`,
+pendant la mise à jour. Cause : sans attribut
+`windows_subsystem`, l'exe Rust est en subsystem console ;
+lancé sans terminal parent (tâche planifiée de l'assistant,
+relance automatique, double-clic), Windows lui alloue une
+console visible avant même `main`. L'assistant étant une copie
+du même exe, il la montrait pendant toute la compilation.
+
+Exigence durable :
+
+- Release en subsystem graphique :
+  `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`
+  en tête de `main.rs` (idiome Slint). Aucune console quel que
+  soit le lanceur ; debug garde la console de diagnostic.
+- Enfants console (git, cargo, schtasks, powershell, tasklist,
+  taskkill) : `CREATE_NO_WINDOW` **seul**, entrée standard
+  coupée, sorties capturées par pipes. Ne jamais le combiner à
+  `DETACHED_PROCESS` : Windows l'ignore alors.
+- Assistant et relance détachés inchangés (échappement Job,
+  handshake, preuve prête) : le subsystem graphique rend la
+  console impossible à la source, sans toucher au protocole
+  prouvé.
+- Contrepartie : messages console et panics invisibles en
+  release ; le journal `%TEMP%\pandia-update.log` fait foi.
+- Transition : la mise à jour vers la première version
+  graphique est encore pilotée par l'ancien assistant console,
+  fenêtre possible une dernière fois pendant cette compilation ;
+  ensuite, plus jamais.

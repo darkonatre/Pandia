@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use crate::{library, logic, mpv};
 
-const USER_AGENT: &str = "Pandia/0.4.1 (lecteur media open source; affiches automatiques)";
+const USER_AGENT: &str = "Pandia (lecteur media open source; affiches automatiques)";
 const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_JSON_BYTES: u64 = 1024 * 1024;
 /// Cache négatif : un film sans affiche trouvée n'est pas

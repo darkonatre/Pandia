@@ -12,7 +12,6 @@
 global Design {
     out property <length> radius-row: 8px;
     out property <length> radius-card: 12px;
-    out property <length> radius-popover: 12px;
     out property <length> radius-surface: 16px;
     out property <length> sidebar-width: 208px;
     out property <length> toolbar-height: 64px;
@@ -25,12 +24,10 @@ global Design {
     out property <length> pill-disc: 32px;
     out property <length> pill-seek: 30px;
     out property <length> radius-pill-button: 8px;
-    out property <length> space-4: 4px;
     out property <length> space-8: 8px;
     out property <length> space-12: 12px;
     out property <length> space-16: 16px;
     out property <length> space-20: 20px;
-    out property <length> space-24: 24px;
     out property <duration> anim-hover: 150ms;
     out property <duration> anim-shell: 180ms;
     out property <string> font-family: "Inter, Segoe UI Variable, Segoe UI";
@@ -759,7 +756,7 @@ export component AppWindow inherits Window {
     in property <[string]> subtitle-labels;
     in-out property <int> audio-selected: -1;
     in-out property <int> subtitle-selected: 0;
-    in property <[string]> speed-labels: ["0,5×", "0,75×", "Normale (1×)", "1,25×", "1,5×", "2×"];
+    in property <[string]> speed-labels;
     in-out property <int> speed-selected: 2;
     in-out property <float> seek-ratio: 0;
     in-out property <float> volume-ratio: 1;

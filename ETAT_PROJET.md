@@ -1,12 +1,22 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 16 décembre 2026 (soir, 0.6.1 image avancée poussée après validation de Redouane à 23 h 52)
+Dernière mise à jour : 17 décembre 2026 (nuit, 0.6.2 vérification finale poussée après validation de Redouane à 00 h 06)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
 ---
+
+## Reprise — 17 décembre 2026 nuit : 0.6.1 validée chez Redouane, 0.6.2 vérification finale poussée après validation de Redouane à 00 h 06
+
+- **0.6.1 validée chez Redouane le 16 décembre 2026 au soir** : capture section Image avancée propre valeurs à zéro, luminosité +10 plus claire sans saccade, saturation +15 et netteté 3 visibles, réinitialisation retour image d'origine. Redouane a validé le 17 décembre 2026 à 00 h 00 la vérification finale.
+- **Audit** : 86 tests verts (60+3+23), 2 ignorés Windows/DLL/MKV ; 4 dépendances directes toutes utilisées ; timers bornés et justifiés (16 ms seulement pendant mise à jour, 250 ms position avec sorties anticipées) ; aucun bouton mort, composants/callbacks vérifiés des deux côtés ; couleurs/logo intacts, aucun asset touché.
+- **Corrections sûres 0.6.2, aucun comportement validé changé** : code mort prouvé retiré (`run_self_update`/`no_progress`, `CandidateReport::is_clear`/`has_blockers`, `Mpv::has_render_ctx`, jetons Slint `radius-popover`/`space-4`/`space-24`, défaut Slint des vitesses remplacé par la source unique `logic`), User-Agent affiches sans numéro périmé. Lignes : `app.slint` 2110→2107, `update.rs` 2789→2781, `process.rs` 1548→1538, `mpv.rs` 664→658.
+- **Docs remises en cohérence** : README menu unique/sidebar complète/état actuel, CHANGELOG mentions « non poussée » contradictoires corrigées, `rust/README.md` historique remplacé par un pointeur (159→14 lignes), checklist `rust/TESTS.md` complétée des morceaux IINA.
+- **Conseil IA gratuit, brief public, aucun code privé, aucun paiement** : Cohere architecture, Groq performance, OpenRouter `:free` UX, Kilo cas limites Windows répondus après transferts (Gemini 503, Z.AI 429, NVIDIA timeout), SambaNova non appelé ; aucune IA n'a vu le code, critères seulement, inventions filtrées.
+- **Non fait volontairement** : monolithes non découpés, timers de progression non fusionnés, couleurs non tokenisées, `python/` secours conservé, dépendances/features non retirées sans preuve Windows — refactoring risqué sur du validé, zéro gain visible.
+- **Reste honnête** : sous-titres en ligne seulement si Redouane le demande ; plugins/médias en ligne/CLI écartés par défaut ; raccourcis personnalisables reportés ; pochette intégrée non extraite ; mesures RAM/fluidité et tests Windows/DLL réels chez Redouane. **0.6.2 poussée après accord explicite de Redouane le 17 décembre 2026 à 00 h 06 ; test final chez lui une question à la fois.**
 
 ## Reprise — 16 décembre 2026 soir : 0.6.1 image avancée poussée après validation de Redouane à 23 h 52
 

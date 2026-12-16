@@ -10,7 +10,7 @@ Pandia — *panda + média* — lit vos films et vidéos locales avec une interf
 inspirée d'Apple et de macOS, un petit panda comme mascotte, et une priorité
 constante : rester léger, même sur un PC portable modeste.
 
-**Version actuelle : 0.6.1 image avancée façon IINA poussée le 16 décembre 2026 après validation de Redouane à 23 h 52** (luminosité, contraste, saturation, gamma, netteté, courbe HDR, réinitialisation ; 0.6.0 mode Musique poussée après validation de Redouane à 23 h 33) ·
+**Version actuelle : 0.6.2 vérification finale poussée le 17 décembre 2026 après validation de Redouane à 00 h 06** (nettoyage sans changement de comportement ; 0.6.1 image avancée validée chez Redouane) ·
 Rust + Slint + libmpv · Windows 10/11 64 bits
 
 </div>
@@ -48,13 +48,20 @@ simples mais datés. Pandia cherche le juste milieu :
   - volume permanent à gauche, à glisser ;
   - recul et avance de **10 secondes** symétriques autour du play/pause
     central, arc animé autour du chiffre 10, sans trait sur le chiffre ;
-  - **Audio** (icône), **sous-titres**, **vitesse** et **plein écran** à
-    droite, plus **épisode suivant** quand il existe, avec infobulles ;
+  - **engrenage unique** et **plein écran** à droite, plus
+    **épisode suivant** quand il existe, avec infobulles ;
   - temps écoulé à gauche de la barre de progression, durée totale à droite,
     miniature au survol.
-- Menus audio et sous-titres séparés, pistes affichées **par langue
-  d'abord** : « Français · Dolby Digital 5.1 », « Français · Forcé »,
-  jamais de jargon technique.
+- Menu unique (engrenage, clic droit, Ctrl+virgule) : pistes audio,
+  sous-titres, vitesse, chapitres, informations et aide, coches sur
+  l'actif, pistes **par langue d'abord** : « Français · Dolby
+  Digital 5.1 », « Français · Forcé », jamais de jargon technique.
+- **Mini-lecteur** (touche P) : fenêtre compacte toujours visible,
+  même moteur, retour propre à la grande fenêtre.
+- **Mode Musique** : un fichier audio (MP3, FLAC…) ouvre un panneau
+  compact pochette ou panda, titre et artiste, playlist réutilisée.
+- **Réglages** : taille des sous-titres, molette et double-clic
+  configurables, premier plan, format d'image, capture d'image.
 - Vitesse complète : 0,5×, 0,75×, Normale, 1,25×, 1,5× et 2×.
 - **Clic gauche** sur la vidéo : play/pause. **Double-clic** : plein écran.
   **Molette** : volume.
@@ -74,7 +81,8 @@ simples mais datés. Pandia cherche le juste milieu :
 
 ### Bibliothèque
 
-- Barre latérale simple : **En cours, Bibliothèque, Favoris**. Rien d'autre.
+- Barre latérale simple : **En cours, Bibliothèque, Favoris,
+  Playlist, Historique, Réglages**.
 - Bibliothèque en **grille d'affiches cliquables** : un clic lance le film.
 - **Dossier de films choisissable** par l'utilisateur et gardé dans les
   réglages ; scan léger hors de l'interface.
@@ -198,7 +206,7 @@ de tests et la checklist de non-régression.
 - 📋 [**Cahier des charges**](docs/CAHIER_DES_CHARGES.md) — vision,
   exigences produit, design, performances et méthode de travail.
 - 🕘 [**Historique des versions**](docs/CHANGELOG.md) — de la première
-  version Python à Pandia 0.5.4.
+  version Python à la version actuelle.
 - 🚪 [**Fermeture fiable**](docs/CAHIER_FERMETURE.md) — audit et protocole
   de fermeture (0.4.7) : identité par handle, watchdog, instance unique.
 - 🎨 [**Design**](docs/design/README.md) — logo, références visuelles et
@@ -208,16 +216,11 @@ de tests et la checklist de non-régression.
 
 ## État du projet
 
-Journée du 16 décembre 2026 : 0.4.3 audit mise à jour validée,
-0.4.4 refactoring et mise à jour automatique prouvée de bout en
-bout (fermeture, compilation, réouverture toute seule), 0.4.5
-fenêtre console noire supprimée, 0.4.6 écran de chargement
-panda, 0.4.7 fermeture fiable validée avec écran instantané,
-design macOS ensembles 1 (sidebar/en-tête) et 2
-(Bibliothèque/Favoris) validés chez Redouane, ensemble 3 pilule
-remplacé à sa demande par la barre flottante IINA 1.5.0
-(0.5.3, jugée trop petite en 1080p), recalibrée en 0.5.4 à
-échelle confort responsive, poussée et en attente de son test.
-Restent : menus/états, écran système, vérification finale, et à
-prouver en détail chapitres, épisode suivant et RAM.
+16–17 décembre 2026 : transformation IINA transportée morceau par
+morceau et validée chez Redouane — menus et états (0.5.5), écran de
+mise à jour (0.5.6), playlist et historique (0.5.7), réglages
+(0.5.8), mini-lecteur (0.5.9), mode Musique (0.6.0), image avancée
+(0.6.1), puis vérification finale (0.6.2, nettoyage sans changement
+de comportement). Restent hors périmètre actuel, décisions séparées :
+sous-titres en ligne, plugins, médias en ligne, ligne de commande.
 Détail complet dans [`ETAT_PROJET.md`](ETAT_PROJET.md).

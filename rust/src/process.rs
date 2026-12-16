@@ -529,16 +529,6 @@ pub struct CandidateReport {
     pub unverifiable: Vec<String>,
 }
 
-impl CandidateReport {
-    pub fn is_clear(&self) -> bool {
-        self.closable.is_empty() && self.other_session.is_empty() && self.unverifiable.is_empty()
-    }
-
-    pub fn has_blockers(&self) -> bool {
-        !self.other_session.is_empty() || !self.unverifiable.is_empty()
-    }
-}
-
 /// Énumère les processus qui exécutent le même fichier que
 /// `target_exe` ou qui ont chargé une des DLL `dlls` (même
 /// chemin ou même fichier), hors `exclude_pids` (assistant,

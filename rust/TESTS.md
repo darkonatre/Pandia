@@ -65,7 +65,7 @@ d'ajouter quoi que ce soit.
 - [ ] Poignée du volume : barre blanche fine comme le film, glisser,
       une seule étiquette de pourcentage, son qui
       suit exactement ; couper et remettre le son (bouton et M)
-- [ ] Auto-masquage : pilule + curseur disparaissent après ~2,5 s
+- [ ] Auto-masquage : pilule + curseur disparaissent après ~1,8 s
       sans bouger en lecture, reviennent au mouvement ; jamais
       masquée en pause, menu ouvert ou souris sur la pilule
 - [ ] Plein écran : bouton, touche F, double-clic ; Échap pour
@@ -77,6 +77,14 @@ d'ajouter quoi que ce soit.
 - [ ] Clic droit sur le film : même menu que l'engrenage
 - [ ] Raccourcis : Espace, flèches ±5 s, M, F, Échap
 - [ ] Retour accueil, puis rouvrir le film
+- [ ] Playlist : ajouter, réordonner, retirer, boucle, mélange
+- [ ] Historique : recherche instantanée, reprise à la position
+- [ ] Réglages : taille sous-titres, molette, double-clic, premier
+      plan, format d'image, capture d'image
+- [ ] Mini-lecteur touche P : compact toujours visible, retour propre
+- [ ] Mode Musique : MP3/FLAC, panneau propre, playlist
+- [ ] Image avancée : luminosité, saturation, netteté, réinitialiser
+- [ ] Bouton mise à jour : « À jour » dès l'ouverture si dernière version
 - [ ] RAM dans le Gestionnaire des tâches : au repos et en lecture,
       notée et comparée à la version Python (228 Mo en lecture
       MKV 1080p ; prototype itération 1 : 246 Mo)

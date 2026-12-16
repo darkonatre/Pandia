@@ -2,6 +2,14 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.6.2 — Vérification finale (poussée le 17 décembre 2026 après validation de Redouane à 00 h 06)
+
+- Validée à lancer par Redouane le 17 décembre 2026 à 00 h 00, après validation chez lui de la 0.6.1 (section propre, luminosité, saturation, netteté, réinitialisation prouvés).
+- Audit complet : code mort prouvé retiré (3 fonctions Rust jamais appelées et leur wrapper, 3 jetons Slint inutilisés, liste de vitesses dupliquée remplacée par la source unique `logic`), version périmée retirée du User-Agent affiches. Aucun comportement validé changé, aucune dépendance touchée, timers justifiés et bornés, couleurs/logo intacts.
+- Docs remises en cohérence : README (menu unique, sidebar complète, état actuel), mentions « non poussée » contradictoires corrigées, `rust/README.md` remplacé par un pointeur, checklist `rust/TESTS.md` complétée des morceaux IINA.
+- Tests Linux : 86 verts, 0 échec, 2 ignorés Windows/DLL/MKV. Conseil IA gratuit : Cohere, Groq, OpenRouter `:free`, Kilo répondus après transferts (Gemini 503, Z.AI 429, NVIDIA timeout), aucun paiement/code privé, inventions filtrées.
+- **Poussée après accord explicite de Redouane à 00 h 06** ; test final chez lui une question à la fois.
+
 ## 0.6.1 — Image avancée façon IINA (poussée le 16 décembre 2026 après validation de Redouane à 23 h 52)
 
 - Validée à coder par Redouane le 16 décembre 2026 à 23 h 46, ligne directrice du plan IINA suivie morceau par morceau.
@@ -49,7 +57,7 @@ Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été insta
 - Carte de mise à jour : une phrase d'état sous la phase (recherche, déjà dernière version, rien modifié en erreur, ne pas fermer pendant le travail, prête au succès), même carte overlay lecteur et fenêtre assistant, protocole/rollback/preuve inchangés.
 - Correction capture 0.5.5 : valeur du délai audio/sous-titres affichée à droite de la ligne, en court (« aucun délai », « +0,2 s »), plus jamais concaténée puis tronquée au milieu.
 - Couleurs/logo Pandia intacts : aucune valeur hexadécimale nouvelle (seules 2 occurrences du gris-bleu existant ajoutées). Tests cargo côté Linux : 85 verts, 2 ignorés Windows/DLL.
-- **Non poussée** : push seulement après accord explicite de Redouane pour cette version, puis test chez lui une question à la fois.
+- **Poussée sur `main`** après validation explicite de Redouane le 16 décembre 2026 à 22 h 40 ; validée chez lui (bouton « À jour • 0.5.6 », délai propre).
 
 ## 0.5.5 — Menus et états façon IINA (poussée après validation de Redouane le 16 décembre 2026 à 21 h 57)
 
@@ -59,7 +67,7 @@ Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été insta
 - OSD unique Slint complété : volume, vitesse, piste audio/sous-titres choisie, chapitre (menu et Page ↑/↓), délais ; capsule à largeur adaptée, visible même quand l'action vient du menu ouvert.
 - Optimisation : listes pistes relues à l'ouverture du menu seulement, aucun polling ajouté, aucun modèle d'état dupliqué (états grisés dérivés des propriétés existantes), code mort des anciennes icônes retiré, hauteurs de menu recomptées par vue (délais audio oubliés corrigés).
 - Couleurs et logo Pandia intacts : diff hexadécimal avant/après vide, occurrences comprises. Tests cargo côté Linux : 85 verts, 2 ignorés Windows/DLL. Conseil IA gratuit consulté à rôles distincts (Cohere, Groq, OpenRouter :free, Z.AI ont répondu ; Gemini timeout et NVIDIA NIM 503, rôles transférés).
-- **Non poussée** : push seulement après accord explicite de Redouane pour cette version, puis test chez lui par captures (MKV multi-pistes, fichier sans sous-titres/chapitres, plein écran, barre 0.5.4 incluse).
+- **Poussée sur `main`** après validation explicite de Redouane le 16 décembre 2026 à 21 h 57 ; validée chez lui (menu, pistes, sous-titres français, vitesse, clic droit).
 
 ## 0.5.4 — Barre IINA échelle confort responsive (poussée, test en attente)
 

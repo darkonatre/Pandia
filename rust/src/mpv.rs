@@ -236,12 +236,6 @@ impl Mpv {
         }
     }
 
-    /// Vrai si le contexte de rendu existe encore (teardown GL
-    /// pas encore passé).
-    pub fn has_render_ctx(&self) -> bool {
-        !self.render_ctx.is_null()
-    }
-
     /// Dessine l'image vidéo courante dans le framebuffer par défaut (0),
     /// sous l'interface Slint. À appeler en BeforeRendering.
     pub fn render(&self, width: i32, height: i32) {

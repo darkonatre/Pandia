@@ -275,10 +275,6 @@ impl UpdateProgress {
 /// un état partagé et lisse l'affichage sur son timer 16 ms.
 pub type ProgressCallback = std::sync::Arc<dyn Fn(UpdateProgress) + Send + Sync>;
 
-pub fn no_progress() -> ProgressCallback {
-    std::sync::Arc::new(|_| {})
-}
-
 fn emit(progress: &ProgressCallback, target: f32, phase: &str) {
     progress(UpdateProgress::new(target, phase));
 }
@@ -2434,10 +2430,6 @@ fn fail_and_relaunch_old(repo: &Path, target: &Path, error: &str, progress: &Pro
 /// vérifiée. En cas d'échec, l'ancienne version est restaurée et
 /// relancée ; au prochain lancement, le bouton reproposera la
 /// recompilation grâce au hash compilé.
-pub fn run_self_update(pid: u32, repo: &Path, target: Option<&Path>) {
-    run_self_update_with_progress(pid, repo, target, None, &no_progress());
-}
-
 /// Même protocole, avec émission de la progression vers l'écran
 /// de chargement de l'assistant (voir constantes PROGRESS_*).
 /// Le callback ne change aucun garde-fou : hors Job Object,

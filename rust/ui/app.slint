@@ -314,6 +314,9 @@ component ThumbSlider inherits Rectangle {
 
 component MenuRow inherits Rectangle {
     in property <string> label;
+    // Valeur courante à droite (délais) : séparée du libellé,
+    // jamais concaténée puis tronquée au milieu (0.5.6).
+    in property <string> detail: "";
     in property <bool> selected;
     // État façon IINA : une action impossible est grisée et
     // inactive, jamais présentée comme cliquable. Couleur grise
@@ -336,6 +339,14 @@ component MenuRow inherits Rectangle {
             text: label;
             color: root.enabled ? white : #71717a;
             font-size: 14px; vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if detail != "": Text {
+            text: detail;
+            color: #93a3b8;
+            font-size: 13px; vertical-alignment: center;
+            horizontal-alignment: right;
             overflow: elide;
         }
     }
@@ -508,6 +519,9 @@ component LibraryCard inherits Rectangle {
 component UpdatePill inherits Rectangle {
     in property <string> version;
     in property <bool> busy;
+    // État système façon IINA/Sparkle : le bouton dit le verdict
+    // (à jour, erreur à réessayer), pas toujours « Mettre à jour ».
+    in property <string> state: "idle";
     callback clicked;
     width: min(320px, layout.preferred-width);
     height: 36px;
@@ -526,7 +540,11 @@ component UpdatePill inherits Rectangle {
             y: (parent.height - self.height) / 2;
         }
         Text {
-            text: busy ? "Mise à jour…" : "Mettre à jour • " + version;
+            text: busy && state == "checking" ? "Vérification…"
+                : busy ? "Mise à jour…"
+                : state == "uptodate" ? "À jour • " + version
+                : state == "error" ? "Réessayer la mise à jour"
+                : "Mettre à jour • " + version;
             color: busy ? #a1a1aa : white;
             font-size: 13.5px; font-weight: 700;
             vertical-alignment: center;
@@ -555,8 +573,9 @@ component UpdateCard inherits Rectangle {
     in property <float> progress: 0;
     in property <int> percent: 0;
     in property <string> phase: "";
+    in property <string> state: "working";
     width: 520px;
-    height: 424px;
+    height: 452px;
     border-radius: 28px;
     background: #101826;
     border-width: 1px;
@@ -587,6 +606,18 @@ component UpdateCard inherits Rectangle {
         Text {
             text: root.phase;
             color: #93a3b8; font-size: 15px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        Text {
+            // Une phrase d'état, comme les dialogues Sparkle
+            // d'IINA : ce qui se passe et quoi faire, sans jargon.
+            text: root.state == "checking" ? "Recherche de la dernière version…"
+                : root.state == "uptodate" ? "Vous avez déjà la dernière version."
+                : root.state == "error" ? "Rien n'a été modifié. Vous pouvez réessayer."
+                : root.state == "done" ? "La nouvelle version est prête."
+                : "Ne fermez pas Pandia, il redémarrera tout seul.";
+            color: #93a3b8; font-size: 13px;
             horizontal-alignment: center;
             wrap: word-wrap;
         }
@@ -646,6 +677,7 @@ export component UpdateWindow inherits Window {
     in property <float> progress: 0;
     in property <int> percent: 0;
     in property <string> phase: "";
+    in property <string> state: "working";
     UpdateCard {
         width: min(520px, parent.width - 48px);
         x: (parent.width - self.width) / 2;
@@ -653,6 +685,7 @@ export component UpdateWindow inherits Window {
         progress: root.progress;
         percent: root.percent;
         phase: root.phase;
+        state: root.state;
     }
 }
 
@@ -716,6 +749,7 @@ export component AppWindow inherits Window {
     in property <[LibraryItem]> library-items;
     in-out property <string> update-status: "";
     in-out property <bool> update-busy: false;
+    in-out property <string> update-state: "idle";
     // Overlay de chargement mise à jour, dès le clic (0.4.6).
     in-out property <bool> update-overlay-visible: false;
     in property <float> update-progress: 0;
@@ -1095,6 +1129,7 @@ export component AppWindow inherits Window {
                         UpdatePill {
                             version: root.app-version;
                             busy: root.update-busy;
+                            state: root.update-state;
                             clicked => { root.check-update(); }
                         }
                     }
@@ -1555,7 +1590,8 @@ export component AppWindow inherits Window {
                                 enabled: false;
                             }
                             MenuRow {
-                                label: "Délai audio −0,1 s  (C)   " + root.audio-delay-label;
+                                label: "Délai audio −0,1 s  (C)";
+                                detail: root.audio-delay-label;
                                 selected: false;
                                 enabled: root.audio-labels.length > 0;
                                 clicked => { root.delay-step("audio", -0.1); }
@@ -1584,7 +1620,8 @@ export component AppWindow inherits Window {
                                 enabled: false;
                             }
                             MenuRow {
-                                label: "Délai sous-titres −0,1 s  (Z)   " + root.sub-delay-label;
+                                label: "Délai sous-titres −0,1 s  (Z)";
+                                detail: root.sub-delay-label;
                                 selected: false;
                                 enabled: root.subtitle-selected > 0;
                                 clicked => { root.delay-step("sub", -0.1); }
@@ -1673,6 +1710,7 @@ export component AppWindow inherits Window {
                             UpdatePill {
                                 version: root.app-version;
                                 busy: root.update-busy;
+                                state: root.update-state;
                                 clicked => { root.check-update(); }
                             }
                             if root.update-status != "": Text {
@@ -1731,6 +1769,7 @@ export component AppWindow inherits Window {
                     progress: root.update-progress;
                     percent: root.update-percent;
                     phase: root.update-phase;
+                    state: root.update-state;
                 }
             }
         }

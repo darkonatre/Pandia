@@ -226,8 +226,8 @@ fn set_speed_ui(app: &AppWindow, index: i32) {
 /// Libellés délais sous-titres/audio, toujours ensemble.
 /// Valeurs copiées par l'appelant avant tout emprunt (leçon 0.3.1).
 fn set_delay_labels(app: &AppWindow, sub_delay: f64, audio_delay: f64) {
-    app.set_sub_delay_label(logic::delay_label("Sous-titres", sub_delay).into());
-    app.set_audio_delay_label(logic::delay_label("Audio", audio_delay).into());
+    app.set_sub_delay_label(logic::delay_value_label(sub_delay).into());
+    app.set_audio_delay_label(logic::delay_value_label(audio_delay).into());
 }
 
 thread_local! {
@@ -701,6 +701,7 @@ fn run_update_assistant(
         let done_since: Rc<RefCell<Option<Instant>>> = Rc::new(RefCell::new(None));
         let full_since: Rc<RefCell<Option<Instant>>> = Rc::new(RefCell::new(None));
         let last_phase = Rc::new(RefCell::new("Fermeture de Pandia…".to_string()));
+        let last_state = Rc::new(RefCell::new("working"));
         let quit_sent = Rc::new(RefCell::new(false));
         let worker = worker.clone();
         timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
@@ -727,6 +728,20 @@ fn run_update_assistant(
             if *last_phase.borrow() != snapshot.phase {
                 *last_phase.borrow_mut() = snapshot.phase.clone();
                 window.set_phase(snapshot.phase.clone().into());
+            }
+            // État système de la carte : erreur gelée, succès
+            // seulement à 100 % prouvé, sinon travail en cours.
+            // Posé seulement quand il change (timer 16 ms).
+            let card_state = if snapshot.frozen || (snapshot.done && tracker.displayed() < update::PROGRESS_DONE) {
+                "error"
+            } else if snapshot.done {
+                "done"
+            } else {
+                "working"
+            };
+            if *last_state.borrow() != card_state {
+                *last_state.borrow_mut() = card_state;
+                window.set_state(card_state.into());
             }
             if !snapshot.done {
                 return;
@@ -834,6 +849,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // bouton sait reproposer la recompilation (voir update.rs).
     if let Some(notice) = update::last_failure_notice() {
         app.set_update_status(notice.into());
+        app.set_update_state("error".into());
     }
     let ui: Rc<RefCell<UiState>> = Rc::new(RefCell::new(UiState::new()));
     // Bibliothèque : favoris et reprises persistants, lignes
@@ -2407,7 +2423,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     return;
                 }
                 app.set_update_busy(true);
-                app.set_update_status("Vérification…".into());
+                app.set_update_state("checking".into());
+                app.set_update_status("".into());
                 // Overlay instantané, avant même le thread : la
                 // carte de chargement remplace le lecteur dès le
                 // clic, à 5 %, phase vérification.
@@ -2447,12 +2464,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 };
-                let set = |busy: bool, msg: String| {
+                let set = |busy: bool, msg: String, state: &'static str| {
                     let weak = weak.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(app) = weak.upgrade() {
                             app.set_update_busy(busy);
                             app.set_update_status(msg.into());
+                            app.set_update_state(state.into());
                         }
                     });
                 };
@@ -2473,7 +2491,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             update::UpdateProgress::new(update::PROGRESS_DONE, "Déjà à jour"),
                             Some(Duration::from_millis(1500)),
                         );
-                        set(true, "Déjà à jour.".into())
+                        set(true, "".into(), "uptodate")
                     }
                     Ok((repo, decision)) => {
                         overlay(
@@ -2487,15 +2505,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             ),
                             None,
                         );
-                        set(
-                            true,
-                            if decision == update::UpdateDecision::RebuildOnly {
-                                "Recompilation de la version téléchargée, Pandia va redémarrer…"
-                                    .into()
-                            } else {
-                                "Mise à jour en cours, Pandia va redémarrer…".into()
-                            },
-                        );
+                        set(true, "".into(), "working");
                         overlay(
                             update::UpdateProgress::new(
                                 update::PROGRESS_ASSISTANT,
@@ -2563,7 +2573,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     update::UpdateProgress::frozen("Mise à jour impossible"),
                                     Some(Duration::from_millis(1800)),
                                 );
-                                set(true, e)
+                                set(true, e, "error")
                             }
                         }
                     }
@@ -2572,7 +2582,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             update::UpdateProgress::frozen("Mise à jour impossible"),
                             Some(Duration::from_millis(1800)),
                         );
-                        set(true, e)
+                        set(true, e, "error")
                     }
                 }
             });

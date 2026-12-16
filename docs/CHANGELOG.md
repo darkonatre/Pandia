@@ -2,6 +2,15 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.5.6 — Écran de mise à jour et états système façon IINA
+
+- Validée à coder par Redouane le 16 décembre 2026 à 22 h 34, après le test réel de la 0.5.5 chez lui (barre confort gardée, menu engrenage/clic droit identique, pistes audio avec coche, sous-titres français avec OSD, vitesse 1,5× cochée).
+- Comportement IINA/Sparkle compris puis réécrit en Rust : le bouton dit le verdict au lieu d'afficher toujours « Mettre à jour » — « Vérification… », « Mise à jour… », « À jour • version », « Réessayer la mise à jour » en erreur. Statuts dupliqués retirés quand le bouton et la carte parlent déjà.
+- Carte de mise à jour : une phrase d'état sous la phase (recherche, déjà dernière version, rien modifié en erreur, ne pas fermer pendant le travail, prête au succès), même carte overlay lecteur et fenêtre assistant, protocole/rollback/preuve inchangés.
+- Correction capture 0.5.5 : valeur du délai audio/sous-titres affichée à droite de la ligne, en court (« aucun délai », « +0,2 s »), plus jamais concaténée puis tronquée au milieu.
+- Couleurs/logo Pandia intacts : aucune valeur hexadécimale nouvelle (seules 2 occurrences du gris-bleu existant ajoutées). Tests cargo côté Linux : 85 verts, 2 ignorés Windows/DLL.
+- **Non poussée** : push seulement après accord explicite de Redouane pour cette version, puis test chez lui une question à la fois.
+
 ## 0.5.5 — Menus et états façon IINA (poussée après validation de Redouane le 16 décembre 2026 à 21 h 57)
 
 - Premier ensemble du défi IINA validé par Redouane le 16 décembre 2026 à 21 h 37 : comportement des menus IINA compris (MenuController 238 fonctions, MainMenuActionHandler 52, analyse Ghidra 17 008 fonctions), puis réécrit en Rust propre, sans copier ni traduire le code Mac/Swift.

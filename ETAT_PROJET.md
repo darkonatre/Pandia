@@ -1,10 +1,19 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 16 décembre 2026 (soir, 0.5.5 menus/états poussée après validation de Redouane le 16 décembre 2026 à 21 h 57)
+Dernière mise à jour : 16 décembre 2026 (soir, 0.5.5 testée chez Redouane, 0.5.6 poussée après validation de Redouane à 22 h 40)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
+
+---
+
+## Reprise — 16 décembre 2026 soir : 0.5.5 validée chez Redouane, 0.5.6 poussée
+
+- **Test 0.5.5 chez Redouane réussi le 16 décembre 2026 au soir** : déjà à jour en 0.5.5 (`cdc0b1a`), taille confort de la barre gardée (proportions IINA, pas le 460×67 exact trop petit), menu engrenage propre, pistes audio avec coche et doublon numéroté, sous-titres par langue « Désactivés » en premier, bascule « Français · Complet » avec OSD prouvée par vidéo, vitesse 1,5× cochée, clic droit = même menu confirmé par Redouane.
+- **Redouane a validé le 16 décembre 2026 à 22 h 34** le morceau suivant : écran de mise à jour et états système façon IINA + correction du texte coupé des lignes de délai vu sur ses captures.
+- **0.5.6 poussée sur `main` après validation explicite de Redouane le 16 décembre 2026 à 22 h 40** : bouton de mise à jour qui dit le verdict (« Vérification… », « À jour • version », « Réessayer la mise à jour »), phrase d'état sur la carte panda (overlay et assistant, même composant), statuts dupliqués retirés, valeur de délai courte à droite des lignes audio/sous-titres. Protocole de mise à jour, rollback et preuve inchangés ; aucune valeur de couleur nouvelle ; 85 tests verts côté Linux, 2 ignorés Windows/DLL. Conseil IA gratuit : Z.AI, Groq ×2, OpenRouter :free répondus après transferts (Gemini 503, NVIDIA timeout, OpenRouter 429), aucun paiement, aucun code privé envoyé.
+- **En attente** : test chez Redouane une question à la fois (mise à jour, clic déjà à jour, bouton « À jour », lignes de délai lisibles).
 
 ---
 

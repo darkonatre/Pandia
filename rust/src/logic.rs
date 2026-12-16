@@ -911,12 +911,19 @@ pub fn delay_step(current: f64, delta: f64) -> f64 {
     ((current + delta).clamp(-10.0, 10.0) * 10.0).round() / 10.0
 }
 
-pub fn delay_label(kind: &str, delay: f64) -> String {
+/// Valeur courte du délai, affichée à droite de la ligne de menu
+/// (0.5.6) : jamais concaténée au libellé, donc jamais tronquée
+/// au milieu comme « Audio : aucun dé… » vu sur capture 0.5.5.
+pub fn delay_value_label(delay: f64) -> String {
     if delay == 0.0 {
-        format!("{kind} : aucun délai")
+        "aucun délai".to_string()
     } else {
-        format!("{kind} : {:+.1} s", delay).replace('.', ",")
+        format!("{:+.1} s", delay).replace('.', ",")
     }
+}
+
+pub fn delay_label(kind: &str, delay: f64) -> String {
+    format!("{kind} : {}", delay_value_label(delay))
 }
 
 /// Saison/épisode numérique d'un nom de fichier, s'il existe.
@@ -1477,6 +1484,9 @@ mod tests {
         assert_eq!(delay_step(9.95, 0.1), 10.0);
         assert_eq!(delay_step(-10.0, -0.1), -10.0);
         assert_eq!(delay_label("Sous-titres", 0.0), "Sous-titres : aucun délai");
+        assert_eq!(delay_value_label(0.0), "aucun délai");
+        assert_eq!(delay_value_label(0.2), "+0,2 s");
+        assert_eq!(delay_value_label(-1.5), "-1,5 s");
         assert!(delay_label("Audio", -0.2).contains("-0,2"));
     }
 

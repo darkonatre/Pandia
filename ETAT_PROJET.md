@@ -10,7 +10,7 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ## 1. État actuel
 
-- **Version validée chez Redouane : Pandia 0.4.2** ; 0.4.3 mise à jour prouvée préparée localement, non poussée, non validée, poussée sur `main` le 16 déc. 2026 (commit `2938f91`), récupérée et compilée chez Redouane en 2 min 02, affiche entière validée par lui le 16 déc. 2026 à 00 h 28 ; branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
+- **Version validée chez Redouane : Pandia 0.4.3** (poussée sur `main` le 16 déc. 2026, commit `66c2549`, lancée chez lui après fermeture de l'ancienne instance qui verrouillait l'exe : version, affiche Clayface entière, son, avance/recul, miniature au survol et glisser-déposer Explorateur validés par lui le 16 déc. 2026 à 01 h 08) ; **0.4.4 refactoring préparée localement, non poussée, non validée** ; branche `main`, dépôt GitHub privé `darkonatre/Pandia`.
 - Pandia est un lecteur multimédia Windows pour MKV et MP4.
 - Technologie actuelle : **Rust + Slint + libmpv**.
 - Objectif principal : lecteur léger, fluide, beau, simple, capable de tourner sur le maximum de machines Windows modestes, avec très peu de RAM.
@@ -1775,7 +1775,7 @@ Règle durable : toujours rapporter quelles IA ont répondu, quelles images et q
 Pandia est passé en deux jours d’une idée de lecteur Python à un lecteur Windows Rust + Slint + libmpv au design Apple et panda, validé en lecture réelle chez Redouane jusqu’à la 0.4.2 (affiche entière automatique sans compte ni clé), après avoir traversé les problèmes de design, de bibliothèque, d’affiches, de mise à jour prisonnière du groupe Cargo, de plantage à l’ouverture et d’icône Windows, avec une méthode durable : battle royale des IA gratuites, code propre, push seulement après accord, test réel avant de déclarer victoire.
 
 
-### 0.4.3 préparée — gros audit mise à jour (16 décembre 2026, non poussée)
+### 0.4.3 — gros audit mise à jour (16 décembre 2026, poussée et validée)
 
 Demande de Redouane : vrai audit, gros cahier des charges avec les IA,
 mise à jour qui ferme puis se rouvre toute seule, prouvé. Cahier :
@@ -1784,7 +1784,35 @@ Microsoft/GitHub. Correctifs : repli direct dans le Job supprimé
 (échappement prouvé ou refus propre), preuve prête nonce après
 fenêtre + libmpv (30 s max), rollback exe + DLL, réessais antivirus,
 verrou anti double update, manifeste d'état. Proposition
-`self-replace` rejetée comme système complet. **Non poussée, non
-validée chez Redouane** : test exact = clic Mettre à jour depuis
-`cargo run`, réouverture automatique, journal `SUCCÈS` avec preuve
-prête. Ne pas déclarer la mise à jour automatique validée avant.
+`self-replace` rejetée comme système complet. Poussée après accord
+(commit `66c2549`), récupérée chez Redouane ; compilation d'abord
+bloquée par l'ancienne instance encore ouverte verrouillant l'exe
+(`Accès refusé`, os error 5), résolue par fermeture complète, puis
+**validée chez lui le 16 déc. 2026 à 01 h 08** : 0.4.3 affichée,
+affiche entière, son, avance/recul, miniature au survol,
+glisser-déposer Explorateur, tout fonctionne. Reste le vrai test
+bouton Mettre à jour à la prochaine version : fermeture, compilation,
+réouverture automatique, journal `SUCCÈS` avec preuve prête. Ne pas
+déclarer la relance automatique validée avant.
+
+### 0.4.4 préparée — refactoring, ménage sans changement (16 décembre 2026, non poussée)
+
+Demande de Redouane : prendre du recul, réorganiser le code
+(refactoring), audit + cahier des charges avec les IA, petit ménage.
+Cahier : `docs/CAHIER_REFACTORING.md`. Audit : architecture saine,
+aucun code mort prouvé, `main()` 1 927 lignes point de pression,
+cycle `library ↔ posters` couplage n°1 différé. Battle royale :
+Groq, OpenRouter, Cohere, Kilo complets, Cloudflare partiel, Gemini/
+NVIDIA/Z.AI erreurs helper ; crate unique, feuilles d'abord, Slint et
+update en dernier, multi-crates et `Arc<Mutex>` global refusés.
+Fait, mécanique seulement : helpers purs `format_clock`,
+`header_subtitle`, `library_status` déplacés `main.rs → logic.rs`
+avec tests ; déduplications `hold_seek` (7 sites), `set_speed_ui`,
+`set_delay_labels` ; renommage `embedded_image_extension` ;
+affiche intégrée MKV/MP4 déplacée en `library/embedded.rs`
+(`library.rs` 1 623 → 1 309 lignes, `main.rs` 2 478 → 2 453) ;
+commentaires périmés corrigés. Zones à risque intactes : `update.rs`,
+`mpv.rs`, design Slint (commentaire seul). Tests Linux : 72 passés
+(71 + 1 nouveau), 2 ignorés Windows/DLL ; rustfmt/clippy absents de
+la toolchain locale. **Non poussée, non validée chez Redouane** :
+test = même comportement qu'en 0.4.3, point par point.

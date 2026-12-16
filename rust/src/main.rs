@@ -1,15 +1,9 @@
-//! Pandia — prototype technique Rust + Slint + libmpv, itération 2.
+//! Pandia — lecteur multimédia Windows, Rust + Slint + libmpv.
 //!
-//! l’utilisateur a décidé de continuer en Rust pour le design et la
-//! fluidité (RAM mesurée chez lui en lecture MKV 1080p : Rust
-//! 246 Mo, Python 228 Mo ; caches mpv réduits dans `logic` pour
-//! viser sous les 228 Mo). La version Python reste intacte.
-//!
-//! Itération 2 : poignées rondes glissables (film + volume, valeurs
-//! exactes pendant le glissement), icônes dessinées, auto-masquage
-//! de la pilule, plein écran, menu engrenage / clic droit (pistes
-//! audio et sous-titres par langue, vitesse), raccourcis clavier.
-//! Pandia reste juste un lecteur média.
+//! Design épuré inspiré d'Apple/macOS, petit panda, pilule de verre
+//! flottante par-dessus la vidéo (Render API OpenGL de libmpv),
+//! bibliothèque à affiches automatiques sans compte ni clé.
+//! Pandia reste juste un lecteur média, léger et fluide.
 //!
 //! Usage : `cargo run --release -- [chemin\vers\video.mkv]`
 
@@ -152,6 +146,13 @@ impl UiState {
         }
     }
 
+    /// Garde temporaire après un seek : le tick ne doit pas
+    /// réafficher l'ancienne position mpv le temps que le seek
+    /// aboutisse (retour arrière bref de la poignée).
+    fn hold_seek(&mut self, target: f64) {
+        self.seek_hold = Some((target, Instant::now() + Duration::from_secs(1)));
+    }
+
     fn wake(&mut self, app: &AppWindow) {
         self.last_activity = Instant::now();
         if !app.get_bars_visible() {
@@ -188,6 +189,19 @@ fn labels_model(labels: Vec<String>) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(
         labels.into_iter().map(SharedString::from).collect::<Vec<_>>(),
     ))
+}
+
+/// Synchro menu vitesse + libellé court, toujours ensemble.
+fn set_speed_ui(app: &AppWindow, index: i32) {
+    app.set_speed_selected(index);
+    app.set_speed_short_label(logic::speed_short_label(logic::speed_at(index)).into());
+}
+
+/// Libellés délais sous-titres/audio, toujours ensemble.
+/// Valeurs copiées par l'appelant avant tout emprunt (leçon 0.3.1).
+fn set_delay_labels(app: &AppWindow, sub_delay: f64, audio_delay: f64) {
+    app.set_sub_delay_label(logic::delay_label("Sous-titres", sub_delay).into());
+    app.set_audio_delay_label(logic::delay_label("Audio", audio_delay).into());
 }
 
 thread_local! {
@@ -239,7 +253,7 @@ fn library_model(entries: &[library::LibraryEntry]) -> ModelRc<LibraryItem> {
                     detail: entry.detail.clone().into(),
                     resume_label: entry
                         .resume
-                        .map(|pos| format!("Reprendre à {}", format_clock(pos)))
+                        .map(|pos| format!("Reprendre à {}", logic::format_clock(pos)))
                         .unwrap_or_default()
                         .into(),
                     favorite: entry.favorite,
@@ -250,36 +264,6 @@ fn library_model(entries: &[library::LibraryEntry]) -> ModelRc<LibraryItem> {
             })
             .collect::<Vec<_>>(),
     ))
-}
-
-fn format_clock(seconds: f64) -> String {
-    let total = seconds.max(0.0) as u64;
-    let (h, m, sec) = (total / 3600, (total / 60) % 60, total % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{sec:02}")
-    } else {
-        format!("{m}:{sec:02}")
-    }
-}
-
-/// Sous-titre d'en-tête : « 2026 · 1 h 48 », année seule tant que
-/// la durée n'est pas connue, durée seule sans année.
-fn header_subtitle(detail: Option<&str>, duration: f64) -> String {
-    let duration = logic::format_duration_label(duration);
-    match (detail, duration.is_empty()) {
-        (Some(detail), false) => format!("{detail} · {duration}"),
-        (Some(detail), true) => detail.to_string(),
-        (None, false) => duration,
-        (None, true) => String::new(),
-    }
-}
-
-fn library_status(count: usize) -> String {
-    match count {
-        0 => "Aucune vidéo ici pour le moment.".to_string(),
-        1 => "1 vidéo".to_string(),
-        n => format!("{n} vidéos"),
-    }
 }
 
 fn save_store(store: &library::Store, path: &Option<std::path::PathBuf>) {
@@ -365,7 +349,7 @@ fn refresh_chapters(app: &AppWindow, state: &UiState) {
             } else {
                 chapter.title.clone()
             };
-            format!("{}  ·  {}", format_clock(chapter.start), title)
+            format!("{}  ·  {}", logic::format_clock(chapter.start), title)
         })
         .collect();
     app.set_chapter_labels(labels_model(labels));
@@ -522,8 +506,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.set_speed_labels(labels_model(
         logic::SPEEDS.iter().map(|v| logic::speed_label(*v)).collect(),
     ));
-    app.set_speed_selected(logic::NORMAL_SPEED_INDEX);
-    app.set_speed_short_label(logic::speed_short_label(1.0).into());
+    set_speed_ui(&app, logic::NORMAL_SPEED_INDEX);
     app.set_volume_ratio(1.0);
     app.set_app_version(
         format!("{} ({})", env!("CARGO_PKG_VERSION"), env!("PANDIA_GIT_HASH")).into(),
@@ -861,18 +844,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 m.set_speed(1.0);
                 m.load(&path);
                 m.set_speed(1.0);
-                {
+                // Valeurs copiées avant les setters Slint : aucun
+                // emprunt RefCell tenu pendant un appel UI (leçon 0.3.1).
+                let (sub_delay, audio_delay, next_episode_visible) = {
                     let ui = ui.borrow();
-                    m.set_sub_delay(ui.sub_delay);
-                    m.set_audio_delay(ui.audio_delay);
-                    app.set_sub_delay_label(
-                        logic::delay_label("Sous-titres", ui.sub_delay).into(),
-                    );
-                    app.set_audio_delay_label(
-                        logic::delay_label("Audio", ui.audio_delay).into(),
-                    );
-                    app.set_next_episode_visible(ui.next_episode.is_some());
-                }
+                    (ui.sub_delay, ui.audio_delay, ui.next_episode.is_some())
+                };
+                m.set_sub_delay(sub_delay);
+                m.set_audio_delay(audio_delay);
+                set_delay_labels(&app, sub_delay, audio_delay);
+                app.set_next_episode_visible(next_episode_visible);
                 app.set_skip_intro_visible(false);
                 app.set_thumb_visible(false);
                 app.set_chapter_selected(-1);
@@ -891,12 +872,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_position(0.0);
                 app.set_duration(0.0);
                 app.set_seek_ratio(0.0);
-                app.set_speed_selected(logic::NORMAL_SPEED_INDEX);
-                app.set_speed_short_label(logic::speed_short_label(1.0).into());
+                set_speed_ui(&app, logic::NORMAL_SPEED_INDEX);
                 let parts = logic::clean_title_parts(&path);
                 app.set_file_title(parts.title.into());
                 app.set_file_subtitle(
-                    header_subtitle(parts.detail.as_deref(), 0.0).into(),
+                    logic::header_subtitle(parts.detail.as_deref(), 0.0).into(),
                 );
                 // Affiche appliquée par le tick quand le thread
                 // disque l'a trouvée (voir PendingOpen).
@@ -1073,7 +1053,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Garde temporaire : le tick ne doit pas réafficher
                 // l'ancienne position mpv le temps que le seek
                 // aboutisse (retour arrière bref de la poignée).
-                ui.seek_hold = Some((target, Instant::now() + Duration::from_secs(1)));
+                ui.hold_seek(target);
                 ui.wake(&app);
             }
         });
@@ -1280,10 +1260,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let (Some(app), Some(m)) = (weak.upgrade(), player.borrow().as_ref()) {
                 let index = logic::speed_index_step(index, 0);
                 m.set_speed(logic::speed_at(index));
-                app.set_speed_selected(index);
-                app.set_speed_short_label(
-                    logic::speed_short_label(logic::speed_at(index)).into(),
-                );
+                set_speed_ui(&app, index);
                 app.set_menu_open(false);
                 let mut ui = ui.borrow_mut();
                 // Durée pas encore connue : le tick réaffirmera CE
@@ -1367,7 +1344,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return; // section changée entre-temps
                     }
                     if let Some(app) = weak.upgrade() {
-                        app.set_library_status(library_status(entries.len()).into());
+                        app.set_library_status(logic::library_status(entries.len()).into());
                         app.set_library_items(library_model(&entries));
                         *library_entries.lock().unwrap() = entries;
                     }
@@ -1468,7 +1445,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if app.get_section().as_str() == "favorites" && !favorite {
                         entries.remove(index);
                         if model.remove_row(index).is_ok() {
-                            app.set_library_status(library_status(entries.len()).into());
+                            app.set_library_status(logic::library_status(entries.len()).into());
                             return;
                         }
                     } else if let Some(mut item) = model.row_data(index) {
@@ -1484,7 +1461,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         library::Section::Favorites,
                         &store.borrow(),
                     );
-                    app.set_library_status(library_status(refreshed.len()).into());
+                    app.set_library_status(logic::library_status(refreshed.len()).into());
                     app.set_library_items(library_model(&refreshed));
                     *entries = refreshed;
                 } else {
@@ -1528,8 +1505,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .filter(|title| !title.trim().is_empty());
             app.set_thumb_label(
                 match chapter {
-                    Some(title) => format!("{} · {}", format_clock(position), title),
-                    None => format_clock(position),
+                    Some(title) => format!("{} · {}", logic::format_clock(position), title),
+                    None => logic::format_clock(position),
                 }
                 .into(),
             );
@@ -1559,7 +1536,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_menu_open(false);
                 let mut ui = ui.borrow_mut();
                 ui.ended = false;
-                ui.seek_hold = Some((start, Instant::now() + Duration::from_secs(1)));
+                ui.hold_seek(start);
                 show_osd(
                     &app,
                     &mut ui,
@@ -1597,8 +1574,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 m.set_sub_delay(sub);
                 m.set_audio_delay(audio);
             }
-            app.set_sub_delay_label(logic::delay_label("Sous-titres", sub).into());
-            app.set_audio_delay_label(logic::delay_label("Audio", audio).into());
+            set_delay_labels(&app, sub, audio);
             if let Some(path) = path {
                 store.borrow_mut().set_delays(&path, sub, audio);
                 save_store(&store.borrow(), &store_path);
@@ -1628,7 +1604,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_position(target as f32);
                 app.set_skip_intro_visible(false);
                 let mut ui = ui.borrow_mut();
-                ui.seek_hold = Some((target, Instant::now() + Duration::from_secs(1)));
+                ui.hold_seek(target);
                 show_osd(&app, &mut ui, "Intro passée".to_string());
             }
         }
@@ -1931,7 +1907,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 {
                                     m.command_owned(&logic::seek_absolute_command(target, duration));
                                     app.set_position(target as f32);
-                                    ui.seek_hold = Some((target, Instant::now() + Duration::from_secs(1)));
+                                    ui.hold_seek(target);
                                 }
                             }
                             Some(logic::KeyAction::ChapterPrevious) => {
@@ -1939,7 +1915,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     logic::previous_chapter_target(&ui.chapters, position);
                                 m.command_owned(&logic::seek_absolute_command(target, duration));
                                 app.set_position(target as f32);
-                                ui.seek_hold = Some((target, Instant::now() + Duration::from_secs(1)));
+                                ui.hold_seek(target);
                             }
                             Some(logic::KeyAction::FrameStep) => {
                                 m.command(&["frame-step"]);
@@ -1954,7 +1930,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 m.command_owned(&logic::seek_absolute_command(target, duration));
                                 app.set_position(target as f32);
                                 ui.ended = false;
-                                ui.seek_hold = Some((target, Instant::now() + Duration::from_secs(1)));
+                                ui.hold_seek(target);
                             }
                             _ => {}
                         }
@@ -2144,7 +2120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.set_duration(dur as f32);
                         if dur > 0.0 {
                             app.set_file_subtitle(
-                                header_subtitle(
+                                logic::header_subtitle(
                                     ui.borrow().current_detail.as_deref(),
                                     dur,
                                 )
@@ -2305,8 +2281,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 logic::progress_ratio(target, app.get_duration() as f64)
                                     as f32,
                             );
-                            ui.borrow_mut().seek_hold =
-                                Some((target, Instant::now() + Duration::from_secs(1)));
+                            ui.borrow_mut().hold_seek(target);
                         }
                     }
                 }

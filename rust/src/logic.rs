@@ -978,6 +978,38 @@ pub fn resume_progress(position: f64, duration: f64) -> f32 {
     progress_ratio(position, duration) as f32
 }
 
+/// Horloge de lecture « 1:02:03 » ou « 2:03 », jamais négative.
+pub fn format_clock(seconds: f64) -> String {
+    let total = seconds.max(0.0) as u64;
+    let (h, m, sec) = (total / 3600, (total / 60) % 60, total % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{sec:02}")
+    } else {
+        format!("{m}:{sec:02}")
+    }
+}
+
+/// Sous-titre d'en-tête : « 2026 · 1 h 48 », année seule tant que
+/// la durée n'est pas connue, durée seule sans année.
+pub fn header_subtitle(detail: Option<&str>, duration: f64) -> String {
+    let duration = format_duration_label(duration);
+    match (detail, duration.is_empty()) {
+        (Some(detail), false) => format!("{detail} · {duration}"),
+        (Some(detail), true) => detail.to_string(),
+        (None, false) => duration,
+        (None, true) => String::new(),
+    }
+}
+
+/// Compteur de la grille Bibliothèque, en français.
+pub fn library_status(count: usize) -> String {
+    match count {
+        0 => "Aucune vidéo ici pour le moment.".to_string(),
+        1 => "1 vidéo".to_string(),
+        n => format!("{n} vidéos"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1395,4 +1427,19 @@ mod tests {
         assert_eq!(thumbnail_bucket(47.0), 40);
         assert_eq!(thumbnail_bucket(-1.0), 0);
     }
+    #[test]
+    fn horloge_et_sous_titre_en_tete() {
+        assert_eq!(format_clock(0.0), "0:00");
+        assert_eq!(format_clock(123.0), "2:03");
+        assert_eq!(format_clock(3723.0), "1:02:03");
+        assert_eq!(format_clock(-5.0), "0:00");
+        assert_eq!(header_subtitle(Some("2026"), 6509.0), "2026 · 1 h 48");
+        assert_eq!(header_subtitle(Some("2026"), 0.0), "2026");
+        assert_eq!(header_subtitle(None, 2940.0), "49 min");
+        assert_eq!(header_subtitle(None, 0.0), "");
+        assert_eq!(library_status(0), "Aucune vidéo ici pour le moment.");
+        assert_eq!(library_status(1), "1 vidéo");
+        assert_eq!(library_status(12), "12 vidéos");
+    }
+
 }

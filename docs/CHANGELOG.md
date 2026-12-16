@@ -304,7 +304,29 @@ est dans [`ETAT_PROJET.md`](../ETAT_PROJET.md).
 - Sauvegarde et rollback **exe + `libmpv-2.dll`** ensemble,
   réessais bornés sur verrou antivirus, verrou anti double mise
   à jour, manifeste d'état du swap, journal enrichi.
-- Préparée et testée côté Muse, **non poussée, non validée chez
-  Redouane** : le vrai test sera un clic Mettre à jour depuis
-  `cargo run`, fermeture, compilation, réouverture automatique
-  prouvée au journal.
+- Poussée sur `main` après accord (commit `66c2549`), récupérée chez
+  Redouane ; compilation d'abord bloquée par l'ancienne instance
+  verrouillant l'exe (`Accès refusé`), résolue par fermeture complète.
+- **Validée chez Redouane le 16 décembre 2026 à 01 h 08** : 0.4.3
+  affichée, affiche Clayface entière, son, avance/recul, miniature
+  au survol, glisser-déposer Explorateur, tout fonctionne. Le vrai
+  test bouton Mettre à jour reste pour la prochaine version :
+  fermeture, compilation, réouverture automatique prouvée au journal.
+
+### 0.4.4 — Refactoring, ménage sans changement (16 décembre 2026)
+- Demande de Redouane : audit architecture + cahier des charges
+  (`docs/CAHIER_REFACTORING.md`) avec les IA, puis ménage code sans
+  changer fonction, design ni comportement.
+- Audit : architecture saine, aucun code mort prouvé, `main()` point
+  de pression, cycle `library ↔ posters` différé. Battle royale :
+  Groq, OpenRouter, Cohere, Kilo complets, Cloudflare partiel ;
+  crate unique, feuilles d'abord, Slint/update en dernier.
+- Mécanique seulement : helpers purs `format_clock`,
+  `header_subtitle`, `library_status` déplacés vers `logic.rs` avec
+  tests ; `hold_seek`, `set_speed_ui`, `set_delay_labels`
+  dédupliqués ; `embedded_image_extension` renommée ; affiche
+  intégrée MKV/MP4 en `library/embedded.rs` (`library.rs`
+  1 623 → 1 309 lignes) ; commentaires périmés corrigés.
+- Zones à risque intactes : `update.rs`, `mpv.rs`, design Slint.
+- Tests Linux : `cargo check` et `cargo test` verts, 72 tests passés,
+  2 ignorés Windows/DLL. **Non poussée, non validée chez Redouane.**

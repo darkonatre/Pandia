@@ -2,6 +2,14 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.5.8 — Réglages façon IINA (poussée après accord de Redouane le 16 décembre 2026 à 23 h 09)
+
+- Validée à coder par Redouane le 16 décembre 2026 à 23 h 03, après test réel 0.5.7 chez lui (playlist ajoutée, historique cherché « hun »).
+- Panneau Réglages unique dans la sidebar, ouvert aussi par Ctrl+, et le menu : taille du texte des sous-titres 70–160 %, sous-titre secondaire, molette volume/avance-recul/rien, double-clic plein écran ou lecture/pause, toujours au premier plan, format d'image Auto/16:9/4:3/21:9/1:1, capture d'image dans Images\Pandia.
+- Persisté dans le store JSON existant, valeurs bornées et listes fermées, ancien fichier compatible, effet immédiat, aucun polling ni dépendance. Raccourcis personnalisables reportés (stabilité, anti-usine à gaz).
+- Couleurs/logo intacts, aucune valeur hexadécimale nouvelle. Conseil IA gratuit filtré : Groq répondu, Gemini 503 / Z.AI 429 transférés à OpenRouter `:free`, aucun paiement/code privé.
+- **Non poussée** : accord explicite de Redouane requis, puis test chez lui une question à la fois.
+
 ## 0.5.7 — Playlist et historique façon IINA
 
 - Validée à coder par Redouane le 16 décembre 2026 à 22 h 50, après le test réel de la 0.5.6 chez lui (bouton « À jour • 0.5.6 », délai « −0,2 s » propre).

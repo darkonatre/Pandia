@@ -434,6 +434,25 @@ impl Mpv {
         self.set_property("audio-delay", FORMAT_DOUBLE, &mut value);
     }
 
+    pub fn set_sub_scale(&self, scale: f64) {
+        let mut value = crate::logic::subtitle_scale_step(scale, 0.0);
+        self.set_property("sub-scale", FORMAT_DOUBLE, &mut value);
+    }
+    pub fn set_aspect_ratio(&self, ratio: &str) {
+        let mut value = crate::logic::aspect_ratio_value(ratio);
+        self.set_property("video-aspect-override", FORMAT_DOUBLE, &mut value);
+    }
+    pub fn set_secondary_subtitle(&self, id: Option<i64>) {
+        match id {
+            Some(id) => self.command(&["set", "secondary-sid", &id.to_string()]),
+            None => self.command(&["set", "secondary-sid", "no"]),
+        }
+    }
+    /// Capture de l'image courante (avec sous-titres affichés).
+    pub fn screenshot_current(&self, path: &str) {
+        self.command(&["screenshot-to-file", path, "subtitles"]);
+    }
+
     /// Ajoute un sous-titre externe sans le sélectionner d'office
     /// (`auto` : mpv choisit selon ses règles, l'utilisateur peut
     /// changer dans le menu). Le drapeau `cached` de mpv ne se

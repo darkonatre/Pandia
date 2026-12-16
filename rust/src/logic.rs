@@ -926,6 +926,32 @@ pub fn delay_label(kind: &str, delay: f64) -> String {
     format!("{kind} : {}", delay_value_label(delay))
 }
 
+/// Réglages 0.5.8 : valeurs bornées et listes fermées, jamais
+/// de chaîne libre persistée qui casserait mpv ou la fenêtre.
+pub fn subtitle_scale_step(current: f64, delta: f64) -> f64 {
+    if !current.is_finite() || !delta.is_finite() { return 1.0; }
+    ((current + delta).clamp(0.7, 1.6) * 10.0).round() / 10.0
+}
+pub fn subtitle_scale_label(scale: f64) -> String {
+    format!("{} %", (subtitle_scale_step(scale, 0.0) * 100.0).round() as i64)
+}
+pub fn valid_wheel_action(v: &str) -> &'static str {
+    match v { "seek" => "seek", "none" => "none", _ => "volume" }
+}
+pub fn valid_double_click_action(v: &str) -> &'static str {
+    match v { "pause" => "pause", _ => "fullscreen" }
+}
+pub fn aspect_ratio_value(v: &str) -> f64 {
+    match v { "16:9" => 16.0/9.0, "4:3" => 4.0/3.0, "21:9" => 21.0/9.0, "1:1" => 1.0, _ => -1.0 }
+}
+pub fn valid_aspect_ratio(v: &str) -> &'static str {
+    match v { "16:9" => "16:9", "4:3" => "4:3", "21:9" => "21:9", "1:1" => "1:1", _ => "auto" }
+}
+/// Seconde piste sous-titres distincte de la principale.
+pub fn secondary_subtitle_id(ids: &[Option<i64>], primary: Option<i64>) -> Option<i64> {
+    ids.iter().flatten().copied().find(|id| Some(*id) != primary)
+}
+
 /// Saison/épisode numérique d'un nom de fichier, s'il existe.
 pub fn episode_number(name: &str) -> Option<(u32, u32)> {
     for token in name.split(|c: char| !c.is_alphanumeric()) {
@@ -1488,6 +1514,18 @@ mod tests {
         assert_eq!(delay_value_label(0.2), "+0,2 s");
         assert_eq!(delay_value_label(-1.5), "-1,5 s");
         assert!(delay_label("Audio", -0.2).contains("-0,2"));
+        // Réglages 0.5.8 bornés, listes fermées.
+        assert_eq!(subtitle_scale_step(1.6, 0.1), 1.6);
+        assert_eq!(subtitle_scale_step(0.7, -0.1), 0.7);
+        assert_eq!(subtitle_scale_step(f64::NAN, 0.1), 1.0);
+        assert_eq!(subtitle_scale_label(1.2), "120 %");
+        assert_eq!(valid_wheel_action("seek"), "seek");
+        assert_eq!(valid_wheel_action("nimporte"), "volume");
+        assert_eq!(valid_double_click_action("pause"), "pause");
+        assert_eq!(valid_aspect_ratio("99:1"), "auto");
+        assert_eq!(aspect_ratio_value("auto"), -1.0);
+        assert_eq!(secondary_subtitle_id(&[None, Some(2), Some(3)], Some(2)), Some(3));
+        assert_eq!(secondary_subtitle_id(&[None, Some(2)], Some(2)), None);
     }
 
     #[test]

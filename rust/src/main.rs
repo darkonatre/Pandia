@@ -866,6 +866,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.set_poster_search_enabled(store.borrow().poster_search);
     app.set_playlist_loop(store.borrow().playlist_loop);
     app.set_playlist_shuffled(store.borrow().playlist_shuffled());
+    {
+        let s = store.borrow();
+        app.set_subtitle_scale_label(logic::subtitle_scale_label(s.subtitle_scale).into());
+        app.set_wheel_action(s.wheel_action.clone().into());
+        app.set_double_click_action(s.double_click_action.clone().into());
+        app.set_always_on_top_enabled(s.always_on_top);
+        app.set_aspect_ratio(s.aspect_ratio.clone().into());
+        app.set_secondary_subtitles(s.secondary_subtitles);
+    }
     // Arc<Mutex> : le résultat du scan revient par
     // invoke_from_event_loop, qui exige des captures Send.
     let library_entries: std::sync::Arc<std::sync::Mutex<Vec<library::LibraryEntry>>> =
@@ -890,6 +899,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             false
         }
     };
+    if let Some(m) = player.borrow().as_ref() {
+        let s = store.borrow();
+        m.set_sub_scale(s.subtitle_scale);
+        m.set_aspect_ratio(&s.aspect_ratio);
+    }
     // Preuve prête demandée par l'assistant de mise à jour :
     // fenêtre créée + libmpv tentée, nonce de la tentative.
     if let Some((ready_file, nonce)) = update::parse_update_ready(&args) {
@@ -1199,6 +1213,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 m.set_sub_delay(sub_delay);
                 m.set_audio_delay(audio_delay);
+                {
+                    let s = store.borrow();
+                    m.set_sub_scale(s.subtitle_scale);
+                    m.set_aspect_ratio(&s.aspect_ratio);
+                    if !s.secondary_subtitles { m.set_secondary_subtitle(None); }
+                }
                 set_delay_labels(&app, sub_delay, audio_delay);
                 app.set_next_episode_visible(next_episode_visible);
                 app.set_skip_intro_visible(false);
@@ -1467,13 +1487,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     {
         let apply_volume = apply_volume.clone();
+        let seek_relative = seek_relative.clone();
+        let store = store.clone();
         let weak = app.as_weak();
         app.global::<PillBridge>().on_volume_wheel(move |delta_y_px| {
             if let Some(app) = weak.upgrade() {
-                apply_volume(
-                    logic::volume_from_wheel(app.get_volume() as f64, delta_y_px as f64),
-                    false,
-                );
+                match logic::valid_wheel_action(&store.borrow().wheel_action) {
+                    "seek" => seek_relative((delta_y_px as f64 / 20.0).clamp(-10.0, 10.0)),
+                    "none" => {}
+                    _ => apply_volume(
+                        logic::volume_from_wheel(app.get_volume() as f64, delta_y_px as f64),
+                        false,
+                    ),
+                }
             }
         });
     }
@@ -1546,6 +1572,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let click_timer = click_timer.clone();
         let toggle_fullscreen = toggle_fullscreen.clone();
+        let toggle_pause = toggle_pause.clone();
+        let store = store.clone();
         let ui = ui.clone();
         app.on_video_double_clicked(move || {
             click_timer.stop();
@@ -1561,7 +1589,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             drop(ui);
-            toggle_fullscreen();
+            if logic::valid_double_click_action(&store.borrow().double_click_action) == "pause" {
+                toggle_pause();
+            } else {
+                toggle_fullscreen();
+            }
         });
     }
 
@@ -1692,6 +1724,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_search_query("".into());
             app.set_menu_open(false);
             ui.borrow_mut().wake(&app);
+            if name == "settings" {
+                *scan_generation.lock().unwrap() += 1;
+                if app.get_playing() && !app.get_paused() {
+                    if let Some(m) = player.borrow().as_ref() { m.set_paused(true); }
+                    app.set_paused(true);
+                }
+                return;
+            }
             if name == "now" {
                 // Un scan en vol ne doit pas repeupler le panneau
                 // derrière le lecteur.
@@ -2198,6 +2238,88 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // Réglages 0.5.8 : un seul callback, état persisté dans le
+    // store existant, effet immédiat mpv/fenêtre, aucun polling.
+    {
+        let store = store.clone();
+        let store_path = store_path.clone();
+        let player = player.clone();
+        let ui = ui.clone();
+        let weak = app.as_weak();
+        app.on_setting_action(move |action| {
+            let Some(app) = weak.upgrade() else { return };
+            let action = action.as_str();
+            if action == "screenshot" {
+                app.set_menu_open(false);
+                if !app.get_playing() {
+                    show_osd(&app, &mut ui.borrow_mut(), "Ouvrez un film pour capturer une image".to_string());
+                    return;
+                }
+                let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+                let Some(home) = home else { return };
+                let dir = std::path::PathBuf::from(home).join("Pictures").join("Pandia");
+                if std::fs::create_dir_all(&dir).is_err() {
+                    show_osd(&app, &mut ui.borrow_mut(), "Capture impossible : dossier Images inaccessible".to_string());
+                    return;
+                }
+                let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                let path = dir.join(format!("capture-{secs}-{}.jpg", app.get_position() as i64));
+                if let Some(m) = player.borrow().as_ref() {
+                    m.screenshot_current(&path.to_string_lossy());
+                }
+                show_osd(&app, &mut ui.borrow_mut(), "Capture enregistrée dans Images\\Pandia".to_string());
+                return;
+            }
+            {
+                let mut s = store.borrow_mut();
+                match action {
+                    "sub-scale-up" => s.subtitle_scale = logic::subtitle_scale_step(s.subtitle_scale, 0.1),
+                    "sub-scale-down" => s.subtitle_scale = logic::subtitle_scale_step(s.subtitle_scale, -0.1),
+                    "wheel-volume" => s.wheel_action = "volume".into(),
+                    "wheel-seek" => s.wheel_action = "seek".into(),
+                    "wheel-none" => s.wheel_action = "none".into(),
+                    "double-fullscreen" => s.double_click_action = "fullscreen".into(),
+                    "double-pause" => s.double_click_action = "pause".into(),
+                    "always-on-top" => s.always_on_top = !s.always_on_top,
+                    "secondary" => s.secondary_subtitles = !s.secondary_subtitles,
+                    _ if action.starts_with("aspect-") => {
+                        s.aspect_ratio = logic::valid_aspect_ratio(&action[7..]).into()
+                    }
+                    _ => return,
+                }
+            }
+            save_store(&store.borrow(), &store_path);
+            let (scale, wheel, double, top, aspect, secondary) = {
+                let s = store.borrow();
+                (s.subtitle_scale, s.wheel_action.clone(), s.double_click_action.clone(), s.always_on_top, s.aspect_ratio.clone(), s.secondary_subtitles)
+            };
+            app.set_subtitle_scale_label(logic::subtitle_scale_label(scale).into());
+            app.set_wheel_action(wheel.into());
+            app.set_double_click_action(double.into());
+            app.set_always_on_top_enabled(top);
+            app.set_aspect_ratio(aspect.clone().into());
+            app.set_secondary_subtitles(secondary);
+            if let Some(m) = player.borrow().as_ref() {
+                m.set_sub_scale(scale);
+                m.set_aspect_ratio(&aspect);
+                if action == "secondary" {
+                    if secondary {
+                        refresh_tracks(&app, &player.borrow(), &mut ui.borrow_mut());
+                        let primary = m.selected_track_id(logic::TrackKind::Subtitle);
+                        let id = logic::secondary_subtitle_id(&ui.borrow().subtitle_ids, primary);
+                        m.set_secondary_subtitle(id);
+                        if id.is_none() {
+                            show_osd(&app, &mut ui.borrow_mut(), "Aucune autre piste de sous-titres".to_string());
+                        }
+                    } else {
+                        m.set_secondary_subtitle(None);
+                    }
+                }
+            }
+            ui.borrow_mut().wake(&app);
+        });
+    }
+
     // Glisser-déposer depuis l'Explorateur (winit brut, Slint ne
     // traduit pas encore les fichiers externes). Un événement par
     // fichier sous Windows : collecte + débounce 120 ms.
@@ -2372,6 +2494,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let skip_intro = skip_intro.clone();
         let next_episode = next_episode.clone();
         let player_keys = player.clone();
+        let select_section = select_section.clone();
         app.on_key_pressed(move |key| {
             let Some(app) = weak.upgrade() else { return };
             // Écran de chargement mise à jour : clavier muet, le
@@ -2390,7 +2513,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(logic::KeyAction::VolumeDown) => {
                     apply_volume(logic::volume_step(app.get_volume() as f64, -5.0), false)
                 }
-                Some(logic::KeyAction::OpenSettings) => request_menu("full"),
+                Some(logic::KeyAction::OpenSettings) => select_section("settings".to_string()),
                 Some(logic::KeyAction::ToggleMute) => toggle_mute(),
                 Some(logic::KeyAction::SpeedDown) => {
                     apply_speed(logic::speed_index_step(app.get_speed_selected(), -1))
@@ -2869,6 +2992,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if found_info {
                             app.set_info_labels(labels_model(info));
                         }
+                    }
+                    if ui.borrow().metadata_attempts == 4 && store.borrow().secondary_subtitles {
+                        refresh_tracks(&app, &player.borrow(), &mut ui.borrow_mut());
+                        let primary = m.selected_track_id(logic::TrackKind::Subtitle);
+                        let id = logic::secondary_subtitle_id(&ui.borrow().subtitle_ids, primary);
+                        m.set_secondary_subtitle(id);
                     }
                     // Sous-titre déposé avec la vidéo : maintenant
                     // que le film est chargé, ajouté et choisi.

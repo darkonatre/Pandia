@@ -724,6 +724,7 @@ export component AppWindow inherits Window {
     background: transparent;
     forward-focus: focus-scope;
     full-screen <=> is-fullscreen;
+    always-on-top <=> always-on-top-enabled;
 
     in-out property <bool> playing: false;
     in-out property <bool> paused: true;
@@ -776,6 +777,12 @@ export component AppWindow inherits Window {
     in-out property <string> search-query: "";
     in-out property <bool> playlist-loop: false;
     in-out property <bool> playlist-shuffled: false;
+    in-out property <string> subtitle-scale-label: "100 %";
+    in-out property <string> wheel-action: "volume";
+    in-out property <string> double-click-action: "fullscreen";
+    in-out property <bool> always-on-top-enabled: false;
+    in-out property <string> aspect-ratio: "auto";
+    in-out property <bool> secondary-subtitles: false;
     in-out property <string> update-status: "";
     in-out property <bool> update-busy: false;
     in-out property <string> update-state: "idle";
@@ -802,7 +809,7 @@ export component AppWindow inherits Window {
         // Index unique : Lecture (12 lignes + Suivant éventuel)
         // puis Application. Les sections vivent dans leurs vues.
         28px + 2 * 24px
-            + (12 + (root.next-episode-visible ? 1 : 0)) * 42px + 86px
+            + (14 + (root.next-episode-visible ? 1 : 0)) * 42px + 86px
             + (root.update-status != "" ? 44px : 0px);
 
     // Géométrie barre flottante 0.5.3 (460x67, voir
@@ -908,6 +915,7 @@ export component AppWindow inherits Window {
     callback seek-hover(float, bool);
     callback search-changed(string);
     callback playlist-action(string, int);
+    callback setting-action(string);
 
     pure function fmt(seconds: float) -> string {
         let total = max(0, floor(seconds));
@@ -1088,6 +1096,7 @@ export component AppWindow inherits Window {
                     SidebarItem { icon: "heart"; label: "Favoris"; selected: root.section == "favorites"; clicked => { root.select-section("favorites"); } }
                     SidebarItem { icon: "playlist"; label: "Playlist"; selected: root.section == "playlist"; clicked => { root.select-section("playlist"); } }
                     SidebarItem { icon: "history"; label: "Historique"; selected: root.section == "history"; clicked => { root.select-section("history"); } }
+                    SidebarItem { icon: "gear"; label: "Réglages"; selected: root.section == "settings"; clicked => { root.select-section("settings"); } }
                     Rectangle { }
                     if root.notice != "" && root.playing: Text {
                         text: root.notice; color: #93a3b8; font-size: 13px;
@@ -1345,7 +1354,7 @@ export component AppWindow inherits Window {
             // Panneau bibliothèque : grille d'affiches locales,
             // clic affiche = ouvrir (avec reprise), coeur = favori.
             // « En cours » dans la sidebar revient au lecteur.
-            if root.section != "now": library-panel := Rectangle {
+            if root.section != "now" && root.section != "settings": library-panel := Rectangle {
                 x: Design.sidebar-width; width: parent.width - Design.sidebar-width;
                 y: Design.toolbar-height; height: parent.height - Design.toolbar-height;
                 background: #070b12f5;
@@ -1497,6 +1506,67 @@ export component AppWindow inherits Window {
                             clicked => { root.open-library-item(i); }
                             toggle-favorite => { root.toggle-favorite(i); }
                         }
+                    }
+                }
+            }
+
+            // Panneau Réglages 0.5.8 : une seule liste, valeurs
+            // persistées côté Rust, aucun écran doublon.
+            if root.section == "settings": Rectangle {
+                x: Design.sidebar-width; width: parent.width - Design.sidebar-width;
+                y: Design.toolbar-height; height: parent.height - Design.toolbar-height;
+                background: #070b12f5;
+                TouchArea { pointer-event(event) => { if (event.kind == PointerEventKind.move) { PillBridge.activity(); } } }
+                Flickable {
+                    width: parent.width; height: parent.height;
+                    content-width: self.width; content-height: 760px;
+                    VerticalLayout {
+                        padding-left: 32px; padding-right: 32px; padding-top: 24px; spacing: 14px;
+                        Text { text: "Réglages"; color: white; font-size: 24px; font-weight: 700; }
+                        Text { text: "Sous-titres"; color: #93a3b8; font-size: 13px; font-weight: 700; }
+                        HorizontalLayout { spacing: 10px;
+                            Text { text: "Taille du texte : " + root.subtitle-scale-label; color: white; font-size: 14px; vertical-alignment: center; width: 220px; }
+                            PanelChip { label: "−"; width: 52px; clicked => { root.setting-action("sub-scale-down"); } }
+                            PanelChip { label: "+"; width: 52px; clicked => { root.setting-action("sub-scale-up"); } }
+                            PanelChip { label: root.secondary-subtitles ? "Secondaire : oui" : "Secondaire : non"; width: 180px; active: root.secondary-subtitles; clicked => { root.setting-action("secondary"); } }
+                            Rectangle { }
+                        }
+                        Text { text: "Le délai se règle dans le menu Sous-titres (Z / X). Le secondaire affiche une autre piste en plus, si le film en a une."; color: #93a3b8; font-size: 12.5px; wrap: word-wrap; }
+                        Text { text: "Souris"; color: #93a3b8; font-size: 13px; font-weight: 700; }
+                        HorizontalLayout { spacing: 10px;
+                            Text { text: "Molette :"; color: white; font-size: 14px; vertical-alignment: center; width: 220px; }
+                            PanelChip { label: "Volume"; width: 120px; active: root.wheel-action == "volume"; clicked => { root.setting-action("wheel-volume"); } }
+                            PanelChip { label: "Avance / recul"; width: 150px; active: root.wheel-action == "seek"; clicked => { root.setting-action("wheel-seek"); } }
+                            PanelChip { label: "Rien"; width: 90px; active: root.wheel-action == "none"; clicked => { root.setting-action("wheel-none"); } }
+                            Rectangle { }
+                        }
+                        HorizontalLayout { spacing: 10px;
+                            Text { text: "Double-clic sur le film :"; color: white; font-size: 14px; vertical-alignment: center; width: 220px; }
+                            PanelChip { label: "Plein écran"; width: 140px; active: root.double-click-action == "fullscreen"; clicked => { root.setting-action("double-fullscreen"); } }
+                            PanelChip { label: "Lecture / pause"; width: 170px; active: root.double-click-action == "pause"; clicked => { root.setting-action("double-pause"); } }
+                            Rectangle { }
+                        }
+                        Text { text: "Fenêtre et image"; color: #93a3b8; font-size: 13px; font-weight: 700; }
+                        HorizontalLayout { spacing: 10px;
+                            Text { text: "Toujours au premier plan :"; color: white; font-size: 14px; vertical-alignment: center; width: 220px; }
+                            PanelChip { label: root.always-on-top-enabled ? "Oui" : "Non"; width: 100px; active: root.always-on-top-enabled; clicked => { root.setting-action("always-on-top"); } }
+                            Rectangle { }
+                        }
+                        HorizontalLayout { spacing: 10px;
+                            Text { text: "Format d'image :"; color: white; font-size: 14px; vertical-alignment: center; width: 220px; }
+                            PanelChip { label: "Auto"; width: 84px; active: root.aspect-ratio == "auto"; clicked => { root.setting-action("aspect-auto"); } }
+                            PanelChip { label: "16:9"; width: 84px; active: root.aspect-ratio == "16:9"; clicked => { root.setting-action("aspect-16:9"); } }
+                            PanelChip { label: "4:3"; width: 84px; active: root.aspect-ratio == "4:3"; clicked => { root.setting-action("aspect-4:3"); } }
+                            PanelChip { label: "21:9"; width: 84px; active: root.aspect-ratio == "21:9"; clicked => { root.setting-action("aspect-21:9"); } }
+                            PanelChip { label: "1:1"; width: 84px; active: root.aspect-ratio == "1:1"; clicked => { root.setting-action("aspect-1:1"); } }
+                            Rectangle { }
+                        }
+                        HorizontalLayout { spacing: 10px;
+                            PanelChip { label: "Capture d'image du film"; width: 240px; clicked => { root.setting-action("screenshot"); } }
+                            Text { text: "Enregistrée dans Images\\Pandia."; color: #93a3b8; font-size: 12.5px; vertical-alignment: center; }
+                            Rectangle { }
+                        }
+                        Text { text: "Raccourcis : Ctrl+, ouvre ce panneau, ? affiche l'aide. Les raccourcis personnalisables sont reportés pour garder Pandia simple et stable."; color: #93a3b8; font-size: 12.5px; wrap: word-wrap; }
                     }
                 }
             }
@@ -1682,6 +1752,17 @@ export component AppWindow inherits Window {
                                 label: root.poster-search-enabled ? "Affiches automatiques : oui" : "Affiches automatiques : non";
                                 selected: root.poster-search-enabled;
                                 clicked => { root.toggle-poster-search(); }
+                            }
+                            MenuRow {
+                                label: "Capture d'image";
+                                selected: false;
+                                enabled: root.playing;
+                                clicked => { root.setting-action("screenshot"); }
+                            }
+                            MenuRow {
+                                label: "Réglages  (Ctrl+,)";
+                                selected: false;
+                                clicked => { root.select-section("settings"); }
                             }
                             MenuRow {
                                 label: "Aide raccourcis  (?)";

@@ -595,6 +595,13 @@ pub struct Store {
     pub thumbnails: bool,
     /// Micro-moteur d'images DuckDuckGo pour les affiches (désactivable).
     pub poster_search: bool,
+    /// Réglages 0.5.8 persistés, listes fermées validées par logic.
+    pub subtitle_scale: f64,
+    pub wheel_action: String,
+    pub double_click_action: String,
+    pub always_on_top: bool,
+    pub aspect_ratio: String,
+    pub secondary_subtitles: bool,
 }
 
 impl Default for Store {
@@ -610,6 +617,12 @@ impl Default for Store {
             delays: Vec::new(),
             thumbnails: true,
             poster_search: true,
+            subtitle_scale: 1.0,
+            wheel_action: "volume".to_string(),
+            double_click_action: "fullscreen".to_string(),
+            always_on_top: false,
+            aspect_ratio: "auto".to_string(),
+            secondary_subtitles: false,
         }
     }
 }
@@ -847,7 +860,7 @@ impl Store {
             })
             .collect();
         format!(
-            "{{\"library_dir\":{},\"favorites\":[{}],\"resume\":[{}],\"history\":[{}],\"playlist\":[{}],\"playlist_original\":[{}],\"playlist_loop\":{},\"delays\":[{}],\"thumbnails\":{},\"poster_search\":{}}}\n",
+            "{{\"library_dir\":{},\"favorites\":[{}],\"resume\":[{}],\"history\":[{}],\"playlist\":[{}],\"playlist_original\":[{}],\"playlist_loop\":{},\"delays\":[{}],\"thumbnails\":{},\"poster_search\":{},\"subtitle_scale\":{},\"wheel_action\":{},\"double_click_action\":{},\"always_on_top\":{},\"aspect_ratio\":{},\"secondary_subtitles\":{}}}\n",
             library_dir,
             favorites.join(","),
             resume.join(","),
@@ -857,7 +870,13 @@ impl Store {
             self.playlist_loop,
             delays.join(","),
             self.thumbnails,
-            self.poster_search
+            self.poster_search,
+            logic::subtitle_scale_step(self.subtitle_scale, 0.0),
+            json_string(logic::valid_wheel_action(&self.wheel_action)),
+            json_string(logic::valid_double_click_action(&self.double_click_action)),
+            self.always_on_top,
+            json_string(logic::valid_aspect_ratio(&self.aspect_ratio)),
+            self.secondary_subtitles
         )
     }
 
@@ -944,6 +963,20 @@ impl Store {
         if let Some(Json::Bool(enabled)) = value.get("poster_search") {
             store.poster_search = *enabled;
         }
+        if let Some(Json::Number(n)) = value.get("subtitle_scale") {
+            store.subtitle_scale = logic::subtitle_scale_step(*n, 0.0);
+        }
+        if let Some(Json::String(v)) = value.get("wheel_action") {
+            store.wheel_action = logic::valid_wheel_action(v).to_string();
+        }
+        if let Some(Json::String(v)) = value.get("double_click_action") {
+            store.double_click_action = logic::valid_double_click_action(v).to_string();
+        }
+        if let Some(Json::Bool(v)) = value.get("always_on_top") { store.always_on_top = *v; }
+        if let Some(Json::String(v)) = value.get("aspect_ratio") {
+            store.aspect_ratio = logic::valid_aspect_ratio(v).to_string();
+        }
+        if let Some(Json::Bool(v)) = value.get("secondary_subtitles") { store.secondary_subtitles = *v; }
         Some(store)
     }
 }
@@ -1404,6 +1437,12 @@ mod tests {
         );
         assert_eq!(store.next_in_playlist("D:\\Films\\B.mkv"), None);
         store.playlist_loop = true;
+        store.subtitle_scale = 1.3;
+        store.wheel_action = "seek".into();
+        store.double_click_action = "pause".into();
+        store.always_on_top = true;
+        store.aspect_ratio = "21:9".into();
+        store.secondary_subtitles = true;
         assert_eq!(
             store.next_in_playlist("D:\\Films\\B.mkv").as_deref(),
             Some("D:\\Films\\A.mkv")
@@ -1424,6 +1463,16 @@ mod tests {
         let loaded = Store::from_json(&store.to_json()).unwrap();
         assert_eq!(loaded.playlist, store.playlist);
         assert!(loaded.playlist_loop);
+        assert_eq!(loaded.subtitle_scale, 1.3);
+        assert_eq!(loaded.wheel_action, "seek");
+        assert_eq!(loaded.double_click_action, "pause");
+        assert!(loaded.always_on_top);
+        assert_eq!(loaded.aspect_ratio, "21:9");
+        assert!(loaded.secondary_subtitles);
+        // Ancien JSON sans réglages : défauts sûrs.
+        let old = Store::from_json("{\"favorites\":[]}").unwrap();
+        assert_eq!(old.subtitle_scale, 1.0);
+        assert_eq!(old.wheel_action, "volume");
         // Recherche : accents et casse ignorés, tous les mots.
         let entry = LibraryEntry {
             path: "D:\\Films\\Nuit à Paris.mkv".into(),

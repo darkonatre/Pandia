@@ -1,6 +1,6 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 16 décembre 2026 (soir, 0.5.7 validée chez Redouane, 0.5.8 réglages poussée après accord de Redouane à 23 h 09)
+Dernière mise à jour : 16 décembre 2026 (soir, 0.5.8 réglages validée chez Redouane, 0.5.9 mini-lecteur poussée après validation de Redouane à 23 h 20)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
@@ -8,12 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
-## Reprise — 16 décembre 2026 soir : 0.5.7 validée chez Redouane, 0.5.8 réglages poussée
+## Reprise — 16 décembre 2026 soir : 0.5.8 validée chez Redouane, 0.5.9 mini-lecteur poussée
 
 - **Test 0.5.7 chez Redouane réussi** : playlist ligne « 1 · Hunter x Hunter · 2011 » ajoutée, historique recherche « hun » ressortant l'affiche et « Reprendre à 10:12 ». Redouane a validé à 23 h 03 le morceau réglages complets façon IINA.
 - **0.5.8 poussée sur `main` après accord explicite de Redouane le 16 décembre 2026 à 23 h 09** : panneau Réglages unique dans la sidebar (Ctrl+, et menu), taille du texte des sous-titres 70–160 %, sous-titre secondaire (autre piste si disponible), molette volume/avance-recul/rien, double-clic plein écran ou lecture/pause, toujours au premier plan, format d'image Auto/16:9/4:3/21:9/1:1, capture d'image dans Images\Pandia (menu aussi). Valeurs persistées dans le store JSON existant, listes fermées validées, ancien JSON compatible. Raccourcis personnalisables reportés proprement (usine à gaz, stabilité d'abord), aide ? conservée.
 - Optimisation : un seul callback réglages, aucun polling, aucune dépendance, aucun écran doublon ; couleurs/logo intacts, aucune valeur hexadécimale nouvelle. Conseil IA gratuit : Groq UX répondu (filtré), Gemini 503 et Z.AI 429 transférés à OpenRouter `:free` répondu (filtré de ses API inventées), aucun paiement/code privé.
-- **En attente** : test de la 0.5.8 chez Redouane, une question à la fois.
+- **0.5.8 validée chez Redouane le 16 décembre 2026 au soir** : panneau Réglages propre en capture, taille du texte portée à 130 % et sous-titres nettement plus gros sur le film. Défaut noté sur sa capture : bouton « Mettre à jour • 0.5.8 » alors que la 0.5.8 tournait déjà.
+- **0.5.9 mini-lecteur poussée sur main** (morceau validé par Redouane à 23 h 17, push validé à 23 h 20) : mini-lecteur façon IINA réécrit pour Windows dans la même fenêtre et le même rendu libmpv (aucun second moteur, aucune RAM en plus) : fenêtre compacte 560×340 toujours visible, sidebar/en-tête masqués, entrée par menu engrenage/clic droit ou touche P, sortie par P/Échap/menu avec restauration taille/position/premier plan. Correction bouton : état initial vérifié localement sans réseau, « À jour » dès l'ouverture si exe, code local et dernier origin/main connu sont alignés. Couleurs/logo intacts (diff hexadécimal vide), 85 tests verts côté Muse. En attente : test chez Redouane une question à la fois (bouton « À jour » dès l'ouverture, touche P, premier plan, sortie P/Échap).
 
 ---
 

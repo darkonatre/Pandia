@@ -783,6 +783,7 @@ export component AppWindow inherits Window {
     in-out property <bool> always-on-top-enabled: false;
     in-out property <string> aspect-ratio: "auto";
     in-out property <bool> secondary-subtitles: false;
+    in-out property <bool> mini-mode: false;
     in-out property <string> update-status: "";
     in-out property <bool> update-busy: false;
     in-out property <string> update-state: "idle";
@@ -805,11 +806,11 @@ export component AppWindow inherits Window {
             + (1 + max(1, chapter-labels.length)) * 42px :
         menu-kind == "info" ? 28px + 24px
             + (1 + max(1, info-labels.length)) * 42px :
-        menu-kind == "help" ? 28px + 24px + 15 * 42px :
+        menu-kind == "help" ? 28px + 24px + 16 * 42px :
         // Index unique : Lecture (12 lignes + Suivant éventuel)
         // puis Application. Les sections vivent dans leurs vues.
         28px + 2 * 24px
-            + (14 + (root.next-episode-visible ? 1 : 0)) * 42px + 86px
+            + (15 + (root.next-episode-visible ? 1 : 0)) * 42px + 86px
             + (root.update-status != "" ? 44px : 0px);
 
     // Géométrie barre flottante 0.5.3 (460x67, voir
@@ -827,14 +828,16 @@ export component AppWindow inherits Window {
     // Le DPI Windows/Slint multiplie ensuite les px logiques :
     // aucun double scaling. Largeur disponible et clamp final
     // empêchent tout débordement au resize. Rayon r20 NON scalé.
+    private property <length> sidebar-offset:
+        root.mini-mode ? 0px : Design.sidebar-width;
     private property <float> pill-scale:
-        clamp(min((root.width - Design.sidebar-width - 32px) / Design.pill-width,
+        clamp(min((root.width - root.sidebar-offset - 32px) / Design.pill-width,
                   root.height / 620px), 0.78, 1.38);
     private property <length> pill-w: Design.pill-width * root.pill-scale;
     private property <length> pill-h: Design.pill-height * root.pill-scale;
     private property <length> pill-x:
-        clamp(Design.sidebar-width
-              + (root.width - Design.sidebar-width - root.pill-w) / 2,
+        clamp(root.sidebar-offset
+              + (root.width - root.sidebar-offset - root.pill-w) / 2,
               8px, max(8px, root.width - root.pill-w - 8px));
     private property <length> pill-top:
         root.height - 20px - root.pill-h;
@@ -916,6 +919,7 @@ export component AppWindow inherits Window {
     callback search-changed(string);
     callback playlist-action(string, int);
     callback setting-action(string);
+    callback toggle-mini;
 
     pure function fmt(seconds: float) -> string {
         let total = max(0, floor(seconds));
@@ -966,6 +970,7 @@ export component AppWindow inherits Window {
             if (event.text == "l" || event.text == "L") { root.key-pressed("l"); return accept; }
             if (event.text == "h" || event.text == "H") { root.key-pressed("h"); return accept; }
             if (event.text == "n" || event.text == "N") { root.key-pressed("n"); return accept; }
+            if (event.text == "p" || event.text == "P") { root.key-pressed("p"); return accept; }
             if (event.text == "i" || event.text == "I") { root.key-pressed("i"); return accept; }
             if (event.text == "s" || event.text == "S") { root.key-pressed("s"); return accept; }
             if (event.text == "z" || event.text == "Z") { root.key-pressed("z"); return accept; }
@@ -1070,7 +1075,7 @@ export component AppWindow inherits Window {
             // Barre latérale gauche translucide.
             sidebar := Rectangle {
                 width: Design.sidebar-width; height: parent.height;
-                x: root.bars-visible ? 0px : -210px;
+                x: root.bars-visible && !root.mini-mode ? 0px : -210px;
                 animate x { duration: Design.anim-shell; easing: ease-out; }
                 background: #0d1420e6;
                 border-width: 1px; border-color: #ffffff14;
@@ -1110,7 +1115,7 @@ export component AppWindow inherits Window {
             topbar := Rectangle {
                 x: Design.sidebar-width; width: parent.width - Design.sidebar-width;
                 height: Design.toolbar-height;
-                y: root.bars-visible ? 0px : -66px;
+                y: root.bars-visible && !root.mini-mode ? 0px : -66px;
                 animate y { duration: Design.anim-shell; easing: ease-out; }
                 background: #0a101ae0;
                 border-width: 1px; border-color: #ffffff14;
@@ -1662,7 +1667,7 @@ export component AppWindow inherits Window {
                     root.menu-content-height);
                 x: root.playing
                     ? clamp(root.pill-x + root.pill-w - self.width,
-                        216px, max(216px, parent.width - self.width - 28px))
+                        (root.mini-mode ? 8px : 216px), max(root.mini-mode ? 8px : 216px, parent.width - self.width - 28px))
                     : parent.width - self.width - 28px;
                 y: parent.height - self.height - (root.playing ? root.pill-h + 32px : 24px);
                 border-radius: 18px;
@@ -1758,6 +1763,12 @@ export component AppWindow inherits Window {
                                 selected: false;
                                 enabled: root.playing;
                                 clicked => { root.setting-action("screenshot"); }
+                            }
+                            MenuRow {
+                                label: root.mini-mode ? "Quitter le mini-lecteur  (P)" : "Mini-lecteur  (P)";
+                                selected: root.mini-mode;
+                                enabled: root.playing;
+                                clicked => { root.toggle-mini(); }
                             }
                             MenuRow {
                                 label: "Réglages  (Ctrl+,)";
@@ -1881,6 +1892,7 @@ export component AppWindow inherits Window {
                                 "Z / X : délai sous-titres ∓0,1 s",
                                 "C / V : délai audio ∓0,1 s",
                                 "N : épisode suivant · S : passer l'intro",
+                                "P : mini-lecteur toujours visible",
                                 "I : informations · ? ou H : cette aide",
                                 ", / . : image précédente / suivante",
                                 "Glisser un film ici pour le lire",

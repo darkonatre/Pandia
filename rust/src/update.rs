@@ -706,6 +706,24 @@ fn run_logged(
 /// on n'écrase jamais le travail en cours. Sans réseau, si le
 /// code local est déjà plus récent que l'exe, la recompilation
 /// reste proposée : réparer ne doit pas dépendre de GitHub.
+/// État initial du bouton, sans réseau : si l'exe compilé, le
+/// code local et le dernier `origin/main` connu sont alignés, le
+/// bouton dit « À jour » dès l'ouverture (défaut vu le 16 déc :
+/// « Mettre à jour • 0.5.8 » alors que la 0.5.8 tournait).
+/// Sinon état neutre : le clic vérifiera vraiment sur GitHub.
+pub fn initial_update_state(repo: &Path, compiled_hash: &str) -> &'static str {
+    let local = run(repo, "git", &["rev-parse", "HEAD"]);
+    let remote = run(repo, "git", &["rev-parse", "origin/main"]);
+    match (local, remote) {
+        (Ok(local), Ok(remote))
+            if decide(compiled_hash, &local, &remote) == UpdateDecision::UpToDate =>
+        {
+            "uptodate"
+        }
+        _ => "idle",
+    }
+}
+
 pub fn update_decision(repo: &Path, compiled_hash: &str) -> Result<UpdateDecision, String> {
     log_line(&format!(
         "INFO Vérification : exe compilé {compiled_hash}, dépôt {}",

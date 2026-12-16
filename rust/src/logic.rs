@@ -778,6 +778,7 @@ pub enum KeyAction {
     SkipIntro,
     FrameStep,
     FrameBackStep,
+    ToggleMiniPlayer,
     SeekPercent(u8),
 }
 
@@ -812,6 +813,7 @@ pub fn key_action(key: &str, playing: bool) -> Option<KeyAction> {
         "n" | "N" => Some(KeyAction::NextEpisode),
         "i" | "I" => Some(KeyAction::MediaInfo),
         "s" | "S" => Some(KeyAction::SkipIntro),
+        "p" | "P" => Some(KeyAction::ToggleMiniPlayer),
         "." => Some(KeyAction::FrameStep),
         "," => Some(KeyAction::FrameBackStep),
         "[" => Some(KeyAction::SpeedDown),
@@ -1466,6 +1468,8 @@ mod tests {
         assert_eq!(key_action("ctrl-comma", false), Some(KeyAction::OpenSettings));
         assert_eq!(key_action("F", true), Some(KeyAction::ToggleFullscreen));
         assert_eq!(key_action("escape", true), Some(KeyAction::ExitFullscreenOrMenu));
+        assert_eq!(key_action("p", true), Some(KeyAction::ToggleMiniPlayer));
+        assert_eq!(key_action("p", false), None);
         assert_eq!(key_action("space", false), None); // sans vidéo : pas de pause
         assert_eq!(key_action("f", false), Some(KeyAction::ToggleFullscreen));
         assert_eq!(key_action("o", false), Some(KeyAction::OpenFile));

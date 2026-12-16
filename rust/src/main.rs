@@ -111,6 +111,9 @@ struct UiState {
     /// Sous-titre déposé en même temps qu'une vidéo : ajouté et
     /// choisi dès que la durée du nouveau film est connue.
     pending_dropped_subtitle: Option<String>,
+    /// Géométrie avant mini-lecteur (taille, position, premier
+    /// plan) en px logiques, restaurée à la sortie du mini.
+    mini_restore: Option<(f32, f32, f32, f32, bool)>,
 }
 
 /// Commandes du thread miniatures. `Release` détruit vraiment le
@@ -169,6 +172,7 @@ impl UiState {
             thumb_bucket: None,
             open_generation: 0,
             pending_dropped_subtitle: None,
+            mini_restore: None,
         }
     }
 
@@ -850,6 +854,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(notice) = update::last_failure_notice() {
         app.set_update_status(notice.into());
         app.set_update_state("error".into());
+    } else if let Some(repo) = update::repo_root() {
+        // Sans réseau : exe, code local et dernier origin/main
+        // connu alignés => « À jour » dès l'ouverture.
+        app.set_update_state(
+            update::initial_update_state(&repo, env!("PANDIA_GIT_HASH")).into(),
+        );
     }
     let ui: Rc<RefCell<UiState>> = Rc::new(RefCell::new(UiState::new()));
     // Bibliothèque : favoris et reprises persistants, lignes
@@ -2320,6 +2330,54 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // Mini-lecteur 0.5.9 façon IINA, réécrit pour Windows :
+    // même fenêtre, même rendu libmpv (aucun second moteur,
+    // aucune RAM en plus), fenêtre compacte toujours visible,
+    // sidebar/en-tête masqués, géométrie restaurée à la sortie.
+    let toggle_mini = {
+        let ui = ui.clone();
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            if !app.get_playing() && !app.get_mini_mode() {
+                show_osd(&app, &mut ui.borrow_mut(), "Ouvrez un film pour le mini-lecteur".to_string());
+                return;
+            }
+            app.set_menu_open(false);
+            let scale = app.window().scale_factor().max(0.5);
+            if app.get_mini_mode() {
+                app.set_mini_mode(false);
+                if let Some((w, h, x, y, top)) = ui.borrow_mut().mini_restore.take() {
+                    app.window().set_size(slint::LogicalSize::new(w, h));
+                    app.window().set_position(slint::LogicalPosition::new(x, y));
+                    app.set_always_on_top_enabled(top);
+                }
+                show_osd(&app, &mut ui.borrow_mut(), "Mini-lecteur fermé".to_string());
+            } else {
+                let size = app.window().size();
+                let pos = app.window().position();
+                ui.borrow_mut().mini_restore = Some((
+                    size.width as f32 / scale,
+                    size.height as f32 / scale,
+                    pos.x as f32 / scale,
+                    pos.y as f32 / scale,
+                    app.get_always_on_top_enabled(),
+                ));
+                app.set_is_fullscreen(false);
+                app.set_section("now".into());
+                app.set_mini_mode(true);
+                app.set_always_on_top_enabled(true);
+                app.window().set_size(slint::LogicalSize::new(560.0, 340.0));
+                show_osd(&app, &mut ui.borrow_mut(), "Mini-lecteur : toujours visible (P pour quitter)".to_string());
+            }
+            ui.borrow_mut().wake(&app);
+        }
+    };
+    {
+        let toggle_mini = toggle_mini.clone();
+        app.on_toggle_mini(move || toggle_mini());
+    }
+
     // Glisser-déposer depuis l'Explorateur (winit brut, Slint ne
     // traduit pas encore les fichiers externes). Un événement par
     // fichier sous Windows : collecte + débounce 120 ms.
@@ -2493,6 +2551,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let apply_delay = apply_delay.clone();
         let skip_intro = skip_intro.clone();
         let next_episode = next_episode.clone();
+        let toggle_mini = toggle_mini.clone();
         let player_keys = player.clone();
         let select_section = select_section.clone();
         app.on_key_pressed(move |key| {
@@ -2531,6 +2590,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(logic::KeyAction::MediaInfo) => request_menu("info"),
                 Some(logic::KeyAction::NextEpisode) => next_episode(),
                 Some(logic::KeyAction::SkipIntro) => skip_intro(),
+                Some(logic::KeyAction::ToggleMiniPlayer) => toggle_mini(),
                 Some(logic::KeyAction::SubtitleDelayDown) => apply_delay("sub", -0.1),
                 Some(logic::KeyAction::SubtitleDelayUp) => apply_delay("sub", 0.1),
                 Some(logic::KeyAction::AudioDelayDown) => apply_delay("audio", -0.1),
@@ -2597,6 +2657,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.set_menu_open(false);
                     } else if app.get_is_fullscreen() {
                         app.set_is_fullscreen(false);
+                    } else if app.get_mini_mode() {
+                        toggle_mini();
                     }
                     ui.borrow_mut().wake(&app);
                 }

@@ -1,10 +1,72 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 16 décembre 2026
+Dernière mise à jour : 16 décembre 2026 (après-midi, après la clôture de 05 h 53, commit `01c2ceb`)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
+
+---
+
+## Reprise — 16 décembre 2026 après-midi : REA/Ghidra installés et prouvés, défi IINA lancé
+
+Cette section est la base de reprise à relire à chaque lancement, avant tout travail. Elle enregistre ce qui s'est fait le 16 décembre 2026 après la clôture de 05 h 53 (commit `01c2ceb`). À la demande explicite de Redouane le 16 décembre 2026 à 15 h 30, tout est consigné ici pour repartir de cette base sans qu'il ait à le répéter.
+
+### État Pandia à cette reprise
+
+- **Pandia 0.5.4 poussée sur `main` (commit `25c85e1`), test et capture de la barre chez Redouane toujours en attente.** Ne pas lancer la suite du code avant validation du plan IINA ci-dessous et sa capture de la barre 0.5.4.
+- Accord explicite de Redouane avant chaque push de version, directement sur `main`, comme jusqu'ici.
+
+### REA + Ghidra : installés chez Redouane et prouvés
+
+- **REA 7.1.0 + Ghidra 12.2 installés chez Redouane** le 16 décembre 2026, pour étudier les autres lecteurs ; les idées retenues sont refaites en Rust dans Pandia. REA ne code pas Pandia.
+- Environnement installé et vérifié chez lui : Node.js **v26.15.0**, Java **25 Temurin 64 bits**, Ghidra **12.2** dans `C:\Tools\ghidra_12.2_PUBLIC`, pièce frida complétée. Le vieux Java 8 32 bits a été **désinstallé à sa demande** (il gênait la détection de Java par REA/Ghidra).
+- Blocage 1, taille du catalogue d'outils : les **285 outils REA ≈ 85 000 tokens** de schémas dépassaient le contexte de 16 384 de `qwen3:8b` dans Cline, donc le modèle ne voyait pas les outils, improvisait dans le terminal et inventait. Diagnostic confirmé par le conseil des 8 IA et la discussion officielle REA #3098.
+- Solution retenue, **plan A choisi par Redouane contre le mode léger hot-cold** : familles d'outils **`session,direct`** (66 outils ; ne pas appliquer l'ancien `native,session`, `direct` est la famille d'analyse Ghidra), contexte **32 768 des deux côtés** (réglage Cline Model Context Window = 32768 et Ollama **0.40.22** relancé avec `OLLAMA_CONTEXT_LENGTH=32768`).
+- Blocage 2, le vrai blocage de branchement : **Cline lit `C:\Users\redouane\.cline\data\settings\cline_mcp_settings.json`, qui était vide (`"mcpServers": {}`), alors que REA écrit son branchement dans le fichier AppData de VS Code** (`%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json`). C'est pour cela que le panneau MCP affichait « No MCP servers installed ». Correctif fait chez lui : sauvegarde du fichier vide en `cline_mcp_settings.json.vide.bak`, copie du fichier AppData vers le fichier `.cline` que Cline lit vraiment, contenu vérifié (serveur `rea`, `REA_MCP_TOOL_FAMILIES=session,direct`, `GHIDRA_INSTALL_DIR`, `JAVA_HOME`, timeout 450), puis après redémarrage de VS Code le serveur **`rea` connecté, point vert, le 16 décembre 2026 à 13 h 17**. **Après toute mise à jour de REA, recopier le fichier AppData vers le fichier `.cline`.**
+- **Preuve REA le 16 décembre 2026 à 14 h 03** : Redouane a décoché **Execute commands** dans l'auto-approve Cline (**Use MCP servers** resté coché), prompt court préparé par Muse, ouverture en lecture seule de `D:\dev\Pandia\rust\target\release\pandia-prototype.exe` par les outils REA, réponse brute avec empreinte **SHA256** et **`architecture: x86_64`**, aucun terminal utilisé. Limite honnête : ouverture en mode **binaire brut** ; l'analyse Ghidra en profondeur (sections, fonctions) n'est **pas encore testée**.
+- En usage : **Ollama doit tourner** et **Execute commands doit rester décoché** dans Cline, sinon le modèle local repart se perdre dans le terminal. **Muse n'a pas accès direct au PC de Redouane** : REA s'utilise via un prompt préparé par Muse, exécuté par Cline/`qwen3:8b` chez Redouane, capture envoyée puis analysée par Muse. Ne jamais prétendre une analyse REA qui n'a pas eu lieu.
+
+### Défi IINA lancé le 16 décembre 2026 (15 h 01–15 h 03)
+
+- Objectif donné par Redouane : **transporter IINA** (lecteur macOS codé en Swift, https://github.com/iina/iina/releases) **sur Windows, mêmes fonctionnalités utiles et même fluidité, recodé en Rust + Slint + libmpv**.
+- **Logo panda et couleurs Pandia impératifs**, intacts. Tout le reste est reprenable après étude. Supprimer ou remplacer du code Pandia si l'analyse le justifie, mais **ne jamais remplacer du code fonctionnel sans justification technique**.
+- Méthode : analyser tout le code GitHub d'IINA, ensemble par ensemble, **avant de coder** ; reproduire au mieux les animations et l'expérience visuelle ; vérifier les licences ; qualité avant vitesse ; gratuit et open source uniquement ; respecter les spécificités Windows ; documenter les décisions et tester chaque étape chez Redouane ; ne jamais supposer.
+- Muse est chef d'orchestre des **8 IA gratuites à rôles distincts** (pas d'audits identiques répétés). Si une IA atteint sa limite de tokens ou répond vide : récupérer son dernier travail, l'analyser et l'évaluer, intégrer ce qui a une réelle valeur, puis transférer la suite aux autres IA ou à Muse, sans s'arrêter ni rendre de réponse vide. Aucun paiement, aucune limite gratuite ne doit déclencher de prélèvement.
+
+### Étape 1 du défi IINA : plan présenté le 16 décembre 2026 à 15 h 25
+
+Rapport détaillé conservé côté Muse dans `plan-iina-vers-pandia-etape1-2026-12-16.md` (dossier de travail du projet) ; l'essentiel est résumé ici. Aucun code n'a été modifié pour cette étape.
+
+- **IINA 1.5.2** est la dernière version stable vérifiée. Licence **GPL-3.0** : reprendre les idées, fonctionnalités, proportions et comportements et les réécrire proprement en Rust, oui ; copier ou traduire mécaniquement le code Swift, non, sauf à accepter la GPL-3.0 pour tout Pandia (publication du code source complet). Par défaut : réécriture Rust propre à partir du comportement observé, aucun code ni asset IINA copié. La licence de libmpv elle-même sera à vérifier précisément avant toute distribution publique.
+- Déjà fait dans Pandia : lecture libmpv, bibliothèque/favoris/affiches automatiques (IINA n'a pas de bibliothèque d'affiches), reprise, chapitres, épisode suivant, sous-titres externes, miniatures au survol, Passer l'intro (absent d'IINA), raccourcis, glisser-déposer, mise à jour automatique, sidebar/en-tête façon macOS validés, barre flottante aux proportions IINA.
+- Partiel, à compléter : menus pistes/audio/sous-titres/vitesse, réglages complets, historique de lecture, playlist éditable (réordonner, boucle, mélange/dé-mélange), OSD riche, nom du chapitre sur le curseur, raccourcis et gestes personnalisables, filtres simples, sous-titres (décalage, taille, piste secondaire, appariement local), capture d'écran, toujours au premier plan, ratio d'image.
+- Manquant : mini-lecteur / Picture-in-Picture Windows, mode Musique, recherche de sous-titres en ligne, ouverture d'URL, inspecteur de fichier, HDR/tone-mapping exposé, panneaux latéraux ancrables façon IINA 1.5, plugins.
+- **Écartés par défaut** (juste un lecteur média, pas d'usine à gaz) : plugins JavaScript et magasin de plugins, extensions navigateur, ligne de commande, médias en ligne intégrés, filtres avancés. Touch Bar, Force Touch et Live Text sont spécifiques au matériel/logiciel Apple, sans équivalent Windows simple : écartés ou adaptés (barre d'outils Pandia, molette/clics/raccourcis, touches média Windows).
+- **Plan par étapes testables** (une version = un ensemble visible, capture + test chez Redouane + validation + accord explicite avant push, qualité avant vitesse) :
+  0. D'abord le test en attente de la barre **0.5.4** chez Redouane ; rien ne démarre avant sa capture.
+  1. Menus et états façon IINA, OSD volume/vitesse/chapitre.
+  2. Écran mise à jour et états système, puis vérification finale de la transformation macOS.
+  3. Playlist et historique façon IINA.
+  4. Réglages complets, raccourcis personnalisables, sous-titres avancés, capture d'écran, toujours au premier plan, ratio.
+  5. Mini-lecteur / PiP Windows, en prototype d'abord ; si instable, reporté sans bloquer le reste.
+  6. Mode Musique.
+  7. Image avancée : filtres simples, HDR/tone-mapping si écran et DLL le permettent, mesuré avant/après.
+  8. Sous-titres en ligne, seulement si Redouane le demande, fournisseur et vie privée expliqués avant.
+  9. Plugins, médias en ligne, ligne de commande, extensions : écartés par défaut, décision séparée.
+- Conseil IA de l'étape 1, en toute honnêteté : Groq, OpenRouter `:free`, Cohere, Z.AI Flash gratuit, Kilo (question publique uniquement, aucune donnée privée) et Cloudflare Workers AI ont répondu, avec des valeurs inégales filtrées par Muse. Gemini a échoué deux fois (HTTP 503) et NVIDIA NIM a expiré (timeout) ; leurs rôles ont été transférés et terminés par les autres IA. SambaNova non utilisé (paiement requis), aucun paiement, modèles gratuits uniquement.
+
+### Choix immédiat de Redouane et préférences d'exécution
+
+- Le 16 décembre 2026 à 15 h 27, Redouane a choisi : **d'abord une analyse REA sur un morceau d'IINA**, avant la suite du plan.
+- Dossier d'analyse logique, hors `dev` et hors Téléchargements : **`D:\Pandia-analyse\IINA`** sur son HDD.
+- Préférence exprimée le 16 décembre 2026 à 15 h 29 : pour les manipulations sur son PC, **passer par la console PowerShell en un seul bloc à coller**, plutôt que des clics dans l'Explorateur ou Edge. Toujours dire où coller, quoi presser, quoi attendre à l'écran et quand s'arrêter, une étape à la fois.
+- Commande donnée ensuite (création de `D:\Pandia-analyse\IINA`, téléchargement officiel de `https://dl.iina.io/IINA.v1.5.2.dmg` dedans, affichage du nom et de la taille) : **en attente de son exécution et de son retour au moment de cette documentation**. Ne pas prétendre le fichier téléchargé avant son affichage ou sa capture. Le fichier IINA est un programme Mac : on ne l'installe pas, on l'ouvrira comme un dossier pour l'analyse REA en lecture seule.
+
+### Prochaine étape à la reprise
+
+1. Récupérer le retour de Redouane sur la commande PowerShell de téléchargement d'IINA dans `D:\Pandia-analyse\IINA`, puis le guider, une étape à la fois, pour extraire le programme Mac et lancer l'analyse REA dans Cline (Ollama en marche, Execute commands décoché, prompt court préparé par Muse, capture à l'appui).
+2. En parallèle du cap, le test de la barre **0.5.4** et la validation du plan IINA restent nécessaires avant de lancer la suite du code Pandia.
 
 ---
 
@@ -1764,7 +1826,7 @@ Règle durable : toujours rapporter quelles IA ont répondu, quelles images et q
 
 À choisir avec Redouane, une étape à la fois :
 
-1. **Reprise immédiate : tester la 0.5.4 chez Redouane** (clic Mettre à jour depuis la 0.5.3, capture barre en 1080p, petite fenêtre, plein écran, DPI si possible). Puis prouver en détail chapitres et épisode suivant automatique, et observer la cascade d’affiches sur d’autres films, séries et anime.
+1. **Reprise immédiate (16 décembre 2026 après-midi, voir section « Reprise » en tête de fichier)** : récupérer le retour de Redouane sur la commande PowerShell de téléchargement d'IINA 1.5.2 dans `D:\Pandia-analyse\IINA` (en attente au moment de la documentation, ne pas prétendre téléchargé), puis analyse REA d'un morceau d'IINA dans Cline, une étape à la fois. En parallèle, **tester la 0.5.4 chez Redouane** (clic Mettre à jour depuis la 0.5.3, capture barre en 1080p, petite fenêtre, plein écran, DPI si possible) et valider le plan du défi IINA avant de lancer la suite du code. Puis prouver en détail chapitres et épisode suivant automatique, et observer la cascade d’affiches sur d’autres films, séries et anime.
 2. Vérifier l’icône panda sur le bureau, la barre des tâches et l’explorateur, en tenant compte du cache d’icônes Windows.
 3. Design macOS restant : ensemble 4 menus/états, ensemble 5 écran mise à jour/états système, ensemble 6 vérification finale (captures, DPI, vidéo claire/sombre, checklist, performance), chacun capture + test chez Redouane + validation + accord avant push. Prouver un jour la mise à jour depuis la version installée bureau, journal à l’appui.
 4. Décider si le lancement quotidien reste depuis le HDD ou passe au raccourci bureau installé.

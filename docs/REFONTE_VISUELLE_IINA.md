@@ -89,11 +89,12 @@ celles d'IINA.
 
 ## Plan des écrans, dans l'ordre
 
-1. **Accueil + historique** (0.7.0, ce morceau) : composition
+1. **Accueil + historique** (0.7.0, poussée le 17 décembre 2026, testée chez Redouane) : composition
    d'accueil cotée, historique en lignes, boutons de barre
    redessinés en glyphes pleins.
-2. Fenêtre de lecture : vidéo bord à bord, titre fin, panneaux
-   playlist/réglages à la demande façon sidebars IINA.
+2. **Fenêtre de lecture** (0.7.1, poussée le 17 décembre 2026 après validation de Redouane à 00 h 38) :
+   vidéo bord à bord, titre fin 44 au survol, panneaux dockés
+   à droite à la demande (600 max), sidebar/en-tête retirés.
 3. Menus et popovers : listes, coches, séparateurs façon macOS.
 4. Réglages : fenêtre/panneau groupes + interrupteurs.
 5. Playlist/chapitres : panneau latéral lignes fines.

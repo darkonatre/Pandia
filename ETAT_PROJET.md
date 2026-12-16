@@ -1,12 +1,19 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 17 décembre 2026 (nuit, 0.7.0 refonte visuelle écran 1 poussée après validation de Redouane à 00 h 23)
+Dernière mise à jour : 17 décembre 2026 (nuit, 0.7.1 refonte visuelle écran 2 poussée après validation de Redouane à 00 h 38 ; 0.7.0 poussée après validation de Redouane à 00 h 23)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
 ---
+
+## Reprise — 17 décembre 2026 nuit : refonte visuelle écran 2 poussé après validation de Redouane à 00 h 38 (0.7.1)
+
+- Test 0.7.0 chez Redouane : accueil sans sidebar/historique en lignes prouvé par capture 00 h 30, reprise Hunter x Hunter à 11:27 et nouveaux boutons de barre prouvés 00 h 31 ; restaient sidebar/en-tête anciens en lecture et message « Format non pris en charge. » traînant sur l'accueil. Redouane a validé à 00 h 32 de coder l'écran 2 fenêtre de lecture.
+- **0.7.1 poussée sur `main` après accord explicite de Redouane le 17 décembre 2026 à 00 h 38** (tête distante vérifiée avant push `5ce3133`) : sidebar/en-tête permanents retirés du code, vidéo bord à bord, titre fin 44 au survol (boutons panneaux glyphes 24/cibles 32, titre centré, mise à jour), barre centrée pleine fenêtre échelle confort inchangée, panneaux dockés à droite à la demande pendant le film (600 max/48 %/plancher 360, navigation unique dans le panneau, pause à l'ouverture conservée), message format refusé éphémère 4 s. Aucune couleur nouvelle, aucun asset copié, aucune dépendance/polling. Lignes `app.slint` 2252→2203, `main.rs` 3460→3472. Tests Linux 86 verts, 2 ignorés Windows/DLL/MKV.
+- Conseil IA gratuit, brief public, aucun code privé/paiement : Gemini architecture, Groq UX, OpenRouter `:free` performance répondus ; Z.AI 429 → Cohere cas limites Windows/DPI répondu ; inventions filtrées.
+- Limites honnêtes : menus/popovers, réglages groupes, playlist lignes fines, musique/mini gardent leur visuel actuel (écrans 3 à 6) ; panneau docké plus large que les sidebars IINA pour garder les contrôles existants lisibles sans les refaire avant leurs écrans ; rendu Windows/DPI à prouver chez Redouane. **Test chez Redouane une question à la fois ensuite.**
 
 ## Reprise — 17 décembre 2026 nuit : refonte visuelle façon IINA, écran 1 poussé après validation de Redouane à 00 h 23 (0.7.0)
 

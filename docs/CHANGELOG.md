@@ -2,6 +2,16 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.7.1 — Refonte visuelle façon IINA, écran 2 : fenêtre de lecture bord à bord (poussée le 17 décembre 2026 après validation de Redouane à 00 h 38)
+
+- Validée à coder par Redouane le 17 décembre 2026 à 00 h 32, après test 0.7.0 chez lui (accueil sans sidebar, reprise Hunter x Hunter à 11:27 prouvées par captures ; sidebar/en-tête encore anciens en lecture, message « Format non pris en charge. » traînant sur l'accueil).
+- Lecture : vidéo plein cadre sans sidebar ni en-tête permanents (composants retirés, pas masqués), titre fin 44 px logiques au survol/pause avec boutons Bibliothèque/Playlist en glyphes 24 dans des cibles 32 à gauche, titre centré, mise à jour à droite ; barre flottante centrée dans toute la fenêtre, échelle confort validée inchangée. 1 point macOS = 1 pixel logique, DPI Windows multiplie.
+- Panneaux à la demande : bibliothèque/favoris/playlist/historique/réglages dockés à droite pendant le film (600 px logiques max, 48 % de la fenêtre, plancher 360), vidéo visible à gauche, navigation unique Film/Bibliothèque/Favoris/Playlist/Historique/Réglages dans le panneau ; plein cadre sans film. Ouvrir un panneau met toujours le film en pause (comportement existant conservé).
+- Message « Format non pris en charge. » éphémère : effacé après 4 s par le tick existant, à la navigation et à l'ouverture réussie ; capsule transitoire en lecture au lieu du texte dans l'ancienne sidebar.
+- Aucune couleur nouvelle (la teinte de l'ancienne sidebar disparaît avec elle), aucun asset copié, aucune dépendance, aucun polling ajouté. Lignes : `app.slint` 2252→2203, `main.rs` 3460→3472. Tests Linux : 86 verts, 0 échec, 2 ignorés Windows/DLL/MKV.
+- Conseil IA gratuit, brief public, aucun code privé/paiement : Gemini architecture, Groq UX, OpenRouter `:free` performance répondus ; Z.AI 429 transféré à Cohere cas limites Windows/DPI répondu ; inventions filtrées (double échelle DPI, API imaginaires, chiffres inventés).
+- **Poussée après accord explicite de Redouane le 17 décembre 2026 à 00 h 38** ; test chez lui une question à la fois.
+
 ## 0.7.0 — Refonte visuelle façon IINA, écran 1 : accueil + historique (poussée le 17 décembre 2026 après validation de Redouane à 00 h 23)
 
 - Redouane a jugé le 17 décembre 2026 à 00 h 13 que Pandia ne ressemblait pas visuellement à IINA malgré les fonctions transportées, puis validé à 00 h 14 de refaire le visuel écran par écran, couleurs Pandia gardées, logo IINA non repris, symboles Apple redessinés en équivalents Slint. Inventaire des sources, comparaison, règle de conversion des tailles et plan des écrans : `docs/REFONTE_VISUELLE_IINA.md`.

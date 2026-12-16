@@ -83,6 +83,9 @@ struct UiState {
     muted: bool,
     ended: bool,
     volume_label_until: Option<Instant>,
+    /// Message éphémère (format refusé) : effacé par le tick,
+    /// jamais traînant sur l’accueil après coup.
+    notice_until: Option<Instant>,
     current_path: Option<String>,
     current_detail: Option<String>,
     pending_resume: Option<f64>,
@@ -159,6 +162,7 @@ impl UiState {
             muted: false,
             ended: false,
             volume_label_until: None,
+            notice_until: None,
             current_path: None,
             current_detail: None,
             pending_resume: None,
@@ -1152,7 +1156,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let music = logic::is_supported_audio(std::path::Path::new(&path));
             if !logic::is_supported_media(std::path::Path::new(&path)) {
                 app.set_notice("Format non pris en charge.".into());
-                ui.borrow_mut().wake(&app);
+                let mut ui = ui.borrow_mut();
+                ui.notice_until = Some(Instant::now() + Duration::from_secs(4));
+                ui.wake(&app);
                 return;
             }
             if let Some(m) = player.borrow().as_ref() {
@@ -1771,6 +1777,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         move |name: String| {
             let Some(app) = weak.upgrade() else { return };
             app.set_section(name.clone().into());
+            app.set_notice("".into());
+            ui.borrow_mut().notice_until = None;
             app.set_search_query("".into());
             app.set_menu_open(false);
             ui.borrow_mut().wake(&app);
@@ -3025,6 +3033,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if ui.volume_label_until.is_some_and(|t| Instant::now() >= t) {
                     ui.volume_label_until = None;
                     app.set_volume_label("".into());
+                }
+                if ui.notice_until.is_some_and(|t| Instant::now() >= t) {
+                    ui.notice_until = None;
+                    app.set_notice("".into());
                 }
                 // Anti-blocage survol : souris immobile sur la pilule
                 // depuis 10 s, on oublie les sources de survol.

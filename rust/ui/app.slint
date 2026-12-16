@@ -1,6 +1,6 @@
 // Pandia — un seul écran lecteur, design de référence
-// Nano Banana : sidebar translucide, barre supérieure au survol,
-// vidéo plein cadre, pilule de verre flottante en bas.
+// Écran 2 refonte IINA : vidéo bord à bord, titre fin au survol,
+// panneaux à la demande, pilule de verre flottante en bas.
 // La vidéo libmpv est dessinée SOUS cette interface (src/main.rs).
 // Sans vidéo : fond noir, petit panda au centre, barres visibles.
 // En lecture : barres masquées après 1,8 s, glissement 160 ms,
@@ -13,10 +13,8 @@ global Design {
     out property <length> radius-row: 8px;
     out property <length> radius-card: 12px;
     out property <length> radius-surface: 16px;
-    out property <length> sidebar-width: 208px;
-    out property <length> toolbar-height: 64px;
-    out property <length> row-height: 40px;
-    out property <length> icon-sidebar: 18px;
+    out property <length> panel-width: 600px;
+    out property <length> titlebar-height: 44px;
     out property <length> pill-width: 460px;
     out property <length> pill-height: 67px;
     out property <length> pill-radius: 12px;
@@ -25,8 +23,6 @@ global Design {
     out property <length> pill-seek: 24px;
     out property <length> radius-pill-button: 8px;
     out property <length> space-8: 8px;
-    out property <length> space-12: 12px;
-    out property <length> space-16: 16px;
     out property <length> space-20: 20px;
     out property <duration> anim-hover: 150ms;
     out property <duration> anim-shell: 180ms;
@@ -347,41 +343,6 @@ component ImageRow inherits HorizontalLayout {
     Rectangle { }
 }
 
-component SidebarItem inherits Rectangle {
-    in property <string> icon;
-    in property <string> label;
-    in property <bool> selected: false;
-    callback clicked;
-    height: Design.row-height;
-    border-radius: Design.radius-row;
-    background: touch.pressed ? #3b9bff33
-        : selected ? #3b9bff33 : (touch.has-hover ? #ffffff1a : transparent);
-    border-width: selected ? 1px : 0px;
-    border-color: #3b9bff66;
-    animate background { duration: Design.anim-hover; easing: ease-out; }
-    HorizontalLayout {
-        padding-left: Design.space-12; padding-right: Design.space-8;
-        spacing: 10px; alignment: start;
-        Icon {
-            kind: icon; width: Design.icon-sidebar; height: Design.icon-sidebar;
-            y: (parent.height - self.height) / 2;
-            tint: selected ? #3b9bff : #c7d0dd;
-        }
-        Text {
-            text: label;
-            color: selected ? white : #c7d0dd;
-            font-size: 13.5px;
-            font-weight: selected ? 600 : 400;
-            vertical-alignment: center;
-        }
-    }
-    touch := TouchArea {
-        enabled: PillBridge.bars-visible;
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
 // Une affiche de bibliothèque : image locale du film (ou panda en
 // repli), titre propre, année/reprise, coeur favori. Clic = ouvrir.
 export struct LibraryItem {
@@ -425,7 +386,7 @@ component WelcomeButton inherits Rectangle {
 }
 
 // Entrée de navigation discrète de l'accueil (remplace la
-// sidebar permanente sur cet écran seulement).
+// barre permanente sur cet écran seulement).
 component WelcomeNav inherits Rectangle {
     in property <string> icon;
     in property <string> label;
@@ -453,6 +414,21 @@ component WelcomeNav inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+}
+
+// Navigation des panneaux à la demande (écran 2) : remplace la
+// barre permanente, une seule définition pour bibliothèque,
+// playlist, historique et réglages. Cibles 32 px logiques.
+component PanelNav inherits HorizontalLayout {
+    in property <bool> playing;
+    callback select(string);
+    spacing: 4px; alignment: center;
+    WelcomeNav { icon: "now"; label: root.playing ? "Film" : "Accueil"; width: 76px; clicked => { root.select("now"); } }
+    WelcomeNav { icon: "library"; label: "Bibliothèque"; width: 104px; clicked => { root.select("library"); } }
+    WelcomeNav { icon: "heart"; label: "Favoris"; width: 76px; clicked => { root.select("favorites"); } }
+    WelcomeNav { icon: "playlist"; label: "Playlist"; width: 80px; clicked => { root.select("playlist"); } }
+    WelcomeNav { icon: "history"; label: "Historique"; width: 92px; clicked => { root.select("history"); } }
+    WelcomeNav { icon: "gear"; label: "Réglages"; width: 84px; clicked => { root.select("settings"); } }
 }
 
 // Ligne d'historique façon IINA : 36 px (32 cotés, échelle
@@ -867,10 +843,17 @@ export component AppWindow inherits Window {
     in-out property <string> tone-mapping: "auto";
     in-out property <bool> mini-mode: false;
     in-out property <bool> music-mode: false;
-    // Écran accueil/historique façon IINA : ni sidebar ni
+    // Écran accueil/historique façon IINA : ni barre latérale ni
     // barre supérieure permanentes, composition centrée.
     private property <bool> welcome-mode:
         !root.playing && (root.section == "now" || root.section == "history");
+    // Lecture bord à bord : aucun panneau permanent, la vidéo
+    // occupe toute la fenêtre sous le titre fin et la barre.
+    private property <bool> playback-mode:
+        root.playing && root.section == "now" && !root.mini-mode;
+    private property <length> panel-w: root.playing
+        ? min(Design.panel-width, max(360px, root.width * 0.48))
+        : root.width;
     in-out property <string> update-status: "";
     in-out property <bool> update-busy: false;
     in-out property <string> update-state: "idle";
@@ -903,7 +886,7 @@ export component AppWindow inherits Window {
     // Géométrie barre flottante 0.5.3 (460x67, voir
     // docs/COTATION_IINA.md) : source unique pour la barre et ses
     // satellites (miniature, toast, Passer l'intro, menus).
-    // Centrée dans la zone à droite de la sidebar, plancher 360
+    // Centrée dans toute la fenêtre, plancher 360
     // plutôt que d'écraser les cibles ; tout en px logiques, le
     // DPI Windows/Slint multiplie. Paliers compact/serré pilotés
     // par pill-w, resserrés aussi quand Suivant est visible pour
@@ -915,16 +898,13 @@ export component AppWindow inherits Window {
     // Le DPI Windows/Slint multiplie ensuite les px logiques :
     // aucun double scaling. Largeur disponible et clamp final
     // empêchent tout débordement au resize. Rayon r20 NON scalé.
-    private property <length> sidebar-offset:
-        root.mini-mode ? 0px : Design.sidebar-width;
     private property <float> pill-scale:
-        clamp(min((root.width - root.sidebar-offset - 32px) / Design.pill-width,
+        clamp(min((root.width - 32px) / Design.pill-width,
                   root.height / 620px), 0.78, 1.38);
     private property <length> pill-w: Design.pill-width * root.pill-scale;
     private property <length> pill-h: Design.pill-height * root.pill-scale;
     private property <length> pill-x:
-        clamp(root.sidebar-offset
-              + (root.width - root.sidebar-offset - root.pill-w) / 2,
+        clamp((root.width - root.pill-w) / 2,
               8px, max(8px, root.width - root.pill-w - 8px));
     private property <length> pill-top:
         root.height - 20px - root.pill-h;
@@ -1208,50 +1188,12 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Barre latérale gauche translucide.
-            sidebar := Rectangle {
-                width: Design.sidebar-width; height: parent.height;
-                x: root.bars-visible && !root.mini-mode && !root.welcome-mode ? 0px : -210px;
-                animate x { duration: Design.anim-shell; easing: ease-out; }
-                background: #0d1420e6;
-                border-width: 1px; border-color: #ffffff14;
-                TouchArea {
-                    enabled: root.bars-visible;
-                    pointer-event(event) => {
-                        if (event.kind == PointerEventKind.move) { PillBridge.activity(); }
-                        if (event.kind == PointerEventKind.down
-                            && event.button == PointerEventButton.right) {
-                            root.request-menu("full");
-                        }
-                    }
-                }
-                VerticalLayout {
-                    padding: Design.space-12; padding-top: 76px; spacing: 2px;
-                    Text {
-                        text: "LECTEUR"; color: #93a3b8;
-                        font-size: 11px; font-weight: 600;
-                        height: 24px; vertical-alignment: center;
-                    }
-                    SidebarItem { icon: "now"; label: "En cours"; selected: root.section == "now"; clicked => { root.select-section("now"); } }
-                    SidebarItem { icon: "library"; label: "Bibliothèque"; selected: root.section == "library"; clicked => { root.select-section("library"); } }
-                    SidebarItem { icon: "heart"; label: "Favoris"; selected: root.section == "favorites"; clicked => { root.select-section("favorites"); } }
-                    SidebarItem { icon: "playlist"; label: "Playlist"; selected: root.section == "playlist"; clicked => { root.select-section("playlist"); } }
-                    SidebarItem { icon: "history"; label: "Historique"; selected: root.section == "history"; clicked => { root.select-section("history"); } }
-                    SidebarItem { icon: "gear"; label: "Réglages"; selected: root.section == "settings"; clicked => { root.select-section("settings"); } }
-                    Rectangle { }
-                    if root.notice != "" && root.playing: Text {
-                        text: root.notice; color: #93a3b8; font-size: 13px;
-                        wrap: word-wrap;
-                    }
-                }
-            }
-
-            // Barre supérieure interne, sous la barre de titre Windows,
-            // visible au survol / sans vidéo / en pause.
-            topbar := Rectangle {
-                x: Design.sidebar-width; width: parent.width - Design.sidebar-width;
-                height: Design.toolbar-height;
-                y: root.bars-visible && !root.mini-mode && !root.welcome-mode ? 0px : -66px;
+            // Titre fin façon IINA : 44 px logiques, boutons
+            // 24 dans des cibles 32, titre centré, mise à jour à
+            // droite. Glisse avec les barres, jamais permanent.
+            if root.playback-mode: Rectangle {
+                width: parent.width; height: Design.titlebar-height;
+                y: root.bars-visible ? 0px : -46px;
                 animate y { duration: Design.anim-shell; easing: ease-out; }
                 background: #0a101ae0;
                 border-width: 1px; border-color: #ffffff14;
@@ -1262,50 +1204,40 @@ export component AppWindow inherits Window {
                     }
                 }
                 HorizontalLayout {
-                    padding-left: Design.space-20; padding-right: Design.space-16; spacing: Design.space-12;
-                    if root.playing: Rectangle {
-                        width: 38px; height: 52px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: Design.radius-row; clip: true;
-                        background: #151e2e;
-                        if root.has-current-poster: Image {
-                            source: root.current-poster;
-                            width: 100%; height: 100%; image-fit: cover; opacity: 0.35;
-                        }
-                        if root.has-current-poster: Image {
-                            source: root.current-poster;
-                            width: 100%; height: 100%; image-fit: contain;
-                        }
-                        if !root.has-current-poster: Image {
-                            source: @image-url("../assets/panda_logo.png");
-                            width: 100%; height: 100%; image-fit: contain;
+                    padding-left: 12px; padding-right: 12px; spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: 4px;
+                            PillButton {
+                                icon: "library"; hover-id: "panel-library";
+                                icon-size: 24px; width: 32px; height: 32px;
+                                tooltip-text: "Bibliothèque";
+                                tooltip-suppressed: root.menu-open;
+                                clicked => { root.select-section("library"); }
+                            }
+                            PillButton {
+                                icon: "playlist"; hover-id: "panel-playlist";
+                                icon-size: 24px; width: 32px; height: 32px;
+                                tooltip-text: "Playlist";
+                                tooltip-suppressed: root.menu-open;
+                                clicked => { root.select-section("playlist"); }
+                            }
                         }
                     }
-                    if root.playing: VerticalLayout {
-                        width: 380px; alignment: center; spacing: 1px;
+                    VerticalLayout {
+                        alignment: center; spacing: 0px;
+                        horizontal-stretch: 1;
                         Text {
                             text: root.file-title; color: white;
-                            font-size: 16px; font-weight: 600; overflow: elide;
+                            font-size: 13.5px; font-weight: 600;
+                            horizontal-alignment: center; overflow: elide;
                         }
                         if root.file-subtitle != "": Text {
                             text: root.file-subtitle; color: #aebbd0;
-                            font-size: 12.5px; overflow: elide;
+                            font-size: 11.5px;
+                            horizontal-alignment: center; overflow: elide;
                         }
-                    }
-                    if !root.playing: Image {
-                        source: @image-url("../assets/panda_logo.png");
-                        width: 38px; height: 38px; image-fit: contain;
-                        y: (parent.height - self.height) / 2;
-                    }
-                    if !root.playing: Text {
-                        text: "Pandia"; color: white;
-                        font-size: 16px; font-weight: 600;
-                        vertical-alignment: center;
-                    }
-                    Rectangle { }
-                    if root.update-status != "": Text {
-                        text: root.update-status; color: #93a3b8;
-                        font-size: 12.5px; vertical-alignment: center;
                     }
                     VerticalLayout {
                         alignment: center;
@@ -1318,6 +1250,18 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+            if root.playing && root.notice != "" && root.section == "now": Rectangle {
+                width: min(parent.width - 32px, max(220px, notice-text.preferred-width + 32px));
+                height: 34px; border-radius: 17px;
+                x: (parent.width - self.width) / 2; y: 56px;
+                background: #10141cd9;
+                border-width: 1px; border-color: #ffffff2e;
+                notice-text := Text {
+                    text: root.notice; color: white; font-size: 13px;
+                    horizontal-alignment: center; vertical-alignment: center;
+                    width: 100%; height: 100%; overflow: elide;
+                }
+            }
 
             // Mode Musique 0.6.0 façon IINA, réécrit pour
             // Windows : panneau compact dans la même fenêtre,
@@ -1326,13 +1270,12 @@ export component AppWindow inherits Window {
             // Aucun second moteur, aucune couleur nouvelle.
             if root.playing && root.music-mode && root.section == "now": Rectangle {
                 private property <length> card-w:
-                    min(560px, parent.width - root.sidebar-offset - 48px);
+                    min(560px, parent.width - 48px);
                 private property <length> card-h: root.mini-mode
                     ? min(220px, parent.height - root.pill-h - 64px)
                     : min(340px, parent.height - root.pill-h - 170px);
                 width: card-w; height: card-h;
-                x: root.sidebar-offset
-                    + (parent.width - root.sidebar-offset - card-w) / 2;
+x: (parent.width - card-w) / 2;
                 y: max(root.mini-mode ? 16px : 84px,
                     (parent.height - root.pill-h - 40px - card-h) / 2
                     + (root.mini-mode ? 0px : 32px));
@@ -1396,7 +1339,7 @@ export component AppWindow inherits Window {
                             overflow: elide;
                         }
                         if !root.mini-mode: Text {
-                            text: "Playlist dans la barre latérale · P pour le mini-lecteur";
+                            text: "Playlist dans le panneau du haut · P pour le mini-lecteur";
                             color: #93a3b8; font-size: 13px; overflow: elide;
                         }
                     }
@@ -1576,15 +1519,16 @@ export component AppWindow inherits Window {
 
             // Panneau bibliothèque : grille d'affiches locales,
             // clic affiche = ouvrir (avec reprise), coeur = favori.
-            // « En cours » dans la sidebar revient au lecteur.
+            // « En cours » dans le panneau revient au lecteur.
             if root.section != "now" && root.section != "settings": library-panel := Rectangle {
-                x: root.welcome-mode ? 0px : Design.sidebar-width;
-                width: root.welcome-mode ? parent.width
-                    : parent.width - Design.sidebar-width;
-                y: root.welcome-mode ? 0px : Design.toolbar-height;
-                height: root.welcome-mode ? parent.height
-                    : parent.height - Design.toolbar-height;
+                // À la demande : docké à droite pendant le film
+                // (vidéo visible à gauche), plein cadre sans film.
+                x: parent.width - root.panel-w;
+                width: root.panel-w;
+                y: 0px; height: parent.height;
                 background: #070b12f5;
+                border-width: root.playing ? 1px : 0px;
+                border-color: #ffffff14;
                 private property <int> columns:
                     max(1, floor((self.width - 64px + 16px) / 176px));
                 private property <int> rows:
@@ -1596,20 +1540,19 @@ export component AppWindow inherits Window {
                 }
                 VerticalLayout {
                     padding-left: root.welcome-mode
-                        ? max(32px, (parent.width - 800px) / 2) : 32px;
+                        ? max(32px, (parent.width - 800px) / 2)
+                        : root.playing ? 20px : 32px;
                     padding-right: root.welcome-mode
-                        ? max(32px, (parent.width - 800px) / 2) : 32px;
-                    padding-top: root.welcome-mode ? 48px : 24px;
+                        ? max(32px, (parent.width - 800px) / 2)
+                        : root.playing ? 20px : 32px;
+                    padding-top: root.welcome-mode ? 48px : 20px;
                     padding-bottom: 24px; spacing: 16px;
+                    if !root.welcome-mode: PanelNav {
+                        playing: root.playing;
+                        select(name) => { root.select-section(name); }
+                    }
                     HorizontalLayout {
                         spacing: 16px;
-                        if root.section == "history": VerticalLayout {
-                            alignment: center;
-                            WelcomeButton {
-                                label: "‹ Accueil"; width: 104px;
-                                clicked => { root.select-section("now"); }
-                            }
-                        }
                         VerticalLayout {
                             spacing: 4px;
                             Text {
@@ -1657,7 +1600,7 @@ export component AppWindow inherits Window {
                     if root.section == "playlist" || root.section == "history": HorizontalLayout {
                         spacing: 10px;
                         Rectangle {
-                            width: 320px; height: 40px; border-radius: 10px;
+                            width: root.playing ? 160px : 320px; height: 40px; border-radius: 10px;
                             background: #ffffff14;
                             border-width: 1px; border-color: #ffffff2e;
                             if root.search-query == "": Text {
@@ -1675,17 +1618,17 @@ export component AppWindow inherits Window {
                             }
                         }
                         if root.section == "playlist": PanelChip {
-                            label: "Ajouter le média en cours"; width: 212px;
+                            label: root.playing ? "Ajouter le média" : "Ajouter le média en cours"; width: root.playing ? 150px : 212px;
                             clicked => { root.playlist-action("add-current", -1); }
                         }
                         if root.section == "playlist": PanelChip {
                             label: root.playlist-loop ? "Boucle : oui" : "Boucle : non";
-                            width: 132px; active: root.playlist-loop;
+                            width: root.playing ? 110px : 132px; active: root.playlist-loop;
                             clicked => { root.playlist-action("loop", -1); }
                         }
                         if root.section == "playlist": PanelChip {
                             label: root.playlist-shuffled ? "Démélanger" : "Mélanger";
-                            width: 132px; active: root.playlist-shuffled;
+                            width: root.playing ? 110px : 132px; active: root.playlist-shuffled;
                             clicked => { root.playlist-action("shuffle", -1); }
                         }
                         Rectangle { }
@@ -1765,15 +1708,23 @@ export component AppWindow inherits Window {
             // Panneau Réglages 0.5.8 : une seule liste, valeurs
             // persistées côté Rust, aucun écran doublon.
             if root.section == "settings": Rectangle {
-                x: Design.sidebar-width; width: parent.width - Design.sidebar-width;
-                y: Design.toolbar-height; height: parent.height - Design.toolbar-height;
+                x: parent.width - root.panel-w; width: root.panel-w;
+                y: 0px; height: parent.height;
                 background: #070b12f5;
+                border-width: root.playing ? 1px : 0px;
+                border-color: #ffffff14;
                 TouchArea { pointer-event(event) => { if (event.kind == PointerEventKind.move) { PillBridge.activity(); } } }
                 Flickable {
                     width: parent.width; height: parent.height;
                     content-width: self.width; content-height: 1180px;
                     VerticalLayout {
-                        padding-left: 32px; padding-right: 32px; padding-top: 24px; spacing: 14px;
+                        padding-left: root.playing ? 20px : 32px;
+                        padding-right: root.playing ? 20px : 32px;
+                        padding-top: 20px; spacing: 14px;
+                        PanelNav {
+                            playing: root.playing;
+                            select(name) => { root.select-section(name); }
+                        }
                         Text { text: "Réglages"; color: white; font-size: 24px; font-weight: 700; }
                         Text { text: "Sous-titres"; color: #93a3b8; font-size: 13px; font-weight: 700; }
                         HorizontalLayout { spacing: 10px;
@@ -1867,7 +1818,7 @@ export component AppWindow inherits Window {
                 border-radius: Design.radius-card; clip: true;
                 x: clamp(root.pill-x + root.pill-track-x
                     + (root.pill-seek-slider-w - 16px) * root.thumb-ratio - 88px,
-                    216px, parent.width - 184px);
+                    8px, parent.width - 184px);
                 y: root.pill-top - (root.has-thumb-image ? 126px : 44px);
                 background: #10141ce6;
                 border-width: 1px; border-color: #ffffff40;
@@ -1899,13 +1850,13 @@ export component AppWindow inherits Window {
             }
 
             // Menu ouvert : voile transparent SOUS le menu mais SUR
-            // tout le reste (panda, bouton, sidebar, barre, pilule).
+            // tout le reste (panda, bouton, panneaux, titre, pilule).
             // Sans lui, leurs TouchArea enfants avalent le clic et le
             // menu ne se ferme pas hors lecture. Premier clic dehors
             // = fermer seulement ; panda/bouton/lignes restent intacts
             // menu fermé, lignes du menu au-dessus du voile.
             if root.menu-open: TouchArea {
-                // Géométrie explicite : couvre aussi sidebar et barre
+                // Géométrie explicite : couvre aussi panneaux et titre
                 // supérieure, un clic là ferme le menu (premier clic
                 // = fermer seulement, rien d'autre ne se déclenche).
                 x: 0px; y: 0px;
@@ -1933,7 +1884,7 @@ export component AppWindow inherits Window {
                     root.menu-content-height);
                 x: root.playing
                     ? clamp(root.pill-x + root.pill-w - self.width,
-                        (root.mini-mode ? 8px : 216px), max(root.mini-mode ? 8px : 216px, parent.width - self.width - 28px))
+                        8px, max(8px, parent.width - self.width - 28px))
                     : parent.width - self.width - 28px;
                 y: parent.height - self.height - (root.playing ? root.pill-h + 32px : 24px);
                 border-radius: 18px;

@@ -1786,6 +1786,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Un scan en vol ne doit pas repeupler le panneau
                 // derrière le lecteur.
                 *scan_generation.lock().unwrap() += 1;
+                // Accueil façon IINA : la liste récente vient de
+                // l'historique existant, même modèle et même
+                // ouverture au clic que la section Historique.
+                // Lecture bornée (historique plafonné), aucun
+                // scan de dossiers, aucun polling.
+                if !app.get_playing() {
+                    let entries = library::list_section(
+                        library::Section::History,
+                        &store.borrow(),
+                    );
+                    app.set_library_items(library_model(&entries));
+                    *section_entries.lock().unwrap() = entries.clone();
+                    *library_entries.lock().unwrap() = entries;
+                }
                 return;
             }
             let Some(section) = library::Section::from_name(&name) else {
@@ -1845,6 +1859,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let select_section = select_section.clone();
         app.on_select_section(move |name| select_section(name.to_string()));
+    }
+    // Premier écran : accueil façon IINA peuplé de l'historique
+    // dès l'ouverture, sauf si un média en argument joue déjà.
+    if !app.get_playing() {
+        select_section("now".to_string());
     }
     {
         let select_section = select_section.clone();

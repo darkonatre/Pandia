@@ -1,12 +1,21 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 17 décembre 2026 (nuit, 0.6.2 vérification finale poussée après validation de Redouane à 00 h 06)
+Dernière mise à jour : 17 décembre 2026 (nuit, 0.7.0 refonte visuelle écran 1 poussée après validation de Redouane à 00 h 23)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
 ---
+
+## Reprise — 17 décembre 2026 nuit : refonte visuelle façon IINA, écran 1 poussé après validation de Redouane à 00 h 23 (0.7.0)
+
+- Redouane, 00 h 13 : Pandia « alpha », ne ressemble pas visuellement à IINA malgré le reverse engineering et les fonctions. 00 h 14 : refaire le visuel écran par écran, juste garder sa couleur. 00 h 15 : utiliser documentation/assets/images IINA comme référence. 00 h 16 : tous les boutons copiés visuellement (forme/taille/emplacement), seul logo IINA non repris, symboles Apple redessinés équivalents. 00 h 19 : vraie conversion des tailles Mac vers Windows, pas calibrée sur son seul écran.
+- Étude : captures officielles IINA 1.5 (Layout, panneaux dockés, Réglages, macOS 11), code public lu en référence de mesures (accueil 560×440 padding 32 icône 68 titre 20 lignes 32 ; historique 800×600 ; barre flottante 460 rayon 12 glyphes 24 espacement 20 volume 70), 9 XIB, aucun storyboard, Assets.xcassets 335 fichiers. Limites : GPL-3.0 (pas de copie/traduction mécanique), marque/logo IINA non repris, SF Symbols Apple redessinés, captures non embarquées, pas de capture officielle accueil/historique 1.5 (géométrie du code), Liquid Glass non reproduit. Détail : `docs/REFONTE_VISUELLE_IINA.md`.
+- Règle d'échelle : 1 point macOS = 1 pixel logique Slint, Windows multiplie selon DPI (100/125/150/200 %) ; composition centrée à taille cotée, resserrement sans cibles sous 24 logiques en petite fenêtre ; exception barre confort 0,78–1,38 déjà validée par Redouane.
+- **0.7.0 poussée sur `main` après accord explicite de Redouane le 17 décembre 2026 à 00 h 23** (tête distante vérifiée avant push `bd92b8a`) : accueil sans sidebar/barre permanentes, composition 560×440, historique récent en lignes dès l'ouverture (modèle existant, aucun scan), historique en liste bornée 800 avec recherche et retour, boutons de barre en glyphes pleins redessinés (double triangle, lecture sans disque, rayon 12). Fonctions existantes conservées, aucun doublon, aucune couleur nouvelle, aucun asset copié, 86 tests verts, 2 ignorés Windows/DLL/MKV.
+- Conseil IA gratuit, brief public, aucun code privé/paiement : Groq UX, OpenRouter performance répondus ; Gemini 503 → Cohere architecture, Z.AI 429 → Kilo cas limites, répondus ; inventions filtrées.
+- Plan écrans ensuite : fenêtre de lecture bord à bord/panneaux, menus/popovers, réglages, playlist/chapitres, musique/mini-lecteur, vérification côte à côte. **Test chez Redouane une question à la fois, accord explicite avant chaque push suivant.**
 
 ## Reprise — 17 décembre 2026 nuit : 0.6.1 validée chez Redouane, 0.6.2 vérification finale poussée après validation de Redouane à 00 h 06
 

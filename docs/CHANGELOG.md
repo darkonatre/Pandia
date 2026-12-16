@@ -2,6 +2,16 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.7.0 — Refonte visuelle façon IINA, écran 1 : accueil + historique (poussée le 17 décembre 2026 après validation de Redouane à 00 h 23)
+
+- Redouane a jugé le 17 décembre 2026 à 00 h 13 que Pandia ne ressemblait pas visuellement à IINA malgré les fonctions transportées, puis validé à 00 h 14 de refaire le visuel écran par écran, couleurs Pandia gardées, logo IINA non repris, symboles Apple redessinés en équivalents Slint. Inventaire des sources, comparaison, règle de conversion des tailles et plan des écrans : `docs/REFONTE_VISUELLE_IINA.md`.
+- Accueil : plus de sidebar ni de barre supérieure permanentes ; composition cotée IINA 560×440 centrée (1 point macOS = 1 pixel logique, DPI Windows multiplie), padding 32, panda 68, titre 20 + version, boutons Bibliothèque/Ouvrir à droite, historique récent en lignes de 32 (vignette 20, reprise à droite, cœur au survol), navigation discrète et bouton de mise à jour sous la composition. Historique peuplé dès l'ouverture depuis le modèle existant, clic = ouvrir avec reprise.
+- Historique : liste pleine largeur façon fenêtre IINA 800×600 (contenu borné 800, lignes 32, recherche conservée, retour Accueil) au lieu de la grille d'affiches.
+- Boutons de barre : glyphes pleins redessinés façon IINA (recul/avance double triangle, lecture sans disque blanc, 24 cotés, espacement centre 20, rayon de barre 12) ; échelle confort validée conservée, fonctions inchangées.
+- Aucune couleur nouvelle (occurrences de teintes existantes seulement), aucun asset IINA/Apple copié, aucune dépendance, aucun polling. Tests Linux : 86 verts, 0 échec, 2 ignorés Windows/DLL/MKV.
+- Conseil IA gratuit, brief public, aucun code privé, aucun paiement : Groq UX et OpenRouter performance répondus (inventions filtrées), Gemini 503 et Z.AI 429 transférés à Cohere architecture et Kilo cas limites répondus.
+- **Poussée après accord explicite de Redouane le 17 décembre 2026 à 00 h 23** ; test chez lui une question à la fois.
+
 ## 0.6.2 — Vérification finale (poussée le 17 décembre 2026 après validation de Redouane à 00 h 06)
 
 - Validée à lancer par Redouane le 17 décembre 2026 à 00 h 00, après validation chez lui de la 0.6.1 (section propre, luminosité, saturation, netteté, réinitialisation prouvés).

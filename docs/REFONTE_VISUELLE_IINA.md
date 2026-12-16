@@ -1,0 +1,104 @@
+# Refonte visuelle façon IINA — écran par écran
+
+Décidée par Redouane le 17 décembre 2026 à 00 h 14 : les fonctions
+transportées en 0.5.5–0.6.2 vivaient dans l'interface Pandia
+existante (sidebar permanente, grille d'affiches) et ne
+ressemblaient pas visuellement à IINA. On refait donc la couche
+visuelle écran par écran. Seules contraintes d'identité énoncées :
+les couleurs Pandia ; le logo IINA n'est pas repris (le panda
+reste), les symboles système Apple sont redessinés en équivalents
+Slint au même rendu, jamais collés depuis des fichiers Apple.
+
+## Sources publiques utilisées comme référence de mesures/formes
+
+- Site officiel IINA 1.5.0 : article de sortie et captures
+  officielles (panneau Layout, panneaux dockés, Réglages,
+  macOS 11 compact) — https://www.iina.io/blog/150-release/
+- Dépôt public https://github.com/iina/iina (GPL-3.0) lu en
+  référence : 210 fichiers Swift, 9 XIB (MainWindowController,
+  MainMenu, MiniPlayer, Filter, OpenURL, préférences OSC/plugins),
+  aucun storyboard, `Assets.xcassets` (335 fichiers : Colors,
+  DocIcons par extension, Icons, Symbols custom en SVG).
+- Géométrie relevée dans le code public, jamais copiée en code :
+  - Accueil (`InitialWindowController`) : fenêtre 560×440,
+    padding horizontal 32, en-tête à 48 du haut, icône 68,
+    titre 20 gras + version secondaire, boutons Ouvrir/Ouvrir URL
+    grands à droite, historique en lignes de 32, icône 20,
+    survol arrondi rayon 4, actions au survol.
+  - Historique (`HistoryWindowController`) : fenêtre 800×600,
+    minimum 400×200, colonnes Média / Progression / Lu le,
+    recherche en barre d'outils, groupes par date.
+  - Barre flottante (`OSCFloatingView`/`OSCView`) : largeur 460,
+    rayon 12 (macOS 26) ou 6, padding haut/bas, volume à gauche
+    (curseur 70), centre recul/lecture/avance glyphes 24
+    espacés de 20, outils 24 à droite, progression en bas avec
+    temps réservés 46.
+- Contenu DMG connu (analyse du 16 décembre 2026) : programme
+  principal analysé sous Ghidra (17 008 fonctions), `iina-cli`,
+  `iina-plugin`, plugins, `libmpv`, traductions. Le DMG ne donne
+  pas les écrans en images réutilisables : les vues sont du code
+  AppKit/Swift et des XIB compilés.
+- Limites licence/marque : code et assets du dépôt sous GPL-3.0
+  (copier/traduire mécaniquement imposerait la GPL à Pandia) ;
+  logo et nom IINA = marque du projet, non repris ; SF Symbols =
+  symboles Apple sous licence Apple, interdits hors plateformes
+  Apple — on redessine des glyphes équivalents en chemins Slint.
+  Les captures officielles servent de référence visuelle, elles
+  ne sont pas embarquées dans Pandia.
+- Manque honnête : aucune capture officielle de la fenêtre
+  d'accueil 1.5 ni de l'historique 1.5 sur le site (seuls Layout,
+  panneaux dockés, Réglages, plugins, macOS 11) ; leur géométrie
+  vient donc du code public ci-dessus. Le rendu Liquid Glass
+  macOS 26 (flou temps réel) n'est pas reproduit sous Windows :
+  surfaces translucides Pandia existantes, aucun flou sur vidéo.
+
+## Comparaison honnête avant refonte
+
+| Élément | IINA 1.5 | Pandia 0.6.2 |
+|---|---|---|
+| Accueil | petite fenêtre 560×440, en-tête + liste récente | sidebar 208 + barre 64 + grand panda central |
+| Historique | fenêtre liste 800×600, lignes, recherche | grille d'affiches 160×287 dans le panneau |
+| Fenêtre lecture | vidéo bord à bord, titre fin, panneaux à la demande | sidebar + en-tête permanents par-dessus |
+| Barre de contrôle | flottante 460, glyphes pleins 24, rayon 12 | pilule confort, disque blanc play, arcs « 10 » |
+| Réglages | fenêtre dédiée, groupes, interrupteurs | panneau liste dans la sidebar |
+| Playlist | panneau latéral redimensionnable, lignes | panneau pleine zone, lignes + chips |
+
+## Règle de conversion des tailles (Mac → Windows)
+
+1 point macOS = 1 pixel logique Slint. On écrit donc les mesures
+IINA telles quelles dans le Slint (560, 440, 32, 68, 24…) et
+Windows/Slint multiplient par le facteur DPI de l'écran :
+
+| Échelle Windows | 560 pt deviennent | Ligne 32 pt | Glyphe 24 pt |
+|---|---|---|---|
+| 100 % | 560 px physiques | 32 px | 24 px |
+| 125 % | 700 px | 40 px | 30 px |
+| 150 % | 840 px | 48 px | 36 px |
+| 200 % | 1120 px | 64 px | 48 px |
+
+Bornes responsive justifiées, jamais calibrées sur un seul écran :
+la composition garde ses mesures logiques ; si la fenêtre est plus
+petite que la composition, elle se resserre (marges réduites,
+liste qui défile) au lieu de rétrécir les cibles sous 24 px
+logiques ; si la fenêtre est plus grande, la composition reste
+centrée à sa taille cotée au lieu de s'étirer. Seule exception
+déjà validée par Redouane : la barre de lecture garde son échelle
+confort bornée (0,78–1,38) car la taille exacte 460×67 était
+illisible en 1080p chez lui ; ses proportions internes sont
+celles d'IINA.
+
+## Plan des écrans, dans l'ordre
+
+1. **Accueil + historique** (0.7.0, ce morceau) : composition
+   d'accueil cotée, historique en lignes, boutons de barre
+   redessinés en glyphes pleins.
+2. Fenêtre de lecture : vidéo bord à bord, titre fin, panneaux
+   playlist/réglages à la demande façon sidebars IINA.
+3. Menus et popovers : listes, coches, séparateurs façon macOS.
+4. Réglages : fenêtre/panneau groupes + interrupteurs.
+5. Playlist/chapitres : panneau latéral lignes fines.
+6. Musique et mini-lecteur : compositions IINA dédiées.
+7. Vérification visuelle finale côte à côte avec les captures.
+
+Chaque écran : présentation, accord explicite avant push, test
+chez Redouane avec capture, une question à la fois.

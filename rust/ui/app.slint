@@ -1,9 +1,11 @@
 import { ListView } from "std-widgets.slint";
 
 // Pandia — un seul écran lecteur, design de référence
-// Écran 6 refonte IINA : musique/mini coque 300, playlist/chapitres,
-// réglages groupes, menus/popovers, vidéo bord à bord,
-// panneaux à la demande, pilule de verre flottante en bas.
+// Lecteur unique 0.7.9 : film et musique partagent titre fin,
+// barre confort du bas et panneaux dockés ; seule l'image
+// centrale change (vidéo bord à bord / pochette grande).
+// Mini compact commun film+musique, playlist/chapitres,
+// réglages groupes, menus/popovers, panneaux à la demande.
 // La vidéo libmpv est dessinée SOUS cette interface (src/main.rs).
 // Sans vidéo : fond noir, petit panda au centre, barres visibles.
 // En lecture : barres masquées après 1,8 s, glissement 160 ms,
@@ -730,6 +732,9 @@ component WelcomeNav inherits Rectangle {
     // largeur préférée Slint à la mini icône seule, malgré
     // horizontal-stretch (régression 0.7.6 prouvée vidéo).
     in property <length> cell-width: 88px;
+    // Petit panneau (mini 300) : libellé resserré avec la
+    // cellule au lieu d'être tronqué en elide (audit 0.7.9).
+    in property <float> label-scale: 1;
     callback clicked;
     height: stacked ? 44px : 32px;
     width: cell-width;
@@ -764,7 +769,7 @@ component WelcomeNav inherits Rectangle {
         }
         Text {
             text: label; color: selected ? white : #c7d0dd;
-            font-size: 11px; font-weight: 500;
+            font-size: 11px * root.label-scale; font-weight: 500;
             horizontal-alignment: center; overflow: elide;
         }
     }
@@ -789,12 +794,12 @@ component PanelNav inherits HorizontalLayout {
     // Écran 7 : icône sur libellé + cellules proportionnelles
     // au libellé, section active en bleu Pandia. Tient entier
     // dans le panneau playlist docké (460 px utiles).
-    WelcomeNav { stacked: true; selected: root.section == "now"; icon: "now"; label: root.playing ? "Film" : "Accueil"; cell-width: 56px * root.nav-scale; clicked => { root.select("now"); } }
-    WelcomeNav { stacked: true; selected: root.section == "library"; icon: "library"; label: "Bibliothèque"; cell-width: 96px * root.nav-scale; clicked => { root.select("library"); } }
-    WelcomeNav { stacked: true; selected: root.section == "favorites"; icon: "heart"; label: "Favoris"; cell-width: 68px * root.nav-scale; clicked => { root.select("favorites"); } }
-    WelcomeNav { stacked: true; selected: root.section == "playlist"; icon: "playlist"; label: "Playlist"; cell-width: 68px * root.nav-scale; clicked => { root.select("playlist"); } }
-    WelcomeNav { stacked: true; selected: root.section == "history"; icon: "history"; label: "Historique"; cell-width: 84px * root.nav-scale; clicked => { root.select("history"); } }
-    WelcomeNav { stacked: true; selected: root.section == "settings"; icon: "gear"; label: "Réglages"; cell-width: 68px * root.nav-scale; clicked => { root.select("settings"); } }
+    WelcomeNav { stacked: true; label-scale: max(0.78, min(1, root.nav-scale)); selected: root.section == "now"; icon: "now"; label: root.playing ? "Lecture" : "Accueil"; cell-width: 56px * root.nav-scale; clicked => { root.select("now"); } }
+    WelcomeNav { stacked: true; label-scale: max(0.78, min(1, root.nav-scale)); selected: root.section == "library"; icon: "library"; label: "Bibliothèque"; cell-width: 96px * root.nav-scale; clicked => { root.select("library"); } }
+    WelcomeNav { stacked: true; label-scale: max(0.78, min(1, root.nav-scale)); selected: root.section == "favorites"; icon: "heart"; label: "Favoris"; cell-width: 68px * root.nav-scale; clicked => { root.select("favorites"); } }
+    WelcomeNav { stacked: true; label-scale: max(0.78, min(1, root.nav-scale)); selected: root.section == "playlist"; icon: "playlist"; label: "Playlist"; cell-width: 68px * root.nav-scale; clicked => { root.select("playlist"); } }
+    WelcomeNav { stacked: true; label-scale: max(0.78, min(1, root.nav-scale)); selected: root.section == "history"; icon: "history"; label: "Historique"; cell-width: 84px * root.nav-scale; clicked => { root.select("history"); } }
+    WelcomeNav { stacked: true; label-scale: max(0.78, min(1, root.nav-scale)); selected: root.section == "settings"; icon: "gear"; label: "Réglages"; cell-width: 68px * root.nav-scale; clicked => { root.select("settings"); } }
 }
 
 // Ligne d'historique façon IINA : 36 px (32 cotés, échelle
@@ -1145,7 +1150,12 @@ export component AppWindow inherits Window {
     // Plancher fenêtre : mini/coque 300 IINA, sinon 360
     // pour que navigation et panneau restent lisibles.
     min-width: root.mini-mode ? 300px : 360px;
-    min-height: root.mini-mode ? 180px : 360px;
+    // Mini musique pochette masquée : fenêtre 300x72 voulue,
+    // le plancher 180 laissait 108 px vides (audit 0.7.9).
+    min-height: root.mini-mode
+        ? (root.music-mode && !root.music-artwork-visible
+            ? 72px : 180px)
+        : 360px;
     background: transparent;
     forward-focus: focus-scope;
     full-screen <=> is-fullscreen;
@@ -1178,7 +1188,6 @@ export component AppWindow inherits Window {
     in-out property <bool> seek-thumb-dragging: false;
     in-out property <string> volume-label: "";
     in-out property <bool> osd-visible: false;
-    in-out property <bool> shell-volume-open: false;
     in property <[string]> chapter-labels;
     in-out property <int> chapter-selected: -1;
     in property <[float]> chapter-ticks;
@@ -1224,11 +1233,12 @@ export component AppWindow inherits Window {
     // barre supérieure permanentes, composition centrée.
     private property <bool> welcome-mode:
         !root.playing && (root.section == "now" || root.section == "history");
-    // Lecture bord à bord : aucun panneau permanent, la vidéo
-    // occupe toute la fenêtre sous le titre fin et la barre.
+    // Lecture bord à bord, film ET musique (0.7.9) : aucun
+    // panneau permanent, vidéo ou pochette occupe la fenêtre
+    // sous le titre fin et la barre communs. Mini exclu : il
+    // garde sa coque compacte commune.
     private property <bool> playback-mode:
-        root.playing && root.section == "now" && !root.mini-mode
-        && !root.music-mode;
+        root.playing && root.section == "now" && !root.mini-mode;
     // Onglet du panneau playlist façon IINA : Playlist ou
     // Chapitres, mémorisé pendant la session comme la sidebar.
     private property <string> playlist-tab: "playlist";
@@ -1290,7 +1300,9 @@ export component AppWindow inherits Window {
     // empêchent tout débordement au resize. Rayon r20 NON scalé.
     private property <float> pill-scale:
         clamp(min((root.width - 32px) / Design.pill-width,
-                  root.height / 620px), 0.78, 1.38);
+                  root.height / 620px),
+              min(0.78, (root.width - 16px) / Design.pill-width),
+              1.38);
     private property <length> pill-w: Design.pill-width * root.pill-scale;
     private property <length> pill-h: Design.pill-height * root.pill-scale;
     private property <length> pill-x:
@@ -1328,8 +1340,11 @@ export component AppWindow inherits Window {
     private property <length> pill-right-gap:
         (root.next-episode-visible && (pill-compact || root.pill-scale < 1)
             ? 1px : 2px) * root.pill-ui-scale;
+    // Droite de la barre : film engrenage + plein écran
+    // (+ épisode suivant), musique précédent + suivant +
+    // engrenage (0.7.9, plein écran sans objet en audio).
     private property <length> pill-right-w:
-        (root.next-episode-visible
+        ((root.next-episode-visible || root.music-mode)
             ? root.pill-btn + root.pill-right-gap : 0px)
         + root.pill-btn * 2 + root.pill-right-gap;
     private property <length> pill-icon:
@@ -1478,6 +1493,59 @@ export component AppWindow inherits Window {
                 double-clicked => { root.video-double-clicked(); }
             }
 
+            // Lecteur unique 0.7.9, musique grande fenêtre :
+            // même écran que le film, la pochette grande au
+            // centre tient la place de l'image, entre titre
+            // fin et barre confort communs. Pochette unique,
+            // jamais en fond : libmpv audio-display=no, fond
+            // Pandia opaque. Panneau ouvert, elle se recentre
+            // dans la zone libre à gauche du panneau docké
+            // (jamais démontée, leçon 0.7.6/0.7.7) ; en très
+            // petite fenêtre le panneau plein cadre la couvre,
+            // comme la vidéo, navigation toujours visible.
+            if root.playing && root.music-mode
+                && !root.mini-mode: Rectangle {
+                width: 100%; height: 100%; background: #05070c;
+                private property <length> free-w: root.section == "now"
+                    ? parent.width : parent.width - root.panel-w;
+                private property <length> art-max: max(0px, min(
+                    free-w - 64px,
+                    parent.height - Design.titlebar-height
+                        - root.pill-h - 52px));
+                // Pochette masquée (menu) : panda détouré seul,
+                // plus petit, au centre — pas d'écran vide.
+                private property <length> art-size:
+                    root.music-artwork-visible
+                        ? art-max : art-max * 0.55;
+                Rectangle {
+                    width: art-size; height: art-size;
+                    x: (free-w - art-size) / 2;
+                    y: Design.titlebar-height + (parent.height
+                        - Design.titlebar-height - root.pill-h
+                        - 20px - art-size) / 2;
+                    border-radius: 12px; clip: true;
+                    background: root.music-artwork-visible
+                        ? #101826 : transparent;
+                    border-width: root.music-artwork-visible
+                        && root.has-current-poster ? 1px : 0px;
+                    border-color: #ffffff26;
+                    if root.music-artwork-visible
+                        && root.has-current-poster: Image {
+                        source: root.current-poster;
+                        x: 0px; y: 0px;
+                        width: 100%; height: 100%;
+                        image-fit: cover;
+                    }
+                    if !root.music-artwork-visible
+                        || !root.has-current-poster: Image {
+                        source: @image-url("../assets/panda_transparent.png");
+                        x: 0px; y: 0px;
+                        width: 100%; height: 100%;
+                        image-fit: contain;
+                    }
+                }
+            }
+
             // Accueil façon IINA 1.5 (fenêtre d'accueil cotée
             // 560x440, padding 32, icône 68, titre 20, boutons
             // à droite, historique en lignes) adapté à la grande
@@ -1561,11 +1629,11 @@ export component AppWindow inherits Window {
                     // Largeurs flexibles proportionnées au libellé :
                     // les 112 px fixes coupaient « Bibliothèque »
                     // (icône + marges comprises) sur la capture 0.7.4.
-                    WelcomeNav { icon: "library"; label: "Bibliothèque"; cell-width: 128px * min(1, (root.width - 32px) / 552px); clicked => { root.select-section("library"); } }
-                    WelcomeNav { icon: "heart"; label: "Favoris"; cell-width: 96px * min(1, (root.width - 32px) / 552px); clicked => { root.select-section("favorites"); } }
-                    WelcomeNav { icon: "playlist"; label: "Playlist"; cell-width: 96px * min(1, (root.width - 32px) / 552px); clicked => { root.select-section("playlist"); } }
-                    WelcomeNav { icon: "history"; label: "Historique"; cell-width: 112px * min(1, (root.width - 32px) / 552px); clicked => { root.select-section("history"); } }
-                    WelcomeNav { icon: "gear"; label: "Réglages"; cell-width: 104px * min(1, (root.width - 32px) / 552px); clicked => { root.select-section("settings"); } }
+                    WelcomeNav { icon: "library"; label: "Bibliothèque"; cell-width: 128px * min(1, (root.width - 48px) / 536px); clicked => { root.select-section("library"); } }
+                    WelcomeNav { icon: "heart"; label: "Favoris"; cell-width: 96px * min(1, (root.width - 48px) / 536px); clicked => { root.select-section("favorites"); } }
+                    WelcomeNav { icon: "playlist"; label: "Playlist"; cell-width: 96px * min(1, (root.width - 48px) / 536px); clicked => { root.select-section("playlist"); } }
+                    WelcomeNav { icon: "history"; label: "Historique"; cell-width: 112px * min(1, (root.width - 48px) / 536px); clicked => { root.select-section("history"); } }
+                    WelcomeNav { icon: "gear"; label: "Réglages"; cell-width: 104px * min(1, (root.width - 48px) / 536px); clicked => { root.select-section("settings"); } }
                 }
                 HorizontalLayout {
                     alignment: center; spacing: 12px;
@@ -1583,9 +1651,10 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Titre fin façon IINA : 44 px logiques, boutons
-            // 24 dans des cibles 32, titre centré, mise à jour à
-            // droite. Glisse avec les barres, jamais permanent.
+            // Titre fin façon IINA : 44 px logiques, une seule
+            // icône panneau 24 dans une cible 32 (0.7.9, doublon
+            // livre+liste retiré), titre/artiste centré comme le
+            // titre du film. Fondu 250 ms avec les barres.
             if root.playback-mode: Rectangle {
                 width: parent.width; height: Design.titlebar-height;
                 y: 0px;
@@ -1605,21 +1674,22 @@ export component AppWindow inherits Window {
                     padding-left: 12px; padding-right: 12px; spacing: 8px;
                     VerticalLayout {
                         alignment: center;
-                        HorizontalLayout {
-                            spacing: 4px;
-                            PillButton {
-                                icon: "library"; hover-id: "panel-library";
-                                icon-size: 24px; width: 32px; height: 32px;
-                                tooltip-text: "Bibliothèque";
-                                tooltip-suppressed: root.menu-open;
-                                clicked => { root.select-section("library"); }
-                            }
-                            PillButton {
-                                icon: "playlist"; hover-id: "panel-playlist";
-                                icon-size: 24px; width: 32px; height: 32px;
-                                tooltip-text: "Playlist";
-                                tooltip-suppressed: root.menu-open;
-                                clicked => { root.select-section("playlist"); }
+                        // Une seule icône panneau : ouvre la
+                        // navigation complète du panneau docké
+                        // (Lecture/Bibliothèque/Favoris/Playlist/
+                        // Historique/Réglages). Section par
+                        // défaut selon le contexte : Playlist en
+                        // musique (enchaînement préc/suiv, média
+                        // en cours), Bibliothèque en film
+                        // (choisir le prochain film).
+                        PillButton {
+                            icon: "playlist"; hover-id: "panel";
+                            icon-size: 24px; width: 32px; height: 32px;
+                            tooltip-text: "Panneau";
+                            tooltip-suppressed: root.menu-open;
+                            clicked => {
+                                root.select-section(root.music-mode
+                                    ? "playlist" : "library");
                             }
                         }
                     }
@@ -1640,8 +1710,8 @@ export component AppWindow inherits Window {
                     // Pas de bouton mise à jour ici : il vit sur
                     // l'accueil et dans le menu Application,
                     // jamais en double à l'écran. Espace symétrique
-                    // des deux boutons de gauche, titre centré.
-                    Rectangle { width: 68px; }
+                    // de l'icône panneau, titre centré.
+                    Rectangle { width: 32px; }
                 }
             }
             if root.playing && root.notice != "" && root.section == "now": Rectangle {
@@ -1657,45 +1727,24 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Écran 6 musique/mini façon IINA : une seule coque
-            // 300 de large, pochette/vidéo en haut, zone basse 72.
-            // Musique dans la grande fenêtre : composition cotée
-            // 300x372 centrée (300x72 pochette masquée). Mini :
-            // la fenêtre elle-même prend la coque. Une seule
-            // pochette, jamais en fond : libmpv audio-display=no,
-            // fond Pandia opaque derrière la composition.
-            if root.playing && root.music-mode
-                && !root.mini-mode: Rectangle {
-                width: 100%; height: 100%; background: #05070c;
-            }
-            // Coque visible aussi panneau ouvert (0.7.7) :
-            // avant, section != "now" la démontait (fond noir
-            // à gauche, vidéo 0.7.6). Elle se centre dans la
-            // zone libre à gauche du panneau docké.
-            if root.playing
-                && (root.music-mode || root.mini-mode): shell := Rectangle {
+            // Mini compact commun film+musique (touche P) :
+            // pochette/vidéo en haut, zone basse 72, contrôles
+            // compacts, volume permanent sans recouvrir (0.7.9,
+            // pilule volume recouvrante retirée). La coque
+            // musique séparée de la grande fenêtre a disparu :
+            // elle ne vit plus qu'ici, en mini.
+            if root.playing && root.mini-mode: mini-shell := Rectangle {
                 private property <bool> artwork: root.music-mode
                     && root.music-artwork-visible;
-                private property <length> shell-w: root.mini-mode
-                    ? parent.width : min(300px, parent.width - 32px);
-                private property <length> art-h: artwork ? shell-w : 0px;
-                private property <length> shell-h: root.mini-mode
-                    ? parent.height : art-h + 72px;
-                                width: shell-w; height: shell-h;
-                x: root.mini-mode ? 0px
-                    : max(16px, ((root.section == "now"
-                        ? parent.width
-                        : parent.width - root.panel-w) - shell-w) / 2);
-                y: root.mini-mode ? 0px
-                    : max(24px, (parent.height - shell-h) / 2);
-                border-radius: root.mini-mode ? 0px : 12px;
+                private property <length> art-h: artwork
+                    ? parent.width : 0px;
+                width: parent.width; height: parent.height;
+                x: 0px; y: 0px;
                 clip: true;
                 // Mini vidéo : fond transparent, la vidéo rendue
                 // dessous reste visible (écran 7).
-                background: root.mini-mode && !root.music-mode
-                    ? transparent : #101826;
-                border-width: root.mini-mode ? 0px : 1px;
-                border-color: #ffffff26;
+                background: root.music-mode
+                    ? #101826 : transparent;
                 shell-touch := TouchArea {
                     pointer-event(event) => {
                         if (event.kind == PointerEventKind.move) {
@@ -1706,8 +1755,11 @@ export component AppWindow inherits Window {
                         }
                     }
                     clicked => {
+                        // Lecteur unique : clic pochette mini =
+                        // lecture/pause, comme le film et la
+                        // grande fenêtre musique (audit 0.7.9).
                         if (root.menu-open) { root.close-menu(); }
-                        else if (!root.music-mode) { root.video-clicked(); }
+                        else { root.video-clicked(); }
                     }
                     double-clicked => {
                         if (!root.music-mode) { root.video-double-clicked(); }
@@ -1724,7 +1776,7 @@ export component AppWindow inherits Window {
                     // carré 300 dans la coque 372, bande vide de
                     // 36 px en haut (capture 0.7.5, écran 7).
                     x: 0px; y: 0px;
-                    width: 100%; height: shell.art-h;
+                    width: 100%; height: mini-shell.art-h;
                     background: #101826; clip: true;
                     if root.has-current-poster: Image {
                         source: root.current-poster;
@@ -1736,9 +1788,8 @@ export component AppWindow inherits Window {
                     }
                 }
                 // Pilule retour du mini, en haut à gauche (IINA :
-                // 18x34, marge 8/6, rayon 10) : retour grande
-                // fenêtre + playlist, glyphes redessinés.
-                if root.mini-mode && root.bars-visible: Rectangle {
+                // 18x34, marge 8/6, rayon 10), glyphes redessinés.
+                if root.bars-visible: Rectangle {
                     // 0.7.8 : Retour seul, Playlist vit dans
                     // la coque (doublon simultané retiré).
                     x: 8px; y: 6px; width: 18px; height: 18px;
@@ -1793,23 +1844,36 @@ export component AppWindow inherits Window {
                             width: parent.width - 32px; height: 14px;
                             horizontal-alignment: center;
                             vertical-alignment: center; overflow: elide;
-                            opacity: root.shell-volume-open ? 0 : 1;
-                            animate opacity { duration: Design.anim-mini; easing: ease-out; }
                         }
                         PillButton {
                             icon: root.muted || root.volume == 0 ? "mute" : "volume";
-                            hover-id: "shell-volume"; icon-size: 18px;
+                            hover-id: "mini-volume"; icon-size: 18px;
                             width: 24px; height: 24px;
-                            x: parent.width / 2 - 108px; y: 18px;
-                            tooltip-text: "Volume (clic : curseur, re-clic : muet)";
+                            x: parent.width / 2 - 138px; y: 18px;
+                            tooltip-text: root.muted || root.volume == 0
+                                ? "Rétablir le son (M)" : "Couper le son (M)";
                             tooltip-suppressed: root.menu-open;
-                            clicked => {
-                                if (root.shell-volume-open) { root.toggle-mute(); }
-                                root.shell-volume-open = !root.shell-volume-open;
-                            }
+                            clicked => { root.toggle-mute(); }
+                        }
+                        // Curseur volume permanent du mini, dans la
+                        // rangée : il ne recouvre plus aucun bouton
+                        // (pilule 100 % sur les contrôles, capture
+                        // 05:25). Un seul % : l'étiquette de drag,
+                        // comme la barre confort.
+                        ThumbSlider {
+                            hover-id: "volume";
+                            x: parent.width / 2 - 112px; y: 20px;
+                            width: 40px; height: 20px;
+                            track-height: 3px; thumb-diameter: 10px;
+                            ratio <=> root.volume-ratio;
+                            dragging <=> root.volume-thumb-dragging;
+                            drag-label: round(self.ratio * 100) + " %";
+                            dragged(r) => { root.volume-set(r * 100); }
+                            released(r) => { root.volume-set(r * 100); }
+                            cancelled => { root.volume-set(root.volume); }
                         }
                         PillButton {
-                            icon: "previous"; hover-id: "shell-previous";
+                            icon: "previous"; hover-id: "mini-previous";
                             icon-size: 20px; width: 28px; height: 28px;
                             x: parent.width / 2 - 64px; y: 16px;
                             tooltip-text: "Précédent (playlist)";
@@ -1818,7 +1882,7 @@ export component AppWindow inherits Window {
                         }
                         PillButton {
                             icon: root.paused ? "play" : "pause";
-                            hover-id: "shell-play"; icon-size: 20px;
+                            hover-id: "mini-play"; icon-size: 20px;
                             width: 28px; height: 28px;
                             x: parent.width / 2 - 12px; y: 16px;
                             tooltip-text: root.paused
@@ -1827,7 +1891,7 @@ export component AppWindow inherits Window {
                             clicked => { root.play-pause(); }
                         }
                         PillButton {
-                            icon: "next"; hover-id: "shell-next";
+                            icon: "next"; hover-id: "mini-next";
                             icon-size: 20px; width: 28px; height: 28px;
                             x: parent.width / 2 + 36px; y: 16px;
                             tooltip-text: "Suivant (playlist)";
@@ -1835,18 +1899,19 @@ export component AppWindow inherits Window {
                             clicked => { root.playlist-action("next", -1); }
                         }
                         PillButton {
-                            icon: "playlist"; hover-id: "shell-playlist";
+                            icon: "playlist"; hover-id: "mini-playlist";
                             icon-size: 16px; width: 18px; height: 18px;
                             x: parent.width / 2 + 84px; y: 21px;
                             tooltip-text: "Playlist";
                             tooltip-suppressed: root.menu-open;
                             clicked => { root.select-section("playlist"); }
                         }
-                        // 0.7.8 : engrenage visible aussi en
-                        // musique (avant : menu au clic droit
-                        // invisible seul). Pochette dans le menu.
+                        // Engrenage visible du mini (0.7.8) :
+                        // menu pistes/vitesse/infos/Réglages/
+                        // mise à jour/pochette, jamais au seul
+                        // clic droit invisible.
                         PillButton {
-                            icon: "gear"; hover-id: "shell-menu";
+                            icon: "gear"; hover-id: "mini-menu";
                             icon-size: 16px; width: 18px; height: 18px;
                             x: parent.width / 2 + 118px; y: 21px;
                             tooltip-text: "Menu de lecture";
@@ -1884,50 +1949,22 @@ export component AppWindow inherits Window {
                             vertical-alignment: center;
                         }
                     }
-                    // Pilule volume déployée façon IINA : rayon 18,
-                    // slider 100, valeur à droite, par-dessus la
-                    // rangée de contrôles.
-                    Rectangle {
-                        x: parent.width / 2 - 118px; y: 6px;
-                        opacity: root.shell-volume-open && root.bars-visible ? 1 : 0;
-                        animate opacity { duration: Design.anim-mini; easing: ease-out; }
-                        width: 182px; height: 36px; border-radius: 18px;
-                        background: #10141ce6;
-                        border-width: 1px; border-color: #ffffff2e;
-                        ThumbSlider {
-                            hover-id: "volume";
-                            input-enabled: root.shell-volume-open;
-                            x: 45px; width: 94px; height: 24px; y: 6px;
-                            track-height: 3px; thumb-diameter: 10px;
-                            ratio <=> root.volume-ratio;
-                            dragging <=> root.volume-thumb-dragging;
-                            // Pas d'étiquette de drag ici : le % fixe
-                            // à droite est le seul afficheur (écran 7).
-                            dragged(r) => { root.volume-set(r * 100); }
-                            released(r) => { root.volume-set(r * 100); }
-                            cancelled => { root.volume-set(root.volume); }
-                        }
-                        Text {
-                            text: round(root.volume) + " %";
-                            color: white; font-size: 11px; font-weight: 600;
-                            x: 147px; width: 32px; height: 100%;
-                            vertical-alignment: center;
-                        }
-                    }
                 }
             }
 
             // Barre flottante 460x67 (0.5.3, cotation IINA
-            // adaptée, docs/COTATION_IINA.md) : contrôles en haut,
-            // progression en bas, centre absolu symétrique
-            // -10 / play / +10, volume permanent à gauche,
-            // Suivant conditionnel + engrenage unique +
-            // plein écran à droite. Rayon r20 et
-            // couleurs Pandia inchangés, aucun flou sur vidéo.
-            // 0.7.8 : barre masquée panneau ouvert (section != now),
-            // comme le titre fin ; en musique/mini elle n'existe
-            // pas, la coque compacte porte seek/temps/volume/menu.
-            if root.playing && !root.music-mode && !root.mini-mode
+            // adaptée, docs/COTATION_IINA.md), commune film et
+            // musique depuis 0.7.9 : contrôles en haut,
+            // progression fine en bas, centre absolu symétrique
+            // recul -10 / lecture / avance +10, volume
+            // permanent à gauche (un seul %, étiquette de drag),
+            // à droite épisode suivant + engrenage + plein
+            // écran en film, précédent + suivant playlist +
+            // engrenage en musique. Couleurs Pandia inchangées,
+            // aucun flou sur vidéo. Masquée panneau ouvert
+            // (section != now) comme le titre fin, et en mini
+            // où la coque compacte porte les contrôles.
+            if root.playing && !root.mini-mode
                 && root.section == "now": Rectangle {
                 x: root.pill-x; width: root.pill-w;
                 height: root.pill-h;
@@ -2020,7 +2057,25 @@ export component AppWindow inherits Window {
                     x: root.pill-w - 12px * root.pill-scale - root.pill-right-w; y: 6px * root.pill-scale;
                     width: root.pill-right-w; height: 34px * root.pill-scale;
                     spacing: root.pill-right-gap;
-                    if root.next-episode-visible: PillButton {
+                    if root.music-mode: PillButton {
+                        icon: "previous"; hover-id: "playlist-previous";
+                        icon-size: root.pill-icon;
+                        width: root.pill-btn; height: root.pill-btn;
+                        tooltip-text: "Précédent (playlist)";
+                        tooltip-suppressed: root.menu-open;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.playlist-action("previous", -1); }
+                    }
+                    if root.music-mode: PillButton {
+                        icon: "next"; hover-id: "playlist-next";
+                        icon-size: root.pill-icon;
+                        width: root.pill-btn; height: root.pill-btn;
+                        tooltip-text: "Suivant (playlist)";
+                        tooltip-suppressed: root.menu-open;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.playlist-action("next", -1); }
+                    }
+                    if !root.music-mode && root.next-episode-visible: PillButton {
                         icon: "next"; hover-id: "next-episode";
                         icon-size: root.pill-icon;
                         width: root.pill-btn; height: root.pill-btn;
@@ -2042,7 +2097,7 @@ export component AppWindow inherits Window {
                         y: (parent.height - self.height) / 2;
                         clicked => { root.request-menu("full"); }
                     }
-                    PillButton {
+                    if !root.music-mode: PillButton {
                         icon: "fullscreen"; hover-id: "fullscreen";
                         icon-size: root.pill-icon;
                         width: root.pill-btn; height: root.pill-btn;
@@ -2135,7 +2190,7 @@ export component AppWindow inherits Window {
                     // visible (aucun retour) ; nav montrée là.
                     if !root.welcome-mode || root.section == "history": PanelNav {
                         playing: root.playing; section: root.section;
-                        nav-scale: max(0.6, min(1, (root.panel-w - 64px) / 450px));
+                        nav-scale: max(0.5, min(1, (root.panel-w - 52px) / 440px));
                         select(name) => { root.select-section(name); }
                     }
                     // En-tête playlist écran 5 : onglets segmentés
@@ -2406,7 +2461,7 @@ export component AppWindow inherits Window {
                         spacing: 18px;
                         PanelNav {
                             playing: root.playing; section: root.section;
-                            nav-scale: max(0.6, min(1, (root.panel-w - 64px) / 450px));
+                            nav-scale: max(0.5, min(1, (root.panel-w - 52px) / 440px));
                             select(name) => { root.select-section(name); }
                         }
                         Text {
@@ -2693,16 +2748,16 @@ export component AppWindow inherits Window {
             // retour, aucune section dupliquée en ligne.
             if root.menu-open: Rectangle {
                 width: min(Design.menu-width, parent.width - 16px);
-                height: min(parent.height - (root.music-mode || root.mini-mode
+                height: min(parent.height - (root.mini-mode
                         ? 92px : root.playing ? root.pill-h + 44px : 132px),
                     root.menu-content-height);
-                x: root.music-mode || root.mini-mode
+                x: root.mini-mode
                     ? max(8px, parent.width - self.width - 8px)
                     : root.playing
                     ? clamp(root.pill-x + root.pill-w - self.width,
                         8px, max(8px, parent.width - self.width - 28px))
                     : parent.width - self.width - 28px;
-                y: parent.height - self.height - (root.music-mode || root.mini-mode
+                y: parent.height - self.height - (root.mini-mode
                     ? 84px : root.playing ? root.pill-h + 32px : 24px);
                 border-radius: Design.menu-radius;
                 background: #101826f2;
@@ -2987,24 +3042,20 @@ export component AppWindow inherits Window {
             // APRÈS le menu plus bas pour rester visible quand
             // l'action vient du menu ouvert.
             // Pendant un glissement de volume, l'étiquette du
-            // curseur (pilule) ou le % fixe (coque) parle seul :
-            // pas d'OSD en double (écran 7).
+            // curseur (barre commune ou mini) parle seule :
+            // pas d'OSD en double, un seul % (écran 7, 0.7.9).
             if root.playing && root.volume-label != ""
-                && !root.volume-thumb-dragging
-                && !root.shell-volume-open: Rectangle {
+                && !root.volume-thumb-dragging: Rectangle {
                 opacity: root.osd-visible ? 1 : 0;
                 animate opacity { duration: root.osd-visible ? 0ms : Design.anim-osd-out; easing: ease-out; }
-                width: min(root.music-mode || root.mini-mode
+                width: min(root.mini-mode
                         ? parent.width - 16px : root.pill-w,
                     max(150px, osd-text.preferred-width + 36px));
                 height: 34px; border-radius: 17px;
-                x: root.music-mode || root.mini-mode
+                x: root.mini-mode
                     ? (parent.width - self.width) / 2
                     : root.pill-x + (root.pill-w - self.width) / 2;
                 y: root.mini-mode ? parent.height - 116px
-                    : root.music-mode
-                    ? max(8px, (parent.height
-                        - (root.music-artwork-visible ? 372px : 72px)) / 2 - 44px)
                     : root.pill-top - 44px;
                 background: #10141cd9;
                 border-width: 1px; border-color: #ffffff2e;

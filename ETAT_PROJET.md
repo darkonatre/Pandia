@@ -1,6 +1,6 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 17 décembre 2026 (0.7.8 épuration + Échap poussée après validation de Redouane à 05 h 04, test chez lui en attente, audit conseil tour 2 moyenne 9,7/10 aucun bloquant ; 0.7.7 poussée 04 h 26, tests 1 à 5 prouvés chez Redouane, test 6 Animations restant)
+Dernière mise à jour : 17 décembre 2026 (0.7.9 lecteur unique poussée après validation de Redouane à 05 h 59 malgré audit conseil ~8,6/10 sans bloquant code (porte 9 plafonnée par rendu Windows non prouvé), test chez lui en attente, puis test 6 Animations rappelé ; 0.7.8 poussée, testée chez Redouane : accueil épuré, animations et Échap validés, tête distante `e7585ad`)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
@@ -8,7 +8,20 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
-## Reprise — 17 décembre 2026 : 0.7.8 épuration + Échap poussée après validation de Redouane à 05 h 04, test en attente
+## Reprise — 17 décembre 2026 05 h 27 : 0.7.9 lecteur unique poussée après validation de Redouane à 05 h 59, test en attente
+
+- Périmètre de Redouane : un seul lecteur. MP3/audio = même écran que le film, titre fin à une seule icône panneau. Capture 05 h 25 : la pilule volume 100 % de la coque musique recouvrait les boutons.
+- Musique grande fenêtre : pochette grande au centre à la place de l'image (intégrée/locale, panda détouré sinon, pochette masquée par le menu = panda détouré plus petit au centre), titre/artiste en haut dans le titre fin commun, même barre confort du bas (volume permanent à gauche un seul %, recul −10/lecture/avance +10 au centre, précédent/suivant playlist + engrenage à droite à la place du plein écran, progression fine et temps), panneaux dockés (pochette recentrée dans la zone libre, jamais démontée), Échap hiérarchique, animations IINA 250/240/300/200/500 inchangées. Clic pochette = lecture/pause, double-clic/F = plein écran comme le film.
+- Supprimé, pas masqué : coque musique séparée de la grande fenêtre, pilule volume recouvrante (30 lignes), propriété `shell-volume-open` et niveau Échap associé (`CloseShellVolume`), doublon livre+liste du titre fin. La coque ne vit plus qu'en mini compact commun film+musique (P) : pochette/vidéo + contrôles compacts, curseur volume permanent dans la rangée qui ne recouvre rien, un seul % en étiquette de drag.
+- Titre fin : une seule icône panneau, navigation complète dans le panneau docké (Lecture/Bibliothèque/Favoris/Playlist/Historique/Réglages, libellé « Film » devenu « Lecture » vrai aussi en musique). Section par défaut selon contexte : Playlist en musique (enchaînement préc/suiv), Bibliothèque en film.
+- Fonctions musique conservées : playlist préc/suiv (barre + mini), menu engrenage (pistes/vitesse/infos/Réglages/mise à jour/bascule pochette), seek/temps/volume, reprise, historique. Petite fenêtre : plancher d'échelle de barre borné par la largeur (engrenage rogné à 360 px avant), échelle de navigation panneau calée sur le contenu réel (mini 300 débordait), navigation accueil espacements comptés.
+- Preuves Linux : 87 tests cargo verts (61+3+23), 0 échec, 2 ignorés Windows/DLL/MKV, aucun warning, ensemble hexadécimal des couleurs identique (occurrences seulement : pilule retirée, pochette centrale), panda détouré, aucun asset Apple/IINA, aucun polling/dépendance ajouté. Lignes : `app.slint` 3046→3086, `main.rs` 3624→3621, `logic.rs` 1789→1784, version Cargo 0.7.9.
+- Audit conseil noté (extraits autorisés, rôles distincts, aucun secret/paiement) : tour 1 Gemini 6,8 bloquant mini, Groq 8,5, Cohere 8, OpenRouter 7, Manus Lite 8 (Z.AI 429→NVIDIA timeout) ; corrections réelles : min-height mini musique sans pochette 72 cohérent (108 px vides supprimés), clic pochette mini = lecture/pause, libellé nav petit panneau resserré (label-scale, ~8,6 px mini 300, panneau plein inchangé) ; tour 2 Gemini 8,8, Groq 8,3, Cohere 8, Groq-qwen 8,8 (transfert OpenRouter), Manus 9,1 = 8,6/10 aucun bloquant code ; tour 3 de contrôle 7,5-8,8 (Gemini 503/OpenRouter sans note transférés, Cohere grille incohérente signalée). **Porte 9/10 non atteinte honnêtement : plafond = rendu Windows/DPI non prouvé, comme 0.7.7 ; exception éventuelle décidée par Redouane, notes jamais gonflées.** Tests après corrections : 87 verts (61+3+23), 2 ignorés Windows, 0 warning, ensemble couleurs hex identique revérifié. Lignes app.slint 3097.
+- Limites honnêtes : rendu Windows/DPI non prouvé (pochette centrale, barre musique, mini à curseur permanent, panneau depuis le mini, petite fenêtre 360 px) ; en très petite fenêtre le panneau plein cadre couvre la pochette comme la vidéo, navigation visible ; pochette non carrée recadrée en carré. **Poussée sur main après validation de Redouane à 05 h 59 en connaissance de l'audit 8,6/10 (tête précédente `e7585ad` vérifiée conforme avant push) ; test chez lui en attente une question à la fois, puis test 6 Animations 0.7.7 rappelé à 05 h 28, à ne pas oublier.**
+
+---
+
+## Reprise — 17 décembre 2026 : 0.7.8 épuration + Échap poussée après validation de Redouane à 05 h 04, testée chez lui (accueil épuré, animations et Échap validés)
 
 - Redouane a validé à 04 h 48 : barre MP3 trop imposante, doublons de boutons, Échap = Retour sans interrompre la lecture ; test 6 Animations 0.7.7 après, non bloqué. Tests 0.7.7 1 à 5 prouvés par sa vidéo 04 h 37 (navigation entière, coque panneau ouvert, volume un seul %, panneaux glissants).
 - Musique : grande barre déjà absente en musique/mini, coque compacte seule ; engrenage visible ajouté en musique, pochette dans le menu. Barre film masquée panneau ouvert. Doublons simultanés retirés : Bibliothèque haut accueil, Playlist pilule mini. Nav Historique sans lecture restaurée.

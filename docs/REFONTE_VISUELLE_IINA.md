@@ -156,3 +156,58 @@ persisté, jetons Design à 0 ms quand coupé, porte qualité
 - Animations : table ci-dessus, jetons `anim-ui/panel/tab/
   mini/osd-out` uniques dans `Design`, aucun polling ni
   dépendance ajouté, couleurs identiques (diff vide).
+
+## 0.7.9 lecteur unique film + musique (poussée après validation de Redouane à 05 h 59, test en attente)
+
+Décision de Redouane le 17 décembre 2026 à 05 h 27, après
+test 0.7.8 chez lui (accueil épuré, animations et Échap
+validés) et capture 05 h 25 où la pilule volume 100 % de la
+coque musique recouvrait les boutons : un seul lecteur, la
+musique prend l'écran du film. Écart assumé et voulu avec
+IINA, où musique et mini sont la même fenêtre 300 (écran 6) :
+chez Pandia, seule la fenêtre mini reste compacte.
+
+- Musique grande fenêtre : pochette grande au centre à la
+  place de l'image (intégrée/locale, panda détouré sinon,
+  bascule pochette du menu conservée : masquée = panda
+  détouré plus petit au centre), titre/artiste dans le titre
+  fin commun, même barre confort du bas (volume permanent à
+  gauche un seul %, recul −10/lecture/avance +10 au centre,
+  précédent/suivant playlist + engrenage à droite à la place
+  du plein écran, progression fine et temps), panneaux
+  dockés (pochette recentrée dans la zone libre à gauche du
+  panneau, jamais démontée), Échap hiérarchique, animations
+  aux valeurs IINA inchangées (250/240/300/200/500, table
+  ci-dessus ; le fondu 200 ne concerne plus que les
+  contrôles/titre du mini, la pilule volume a disparu).
+- Supprimé, pas masqué : coque musique séparée de la grande
+  fenêtre, pilule volume recouvrante, propriété
+  `shell-volume-open` et niveau Échap `CloseShellVolume`,
+  doublon livre+liste du titre fin. Mini compact commun
+  film+musique conservé : pochette/vidéo + zone basse 72,
+  curseur volume permanent dans la rangée de contrôles,
+  sans recouvrement, un seul % en étiquette de drag.
+- Titre fin : une seule icône panneau, navigation complète
+  dans le panneau docké (Lecture/Bibliothèque/Favoris/
+  Playlist/Historique/Réglages) ; section par défaut
+  Playlist en musique (enchaînement préc/suiv), Bibliothèque
+  en film (choisir le prochain film).
+- Petite fenêtre/mini : plancher d'échelle de barre borné
+  par la largeur disponible (à 360 px la barre 359 rognait
+  l'engrenage), échelle de navigation panneau calée sur le
+  contenu réel (le mini 300 débordait de 14 px), navigation
+  accueil espacements comptés. Navigation jamais disparue ;
+  en très petite fenêtre le panneau plein cadre couvre la
+  pochette comme la vidéo.
+- Couleurs Pandia intactes : ensemble hexadécimal identique,
+  occurrences seulement (pilule retirée, pochette centrale).
+  Panda détouré, aucun asset Apple/IINA, aucun polling ni
+  dépendance. Tests Linux 87 verts (61+3+23), 2 ignorés
+  Windows/DLL/MKV, aucun warning. Lignes : `app.slint`
+  3046→3086, `main.rs` 3624→3621, `logic.rs` 1789→1784.
+- Limites : rendu Windows/DPI non prouvé (pochette centrale,
+  barre musique, mini à curseur permanent, panneau depuis
+  le mini, 360 px) ; pochette non carrée recadrée en carré.
+  **Non poussée : audit du conseil noté, puis accord
+  explicite de Redouane avant push (tête attendue
+  `e7585ad`), test chez lui une question à la fois.**

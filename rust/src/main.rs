@@ -117,9 +117,10 @@ struct UiState {
     /// Géométrie avant mini-lecteur (taille, position, premier
     /// plan) en px logiques, restaurée à la sortie du mini.
     mini_restore: Option<(f32, f32, f32, f32, bool)>,
-    /// Mode Musique 0.6.0 : le média courant est un fichier
-    /// audio. Pilote panneau compact, métadonnées et les
-    /// fonctions vidéo écartées (miniatures, capture, épisode).
+    /// Mode Musique 0.6.0, lecteur unique 0.7.9 : le média
+    /// courant est un fichier audio. Pilote pochette centrale
+    /// (même écran que le film), métadonnées et les fonctions
+    /// vidéo écartées (miniatures, capture, épisode).
     music_mode: bool,
     music_metadata_loaded: bool,
     /// Lecture en cours mise en pause par l'ouverture d'un
@@ -1694,7 +1695,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_menu_open(false);
                     ui.menu_closed_by_click_at = Some(Instant::now());
                 } else {
-                    app.set_shell_volume_open(false);
                     refresh_tracks(&app, &player.borrow(), &mut ui);
                     if let Some(m) = player.borrow().as_ref() {
                         if ui.chapters.is_empty() {
@@ -2094,8 +2094,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         app.on_playlist_action(move |action, index| {
             let Some(app) = weak.upgrade() else { return };
-            // Précédent/suivant de la coque musique/mini : même
-            // playlist, même ouverture, aucun chemin dupliqué.
+            // Précédent/suivant musique (barre unique et mini) :
+            // même playlist, même ouverture, aucun doublon.
             if action == "previous" || action == "next" {
                 let delta = if action == "previous" { -1 } else { 1 };
                 let target = ui.borrow().current_path.as_deref().and_then(|current| {
@@ -2570,8 +2570,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let toggle_mini = toggle_mini.clone();
         app.on_toggle_mini(move || toggle_mini());
     }
-    // Bascule pochette musique : composition 300x372 <-> 300x72,
-    // fenêtre mini redimensionnée d'autant, état de session.
+    // Bascule pochette musique : grande pochette centrale <->
+    // panda détouré au centre (lecteur unique), fenêtre mini
+    // redimensionnée 300x372 <-> 300x72, état de session.
     {
         let weak = app.as_weak();
         app.on_toggle_music_artwork(move || {
@@ -2874,7 +2875,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.get_menu_open(),
                         app.get_menu_kind() != "full",
                         app.get_section() != "now",
-                        app.get_shell_volume_open(),
                         app.get_is_fullscreen(),
                         app.get_mini_mode(),
                     ) {
@@ -2882,9 +2882,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         logic::EscapeAction::CloseMenu => app.set_menu_open(false),
                         logic::EscapeAction::ClosePanel => {
                             select_section("now".to_string())
-                        }
-                        logic::EscapeAction::CloseShellVolume => {
-                            app.set_shell_volume_open(false)
                         }
                         logic::EscapeAction::ExitFullscreen => {
                             app.set_is_fullscreen(false)

@@ -10,7 +10,7 @@ Pandia — *panda + média* — lit vos films et vidéos locales avec une interf
 inspirée d'Apple et de macOS, un petit panda comme mascotte, et une priorité
 constante : rester léger, même sur un PC portable modeste.
 
-**Version actuelle : 0.7.8 épuration des doublons + Échap retour, poussée le 17 décembre 2026 après validation de Redouane à 05 h 04, test chez lui en attente, audit conseil 9,7/10 aucun bloquant** (0.7.7 navigation + animations IINA poussée le 17 décembre 2026 à 04 h 26, tests 1 à 5 prouvés chez Redouane) (0.7.6 écran 7 poussée après validation le 17 décembre 2026 à 02 h 28) (0.7.4 écran 5 poussée après validation de Redouane à 01 h 38) (0.7.3 écran 4 poussée après validation de Redouane à 01 h 11) (0.7.2 écran 3 poussée après validation de Redouane à 00 h 54) (0.7.1 écran 2 poussée après validation de Redouane à 00 h 38) (0.7.0 écran 1 poussée après validation de Redouane à 00 h 23) (0.6.2 vérification finale poussée après validation de Redouane à 00 h 06 ; plan et règle d'échelle dans `docs/REFONTE_VISUELLE_IINA.md`) ·
+**Version actuelle : 0.7.9 lecteur unique film + musique, poussée le 17 décembre 2026 après validation de Redouane à 05 h 59 malgré audit conseil ~8,6/10 sans bloquant code (porte 9 plafonnée par rendu Windows non prouvé), test chez lui en attente, puis test 6 Animations** (0.7.8 épuration des doublons + Échap retour poussée le 17 décembre 2026 après validation de Redouane à 05 h 04, testée chez lui : accueil épuré, animations et Échap validés) (0.7.7 navigation + animations IINA poussée le 17 décembre 2026 à 04 h 26, tests 1 à 5 prouvés chez Redouane) (0.7.6 écran 7 poussée après validation le 17 décembre 2026 à 02 h 28) (0.7.4 écran 5 poussée après validation de Redouane à 01 h 38) (0.7.3 écran 4 poussée après validation de Redouane à 01 h 11) (0.7.2 écran 3 poussée après validation de Redouane à 00 h 54) (0.7.1 écran 2 poussée après validation de Redouane à 00 h 38) (0.7.0 écran 1 poussée après validation de Redouane à 00 h 23) (0.6.2 vérification finale poussée après validation de Redouane à 00 h 06 ; plan et règle d'échelle dans `docs/REFONTE_VISUELLE_IINA.md`) ·
 Rust + Slint + libmpv · Windows 10/11 64 bits
 
 </div>
@@ -57,9 +57,11 @@ simples mais datés. Pandia cherche le juste milieu :
   l'actif, pistes **par langue d'abord** : « Français · Dolby
   Digital 5.1 », « Français · Forcé », jamais de jargon technique.
 - **Mini-lecteur** (touche P) : fenêtre compacte toujours visible,
-  même moteur, retour propre à la grande fenêtre.
-- **Mode Musique** : un fichier audio (MP3, FLAC…) ouvre un panneau
-  compact pochette ou panda, titre et artiste, playlist réutilisée.
+  film et musique, même moteur, retour propre à la grande fenêtre.
+- **Lecteur unique** : un fichier audio (MP3, FLAC…) s'ouvre dans le
+  même écran que le film — pochette grande au centre (ou panda
+  détouré), titre et artiste en haut, même barre de contrôles avec
+  précédent/suivant playlist, panneaux et Échap identiques.
 - **Réglages** : taille des sous-titres, molette et double-clic
   configurables, premier plan, format d'image, capture d'image.
 - Vitesse complète : 0,5×, 0,75×, Normale, 1,25×, 1,5× et 2×.

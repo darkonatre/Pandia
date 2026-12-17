@@ -82,7 +82,7 @@ d'ajouter quoi que ce soit.
 - [ ] Réglages : taille sous-titres, molette, double-clic, premier
       plan, format d'image, capture d'image
 - [ ] Mini-lecteur touche P : compact toujours visible, retour propre
-- [ ] Mode Musique : MP3/FLAC, panneau propre, playlist
+- [ ] Lecteur unique musique : MP3/FLAC, pochette grande au centre, même barre que le film, préc/suiv playlist, mini sans recouvrement
 - [ ] Image avancée : luminosité, saturation, netteté, réinitialiser
 - [ ] Bouton mise à jour : « À jour » dès l'ouverture si dernière version
 - [ ] RAM dans le Gestionnaire des tâches : au repos et en lecture,

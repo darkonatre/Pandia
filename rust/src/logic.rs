@@ -887,17 +887,16 @@ pub fn key_action(key: &str, playing: bool) -> Option<KeyAction> {
     }
 }
 
-/// Échap = Retour hiérarchique (0.7.8), décidé ici, appliqué
-/// par l'interface sans jamais arrêter ni fermer le média :
-/// sous-vue menu -> index, menu -> fermé, panneau -> lecteur
-/// (film/musique/accueil), pilule volume coque -> fermée,
-/// plein écran -> fenêtre, mini -> grande fenêtre.
+/// Échap = Retour hiérarchique (0.7.8, pilule volume retirée
+/// en 0.7.9), décidé ici, appliqué par l'interface sans
+/// jamais arrêter ni fermer le média : sous-vue menu ->
+/// index, menu -> fermé, panneau -> lecteur (film/musique/
+/// accueil), plein écran -> fenêtre, mini -> grande fenêtre.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EscapeAction {
     MenuBack,
     CloseMenu,
     ClosePanel,
-    CloseShellVolume,
     ExitFullscreen,
     ExitMini,
     Nothing,
@@ -907,7 +906,6 @@ pub fn escape_action(
     menu_open: bool,
     menu_is_subview: bool,
     panel_open: bool,
-    shell_volume_open: bool,
     fullscreen: bool,
     mini: bool,
 ) -> EscapeAction {
@@ -917,8 +915,6 @@ pub fn escape_action(
         EscapeAction::CloseMenu
     } else if panel_open {
         EscapeAction::ClosePanel
-    } else if shell_volume_open {
-        EscapeAction::CloseShellVolume
     } else if fullscreen {
         EscapeAction::ExitFullscreen
     } else if mini {
@@ -1667,13 +1663,12 @@ mod tests {
     #[test]
     fn echap_retour_hierarchique() {
         // Sous-vue d'abord, puis menu, panneau, plein écran, mini.
-        assert_eq!(escape_action(true, true, true, true, true, true), EscapeAction::MenuBack);
-        assert_eq!(escape_action(true, false, true, true, true, true), EscapeAction::CloseMenu);
-        assert_eq!(escape_action(false, false, true, true, true, true), EscapeAction::ClosePanel);
-        assert_eq!(escape_action(false, false, false, true, true, true), EscapeAction::CloseShellVolume);
-        assert_eq!(escape_action(false, false, false, false, true, true), EscapeAction::ExitFullscreen);
-        assert_eq!(escape_action(false, false, false, false, false, true), EscapeAction::ExitMini);
-        assert_eq!(escape_action(false, false, false, false, false, false), EscapeAction::Nothing);
+        assert_eq!(escape_action(true, true, true, true, true), EscapeAction::MenuBack);
+        assert_eq!(escape_action(true, false, true, true, true), EscapeAction::CloseMenu);
+        assert_eq!(escape_action(false, false, true, true, true), EscapeAction::ClosePanel);
+        assert_eq!(escape_action(false, false, false, true, true), EscapeAction::ExitFullscreen);
+        assert_eq!(escape_action(false, false, false, false, true), EscapeAction::ExitMini);
+        assert_eq!(escape_action(false, false, false, false, false), EscapeAction::Nothing);
         assert!(should_resume_on_panel_return(true, true, false));
         assert!(!should_resume_on_panel_return(false, true, false));
         assert!(!should_resume_on_panel_return(true, false, false));

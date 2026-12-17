@@ -8,6 +8,15 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Reprise — 17 décembre 2026 09 h 42 : 0.8.0 dimensions exactes IINA partout poussée, test chez Redouane en attente
+
+- Redouane exige les mêmes dimensions exactes partout, police comprise (0.7.9 testée/validée chez lui, test 6 Animations prouvé). Barre exacte 460×67 remplace le confort 635×92 validé avant : nouveau choix explicite. Relevé sourcé code public IINA et tableau avant/après dans `docs/REFONTE_VISUELLE_IINA.md` section 0.8.0.
+- Appliqué : titre fin 40, panneau 360 (réglages 600), navigation 52/icône 14/libellé 11 cellules explicites, playlist 30/chapitres 40, réglages lignes 40/rayon 12/en-têtes 14, polices système 20/14/13/12/11/9, OSD rayon 16 texte 20, mini temps 9. Écarts honnêtes : menus implicites macOS, bibliothèque grille, pochette grande voulue, pas fenêtre séparée, switch mini implicite 32×20 assumé, SF Pro interdite (famille Windows, tailles/graisses exactes).
+- Audit conseil : Groq 7, Cohere 7, Gemini plafonné Windows (défaut temps ≥1 h corrigé réserve 58, nav 360 corrigée), OpenRouter sans note, Z.AI 429 transféré Manus. Notes faibles surtout inventions contraires au brief exactitude ; porte 9 non atteinte honnêtement, rendu Windows à prouver. 87 tests verts, couleurs md5 identique. **Non poussée : accord explicite avant push (tête attendue eb3b54c).**
+- Re-audit à fond exigé par Redouane à 10 h 05 (toutes IA incl. Manus 2.0 Lite, rôles distincts, transferts quota) : tour 1 Gemini 7,5, Manus 7,8, Cohere 7, Groq 6,3, OpenRouter 5, Kilo 6 après NVIDIA timeout (contresens filtrés) ; défauts réels convergents polices hors échelle + poignée panneau absente + DPI. Corrections appliquées : polices uniquement 20/14/13/12/11/9 graisses 400-700, poignée panneau 4 px ew-resize clamp 300-500 défaut 360 session, DPI prouvé par doc Slint px logiques scalés au DPR. Tour 2 : Gemini 9, Groq 9, Cohere 9, Manus Lite 9, OpenRouter 10 et Kilo 10 généreux signalés (Z.AI 429 transféré) = 9,3/10, 9,0 même 10 plafonnés à 9, aucun bloquant. 87 tests verts, couleurs md5 db6487ae identique. **Non poussée : accord explicite avant push (tête eb3b54c), rendu Windows à confirmer par capture.**
+
+---
+
 ## Reprise — 17 décembre 2026 05 h 27 : 0.7.9 lecteur unique poussée après validation de Redouane à 05 h 59, test en attente
 
 - Périmètre de Redouane : un seul lecteur. MP3/audio = même écran que le film, titre fin à une seule icône panneau. Capture 05 h 25 : la pilule volume 100 % de la coque musique recouvrait les boutons.

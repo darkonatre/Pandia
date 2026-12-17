@@ -18,8 +18,8 @@ global Design {
     out property <length> radius-row: 8px;
     out property <length> radius-card: 12px;
     out property <length> radius-surface: 16px;
-    out property <length> panel-width: 600px;
-    out property <length> titlebar-height: 44px;
+    out property <length> panel-width: 360px;
+    out property <length> titlebar-height: 40px;
     out property <length> pill-width: 460px;
     out property <length> pill-height: 67px;
     out property <length> pill-radius: 12px;
@@ -305,7 +305,7 @@ component MenuRow inherits Rectangle {
             text: label;
             color: root.enabled ? white : #71717a;
             font-family: Design.font-family;
-            font-size: 14px; vertical-alignment: center;
+            font-size: 13px; vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
         }
@@ -313,7 +313,7 @@ component MenuRow inherits Rectangle {
             text: detail;
             color: touch.has-hover && root.enabled ? white : #93a3b8;
             font-family: Design.font-family;
-            font-size: 12.5px; vertical-alignment: center;
+            font-size: 11px; vertical-alignment: center;
             horizontal-alignment: right;
             overflow: elide;
         }
@@ -321,14 +321,14 @@ component MenuRow inherits Rectangle {
             text: shortcut;
             color: touch.has-hover && root.enabled ? white : #93a3b8;
             font-family: Design.font-family;
-            font-size: 12.5px; vertical-alignment: center;
+            font-size: 11px; vertical-alignment: center;
             horizontal-alignment: right;
         }
         if chevron: Text {
             text: "›";
             color: touch.has-hover && root.enabled ? white : #93a3b8;
             font-family: Design.font-family;
-            font-size: 16px; vertical-alignment: center;
+            font-size: 13px; vertical-alignment: center;
             horizontal-alignment: right; width: 12px;
         }
     }
@@ -409,7 +409,7 @@ component PlaylistToolButton inherits Rectangle {
         Text {
             text: root.label; color: white;
             font-family: Design.font-family;
-            font-size: 12.5px; font-weight: 600;
+            font-size: 11px; font-weight: 600;
             vertical-alignment: center; overflow: elide;
         }
     }
@@ -425,7 +425,7 @@ component PlaylistRowAction inherits Rectangle {
     out property <bool> hovered: touch.has-hover;
     callback clicked;
     width: 24px; height: 24px; border-radius: 6px;
-    y: (32px - self.height) / 2;
+    y: (30px - self.height) / 2;
     background: touch.pressed ? #ffffff33
         : touch.has-hover ? #ffffff26 : transparent;
     animate background { duration: Design.anim-hover; easing: ease-out; }
@@ -447,7 +447,7 @@ component PlaylistRow inherits Rectangle {
     callback move-up;
     callback move-down;
     callback remove;
-    height: 32px; border-radius: 4px;
+    height: 30px; border-radius: 4px;
     private property <bool> hovered: touch.has-hover
         || up-action.hovered || down-action.hovered
         || remove-action.hovered;
@@ -457,9 +457,9 @@ component PlaylistRow inherits Rectangle {
         : root.hovered ? #ffffff14 : transparent;
     animate background { duration: Design.anim-hover; easing: ease-out; }
     HorizontalLayout {
-        padding-left: 8px; padding-right: 6px; spacing: 8px;
+        padding-left: 2px; padding-right: 2px; spacing: 4px;
         Rectangle {
-            width: 22px;
+            width: 16px;
             if item.current: Icon {
                 kind: "play"; width: 12px; height: 12px;
                 x: 5px; y: (parent.height - self.height) / 2;
@@ -467,7 +467,7 @@ component PlaylistRow inherits Rectangle {
             }
             if !item.current: Text {
                 text: root.index + 1; color: #93a3b8;
-                font-family: Design.font-family; font-size: 12px;
+                font-family: Design.font-family; font-size: 11px;
                 horizontal-alignment: right; vertical-alignment: center;
                 width: 100%; height: 100%;
             }
@@ -476,14 +476,14 @@ component PlaylistRow inherits Rectangle {
             text: item.title
                 + (item.title-detail != "" ? "  ·  " + item.title-detail : "");
             color: white; font-family: Design.font-family;
-            font-size: 13.5px;
-            font-weight: item.current ? 700 : 500;
+            font-size: 13px;
+            font-weight: 400;
             vertical-alignment: center; overflow: elide;
             horizontal-stretch: 1;
         }
         if item.detail != "": Text {
             text: item.detail; color: #93a3b8;
-            font-family: Design.font-family; font-size: 12px;
+            font-family: Design.font-family; font-size: 11px;
             vertical-alignment: center; overflow: elide;
             max-width: 180px;
         }
@@ -532,8 +532,8 @@ component ChapterRow inherits Rectangle {
         }
         Text {
             text: root.label; color: white;
-            font-family: Design.font-family; font-size: 13.5px;
-            font-weight: root.current ? 700 : 500;
+            font-family: Design.font-family; font-size: 13px;
+            font-weight: 400;
             vertical-alignment: center; overflow: elide;
             horizontal-stretch: 1;
         }
@@ -550,7 +550,7 @@ component ChapterRow inherits Rectangle {
 // Apple/IINA). 1 pt macOS = 1 px logique, DPI Windows multiplie.
 // Une seule définition par contrôle : zéro bloc répété.
 component SettingsSeparator inherits HorizontalLayout {
-    height: 1px; padding-left: 16px;
+    height: 1px; padding-left: 36px;
     Rectangle { height: 1px; background: #ffffff1f; }
 }
 
@@ -562,13 +562,13 @@ component SettingsLabel inherits VerticalLayout {
     Text {
         min-width: 0px;
         text: root.label; color: white;
-        font-family: Design.font-family; font-size: 13.5px;
+        font-family: Design.font-family; font-size: 13px;
         overflow: elide;
     }
     if root.detail != "": Text {
         min-width: 0px;
         text: root.detail; color: #93a3b8;
-        font-family: Design.font-family; font-size: 11.5px;
+        font-family: Design.font-family; font-size: 11px;
         overflow: elide;
     }
 }
@@ -578,13 +578,13 @@ component SettingsLabel inherits VerticalLayout {
 component SettingsSwitch inherits Rectangle {
     in property <bool> on;
     callback toggled;
-    width: 38px; height: 22px; border-radius: 11px;
-    y: (38px - self.height) / 2;
+    width: 32px; height: 20px; border-radius: 10px;
+    y: (40px - self.height) / 2;
     background: root.on ? #3b9bff : #ffffff33;
     animate background { duration: Design.anim-hover; easing: ease-out; }
     Rectangle {
-        width: 18px; height: 18px; border-radius: 9px;
-        x: root.on ? 18px : 2px; y: 2px;
+        width: 16px; height: 16px; border-radius: 8px;
+        x: root.on ? 14px : 2px; y: 2px;
         background: white;
         border-width: 1px; border-color: #00000033;
         animate x { duration: Design.anim-hover; easing: ease-out; }
@@ -611,7 +611,7 @@ component SegmentButton inherits Rectangle {
     Text {
         text: root.label; color: white;
         font-family: Design.font-family;
-        font-size: 12.5px; font-weight: root.active ? 600 : 500;
+        font-size: 11px; font-weight: root.active ? 600 : 500;
         horizontal-alignment: center; vertical-alignment: center;
         overflow: elide;
     }
@@ -636,7 +636,7 @@ component SettingsStepper inherits HorizontalLayout {
     }
     Rectangle {
         width: 64px; height: 28px; border-radius: 8px;
-        y: (38px - self.height) / 2;
+        y: (40px - self.height) / 2;
         background: #ffffff14;
         border-width: 1px; border-color: #ffffff1f; clip: true;
         HorizontalLayout {
@@ -652,7 +652,7 @@ component SettingsButton inherits Rectangle {
     in property <string> label;
     callback clicked;
     height: 32px; border-radius: 8px;
-    y: (38px - self.height) / 2;
+    y: (40px - self.height) / 2;
     background: touch.pressed ? #ffffff33
         : touch.has-hover ? #ffffff26 : #ffffff14;
     border-width: 1px; border-color: #ffffff2e;
@@ -677,7 +677,7 @@ component ImageRow inherits HorizontalLayout {
     in property <int> value;
     callback down;
     callback up;
-    height: 38px;
+    height: 40px;
     padding-left: 16px; padding-right: 16px; spacing: 12px;
     SettingsLabel { label: root.label; detail: root.detail; }
     SettingsStepper {
@@ -708,7 +708,7 @@ component WelcomeButton inherits Rectangle {
     animate transform-scale { duration: 120ms; easing: ease-out; }
     Text {
         text: label; color: white;
-        font-size: 13.5px; font-weight: primary ? 600 : 500;
+        font-size: 13px; font-weight: primary ? 600 : 500;
         horizontal-alignment: center; vertical-alignment: center;
     }
     touch := TouchArea {
@@ -736,7 +736,7 @@ component WelcomeNav inherits Rectangle {
     // cellule au lieu d'être tronqué en elide (audit 0.7.9).
     in property <float> label-scale: 1;
     callback clicked;
-    height: stacked ? 44px : 32px;
+    height: stacked ? 52px : 32px;
     width: cell-width;
     border-radius: Design.radius-row;
     background: touch.pressed ? #ffffff33
@@ -763,7 +763,7 @@ component WelcomeNav inherits Rectangle {
         HorizontalLayout {
             alignment: center;
             Icon {
-                kind: icon; width: 16px; height: 16px;
+                kind: icon; width: 14px; height: 14px;
                 tint: selected ? #3b9bff : #c7d0dd;
             }
         }
@@ -835,17 +835,17 @@ component HistoryRow inherits Rectangle {
         Text {
             text: item.title
                 + (item.title-detail != "" ? "  ·  " + item.title-detail : "");
-            color: white; font-size: 13.5px; font-weight: 500;
+            color: white; font-size: 13px; font-weight: 500;
             vertical-alignment: center; overflow: elide;
             horizontal-stretch: 1;
         }
         if item.resume-label != "": Text {
             text: item.resume-label; color: #93a3b8;
-            font-size: 12.5px; vertical-alignment: center;
+            font-size: 11px; vertical-alignment: center;
         }
         if item.resume-label == "": Text {
             text: item.detail; color: #93a3b8;
-            font-size: 12.5px; vertical-alignment: center;
+            font-size: 11px; vertical-alignment: center;
             overflow: elide;
         }
         Rectangle {
@@ -955,7 +955,7 @@ component LibraryCard inherits Rectangle {
     }
     Text {
         text: item.title; color: white;
-        font-size: 14px; font-weight: 600; overflow: elide;
+        font-size: 13px; font-weight: 600; overflow: elide;
         x: 8px; y: 238px; width: 144px; height: 20px;
     }
     Text {
@@ -998,7 +998,7 @@ component UpdatePill inherits Rectangle {
                 : state == "error" ? "Réessayer la mise à jour"
                 : "Mettre à jour • " + version;
             color: busy ? #a1a1aa : white;
-            font-size: 13.5px; font-weight: 700;
+            font-size: 13px; font-weight: 700;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -1052,12 +1052,12 @@ component UpdateCard inherits Rectangle {
         }
         Text {
             text: "Pandia";
-            color: white; font-size: 26px; font-weight: 800;
+            color: white; font-size: 20px; font-weight: 700;
             horizontal-alignment: center;
         }
         Text {
             text: root.phase;
-            color: #93a3b8; font-size: 15px;
+            color: #93a3b8; font-size: 13px;
             horizontal-alignment: center;
             wrap: word-wrap;
         }
@@ -1080,7 +1080,7 @@ component UpdateCard inherits Rectangle {
                 height: 26px;
                 Text {
                     text: root.percent + " %";
-                    color: white; font-size: 19px; font-weight: 700;
+                    color: white; font-size: 20px; font-weight: 700;
                     horizontal-alignment: right;
                     width: 100%; height: 100%;
                 }
@@ -1246,10 +1246,13 @@ export component AppWindow inherits Window {
     // 300-500, défaut 360 ; Pandia garde navigation et
     // libellés, d'où le haut de fourchette), autres
     // panneaux 600 max comme validé aux écrans 2 à 4.
+    // Sidebar IINA : défaut 360 (fourchette 300-500).
+    // Poignée sidebar IINA 4 px, largeur 300-500 défaut 360,
+    // mémorisée pendant la session (SidebarController).
+    in-out property <length> panel-user-width: Design.panel-width;
     private property <length> panel-w: root.playing
-        ? min(root.width,
-              min(root.section == "playlist" ? 500px : Design.panel-width,
-                  max(360px, root.width * 0.48)))
+        ? min(root.width, root.section == "settings" ? 600px
+            : clamp(root.panel-user-width, 300px, 500px))
         : root.width;
     in-out property <string> update-status: "";
     in-out property <bool> update-busy: false;
@@ -1298,63 +1301,47 @@ export component AppWindow inherits Window {
     // Le DPI Windows/Slint multiplie ensuite les px logiques :
     // aucun double scaling. Largeur disponible et clamp final
     // empêchent tout débordement au resize. Rayon r20 NON scalé.
+    // 0.8.0 dimensions exactes IINA : barre 460x67 fixe
+    // (OSCFloatingView/OSCView), échelle 1 dès 492 de fenêtre.
+    // En dessous seulement, compression proportionnelle comme
+    // IINA (min 200) pour ne pas déborder la petite fenêtre.
     private property <float> pill-scale:
-        clamp(min((root.width - 32px) / Design.pill-width,
-                  root.height / 620px),
-              min(0.78, (root.width - 16px) / Design.pill-width),
-              1.38);
+        min(1, (root.width - 32px) / Design.pill-width);
     private property <length> pill-w: Design.pill-width * root.pill-scale;
     private property <length> pill-h: Design.pill-height * root.pill-scale;
     private property <length> pill-x:
         clamp((root.width - root.pill-w) / 2,
               8px, max(8px, root.width - root.pill-w - 8px));
+    // Bas à 0,1 de la hauteur vidéo (IINA), borné fenêtre.
     private property <length> pill-top:
-        root.height - 20px - root.pill-h;
-    // Sous 1, les paliers compacts 0.5.3 sont déjà absolus :
-    // ne pas les rétrécir une seconde fois.
-    private property <float> pill-ui-scale: max(root.pill-scale, 1);
+        max(8px, root.height * 0.9 - root.pill-h);
+    private property <float> pill-ui-scale: root.pill-scale;
     private property <bool> pill-compact: root.pill-scale < 0.96;
     private property <bool> pill-tight: root.pill-scale < 0.86;
-    private property <length> pill-btn:
-        (pill-tight ? (root.next-episode-visible ? 22px : 24px)
-        : pill-compact ? (root.next-episode-visible ? 24px : 26px)
-        : Design.pill-button) * root.pill-ui-scale;
-    private property <length> pill-disc-size:
-        (pill-tight ? (root.next-episode-visible ? 26px : 28px)
-        : pill-compact ? (root.next-episode-visible ? 28px : 30px)
-        : Design.pill-disc) * root.pill-ui-scale;
-    private property <length> pill-seek-size:
-        (pill-tight ? (root.next-episode-visible ? 24px : 26px)
-        : pill-compact ? (root.next-episode-visible ? 26px : 28px)
-        : Design.pill-seek) * root.pill-ui-scale;
-    private property <length> pill-centre-gap:
-        (pill-tight ? (root.next-episode-visible ? 4px : 6px)
-        : pill-compact ? (root.next-episode-visible ? 6px : 8px) : 10px)
-        * root.pill-ui-scale;
+    private property <length> pill-btn: Design.pill-button * root.pill-scale;
+    private property <length> pill-disc-size: Design.pill-disc * root.pill-scale;
+    private property <length> pill-seek-size: Design.pill-seek * root.pill-scale;
+    // Centre IINA : boutons 24, écarts 20, groupe 112.
+    private property <length> pill-centre-gap: 20px * root.pill-scale;
     private property <length> pill-centre-w:
         root.pill-seek-size * 2 + root.pill-disc-size + root.pill-centre-gap * 2;
-    private property <length> pill-vol-w:
-        (pill-tight ? 40px : pill-compact ? 52px : 70px) * root.pill-ui-scale;
+    // Volume IINA : bouton 24 + écart 4 + curseur 70 + trailing 6.
+    private property <length> pill-vol-w: 70px * root.pill-scale;
     private property <length> pill-left-w:
-        root.pill-btn + 4px * root.pill-ui-scale + root.pill-vol-w;
-    private property <length> pill-right-gap:
-        (root.next-episode-visible && (pill-compact || root.pill-scale < 1)
-            ? 1px : 2px) * root.pill-ui-scale;
-    // Droite de la barre : film engrenage + plein écran
-    // (+ épisode suivant), musique précédent + suivant +
-    // engrenage (0.7.9, plein écran sans objet en audio).
+        root.pill-btn + 10px * root.pill-scale + root.pill-vol-w;
+    // Outils IINA : boutons 24, écart 0.
+    private property <length> pill-right-gap: 0px;
     private property <length> pill-right-w:
         ((root.next-episode-visible || root.music-mode)
-            ? root.pill-btn + root.pill-right-gap : 0px)
-        + root.pill-btn * 2 + root.pill-right-gap;
-    private property <length> pill-icon:
-        (pill-tight ? 14px : pill-compact ? 15px : 16px) * root.pill-ui-scale;
+            ? root.pill-btn : 0px)
+        + root.pill-btn * 2;
+    // Glyphes outils 14 medium, centre 20/24 (voir instances).
+    private property <length> pill-icon: 14px * root.pill-scale;
+    // Temps IINA : 12 regular mono, réserve min 46, écarts 2.
     private property <length> pill-time-w:
-        (pill-tight ? 38px : pill-compact ? 42px : 46px) * root.pill-ui-scale;
+        (root.duration >= 3600 ? 58px : 46px) * root.pill-scale;
     private property <length> pill-seek-slider-w:
         root.pill-w - 16px * root.pill-scale - root.pill-time-w * 2 - 4px * root.pill-scale;
-    // Centre de piste progression, relatif au bord gauche barre :
-    // padding 8 + temps + écart 2 + inset poignée 8.
     private property <length> pill-track-x:
         10px * root.pill-scale + root.pill-time-w + 8px;
 
@@ -1574,7 +1561,7 @@ export component AppWindow inherits Window {
                             }
                             Text {
                                 text: root.app-version; color: #93a3b8;
-                                font-size: 12.5px; overflow: elide;
+                                font-size: 13px; overflow: elide;
                             }
                         }
                         Rectangle { }
@@ -1612,7 +1599,7 @@ export component AppWindow inherits Window {
                         }
                         if root.library-items.length == 0: Text {
                             text: "Aucun média récent. Ouvrez un film ou déposez-le ici.";
-                            color: #93a3b8; font-size: 13.5px;
+                            color: #93a3b8; font-size: 13px;
                             y: 8px;
                         }
                     }
@@ -1639,7 +1626,7 @@ export component AppWindow inherits Window {
                     alignment: center; spacing: 12px;
                     if root.update-status != "": Text {
                         text: root.update-status; color: #93a3b8;
-                        font-size: 12.5px; vertical-alignment: center;
+                        font-size: 11px; vertical-alignment: center;
                         overflow: elide;
                     }
                     UpdatePill {
@@ -1671,7 +1658,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 HorizontalLayout {
-                    padding-left: 12px; padding-right: 12px; spacing: 8px;
+                    padding-left: 8px; padding-right: 8px; spacing: 8px;
                     VerticalLayout {
                         alignment: center;
                         // Une seule icône panneau : ouvre la
@@ -1684,7 +1671,7 @@ export component AppWindow inherits Window {
                         // (choisir le prochain film).
                         PillButton {
                             icon: "playlist"; hover-id: "panel";
-                            icon-size: 24px; width: 32px; height: 32px;
+                            icon-size: 14px; width: 24px; height: 24px;
                             tooltip-text: "Panneau";
                             tooltip-suppressed: root.menu-open;
                             clicked => {
@@ -1698,12 +1685,12 @@ export component AppWindow inherits Window {
                         horizontal-stretch: 1;
                         Text {
                             text: root.file-title; color: white;
-                            font-size: 13.5px; font-weight: 600;
+                            font-size: 13px; font-weight: 600;
                             horizontal-alignment: center; overflow: elide;
                         }
                         if root.file-subtitle != "": Text {
                             text: root.file-subtitle; color: #aebbd0;
-                            font-size: 11.5px;
+                            font-size: 11px;
                             horizontal-alignment: center; overflow: elide;
                         }
                     }
@@ -1711,7 +1698,7 @@ export component AppWindow inherits Window {
                     // l'accueil et dans le menu Application,
                     // jamais en double à l'écran. Espace symétrique
                     // de l'icône panneau, titre centré.
-                    Rectangle { width: 32px; }
+                    Rectangle { width: 24px; }
                 }
             }
             if root.playing && root.notice != "" && root.section == "now": Rectangle {
@@ -1924,7 +1911,7 @@ export component AppWindow inherits Window {
                         width: parent.width - 12px; height: 17px; spacing: 6px;
                         Text {
                             text: root.fmt(root.position);
-                            color: #d7e1ef; font-size: 11px; font-weight: 600;
+                            color: #d7e1ef; font-size: 9px; font-weight: 400;
                             width: 32px; horizontal-alignment: right;
                             vertical-alignment: center;
                         }
@@ -1944,7 +1931,7 @@ export component AppWindow inherits Window {
                         }
                         Text {
                             text: "-" + root.fmt(max(0, root.duration - root.position));
-                            color: #aebbd0; font-size: 11px; font-weight: 600;
+                            color: #aebbd0; font-size: 9px; font-weight: 400;
                             width: 32px; horizontal-alignment: left;
                             vertical-alignment: center;
                         }
@@ -1992,11 +1979,11 @@ export component AppWindow inherits Window {
                 }
                 // Rangée contrôles : y 6, hauteur 34.
                 HorizontalLayout {
-                    x: 12px * root.pill-scale; y: 6px * root.pill-scale;
-                    width: root.pill-left-w; height: 34px * root.pill-scale; spacing: 4px * root.pill-scale;
+                    x: 16px * root.pill-scale; y: 14px * root.pill-scale;
+                    width: root.pill-left-w; height: 24px * root.pill-scale; spacing: 4px * root.pill-scale;
                     PillButton {
                         icon: root.muted || root.volume == 0 ? "mute" : "volume";
-                        hover-id: "mute"; icon-size: root.pill-icon + 1px * root.pill-scale;
+                        hover-id: "mute"; icon-size: 13px * root.pill-scale;
                         width: root.pill-btn; height: root.pill-btn;
                         tooltip-text: root.muted || root.volume == 0
                             ? "Rétablir le son (M)" : "Couper le son (M)";
@@ -2005,10 +1992,10 @@ export component AppWindow inherits Window {
                         clicked => { root.toggle-mute(); }
                     }
                     Rectangle {
-                        width: root.pill-vol-w; height: 34px * root.pill-scale;
+                        width: root.pill-vol-w; height: 24px * root.pill-scale;
                         volume-slider := ThumbSlider {
                             hover-id: "volume";
-                            width: 100%; height: 24px * root.pill-scale; y: 5px * root.pill-scale;
+                            width: 100%; height: 24px * root.pill-scale; y: 0px;
                             track-height: 3px * root.pill-ui-scale;
                             thumb-diameter: 10px * root.pill-ui-scale;
                             ratio <=> root.volume-ratio;
@@ -2021,12 +2008,12 @@ export component AppWindow inherits Window {
                     }
                 }
                 HorizontalLayout {
-                    x: (root.pill-w - root.pill-centre-w) / 2; y: 6px * root.pill-scale;
-                    width: root.pill-centre-w; height: 34px * root.pill-scale;
+                    x: (root.pill-w - root.pill-centre-w) / 2; y: 14px * root.pill-scale;
+                    width: root.pill-centre-w; height: 24px * root.pill-scale;
                     spacing: root.pill-centre-gap;
                     PillButton {
                         icon: "back"; hover-id: "back10";
-                        icon-size: root.pill-seek-size;
+                        icon-size: 20px * root.pill-scale;
                         width: root.pill-seek-size; height: root.pill-seek-size;
                         tooltip-text: "Reculer de 10 s (J)";
                         tooltip-suppressed: root.menu-open;
@@ -2045,7 +2032,7 @@ export component AppWindow inherits Window {
                     }
                     PillButton {
                         icon: "forward"; hover-id: "fwd10";
-                        icon-size: root.pill-seek-size;
+                        icon-size: 20px * root.pill-scale;
                         width: root.pill-seek-size; height: root.pill-seek-size;
                         tooltip-text: "Avancer de 10 s (L)";
                         tooltip-suppressed: root.menu-open;
@@ -2054,8 +2041,8 @@ export component AppWindow inherits Window {
                     }
                 }
                 HorizontalLayout {
-                    x: root.pill-w - 12px * root.pill-scale - root.pill-right-w; y: 6px * root.pill-scale;
-                    width: root.pill-right-w; height: 34px * root.pill-scale;
+                    x: root.pill-w - 12px * root.pill-scale - root.pill-right-w; y: 14px * root.pill-scale;
+                    width: root.pill-right-w; height: 24px * root.pill-scale;
                     spacing: root.pill-right-gap;
                     if root.music-mode: PillButton {
                         icon: "previous"; hover-id: "playlist-previous";
@@ -2110,13 +2097,13 @@ export component AppWindow inherits Window {
                 // Rangée progression : y 44, hauteur 17, padding
                 // bas 6. Temps 11 px, réserves fixes anti-saut.
                 HorizontalLayout {
-                    x: 8px * root.pill-scale; y: 44px * root.pill-scale;
-                    width: root.pill-w - 16px * root.pill-scale; height: 17px * root.pill-scale; spacing: 2px * root.pill-scale;
+                    x: 8px * root.pill-scale; y: 46px * root.pill-scale;
+                    width: root.pill-w - 16px * root.pill-scale; height: 13px * root.pill-scale; spacing: 2px * root.pill-scale;
                     Text {
                         text: root.fmt(root.position);
                         color: #d7e1ef; font-family: Design.font-family;
-                        font-size: (root.pill-tight ? 10.5px : 11px) * root.pill-ui-scale;
-                        font-weight: 600;
+                        font-size: 12px * root.pill-scale;
+                        font-weight: 400;
                         width: root.pill-time-w; horizontal-alignment: right;
                         vertical-alignment: center;
                         opacity: root.seek-thumb-dragging ? 0 : 1;
@@ -2124,7 +2111,7 @@ export component AppWindow inherits Window {
                     seek-slider := ThumbSlider {
                         hover-id: "seek";
                         blue: true;
-                        width: root.pill-seek-slider-w; height: 17px * root.pill-scale;
+                        width: root.pill-seek-slider-w; height: 13px * root.pill-scale;
                         track-height: 3px * root.pill-ui-scale;
                         thumb-diameter: 11px * root.pill-ui-scale;
                         drag-label-y: -54px * root.pill-scale;
@@ -2140,8 +2127,8 @@ export component AppWindow inherits Window {
                     Text {
                         text: root.fmt(root.duration);
                         color: #aebbd0; font-family: Design.font-family;
-                        font-size: (root.pill-tight ? 10.5px : 11px) * root.pill-ui-scale;
-                        font-weight: 600;
+                        font-size: 12px * root.pill-scale;
+                        font-weight: 400;
                         width: root.pill-time-w; horizontal-alignment: left;
                         vertical-alignment: center;
                     }
@@ -2172,6 +2159,21 @@ export component AppWindow inherits Window {
                 TouchArea {
                     pointer-event(event) => {
                         if (event.kind == PointerEventKind.move) { PillBridge.activity(); }
+                    }
+                }
+                if root.playing: Rectangle {
+                    x: 0px; y: 0px; width: 4px; height: parent.height;
+                    background: handle-touch.has-hover || handle-touch.pressed
+                        ? #3b9bff66 : transparent;
+                    handle-touch := TouchArea {
+                        mouse-cursor: ew-resize;
+                        moved => {
+                            if (self.pressed) {
+                                root.panel-user-width = clamp(
+                                    root.width - (self.absolute-position.x + self.mouse-x),
+                                    300px, 500px);
+                            }
+                        }
                     }
                 }
                 VerticalLayout {
@@ -2221,7 +2223,7 @@ export component AppWindow inherits Window {
                             text: root.playlist-tab == "chapters"
                                 ? root.chapter-labels.length + " chapitre(s)"
                                 : root.library-status;
-                            color: #93a3b8; font-size: 12.5px;
+                            color: #93a3b8; font-size: 11px;
                             vertical-alignment: center; overflow: elide;
                         }
                     }
@@ -2231,7 +2233,7 @@ export component AppWindow inherits Window {
                             spacing: 4px;
                             Text {
                                 text: root.library-title; color: white;
-                                font-size: 24px; font-weight: 700;
+                                font-size: 14px; font-weight: 700;
                             }
                             Text {
                                 text: root.library-folder != ""
@@ -2260,7 +2262,7 @@ export component AppWindow inherits Window {
                                     }
                                     Text {
                                         text: "Choisir le dossier…";
-                                        color: white; font-size: 13.5px; font-weight: 600;
+                                        color: white; font-size: 13px; font-weight: 600;
                                         vertical-alignment: center;
                                     }
                                 }
@@ -2411,7 +2413,7 @@ export component AppWindow inherits Window {
                         }
                         if root.library-items.length == 0: Text {
                             text: "Aucun historique pour l'instant.";
-                            color: #93a3b8; font-size: 13.5px;
+                            color: #93a3b8; font-size: 13px;
                         }
                     }
                     if root.section != "playlist" && root.section != "history": Flickable {
@@ -2454,9 +2456,9 @@ export component AppWindow inherits Window {
                     content-height: settings-layout.preferred-height;
                     settings-layout := VerticalLayout {
                         padding-left: root.playing ? 20px
-                            : max(32px, (root.panel-w - 680px) / 2);
+                            : max(32px, (root.panel-w - 600px) / 2);
                         padding-right: root.playing ? 20px
-                            : max(32px, (root.panel-w - 680px) / 2);
+                            : max(32px, (root.panel-w - 600px) / 2);
                         padding-top: 20px; padding-bottom: 32px;
                         spacing: 18px;
                         PanelNav {
@@ -2467,18 +2469,18 @@ export component AppWindow inherits Window {
                         Text {
                             text: "Réglages"; color: white;
                             font-family: Design.font-family;
-                            font-size: 24px; font-weight: 700;
+                            font-size: 14px; font-weight: 700;
                         }
                         VerticalLayout {
                             spacing: 8px;
-                            Text { text: "Sous-titres"; color: #93a3b8; font-family: Design.font-family; font-size: 12.5px; font-weight: 700; }
+                            Text { text: "Sous-titres"; color: #93a3b8; font-family: Design.font-family; font-size: 14px; font-weight: 700; }
                             Rectangle {
-                                border-radius: 10px; clip: true;
+                                border-radius: 12px; clip: true;
                                 background: #ffffff14;
                                 border-width: 1px; border-color: #ffffff1f;
                                 VerticalLayout { spacing: 0px;
                             HorizontalLayout {
-                                height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
+                                height: 40px; padding-left: 16px; padding-right: 16px; spacing: 12px;
                                 SettingsLabel { label: "Taille du texte"; }
                                 SettingsStepper {
                                     value: root.subtitle-scale-label;
@@ -2488,7 +2490,7 @@ export component AppWindow inherits Window {
                             }
                             SettingsSeparator { }
                             HorizontalLayout {
-                                height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
+                                height: 40px; padding-left: 16px; padding-right: 16px; spacing: 12px;
                                 SettingsLabel { label: "Sous-titre secondaire"; detail: "Affiche une autre piste en plus, si le film en a une"; }
                                 SettingsSwitch {
                                     on: root.secondary-subtitles;
@@ -2500,23 +2502,23 @@ export component AppWindow inherits Window {
                         }
                         Text {
                             text: "Le délai se règle dans le menu Sous-titres (Z / X).";
-                            color: #93a3b8; font-size: 12.5px; wrap: word-wrap;
+                            color: #93a3b8; font-size: 11px; wrap: word-wrap;
                         }
                         VerticalLayout {
                             spacing: 8px;
-                            Text { text: "Souris"; color: #93a3b8; font-family: Design.font-family; font-size: 12.5px; font-weight: 700; }
+                            Text { text: "Souris"; color: #93a3b8; font-family: Design.font-family; font-size: 14px; font-weight: 700; }
                             Rectangle {
-                                border-radius: 10px; clip: true;
+                                border-radius: 12px; clip: true;
                                 background: #ffffff14;
                                 border-width: 1px; border-color: #ffffff1f;
                                 VerticalLayout { spacing: 0px;
                             HorizontalLayout {
-                                height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
+                                height: 40px; padding-left: 16px; padding-right: 16px; spacing: 12px;
                                 SettingsLabel { label: "Molette"; }
                                 Rectangle {
                                     width: min(300px, max(160px, root.panel-w - 220px));
                                     height: 28px; border-radius: 8px;
-                                    y: (38px - self.height) / 2;
+                                    y: (40px - self.height) / 2;
                                     background: #ffffff14;
                                     border-width: 1px; border-color: #ffffff1f;
                                     HorizontalLayout { padding: 2px; spacing: 2px;
@@ -2528,12 +2530,12 @@ export component AppWindow inherits Window {
                             }
                             SettingsSeparator { }
                             HorizontalLayout {
-                                height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
+                                height: 40px; padding-left: 16px; padding-right: 16px; spacing: 12px;
                                 SettingsLabel { label: "Double-clic sur le film"; }
                                 Rectangle {
                                     width: min(300px, max(160px, root.panel-w - 220px));
                                     height: 28px; border-radius: 8px;
-                                    y: (38px - self.height) / 2;
+                                    y: (40px - self.height) / 2;
                                     background: #ffffff14;
                                     border-width: 1px; border-color: #ffffff1f;
                                     HorizontalLayout { padding: 2px; spacing: 2px;
@@ -2547,14 +2549,14 @@ export component AppWindow inherits Window {
                         }
                         VerticalLayout {
                             spacing: 8px;
-                            Text { text: "Fenêtre et image"; color: #93a3b8; font-family: Design.font-family; font-size: 12.5px; font-weight: 700; }
+                            Text { text: "Fenêtre et image"; color: #93a3b8; font-family: Design.font-family; font-size: 14px; font-weight: 700; }
                             Rectangle {
-                                border-radius: 10px; clip: true;
+                                border-radius: 12px; clip: true;
                                 background: #ffffff14;
                                 border-width: 1px; border-color: #ffffff1f;
                                 VerticalLayout { spacing: 0px;
                             HorizontalLayout {
-                                height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
+                                height: 40px; padding-left: 16px; padding-right: 16px; spacing: 12px;
                                 SettingsLabel { label: "Toujours au premier plan"; }
                                 SettingsSwitch {
                                     on: root.always-on-top-enabled;
@@ -2563,7 +2565,7 @@ export component AppWindow inherits Window {
                             }
                             SettingsSeparator { }
                             HorizontalLayout {
-                                height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
+                                height: 40px; padding-left: 16px; padding-right: 16px; spacing: 12px;
                                 SettingsLabel { label: "Animations"; detail: "Durées IINA, coupables"; }
                                 SettingsSwitch {
                                     on: root.animations-enabled;
@@ -2572,12 +2574,12 @@ export component AppWindow inherits Window {
                             }
                             SettingsSeparator { }
                             HorizontalLayout {
-                                height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
+                                height: 40px; padding-left: 16px; padding-right: 16px; spacing: 12px;
                                 SettingsLabel { label: "Format"; }
                                 Rectangle {
                                     width: min(340px, max(180px, root.panel-w - 220px));
                                     height: 28px; border-radius: 8px;
-                                    y: (38px - self.height) / 2;
+                                    y: (40px - self.height) / 2;
                                     background: #ffffff14;
                                     border-width: 1px; border-color: #ffffff1f;
                                     HorizontalLayout { padding: 2px; spacing: 2px;
@@ -2591,7 +2593,7 @@ export component AppWindow inherits Window {
                             }
                             SettingsSeparator { }
                             HorizontalLayout {
-                                height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
+                                height: 40px; padding-left: 16px; padding-right: 16px; spacing: 12px;
                                 SettingsLabel { label: "Capture d'image du film"; detail: "Enregistrée dans Images\\Pandia"; }
                                 SettingsButton {
                                     label: "Capturer"; width: 104px;
@@ -2603,9 +2605,9 @@ export component AppWindow inherits Window {
                         }
                         VerticalLayout {
                             spacing: 8px;
-                            Text { text: "Image avancée"; color: #93a3b8; font-family: Design.font-family; font-size: 12.5px; font-weight: 700; }
+                            Text { text: "Image avancée"; color: #93a3b8; font-family: Design.font-family; font-size: 14px; font-weight: 700; }
                             Rectangle {
-                                border-radius: 10px; clip: true;
+                                border-radius: 12px; clip: true;
                                 background: #ffffff14;
                                 border-width: 1px; border-color: #ffffff1f;
                                 VerticalLayout { spacing: 0px;
@@ -2620,12 +2622,12 @@ export component AppWindow inherits Window {
                             ImageRow { label: "Netteté"; detail: "De 0 à 5"; value: root.image-sharpness; down => { root.setting-action("image-sharpness-down"); } up => { root.setting-action("image-sharpness-up"); } }
                             SettingsSeparator { }
                             HorizontalLayout {
-                                height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
+                                height: 40px; padding-left: 16px; padding-right: 16px; spacing: 12px;
                                 SettingsLabel { label: "Courbe HDR"; }
                                 Rectangle {
                                     width: min(300px, max(160px, root.panel-w - 220px));
                                     height: 28px; border-radius: 8px;
-                                    y: (38px - self.height) / 2;
+                                    y: (40px - self.height) / 2;
                                     background: #ffffff14;
                                     border-width: 1px; border-color: #ffffff1f;
                                     HorizontalLayout { padding: 2px; spacing: 2px;
@@ -2638,7 +2640,7 @@ export component AppWindow inherits Window {
                             }
                             SettingsSeparator { }
                             HorizontalLayout {
-                                height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
+                                height: 40px; padding-left: 16px; padding-right: 16px; spacing: 12px;
                                 SettingsLabel { label: "Réinitialiser l'image"; detail: "Zéro partout = image d'origine"; }
                                 SettingsButton {
                                     label: "Réinitialiser"; width: 124px;
@@ -2650,11 +2652,11 @@ export component AppWindow inherits Window {
                         }
                         Text {
                             text: "La courbe HDR adapte les films HDR à ton écran, sans promettre un affichage HDR : le résultat dépend du film, de la DLL et de l'écran.";
-                            color: #93a3b8; font-size: 12.5px; wrap: word-wrap;
+                            color: #93a3b8; font-size: 11px; wrap: word-wrap;
                         }
                         Text {
                             text: "Raccourcis : Ctrl+, ouvre ce panneau, ? affiche l'aide. Les raccourcis personnalisables sont reportés pour garder Pandia simple et stable.";
-                            color: #93a3b8; font-size: 12.5px; wrap: word-wrap;
+                            color: #93a3b8; font-size: 11px; wrap: word-wrap;
                         }
                     }
                 }
@@ -2669,7 +2671,7 @@ export component AppWindow inherits Window {
                 animate background { duration: 130ms; }
                 Text {
                     text: "Passer l'intro";
-                    color: #10141c; font-size: 15px; font-weight: 800;
+                    color: #10141c; font-size: 14px; font-weight: 700;
                     horizontal-alignment: center; vertical-alignment: center;
                 }
                 skip-touch := TouchArea {
@@ -2712,7 +2714,7 @@ export component AppWindow inherits Window {
                 border-width: 2px; border-color: #3b9bff;
                 Text {
                     text: "Déposez pour lire";
-                    color: white; font-size: 28px; font-weight: 800;
+                    color: white; font-size: 20px; font-weight: 700;
                     horizontal-alignment: center; vertical-alignment: center;
                 }
             }
@@ -2997,7 +2999,7 @@ export component AppWindow inherits Window {
                                 ", / . : image précédente / suivante",
                                 "Glisser un film ici pour le lire",
                             ]: Text {
-                                text: label; color: white; font-size: 12.5px;
+                                text: label; color: white; font-size: 11px;
                                 height: 32px; vertical-alignment: center; overflow: elide;
                             }
                         }
@@ -3029,7 +3031,7 @@ export component AppWindow inherits Window {
                             }
                             Text {
                                 text: "Version " + root.app-version;
-                                color: #71717a; font-size: 11.5px;
+                                color: #71717a; font-size: 11px;
                             }
                         }
                     }
@@ -3050,18 +3052,18 @@ export component AppWindow inherits Window {
                 animate opacity { duration: root.osd-visible ? 0ms : Design.anim-osd-out; easing: ease-out; }
                 width: min(root.mini-mode
                         ? parent.width - 16px : root.pill-w,
-                    max(150px, osd-text.preferred-width + 36px));
-                height: 34px; border-radius: 17px;
+                    max(150px, osd-text.preferred-width + 32px));
+                height: 44px; border-radius: 16px;
                 x: root.mini-mode
                     ? (parent.width - self.width) / 2
-                    : root.pill-x + (root.pill-w - self.width) / 2;
+                    : 8px;
                 y: root.mini-mode ? parent.height - 116px
-                    : root.pill-top - 44px;
+                    : Design.titlebar-height + 8px;
                 background: #10141cd9;
                 border-width: 1px; border-color: #ffffff2e;
                 osd-text := Text {
                     text: root.volume-label; color: white;
-                    font-size: 13.5px; font-weight: 700;
+                    font-size: 20px; font-weight: 400;
                     horizontal-alignment: center; vertical-alignment: center;
                     width: 100%; height: 100%; overflow: elide;
                 }

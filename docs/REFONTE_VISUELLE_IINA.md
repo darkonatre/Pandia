@@ -211,3 +211,57 @@ chez Pandia, seule la fenêtre mini reste compacte.
   **Non poussée : audit du conseil noté, puis accord
   explicite de Redouane avant push (tête attendue
   `e7585ad`), test chez lui une question à la fois.**
+
+## 0.8.0 dimensions exactes IINA partout (poussée, test chez Redouane en attente)
+
+Exigée par Redouane le 17 décembre 2026 à 09 h 42 : mêmes
+dimensions exactes partout, tailles de police comprises.
+Relevé dans le code public IINA (develop) : `InitialWindowController`
+560×440 padding 32 en-tête 48 icône 68 titre 20 bold version 13,
+lignes 32 icône 20 rayon 4 ; `HistoryWindowController` 800×600
+min 400×200 ; `Titlebar` hauteur 40, titre 13, accessoires 16
+glyphes 12 écart 8 trailing 8 ; `OSCFloatingView`/`OSCView`
+barre 460, rayon 12, décomposition 14+24+8+13(déduite)+8=67,
+padding horizontal 12, volume bouton 24 glyphe 13 écart 4
+curseur 70 zone 108, centre boutons 24 écarts 20 glyphes
+20/24, outils 24 écart 0 glyphes 14, progression padding 8,
+temps 12 mono réserve min 46 écarts 2 curseur 344 calculé,
+bas à 0,1 de la hauteur vidéo ; `SidebarController` largeur
+défaut 360 (300–500, poignée 4 non appliquée), barre d'onglets
+52, icônes 14 bold libellé 11 ; playlist ligne 30+2 indicateur
+16 titre 13 durée 11, chapitres 40 ; réglages fenêtre 600×480,
+groupe rayon 12, en-tête 14 bold, ligne padding vertical 12
+(≈40), libellé 13, description 11, séparateur inset 36,
+interrupteur mini implicite AppKit (32×20 assumé Pandia) ;
+mini 300×(72+image), titre 13 bold, artiste 11, temps 9 mono
+réserve 32 ; OSD padding 16/8 rayon 16 texte 20, à 8 sous le
+titre. Menus : aucune mesure écrite chez IINA (natif macOS),
+340/lignes 32 = choix Pandia documenté, police 13. Police :
+tailles/graisses exactes, famille Windows équivalente
+(Inter/Segoe UI), SF Pro Apple interdite hors Apple.
+
+| Élément | Avant 0.7.9 | Après 0.8.0 |
+|---|---|---|
+| Barre | confort 635×92 échelle 1,38 | **460×67 fixe**, compression proportionnelle seulement fenêtre <492 (IINA compressible min 200) |
+| Titre fin | 44, titre 13,5 | 40, titre 13/600, sous-titre 11 |
+| Panneau docké | 600 / playlist 500 | **360** (réglages 600, fenêtre IINA) |
+| Navigation panneau | h44 icône 16 | h52 icône 14 libellé 11, cellules explicites échelle (panel−52)/440, tient dans 320 utiles |
+| Playlist/chapitres | 32 / 40, titre 13,5 gras courant | 30 / 40, indicateur 16, titre 13/400, durée 11 |
+| Réglages | colonne 680, lignes 38, rayon 10, switch 38×22 | colonne 600, lignes 40, rayon 12, en-têtes 14 bold, switch mini 32×20 assumé |
+| Polices | 13,5 / 12,5 / 11,5 partout | échelle système IINA 20/14/13/12/11/9, graisses 400/500/600/700 |
+| OSD | capsule 34, texte 13,5/700 au-dessus barre | rayon 16, texte 20/400, 8 sous titre fin |
+| Mini temps | 11/600 | 9/400 réserve 32 |
+| Temps barre | 11/600 réserve 46 | 12/400 réserve 46, 58 si durée ≥1 h (audit) |
+
+Écarts honnêtes restants : pas de fenêtre séparée (accueil
+560×440 et historique 800×600 en compositions centrées dans la
+grande fenêtre), bibliothèque grille d'affiches sans équivalent
+IINA, pochette musique grande fenêtre voulue par Redouane
+(0.7.9), poignée de redimensionnement panneau 4 non appliquée,
+menus 340/32 implicites macOS, interrupteur mini implicite,
+boutons accueil large implicites. Couleurs Pandia identiques
+(md5 ensemble hex inchangé), panda détouré, fonctions/Échap/
+animations inchangés. **Non poussée : audit noté, accord
+explicite avant push, test Windows chez Redouane.**
+
+- Re-audit à fond exigé par Redouane à 10 h 05 (toutes IA incl. Manus 2.0 Lite, rôles distincts, transferts quota) : tour 1 Gemini 7,5, Manus 7,8, Cohere 7, Groq 6,3, OpenRouter 5, Kilo 6 après NVIDIA timeout (contresens filtrés) ; défauts réels convergents polices hors échelle + poignée panneau absente + DPI. Corrections appliquées : polices uniquement 20/14/13/12/11/9 graisses 400-700, poignée panneau 4 px ew-resize clamp 300-500 défaut 360 session, DPI prouvé par doc Slint px logiques scalés au DPR. Tour 2 : Gemini 9, Groq 9, Cohere 9, Manus Lite 9, OpenRouter 10 et Kilo 10 généreux signalés (Z.AI 429 transféré) = 9,3/10, 9,0 même 10 plafonnés à 9, aucun bloquant. 87 tests verts, couleurs md5 db6487ae identique. **Non poussée : accord explicite avant push (tête eb3b54c), rendu Windows à confirmer par capture.**

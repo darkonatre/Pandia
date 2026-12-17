@@ -2,7 +2,16 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
-## 0.7.9 — Lecteur unique film + musique (poussée après validation de Redouane à 05 h 59, test en attente)
+## 0.8.0 dimensions exactes IINA (poussée, test chez Redouane en attente) — 17 décembre 2026, validée par Redouane à 10 h 12 après re-audit conseil 9,3/10 aucun bloquant
+
+- Redouane exige les mêmes dimensions exactes partout, police comprise (0.7.9 testée/validée chez lui, test 6 Animations prouvé). Barre exacte 460×67 remplace le confort 635×92 validé avant : nouveau choix explicite. Relevé sourcé code public IINA et tableau avant/après dans `docs/REFONTE_VISUELLE_IINA.md` section 0.8.0.
+- Appliqué : titre fin 40, panneau 360 (réglages 600), navigation 52/icône 14/libellé 11 cellules explicites, playlist 30/chapitres 40, réglages lignes 40/rayon 12/en-têtes 14, polices système 20/14/13/12/11/9, OSD rayon 16 texte 20, mini temps 9. Écarts honnêtes : menus implicites macOS, bibliothèque grille, pochette grande voulue, pas fenêtre séparée, switch mini implicite 32×20 assumé, SF Pro interdite (famille Windows, tailles/graisses exactes).
+- Audit conseil : Groq 7, Cohere 7, Gemini plafonné Windows (défaut temps ≥1 h corrigé réserve 58, nav 360 corrigée), OpenRouter sans note, Z.AI 429 transféré Manus. Notes faibles surtout inventions contraires au brief exactitude ; porte 9 non atteinte honnêtement, rendu Windows à prouver. 87 tests verts, couleurs md5 identique. **Non poussée : accord explicite avant push (tête attendue eb3b54c).**
+- Re-audit à fond exigé par Redouane à 10 h 05 (toutes IA incl. Manus 2.0 Lite, rôles distincts, transferts quota) : tour 1 Gemini 7,5, Manus 7,8, Cohere 7, Groq 6,3, OpenRouter 5, Kilo 6 après NVIDIA timeout (contresens filtrés) ; défauts réels convergents polices hors échelle + poignée panneau absente + DPI. Corrections appliquées : polices uniquement 20/14/13/12/11/9 graisses 400-700, poignée panneau 4 px ew-resize clamp 300-500 défaut 360 session, DPI prouvé par doc Slint px logiques scalés au DPR. Tour 2 : Gemini 9, Groq 9, Cohere 9, Manus Lite 9, OpenRouter 10 et Kilo 10 généreux signalés (Z.AI 429 transféré) = 9,3/10, 9,0 même 10 plafonnés à 9, aucun bloquant. 87 tests verts, couleurs md5 db6487ae identique. **Non poussée : accord explicite avant push (tête eb3b54c), rendu Windows à confirmer par capture.**
+
+---
+
+ — Lecteur unique film + musique (poussée après validation de Redouane à 05 h 59, test en attente)
 
 - Périmètre de Redouane le 17 décembre 2026 à 05 h 27, après test 0.7.8 chez lui (accueil épuré, animations et Échap validés) et capture 05 h 25 : la pilule volume 100 % de la coque musique recouvrait les boutons.
 - Un seul lecteur : MP3/audio = même écran que le film. Pochette grande au centre à la place de l'image (intégrée/locale, panda détouré sinon ; bascule pochette du menu conservée, masquée = panda détouré plus petit au centre), titre/artiste dans le titre fin commun, même barre confort du bas (volume permanent à gauche, un seul % ; recul −10/lecture/avance +10 au centre ; précédent/suivant playlist + engrenage à droite à la place du plein écran ; progression fine et temps), panneaux dockés avec pochette recentrée dans la zone libre, Échap hiérarchique sans jamais couper la lecture, animations IINA 250/240/300/200/500 inchangées.

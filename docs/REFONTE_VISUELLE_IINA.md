@@ -103,3 +103,56 @@ celles d'IINA.
 
 Chaque écran : présentation, accord explicite avant push, test
 chez Redouane avec capture, une question à la fois.
+
+## Animations — valeurs exactes IINA (0.7.7, poussée 04 h 26, test en attente)
+
+Demandé par Redouane le 17 décembre 2026 à 04 h 09 : recopier
+les durées/courbes d'IINA relevées dans son code public, pas une
+inspiration. Valeurs lues dans le dépôt public iina/iina
+(branche develop, relevé le 17 décembre 2026), réexécutées en
+Slint, aucun code Mac copié. Quand IINA ne pose pas de
+`timingFunction`, la courbe est le défaut système macOS
+(NSAnimationContext) : elle n'est pas écrite dans le code, on
+garde alors l'ease-out Pandia et on le dit, rien n'est inventé.
+`AccessibilityPreferences.adjustedDuration` chez IINA met la
+durée à 0 si « Disable animations » est actif ; Pandia a
+le même réglage (Réglages > Fenêtre et image > Animations,
+persisté, jetons Design à 0 ms quand coupé, porte qualité
+9/10 du 17 décembre).
+
+| Animation Pandia | Avant 0.7.7 | IINA source exacte | Après 0.7.7 |
+|---|---|---|---|
+| Barre + titre apparition/disparition | glissement y 160/180 ms ease-out | `MainWindowController` `UIAnimationDuration = 0.25`, `hideUI`/`showUI` fondu alpha, courbe non écrite | fondu alpha 250 ms ease-out, plus de glissement |
+| Panneau docké ouverture | instantané | `SidebarController` `SideBarAnimationDuration = 0.24`, `animate` timing `.easeIn`, glissement bord (fondu si reduced motion + bord à bord) | glissement 240 ms ease-in |
+| Onglets panneau (Playlist/Chapitres) | instantané | `SidebarPane` `transitionDuration = 0.3`, CATransition push `.easeInEaseOut` | push 24 px + fondu 300 ms ease-in-out |
+| Coque musique/mini contrôles ↔ titre | bascule instantanée | `MiniPlayerWindowController` `AnimationDurationShowControl = 0.2`, `showControl`/`hideControl` fondu alpha, courbe non écrite | fondu alpha 200 ms ease-out, deux états montés |
+| Pilule volume coque | instantanée | idem mini : `showVolumePopover`/`hideVolumeControl` 0.2 fondu alpha | fondu 200 ms ease-out, entrée bornée à l'état ouvert |
+| OSD sortie | disparition instantanée | `MainWindowController` `OSDAnimationDuration = 0.5`, `hideOSD` fondu alpha, courbe non écrite ; apparition alpha = 1 immédiate chez IINA | apparition immédiate (durée 0 à l'entrée), fondu de sortie 500 ms ease-out |
+| Réglages, indicateur de section | sans équivalent Pandia | `SettingsWindow` 0.1 s `.linear` | non appliqué : pas d'indicateur de section dans le panneau Pandia |
+| Réglages, détail dépliable | sans équivalent Pandia | `SettingsItem` 0.25 s, fondu différé d'un tiers | non appliqué : pas de détail dépliable |
+| Menus | instantané, survol ligne 90 ms | menus natifs macOS, aucune durée écrite dans IINA | inchangé, documenté implicite système |
+| Interrupteur réglages | x + fond 150 ms ease-out | NSSwitch natif macOS, aucune durée écrite dans IINA | inchangé 150 ms Pandia, documenté |
+| Survols/presse/poignées curseur | 150/120/120 ms ease-out | aucune durée de survol écrite dans IINA (contrôles natifs) | inchangés, documentés Pandia |
+| Plein écran | natif Windows | durée fournie par macOS (`startCustomAnimation...withDuration`), non écrite | inchangé natif Windows |
+| Recadrage (crop) | sans équivalent | `CropAnimationDuration = 0.2` | non appliqué |
+
+## 0.7.7 navigation + animations (poussée 04 h 26 après validation de Redouane, test en attente)
+
+- Cause navigation 0.7.6 : `WelcomeNav` sans largeur explicite,
+  `min-width: 0` et libellé élagué `min-width: 0` faisaient
+  s'effondrer la largeur préférée Slint à la mini icône seule,
+  malgré `horizontal-stretch` dans un `HorizontalLayout` en
+  `alignment: center`. Correctif : largeur de cellule explicite
+  par entrée (panneau 56/96/68/68/84/68 = 440 + espacements
+  10 = 450 ≤ 460 px utiles ; accueil 128/96/96/112/104),
+  libellés entiers, aucune élongation devinée.
+- Coque musique : elle exigeait `section == "now"`, ouvrir un
+  panneau la démontait. Elle reste montée panneau ouvert,
+  centrée dans la zone libre à gauche du panneau docké.
+- Volume un seul % : OSD supprimé aussi quand la pilule volume
+  de la coque est ouverte (son % fixe parle seul), titre de la
+  coque masqué sous la pilule le temps de l'ouverture, curseur
+  volume inerte quand la pilule est fermée.
+- Animations : table ci-dessus, jetons `anim-ui/panel/tab/
+  mini/osd-out` uniques dans `Design`, aucun polling ni
+  dépendance ajouté, couleurs identiques (diff vide).

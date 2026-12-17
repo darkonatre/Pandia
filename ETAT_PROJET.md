@@ -1,12 +1,20 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 17 décembre 2026 (nuit, arrêt à 02 h 45, état complet enregistré pour reprise plus tard ; 0.7.6 installée chez Redouane, régression navigation à corriger en 0.7.7 après son accord à la reprise)
+Dernière mise à jour : 17 décembre 2026 (04 h 26, 0.7.7 navigation + animations exactes IINA poussée après validation de Redouane pour son test, audit conseil 8,8/10 aucun bloquant ; test chez lui en attente)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
 ---
+
+## Reprise — 17 décembre 2026 04 h 26 : 0.7.7 navigation + animations exactes IINA poussée après validation de Redouane, test en attente
+
+- Redouane a validé à 04 h 09 le périmètre 0.7.7 navigation + animations exactes IINA, puis précisé à 04 h 10 de prendre le temps et de partager les extraits de code pertinents (navigation/animations, aucun secret) aux IA gratuites du conseil incl. Manus 2.0 Lite nouvellement connecté, rôles distincts, corrections seulement vérifiées par tests.
+- Cause navigation : `WelcomeNav` sans largeur explicite, `min-width: 0` + libellé élagué `min-width: 0` effondraient la largeur préférée Slint à la mini icône seule malgré `horizontal-stretch` (alignment center). Largeurs explicites panneau 56/96/68/68/84/68 (450 ≤ 460 utiles), accueil 128/96/96/112/104.
+- Coque musique : condition `section == "now"` retirée, visible panneau ouvert, centrée à gauche du panneau docké. Volume un seul % : OSD supprimé pilule volume coque ouverte, titre masqué sous la pilule, curseur inerte fermée.
+- Animations exactes IINA (code public, table dans `docs/REFONTE_VISUELLE_IINA.md`) : barre/titre fondu 250 ms, panneau slide 240 ms ease-in, onglets push 300 ms ease-in-out, coque/mini + pilule volume fondu 200 ms, OSD sortie fondu 500 ms apparition immédiate. Courbes implicites système macOS documentées honnêtement, menus/interrupteur/survols inchangés documentés. Porte qualité 9/10 demandée 04 h 17 : moyenne initiale 8,4/10 aucun bloquant, corrections OSD apparition immédiate + réglage Animations persisté durées à 0 + nav-scale plancher 0,6 + min-width dynamique 300/360, tests 86 verts re-vérifiés, moyenne finale 8,79/10 aucun bloquant code, porte 9 non atteinte à cause du rendu Windows/DPI non prouvé (test chez Redouane tranche) + fermeture panneau instantanée, synthèse conseil-ia-077-porte-qualite-9.
+- Conseil réel : Gemini architecture (503 puis Cohere 404, relance Gemini répondue, cause confirmée), Groq UX/cas limites répondu, Manus 2.0 Lite anti-régression répondu (tâche privée), aucun paiement, inventions filtrées. Tests Linux 86 verts (60+3+23), 2 ignorés Windows/DLL/MKV, diff couleurs vide, aucun polling/dépendance. Lignes `app.slint` 2951→3019, `main.rs` 3559→3569. **Poussée sur main après accord explicite de Redouane le 17 décembre à 04 h 26 pour son test (tête précédente `ba265bb` vérifiée conforme avant push) ; test chez lui en attente, une question à la fois : navigation accueil/panneau entière, coque visible panneau ouvert, volume un seul %, animations barre/panneau/menus.**
 
 ## Reprise — 17 décembre 2026 nuit : arrêt à 02 h 45, état complet pour reprise plus tard (0.7.6 installée, régression navigation)
 

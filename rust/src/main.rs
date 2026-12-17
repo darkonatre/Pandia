@@ -375,6 +375,7 @@ fn apply_volume_state(
     app.set_volume(volume.volume as f32);
     app.set_volume_ratio((volume.volume / 100.0) as f32);
     app.set_volume_label(logic::volume_label(volume).into());
+    app.set_osd_visible(true);
     state.volume_label_until = Some(Instant::now() + Duration::from_millis(1200));
     state.wake(app);
 }
@@ -391,6 +392,7 @@ fn volume_state(app: &AppWindow, state: &UiState) -> logic::VolumeState {
 /// pilule (volume, vitesse, délai, chapitre…), un seul chemin.
 fn show_osd(app: &AppWindow, state: &mut UiState, label: String) {
     app.set_volume_label(label.into());
+    app.set_osd_visible(true);
     state.volume_label_until = Some(Instant::now() + Duration::from_millis(1400));
     state.wake(app);
 }
@@ -911,6 +913,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.set_wheel_action(s.wheel_action.clone().into());
         app.set_double_click_action(s.double_click_action.clone().into());
         app.set_always_on_top_enabled(s.always_on_top);
+        app.set_animations_enabled(s.animations);
         app.set_aspect_ratio(s.aspect_ratio.clone().into());
         app.set_secondary_subtitles(s.secondary_subtitles);
         app.set_image_brightness(s.image.brightness as i32);
@@ -2417,6 +2420,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "double-fullscreen" => s.double_click_action = "fullscreen".into(),
                     "double-pause" => s.double_click_action = "pause".into(),
                     "always-on-top" => s.always_on_top = !s.always_on_top,
+                    "animations" => s.animations = !s.animations,
                     "secondary" => s.secondary_subtitles = !s.secondary_subtitles,
                     "image-brightness-up" => s.image.brightness = logic::image_value_step(s.image.brightness, 5),
                     "image-brightness-down" => s.image.brightness = logic::image_value_step(s.image.brightness, -5),
@@ -2439,14 +2443,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             save_store(&store.borrow(), &store_path);
-            let (scale, wheel, double, top, aspect, secondary, image) = {
+            let (scale, wheel, double, top, aspect, secondary, image, animations) = {
                 let s = store.borrow();
-                (s.subtitle_scale, s.wheel_action.clone(), s.double_click_action.clone(), s.always_on_top, s.aspect_ratio.clone(), s.secondary_subtitles, s.image.clone())
+                (s.subtitle_scale, s.wheel_action.clone(), s.double_click_action.clone(), s.always_on_top, s.aspect_ratio.clone(), s.secondary_subtitles, s.image.clone(), s.animations)
             };
             app.set_subtitle_scale_label(logic::subtitle_scale_label(scale).into());
             app.set_wheel_action(wheel.into());
             app.set_double_click_action(double.into());
             app.set_always_on_top_enabled(top);
+            app.set_animations_enabled(animations);
             app.set_aspect_ratio(aspect.clone().into());
             app.set_secondary_subtitles(secondary);
             app.set_image_brightness(image.brightness as i32);
@@ -3118,8 +3123,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             {
                 let mut ui = ui.borrow_mut();
                 if ui.volume_label_until.is_some_and(|t| Instant::now() >= t) {
-                    ui.volume_label_until = None;
-                    app.set_volume_label("".into());
+                    if app.get_osd_visible() {
+                        // IINA hideOSD : fondu de sortie 500 ms,
+                        // libellé effacé seulement après.
+                        app.set_osd_visible(false);
+                        ui.volume_label_until = Some(
+                            Instant::now()
+                                + Duration::from_millis(
+                                    if app.get_animations_enabled() { 500 } else { 0 },
+                                ),
+                        );
+                    } else {
+                        ui.volume_label_until = None;
+                        app.set_volume_label("".into());
+                    }
                 }
                 if ui.notice_until.is_some_and(|t| Instant::now() >= t) {
                     ui.notice_until = None;

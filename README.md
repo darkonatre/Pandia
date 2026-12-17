@@ -10,7 +10,7 @@ Pandia — *panda + média* — lit vos films et vidéos locales avec une interf
 inspirée d'Apple et de macOS, un petit panda comme mascotte, et une priorité
 constante : rester léger, même sur un PC portable modeste.
 
-**Version actuelle : 0.7.6 refonte visuelle façon IINA écran 7 (vérification finale côte à côte), poussée après validation de Redouane le 17 décembre 2026 à 02 h 28** (0.7.4 écran 5 poussée après validation de Redouane à 01 h 38) (0.7.3 écran 4 poussée après validation de Redouane à 01 h 11) (0.7.2 écran 3 poussée après validation de Redouane à 00 h 54) (0.7.1 écran 2 poussée après validation de Redouane à 00 h 38) (0.7.0 écran 1 poussée après validation de Redouane à 00 h 23) (0.6.2 vérification finale poussée après validation de Redouane à 00 h 06 ; plan et règle d'échelle dans `docs/REFONTE_VISUELLE_IINA.md`) ·
+**Version actuelle : 0.7.7 navigation restaurée + animations aux valeurs exactes IINA, poussée le 17 décembre 2026 à 04 h 26 après validation de Redouane pour son test, audit conseil 8,8/10 aucun bloquant** (0.7.6 écran 7 poussée après validation le 17 décembre 2026 à 02 h 28) (0.7.4 écran 5 poussée après validation de Redouane à 01 h 38) (0.7.3 écran 4 poussée après validation de Redouane à 01 h 11) (0.7.2 écran 3 poussée après validation de Redouane à 00 h 54) (0.7.1 écran 2 poussée après validation de Redouane à 00 h 38) (0.7.0 écran 1 poussée après validation de Redouane à 00 h 23) (0.6.2 vérification finale poussée après validation de Redouane à 00 h 06 ; plan et règle d'échelle dans `docs/REFONTE_VISUELLE_IINA.md`) ·
 Rust + Slint + libmpv · Windows 10/11 64 bits
 
 </div>
@@ -24,7 +24,7 @@ simples mais datés. Pandia cherche le juste milieu :
 
 - **juste un lecteur média**, propre et évident, sans usine à gaz ;
 - **beau** : vidéo plein cadre, pilule de contrôles flottante translucide,
-  bords arrondis, animations douces de 120 à 220 ms, jamais lentes ;
+  bords arrondis, animations aux durées exactes d'IINA relevées dans son code public (fondu barre 250 ms, panneau 240 ms, mini 200 ms, OSD 500 ms) ;
 - **léger** : démarrage rapide, RAM très faible, caches bornés, aucun
   navigateur embarqué, aucun flou temps réel coûteux sur la vidéo ;
 - **local d'abord** : vos vidéos restent sur votre PC, aucune télémétrie.

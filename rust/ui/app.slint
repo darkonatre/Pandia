@@ -30,8 +30,19 @@ global Design {
     out property <length> menu-radius: 12px;
     out property <length> space-8: 8px;
     out property <length> space-20: 20px;
-    out property <duration> anim-hover: 150ms;
-    out property <duration> anim-shell: 180ms;
+    // Animations : valeurs exactes relevées dans le code
+    // public IINA (voir docs/REFONTE_VISUELLE_IINA.md).
+    // Courbe non écrite chez IINA = défaut système macOS,
+    // ease-out Pandia conservé et documenté, rien inventé.
+    // IINA AccessibilityPreferences.adjustedDuration :
+    // animations désactivées = durées à 0.
+    in-out property <bool> animations-enabled: true;
+    out property <duration> anim-hover: animations-enabled ? 150ms : 0ms;
+    out property <duration> anim-ui: animations-enabled ? 250ms : 0ms;
+    out property <duration> anim-panel: animations-enabled ? 240ms : 0ms;
+    out property <duration> anim-tab: animations-enabled ? 300ms : 0ms;
+    out property <duration> anim-mini: animations-enabled ? 200ms : 0ms;
+    out property <duration> anim-osd-out: animations-enabled ? 500ms : 0ms;
     out property <string> font-family: "Inter, Segoe UI Variable, Segoe UI";
 }
 
@@ -181,6 +192,7 @@ component ThumbSlider inherits Rectangle {
     callback cancelled;
     callback hover-ratio(float, bool);
     in property <[float]> ticks;
+    in property <bool> input-enabled: true;
     height: 22px;
     private property <length> thumb-size: touch.pressed || touch.has-hover ? thumb-diameter + 3px : thumb-diameter;
     private property <length> visual-track-height: touch.pressed || touch.has-hover ? track-height + 2px : track-height;
@@ -221,7 +233,7 @@ component ThumbSlider inherits Rectangle {
         y: root.drag-label-y;
     }
     touch := TouchArea {
-        enabled: PillBridge.bars-visible;
+        enabled: PillBridge.bars-visible && root.input-enabled;
         mouse-cursor: pointer;
         pointer-event(event) => {
             if (event.button != PointerEventButton.left) { return; }
@@ -713,9 +725,14 @@ component WelcomeNav inherits Rectangle {
     // proportionnelles, libellés entiers dans 460 px utiles
     // (écran 7 : l'icône à gauche coupait Bibliothèque…).
     in property <bool> stacked: false;
+    // Largeur de cellule explicite (0.7.7) : sans elle, le
+    // min-width: 0 + Text élagué faisait s'effondrer la
+    // largeur préférée Slint à la mini icône seule, malgré
+    // horizontal-stretch (régression 0.7.6 prouvée vidéo).
+    in property <length> cell-width: 88px;
     callback clicked;
     height: stacked ? 44px : 32px;
-    min-width: 0px;
+    width: cell-width;
     border-radius: Design.radius-row;
     background: touch.pressed ? #ffffff33
         : selected ? #3b9bff33
@@ -732,7 +749,6 @@ component WelcomeNav inherits Rectangle {
         Text {
             text: label; color: selected ? white : #c7d0dd;
             font-size: 13px; font-weight: 500;
-            min-width: 0px;
             vertical-alignment: center; overflow: elide;
         }
     }
@@ -749,7 +765,6 @@ component WelcomeNav inherits Rectangle {
         Text {
             text: label; color: selected ? white : #c7d0dd;
             font-size: 11px; font-weight: 500;
-            min-width: 0px;
             horizontal-alignment: center; overflow: elide;
         }
     }
@@ -765,17 +780,21 @@ component WelcomeNav inherits Rectangle {
 component PanelNav inherits HorizontalLayout {
     in property <bool> playing;
     in property <string> section;
+    // Échelle responsive : cellules pleines à 450 px utiles,
+    // resserrées proportionnellement en petit panneau au lieu
+    // de déborder (relecture Gemini/Groq 0.7.7).
+    in property <float> nav-scale: 1;
     callback select(string);
     spacing: 2px; alignment: center;
     // Écran 7 : icône sur libellé + cellules proportionnelles
     // au libellé, section active en bleu Pandia. Tient entier
     // dans le panneau playlist docké (460 px utiles).
-    WelcomeNav { stacked: true; selected: root.section == "now"; icon: "now"; label: root.playing ? "Film" : "Accueil"; horizontal-stretch: 0.8; clicked => { root.select("now"); } }
-    WelcomeNav { stacked: true; selected: root.section == "library"; icon: "library"; label: "Bibliothèque"; horizontal-stretch: 1.35; clicked => { root.select("library"); } }
-    WelcomeNav { stacked: true; selected: root.section == "favorites"; icon: "heart"; label: "Favoris"; horizontal-stretch: 0.9; clicked => { root.select("favorites"); } }
-    WelcomeNav { stacked: true; selected: root.section == "playlist"; icon: "playlist"; label: "Playlist"; horizontal-stretch: 0.9; clicked => { root.select("playlist"); } }
-    WelcomeNav { stacked: true; selected: root.section == "history"; icon: "history"; label: "Historique"; horizontal-stretch: 1.15; clicked => { root.select("history"); } }
-    WelcomeNav { stacked: true; selected: root.section == "settings"; icon: "gear"; label: "Réglages"; horizontal-stretch: 1; clicked => { root.select("settings"); } }
+    WelcomeNav { stacked: true; selected: root.section == "now"; icon: "now"; label: root.playing ? "Film" : "Accueil"; cell-width: 56px * root.nav-scale; clicked => { root.select("now"); } }
+    WelcomeNav { stacked: true; selected: root.section == "library"; icon: "library"; label: "Bibliothèque"; cell-width: 96px * root.nav-scale; clicked => { root.select("library"); } }
+    WelcomeNav { stacked: true; selected: root.section == "favorites"; icon: "heart"; label: "Favoris"; cell-width: 68px * root.nav-scale; clicked => { root.select("favorites"); } }
+    WelcomeNav { stacked: true; selected: root.section == "playlist"; icon: "playlist"; label: "Playlist"; cell-width: 68px * root.nav-scale; clicked => { root.select("playlist"); } }
+    WelcomeNav { stacked: true; selected: root.section == "history"; icon: "history"; label: "Historique"; cell-width: 84px * root.nav-scale; clicked => { root.select("history"); } }
+    WelcomeNav { stacked: true; selected: root.section == "settings"; icon: "gear"; label: "Réglages"; cell-width: 68px * root.nav-scale; clicked => { root.select("settings"); } }
 }
 
 // Ligne d'historique façon IINA : 36 px (32 cotés, échelle
@@ -1123,6 +1142,10 @@ export component AppWindow inherits Window {
     icon: @image-url("../assets/panda_transparent.png");
     preferred-width: 1280px;
     preferred-height: 760px;
+    // Plancher fenêtre : mini/coque 300 IINA, sinon 360
+    // pour que navigation et panneau restent lisibles.
+    min-width: root.mini-mode ? 300px : 360px;
+    min-height: root.mini-mode ? 180px : 360px;
     background: transparent;
     forward-focus: focus-scope;
     full-screen <=> is-fullscreen;
@@ -1154,6 +1177,8 @@ export component AppWindow inherits Window {
     in-out property <bool> volume-thumb-dragging: false;
     in-out property <bool> seek-thumb-dragging: false;
     in-out property <string> volume-label: "";
+    in-out property <bool> osd-visible: false;
+    private property <bool> shell-volume-open: false;
     in property <[string]> chapter-labels;
     in-out property <int> chapter-selected: -1;
     in property <[float]> chapter-ticks;
@@ -1183,6 +1208,7 @@ export component AppWindow inherits Window {
     in-out property <string> wheel-action: "volume";
     in-out property <string> double-click-action: "fullscreen";
     in-out property <bool> always-on-top-enabled: false;
+    in-out property <bool> animations-enabled <=> Design.animations-enabled;
     in-out property <string> aspect-ratio: "auto";
     in-out property <bool> secondary-subtitles: false;
     in-out property <int> image-brightness: 0;
@@ -1533,11 +1559,11 @@ export component AppWindow inherits Window {
                     // Largeurs flexibles proportionnées au libellé :
                     // les 112 px fixes coupaient « Bibliothèque »
                     // (icône + marges comprises) sur la capture 0.7.4.
-                    WelcomeNav { icon: "library"; label: "Bibliothèque"; horizontal-stretch: 1.35; clicked => { root.select-section("library"); } }
-                    WelcomeNav { icon: "heart"; label: "Favoris"; horizontal-stretch: 1; clicked => { root.select-section("favorites"); } }
-                    WelcomeNav { icon: "playlist"; label: "Playlist"; horizontal-stretch: 1; clicked => { root.select-section("playlist"); } }
-                    WelcomeNav { icon: "history"; label: "Historique"; horizontal-stretch: 1.2; clicked => { root.select-section("history"); } }
-                    WelcomeNav { icon: "gear"; label: "Réglages"; horizontal-stretch: 1.1; clicked => { root.select-section("settings"); } }
+                    WelcomeNav { icon: "library"; label: "Bibliothèque"; cell-width: 128px * min(1, (root.width - 32px) / 552px); clicked => { root.select-section("library"); } }
+                    WelcomeNav { icon: "heart"; label: "Favoris"; cell-width: 96px * min(1, (root.width - 32px) / 552px); clicked => { root.select-section("favorites"); } }
+                    WelcomeNav { icon: "playlist"; label: "Playlist"; cell-width: 96px * min(1, (root.width - 32px) / 552px); clicked => { root.select-section("playlist"); } }
+                    WelcomeNav { icon: "history"; label: "Historique"; cell-width: 112px * min(1, (root.width - 32px) / 552px); clicked => { root.select-section("history"); } }
+                    WelcomeNav { icon: "gear"; label: "Réglages"; cell-width: 104px * min(1, (root.width - 32px) / 552px); clicked => { root.select-section("settings"); } }
                 }
                 HorizontalLayout {
                     alignment: center; spacing: 12px;
@@ -1560,8 +1586,11 @@ export component AppWindow inherits Window {
             // droite. Glisse avec les barres, jamais permanent.
             if root.playback-mode: Rectangle {
                 width: parent.width; height: Design.titlebar-height;
-                y: root.bars-visible ? 0px : -46px;
-                animate y { duration: Design.anim-shell; easing: ease-out; }
+                y: 0px;
+                // IINA MainWindowController.hideUI/showUI :
+                // fondu alpha 250 ms, pas de glissement.
+                opacity: root.bars-visible ? 1 : 0;
+                animate opacity { duration: Design.anim-ui; easing: ease-out; }
                 background: #0a101ae0;
                 border-width: 1px; border-color: #ffffff14;
                 TouchArea {
@@ -1633,11 +1662,15 @@ export component AppWindow inherits Window {
             // la fenêtre elle-même prend la coque. Une seule
             // pochette, jamais en fond : libmpv audio-display=no,
             // fond Pandia opaque derrière la composition.
-            if root.playing && root.music-mode && root.section == "now"
+            if root.playing && root.music-mode
                 && !root.mini-mode: Rectangle {
                 width: 100%; height: 100%; background: #05070c;
             }
-            if root.playing && root.section == "now"
+            // Coque visible aussi panneau ouvert (0.7.7) :
+            // avant, section != "now" la démontait (fond noir
+            // à gauche, vidéo 0.7.6). Elle se centre dans la
+            // zone libre à gauche du panneau docké.
+            if root.playing
                 && (root.music-mode || root.mini-mode): shell := Rectangle {
                 private property <bool> artwork: root.music-mode
                     && root.music-artwork-visible;
@@ -1646,9 +1679,11 @@ export component AppWindow inherits Window {
                 private property <length> art-h: artwork ? shell-w : 0px;
                 private property <length> shell-h: root.mini-mode
                     ? parent.height : art-h + 72px;
-                private property <bool> volume-open: false;
-                width: shell-w; height: shell-h;
-                x: (parent.width - shell-w) / 2;
+                                width: shell-w; height: shell-h;
+                x: root.mini-mode ? 0px
+                    : max(16px, ((root.section == "now"
+                        ? parent.width
+                        : parent.width - root.panel-w) - shell-w) / 2);
                 y: root.mini-mode ? 0px
                     : max(24px, (parent.height - shell-h) / 2);
                 border-radius: root.mini-mode ? 0px : 12px;
@@ -1729,8 +1764,10 @@ export component AppWindow inherits Window {
                     y: parent.height - 72px;
                     width: 100%; height: 72px;
                     background: #101826;
-                    if !root.bars-visible: VerticalLayout {
+                    VerticalLayout {
                         y: 14px; height: 32px; spacing: 4px;
+                        opacity: root.bars-visible ? 0 : 1;
+                        animate opacity { duration: Design.anim-mini; easing: ease-out; }
                         padding-left: 24px; padding-right: 24px;
                         Text {
                             text: root.file-title; color: white;
@@ -1743,8 +1780,10 @@ export component AppWindow inherits Window {
                             horizontal-alignment: center; overflow: elide;
                         }
                     }
-                    if root.bars-visible: Rectangle {
+                    Rectangle {
                         y: 2px; height: 44px; width: 100%;
+                        opacity: root.bars-visible ? 1 : 0;
+                        animate opacity { duration: Design.anim-mini; easing: ease-out; }
                         // Titre/artiste toujours lisibles, même en
                         // pause où les contrôles restent affichés
                         // (écran 7) : une ligne au-dessus d'eux.
@@ -1758,6 +1797,8 @@ export component AppWindow inherits Window {
                             width: parent.width - 32px; height: 14px;
                             horizontal-alignment: center;
                             vertical-alignment: center; overflow: elide;
+                            opacity: root.shell-volume-open ? 0 : 1;
+                            animate opacity { duration: Design.anim-mini; easing: ease-out; }
                         }
                         PillButton {
                             icon: root.muted || root.volume == 0 ? "mute" : "volume";
@@ -1767,8 +1808,8 @@ export component AppWindow inherits Window {
                             tooltip-text: "Volume (clic : curseur, re-clic : muet)";
                             tooltip-suppressed: root.menu-open;
                             clicked => {
-                                if (shell.volume-open) { root.toggle-mute(); }
-                                shell.volume-open = !shell.volume-open;
+                                if (root.shell-volume-open) { root.toggle-mute(); }
+                                root.shell-volume-open = !root.shell-volume-open;
                             }
                         }
                         PillButton {
@@ -1856,13 +1897,16 @@ export component AppWindow inherits Window {
                     // Pilule volume déployée façon IINA : rayon 18,
                     // slider 100, valeur à droite, par-dessus la
                     // rangée de contrôles.
-                    if shell.volume-open && root.bars-visible: Rectangle {
+                    Rectangle {
                         x: parent.width / 2 - 118px; y: 6px;
+                        opacity: root.shell-volume-open && root.bars-visible ? 1 : 0;
+                        animate opacity { duration: Design.anim-mini; easing: ease-out; }
                         width: 182px; height: 36px; border-radius: 18px;
                         background: #10141ce6;
                         border-width: 1px; border-color: #ffffff2e;
                         ThumbSlider {
                             hover-id: "volume";
+                            input-enabled: root.shell-volume-open;
                             x: 45px; width: 94px; height: 24px; y: 6px;
                             track-height: 3px; thumb-diameter: 10px;
                             ratio <=> root.volume-ratio;
@@ -1893,8 +1937,9 @@ export component AppWindow inherits Window {
             if root.playing && !root.music-mode && !root.mini-mode: Rectangle {
                 x: root.pill-x; width: root.pill-w;
                 height: root.pill-h;
-                y: root.pill-top + (root.bars-visible ? 0px : root.pill-h + 24px);
-                animate y { duration: 160ms; easing: ease-out; }
+                y: root.pill-top;
+                opacity: root.bars-visible ? 1 : 0;
+                animate opacity { duration: Design.anim-ui; easing: ease-out; }
                 border-radius: Design.pill-radius;
                 background: #111826d9;
                 border-width: 1px; border-color: #ffffff26;
@@ -2060,7 +2105,12 @@ export component AppWindow inherits Window {
             if root.section != "now" && root.section != "settings": library-panel := Rectangle {
                 // À la demande : docké à droite pendant le film
                 // (vidéo visible à gauche), plein cadre sans film.
-                x: parent.width - root.panel-w;
+                // IINA SidebarController.animate : glissement
+                // 240 ms ease-in.
+                private property <length> slide: root.panel-w;
+                init => { self.slide = 0px; }
+                animate slide { duration: Design.anim-panel; easing: ease-in; }
+                x: parent.width - root.panel-w + self.slide;
                 width: root.panel-w;
                 y: 0px; height: parent.height;
                 background: #070b12f5;
@@ -2088,6 +2138,7 @@ export component AppWindow inherits Window {
                     padding-bottom: 24px; spacing: 16px;
                     if !root.welcome-mode: PanelNav {
                         playing: root.playing; section: root.section;
+                        nav-scale: max(0.6, min(1, (root.panel-w - 64px) / 450px));
                         select(name) => { root.select-section(name); }
                     }
                     // En-tête playlist écran 5 : onglets segmentés
@@ -2196,7 +2247,16 @@ export component AppWindow inherits Window {
                     if root.section == "playlist"
                         && root.playlist-tab == "playlist": Rectangle {
                         vertical-stretch: 1;
+                        // IINA SidebarPane.transition : push
+                        // 300 ms ease-in-out entre onglets.
+                        private property <length> push: 24px;
+                        private property <float> fade: 0;
+                        init => { self.push = 0px; self.fade = 1; }
+                        animate push { duration: Design.anim-tab; easing: ease-in-out; }
+                        animate fade { duration: Design.anim-tab; easing: ease-in-out; }
+                        opacity: self.fade;
                         ListView {
+                            x: parent.push;
                             width: parent.width; height: parent.height;
                             for item[i] in root.library-items: PlaylistRow {
                                 item: item; index: i;
@@ -2223,7 +2283,16 @@ export component AppWindow inherits Window {
                     if root.section == "playlist"
                         && root.playlist-tab == "chapters": Rectangle {
                         vertical-stretch: 1;
+                        // IINA SidebarPane.transition : push
+                        // 300 ms ease-in-out entre onglets.
+                        private property <length> push: 24px;
+                        private property <float> fade: 0;
+                        init => { self.push = 0px; self.fade = 1; }
+                        animate push { duration: Design.anim-tab; easing: ease-in-out; }
+                        animate fade { duration: Design.anim-tab; easing: ease-in-out; }
+                        opacity: self.fade;
                         ListView {
+                            x: parent.push;
                             width: parent.width; height: parent.height;
                             for label[i] in root.chapter-labels: ChapterRow {
                                 label: label;
@@ -2306,7 +2375,10 @@ export component AppWindow inherits Window {
             // film ; dockée 600 max pendant le film, contrôles
             // flexibles : rien ne peut déborder à droite.
             if root.section == "settings": Rectangle {
-                x: parent.width - root.panel-w; width: root.panel-w;
+                private property <length> slide: root.panel-w;
+                init => { self.slide = 0px; }
+                animate slide { duration: Design.anim-panel; easing: ease-in; }
+                x: parent.width - root.panel-w + self.slide; width: root.panel-w;
                 y: 0px; height: parent.height;
                 background: #070b12f5;
                 border-width: root.playing ? 1px : 0px;
@@ -2330,6 +2402,7 @@ export component AppWindow inherits Window {
                         spacing: 18px;
                         PanelNav {
                             playing: root.playing; section: root.section;
+                            nav-scale: max(0.6, min(1, (root.panel-w - 64px) / 450px));
                             select(name) => { root.select-section(name); }
                         }
                         Text {
@@ -2427,6 +2500,15 @@ export component AppWindow inherits Window {
                                 SettingsSwitch {
                                     on: root.always-on-top-enabled;
                                     toggled => { root.setting-action("always-on-top"); }
+                                }
+                            }
+                            SettingsSeparator { }
+                            HorizontalLayout {
+                                height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
+                                SettingsLabel { label: "Animations"; detail: "Durées IINA, coupables"; }
+                                SettingsSwitch {
+                                    on: root.animations-enabled;
+                                    toggled => { root.setting-action("animations"); }
                                 }
                             }
                             SettingsSeparator { }
@@ -2898,7 +2980,10 @@ export component AppWindow inherits Window {
             // curseur (pilule) ou le % fixe (coque) parle seul :
             // pas d'OSD en double (écran 7).
             if root.playing && root.volume-label != ""
-                && !root.volume-thumb-dragging: Rectangle {
+                && !root.volume-thumb-dragging
+                && !root.shell-volume-open: Rectangle {
+                opacity: root.osd-visible ? 1 : 0;
+                animate opacity { duration: root.osd-visible ? 0ms : Design.anim-osd-out; easing: ease-out; }
                 width: min(root.music-mode || root.mini-mode
                         ? parent.width - 16px : root.pill-w,
                     max(150px, osd-text.preferred-width + 36px));

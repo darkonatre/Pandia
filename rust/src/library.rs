@@ -600,6 +600,8 @@ pub struct Store {
     pub wheel_action: String,
     pub double_click_action: String,
     pub always_on_top: bool,
+    /// Animations interface (IINA : désactivables, durées à 0).
+    pub animations: bool,
     pub aspect_ratio: String,
     pub secondary_subtitles: bool,
     /// Image avancée 0.6.1 persistée, validée par logic.
@@ -623,6 +625,7 @@ impl Default for Store {
             wheel_action: "volume".to_string(),
             double_click_action: "fullscreen".to_string(),
             always_on_top: false,
+            animations: true,
             aspect_ratio: "auto".to_string(),
             secondary_subtitles: false,
             image: logic::ImageSettings::default(),
@@ -873,7 +876,7 @@ impl Store {
             })
             .collect();
         format!(
-            "{{\"library_dir\":{},\"favorites\":[{}],\"resume\":[{}],\"history\":[{}],\"playlist\":[{}],\"playlist_original\":[{}],\"playlist_loop\":{},\"delays\":[{}],\"thumbnails\":{},\"poster_search\":{},\"subtitle_scale\":{},\"wheel_action\":{},\"double_click_action\":{},\"always_on_top\":{},\"aspect_ratio\":{},\"secondary_subtitles\":{},\"image\":{{\"brightness\":{},\"contrast\":{},\"saturation\":{},\"gamma\":{},\"sharpness\":{},\"tone_mapping\":{}}}}}\n",
+            "{{\"library_dir\":{},\"favorites\":[{}],\"resume\":[{}],\"history\":[{}],\"playlist\":[{}],\"playlist_original\":[{}],\"playlist_loop\":{},\"delays\":[{}],\"thumbnails\":{},\"poster_search\":{},\"subtitle_scale\":{},\"wheel_action\":{},\"double_click_action\":{},\"always_on_top\":{},\"animations\":{},\"aspect_ratio\":{},\"secondary_subtitles\":{},\"image\":{{\"brightness\":{},\"contrast\":{},\"saturation\":{},\"gamma\":{},\"sharpness\":{},\"tone_mapping\":{}}}}}\n",
             library_dir,
             favorites.join(","),
             resume.join(","),
@@ -888,6 +891,7 @@ impl Store {
             json_string(logic::valid_wheel_action(&self.wheel_action)),
             json_string(logic::valid_double_click_action(&self.double_click_action)),
             self.always_on_top,
+            self.animations,
             json_string(logic::valid_aspect_ratio(&self.aspect_ratio)),
             self.secondary_subtitles,
             self.image.sanitized().brightness,
@@ -992,6 +996,7 @@ impl Store {
             store.double_click_action = logic::valid_double_click_action(v).to_string();
         }
         if let Some(Json::Bool(v)) = value.get("always_on_top") { store.always_on_top = *v; }
+        if let Some(Json::Bool(v)) = value.get("animations") { store.animations = *v; }
         if let Some(Json::String(v)) = value.get("aspect_ratio") {
             store.aspect_ratio = logic::valid_aspect_ratio(v).to_string();
         }

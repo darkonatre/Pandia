@@ -1,12 +1,27 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 17 décembre 2026 (0.8.2 barre de rêve poussée après validation de Redouane à 12 h 36, audit conseil 9,1/10, test chez lui en attente ; 0.8.1 correction proportionnelle poussée après validation de Redouane à 11 h 47, audit conseil 9,0/10, test chez lui en attente ; 0.8.0 poussée 25c3a97 testée trop petite chez Redouane ; 0.7.9 lecteur unique poussée après validation de Redouane à 05 h 59 malgré audit conseil ~8,6/10 sans bloquant code (porte 9 plafonnée par rendu Windows non prouvé), test chez lui en attente, puis test 6 Animations rappelé ; 0.7.8 poussée, testée chez Redouane : accueil épuré, animations et Échap validés, tête distante `e7585ad`)
+Dernière mise à jour : 17 décembre 2026 (avis visuels 0.8.2 vs IINA consignés à 12 h 55, décision Redouane : s'approcher le plus d'IINA, barre de rêve non prioritaire, arrêt, rien coder avant reprise ; 0.8.2 barre de rêve poussée après validation de Redouane à 12 h 36, audit conseil 9,1/10, test chez lui en attente ; 0.8.1 correction proportionnelle poussée après validation de Redouane à 11 h 47, audit conseil 9,0/10, test chez lui en attente ; 0.8.0 poussée 25c3a97 testée trop petite chez Redouane ; 0.7.9 lecteur unique poussée après validation de Redouane à 05 h 59 malgré audit conseil ~8,6/10 sans bloquant code (porte 9 plafonnée par rendu Windows non prouvé), test chez lui en attente, puis test 6 Animations rappelé ; 0.7.8 poussée, testée chez Redouane : accueil épuré, animations et Échap validés, tête distante `e7585ad`)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
 ---
+
+## Avis visuels 0.8.2 vs IINA (images internet) et décision de Redouane — 17 décembre 2026, 12 h 48–12 h 55, arrêt, rien coder avant reprise
+
+- Redouane a envoyé trois captures de la 0.8.2 installée chez lui (accueil, film avec barre, panneau Bibliothèque) en demandant si on se rapprochait d'IINA macOS en taille et proportions, comparaison aux images d'IINA sur internet, pas au code. Puis il a demandé l'avis bref des autres IA du conseil, résumé de chacune.
+- **Avis de Muse** : sensation Mac oui, proportions IINA non. Lisibilité et proportions générales dans l'esprit Mac, éléments aérés, vidéo bord à bord ; mais barre Pandia plus grosse que celle d'IINA (~48 % de la largeur de la fenêtre contre ~30 % chez IINA) ; accueil IINA = petite fenêtre compacte, pas une composition centrée dans un grand vide noir plein écran ; panneau IINA = liste, Pandia = affiches en grille.
+- **Gemini** (accueil) : pas proche — bloc central isolé dans un vaste vide noir plein écran, alors qu'IINA est une petite fenêtre compacte ajustée à son contenu.
+- **Groq** (barre) : proportions différentes — barre Pandia massive à ~48 % de la largeur contre ~30 % chez IINA.
+- **Cohere** (panneau) : panneau Pandia plus large (~24 % contre ~20 % chez IINA), mise en page moins proche.
+- **OpenRouter** (proportions) : barre ~48 % + panneau ~24 % dans le vide noir contre barre ~30 % et sidebars résorbables chez IINA — Pandia plus densifié, IINA plus épuré.
+- **Kilo** (verdict) : pas proche — barre ~48 % vs ~30 %, accueil centré dans le noir, panneau fixe, alors qu'IINA est bord à bord avec sidebars redimensionnables.
+- **Manus 2.0 Lite** (synthèse web) : plutôt éloigné — Pandia plein écran très vide, contrôles surdimensionnés, panneau massif ; IINA fenêtre compacte, vidéo dominante, commandes discrètes.
+- NVIDIA sans réponse (timeout), Z.AI HTTP 429 arrêté et transféré ; aucun paiement.
+- **Consensus honnête : sensation Mac oui, proportions IINA non.**
+- **Décision de Redouane le 17 décembre 2026 à 12 h 55** : ce n'est pas parce que c'est sa « barre de rêve » qu'elle est prioritaire ; il veut qu'on s'approche le plus d'IINA. Muse et le conseil disent que ce n'est pas le cas en proportions : à la reprise, suivre ces avis (accueil petite fenêtre compacte plutôt que vide plein écran, barre ramenée vers la proportion IINA ~30 %, panneau plus proche des listes/sidebars IINA) plutôt que garder la barre de rêve 0.8.2 telle quelle. Avis consignés ici sur GitHub pour ne pas les oublier.
+- **Redouane s'arrête le 17 décembre 2026 à 12 h 55. Rien coder avant sa reprise et son accord explicite.** Documentation seule poussée pour cette section, aucun code, aucune nouvelle version.
 
 ## 0.8.2 barre de rêve poussée, test chez Redouane en attente — 17 décembre 2026, image de référence validée à 12 h 08, push validé à 12 h 36, audit conseil 9,1/10 aucun bloquant
 

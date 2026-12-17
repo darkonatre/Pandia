@@ -1,0 +1,649 @@
+// Prototype 0B lecteur neuf — composition vidéo + barre OSC
+// proportion IINA (460 × k), bleu Pandia #3b9bff, panda détouré.
+// Glyphes redessinés en formes Slint originales, aucun asset
+// Apple/IINA.
+
+export component App inherits Window {
+    title: "Pandia (neuf — prototype 0B)";
+    preferred-width: 1280px;
+    preferred-height: 720px;
+    background: transparent;
+
+    in-out property <bool> has-media: false;
+    in-out property <bool> paused: true;
+    in-out property <bool> osc-visible: true;
+    in-out property <string> media-title: "";
+    in-out property <string> notice: "";
+    in-out property <string> metrics-line: "";
+    in-out property <float> progress: 0;
+    in-out property <string> pos-label: "0:00";
+    in-out property <string> dur-label: "0:00";
+    in-out property <float> volume: 100;
+    in-out property <float> k: 1.0;
+    in-out property <bool> animations-enabled: true;
+    in-out property <float> speed: 1.0;
+    in-out property <bool> audio-only: false;
+    in-out property <bool> drop-hover: false;
+    in-out property <[string]> recent-titles: [];
+    in-out property <string> resume-label: "";
+    in-out property <bool> url-open: false;
+    // Panneaux façon IINA : 0 aucun, 1 playlist/chapitres,
+    // 2 réglages rapides, 3 historique, 4 Réglages 11 pages.
+    in-out property <int> panel: 0;
+    in-out property <string> panel-title: "";
+    in-out property <[string]> panel-items: [];
+    in-out property <[string]> panel-tabs: [];
+    in-out property <int> panel-tab: 0;
+    in-out property <bool> menu-open: false;
+    in-out property <string> menu-title: "";
+    in-out property <[string]> menu-items: [];
+    in-out property <bool> mini-mode: false;
+    property <duration> fade-dur: root.animations-enabled ? 250ms : 0ms;
+
+    callback open-file();
+    callback toggle-pause();
+    callback seek-fraction(float);
+    callback seek-rel(float);
+    callback set-volume(float);
+    callback toggle-fullscreen();
+    callback pointer-activity();
+    callback tool-clicked(string);
+    callback key-action(string);
+    callback open-recent(int);
+    callback open-url(string);
+    callback resume-last();
+    callback panel-item(int);
+    callback panel-tab-clicked(int);
+    callback menu-family(string);
+    callback menu-item(int);
+    callback close-panel();
+
+    FocusScope {
+        key-pressed(event) => {
+            if (event.text == " ") { root.key-action("pause"); return accept; }
+            if (event.text == "o" || event.text == "O") { root.key-action("open"); return accept; }
+            if (event.text == "f" || event.text == "F") { root.key-action("fullscreen"); return accept; }
+            if (event.text == Key.LeftArrow) { root.key-action("back"); return accept; }
+            if (event.text == Key.RightArrow) { root.key-action("forward"); return accept; }
+            if (event.text == Key.UpArrow) { root.key-action("vol-up"); return accept; }
+            if (event.text == Key.DownArrow) { root.key-action("vol-down"); return accept; }
+            if (event.text == Key.Escape) { root.key-action("escape"); return accept; }
+            if (event.text == "m" || event.text == "M") { root.key-action("mute"); return accept; }
+            if (event.text == "[") { root.key-action("speed-down"); return accept; }
+            if (event.text == "]") { root.key-action("speed-up"); return accept; }
+            if (event.text == "=") { root.key-action("speed-reset"); return accept; }
+            if (event.text == "p" || event.text == "P") { root.key-action("mini"); return accept; }
+            if (event.text == "h" || event.text == "H") { root.key-action("history"); return accept; }
+            if (event.text == ",") { root.key-action("settings"); return accept; }
+            if (event.text == "l" || event.text == "L") { root.key-action("playlist"); return accept; }
+            if (event.text == "s" || event.text == "S") { root.key-action("screenshot"); return accept; }
+            return reject;
+        }
+    }
+
+    // Accueil IINA : fenêtre 560x440 (redimensionnée côté
+    // Rust), padding 32, en-tête icône 68 + titre 20 gras +
+    // version 13, boutons Ouvrir à droite, récents lignes 32.
+    if !root.has-media: Rectangle {
+        background: #10141c;
+        border-width: root.drop-hover ? 3px : 0px;
+        border-color: #3b9bff;
+        VerticalLayout {
+            x: 32px; y: 24px;
+            width: parent.width - 64px;
+            height: parent.height - 48px;
+            spacing: 12px;
+            HorizontalLayout {
+                height: 68px;
+                spacing: 14px;
+                Image {
+                    source: @image-url("../../rust/assets/panda_transparent.png");
+                    width: 68px; height: 68px;
+                    image-fit: contain;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text { text: "Pandia"; font-size: 20px; font-weight: 700; color: white; }
+                    Text { text: "Neuf 0.1.0 — façon IINA 1.5.2"; font-size: 13px; color: #93a3b8; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Rectangle {
+                        width: 170px; height: 32px; border-radius: 8px;
+                        background: open-touch.pressed ? #2f86e0 : #3b9bff;
+                        Text { text: "Ouvrir un fichier…"; color: white; font-size: 13px; font-weight: 600;
+                               horizontal-alignment: center; vertical-alignment: center; }
+                        open-touch := TouchArea { clicked => { root.open-file(); } }
+                    }
+                    Rectangle {
+                        width: 170px; height: 32px; border-radius: 8px;
+                        background: url-touch.has-hover ? #ffffff26 : #ffffff14;
+                        Text { text: "Ouvrir une adresse…"; color: white; font-size: 13px;
+                               horizontal-alignment: center; vertical-alignment: center; }
+                        url-touch := TouchArea { clicked => { root.url-open = true; } }
+                    }
+                }
+            }
+            if root.resume-label != "": Rectangle {
+                height: 36px; border-radius: 8px;
+                background: resume-touch.has-hover ? #ffffff26 : #ffffff14;
+                Text { x: 12px; width: parent.width - 24px; text: root.resume-label;
+                       font-size: 13px; color: white; vertical-alignment: center; overflow: elide; }
+                resume-touch := TouchArea { clicked => { root.resume-last(); } }
+            }
+            Text { text: "Récents"; font-size: 13px; font-weight: 700; color: #93a3b8; }
+            Flickable {
+                vertical-stretch: 1;
+                content-height: root.recent-titles.length * 32px;
+                VerticalLayout {
+                    alignment: start;
+                    for title[i] in root.recent-titles: Rectangle {
+                        height: 32px; border-radius: 4px;
+                        background: row-touch.has-hover ? #ffffff1f : transparent;
+                        HorizontalLayout {
+                            x: 8px; width: parent.width - 16px; spacing: 10px;
+                            Text { text: "▶"; font-size: 11px; color: #3b9bff; vertical-alignment: center; }
+                            Text { text: title; font-size: 13px; color: white;
+                                   vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                        }
+                        row-touch := TouchArea { clicked => { root.open-recent(i); } }
+                    }
+                }
+            }
+            if root.recent-titles.length == 0: Text {
+                text: "Glissez un film ici, ou ouvrez un fichier.";
+                font-size: 12px; color: #93a3b8; horizontal-alignment: center;
+            }
+            if root.notice != "": Text {
+                text: root.notice; font-size: 12px; color: #ff5a76;
+                horizontal-alignment: center; wrap: word-wrap;
+            }
+        }
+        if root.url-open: Rectangle {
+            background: #10141ce6;
+            VerticalLayout {
+                alignment: center; spacing: 12px;
+                HorizontalLayout { alignment: center;
+                    Text { text: "Ouvrir une adresse"; font-size: 14px; font-weight: 700; color: white; } }
+                HorizontalLayout { alignment: center;
+                    Rectangle {
+                        width: 420px; height: 36px; border-radius: 8px;
+                        background: #ffffff14; border-width: 1px; border-color: #3b9bff;
+                        url-input := TextInput {
+                            x: 10px; width: parent.width - 20px;
+                            font-size: 13px; color: white; vertical-alignment: center;
+                            accepted => { root.url-open = false; root.open-url(self.text); }
+                        }
+                    }
+                }
+                HorizontalLayout { alignment: center; spacing: 10px;
+                    Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #ffffff14;
+                        Text { text: "Annuler"; color: white; font-size: 13px;
+                               horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea { clicked => { root.url-open = false; } } }
+                    Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #3b9bff;
+                        Text { text: "Ouvrir"; color: white; font-size: 13px; font-weight: 600;
+                               horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea { clicked => { root.url-open = false; root.open-url(url-input.text); } } }
+                }
+            }
+        }
+    }
+
+    // Audio seul : pochette/panda au centre (lecteur unique).
+    if root.has-media && root.audio-only: Rectangle {
+        background: #10141c;
+        VerticalLayout {
+            alignment: center; spacing: 16px;
+            HorizontalLayout { alignment: center;
+                Image { source: @image-url("../../rust/assets/panda_transparent.png");
+                        width: 260px; height: 260px; image-fit: contain; } }
+            Text { text: root.media-title; font-size: 14px; font-weight: 700; color: white;
+                   horizontal-alignment: center; overflow: elide; }
+        }
+    }
+
+    // Clic vidéo = pause, survol = OSC visible
+    if root.has-media: TouchArea {
+        x: 0;
+        y: 40px * root.k;
+        width: parent.width;
+        height: parent.height - 40px * root.k;
+        clicked => { root.toggle-pause(); }
+        double-clicked => { root.toggle-fullscreen(); }
+        moved => { root.pointer-activity(); }
+    }
+
+    // Titre fin 40 × k, fondu 250 ms.
+    if root.has-media: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: 40px * root.k;
+        background: #10141c99;
+        opacity: root.osc-visible ? 1 : 0;
+        animate opacity { duration: root.fade-dur; easing: ease-out; }
+        Text {
+            x: 16px * root.k;
+            width: parent.width - 32px * root.k;
+            text: root.media-title;
+            font-size: 13px * root.k;
+            color: white;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.speed != 1.0: Text {
+            x: parent.width - 76px * root.k;
+            width: 60px * root.k;
+            text: root.speed + "×";
+            font-size: 11px * root.k;
+            color: #93a3b8;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+
+    // Barre OSC flottante : cible 460 × k, rayon 12, bas 10 %.
+    if root.has-media: Rectangle {
+        width: min(460px * root.k, parent.width - 32px);
+        height: 67px * root.k;
+        x: (parent.width - self.width) / 2;
+        y: parent.height * 0.9 - self.height;
+        border-radius: 12px * root.k;
+        background: #10141cc7;
+        border-width: 1px;
+        border-color: #ffffff2e;
+        opacity: root.osc-visible ? 1 : 0;
+        animate opacity { duration: root.fade-dur; easing: ease-out; }
+        TouchArea { moved => { root.pointer-activity(); } }
+
+        // Rangée transport
+        HorizontalLayout {
+            x: 12px * root.k;
+            y: 8px * root.k;
+            width: parent.width - 24px * root.k;
+            height: 30px * root.k;
+            spacing: 0px;
+
+            // Volume : pastille + piste 70 × k
+            Rectangle {
+                width: 108px * root.k;
+                height: parent.height;
+                Path {
+                    x: 2px * root.k;
+                    y: (parent.height - 16px * root.k) / 2;
+                    width: 20px * root.k;
+                    height: 16px * root.k;
+                    viewbox-width: 20;
+                    viewbox-height: 16;
+                    fill: white;
+                    commands: "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11 M 14.5 3.5 Q 18 8 14.5 12.5";
+                    stroke: white;
+                    stroke-width: 1.4px;
+                }
+                Rectangle {
+                    x: 30px * root.k;
+                    y: (parent.height - 4px * root.k) / 2;
+                    width: 70px * root.k;
+                    height: 4px * root.k;
+                    border-radius: 2px * root.k;
+                    background: #ffffff33;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * min(root.volume, 100) / 100;
+                        height: parent.height;
+                        border-radius: parent.border-radius;
+                        background: white;
+                    }
+                    Rectangle {
+                        x: parent.width * min(root.volume, 100) / 100 - 5px * root.k;
+                        y: (parent.height - 10px * root.k) / 2;
+                        width: 10px * root.k;
+                        height: 10px * root.k;
+                        border-radius: 5px * root.k;
+                        background: white;
+                    }
+                    vol-touch := TouchArea {
+                        clicked => {
+                            root.set-volume(max(0, min(130, self.mouse-x / self.width * 100)));
+                        }
+                        moved => {
+                            if (self.pressed) {
+                                root.set-volume(max(0, min(130, self.mouse-x / self.width * 100)));
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            // Centre relevé cahier : 120 × k (3 × 24, écarts 24),
+            // glyphes redessinés en formes originales.
+            HorizontalLayout {
+                width: 120px * root.k;
+                height: parent.height;
+                spacing: 24px * root.k;
+                Rectangle {
+                    width: 24px * root.k;
+                    height: parent.height;
+                    border-radius: 12px * root.k;
+                    background: back-touch.has-hover ? #ffffff1f : transparent;
+                    Path {
+                        x: 1px * root.k; y: (parent.height - 14px * root.k) / 2;
+                        width: 22px * root.k; height: 14px * root.k;
+                        viewbox-width: 22; viewbox-height: 14; fill: white;
+                        commands: "M 3 1 L 6 1 L 6 13 L 3 13 Z M 20 1 L 8 7 L 20 13 Z";
+                    }
+                    back-touch := TouchArea { clicked => { root.key-action("prev"); } }
+                }
+                Rectangle {
+                    width: 24px * root.k;
+                    height: parent.height;
+                    border-radius: 12px * root.k;
+                    background: play-touch.has-hover ? #ffffff1f : transparent;
+                    if root.paused: Path {
+                        x: 5px * root.k; y: (parent.height - 18px * root.k) / 2;
+                        width: 15px * root.k; height: 18px * root.k;
+                        viewbox-width: 15; viewbox-height: 18; fill: white;
+                        commands: "M 1 1 L 14 9 L 1 17 Z";
+                    }
+                    if !root.paused: Rectangle {
+                        x: 5px * root.k; y: (parent.height - 18px * root.k) / 2;
+                        width: 5px * root.k; height: 18px * root.k;
+                        border-radius: 1px; background: white;
+                    }
+                    if !root.paused: Rectangle {
+                        x: 14px * root.k; y: (parent.height - 18px * root.k) / 2;
+                        width: 5px * root.k; height: 18px * root.k;
+                        border-radius: 1px; background: white;
+                    }
+                    play-touch := TouchArea { clicked => { root.toggle-pause(); } }
+                }
+                Rectangle {
+                    width: 24px * root.k;
+                    height: parent.height;
+                    border-radius: 12px * root.k;
+                    background: fwd-touch.has-hover ? #ffffff1f : transparent;
+                    Path {
+                        x: 1px * root.k; y: (parent.height - 14px * root.k) / 2;
+                        width: 22px * root.k; height: 14px * root.k;
+                        viewbox-width: 22; viewbox-height: 14; fill: white;
+                        commands: "M 2 1 L 14 7 L 2 13 Z M 16 1 L 19 1 L 19 13 L 16 13 Z";
+                    }
+                    fwd-touch := TouchArea { clicked => { root.key-action("next"); } }
+                }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            // Outils relevés cahier : 96 × k (4 × 24) —
+            // PiP / playlist / réglages rapides / plein écran.
+            // Les trois premiers arrivent aux morceaux suivants
+            // (notice honnête au clic, pas de bouton factice).
+            HorizontalLayout {
+                width: 96px * root.k;
+                height: parent.height;
+                spacing: 0px;
+                Rectangle {
+                    width: 24px * root.k; height: parent.height;
+                    border-radius: 12px * root.k;
+                    background: pip-touch.has-hover ? #ffffff1f : transparent;
+                    Rectangle {
+                        x: 3px * root.k; y: (parent.height - 13px * root.k) / 2;
+                        width: 18px * root.k; height: 13px * root.k;
+                        border-width: 1.5px; border-color: white; border-radius: 2px;
+                        Rectangle {
+                            x: parent.width - 8px * root.k;
+                            y: parent.height - 6px * root.k;
+                            width: 6px * root.k; height: 4px * root.k;
+                            background: white; border-radius: 1px;
+                        }
+                    }
+                    pip-touch := TouchArea { clicked => { root.tool-clicked("pip"); } }
+                }
+                Rectangle {
+                    width: 24px * root.k; height: parent.height;
+                    border-radius: 12px * root.k;
+                    background: list-touch.has-hover ? #ffffff1f : transparent;
+                    Path {
+                        x: 4px * root.k; y: (parent.height - 14px * root.k) / 2;
+                        width: 16px * root.k; height: 14px * root.k;
+                        viewbox-width: 16; viewbox-height: 14;
+                        stroke: white; stroke-width: 1.8px;
+                        commands: "M 1 2 L 15 2 M 1 7 L 15 7 M 1 12 L 9 12";
+                    }
+                    list-touch := TouchArea { clicked => { root.tool-clicked("playlist"); } }
+                }
+                Rectangle {
+                    width: 24px * root.k; height: parent.height;
+                    border-radius: 12px * root.k;
+                    background: gear-touch.has-hover ? #ffffff1f : transparent;
+                    Path {
+                        x: 4px * root.k; y: (parent.height - 16px * root.k) / 2;
+                        width: 16px * root.k; height: 16px * root.k;
+                        viewbox-width: 16; viewbox-height: 16;
+                        stroke: white; stroke-width: 1.6px;
+                        commands: "M 8 1 L 8 4 M 8 12 L 8 15 M 1 8 L 4 8 M 12 8 L 15 8 M 3 3 L 5 5 M 11 11 L 13 13 M 13 3 L 11 5 M 5 11 L 3 13";
+                    }
+                    Rectangle {
+                        x: (parent.width - 7px * root.k) / 2;
+                        y: (parent.height - 7px * root.k) / 2;
+                        width: 7px * root.k; height: 7px * root.k;
+                        border-width: 1.6px; border-color: white;
+                        border-radius: 3.5px * root.k;
+                    }
+                    gear-touch := TouchArea { clicked => { root.tool-clicked("quick"); } }
+                }
+                Rectangle {
+                    width: 24px * root.k; height: parent.height;
+                    border-radius: 12px * root.k;
+                    background: fs-touch.has-hover ? #ffffff1f : transparent;
+                    Path {
+                        x: 4px * root.k; y: (parent.height - 16px * root.k) / 2;
+                        width: 16px * root.k; height: 16px * root.k;
+                        viewbox-width: 16; viewbox-height: 16;
+                        stroke: white; stroke-width: 1.8px;
+                        commands: "M 1 6 L 1 1 L 6 1 M 10 1 L 15 1 L 15 6 M 15 10 L 15 15 L 10 15 M 6 15 L 1 15 L 1 10";
+                    }
+                    fs-touch := TouchArea { clicked => { root.toggle-fullscreen(); } }
+                }
+            }
+        }
+
+        // Rangée progression : temps / timeline / durée
+        HorizontalLayout {
+            x: 12px * root.k;
+            y: parent.height - 24px * root.k;
+            width: parent.width - 24px * root.k;
+            height: 16px * root.k;
+            spacing: 8px * root.k;
+            Text {
+                width: 46px * root.k;
+                text: root.pos-label;
+                font-size: 11px * root.k;
+                font-family: "Consolas, DejaVu Sans Mono, monospace";
+                color: #93a3b8;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                height: parent.height;
+                Rectangle {
+                    y: (parent.height - 3px * root.k) / 2;
+                    width: parent.width;
+                    height: 3px * root.k;
+                    border-radius: 2px * root.k;
+                    background: #ffffff33;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * root.progress;
+                        height: parent.height;
+                        border-radius: parent.border-radius;
+                        background: #3b9bff;
+                    }
+                }
+                Rectangle {
+                    x: parent.width * root.progress - 2px * root.k;
+                    y: (parent.height - 12px * root.k) / 2;
+                    width: 4px * root.k;
+                    height: 12px * root.k;
+                    border-radius: 2px * root.k;
+                    background: white;
+                }
+                seek-touch := TouchArea {
+                    clicked => {
+                        root.seek-fraction(max(0, min(1, self.mouse-x / self.width)));
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            root.seek-fraction(max(0, min(1, self.mouse-x / self.width)));
+                        }
+                    }
+                }
+            }
+            Text {
+                width: 46px * root.k;
+                text: root.dur-label;
+                font-size: 11px * root.k;
+                font-family: "Consolas, DejaVu Sans Mono, monospace";
+                color: #93a3b8;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // OSC masqué : ses zones invisibles ne doivent pas voler
+    // les clics vidéo.
+    if root.has-media && !root.osc-visible: TouchArea {
+        x: (parent.width - min(460px * root.k, parent.width - 32px)) / 2;
+        y: parent.height * 0.9 - 67px * root.k;
+        width: min(460px * root.k, parent.width - 32px);
+        height: 67px * root.k;
+        clicked => { root.toggle-pause(); }
+        moved => { root.pointer-activity(); }
+    }
+
+    // OSD : notice sous le titre, texte 20 × k, rayon 16
+    if root.has-media && root.notice != "": Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 48px * root.k;
+        width: min(parent.width - 64px, 560px * root.k);
+        height: 44px * root.k;
+        border-radius: 16px * root.k;
+        background: #10141cc7;
+        Text {
+            text: root.notice;
+            font-size: 14px * root.k;
+            color: white;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+
+
+    // Barre de menus dans la fenêtre (adaptation Windows des
+    // menus IINA : mêmes familles FR, coches/grisés côté Rust).
+    if root.has-media && root.osc-visible: Rectangle {
+        x: 0; y: 40px * root.k; width: parent.width; height: 28px * root.k;
+        background: #10141c99;
+        HorizontalLayout {
+            x: 12px * root.k; spacing: 4px * root.k; alignment: start;
+            for fam in ["Pandia", "Fichier", "Lecture", "Vidéo", "Audio", "Sous-titres", "Fenêtre", "Aide"]: Rectangle {
+                width: 86px * root.k; height: parent.height; border-radius: 6px;
+                background: fam-touch.has-hover ? #ffffff26 : transparent;
+                Text { text: fam; font-size: 12px * root.k; color: white;
+                       horizontal-alignment: center; vertical-alignment: center; }
+                fam-touch := TouchArea { clicked => { root.menu-family(fam); } }
+            }
+        }
+    }
+    if root.menu-open: Rectangle {
+        x: 12px * root.k; y: 68px * root.k;
+        width: 340px * root.k;
+        height: min(parent.height - 90px * root.k, 36px + root.menu-items.length * 30px * root.k);
+        border-radius: 12px; background: #171d28f2;
+        border-width: 1px; border-color: #ffffff2e;
+        VerticalLayout {
+            x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px; spacing: 2px;
+            Text { text: root.menu-title; font-size: 13px; font-weight: 700; color: #3b9bff; height: 24px; }
+            Flickable {
+                vertical-stretch: 1;
+                content-height: root.menu-items.length * 30px * root.k;
+                VerticalLayout { alignment: start;
+                    for item[i] in root.menu-items: Rectangle {
+                        height: 30px * root.k; border-radius: 6px;
+                        background: mi-touch.has-hover ? #ffffff1f : transparent;
+                        Text { x: 10px; width: parent.width - 20px; text: item;
+                               font-size: 12px * root.k; color: white;
+                               vertical-alignment: center; overflow: elide; }
+                        mi-touch := TouchArea { clicked => { root.menu-item(i); } }
+                    }
+                }
+            }
+        }
+    }
+
+    // Sidebar droite 360 (300-500 côté réglages), onglets en
+    // pilule, lignes 30/40, glissement 240 ms.
+    if root.panel != 0: Rectangle {
+        x: parent.width - self.width; y: 0;
+        width: min(360px * root.k, parent.width * 0.9);
+        height: parent.height;
+        background: #141a24f2;
+        border-width: 1px; border-color: #ffffff2e;
+        animate x { duration: root.animations-enabled ? 240ms : 0ms; easing: ease-in; }
+        VerticalLayout {
+            x: 16px; y: 14px; width: parent.width - 32px; height: parent.height - 28px; spacing: 10px;
+            HorizontalLayout { height: 32px; spacing: 8px;
+                Text { text: root.panel-title; font-size: 14px; font-weight: 700; color: white;
+                       vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                Rectangle { width: 32px; height: 32px; border-radius: 16px; background: #ffffff14;
+                    Text { text: "✕"; color: white; font-size: 13px;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { clicked => { root.close-panel(); } } }
+            }
+            if root.panel-tabs.length > 0: HorizontalLayout { height: 32px; spacing: 6px;
+                for tab[i] in root.panel-tabs: Rectangle {
+                    horizontal-stretch: 1; height: 32px; border-radius: 16px;
+                    background: i == root.panel-tab ? #3b9bff : #ffffff14;
+                    Text { text: tab; font-size: 11px; color: white;
+                           horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                    TouchArea { clicked => { root.panel-tab-clicked(i); } }
+                }
+            }
+            Flickable {
+                vertical-stretch: 1;
+                content-height: root.panel-items.length * 36px;
+                VerticalLayout { alignment: start; spacing: 2px;
+                    for item[i] in root.panel-items: Rectangle {
+                        height: 34px; border-radius: 8px;
+                        background: pi-touch.has-hover ? #ffffff1f : #ffffff0d;
+                        Text { x: 10px; width: parent.width - 20px; text: item;
+                               font-size: 12px; color: white;
+                               vertical-alignment: center; overflow: elide; }
+                        pi-touch := TouchArea { clicked => { root.panel-item(i); } }
+                    }
+                }
+            }
+            if root.panel-items.length == 0: Text {
+                text: "Rien ici pour l’instant."; font-size: 12px; color: #93a3b8;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    // Mesures prototype (coin bas-gauche, discret)
+    if root.metrics-line != "": Text {
+        x: 10px;
+        y: parent.height - 22px;
+        text: root.metrics-line;
+        font-size: 11px;
+        color: #ffffff99;
+    }
+}

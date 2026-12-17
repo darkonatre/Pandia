@@ -1,0 +1,39 @@
+//! Fondations du lecteur neuf Pandia façon IINA.
+//! Prototype 0B : composition vidéo libmpv sous Slint.
+
+pub mod actions;
+pub mod events;
+pub mod history;
+pub mod install;
+pub mod menus;
+pub mod panels;
+pub mod layout;
+pub mod metrics;
+pub mod mpv;
+pub mod settings;
+pub mod state;
+pub mod theme;
+
+pub fn fmt_time(seconds: f64) -> String {
+    if !seconds.is_finite() || seconds < 0.0 {
+        return "0:00".into();
+    }
+    let s = seconds as u64;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn temps() {
+        assert_eq!(fmt_time(0.0), "0:00");
+        assert_eq!(fmt_time(65.0), "1:05");
+        assert_eq!(fmt_time(3661.0), "1:01:01");
+        assert_eq!(fmt_time(f64::NAN), "0:00");
+    }
+}

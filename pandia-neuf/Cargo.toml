@@ -1,0 +1,27 @@
+[package]
+name = "pandia-neuf"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Lecteur neuf Pandia façon IINA — prototype 0B composition vidéo (local, non distribué)"
+build = "build.rs"
+
+[dependencies]
+slint = { version = "1.9", default-features = false, features = [
+    "std",
+    "backend-winit",
+    "renderer-femtovg",
+    "compat-1-2",
+    "unstable-winit-030",
+] }
+libloading = "0.8"
+rfd = "0.15"
+
+[build-dependencies]
+slint-build = "1.9"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

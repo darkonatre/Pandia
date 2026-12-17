@@ -1,0 +1,63 @@
+# Ressemblance IINA 1.5.2 — grille honnête
+
+Règle Redouane (17 déc. 2026, 14:47–14:49) : priorité
+absolue ressembler à IINA **dernière version 1.5.2**, viser
+90–95–98 %, 99,9 % voire 100 si possible, tout le logiciel :
+menus, lancement, installation, mises à jour. À chaque push
+futur, annoncer le % de ressemblance **mesuré par cette
+grille, jamais gonflé**. Optimisation RAM/CPU à la fin
+seulement (32 Go RAM, grosse carte graphique) : totale
+d'abord.
+
+## Méthode
+
+Chaque catégorie est notée 0–100 % contre le cahier
+`docs/design-iina/` (9,2/10) : élément présent et conforme
+= plein, présent mais différent = moitié, absent = 0.
+Le % global = moyenne pondérée ci-dessous. Un élément non
+prouvé chez Redouane (rendu Windows) compte au maximum à
+moitié tant qu'il n'a pas été vu à l'écran chez lui.
+
+| Catégorie | Poids | Prototype 0B+1 (17 déc.) | Atteignable réaliste Windows |
+|---|---|---|---|
+| Visuel fenêtres + barre OSC + OSD | 25 | 40 % → 10,0 | 92 % → 23,0 |
+| Menus et sous-menus (FR, coches, grisés) | 15 | 5 % → 0,8 | 90 % → 13,5 |
+| Fonctions lecture (pistes, sous-titres, chapitres, playlist, vitesse, capture…) | 20 | 45 % → 9,0 | 95 % → 19,0 |
+| Animations (valeurs IINA) | 10 | 30 % → 3,0 | 95 % → 9,5 |
+| Sidebars + réglages rapides + Réglages 11 pages | 15 | 0 % → 0 | 92 % → 13,8 |
+| Musique / mini / PiP | 5 | 10 % → 0,5 | 90 % → 4,5 |
+| Lancement / installation / mises à jour | 10 | 5 % → 0,5 | 90 % → 9,0 |
+| **Total pondéré** | **100** | **≈ 24 %** | **≈ 92 %** |
+
+## Pourquoi pas 99,9–100 %
+
+Non copiables tels quels sous Windows, quoi qu'on fasse :
+menus système macOS (barre du haut), Liquid Glass macOS 26,
+SF Symbols Apple (redessinés, jamais collés), Live Text,
+Touch Bar / Force Touch, PiP système macOS, intégrations
+Finder/Dock, police SF Pro. Ces écarts plafonnent
+honnêtement vers **92–95 %** avec un travail complet ;
+98–100 % serait un chiffre gonflé, donc refusé.
+
+## Lancement / installation / mises à jour (à construire)
+
+Façon IINA adaptée Windows, dans cet ordre, après parité
+lecture :
+1. Lancement : associations MKV/MP4/MP3 (choix utilisateur,
+   jamais forcées), glisser-déposer, ouvrir avec, reprise,
+   fenêtre accueil 560×440, instance unique.
+2. Installation : installateur Windows propre (dossier
+   programmes, raccourcis, désinstallation), libmpv embarquée,
+   icône panda détouré, aucun droit admin si possible.
+3. Mises à jour : vérification au lancement + manuelle,
+   écran de progression panda bleu, fermeture fiable,
+   rollback — reprendre le protocole prouvé de l'ancien
+   Pandia, canal séparé tant que le neuf n'est pas stable.
+4. À propos / version / notes de version façon IINA.
+
+## Historique des % annoncés
+
+- 17 déc. 2026, prototype 0B+1 local (rien poussé) : **≈ 24 %**.
+  Accueil 560×440 + récents/reprise, barre proportion IINA,
+  OSD, fonctions de base ; menus, sidebars, réglages,
+  musique/mini, installateur : pas encore.

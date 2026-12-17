@@ -8,6 +8,14 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf façon IINA — début poussé pour test, exception 17 décembre 2026 15 h 09
+
+- Redouane a décidé de repartir de zéro (14 h 02-14 h 05) : lecteur neuf copiant IINA 1.5.2 au maximum, **seuls bleu Pandia + panda détouré gardés**, ancien Pandia et tous les anciens de côté en secours, suppression seulement quand le neuf marchera vraiment chez lui et avec son accord. Aucune limite RAM/CPU (14 h 23, 32 Go RAM + RTX 3070), optimisation à la fin du projet. Priorité absolue ressemblance IINA dernière version, viser 99,9 % global (menus, lancement, installation, mises à jour), % de ressemblance annoncé à chaque push, jamais gonflé.
+- Plan lecteur neuf audit conseil 9,0/10 présenté 14 h 21. Prototype 0B + accueil construits en local : ressemblance annoncée **≈ 24 %**, audit global **≈ 4,5/10** au rapport de 15 h 02 (menus/sidebars/réglages/musique/install-update alors absents, aucun rendu Windows prouvé). Redouane avait refusé le push avant 9/10.
+- **Exception test validée par Redouane le 17 décembre 2026 à 15 h 09** : « go tester, on push le début », malgré 24 % / ~4,5/10. Dossier `pandia-neuf/` poussé à côté sur `main`, ancien intact, uniquement pour son test Windows. Le seuil 9/10 reste la règle pour la suite ; ce push n'est pas une validation qualité.
+- Contenu gelé au push : composition vidéo libmpv OpenGL sous Slint, accueil 560×440 récents/reprise/glisser-déposer, barre OSC proportion IINA (584 chez Redouane en 1920), titre fin, OSD, menus FR modèle+interface coches/grisés, sidebar playlist/chapitres, historique, réglages rapides 4 onglets, Réglages 11 pages, musique audio, mini/PiP 300, logique installation/mise à jour + scripts PowerShell dry-run dans `pandia-neuf/packaging/`. Morceaux après 15 h 02 non audités par le conseil. **96 tests verts, 0 warning, `cargo check --target x86_64-pc-windows-gnu` OK ; rendu Windows/DPI non prouvé, test chez Redouane en attente.**
+- Lancement test : `D:\dev\Pandia\pandia-neuf`, `libmpv-2.dll` copiée depuis l'ancien dossier sans toucher l'ancien ni sa DLL, `cargo run --release`. Données séparées `PandiaNeuf`.
+
 ## Cahier design IINA complet — 17 décembre 2026, 12 h 57–13 h 10, documentation seule, audit 9,2/10
 
 - Redouane a demandé pendant son arrêt un cahier des charges design IINA dernière version (1.5.2) basé sur le maximum d'images internet officielles, YouTube/reviews et sources publiques, tous menus/sous-menus, assets, couleurs, proportions, animations, états ; puis un gros dossier visuel 100 % application transféré sur GitHub pour travailler dessus à son retour. **Dossier : `docs/design-iina/`** (README index, fenêtres/écrans, menus, assets/icônes, couleurs/proportions/animations, sources/manquants, base saine/nettoyage, exécution/acceptation). Aucune image copyrightée embarquée, liens sources seulement ; provenance étiquetée [IMAGE 1.5]/[TEXTE]/[CODE]/[ANCIEN ≤1.4]/[INCONNU].

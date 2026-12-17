@@ -1,0 +1,307 @@
+<#
+.SYNOPSIS
+    Installe PandiaNeuf pour l'utilisateur courant, sans droits
+    administrateur, dans %LOCALAPPDATA%\Programs\PandiaNeuf.
+
+.DESCRIPTION
+    Script prudent, en ASCII volontairement (encodage PowerShell 5.1) :
+    - SANS -Apply : dry-run, il affiche le plan et ne touche a rien.
+    - AVEC -Apply : demande confirmation (sauf -Yes), puis copie
+      uniquement une liste blanche de fichiers dans le dossier
+      PandiaNeuf, cree les raccourcis Bureau + Menu demarrer.
+    - Associations de fichiers : uniquement avec
+      -RegisterAssociations, uniquement sous HKCU, pour apparaitre
+      dans "Ouvrir avec" et les reglages Windows. JAMAIS de
+      UserChoice, JAMAIS HKLM, JAMAIS de choix par defaut force :
+      le defaut appartient a l'utilisateur dans les reglages.
+    - Ne supprime rien. N'arrete aucun processus : si PandiaNeuf
+      tourne depuis le dossier d'installation, il refuse et
+      demande de le fermer.
+    - Identite separee de l'ancien Pandia (dossier, raccourcis et
+      cles PandiaNeuf) : les deux canaux ne se melangent pas.
+
+.EXAMPLE
+    .\install.ps1
+    Affiche le plan (dry-run), ne modifie rien.
+
+.EXAMPLE
+    .\install.ps1 -Apply -RegisterAssociations
+    Installe apres confirmation et propose les associations.
+#>
+[CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
+param(
+    # Sans ce commutateur : dry-run, aucune modification.
+    [switch]$Apply,
+    # Saute la question de confirmation (a reserver aux tests relus).
+    [switch]$Yes,
+    # Dossier contenant pandia-neuf.exe / libmpv-2.dll (sinon cherche
+    # a cote du script, dans le parent et target\release).
+    [string]$SourceDir = '',
+    # Chemin explicite de l'executable source, prioritaire.
+    [string]$ExePath = '',
+    # Version installee, ecrite dans le manifeste (semver).
+    [string]$Version = '',
+    # Enregistre "Ouvrir avec" sous HKCU (jamais force, voir ci-dessus).
+    [switch]$RegisterAssociations,
+    [switch]$NoDesktopShortcut,
+    [switch]$NoStartMenuShortcut
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$AppName = 'PandiaNeuf'
+$ExeName = 'PandiaNeuf.exe'
+$LibMpvName = 'libmpv-2.dll'
+$IconName = 'panda.ico'
+$PandaPngName = 'panda.png'
+
+# Extensions proposees, alignees sur ASSOCIATIONS dans src/install.rs.
+$VideoExts = @('.mkv', '.mp4', '.m4v', '.avi', '.mov', '.webm', '.wmv',
+    '.flv', '.ts', '.m2ts', '.mpg', '.mpeg', '.3gp')
+$AudioExts = @('.mp3', '.flac', '.ogg', '.oga', '.m4a', '.wav', '.opus',
+    '.aac', '.wma')
+$PlaylistExts = @('.m3u', '.m3u8', '.pls')
+
+if ($WhatIfPreference) { $Apply = $false }
+$DryRun = -not $Apply
+
+function Write-Step([string]$Message) {
+    if ($DryRun) { Write-Host "[DRY-RUN] $Message" }
+    else { Write-Host "[APPLY]   $Message" }
+}
+
+function Assert-ExactInstallDir([string]$Dir, [string]$LocalAppData) {
+    $expected = Join-Path $LocalAppData 'Programs\PandiaNeuf'
+    $full = [System.IO.Path]::GetFullPath($Dir)
+    $expectedFull = [System.IO.Path]::GetFullPath($expected)
+    if ($full -ine $expectedFull) {
+        throw "Refus : dossier d'installation inattendu '$full' (attendu '$expectedFull')."
+    }
+    return $full
+}
+
+function Assert-InsideInstallDir([string]$Path, [string]$InstallDir) {
+    $full = [System.IO.Path]::GetFullPath($Path)
+    $prefix = [System.IO.Path]::GetFullPath($InstallDir).TrimEnd('\') + '\'
+    if (-not $full.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refus : '$full' est hors du dossier PandiaNeuf '$InstallDir'."
+    }
+    return $full
+}
+
+function Find-SourceFile([string[]]$Names, [string[]]$Dirs) {
+    foreach ($dir in $Dirs) {
+        if ([string]::IsNullOrWhiteSpace($dir)) { continue }
+        foreach ($name in $Names) {
+            $candidate = Join-Path $dir $name
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                return [System.IO.Path]::GetFullPath($candidate)
+            }
+        }
+    }
+    return $null
+}
+
+function Confirm-Action([string]$Question) {
+    if ($Yes) { return $true }
+    $answer = Read-Host "$Question (oui/non)"
+    return ($answer -match '^(o|oui|y|yes)$')
+}
+
+# --- Preconditions ---------------------------------------------------
+
+if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+    throw 'LOCALAPPDATA introuvable : installation par utilisateur impossible.'
+}
+$InstallDir = Assert-ExactInstallDir `
+    (Join-Path $env:LOCALAPPDATA 'Programs\PandiaNeuf') $env:LOCALAPPDATA
+
+if ($Version -ne '' -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+    throw "Version invalide '$Version' (semver attendu, ex. 0.9.0)."
+}
+
+$parentDir = Split-Path -Parent $PSScriptRoot
+$searchDirs = @($SourceDir, $PSScriptRoot, $parentDir,
+    (Join-Path $parentDir 'target\release'),
+    (Join-Path $parentDir 'assets')) |
+    Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+
+# Sources : tout est verifie AVANT la moindre modification.
+$exeSource = $null
+if ($ExePath -ne '') {
+    if (-not (Test-Path -LiteralPath $ExePath -PathType Leaf)) {
+        throw "Executable introuvable : $ExePath"
+    }
+    $exeSource = [System.IO.Path]::GetFullPath($ExePath)
+} else {
+    $exeSource = Find-SourceFile @('pandia-neuf.exe', $ExeName) $searchDirs
+}
+if ($null -eq $exeSource) {
+    throw 'pandia-neuf.exe introuvable (utiliser -SourceDir ou -ExePath). Rien modifie.'
+}
+$exeDir = Split-Path -Parent $exeSource
+$libMpvSource = Find-SourceFile @($LibMpvName) (@($exeDir) + $searchDirs)
+if ($null -eq $libMpvSource) {
+    throw "$LibMpvName introuvable : libmpv embarquee obligatoire a cote de l'executable. Rien modifie."
+}
+$iconSource = Find-SourceFile @($IconName) (@($exeDir) + $searchDirs)
+$pandaSource = Find-SourceFile @($PandaPngName) (@($exeDir) + $searchDirs)
+$uninstallSource = Join-Path $PSScriptRoot 'uninstall.ps1'
+
+# Liste blanche : source -> destination, destination toujours dans
+# le dossier PandiaNeuf (verifie une a une plus bas).
+$copies = @(
+    @{ Source = $exeSource;    Dest = $ExeName;    Required = $true }
+    @{ Source = $libMpvSource; Dest = $LibMpvName; Required = $true }
+)
+if ($null -ne $iconSource) {
+    $copies += @{ Source = $iconSource; Dest = $IconName; Required = $false }
+}
+if ($null -ne $pandaSource) {
+    $copies += @{ Source = $pandaSource; Dest = $PandaPngName; Required = $false }
+}
+if (Test-Path -LiteralPath $uninstallSource -PathType Leaf) {
+    $copies += @{ Source = $uninstallSource; Dest = 'uninstall.ps1'; Required = $false }
+}
+
+$desktopDir = [System.Environment]::GetFolderPath('Desktop')
+$programsDir = [System.Environment]::GetFolderPath('Programs')
+$shortcuts = @()
+if (-not $NoDesktopShortcut -and $desktopDir) {
+    $shortcuts += Join-Path $desktopDir 'PandiaNeuf.lnk'
+}
+if (-not $NoStartMenuShortcut -and $programsDir) {
+    $shortcuts += Join-Path $programsDir 'PandiaNeuf.lnk'
+}
+
+# PandiaNeuf deja lance depuis le dossier vise : on ne tue rien,
+# on demande de fermer (les fichiers seraient verrouilles).
+$running = Get-Process -Name 'PandiaNeuf', 'pandia-neuf' -ErrorAction SilentlyContinue |
+    Where-Object {
+        try { $_.Path -and $_.Path.StartsWith($InstallDir, [System.StringComparison]::OrdinalIgnoreCase) }
+        catch { $false }
+    }
+if ($running) {
+    if ($Apply) {
+        throw 'PandiaNeuf tourne depuis le dossier d''installation : fermez-le puis relancez. Aucun processus arrete par ce script.'
+    }
+    Write-Warning 'PandiaNeuf tourne depuis le dossier vise : a fermer avant un -Apply.'
+}
+
+# --- Plan affiche -----------------------------------------------------
+
+Write-Host "Installation $AppName (par utilisateur, sans administrateur)"
+Write-Host "  Dossier : $InstallDir"
+foreach ($copy in $copies) {
+    Write-Step "Copier $($copy.Source) -> $(Join-Path $InstallDir $copy.Dest)"
+}
+if ($null -eq $iconSource) {
+    Write-Warning "$IconName absent du paquet : les raccourcis utiliseront l'icone de l'executable. Fournir un panda.ico detoure multi-tailles pour l'icone panda."
+}
+foreach ($shortcut in $shortcuts) {
+    Write-Step "Raccourci $shortcut -> $(Join-Path $InstallDir $ExeName)"
+}
+if ($RegisterAssociations) {
+    Write-Step 'Enregistrer "Ouvrir avec" sous HKCU (ProgID PandiaNeuf.Video/.Audio/.Playlist, capacites).'
+    Write-Host '  Aucun defaut force : pas de UserChoice, pas de HKLM. Le choix par defaut se fait dans Parametres > Applications par defaut.'
+} else {
+    Write-Host '  Associations : non demandees (-RegisterAssociations pour les proposer, jamais forcees).'
+}
+Write-Step "Ecrire le manifeste $(Join-Path $InstallDir 'install-manifest.txt')"
+
+if ($DryRun) {
+    Write-Host 'Dry-run termine : rien n''a ete modifie. Relancer avec -Apply pour installer.'
+    return
+}
+
+if (-not (Confirm-Action "Installer $AppName dans $InstallDir ?")) {
+    Write-Host 'Annule : rien n''a ete modifie.'
+    return
+}
+
+# --- Application ------------------------------------------------------
+
+New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+# Refus si le dossier est un lien/reparse : les copies iraient ailleurs.
+if ((Get-Item -LiteralPath $InstallDir).Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+    throw "Refus : $InstallDir est un lien (reparse point)."
+}
+
+foreach ($copy in $copies) {
+    $dest = Assert-InsideInstallDir (Join-Path $InstallDir $copy.Dest) $InstallDir
+    Copy-Item -LiteralPath $copy.Source -Destination $dest -Force
+    Write-Host "Copie : $dest"
+}
+
+$exeDest = Join-Path $InstallDir $ExeName
+$iconDest = Join-Path $InstallDir $IconName
+$iconLocation = if (Test-Path -LiteralPath $iconDest) { "$iconDest,0" } else { "$exeDest,0" }
+if ($shortcuts.Count -gt 0) {
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($shortcut in $shortcuts) {
+        if ((Split-Path -Leaf $shortcut) -ine 'PandiaNeuf.lnk') {
+            throw "Refus : raccourci inattendu '$shortcut'."
+        }
+        $link = $shell.CreateShortcut($shortcut)
+        $link.TargetPath = $exeDest
+        $link.WorkingDirectory = $InstallDir
+        $link.IconLocation = $iconLocation
+        $link.Description = 'Lecteur multimedia Pandia'
+        $link.Save()
+        Write-Host "Raccourci cree : $shortcut"
+    }
+}
+
+if ($RegisterAssociations) {
+    $command = '"' + $exeDest + '" "%1"'
+    $iconValue = '"' + $iconDest + '",0'
+    $families = @(
+        @{ ProgId = 'PandiaNeuf.Video';    Desc = 'Video Pandia';            Exts = $VideoExts }
+        @{ ProgId = 'PandiaNeuf.Audio';    Desc = 'Audio Pandia';            Exts = $AudioExts }
+        @{ ProgId = 'PandiaNeuf.Playlist'; Desc = 'Liste de lecture Pandia'; Exts = $PlaylistExts }
+    )
+    foreach ($family in $families) {
+        $base = "HKCU:\Software\Classes\$($family.ProgId)"
+        New-Item -Path $base -Force | Out-Null
+        Set-Item -Path $base -Value $family.Desc
+        New-Item -Path "$base\DefaultIcon" -Force | Out-Null
+        Set-Item -Path "$base\DefaultIcon" -Value $iconValue
+        New-Item -Path "$base\shell\open\command" -Force | Out-Null
+        New-ItemProperty -Path "$base\shell\open" -Name 'FriendlyAppName' `
+            -Value 'Pandia' -PropertyType String -Force | Out-Null
+        Set-Item -Path "$base\shell\open\command" -Value $command
+    }
+    $appKey = "HKCU:\Software\Classes\Applications\$ExeName"
+    New-Item -Path "$appKey\shell\open\command" -Force | Out-Null
+    Set-Item -Path "$appKey\shell\open\command" -Value $command
+    New-Item -Path "$appKey\SupportedTypes" -Force | Out-Null
+    $capsKey = "HKCU:\Software\$AppName\Capabilities"
+    New-Item -Path "$capsKey\FileAssociations" -Force | Out-Null
+    New-ItemProperty -Path $capsKey -Name 'ApplicationName' -Value 'Pandia' `
+        -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $capsKey -Name 'ApplicationDescription' `
+        -Value 'Lecteur multimedia Pandia' -PropertyType String -Force | Out-Null
+    foreach ($family in $families) {
+        foreach ($ext in $family.Exts) {
+            New-ItemProperty -Path "$appKey\SupportedTypes" -Name $ext -Value '' `
+                -PropertyType String -Force | Out-Null
+            New-ItemProperty -Path "$capsKey\FileAssociations" -Name $ext `
+                -Value $family.ProgId -PropertyType String -Force | Out-Null
+        }
+    }
+    New-Item -Path 'HKCU:\Software\RegisteredApplications' -Force | Out-Null
+    New-ItemProperty -Path 'HKCU:\Software\RegisteredApplications' -Name $AppName `
+        -Value "Software\$AppName\Capabilities" -PropertyType String -Force | Out-Null
+    Write-Host 'Associations proposees sous HKCU (aucun defaut force).'
+}
+
+$manifestPath = Assert-InsideInstallDir (Join-Path $InstallDir 'install-manifest.txt') $InstallDir
+$manifestLines = @(
+    "app=$AppName"
+    "version=$Version"
+    "install_dir=$InstallDir"
+) + ($copies | ForEach-Object { "file=$($_.Dest)" }) + @('file=install-manifest.txt')
+Set-Content -LiteralPath $manifestPath -Value $manifestLines -Encoding ASCII
+Write-Host "Manifeste ecrit : $manifestPath"
+Write-Host "Installation terminee : $exeDest"

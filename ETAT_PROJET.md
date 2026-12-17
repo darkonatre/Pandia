@@ -1,12 +1,19 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 17 décembre 2026 (avis visuels 0.8.2 vs IINA consignés à 12 h 55, décision Redouane : s'approcher le plus d'IINA, barre de rêve non prioritaire, arrêt, rien coder avant reprise ; 0.8.2 barre de rêve poussée après validation de Redouane à 12 h 36, audit conseil 9,1/10, test chez lui en attente ; 0.8.1 correction proportionnelle poussée après validation de Redouane à 11 h 47, audit conseil 9,0/10, test chez lui en attente ; 0.8.0 poussée 25c3a97 testée trop petite chez Redouane ; 0.7.9 lecteur unique poussée après validation de Redouane à 05 h 59 malgré audit conseil ~8,6/10 sans bloquant code (porte 9 plafonnée par rendu Windows non prouvé), test chez lui en attente, puis test 6 Animations rappelé ; 0.7.8 poussée, testée chez Redouane : accueil épuré, animations et Échap validés, tête distante `e7585ad`)
+Dernière mise à jour : 17 décembre 2026 (cahier design IINA complet dans `docs/design-iina/` poussé en documentation seule, audit conseil 9,2/10 aucun bloquant, décisions 13 h 02 base saine seule couleur bleue Pandia gardée ; avis visuels 0.8.2 vs IINA consignés à 12 h 55, décision Redouane : s'approcher le plus d'IINA, barre de rêve non prioritaire, arrêt, rien coder avant reprise ; 0.8.2 barre de rêve poussée après validation de Redouane à 12 h 36, audit conseil 9,1/10, test chez lui en attente ; 0.8.1 correction proportionnelle poussée après validation de Redouane à 11 h 47, audit conseil 9,0/10, test chez lui en attente ; 0.8.0 poussée 25c3a97 testée trop petite chez Redouane ; 0.7.9 lecteur unique poussée après validation de Redouane à 05 h 59 malgré audit conseil ~8,6/10 sans bloquant code (porte 9 plafonnée par rendu Windows non prouvé), test chez lui en attente, puis test 6 Animations rappelé ; 0.7.8 poussée, testée chez Redouane : accueil épuré, animations et Échap validés, tête distante `e7585ad`)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
 ---
+
+## Cahier design IINA complet — 17 décembre 2026, 12 h 57–13 h 10, documentation seule, audit 9,2/10
+
+- Redouane a demandé pendant son arrêt un cahier des charges design IINA dernière version (1.5.2) basé sur le maximum d'images internet officielles, YouTube/reviews et sources publiques, tous menus/sous-menus, assets, couleurs, proportions, animations, états ; puis un gros dossier visuel 100 % application transféré sur GitHub pour travailler dessus à son retour. **Dossier : `docs/design-iina/`** (README index, fenêtres/écrans, menus, assets/icônes, couleurs/proportions/animations, sources/manquants, base saine/nettoyage, exécution/acceptation). Aucune image copyrightée embarquée, liens sources seulement ; provenance étiquetée [IMAGE 1.5]/[TEXTE]/[CODE]/[ANCIEN ≤1.4]/[INCONNU].
+- **Décisions Redouane 13 h 02** : ressembler à IINA au maximum, tout copié A-Z, **seule la couleur bleue Pandia gardée** (+ panda détouré), icônes Apple redessinées à notre manière, designs Pandia pré-RE non conformes à enlever (base saine), code inutile/Python des débuts inventoriés pour suppression à la reprise — **rien supprimé maintenant**, plan et accord explicite avant suppression.
+- **Audit conseil du dossier réel : 9,2/10, aucun bloquant** (Gemini 9,3, Groq 8,5, Cohere 9,5, OpenRouter 9,2, NVIDIA 9,2, transfert Kilo 9,3, Manus Lite 9,2 ; Z.AI 429 transféré). Minimum 9 atteint, 9,5 non atteint et non gonflé ; chemin vers 9,5 consigné dans `docs/design-iina/sources-manquants.md`.
+- Manques honnêtes : aucune capture officielle 1.5 accueil/historique/musique/OSD/menus ouverts, aucune palette hex IINA (couleurs système), densité Compact Interface à trancher. **Rien coder avant la reprise et l'accord explicite de Redouane.**
 
 ## Avis visuels 0.8.2 vs IINA (images internet) et décision de Redouane — 17 décembre 2026, 12 h 48–12 h 55, arrêt, rien coder avant reprise
 

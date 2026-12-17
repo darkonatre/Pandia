@@ -299,11 +299,43 @@ moyenne 9,0/10, aucun bloquant. Exécution Windows chez
 Redouane = étape séparée, push non autorisé à ce stade.
 Ressemblance globale ≈ 54 %. Aucun push.
 
-## Push test autorisé 17 déc. 2026 17 h 52
-Redouane autorise le push du morceau 9/10 (ressemblance
-globale ≈ 54 %) pour test chez lui. Ancien intact.
-Note : dans le dépôt, l'image panda de `ui/app.slint`
-pointe vers `../../rust/assets/panda_transparent.png`
-(fichier généré déjà présent chez Redouane, voie prouvée
-au push du début), le binaire `assets/panda.png` local
-n'étant pas poussable en snapshot texte.
+## Morceau anti-crash (17 déc. 2026 soir, local)
+
+Crash réel chez Redouane après push du morceau menus :
+panic `RefCell already borrowed` (main.rs:533), emprunt
+temporaire de l'historique vivant pendant `open_path`.
+Morceau élargi à toute la classe : audit exhaustif des
+emprunts (tous dans `main.rs`, aucun dans les 13 autres
+fichiers), invariant écrit (aucun emprunt ne traverse un
+appel interface/dialogue/E/S/`invoke_*`, valeurs possédées
+extraites puis relâche ; exception documentée : commande
+libmpv, qui ne rappelle jamais Rust synchroniquement),
+minuterie réécrite (effets collectés, instantané d'état,
+cycle reporté sans consommer le canal d'événements),
+rendu en `try_borrow` (frame sautée journalisée une fois
+au lieu de panic, init Setup reportée retentée au frame
+suivant car Slint ne réémet jamais RenderingSetup,
+teardown GL en emprunt direct assumé dernière chance), `refresh_recents`/`apply_preferences`
+sur instantané, sauvegardes historique/préférences sur
+clone hors E/S, panneau réglages à effets collectés,
+chapitres bornés 1 000, `lock_tolerant` (poison récupéré,
+taille pré-mini assainie), journal de crash
+(`pandia-neuf-crash.log`). Preuve mono-thread testée :
+callback rendu libmpv sans `borrow`/`Rc`, `mpv.rs` sans
+`RefCell`/`Rc` (thread événements = SyncSender + atomiques).
+136 tests verts (129 lib + 7 main), 0 warning, check
+Windows OK. Audit conseil scopé morceau : Groq 9 ·
+Cohere 9 (robustesse puis architecture/simplicité
+transférées) · Manus Lite 9,1 ; Gemini/OpenRouter/Z.AI
+429, NVIDIA timeout, rôles couverts ; moyenne ≈ 9,0/10,
+aucun bloquant. Exécution Windows du correctif à prouver
+chez Redouane après accord de push. Ressemblance globale
+≈ 54 % (inchangée). Aucun push, ancien intact.
+
+## Push correctif autorisé 17 déc. 2026 22 h 25
+Redouane autorise le push du morceau anti-crash 9/10
+(ressemblance globale ≈ 54 %) pour test chez lui : clic
+récent/reprise d'abord, puis espace. Ancien intact.
+Dans le dépôt, l'image panda de `ui/app.slint` pointe vers
+`../../rust/assets/panda_transparent.png` (voie prouvée
+chez lui, binaire local non poussable en snapshot texte).

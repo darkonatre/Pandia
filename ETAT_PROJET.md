@@ -8,6 +8,14 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — correctif anti-crash 9/10 poussé pour test, 17 décembre 2026 22 h 25
+
+- Crash réel chez Redouane après le push menus `9485342` : fenêtre prête puis panic `RefCell already borrowed` (main.rs:533) au clic récent/reprise, emprunt temporaire de l'historique vivant pendant `open_path`.
+- **Note du morceau réalisé : environ 9,0/10** (conseil scopé qualité du code, aucun bloquant ; Groq 9, Cohere 9 robustesse + 9 architecture transférée, Manus Lite 9,1 ; Gemini/OpenRouter/Z.AI 429, NVIDIA timeout, rôles couverts). **Ressemblance globale IINA : environ 54 %** (inchangée). Règle Redouane : noter le morceau, minimum 9 sinon ne pas présenter.
+- Morceau élargi à toute la classe : audit exhaustif des emprunts (tous dans `main.rs`), invariant aucun emprunt ne traverse interface/dialogue/E/S/`invoke_*`, minuterie réécrite (effets collectés, cycle reporté sans consommer le canal), rendu `try_borrow` + init Setup retentée, instantanés partout, `lock_tolerant`, journal `pandia-neuf-crash.log`, preuve mono-thread testée. **136 tests verts, 0 warning, check Windows OK.**
+- Push autorisé par Redouane le 17 décembre 2026 à 22 h 25 pour test chez lui, tête avant `9485342b54805953a1bec51fe2376540a2596d10` vérifiée. Ancien Pandia intact, aucune suppression. Panda dépôt : `../../rust/assets/panda_transparent.png` (voie prouvée).
+- Test chez lui une question à la fois : clic récent/reprise d'abord, puis espace, menus, réglages, playlist, mini. Exécution Windows du correctif non prouvée avant ce test.
+
 ## Lecteur neuf — morceau menus 9/10 poussé pour test, 17 décembre 2026 17 h 52
 
 - **Note du morceau réalisé : 9,0/10** (conseil scopé qualité du code du morceau, aucun bloquant ; Gemini/Groq/Cohere/OpenRouter/Z.AI/Manus Lite à 9, NVIDIA 503 et Kilo timeout rôles couverts). **Ressemblance globale IINA : environ 54 %.** Règle Redouane : noter le morceau réalisé, pas le projet ; minimum 9/10 sinon ne pas présenter.

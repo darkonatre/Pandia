@@ -42,20 +42,109 @@ fn is_audio(path: &std::path::Path) -> bool {
     )
 }
 
-fn refresh_recents(app: &App, history: &History) {
-    let titles: Vec<slint::SharedString> = history
-        .recents
-        .iter()
-        .map(|r| {
-            if r.title.is_empty() { r.path.clone().into() } else { r.title.clone().into() }
-        })
-        .collect();
+/// Garde anti-réentrance : exécute `f` seulement si la cellule
+/// est libre, sinon rend `None` au lieu de paniquer
+/// (« RefCell already borrowed », crash du 17 déc. 2026).
+/// Réservé aux chemins où sauter un cycle est sans danger
+/// (minuterie, rendu) ; ailleurs on extrait des valeurs
+/// possédées et on relâche l'emprunt avant tout appel sortant.
+fn try_with_mut<T, R>(cell: &Rc<RefCell<T>>, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+    cell.try_borrow_mut().ok().map(|mut v| f(&mut v))
+}
+
+fn try_with<T, R>(cell: &Rc<RefCell<T>>, f: impl FnOnce(&T) -> R) -> Option<R> {
+    cell.try_borrow().ok().map(|v| f(&v))
+}
+
+/// Diagnostic des gardes tolérantes : un cycle sauté/reporté
+/// est journalisé une fois par chemin, jamais en silence
+/// (survie sans masquer un emprunt fautif), sans spam.
+fn log_guard_skip(flag: &AtomicBool, what: &str) {
+    if !flag.swap(true, Ordering::AcqRel) {
+        eprintln!("[pandia-neuf] garde anti-réentrance : {what} reporté (cellule déjà empruntée)");
+    }
+}
+
+static TIMER_SKIP_LOGGED: AtomicBool = AtomicBool::new(false);
+static RENDER_SKIP_LOGGED: AtomicBool = AtomicBool::new(false);
+/// Init rendu reportée : Slint ne réémet jamais
+/// RenderingSetup, donc un Setup sauté doit être retenté
+/// au frame suivant, sinon pas de vidéo en silence.
+static RENDER_INIT_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Verrou tolérant au poison : un panic passé ne doit pas
+/// transformer chaque accès suivant en nouveau panic.
+fn lock_tolerant<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn pre_mini_size() -> std::sync::MutexGuard<'static, (f32, f32)> {
+    lock_tolerant(&PRE_MINI_SIZE)
+}
+
+/// Ligne de journal de crash (pure, testable).
+fn crash_log_line(payload: &str, location: Option<(&str, u32, u32)>) -> String {
+    match location {
+        Some((file, line, col)) =>
+            format!("[pandia-neuf] CRASH {file}:{line}:{col} : {payload}\n"),
+        None => format!("[pandia-neuf] CRASH : {payload}\n"),
+    }
+}
+
+/// Journalise tout panic dans le dossier de données avant de
+/// laisser le comportement par défaut afficher le message :
+/// un crash chez l'utilisateur laisse une trace exploitable
+/// au lieu d'une fenêtre qui disparaît sans explication.
+fn install_crash_log() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = info.payload().downcast_ref::<&str>().map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "panic sans message".into());
+        let location = info.location().map(|l| (l.file(), l.line(), l.column()));
+        let line = crash_log_line(&payload, location);
+        eprint!("{line}");
+        let dir = Settings::data_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true)
+            .open(dir.join("pandia-neuf-crash.log"))
+        {
+            let _ = f.write_all(line.as_bytes());
+        }
+        default_hook(info);
+    }));
+}
+
+fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
+    // Instantané possédé, emprunt relâché AVANT les set_* :
+    // aucun emprunt ne traverse un appel vers l'interface.
+    let (titles, resume) = {
+        let history = history.borrow();
+        let titles: Vec<slint::SharedString> = history
+            .recents
+            .iter()
+            .map(|r| {
+                if r.title.is_empty() { r.path.clone().into() } else { r.title.clone().into() }
+            })
+            .collect();
+        let resume = history.recents.first()
+            .and_then(|r| r.resume_at().map(|at| format!("Reprendre {} à {}", r.title, pandia_neuf::fmt_time(at))))
+            .unwrap_or_default();
+        (titles, resume)
+    };
     app.set_recent_titles(slint::ModelRc::new(slint::VecModel::from(titles)));
-    match history.recents.first().and_then(|r| r.resume_at().map(|at| (r, at))) {
-        Some((r, at)) => app.set_resume_label(
-            format!("Reprendre {} à {}", r.title, pandia_neuf::fmt_time(at)).into(),
-        ),
-        None => app.set_resume_label("".into()),
+    app.set_resume_label(resume.into());
+}
+
+
+/// Chemin d'un récent, extrait en valeur possédée : l'emprunt
+/// de l'historique est relâché avant tout appel qui le réemprunte
+/// en écriture (open_path). Régression crash 17 déc. 2026.
+fn recent_path(history: &History, index: Option<usize>) -> Option<String> {
+    match index {
+        Some(i) => history.recents.get(i).map(|r| r.path.clone()),
+        None => history.recents.first().map(|r| r.path.clone()),
     }
 }
 
@@ -206,28 +295,55 @@ fn pref_bool(pr:&Preferences,id:&str,d:bool)->bool{pr.field(id).and_then(|f|f.as
 fn pref_num(pr:&Preferences,id:&str,d:f64)->f64{pr.field(id).and_then(|f|f.as_number()).unwrap_or(d)}
 fn pref_text(pr:&Preferences,id:&str)->String{pr.field(id).and_then(|f|f.as_text()).unwrap_or("").to_string()}
 fn pref_choice(pr:&Preferences,id:&str)->usize{match pr.field(id).map(|f|&f.value){Some(pandia_neuf::panels::SettingValue::Choice(c))=>*c,_=>0}}
-fn apply_preferences(app:&App, pr:&Preferences, player:&Rc<RefCell<Option<Mpv>>>, osc_delay_ms:&Rc<std::cell::Cell<u64>>) {
-    app.set_animations_enabled(pref_bool(pr,"interface.animations",true));
-    app.set_light_theme(pref_choice(pr,"interface.theme")==1);
-    app.set_show_title(pref_bool(pr,"interface.show_title_bar",true));
-    app.set_osc_position(pref_choice(pr,"interface.osc_position") as i32);
-    app.set_hide_cursor(pref_bool(pr,"interface.hide_cursor",true));
-    app.set_lang_en(pref_choice(pr,"general.language")==2);
-    app.set_sidebar_w(pref_num(pr,"interface.sidebar_width",360.0) as f32);
-    osc_delay_ms.set((pref_num(pr,"interface.osc_hide_delay",3.0)*1000.0) as u64);
-    app.set_shortcut_play(pref_text(pr,"shortcuts.play_pause").into());
-    app.set_shortcut_fullscreen(pref_text(pr,"shortcuts.fullscreen").into());
-    app.set_shortcut_mute(pref_text(pr,"shortcuts.mute").into());
-    app.set_shortcut_screenshot(pref_text(pr,"shortcuts.screenshot").into());
-    if let Some(m)=player.borrow().as_ref() {
-        for (k,v) in pr.mpv_properties() { m.set_string(&k,&v); }
-        let log = if pref_bool(pr,"advanced.logging",false) {
+
+/// Sauvegarde des préférences sur instantané possédé :
+/// l'emprunt ne traverse jamais l'E/S disque.
+fn save_prefs(prefs: &Rc<RefCell<Preferences>>) {
+    let snapshot = prefs.borrow().clone();
+    let _ = snapshot.save_to(&Settings::data_dir().join("preferences.txt"));
+}
+fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCell<Option<Mpv>>>, osc_delay_ms:&Rc<std::cell::Cell<u64>>) {
+    // Instantané possédé complet, emprunt relâché avant le
+    // premier set_* / appel libmpv (anti-réentrance).
+    let (animations, light, show_title, osc_pos, hide_cursor, lang_en,
+         sidebar_w, osc_delay, sc_play, sc_fs, sc_mute, sc_shot, props, log) = {
+        let pr = prefs.borrow();
+        let log = if pref_bool(&pr,"advanced.logging",false) {
             Settings::data_dir().join("pandia-neuf.log").to_string_lossy().into_owned()
         } else { String::new() };
+        (pref_bool(&pr,"interface.animations",true),
+         pref_choice(&pr,"interface.theme")==1,
+         pref_bool(&pr,"interface.show_title_bar",true),
+         pref_choice(&pr,"interface.osc_position") as i32,
+         pref_bool(&pr,"interface.hide_cursor",true),
+         pref_choice(&pr,"general.language")==2,
+         pref_num(&pr,"interface.sidebar_width",360.0) as f32,
+         (pref_num(&pr,"interface.osc_hide_delay",3.0)*1000.0) as u64,
+         pref_text(&pr,"shortcuts.play_pause"),
+         pref_text(&pr,"shortcuts.fullscreen"),
+         pref_text(&pr,"shortcuts.mute"),
+         pref_text(&pr,"shortcuts.screenshot"),
+         pr.mpv_properties(), log)
+    };
+    app.set_animations_enabled(animations);
+    app.set_light_theme(light);
+    app.set_show_title(show_title);
+    app.set_osc_position(osc_pos);
+    app.set_hide_cursor(hide_cursor);
+    app.set_lang_en(lang_en);
+    app.set_sidebar_w(sidebar_w);
+    osc_delay_ms.set(osc_delay);
+    app.set_shortcut_play(sc_play.into());
+    app.set_shortcut_fullscreen(sc_fs.into());
+    app.set_shortcut_mute(sc_mute.into());
+    app.set_shortcut_screenshot(sc_shot.into());
+    if let Some(m)=player.borrow().as_ref() {
+        for (k,v) in props { m.set_string(&k,&v); }
         m.set_string("log-file",&log);
     }
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    install_crash_log();
     let boot = Instant::now();
     let settings_path = Settings::data_dir().join("settings.txt");
     let settings = Settings::load_from(&settings_path);
@@ -243,7 +359,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pandia_neuf::layout::WELCOME_W,
         pandia_neuf::layout::WELCOME_H,
     ));
-    refresh_recents(&app, &history.borrow());
+    refresh_recents(&app, &history);
     let state = Rc::new(RefCell::new(PlayerState::new()));
     let metrics = Rc::new(RefCell::new(Metrics::new()));
     let osc_deadline = Rc::new(RefCell::new(Instant::now()));
@@ -267,6 +383,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let url_new_window = Rc::new(std::cell::Cell::new(false));
     let chapters: Rc<RefCell<Chapters>> = Rc::new(RefCell::new(Chapters::new([])));
 
+    // Invariant anti-crash (audit 17 déc. soir) : toutes les
+    // cellules ci-dessus sont mono-thread (boucle Slint). Un
+    // emprunt ne traverse jamais un appel interface, dialogue,
+    // E/S ou invoke_* : on extrait des valeurs possédées, on
+    // relâche, puis on agit. Seule exception assumée : l'emprunt
+    // du lecteur pendant une commande libmpv, qui ne rappelle
+    // jamais Rust synchroniquement (le callback de rendu mpv
+    // passe par invoke_from_event_loop, donc en file). Les
+    // chemins sautables (minuterie, rendu) utilisent try_with*.
     let player: Rc<RefCell<Option<Mpv>>> = Rc::new(RefCell::new(None));
     match Mpv::new() {
         Ok(m) => {
@@ -288,27 +413,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         m.set_double("volume", settings.volume);
     }
     app.set_volume(settings.volume as f32);
-    apply_preferences(&app,&prefs.borrow(),&player,&osc_delay_ms);
-    { // Utilitaires au démarrage + vérification bibliothèque
-        let pr=prefs.borrow();
-        if pref_bool(&pr,"utilities.clear_cache_on_start",false) {
+    apply_preferences(&app,&prefs,&player,&osc_delay_ms);
+    { // Utilitaires au démarrage + vérification bibliothèque.
+        // Valeurs extraites puis emprunt relâché avant toute
+        // E/S et tout appel interface (anti-réentrance).
+        let (clear_cache, days, verify_library, check_updates) = {
+            let pr=prefs.borrow();
+            (pref_bool(&pr,"utilities.clear_cache_on_start",false),
+             pref_num(&pr,"utilities.keep_logs_days",7.0),
+             pref_bool(&pr,"utilities.verify_library_on_start",true),
+             pref_bool(&pr,"general.check_updates",true))
+        };
+        if clear_cache {
             let _=std::fs::remove_dir_all(Settings::data_dir().join("cache"));
         }
-        let days=pref_num(&pr,"utilities.keep_logs_days",7.0);
         let log=Settings::data_dir().join("pandia-neuf.log");
         if let Ok(meta)=std::fs::metadata(&log) {
             if let Ok(modified)=meta.modified() {
                 if modified.elapsed().map(|e|e.as_secs() as f64>days*86400.0).unwrap_or(false) { let _=std::fs::remove_file(&log); }
             }
         }
-        if pref_bool(&pr,"utilities.verify_library_on_start",true) {
-            let mut h=history.borrow_mut();
-            let before=h.recents.len();
-            h.recents.retain(|r| r.path.contains("://") || std::path::Path::new(&r.path).exists());
-            if h.recents.len()!=before { let _=h.save_to(&history_path); }
-            drop(h); refresh_recents(&app,&history.borrow());
+        if verify_library {
+            let snapshot = {
+                let mut h=history.borrow_mut();
+                let before=h.recents.len();
+                h.recents.retain(|r| r.path.contains("://") || std::path::Path::new(&r.path).exists());
+                if h.recents.len()!=before { Some(h.clone()) } else { None }
+            };
+            if let Some(snapshot)=snapshot { let _=snapshot.save_to(&history_path); }
+            refresh_recents(&app,&history);
         }
-        if pref_bool(&pr,"general.check_updates",true) {
+        if check_updates {
             eprintln!("[pandia-neuf] vérification mises à jour : canal séparé non branché");
         }
     }
@@ -333,136 +468,194 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let timer = slint::Timer::default();
         timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), move || {
             let Some(app) = weak.upgrade() else { return };
+            // Anti-réentrance : aucun emprunt RefCell ne traverse
+            // un appel interface/libmpv/E/S. On collecte les
+            // effets de bord, on mute l'état par emprunts courts,
+            // puis on applique les effets emprunts relâchés.
+            // Si l'état est déjà emprunté (callback réentrant),
+            // on reporte ce cycle SANS consommer le canal :
+            // aucun événement n'est perdu, ils seront traités
+            // au cycle suivant au lieu de paniquer.
+            if state.try_borrow().is_err() { log_guard_skip(&TIMER_SKIP_LOGGED, "cycle minuterie"); return; }
             let mut queue = EventQueue::new(256);
             while let Ok(ev) = rx.try_recv() {
                 queue.push(ev);
             }
-            let mut s = state.borrow_mut();
+            let mut notice: Option<String> = None;
+            let mut has_media_ui: Option<bool> = None;
+            let mut audio_only_ui: Option<bool> = None;
+            let mut resize_welcome = false;
+            let mut resume_seek: Option<f64> = None;
+            let mut playlist_next = false;
+            let mut quit = false;
             for ev in queue.drain() {
                 match ev {
-                    PlayerEvent::Position(p) => s.position_s = p,
-                    PlayerEvent::Duration(d) => s.duration_s = d,
-                    PlayerEvent::Paused(p) => s.paused = p,
-                    PlayerEvent::Volume(v) => s.volume = v,
-                    PlayerEvent::Speed(v) => s.speed = v,
+                    PlayerEvent::Position(p) => state.borrow_mut().position_s = p,
+                    PlayerEvent::Duration(d) => state.borrow_mut().duration_s = d,
+                    PlayerEvent::Paused(p) => state.borrow_mut().paused = p,
+                    PlayerEvent::Volume(v) => state.borrow_mut().volume = v,
+                    PlayerEvent::Speed(v) => state.borrow_mut().speed = v,
                     PlayerEvent::Title(t) => {
-                        if !t.is_empty() { s.title = t; }
+                        if !t.is_empty() { state.borrow_mut().title = t; }
                     }
                     PlayerEvent::FileLoaded => {
-                        app.set_has_media(true);
-                        app.set_notice("".into());
-                        if let Some(at) = resume_timer.borrow_mut().take() {
-                            if let Some(m) = player_timer.borrow().as_ref() {
-                                m.command(&["seek", &format!("{at}"), "absolute"]);
-                            }
-                            app.set_notice(
-                                format!("Reprise à {}", pandia_neuf::fmt_time(at)).into());
+                        has_media_ui = Some(true);
+                        notice = Some(String::new());
+                        let at = resume_timer.borrow_mut().take();
+                        if let Some(at) = at {
+                            resume_seek = Some(at);
+                            notice = Some(format!("Reprise à {}", pandia_neuf::fmt_time(at)));
                         }
                     }
                     PlayerEvent::PlaylistPos(pos) => {
                         if pos >= 0 {
-                            let mut pl=playlist_timer.borrow_mut();
-                            pl.set_current(pos as usize);
-                            if let Some(it)=pl.items().get(pos as usize).cloned() {
-                                *current_timer.borrow_mut()=it.path.to_string_lossy().into_owned();
-                                s.open_media(it.title.clone(), is_audio(&it.path));
-                                app.set_has_media(true);
+                            let item = {
+                                let mut pl = playlist_timer.borrow_mut();
+                                pl.set_current(pos as usize);
+                                pl.items().get(pos as usize).cloned()
+                            };
+                            if let Some(it) = item {
+                                *current_timer.borrow_mut() =
+                                    it.path.to_string_lossy().into_owned();
+                                state.borrow_mut().open_media(it.title.clone(), is_audio(&it.path));
+                                has_media_ui = Some(true);
                             }
                         }
                     }
                     PlayerEvent::Path(path) => {
                         if !path.is_empty() {
-                            *current_timer.borrow_mut()=path.clone();
-                            let mut pl=playlist_timer.borrow_mut();
-                            if let Some(i)=pl.items().iter().position(|it| it.path.to_string_lossy()==path) { pl.set_current(i); }
+                            *current_timer.borrow_mut() = path.clone();
+                            let mut pl = playlist_timer.borrow_mut();
+                            if let Some(i) = pl.items().iter()
+                                .position(|it| it.path.to_string_lossy() == path)
+                            { pl.set_current(i); }
                         }
                     }
                     PlayerEvent::EndFile(reason) => {
                         use pandia_neuf::events::EndFileReason;
                         match reason {
                             EndFileReason::Eof => {
-                                let (cur,len)={let pl=playlist_timer.borrow();(pl.current_index(),pl.len())};
-                                if let Some(i)=cur.filter(|i| i+1<len) {
-                                    let _=i;
-                                    if let Some(m)=player_timer.borrow().as_ref() { m.command(&["playlist-next"]); m.set_flag("pause",false); }
-                                } else if pref_bool(&prefs_timer.borrow(),"general.quit_after_playback",false) {
-                                    let _=slint::quit_event_loop();
-                                } else { s.paused=true; }
+                                let (cur, len) = {
+                                    let pl = playlist_timer.borrow();
+                                    (pl.current_index(), pl.len())
+                                };
+                                if cur.is_some_and(|i| i + 1 < len) {
+                                    playlist_next = true;
+                                } else if pref_bool(&prefs_timer.borrow(),
+                                        "general.quit_after_playback", false) {
+                                    quit = true;
+                                } else { state.borrow_mut().paused = true; }
                             }
                             EndFileReason::Redirect => {}
-                            _ => { s.paused=true; }
+                            _ => { state.borrow_mut().paused = true; }
                         }
                     }
                     PlayerEvent::Error(e) => {
-                        s.close_media();
-                        app.set_has_media(false);
-                        app.set_audio_only(false);
-                        app.set_notice(e.into());
-                        app.window().set_size(slint::LogicalSize::new(
-                            pandia_neuf::layout::WELCOME_W,
-                            pandia_neuf::layout::WELCOME_H,
-                        ));
+                        state.borrow_mut().close_media();
+                        has_media_ui = Some(false);
+                        audio_only_ui = Some(false);
+                        notice = Some(e);
+                        resize_welcome = true;
                     }
                     PlayerEvent::FrameDrops(d) => {
                         // Filet stabilité : qualité totale par
                         // défaut, mais si les images tombent en
                         // masse on coupe l'interpolation à chaud
                         // plutôt que saccader (journalisé).
+                        let mut s = state.borrow_mut();
                         if d > 120 && !s.interpolation_cut {
                             s.interpolation_cut = true;
-                            app.set_notice(
-                                "Images perdues : interpolation coupée pour garder la fluidité".into());
+                            notice = Some(
+                                "Images perdues : interpolation coupée pour garder la fluidité"
+                                    .into());
                             eprintln!("[pandia-neuf] frame-drop-count={d} : interpolation coupée");
                         }
                     }
                 }
             }
-            if s.interpolation_cut && !interpolation_applied {
+            // Effets libmpv, aucun emprunt d'état vivant.
+            if let Some(at) = resume_seek {
+                if let Some(m) = player_timer.borrow().as_ref() {
+                    m.command(&["seek", &format!("{at}"), "absolute"]);
+                }
+            }
+            if playlist_next {
+                if let Some(m) = player_timer.borrow().as_ref() {
+                    m.command(&["playlist-next"]);
+                    m.set_flag("pause", false);
+                }
+            }
+            let interpolation_cut = state.borrow().interpolation_cut;
+            if interpolation_cut && !interpolation_applied {
                 interpolation_applied = true;
                 if let Some(m) = player_timer.borrow().as_ref() {
                     m.set_string("interpolation", "no");
                 }
             }
-            if !s.interpolation_cut && interpolation_applied {
+            if !interpolation_cut && interpolation_applied {
                 interpolation_applied = false;
                 if let Some(m) = player_timer.borrow().as_ref() {
                     m.set_string("interpolation", "yes");
                 }
             }
-            s.sanitize();
-            // Sauvegarde reprise toutes les 5 s de lecture.
-            if s.has_media && last_save.elapsed().as_secs() >= 5 {
+            state.borrow_mut().sanitize();
+            // Instantané d'état possédé pour l'interface et la
+            // sauvegarde de reprise (toutes les 5 s de lecture).
+            let (has_media, paused, speed, title, progress, pos_s, dur_s, volume, music) = {
+                let s = state.borrow();
+                (s.has_media, s.paused, s.speed, s.title.clone(), s.progress(),
+                 s.position_s, s.duration_s, s.volume,
+                 s.mode == pandia_neuf::state::MainMode::Music)
+            };
+            if has_media && last_save.elapsed().as_secs() >= 5 {
                 last_save = Instant::now();
                 let path = current_timer.borrow().clone();
-                if !path.is_empty() && pref_bool(&prefs_timer.borrow(),"general.record_history",true) {
-                    let mut h = history_timer.borrow_mut();
-                    h.update_progress(&path, s.position_s, s.duration_s);
-                    let _ = h.save_to(&history_path_timer);
+                let record = pref_bool(&prefs_timer.borrow(), "general.record_history", true);
+                if !path.is_empty() && record {
+                    let snapshot = {
+                        let mut h = history_timer.borrow_mut();
+                        h.update_progress(&path, pos_s, dur_s);
+                        h.clone()
+                    };
+                    let _ = snapshot.save_to(&history_path_timer);
                 }
             }
-            app.set_paused(s.paused);
-            app.set_speed(s.speed as f32);
-            app.set_audio_only(s.mode == pandia_neuf::state::MainMode::Music);
-            app.set_media_title(s.title.clone().into());
-            app.set_progress(s.progress());
-            app.set_pos_label(pandia_neuf::fmt_time(s.position_s).into());
-            app.set_dur_label(pandia_neuf::fmt_time(s.duration_s).into());
-            app.set_volume(s.volume as f32);
+            // Interface : plus aucun emprunt vivant ici.
+            if let Some(v) = has_media_ui { app.set_has_media(v); }
+            if let Some(v) = audio_only_ui { app.set_audio_only(v); }
+            if let Some(n) = notice { app.set_notice(n.into()); }
+            if resize_welcome {
+                app.window().set_size(slint::LogicalSize::new(
+                    pandia_neuf::layout::WELCOME_W,
+                    pandia_neuf::layout::WELCOME_H,
+                ));
+            }
+            app.set_paused(paused);
+            app.set_speed(speed as f32);
+            app.set_audio_only(music);
+            app.set_media_title(title.into());
+            app.set_progress(progress);
+            app.set_pos_label(pandia_neuf::fmt_time(pos_s).into());
+            app.set_dur_label(pandia_neuf::fmt_time(dur_s).into());
+            app.set_volume(volume as f32);
             let w = app.window().size().width as f32
                 / app.window().scale_factor().max(0.1);
             app.set_k(pandia_neuf::layout::proportion_k(w));
-            app.set_metrics_line(metrics.borrow().summary().into());
+            let metrics_line = metrics.borrow().summary();
+            app.set_metrics_line(metrics_line.into());
             // OSD : sortie après 3 s (fondu côté UI à venir)
             let notice = app.get_notice().to_string();
             if notice != notice_seen { notice_seen = notice.clone(); notice_since = Instant::now(); }
             else if !notice.is_empty() && notice_since.elapsed().as_secs() >= 3 { app.set_notice("".into()); }
             // Auto-masquage OSC façon IINA : visible en pause,
             // fondu 250 ms après 2,5 s sans pointeur en lecture.
-            if s.has_media && !s.paused && Instant::now() > *osc_deadline.borrow() {
+            let deadline = *osc_deadline.borrow();
+            if has_media && !paused && Instant::now() > deadline {
                 app.set_osc_visible(false);
-            } else if s.has_media {
+            } else if has_media {
                 app.set_osc_visible(true);
             }
+            if quit { let _ = slint::quit_event_loop(); }
         });
         timer
     };
@@ -479,9 +672,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match st {
                 RenderingState::RenderingSetup => {
                     if let GraphicsAPI::NativeOpenGL { .. } = api {
-                        if let Some(m) = player.borrow_mut().as_mut() {
-                            if let Err(e) = m.init_render(on_mpv_frame, weak_ptr) {
-                                app.set_notice(e.into());
+                        // try_ : si un callback tient déjà le
+                        // lecteur, on saute plutôt que paniquer ;
+                        // l'erreur est affichée emprunt relâché.
+                        let attempt = try_with_mut(&player, |slot| {
+                            slot.as_mut().and_then(|m| {
+                                m.init_render(on_mpv_frame, weak_ptr).err()
+                            })
+                        });
+                        match attempt {
+                            None => {
+                                RENDER_INIT_PENDING.store(true, Ordering::Release);
+                                log_guard_skip(&RENDER_SKIP_LOGGED, "init rendu (retentée au frame suivant)");
+                            }
+                            Some(err) => {
+                                if let Some(e) = err { app.set_notice(e.into()); }
                             }
                         }
                     } else {
@@ -491,20 +696,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 RenderingState::BeforeRendering => {
+                    if RENDER_INIT_PENDING.load(Ordering::Acquire) {
+                        let attempt = try_with_mut(&player, |slot| {
+                            slot.as_mut().and_then(|m| {
+                                m.init_render(on_mpv_frame, weak_ptr).err()
+                            })
+                        });
+                        if let Some(err) = attempt {
+                            RENDER_INIT_PENDING.store(false, Ordering::Release);
+                            if let Some(e) = err { app.set_notice(e.into()); }
+                        }
+                    }
                     if app.get_has_media() {
-                        if let Some(m) = player.borrow().as_ref() {
-                            let size = app.window().size();
-                            let t = Instant::now();
-                            m.render(size.width as i32, size.height as i32);
-                            metrics.borrow_mut()
-                                .record_render((size.width, size.height), t.elapsed());
+                        let size = app.window().size();
+                        let t = Instant::now();
+                        let rendered = try_with(&player, |slot| {
+                            if let Some(m) = slot.as_ref() {
+                                m.render(size.width as i32, size.height as i32);
+                                true
+                            } else { false }
+                        });
+                        if rendered.is_none() {
+                            log_guard_skip(&RENDER_SKIP_LOGGED, "frame rendu");
+                        }
+                        if rendered.unwrap_or(false) {
+                            let elapsed = t.elapsed();
+                            try_with_mut(&metrics, |m| {
+                                m.record_render((size.width, size.height), elapsed);
+                            });
                         }
                     }
                 }
                 RenderingState::RenderingTeardown => {
+                    // Dernière chance de libérer le contexte GL :
+                    // emprunt direct assumé (même thread, aucun
+                    // autre emprunt ne peut vivre ici), sauter
+                    // fuirait les ressources GL en silence.
                     if let Some(m) = player.borrow_mut().as_mut() {
                         m.teardown_render_gl();
                     }
+                    RENDER_INIT_PENDING.store(false, Ordering::Release);
                     REDRAW_PENDING.store(false, Ordering::Release);
                 }
                 _ => {}
@@ -526,13 +757,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let title = path.file_name().map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             let key = path.to_string_lossy().into_owned();
-            *pending_resume.borrow_mut() = if pref_bool(&prefs_open.borrow(),"general.resume_playback",true) {
-                history.borrow().find(&key).and_then(|r| r.resume_at()) } else { None };
+            let (resume_enabled, record) = {
+                let pr = prefs_open.borrow();
+                (pref_bool(&pr,"general.resume_playback",true),
+                 pref_bool(&pr,"general.record_history",true))
+            };
+            let resume = if resume_enabled {
+                history.borrow().find(&key).and_then(|r| r.resume_at())
+            } else { None };
+            *pending_resume.borrow_mut() = resume;
             *current_path.borrow_mut() = key.clone();
-            if pref_bool(&prefs_open.borrow(),"general.record_history",true) {
-                let mut h = history.borrow_mut();
-                h.touch(&key, &title, is_audio(&path));
-                let _ = h.save_to(&history_path);
+            if record {
+                let snapshot = {
+                    let mut h = history.borrow_mut();
+                    h.touch(&key, &title, is_audio(&path));
+                    h.clone()
+                };
+                let _ = snapshot.save_to(&history_path);
             }
             let (idx, is_new, total) = {
                 let mut pl = playlist_open.borrow_mut();
@@ -567,7 +808,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.window().set_size(slint::LogicalSize::new(1280.0, 720.0));
                     }
                 }
-                refresh_recents(&app, &history.borrow());
+                refresh_recents(&app, &history);
                 app.set_osc_visible(true);
                 app.window().request_redraw();
             }
@@ -589,8 +830,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let open_path = open_path.clone();
         let history = history.clone();
         app.on_open_recent(move |i| {
-            if let Some(r) = history.borrow().recents.get(i as usize) {
-                open_path(std::path::PathBuf::from(r.path.clone()));
+            // Extraire le chemin AVANT open_path : un emprunt
+            // temporaire dans le if-let resterait vivant pendant
+            // l'appel, et open_path emprunte l'historique en
+            // écriture (panic RefCell chez Redouane, 17 déc.).
+            let path = usize::try_from(i).ok().and_then(|i| recent_path(&history.borrow(), Some(i)));
+            if let Some(path) = path {
+                open_path(std::path::PathBuf::from(path));
             }
         });
     }
@@ -598,8 +844,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let open_path = open_path.clone();
         let history = history.clone();
         app.on_resume_last(move || {
-            if let Some(r) = history.borrow().recents.first() {
-                open_path(std::path::PathBuf::from(r.path.clone()));
+            let path = recent_path(&history.borrow(), None);
+            if let Some(path) = path {
+                open_path(std::path::PathBuf::from(path));
             }
         });
     }
@@ -712,14 +959,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 1 => {
                     if tab == 1 {
                         // Chapitres réels libmpv
-                        if let Some(m) = player.borrow().as_ref() {
-                            let n = m.get_i64("chapter-list/count").unwrap_or(0).max(0) as usize;
-                            let mut list = Vec::new();
-                            for i in 0..n {
-                                let t = m.get_string(&format!("chapter-list/{i}/title")).unwrap_or_else(|| format!("Chapitre {}", i+1));
-                                let at: f64 = m.get_string(&format!("chapter-list/{i}/time")).and_then(|v| v.parse().ok()).unwrap_or(0.0);
-                                list.push(Chapter { title: t, start_secs: at });
-                            }
+                        let list = player.borrow().as_ref().map(|m| {
+                            // Borne anti-gel, comme les menus.
+                            let n = m.get_i64("chapter-list/count")
+                                .unwrap_or(0).clamp(0, 1000) as usize;
+                            (0..n).map(|i| {
+                                let t = m.get_string(&format!("chapter-list/{i}/title"))
+                                    .unwrap_or_else(|| format!("Chapitre {}", i+1));
+                                let at: f64 = m.get_string(&format!("chapter-list/{i}/time"))
+                                    .and_then(|v| v.parse().ok()).unwrap_or(0.0);
+                                Chapter { title: t, start_secs: at }
+                            }).collect::<Vec<_>>()
+                        });
+                        if let Some(list) = list {
                             *chapters.borrow_mut() = Chapters::new(list);
                         }
                         ("Playlist et chapitres", vec!["Playlist".into(), "Chapitres".into()],
@@ -782,9 +1034,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         });
                     }
                     if mini { let sz=app.window().size(); let sf=app.window().scale_factor().max(0.1);
-                        *PRE_MINI_SIZE.lock().unwrap()=(sz.width as f32/sf, sz.height as f32/sf);
+                        *pre_mini_size()=(sz.width as f32/sf, sz.height as f32/sf);
                         app.window().set_size(slint::LogicalSize::new(300.0, 200.0)); app.set_notice("Mini / PiP 300 — premier plan".into()); }
-                    else { let (w,h)=*PRE_MINI_SIZE.lock().unwrap(); app.window().set_size(slint::LogicalSize::new(w,h)); }
+                    else { let (w,h)=*pre_mini_size();
+                        // Valeurs assainies : un verrou empoisonné
+                        // ne doit pas restaurer une taille absurde.
+                        let w=if w.is_finite() { w.clamp(320.0,3840.0) } else { 1280.0 };
+                        let h=if h.is_finite() { h.clamp(200.0,2160.0) } else { 720.0 };
+                        app.window().set_size(slint::LogicalSize::new(w,h)); }
                 }
                 _ => {}
             }
@@ -811,36 +1068,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match (panel, tab) {
                 (1, 0) => { let path = { let mut pl=playlist.borrow_mut(); pl.set_current(idx); pl.items().get(idx).map(|it| it.path.clone()) };
                             if let Some(p)=path { open_path(p); } }
-                (1, _) => { if let Some(c)=chapters.borrow().chapters().get(idx).cloned() {
+                (1, _) => { let chapter=chapters.borrow().chapters().get(idx).cloned(); if let Some(c)=chapter {
                                 if let Some(m)=player.borrow().as_ref() { m.command(&["seek", &format!("{}", c.start_secs), "absolute"]); } } }
                 (2, 0) => { if idx==1 { let v=!app.get_animations_enabled(); app.set_animations_enabled(v);
                             if let Some(f)=prefs.borrow_mut().field_mut("interface.animations") { f.set_bool(v); }
-                            let _ = prefs.borrow().save_to(&Settings::data_dir().join("preferences.txt")); } }
+                            save_prefs(&prefs); } }
                 (2, 1) => { let mut q=quick.borrow_mut();
                             match idx { 0=>{ let all=pandia_neuf::panels::AspectRatio::ALL; let i=all.iter().position(|a| *a==q.aspect_ratio).unwrap_or(0); q.aspect_ratio=all[(i+1)%all.len()]; } 1=>{ q.rotation=q.rotation.cycle(); }
                                 2=>{ let cur=q.speed(); { let v=if cur>=2.0 {0.5} else {cur*1.25}; q.set_speed(v); } }
                                 3=>{ { let v=q.brightness()+10; q.set_brightness(v); }; } 4=>{ { let v=q.contrast()+10; q.set_contrast(v); }; }
                                 5=>{ { let v=q.saturation()+10; q.set_saturation(v); }; } 6=>{ { let v=q.gamma()+10; q.set_gamma(v); }; }
                                 7=>{ { let v=q.hue()+10; q.set_hue(v); }; } _=>{ q.reset_adjustments(); } }
-                            if let Some(m)=player.borrow().as_ref() { for (k,v) in q.to_mpv_properties() { m.set_string(k,&v); } } }
+                            let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } }
                 (2, 2) => { let mut q=quick.borrow_mut();
                             match idx { 1=>{ { let v=q.audio_delay_secs()+0.1; q.set_audio_delay_secs(v); }; } 2=>{ { let v=q.audio_delay_secs()-0.1; q.set_audio_delay_secs(v); }; } _=>{} }
-                            if let Some(m)=player.borrow().as_ref() { for (k,v) in q.to_mpv_properties() { m.set_string(k,&v); } } }
+                            let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } }
                 (2, _) => { let mut q=quick.borrow_mut();
                             match idx { 1=>{ { let v=q.sub_scale()+0.1; q.set_sub_scale(v); }; } 2=>{ { let v=q.sub_scale()-0.1; q.set_sub_scale(v); }; }
                                 4=>{ { let v=q.sub_delay_secs()+0.1; q.set_sub_delay_secs(v); }; } 5=>{ { let v=q.sub_delay_secs()-0.1; q.set_sub_delay_secs(v); }; } _=>{} }
-                            if let Some(m)=player.borrow().as_ref() { for (k,v) in q.to_mpv_properties() { m.set_string(k,&v); } } }
-                (3, _) => { if let Some(r)=history.borrow().recents.get(idx).cloned() { open_path(std::path::PathBuf::from(r.path)); } }
+                            let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } }
+                (3, _) => { let path=recent_path(&history.borrow(), Some(idx)); if let Some(path)=path { open_path(std::path::PathBuf::from(path)); } }
                 (4, _) => { // bascule/cycle le champ cliqué (lignes sections ignorées)
+                            // Effets interface collectés, appliqués
+                            // emprunt relâché (anti-réentrance).
+                            let mut notice: Option<String> = None;
+                            let mut animations_ui: Option<bool> = None;
+                            let mut text_edit: Option<(String, String, String)> = None;
+                            {
                             let mut pr=prefs.borrow_mut();
                             let page_i=(tab.max(0) as usize).min(pr.pages.len()-1);
                             let mut n=0usize; let mut done=false;
                             for sec in &mut pr.pages[page_i].sections { n+=1;
                                 for f in &mut sec.fields { if n==idx && !done {
                                     if f.scope.is_out_of_scope() {
-                                        app.set_notice(format!("{} : hors périmètre du lecteur", f.label).into());
+                                        notice = Some(format!("{} : hors périmètre du lecteur", f.label));
                                     } else if let Some(b)=f.as_bool() { f.set_bool(!b);
-                                        if f.id=="interface.animations" { app.set_animations_enabled(!b); } }
+                                        if f.id=="interface.animations" { animations_ui = Some(!b); } }
                                     else if let pandia_neuf::panels::SettingKind::Choice(opts)=f.kind {
                                         let cur=if let pandia_neuf::panels::SettingValue::Choice(c)=f.value {c} else {0};
                                         f.set_choice((cur+1)%opts.len().max(1)); }
@@ -851,20 +1114,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                                 match f.kind { pandia_neuf::panels::SettingKind::Number{min,..}=>min, _=>v }
                                             } else { v + step };
                                             f.set_number(nv); } }
-                                    else { *editing_field.borrow_mut()=f.id.to_string();
-                                        app.set_text_edit_label(f.label.into());
-                                        app.set_text_edit_value(f.as_text().unwrap_or("").into());
-                                        app.set_text_edit_open(true); }
+                                    else { text_edit = Some((f.id.to_string(),
+                                        f.label.to_string(),
+                                        f.as_text().unwrap_or("").to_string())); }
                                     done=true; } n+=1; } }
-                            drop(pr);
-                            let _ = prefs.borrow().save_to(&Settings::data_dir().join("preferences.txt"));
+                            }
+                            if let Some(n) = notice { app.set_notice(n.into()); }
+                            if let Some(v) = animations_ui { app.set_animations_enabled(v); }
+                            if let Some((id, label, value)) = text_edit {
+                                *editing_field.borrow_mut() = id;
+                                app.set_text_edit_label(label.into());
+                                app.set_text_edit_value(value.into());
+                                app.set_text_edit_open(true);
+                            }
+                            save_prefs(&prefs);
                             { let prof=pref_choice(&prefs.borrow(),"shortcuts.profile");
                               let vals: &[(&str,&str)] = match prof { 1=>&[("shortcuts.play_pause","Espace"),("shortcuts.fullscreen","F"),("shortcuts.next",">"),("shortcuts.previous","<"),("shortcuts.mute","M"),("shortcuts.screenshot","S")],
                                 0=>&[("shortcuts.play_pause","Espace"),("shortcuts.fullscreen","F"),("shortcuts.next","Maj+Droite"),("shortcuts.previous","Maj+Gauche"),("shortcuts.mute","M"),("shortcuts.screenshot","S")], _=>&[] };
                               let mut pr=prefs.borrow_mut();
                               for (id,v) in vals { if let Some(f)=pr.field_mut(id) { f.set_text(*v); } }
-                              drop(pr); let _=prefs.borrow().save_to(&Settings::data_dir().join("preferences.txt")); }
-                            apply_preferences(&app,&prefs.borrow(),&player_apply,&osc_delay_ms); }
+                              drop(pr); save_prefs(&prefs); }
+                            apply_preferences(&app,&prefs,&player_apply,&osc_delay_ms); }
                 _ => {}
             }
             refresh();
@@ -895,11 +1165,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             { let mut pr=prefs.borrow_mut(); if let Some(f)=pr.field_mut(&id) { f.set_text(text.to_string()); } }
-            let _=prefs.borrow().save_to(&Settings::data_dir().join("preferences.txt"));
+            save_prefs(&prefs);
             if id=="utilities.export_folder" && !text.trim().is_empty() {
                 let dir=std::path::PathBuf::from(text.trim());
                 let _=std::fs::create_dir_all(&dir);
-                let content=format!("# Export Pandia neuf\n{}\n# Historique\n{}", prefs.borrow().serialize(),
+                let serialized = prefs.borrow().serialize();
+                let content=format!("# Export Pandia neuf\n{}\n# Historique\n{}", serialized,
                     std::fs::read_to_string(pandia_neuf::history::History::file()).unwrap_or_default());
                 match std::fs::write(dir.join("pandia-neuf-export.txt"),content) {
                     Ok(())=> if let Some(app)=weak.upgrade(){ app.set_notice("Export écrit dans le dossier choisi".into()); },
@@ -907,7 +1178,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             if id=="general.screenshot_folder" && !text.trim().is_empty() { let _=std::fs::create_dir_all(text.trim()); }
-            if let Some(app)=weak.upgrade() { apply_preferences(&app,&prefs.borrow(),&player,&osc_delay_ms); }
+            if let Some(app)=weak.upgrade() { apply_preferences(&app,&prefs,&player,&osc_delay_ms); }
             refresh();
         });
     }
@@ -926,10 +1197,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let player=player.clone(); let prefs=prefs.clone();
         app.on_video_scroll(move |delta| {
-            let pr=prefs.borrow();
-            if !pref_bool(&pr,"controls.gestures",true) { return; }
-            let sens=pref_num(&pr,"controls.scroll_sensitivity",1.0);
-            match pref_choice(&pr,"controls.scroll_action") {
+            let (gestures, sens, action) = {
+                let pr=prefs.borrow();
+                (pref_bool(&pr,"controls.gestures",true),
+                 pref_num(&pr,"controls.scroll_sensitivity",1.0),
+                 pref_choice(&pr,"controls.scroll_action"))
+            };
+            if !gestures { return; }
+            match action {
                 0=> if let Some(m)=player.borrow().as_ref(){ m.command(&["add","volume",&format!("{}",delta as f64/20.0*sens)]); },
                 1=> if let Some(m)=player.borrow().as_ref(){ m.command(&["seek",&format!("{}",delta as f64/20.0*sens),"relative"]); },
                 _=>{}
@@ -944,7 +1219,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let always_on_top = always_on_top.clone();
         app.on_menu_family(move |fam| {
             let Some(app) = weak.upgrade() else { return };
-            let s = state.borrow();
+            // Instantané d'état, emprunt relâché avant libmpv.
+            let (s_has_media, s_paused, s_speed, s_volume) = {
+                let s = state.borrow();
+                (s.has_media, s.paused, s.speed, s.volume)
+            };
             // Contexte réel depuis libmpv : pistes, coches, délais,
             // et libellés réels (langue + titre des pistes, titres
             // des chapitres) ; repli générique seulement si absent.
@@ -1070,8 +1349,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 (labels, pl.len(), pl.current_index())
             };
             let ctx = pandia_neuf::menus::MenuContext {
-                has_media: s.has_media, paused: s.paused, fullscreen: app.window().is_fullscreen(),
-                speed: s.speed, volume: s.volume, mini: app.get_mini_mode(),
+                has_media: s_has_media, paused: s_paused, fullscreen: app.window().is_fullscreen(),
+                speed: s_speed, volume: s_volume, mini: app.get_mini_mode(),
                 music_mode: app.get_audio_only(), muted, loop_file, loop_playlist,
                 deinterlace, hide_subtitles: hide_subs,
                 audio_delay_s: audio_delay, subtitle_delay_s: sub_delay,
@@ -1102,7 +1381,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 current_playlist_index,
                 ..Default::default()
             };
-            drop(s);
             // Bornes des ids dynamiques au moment du dispatch.
             *menu_context.borrow_mut() = ctx.clone();
             let menus = pandia_neuf::menus::build_menus(&ctx);
@@ -1143,7 +1421,8 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
             }
             // Sous-menu : on remplace la liste par son contenu
             // (cascade), au lieu de fermer sans rien faire.
-            if let Some(it) = menu_current.borrow().get(idx).cloned() {
+            let current = menu_current.borrow().get(idx).cloned();
+            if let Some(it) = current {
                 if !it.submenu.is_empty() {
                     *menu_current.borrow_mut() = it.submenu.clone();
                     show_menu(&app, &it.label, &it.submenu, &menu_ids, &menu_enabled);
@@ -1175,8 +1454,7 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                         Err(raison) => app.set_notice(raison.into()),
                         Ok((kind, param)) => match (kind, param) {
                             (DynamicMenuKind::Recent, DynamicParam::Index(n)) => {
-                                let path = history.borrow().recents.get(n - 1)
-                                    .map(|r| r.path.clone());
+                                let path = recent_path(&history.borrow(), Some(n - 1));
                                 match path {
                                     Some(path) => open_path(std::path::PathBuf::from(path)),
                                     None => app.set_notice(
@@ -1247,11 +1525,13 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                     }
                     "fichier.historique" => { app.set_panel(3); refresh(); }
                     "fichier.recent.vider" => {
-                        let mut h = history.borrow_mut();
-                        h.recents.clear();
-                        let _ = h.save_to(&pandia_neuf::history::History::file());
-                        drop(h);
-                        refresh_recents(&app, &history.borrow());
+                        let snapshot = {
+                            let mut h = history.borrow_mut();
+                            h.recents.clear();
+                            h.clone()
+                        };
+                        let _ = snapshot.save_to(&pandia_neuf::history::History::file());
+                        refresh_recents(&app, &history);
                         app.set_notice("Récents vidés".into());
                     }
                     "fichier.afficher_explorateur" => {
@@ -1319,8 +1599,8 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                     "lecture.aller_a" => {
                         *editing_field.borrow_mut() = "lecture.aller_a".to_string();
                         app.set_text_edit_label("Aller à (secondes ou mm:ss)".into());
-                        app.set_text_edit_value(
-                            pandia_neuf::fmt_time(state.borrow().position_s).into());
+                        let pos = state.borrow().position_s;
+                        app.set_text_edit_value(pandia_neuf::fmt_time(pos).into());
                         app.set_text_edit_open(true);
                     }
                     "lecture.vitesse_x2" => { cmd(&["multiply", "speed", "2"]); }
@@ -1591,8 +1871,8 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                 "goto" => {
                     *editing_field.borrow_mut() = "lecture.aller_a".to_string();
                     app.set_text_edit_label("Aller à (secondes ou mm:ss)".into());
-                    app.set_text_edit_value(
-                        pandia_neuf::fmt_time(state.borrow().position_s).into());
+                    let pos = state.borrow().position_s;
+                    app.set_text_edit_value(pandia_neuf::fmt_time(pos).into());
                     app.set_text_edit_open(true);
                 }
                 "video-filters" => { app.set_panel(2); app.set_panel_tab(1); refresh(); }
@@ -1605,11 +1885,17 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                 "pause" => if let Some(m) = player.borrow().as_ref() {
                     m.command(&["cycle", "pause"]);
                 },
-                "back" => if let Some(m) = player.borrow().as_ref() {
-                    m.command(&["seek", &format!("-{}", pref_num(&prefs_key.borrow(),"controls.seek_backward",10.0)), "relative"]);
+                "back" => {
+                    let step = pref_num(&prefs_key.borrow(),"controls.seek_backward",10.0);
+                    if let Some(m) = player.borrow().as_ref() {
+                        m.command(&["seek", &format!("-{step}"), "relative"]);
+                    }
                 },
-                "forward" => if let Some(m) = player.borrow().as_ref() {
-                    m.command(&["seek", &format!("{}", pref_num(&prefs_key.borrow(),"controls.seek_forward",10.0)), "relative"]);
+                "forward" => {
+                    let step = pref_num(&prefs_key.borrow(),"controls.seek_forward",10.0);
+                    if let Some(m) = player.borrow().as_ref() {
+                        m.command(&["seek", &format!("{step}"), "relative"]);
+                    }
                 },
                 "vol-up" => if let Some(m) = player.borrow().as_ref() {
                     m.command(&["add", "volume", "5"]);
@@ -1697,18 +1983,137 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
     }
     {
         let path = current_path.borrow().clone();
-        if !path.is_empty() && pref_bool(&prefs.borrow(),"general.record_history",true) {
-            let s = state.borrow();
-            let mut h = history.borrow_mut();
-            h.update_progress(&path, s.position_s, s.duration_s);
-            let _ = h.save_to(&history_path);
+        let record = pref_bool(&prefs.borrow(),"general.record_history",true);
+        if !path.is_empty() && record {
+            let (pos_s, dur_s) = {
+                let s = state.borrow();
+                (s.position_s, s.duration_s)
+            };
+            let snapshot = {
+                let mut h = history.borrow_mut();
+                h.update_progress(&path, pos_s, dur_s);
+                h.clone()
+            };
+            let _ = snapshot.save_to(&history_path);
         }
     }
     let mut out = settings.clone();
-    if pref_bool(&prefs.borrow(),"general.remember_volume",true) { out.volume = state.borrow().volume; }
+    let remember_volume = pref_bool(&prefs.borrow(),"general.remember_volume",true);
+    if remember_volume { out.volume = state.borrow().volume; }
     out.animations = app.get_animations_enabled();
     let _ = out.save_to(&settings_path);
-    let _ = prefs.borrow().save_to(&Settings::data_dir().join("preferences.txt"));
+    save_prefs(&prefs);
     eprintln!("[pandia-neuf] {}", metrics.borrow().summary());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn recent_path_relache_emprunt_avant_borrow_mut() {
+        // Reproduit le crash du 17 déc. : extraire puis
+        // réemprunter l'historique en écriture ne doit pas paniquer.
+        let mut h = History::default();
+        h.touch("D:/film.mkv", "Film", false);
+        let history = Rc::new(RefCell::new(h));
+        let path = recent_path(&history.borrow(), Some(0));
+        assert_eq!(path.as_deref(), Some("D:/film.mkv"));
+        // Équivalent du borrow_mut de open_path.
+        history.borrow_mut().touch("D:/film.mkv", "Film", false);
+        let first = recent_path(&history.borrow(), None);
+        assert_eq!(first.as_deref(), Some("D:/film.mkv"));
+        history.borrow_mut().touch("D:/film.mkv", "Film", false);
+        assert_eq!(recent_path(&history.borrow(), Some(99)), None);
+    }
+
+    #[test]
+    fn try_with_mut_reentrant_ne_panique_pas() {
+        // Callback réentrant pendant un emprunt d'écriture :
+        // la garde rend None, l'emprunt externe reste intact.
+        let cell = Rc::new(RefCell::new(41));
+        let inner = cell.clone();
+        let result = try_with_mut(&cell, |v| {
+            *v += 1;
+            try_with_mut(&inner, |w| *w += 100)
+        });
+        assert_eq!(result, Some(None));
+        assert_eq!(*cell.borrow(), 42);
+    }
+
+    #[test]
+    fn try_with_pendant_borrow_mut_ne_panique_pas() {
+        let cell = Rc::new(RefCell::new(String::from("pandia")));
+        let guard = cell.borrow_mut();
+        assert_eq!(try_with(&cell, |v| v.len()), None);
+        drop(guard);
+        assert_eq!(try_with(&cell, |v| v.len()), Some(6));
+    }
+
+    #[test]
+    fn lock_tolerant_survit_au_poison() {
+        let mutex = std::sync::Arc::new(std::sync::Mutex::new(7));
+        let m2 = mutex.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = match m2.lock() { Ok(g) => g, Err(e) => e.into_inner() };
+            panic!("poison volontaire de test");
+        }).join();
+        assert_eq!(*lock_tolerant(&mutex), 7);
+        *lock_tolerant(&mutex) = 8;
+        assert_eq!(*lock_tolerant(&mutex), 8);
+    }
+
+    #[test]
+    fn crash_log_line_avec_et_sans_position() {
+        assert_eq!(
+            crash_log_line("RefCell already borrowed", Some(("src/main.rs", 533, 37))),
+            "[pandia-neuf] CRASH src/main.rs:533:37 : RefCell already borrowed\n");
+        assert_eq!(crash_log_line("boum", None), "[pandia-neuf] CRASH : boum\n");
+    }
+
+    #[test]
+    fn garde_source_aucun_emprunt_traverse_appel_sortant() {
+        // Garde anti-régression du crash du 17 déc. : les
+        // motifs qui tenaient un emprunt pendant un appel
+        // interface/E/S ne doivent pas revenir dans main.rs.
+        // Motifs construits par concaténation pour ne pas se
+        // détecter eux-mêmes dans ce test.
+        let src = include_str!("main.rs");
+        let interdits = [
+            concat!("refresh_recents(&app, &history.", "borrow())"),
+            concat!("apply_preferences(&app,&prefs.", "borrow()"),
+            concat!(".borrow().save", "_to("),
+            concat!("lock().un", "wrap()"),
+            concat!("let mut s = state.", "borrow_mut();\n            for ev"),
+            concat!("if let Some(at) = resume_timer.", "borrow_mut().take()"),
+            concat!("fmt_time(state.", "borrow().position_s)"),
+        ];
+        for motif in interdits {
+            assert!(!src.contains(motif), "motif anti-crash réapparu : {motif}");
+        }
+        // Les gardes doivent rester en place.
+        for requis in ["try_with_mut(&player", "try_with(&player",
+                       "install_crash_log();", "save_prefs(&prefs)", "RENDER_INIT_PENDING"] {
+            assert!(src.contains(requis), "garde anti-crash disparue : {requis}");
+        }
+    }
+
+    #[test]
+    fn aucun_rc_refcell_touche_depuis_un_thread_libmpv() {
+        // Preuve de l'invariant mono-thread : le callback de
+        // rendu libmpv (thread mpv) ne touche ni Rc ni RefCell,
+        // il met un redraw en file ; le thread d'événements ne
+        // partage que SyncSender + Arc<atomiques>, jamais l'UI.
+        let main = include_str!("main.rs");
+        let debut = main.find("extern \"C\" fn on_mpv_frame").expect("callback rendu");
+        let fin = main[debut..].find("\nfn is_audio").expect("fin callback") + debut;
+        let callback = &main[debut..fin];
+        assert!(!callback.contains("borrow"), "emprunt dans le callback mpv");
+        assert!(!callback.contains("Rc<"), "Rc dans le callback mpv");
+        assert!(callback.contains("invoke_from_event_loop"));
+        let mpv = include_str!("mpv.rs");
+        assert!(!mpv.contains("RefCell"), "RefCell dans la liaison libmpv");
+        assert!(!mpv.contains("Rc<"), "Rc dans la liaison libmpv");
+        assert!(mpv.contains("SyncSender<PlayerEvent>"));
+    }
 }

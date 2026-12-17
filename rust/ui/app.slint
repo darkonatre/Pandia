@@ -214,7 +214,7 @@ component ThumbSlider inherits Rectangle {
         border-width: 1px; border-color: #00000033;
         animate width, height { duration: 120ms; easing: ease-out; }
     }
-    if dragging: PillPopup {
+    if dragging && drag-label != "": PillPopup {
         width: 64px; height: 26px;
         text: drag-label; label-size: 13px; label-weight: 700;
         x: clamp(8px + (parent.width - 16px) * root.ratio - 32px, 0px, parent.width - 64px);
@@ -407,6 +407,8 @@ component PlaylistToolButton inherits Rectangle {
 
 component PlaylistRowAction inherits Rectangle {
     in property <string> icon;
+    in property <bool> action-enabled: true;
+    out property <bool> hovered: touch.has-hover;
     callback clicked;
     width: 24px; height: 24px; border-radius: 6px;
     y: (32px - self.height) / 2;
@@ -418,6 +420,7 @@ component PlaylistRowAction inherits Rectangle {
         x: 4.5px; y: 4.5px; tint: #c7d0dd;
     }
     touch := TouchArea {
+        enabled: root.action-enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -431,10 +434,13 @@ component PlaylistRow inherits Rectangle {
     callback move-down;
     callback remove;
     height: 32px; border-radius: 4px;
+    private property <bool> hovered: touch.has-hover
+        || up-action.hovered || down-action.hovered
+        || remove-action.hovered;
     // IINA : pas de fond spécial pour l'élément en cours,
     // seulement le triangle indicateur et le titre gras.
     background: touch.pressed ? #3b9bff33
-        : touch.has-hover ? #ffffff14 : transparent;
+        : root.hovered ? #ffffff14 : transparent;
     animate background { duration: Design.anim-hover; easing: ease-out; }
     HorizontalLayout {
         padding-left: 8px; padding-right: 6px; spacing: 8px;
@@ -469,11 +475,11 @@ component PlaylistRow inherits Rectangle {
         }
         HorizontalLayout {
             spacing: 2px;
-            opacity: touch.has-hover ? 1 : 0;
+            opacity: root.hovered ? 1 : 0;
             animate opacity { duration: Design.anim-hover; }
-            PlaylistRowAction { icon: "up"; clicked => { root.move-up(); } }
-            PlaylistRowAction { icon: "down"; clicked => { root.move-down(); } }
-            PlaylistRowAction { icon: "close"; clicked => { root.remove(); } }
+            up-action := PlaylistRowAction { icon: "up"; action-enabled: root.hovered; clicked => { root.move-up(); } }
+            down-action := PlaylistRowAction { icon: "down"; action-enabled: root.hovered; clicked => { root.move-down(); } }
+            remove-action := PlaylistRowAction { icon: "close"; action-enabled: root.hovered; clicked => { root.remove(); } }
         }
     }
     // Barre de reprise IINA : 3 px au bas de la ligne,
@@ -538,12 +544,15 @@ component SettingsLabel inherits VerticalLayout {
     in property <string> label;
     in property <string> detail: "";
     alignment: center; spacing: 1px; horizontal-stretch: 1;
+    min-width: 0px;
     Text {
+        min-width: 0px;
         text: root.label; color: white;
         font-family: Design.font-family; font-size: 13.5px;
         overflow: elide;
     }
     if root.detail != "": Text {
+        min-width: 0px;
         text: root.detail; color: #93a3b8;
         font-family: Design.font-family; font-size: 11.5px;
         overflow: elide;
@@ -699,24 +708,49 @@ component WelcomeButton inherits Rectangle {
 component WelcomeNav inherits Rectangle {
     in property <string> icon;
     in property <string> label;
+    in property <bool> selected: false;
+    // Panneau docké : icône sur libellé, cellules
+    // proportionnelles, libellés entiers dans 460 px utiles
+    // (écran 7 : l'icône à gauche coupait Bibliothèque…).
+    in property <bool> stacked: false;
     callback clicked;
-    height: 32px;
+    height: stacked ? 44px : 32px;
+    min-width: 0px;
     border-radius: Design.radius-row;
     background: touch.pressed ? #ffffff33
+        : selected ? #3b9bff33
         : touch.has-hover ? #ffffff1a : transparent;
     animate background { duration: Design.anim-hover; easing: ease-out; }
-    HorizontalLayout {
+    if !stacked: HorizontalLayout {
         padding-left: 10px; padding-right: 10px; spacing: 7px;
         alignment: center;
         Icon {
             kind: icon; width: 16px; height: 16px;
-            tint: #c7d0dd;
+            tint: selected ? #3b9bff : #c7d0dd;
             y: (parent.height - self.height) / 2;
         }
         Text {
-            text: label; color: #c7d0dd;
+            text: label; color: selected ? white : #c7d0dd;
             font-size: 13px; font-weight: 500;
+            min-width: 0px;
             vertical-alignment: center; overflow: elide;
+        }
+    }
+    if stacked: VerticalLayout {
+        padding-top: 5px; padding-bottom: 4px; spacing: 2px;
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                kind: icon; width: 16px; height: 16px;
+                tint: selected ? #3b9bff : #c7d0dd;
+            }
+        }
+        Text {
+            text: label; color: selected ? white : #c7d0dd;
+            font-size: 11px; font-weight: 500;
+            min-width: 0px;
+            horizontal-alignment: center; overflow: elide;
         }
     }
     touch := TouchArea {
@@ -730,17 +764,18 @@ component WelcomeNav inherits Rectangle {
 // playlist, historique et réglages. Cibles 32 px logiques.
 component PanelNav inherits HorizontalLayout {
     in property <bool> playing;
+    in property <string> section;
     callback select(string);
-    spacing: 4px; alignment: center;
-    // Largeurs flexibles : la navigation tient dans le
-    // panneau docké même en petite fenêtre (avant : 532 px
-    // fixes rognés des deux côtés sous ~1 192 px logiques).
-    WelcomeNav { icon: "now"; label: root.playing ? "Film" : "Accueil"; horizontal-stretch: 1; clicked => { root.select("now"); } }
-    WelcomeNav { icon: "library"; label: "Bibliothèque"; horizontal-stretch: 1.35; clicked => { root.select("library"); } }
-    WelcomeNav { icon: "heart"; label: "Favoris"; horizontal-stretch: 1; clicked => { root.select("favorites"); } }
-    WelcomeNav { icon: "playlist"; label: "Playlist"; horizontal-stretch: 1; clicked => { root.select("playlist"); } }
-    WelcomeNav { icon: "history"; label: "Historique"; horizontal-stretch: 1.2; clicked => { root.select("history"); } }
-    WelcomeNav { icon: "gear"; label: "Réglages"; horizontal-stretch: 1.1; clicked => { root.select("settings"); } }
+    spacing: 2px; alignment: center;
+    // Écran 7 : icône sur libellé + cellules proportionnelles
+    // au libellé, section active en bleu Pandia. Tient entier
+    // dans le panneau playlist docké (460 px utiles).
+    WelcomeNav { stacked: true; selected: root.section == "now"; icon: "now"; label: root.playing ? "Film" : "Accueil"; horizontal-stretch: 0.8; clicked => { root.select("now"); } }
+    WelcomeNav { stacked: true; selected: root.section == "library"; icon: "library"; label: "Bibliothèque"; horizontal-stretch: 1.35; clicked => { root.select("library"); } }
+    WelcomeNav { stacked: true; selected: root.section == "favorites"; icon: "heart"; label: "Favoris"; horizontal-stretch: 0.9; clicked => { root.select("favorites"); } }
+    WelcomeNav { stacked: true; selected: root.section == "playlist"; icon: "playlist"; label: "Playlist"; horizontal-stretch: 0.9; clicked => { root.select("playlist"); } }
+    WelcomeNav { stacked: true; selected: root.section == "history"; icon: "history"; label: "Historique"; horizontal-stretch: 1.15; clicked => { root.select("history"); } }
+    WelcomeNav { stacked: true; selected: root.section == "settings"; icon: "gear"; label: "Réglages"; horizontal-stretch: 1; clicked => { root.select("settings"); } }
 }
 
 // Ligne d'historique façon IINA : 36 px (32 cotés, échelle
@@ -792,7 +827,7 @@ component HistoryRow inherits Rectangle {
         Rectangle {
             width: 24px; height: 24px;
             y: (parent.height - self.height) / 2;
-            opacity: touch.has-hover || item.favorite ? 1 : 0;
+            opacity: touch.has-hover || heart-touch.has-hover || item.favorite ? 1 : 0;
             animate opacity { duration: Design.anim-hover; }
             Icon {
                 kind: "heart"; width: 16px; height: 16px;
@@ -800,6 +835,7 @@ component HistoryRow inherits Rectangle {
                 tint: item.favorite ? #ff5a76 : #c7d0dd;
             }
             heart-touch := TouchArea {
+                enabled: touch.has-hover || self.has-hover || item.favorite;
                 mouse-cursor: pointer;
                 clicked => { root.toggle-favorite(); }
             }
@@ -1175,8 +1211,9 @@ export component AppWindow inherits Window {
     // libellés, d'où le haut de fourchette), autres
     // panneaux 600 max comme validé aux écrans 2 à 4.
     private property <length> panel-w: root.playing
-        ? min(root.section == "playlist" ? 500px : Design.panel-width,
-              max(360px, root.width * 0.48))
+        ? min(root.width,
+              min(root.section == "playlist" ? 500px : Design.panel-width,
+                  max(360px, root.width * 0.48)))
         : root.width;
     in-out property <string> update-status: "";
     in-out property <bool> update-busy: false;
@@ -1616,7 +1653,10 @@ export component AppWindow inherits Window {
                     : max(24px, (parent.height - shell-h) / 2);
                 border-radius: root.mini-mode ? 0px : 12px;
                 clip: true;
-                background: #101826;
+                // Mini vidéo : fond transparent, la vidéo rendue
+                // dessous reste visible (écran 7).
+                background: root.mini-mode && !root.music-mode
+                    ? transparent : #101826;
                 border-width: root.mini-mode ? 0px : 1px;
                 border-color: #ffffff26;
                 shell-touch := TouchArea {
@@ -1643,6 +1683,10 @@ export component AppWindow inherits Window {
                 // Pochette unique bord à bord ; panda détouré
                 // intégré au fond Pandia quand il n'y en a pas.
                 if artwork: Rectangle {
+                    // x/y explicites : sans eux Slint centre le
+                    // carré 300 dans la coque 372, bande vide de
+                    // 36 px en haut (capture 0.7.5, écran 7).
+                    x: 0px; y: 0px;
                     width: 100%; height: shell.art-h;
                     background: #101826; clip: true;
                     if root.has-current-poster: Image {
@@ -1700,12 +1744,26 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.bars-visible: Rectangle {
-                        y: 4px; height: 48px; width: 100%;
+                        y: 2px; height: 44px; width: 100%;
+                        // Titre/artiste toujours lisibles, même en
+                        // pause où les contrôles restent affichés
+                        // (écran 7) : une ligne au-dessus d'eux.
+                        Text {
+                            text: root.file-subtitle != ""
+                                ? root.file-title + "  ·  " + root.file-subtitle
+                                : root.file-title;
+                            color: #d7e1ef; font-size: 11px;
+                            font-weight: 600;
+                            x: 16px; y: 0px;
+                            width: parent.width - 32px; height: 14px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center; overflow: elide;
+                        }
                         PillButton {
                             icon: root.muted || root.volume == 0 ? "mute" : "volume";
                             hover-id: "shell-volume"; icon-size: 18px;
                             width: 24px; height: 24px;
-                            x: parent.width / 2 - 108px; y: 12px;
+                            x: parent.width / 2 - 108px; y: 18px;
                             tooltip-text: "Volume (clic : curseur, re-clic : muet)";
                             tooltip-suppressed: root.menu-open;
                             clicked => {
@@ -1716,7 +1774,7 @@ export component AppWindow inherits Window {
                         PillButton {
                             icon: "previous"; hover-id: "shell-previous";
                             icon-size: 20px; width: 28px; height: 28px;
-                            x: parent.width / 2 - 64px; y: 10px;
+                            x: parent.width / 2 - 64px; y: 16px;
                             tooltip-text: "Précédent (playlist)";
                             tooltip-suppressed: root.menu-open;
                             clicked => { root.playlist-action("previous", -1); }
@@ -1725,7 +1783,7 @@ export component AppWindow inherits Window {
                             icon: root.paused ? "play" : "pause";
                             hover-id: "shell-play"; icon-size: 20px;
                             width: 28px; height: 28px;
-                            x: parent.width / 2 - 12px; y: 10px;
+                            x: parent.width / 2 - 12px; y: 16px;
                             tooltip-text: root.paused
                                 ? "Lecture (Espace)" : "Pause (Espace)";
                             tooltip-suppressed: root.menu-open;
@@ -1734,7 +1792,7 @@ export component AppWindow inherits Window {
                         PillButton {
                             icon: "next"; hover-id: "shell-next";
                             icon-size: 20px; width: 28px; height: 28px;
-                            x: parent.width / 2 + 36px; y: 10px;
+                            x: parent.width / 2 + 36px; y: 16px;
                             tooltip-text: "Suivant (playlist)";
                             tooltip-suppressed: root.menu-open;
                             clicked => { root.playlist-action("next", -1); }
@@ -1742,7 +1800,7 @@ export component AppWindow inherits Window {
                         PillButton {
                             icon: "playlist"; hover-id: "shell-playlist";
                             icon-size: 16px; width: 18px; height: 18px;
-                            x: parent.width / 2 + 84px; y: 15px;
+                            x: parent.width / 2 + 84px; y: 21px;
                             tooltip-text: "Playlist";
                             tooltip-suppressed: root.menu-open;
                             clicked => { root.select-section("playlist"); }
@@ -1750,7 +1808,7 @@ export component AppWindow inherits Window {
                         if root.music-mode: PillButton {
                             icon: "photo"; hover-id: "shell-artwork";
                             icon-size: 16px; width: 18px; height: 18px;
-                            x: parent.width / 2 + 118px; y: 15px;
+                            x: parent.width / 2 + 118px; y: 21px;
                             tooltip-text: root.music-artwork-visible
                                 ? "Masquer la pochette" : "Afficher la pochette";
                             tooltip-suppressed: root.menu-open;
@@ -1759,7 +1817,7 @@ export component AppWindow inherits Window {
                         if !root.music-mode: PillButton {
                             icon: "gear"; hover-id: "shell-settings";
                             icon-size: 16px; width: 18px; height: 18px;
-                            x: parent.width / 2 + 118px; y: 15px;
+                            x: parent.width / 2 + 118px; y: 21px;
                             tooltip-text: "Réglages de lecture";
                             tooltip-suppressed: root.menu-open;
                             clicked => { root.request-menu("full"); }
@@ -1805,11 +1863,12 @@ export component AppWindow inherits Window {
                         border-width: 1px; border-color: #ffffff2e;
                         ThumbSlider {
                             hover-id: "volume";
-                            x: 45px; width: 100px; height: 24px; y: 6px;
+                            x: 45px; width: 94px; height: 24px; y: 6px;
                             track-height: 3px; thumb-diameter: 10px;
                             ratio <=> root.volume-ratio;
                             dragging <=> root.volume-thumb-dragging;
-                            drag-label: round(self.ratio * 100) + " %";
+                            // Pas d'étiquette de drag ici : le % fixe
+                            // à droite est le seul afficheur (écran 7).
                             dragged(r) => { root.volume-set(r * 100); }
                             released(r) => { root.volume-set(r * 100); }
                             cancelled => { root.volume-set(root.volume); }
@@ -1817,7 +1876,7 @@ export component AppWindow inherits Window {
                         Text {
                             text: round(root.volume) + " %";
                             color: white; font-size: 11px; font-weight: 600;
-                            x: 153px; width: 26px; height: 100%;
+                            x: 147px; width: 32px; height: 100%;
                             vertical-alignment: center;
                         }
                     }
@@ -2028,7 +2087,7 @@ export component AppWindow inherits Window {
                     padding-top: root.welcome-mode ? 48px : 20px;
                     padding-bottom: 24px; spacing: 16px;
                     if !root.welcome-mode: PanelNav {
-                        playing: root.playing;
+                        playing: root.playing; section: root.section;
                         select(name) => { root.select-section(name); }
                     }
                     // En-tête playlist écran 5 : onglets segmentés
@@ -2270,7 +2329,7 @@ export component AppWindow inherits Window {
                         padding-top: 20px; padding-bottom: 32px;
                         spacing: 18px;
                         PanelNav {
-                            playing: root.playing;
+                            playing: root.playing; section: root.section;
                             select(name) => { root.select-section(name); }
                         }
                         Text {
@@ -2323,7 +2382,7 @@ export component AppWindow inherits Window {
                                 height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
                                 SettingsLabel { label: "Molette"; }
                                 Rectangle {
-                                    width: min(300px, max(200px, root.panel-w - 220px));
+                                    width: min(300px, max(160px, root.panel-w - 220px));
                                     height: 28px; border-radius: 8px;
                                     y: (38px - self.height) / 2;
                                     background: #ffffff14;
@@ -2340,7 +2399,7 @@ export component AppWindow inherits Window {
                                 height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
                                 SettingsLabel { label: "Double-clic sur le film"; }
                                 Rectangle {
-                                    width: min(300px, max(200px, root.panel-w - 220px));
+                                    width: min(300px, max(160px, root.panel-w - 220px));
                                     height: 28px; border-radius: 8px;
                                     y: (38px - self.height) / 2;
                                     background: #ffffff14;
@@ -2375,7 +2434,7 @@ export component AppWindow inherits Window {
                                 height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
                                 SettingsLabel { label: "Format"; }
                                 Rectangle {
-                                    width: min(340px, max(220px, root.panel-w - 220px));
+                                    width: min(340px, max(180px, root.panel-w - 220px));
                                     height: 28px; border-radius: 8px;
                                     y: (38px - self.height) / 2;
                                     background: #ffffff14;
@@ -2423,7 +2482,7 @@ export component AppWindow inherits Window {
                                 height: 38px; padding-left: 16px; padding-right: 16px; spacing: 12px;
                                 SettingsLabel { label: "Courbe HDR"; }
                                 Rectangle {
-                                    width: min(300px, max(200px, root.panel-w - 220px));
+                                    width: min(300px, max(160px, root.panel-w - 220px));
                                     height: 28px; border-radius: 8px;
                                     y: (38px - self.height) / 2;
                                     background: #ffffff14;
@@ -2461,7 +2520,7 @@ export component AppWindow inherits Window {
             }
 
             // Bouton Passer l'intro, seulement dans un chapitre d'intro.
-            if root.playing && root.skip-intro-visible && root.bars-visible: Rectangle {
+            if root.playing && !root.music-mode && !root.mini-mode && root.skip-intro-visible && root.bars-visible: Rectangle {
                 width: 168px; height: 44px; border-radius: 22px;
                 x: parent.width - self.width - 36px;
                 y: root.pill-top - 64px;
@@ -2479,7 +2538,7 @@ export component AppWindow inherits Window {
             }
 
             // Miniature au survol de la progression, au-dessus de la pilule.
-            if root.playing && root.thumb-visible && root.bars-visible: Rectangle {
+            if root.playing && !root.music-mode && !root.mini-mode && root.thumb-visible && root.bars-visible: Rectangle {
                 width: 176px;
                 height: root.has-thumb-image ? 118px : 36px;
                 border-radius: Design.radius-card; clip: true;
@@ -2491,6 +2550,7 @@ export component AppWindow inherits Window {
                 border-width: 1px; border-color: #ffffff40;
                 if root.has-thumb-image: Image {
                     source: root.thumb-image;
+                    x: 0px; y: 0px;
                     width: 100%; height: 92px; image-fit: cover;
                 }
                 Text {
@@ -2547,13 +2607,17 @@ export component AppWindow inherits Window {
             // retour, aucune section dupliquée en ligne.
             if root.menu-open: Rectangle {
                 width: min(Design.menu-width, parent.width - 16px);
-                height: min(parent.height - (root.playing ? root.pill-h + 44px : 132px),
+                height: min(parent.height - (root.music-mode || root.mini-mode
+                        ? 92px : root.playing ? root.pill-h + 44px : 132px),
                     root.menu-content-height);
-                x: root.playing
+                x: root.music-mode || root.mini-mode
+                    ? max(8px, parent.width - self.width - 8px)
+                    : root.playing
                     ? clamp(root.pill-x + root.pill-w - self.width,
                         8px, max(8px, parent.width - self.width - 28px))
                     : parent.width - self.width - 28px;
-                y: parent.height - self.height - (root.playing ? root.pill-h + 32px : 24px);
+                y: parent.height - self.height - (root.music-mode || root.mini-mode
+                    ? 84px : root.playing ? root.pill-h + 32px : 24px);
                 border-radius: Design.menu-radius;
                 background: #101826f2;
                 border-width: 1px; border-color: #ffffff2e;
@@ -2830,12 +2894,23 @@ export component AppWindow inherits Window {
             // adaptée au texte et bornée à la barre, déclarée
             // APRÈS le menu plus bas pour rester visible quand
             // l'action vient du menu ouvert.
-            if root.playing && root.volume-label != "": Rectangle {
-                width: min(root.pill-w,
+            // Pendant un glissement de volume, l'étiquette du
+            // curseur (pilule) ou le % fixe (coque) parle seul :
+            // pas d'OSD en double (écran 7).
+            if root.playing && root.volume-label != ""
+                && !root.volume-thumb-dragging: Rectangle {
+                width: min(root.music-mode || root.mini-mode
+                        ? parent.width - 16px : root.pill-w,
                     max(150px, osd-text.preferred-width + 36px));
                 height: 34px; border-radius: 17px;
-                x: root.pill-x + (root.pill-w - self.width) / 2;
-                y: root.pill-top - 44px;
+                x: root.music-mode || root.mini-mode
+                    ? (parent.width - self.width) / 2
+                    : root.pill-x + (root.pill-w - self.width) / 2;
+                y: root.mini-mode ? parent.height - 116px
+                    : root.music-mode
+                    ? max(8px, (parent.height
+                        - (root.music-artwork-visible ? 372px : 72px)) / 2 - 44px)
+                    : root.pill-top - 44px;
                 background: #10141cd9;
                 border-width: 1px; border-color: #ffffff2e;
                 osd-text := Text {

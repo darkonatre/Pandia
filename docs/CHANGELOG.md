@@ -2,6 +2,16 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.7.6 — Refonte visuelle façon IINA, écran 7 : vérification finale côte à côte (poussée après validation de Redouane le 17 décembre 2026 à 02 h 28)
+
+- Validée à coder par Redouane le 17 décembre 2026 à 02 h 17, après capture 02 h 09 (pochette Zelda unique propre, bande vide en haut de la coque, titre/artiste non visibles) et vidéo 02 h 16 (navigation du panneau docké coupée, pourcentage volume en double).
+- Bande vide corrigée à la cause : la pochette 300 sans x/y était centrée par Slint dans la coque 372 (36 px de vide en haut, bas recouvert) ; x/y 0 explicites, même correction pour la miniature de survol. Titre/artiste toujours lisibles en une ligne au-dessus des contrôles de la coque, même en pause.
+- Navigation des panneaux : icône sur libellé, cellules proportionnelles au libellé, section active en bleu Pandia ; libellés entiers dans le panneau playlist docké (460 px utiles), panneau borné à la fenêtre depuis le mini 300.
+- Volume : un seul afficheur par contexte — OSD supprimé pendant le glissement du curseur, étiquette de drag retirée de la coque musique (le % fixe, élargi à 32 px, parle seul), OSD et menu bornés à la coque en musique/mini.
+- Même famille, faible risque : fond de coque transparent en mini vidéo, actions playlist et cœur historique cohérents au survol (visibles = cliquables), Passer l'intro et miniature réservés au contexte pilule, réglages compressibles en panneau étroit.
+- Vérification côte à côte des 6 écrans contre les mesures IINA relevées : conforme ; écarts assumés inchangés (pas de fenêtre séparée, historique sans colonnes, grille Bibliothèque, panneaux sans poignée, barre confort validée, pochette carrée, cadre Windows). 1 point macOS = 1 pixel logique, juste couleur Pandia (teintes identiques), panda détouré, aucun asset Apple/IINA.
+- Conseil IA gratuit, brief public, aucun code privé/paiement : Gemini, Groq, OpenRouter `:free`, Cohere répondus, aucun transfert, inventions filtrées. Tests Linux : 86 verts (60+3+23), 0 échec, 2 ignorés Windows/DLL/MKV, aucun warning. Lignes : `app.slint` 2876→2951. **Non poussée : accord explicite de Redouane requis, puis test chez lui une question à la fois.**
+
 ## 0.7.5 — Refonte visuelle façon IINA, écran 6 : musique et mini-lecteur, pochette unique (poussée le 17 décembre 2026 après validation de Redouane à 02 h 04)
 
 - Validée à coder par Redouane le 17 décembre 2026 à 01 h 52, après test 0.7.4 chez lui (accueil panda détouré sans carré prouvé par capture, playlist vide propre ; « Bibliothèq… » coupé dans la navigation du bas noté et corrigé ici en largeurs flexibles proportionnées).

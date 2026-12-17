@@ -1,12 +1,20 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 17 décembre 2026 (nuit, 0.7.5 refonte visuelle écran 6 musique/mini-lecteur poussée après validation de Redouane à 02 h 04)
+Dernière mise à jour : 17 décembre 2026 (nuit, 0.7.6 refonte visuelle écran 7 vérification finale poussée après validation de Redouane à 02 h 28)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
 ---
+
+## Reprise — 17 décembre 2026 nuit : refonte visuelle écran 7 vérification finale poussée après validation de Redouane à 02 h 28 (0.7.6)
+
+- Test 0.7.5 chez Redouane : capture 02 h 09 pochette Zelda unique propre sans doublon, mais bande vide en haut de la coque et titre/artiste non visibles ; vidéo 02 h 16 accueil/film/musique/volume fonctionnels, navigation du panneau docké coupée (« Bibliot… Fa… Rég… »), pourcentage volume en double. Redouane a validé à 02 h 17 l'écran 7 vérification finale.
+- **0.7.6 poussée après validation de Redouane du 17 décembre 2026 à 02 h 28** (tête distante précédente `9f910ba` vérifiée conforme avant push) : causes prouvées par audit du code — pochette 300 sans x/y centrée par Slint dans la coque 372 (bande de 36 px, x/y 0 explicites, idem miniature de survol) ; titre/artiste en une ligne toujours lisible au-dessus des contrôles de la coque, même en pause ; navigation des panneaux en icône-sur-libellé cellules proportionnelles, section active en bleu Pandia, libellés entiers dans les 460 px utiles du panneau playlist docké, panneau borné à la largeur de fenêtre (mini 300) ; volume un seul afficheur par contexte (OSD supprimé pendant le glissement, étiquette de drag retirée de la coque, % fixe élargi à 32, OSD/menu bornés à la coque en musique/mini) ; fond de coque transparent en mini vidéo (la vidéo dessous redevient visible) ; actions playlist/cœur historique visibles et cliquables de façon cohérente au survol ; Passer l'intro/miniature réservés au contexte pilule ; réglages compressibles en panneau étroit. 1 point macOS = 1 pixel logique, juste couleur Pandia (ensemble de teintes identique), panda détouré, boutons forme/taille/emplacement inchangés.
+- Vérification côte à côte tous écrans : accueil 560×440, lecture bord à bord + titre fin 44, menus 340 lignes 32, réglages groupes, playlist lignes 32/chapitres 40, musique/mini coque 300×372 — conformes aux mesures relevées ; écarts assumés inchangés : pas de fenêtre séparée IINA, historique sans colonnes/groupes par date, Bibliothèque en grille d'affiches, panneaux 600/500 sans poignée, barre confort 0,78–1,38 validée, pochette carrée recadrée, cadre natif Windows.
+- Conseil IA gratuit, brief public, aucun code privé/paiement : Gemini architecture coque, Groq UX navigation, OpenRouter `:free` cas limites DPI, Cohere anti-doublon volume répondus du premier coup, aucun échec ni transfert ; inventions filtrées (syntaxe Qt, titre au-dessus de la pochette, chiffres non mesurés, contradictions Cohere). Tests Linux 86 verts (60+3+23), 0 échec, 2 ignorés Windows/DLL/MKV, aucun warning, aucune couleur nouvelle. Lignes : `app.slint` 2876→2951.
+- Limites : rendu Windows/DPI et chaque correction à prouver chez Redouane par capture/vidéo ; pas de taille minimale de fenêtre (conflit avec le mini 300) ; image README GitHub toujours à fond crème. **Test chez Redouane une question à la fois ensuite.**
 
 ## Reprise — 17 décembre 2026 nuit : refonte visuelle écran 6 musique/mini-lecteur poussée après validation de Redouane à 02 h 04 (0.7.5)
 

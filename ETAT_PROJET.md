@@ -1,10 +1,19 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 17 décembre 2026 (0.7.9 lecteur unique poussée après validation de Redouane à 05 h 59 malgré audit conseil ~8,6/10 sans bloquant code (porte 9 plafonnée par rendu Windows non prouvé), test chez lui en attente, puis test 6 Animations rappelé ; 0.7.8 poussée, testée chez Redouane : accueil épuré, animations et Échap validés, tête distante `e7585ad`)
+Dernière mise à jour : 17 décembre 2026 (0.8.1 correction proportionnelle poussée après validation de Redouane à 11 h 47, audit conseil 9,0/10, test chez lui en attente ; 0.8.0 poussée 25c3a97 testée trop petite chez Redouane ; 0.7.9 lecteur unique poussée après validation de Redouane à 05 h 59 malgré audit conseil ~8,6/10 sans bloquant code (porte 9 plafonnée par rendu Windows non prouvé), test chez lui en attente, puis test 6 Animations rappelé ; 0.7.8 poussée, testée chez Redouane : accueil épuré, animations et Échap validés, tête distante `e7585ad`)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
+
+---
+
+## Reprise — 17 décembre 2026 10 h 59 : 0.8.1 correction proportionnelle poussée, test chez Redouane en attente — validée par Redouane à 10 h 59, push validé à 11 h 47
+
+- Test 0.8.0 chez Redouane (captures 10 h 41) : dimensions exactes IINA trop petites en 1920x1080 à 100 % (accueil 560x440 perdu dans le vide, barre 460x67 noyée, panneau 360 navigation minuscule, bibliothèque 1 colonne). Diagnostic et formules des deux fichiers de Redouane appliqués : physique = logique x S (Windows S = DPI/96, macOS points x backing), px Slint logiques déjà multipliés par S, jamais de double DPI, vidéo libmpv jamais scalée.
+- Facteur de design unique k = clamp(min(W/1512, H/568), 1, 1.38) sur la fenêtre logique intérieure réelle, recalculé au resize/plein écran/DPI, mini forcé k=1, fenêtre de mise à jour non scalée, min/preferred constants (aucun cycle). Jetons d'interface seulement (barre, panneau, accueil, réglages, menu, OSD, polices 20/14/13/12/11/9 x k, palier 11 plancher max(12px, 11k)), bordures 1px fixes. **Arbitrage Rx (tour conseil supplémentaire) : aspect Mac 1,54 vs Windows 1,78, Rx et Ry incompatibles en k uniforme ; Rx choisi (barre/panneau/accueil ancrés largeur), borne hauteur 568 = accueil 440 + 128 réservés garantit 568k <= H. À 1920x1080, k = 1,27, barre 584x85 (Rx 30,4 % exact comme IINA), panneau 457, accueil 711x559, police 13 -> 16,5 ; l'ancien min(W/1512, H/982) = 1,10 cassait Rx de 13 %.** À 1512x982 et en dessous k=1, identité 0.8.0 ; plafond 1,38 dès 2560x1440 (barre 635x92).
+- Navigation panneau refondue : cellules 62/102/62/62/84/68, libellé 11k jamais sous 11 (fini 8,58), icône 14k, hauteur 52k. Bibliothèque grille flexible : disponible = panneau moins padding réel, espacement 16k, carte cible 140k, 2 colonnes dès 360k (carte 152k, affiche 2:3), 3 en docké élargi, internes en ratios. Panneau largeur stockée en base 300-500 rendue x k, drag divisé par k, poignée zone 12k. Menu/OSD mini 72 bornés sans coordonnée négative.
+- Fonctions, Échap, animations IINA, couleurs Pandia (md5 ensemble hex db6487ae identique), panda détouré inchangés. 88 tests cargo verts (62+3+23, nouveau test échelle/bibliothèque), 2 ignorés Windows, 0 warning. **Audit conseil tours 1-6 (toutes IA, Manus Lite comprise) : 9,0/10 aucun bloquant (7 voix à 9 après correctif plancher police 12), porte 9 atteinte honnêtement, rendu Windows restant à prouver chez Redouane, notes non gonflées. Poussée sur main après validation de Redouane à 11 h 47 (tête précédente 25c3a97 vérifiée conforme avant push) ; test chez lui en attente.**
 
 ---
 

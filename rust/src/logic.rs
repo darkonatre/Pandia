@@ -1250,6 +1250,33 @@ pub fn library_status(count: usize) -> String {
     }
 }
 
+/// 0.8.1 correction proportionnelle (miroir testé de la
+/// formule Slint `Design.ui-scale`, source de vérité visuelle).
+/// k = clamp(min(W/1512, H/568), 1, 1.38) sur la fenêtre
+/// logique intérieure ; le DPI Windows (physique = logique
+/// x DPI/96) est appliqué par Slint, jamais ici. Rx IINA
+/// restauré (barre 460/1512 = 30,4 %) ; borne hauteur
+/// 568 = accueil 440 + 128 réservés, garantit 568k <= H
+/// donc accueil non compressé. À 1920x1080, k = 1,27 :
+/// barre 460k = 584, panneau 457, accueil 711x559.
+pub fn design_scale(window_w: f32, window_h: f32) -> f32 {
+    (window_w / 1512.0).min(window_h / 568.0).clamp(1.0, 1.38)
+}
+
+/// Colonnes bibliothèque flexible : cible carte 140k,
+/// espacement 16k, 2 colonnes dès le panneau défaut 360k
+/// (disponible 320k), plafonné à 3 en panneau docké.
+pub fn library_columns(available: f32, k: f32, docked: bool) -> i32 {
+    let gap = 16.0 * k;
+    let n = ((available + gap) / (140.0 * k + gap)).floor() as i32;
+    if docked { n.clamp(2, 3) } else { n.max(1) }
+}
+
+/// Largeur carte flexible : (disponible - (n-1) x gap) / n.
+pub fn library_card_width(available: f32, k: f32, columns: i32) -> f32 {
+    (available - (columns - 1) as f32 * 16.0 * k) / columns as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1781,4 +1808,35 @@ mod tests {
         assert_eq!(library_status(12), "12 vidéos");
     }
 
+
+    #[test]
+    fn echelle_design_proportionnelle() {
+        assert_eq!(design_scale(1512.0, 982.0), 1.0);
+        assert_eq!(design_scale(1280.0, 760.0), 1.0);
+        assert_eq!(design_scale(300.0, 372.0), 1.0);
+        let k = design_scale(1920.0, 1080.0);
+        assert!((k - 1.2698).abs() < 0.001, "k={k}");
+        assert!((460.0 * k - 584.1).abs() < 0.5);
+        assert!((360.0 * k - 457.1).abs() < 0.5);
+        // Rx exact : 460k/1920 = 460/1512 = 30,4 %.
+        assert!((460.0 * k / 1920.0 - 460.0 / 1512.0).abs() < 0.001);
+        // Fenêtre large mais basse : borne hauteur 568.
+        let k = design_scale(1920.0, 600.0);
+        assert!((k - 600.0 / 568.0).abs() < 0.001, "k={k}");
+        assert!(568.0 * k <= 600.0 + 0.01);
+        assert_eq!(design_scale(2560.0, 1440.0), 1.38);
+        assert_eq!(design_scale(3840.0, 2160.0), 1.38);
+        // DPI 150 % : fenêtre logique 1280x720, k=1, le DPI
+        // seul agrandit le physique (460 x 1,5 = 690).
+        assert_eq!(design_scale(1280.0, 720.0), 1.0);
+        // Bibliothèque : 2 colonnes au panneau défaut.
+        assert_eq!(library_columns(320.0, 1.0, true), 2);
+        assert_eq!(library_card_width(320.0, 1.0, 2), 152.0);
+        let k = design_scale(1920.0, 1080.0);
+        assert_eq!(library_columns(320.0 * k, k, true), 2);
+        assert_eq!(library_columns(500.0 - 40.0, 1.0, true), 3);
+        assert_eq!(library_columns(260.0, 1.0, true), 2);
+        // Libellé navigation : 11k, jamais sous 11.
+        assert!(11.0 * design_scale(1920.0, 1080.0) >= 11.0);
+    }
 }

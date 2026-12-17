@@ -51,11 +51,18 @@ export component App inherits Window {
     in-out property <string> shortcut-screenshot: "S";
     in-out property <bool> hide-cursor: true;
     in-out property <bool> lang-en: false;
+    // Aperçu de seek façon IINA : heure + chapitre au survol.
+    in-out property <bool> seek-hover-visible: false;
+    in-out property <float> seek-hover-fraction: 0;
+    in-out property <string> seek-hover-label: "";
+    in-out property <[float]> chapter-fractions: [];
     property <duration> fade-dur: root.animations-enabled ? 250ms : 0ms;
 
     callback open-file();
     callback toggle-pause();
     callback seek-fraction(float);
+    callback seek-hover(float);
+    callback seek-hover-end();
     callback seek-rel(float);
     callback set-volume(float);
     callback toggle-fullscreen();
@@ -531,6 +538,21 @@ export component App inherits Window {
                         background: #3b9bff;
                     }
                 }
+                for frac in root.chapter-fractions: Rectangle {
+                    x: parent.width * frac - 1px * root.k;
+                    y: (parent.height - 8px * root.k) / 2;
+                    width: 2px * root.k;
+                    height: 8px * root.k;
+                    border-radius: 1px;
+                    background: #ffffff99;
+                }
+                if root.seek-hover-visible: Rectangle {
+                    x: parent.width * root.seek-hover-fraction - 1px * root.k;
+                    y: (parent.height - 12px * root.k) / 2;
+                    width: 2px * root.k;
+                    height: 12px * root.k;
+                    background: #3b9bff;
+                }
                 Rectangle {
                     x: parent.width * root.progress - 2px * root.k;
                     y: (parent.height - 12px * root.k) / 2;
@@ -544,9 +566,15 @@ export component App inherits Window {
                         root.seek-fraction(max(0, min(1, self.mouse-x / self.width)));
                     }
                     moved => {
+                        root.pointer-activity();
                         if (self.pressed) {
                             root.seek-fraction(max(0, min(1, self.mouse-x / self.width)));
+                        } else {
+                            root.seek-hover(max(0, min(1, self.mouse-x / self.width)));
                         }
+                    }
+                    changed has-hover => {
+                        if (!self.has-hover) { root.seek-hover-end(); }
                     }
                 }
             }
@@ -558,6 +586,32 @@ export component App inherits Window {
                 color: #93a3b8;
                 vertical-alignment: center;
             }
+        }
+    }
+
+    // Bulle d'aperçu au-dessus de la barre, centrée sur le
+    // curseur et bornée dans la fenêtre.
+    if root.has-media && root.osc-visible && root.seek-hover-visible && root.seek-hover-label != "": Rectangle {
+        width: 220px * root.k;
+        height: 34px * root.k;
+        x: max(8px, min(parent.width - self.width - 8px,
+            (parent.width - min(460px * root.k, parent.width - 32px)) / 2
+            + 66px * root.k
+            + root.seek-hover-fraction * (min(460px * root.k, parent.width - 32px) - 132px * root.k)
+            - self.width / 2));
+        y: root.osc-position == 2 ? 76px * root.k + 67px * root.k + 10px * root.k
+            : (root.osc-position == 1 ? parent.height - 67px * root.k - 12px * root.k : parent.height * 0.9 - 67px * root.k) - self.height - 10px * root.k;
+        border-radius: 10px * root.k;
+        background: #10141ce6;
+        border-width: 1px;
+        border-color: #ffffff2e;
+        Text {
+            text: root.seek-hover-label;
+            font-size: 12px * root.k;
+            color: white;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
         }
     }
 

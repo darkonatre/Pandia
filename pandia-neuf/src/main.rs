@@ -657,10 +657,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let playlist_timer = playlist.clone();
         let prefs_timer = prefs.clone();
         let track_store_timer = track_store.clone();
+        let chapters_timer = chapters.clone();
         let mut last_save = Instant::now();
         let mut interpolation_applied = false;
         let mut notice_seen = String::new(); let mut notice_since = Instant::now();
         let mut track_apply_pending = false;
+        let mut chapters_pending = false;
+        let mut chapter_ticks_duration = 0.0f64;
         let mut track_applied_path = String::new();
         let mut track_applied_at: Option<Instant> = None;
         // Minuterie d'interface 100 ms : elle ne lit que le
@@ -701,6 +704,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     PlayerEvent::FileLoaded => {
                         track_apply_pending = true;
+                        chapters_pending = true;
+                        chapter_ticks_duration = 0.0;
                         has_media_ui = Some(true);
                         notice = Some(String::new());
                         let at = resume_timer.borrow_mut().take();
@@ -806,6 +811,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
+            // Chapitres du fichier chargé, pour l'aperçu de
+            // seek et ses repères (borne anti-gel 1 000).
+            if chapters_pending {
+                chapters_pending = false;
+                let list = player_timer.borrow().as_ref().map(|m| {
+                    let n = m.get_i64("chapter-list/count")
+                        .unwrap_or(0).clamp(0, 1000) as usize;
+                    (0..n).map(|i| {
+                        let t = m.get_string(&format!("chapter-list/{i}/title"))
+                            .unwrap_or_else(|| format!("Chapitre {}", i + 1));
+                        let at: f64 = m.get_string(&format!("chapter-list/{i}/time"))
+                            .and_then(|v| v.parse().ok()).unwrap_or(0.0);
+                        Chapter { title: t, start_secs: at }
+                    }).collect::<Vec<_>>()
+                });
+                if let Some(list) = list {
+                    let loaded = Chapters::new(list);
+                    chapter_ticks_duration = state.borrow().duration_s;
+                    let fractions = pandia_neuf::seek_preview::chapter_fractions(
+                        &loaded, chapter_ticks_duration);
+                    *chapters_timer.borrow_mut() = loaded;
+                    app.set_chapter_fractions(
+                        slint::ModelRc::new(slint::VecModel::from(fractions)));
+                }
+            }
+            // Durée arrivée après FileLoaded : recalculer les
+            // repères une fois, pas à chaque cycle.
+            {
+                let duration = state.borrow().duration_s;
+                if duration > 0.0 && (duration - chapter_ticks_duration).abs() > 0.5 {
+                    chapter_ticks_duration = duration;
+                    let fractions = {
+                        let ch = chapters_timer.borrow();
+                        pandia_neuf::seek_preview::chapter_fractions(&ch, duration)
+                    };
+                    app.set_chapter_fractions(
+                        slint::ModelRc::new(slint::VecModel::from(fractions)));
+                }
+            }
             // Effets libmpv, aucun emprunt d'état vivant.
             if let Some(at) = resume_seek {
                 if let Some(m) = player_timer.borrow().as_ref() {
@@ -883,7 +927,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Auto-masquage OSC façon IINA : visible en pause,
             // fondu 250 ms après 2,5 s sans pointeur en lecture.
             let deadline = *osc_deadline.borrow();
-            if has_media && !paused && Instant::now() > deadline {
+            if has_media && !paused && !app.get_seek_hover_visible()
+                && Instant::now() > deadline {
                 app.set_osc_visible(false);
             } else if has_media {
                 app.set_osc_visible(true);
@@ -1137,6 +1182,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(m) = player.borrow().as_ref() {
                     m.command(&["seek", &format!("{}", (f as f64).clamp(0.0, 1.0) * d), "absolute"]);
                 }
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let state = state.clone();
+        let chapters = chapters.clone();
+        app.on_seek_hover(move |f| {
+            let Some(app) = weak.upgrade() else { return };
+            let duration = state.borrow().duration_s;
+            let preview = {
+                let ch = chapters.borrow();
+                pandia_neuf::seek_preview::seek_preview(f, duration, &ch)
+            };
+            match preview {
+                Some(p) => {
+                    app.set_seek_hover_fraction(p.fraction);
+                    app.set_seek_hover_label(match p.chapter_label {
+                        Some(chapter) => format!("{} · {}", p.time_label, chapter).into(),
+                        None => p.time_label.into(),
+                    });
+                    app.set_seek_hover_visible(true);
+                }
+                None => app.set_seek_hover_visible(false),
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        app.on_seek_hover_end(move || {
+            if let Some(app) = weak.upgrade() {
+                app.set_seek_hover_visible(false);
             }
         });
     }

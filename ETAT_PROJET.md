@@ -8,6 +8,14 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — aperçu de seek 9,1/10 poussé pour test, 17 décembre 2026 23 h 32
+
+- **Note du morceau : 9,1/10** (conseil, aucun bloquant). **Ressemblance globale IINA : environ 55 %.**
+- Survol de la barre de progression : bulle heure visée + nom du chapitre, repères de chapitres sur la piste, curseur bleu Pandia ; le survol ne déplace pas le film, glisser inchangé, barre maintenue pendant le survol. **154 tests verts, contrôle Windows OK. Preuve PC en attente.**
+- Piste audio gardée prouvée chez Redouane le 17 décembre vers 23 h 26 (anglais → fermer → rouvrir → anglais toujours là).
+- Push autorisé 23 h 32, tête avant `77620167ec1c23e7ae58d68575bba858ecfc2e0c` vérifiée. Ancien intact. Test unique : survoler la barre pendant un film avec chapitres, vérifier bulle heure + chapitre.
+- Consigne Redouane 23 h 32 : travailler avec les autres IA ou seul, note du morceau au moins 9/10, pourcentage de ressemblance, continuer d’avancer si pas de réponse au bout de 10 minutes.
+
 ## Lecteur neuf — piste audio gardée, poussée pour test, 17 décembre 2026 23 h 20
 
 - Mode boucle chirurgicale (Redouane 23 h 16) : cible unique, aucun audit/note systématique. Anti-crash prouvé chez lui 22 h 38 (récent/reprise, espace, menus, mini P). Défaut réel : piste anglais choisie, fermeture/réouverture revenu français.

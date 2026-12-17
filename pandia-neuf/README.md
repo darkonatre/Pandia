@@ -332,16 +332,19 @@ aucun bloquant. Exécution Windows du correctif à prouver
 chez Redouane après accord de push. Ressemblance globale
 ≈ 54 % (inchangée). Aucun push, ancien intact.
 
-## Push correctif autorisé 17 déc. 2026 22 h 25
-Redouane autorise le push du morceau anti-crash 9/10
-(ressemblance globale ≈ 54 %) pour test chez lui : clic
-récent/reprise d'abord, puis espace. Ancien intact.
-Dans le dépôt, l'image panda de `ui/app.slint` pointe vers
-`../../rust/assets/panda_transparent.png` (voie prouvée
-chez lui, binaire local non poussable en snapshot texte).
+## Morceau aperçu de seek (17 déc. 2026 soir, local)
 
-## Push piste audio gardée 17 déc. 2026 23 h 20
-Boucle chirurgicale : choix audio mémorisé par fichier
-(`track-choices.txt`), réappliqué à la réouverture.
-148 tests verts, contrôle Windows OK, preuve PC en attente :
-anglais → fermer → rouvrir le même film. Ancien intact.
+Survol de la barre de progression façon IINA : bulle
+heure visée + nom du chapitre, curseur bleu, repères de
+chapitres sur la piste. Logique pure `src/seek_preview.rs`
+(fraction/durée invalides rejetées, libellé nettoyé borné,
+repères fusionnés si trop proches), chapitres chargés à
+`FileLoaded` (borne 1 000, repères recalculés quand la
+durée arrive après), survol sans seek, drag inchangé, OSC
+maintenu pendant le survol. 154 tests verts, check Windows
+OK. Non prouvé sur le PC de Redouane, aucun push.
+Ressemblance globale ≈ 55 %.
+Audit conseil scopé morceau (qualité du code, preuve PC
+étape séparée) : Groq 9 · Manus Lite 9, aucun bloquant ;
+Gemini/OpenRouter/Z.AI/OVHcloud 429, rôles transférés.
+Note du morceau : 9/10. Ressemblance globale ≈ 55 %.

@@ -78,3 +78,6 @@ lecture :
 - 17 déc. 2026 soir, menus zéro action morte + libellés
   réels + langues : **≈ 54 %** (menus 45→55, reste
   inchangé). Morceau noté 9,0/10 par le conseil.
+- 17 déc. 2026 soir, aperçu de seek heure + chapitre +
+  repères sur la piste (local, non prouvé PC) : **≈ 55 %**
+  (visuel 58→60, fonctions 65→68, reste inchangé).

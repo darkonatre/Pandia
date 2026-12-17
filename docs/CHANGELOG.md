@@ -2,6 +2,16 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.7.3 — Refonte visuelle façon IINA, écran 4 : réglages en groupes et interrupteurs (poussée le 17 décembre 2026 après validation de Redouane à 01 h 11)
+
+- Validée à coder par Redouane le 17 décembre 2026 à 01 h 03, après test 0.7.2 chez lui (menu fin façon macOS prouvé par capture ; « Chapitres — Page ↑/↓ » peu clair et bouton mise à jour en double notés).
+- Réglages refaits façon préférences IINA/macOS : groupes arrondis rayon 10 (Sous-titres, Souris, Fenêtre et image, Image avancée), en-têtes de groupe, lignes 38, séparateurs inset, colonne bornée 680 centrée sans film, panneau docké 600 max pendant le film. 1 point macOS = 1 pixel logique, DPI Windows multiplie, juste couleur Pandia.
+- Contrôles redessinés en Slint, aucun asset Apple/IINA : interrupteur 38×22 bouton 18 (secondaire, premier plan), contrôles segmentés hauteur 28 à segments flexibles bornés selon la largeur du panneau (molette, double-clic, format, courbe HDR), steppers valeur + −/+ joints (taille sous-titres, 5 valeurs image), boutons Capturer/Réinitialiser. Libellés flexibles qui se resserrent : rien coupé à droite, même en petit panneau.
+- Nettoyage doublons : bouton mise à jour retiré du titre fin en lecture (il vit sur l'accueil et dans le menu Application, jamais en double) ; raccourci Chapitres clarifié en « Pg ↑ / Pg ↓ ».
+- Aucune couleur nouvelle (occurrences de teintes existantes seulement), aucun asset copié, aucune dépendance, aucun polling. Lignes : `app.slint` 2247→2495, `main.rs` inchangé. Tests Linux : 86 verts, 0 échec, 2 ignorés Windows/DLL/MKV.
+- Conseil IA gratuit, brief public, aucun code privé/paiement : Groq UX et OpenRouter `:free` performance répondus ; Gemini 503 puis timeout transféré à Kilo architecture répondu ; Z.AI 429 puis modèle de repli faible, quasi rien retenu ; inventions filtrées (hex inventés, API Slint imaginaires, fenêtre séparée).
+- **Poussée après validation de Redouane à 01 h 11** : test chez lui une question à la fois.
+
 ## 0.7.2 — Refonte visuelle façon IINA, écran 3 : menus et popovers (poussée le 17 décembre 2026 après validation de Redouane à 00 h 54)
 
 - Validée à coder par Redouane le 17 décembre 2026 à 00 h 47, après test 0.7.1 chez lui (accueil propre, vidéo bord à bord et panneaux dockés prouvés par captures et vidéo ; boutons Réglages coupés à droite dans le panneau docké).
@@ -10,7 +20,7 @@ Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été insta
 - Débordements panneaux corrigés sans refaire les Réglages (écran 4) : colonne libellé 220→168 et pastilles resserrées (molette, double-clic, format d'image, courbe HDR, secondaire) pour tenir dans le panneau docké de 600 ; ligne recherche/playlist resserrée de même. Aucun contrôle retiré ni déplacé d'écran.
 - Aucune couleur nouvelle (occurrences de teintes existantes seulement), aucun asset copié, aucune dépendance, aucun polling. Lignes : `app.slint` 2203→2247, `main.rs` inchangé. Tests Linux : 86 verts, 0 échec, 2 ignorés Windows/DLL/MKV.
 - Conseil IA gratuit, brief public, aucun code privé/paiement : Gemini 503 transféré à Cohere architecture, Groq UX, OpenRouter `:free` performance, Z.AI cas limites répondus ; lignes 32/largeur 340/rayon 12 retenus après désaccord, inventions filtrées (raccourcis ⌘, API CSS/Slint, couleurs nouvelles).
-- **Préparée, non poussée** : accord explicite de Redouane requis avant push, puis test chez lui une question à la fois.
+- **Poussée après accord explicite de Redouane le 17 décembre 2026 à 00 h 54** ; test chez lui une question à la fois.
 
 ## 0.7.1 — Refonte visuelle façon IINA, écran 2 : fenêtre de lecture bord à bord (poussée le 17 décembre 2026 après validation de Redouane à 00 h 38)
 

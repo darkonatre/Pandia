@@ -10,7 +10,7 @@ Pandia — *panda + média* — lit vos films et vidéos locales avec une interf
 inspirée d'Apple et de macOS, un petit panda comme mascotte, et une priorité
 constante : rester léger, même sur un PC portable modeste.
 
-**Version actuelle : 0.7.2 refonte visuelle façon IINA écran 3 (menus et popovers), poussée le 17 décembre 2026 après validation de Redouane à 00 h 54** (0.7.1 écran 2 poussée après validation de Redouane à 00 h 38) (0.7.0 écran 1 poussée après validation de Redouane à 00 h 23) (0.6.2 vérification finale poussée après validation de Redouane à 00 h 06 ; plan et règle d'échelle dans `docs/REFONTE_VISUELLE_IINA.md`) ·
+**Version actuelle : 0.7.3 refonte visuelle façon IINA écran 4 (réglages en groupes, interrupteurs), poussée le 17 décembre 2026 après validation de Redouane à 01 h 11** (0.7.2 écran 3 poussée après validation de Redouane à 00 h 54) (0.7.1 écran 2 poussée après validation de Redouane à 00 h 38) (0.7.0 écran 1 poussée après validation de Redouane à 00 h 23) (0.6.2 vérification finale poussée après validation de Redouane à 00 h 06 ; plan et règle d'échelle dans `docs/REFONTE_VISUELLE_IINA.md`) ·
 Rust + Slint + libmpv · Windows 10/11 64 bits
 
 </div>

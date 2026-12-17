@@ -1,12 +1,21 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 17 décembre 2026 (nuit, 0.7.2 refonte visuelle écran 3 menus/popovers poussée après validation de Redouane à 00 h 54 ; 0.7.1 poussée après validation de Redouane à 00 h 38)
+Dernière mise à jour : 17 décembre 2026 (nuit, 0.7.3 refonte visuelle écran 4 réglages poussée après validation de Redouane à 01 h 11 ; 0.7.2 poussée après validation de Redouane à 00 h 54)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
 ---
+
+## Reprise — 17 décembre 2026 nuit : refonte visuelle écran 4 réglages poussé après validation de Redouane à 01 h 11 (0.7.3)
+
+- Test 0.7.2 chez Redouane : accueil 0.7.2 installé, menu engrenage fin façon macOS prouvé par capture (raccourcis à droite, séparateurs, coches) ; défauts notés : « Chapitres — Page ↑/↓ » peu clair, bouton mise à jour en double (titre + menu). Redouane a validé à 01 h 03 de coder l'écran 4 réglages.
+- **0.7.3 poussée après validation de Redouane à 01 h 11** (tête distante précédente `40bbaf9` vérifiée conforme) : réglages en groupes arrondis façon préférences IINA/macOS (Sous-titres, Souris, Fenêtre et image, Image avancée), lignes 38, séparateurs inset, colonne 680 centrée sans film, dockée 600 max pendant le film ; interrupteur 38×22, segmentés flexibles bornés selon panneau, steppers joints, boutons Capturer/Réinitialiser, tous redessinés en Slint. 1 point macOS = 1 pixel logique, DPI multiplie, juste couleur Pandia, rien coupé à droite.
+- Doublons nettoyés : mise à jour retirée du titre fin (accueil + menu Application seulement), raccourci Chapitres clarifié « Pg ↑ / Pg ↓ ».
+- Aucune couleur nouvelle, aucun asset copié, aucune dépendance/polling. Lignes `app.slint` 2247→2495, `main.rs` inchangé. Tests Linux 86 verts, 2 ignorés Windows/DLL/MKV.
+- Conseil IA gratuit, brief public, aucun code privé/paiement : Groq UX, OpenRouter `:free` performance répondus ; Gemini 503/timeout transféré à Kilo architecture ; Z.AI 429 puis repli faible ; inventions filtrées.
+- Limites honnêtes : playlist lignes fines, musique/mini gardent leur visuel actuel (écrans 5-6) ; pas de fenêtre préférences séparée comme IINA Mac (panneau Pandia) ; raccourcis personnalisables toujours reportés ; rendu Windows/DPI à prouver chez Redouane. **Accord explicite requis avant push, puis test une question à la fois.**
 
 ## Reprise — 17 décembre 2026 nuit : refonte visuelle écran 3 menus/popovers poussé après validation de Redouane à 00 h 54 (0.7.2)
 

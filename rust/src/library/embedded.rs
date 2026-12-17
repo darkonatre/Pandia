@@ -1,7 +1,7 @@
-//! Affiche intégrée au fichier : attachment MKV (EBML) ou `covr`
-//! MP4, extraite dans le cache affiches. Parseurs maison bornés,
-//! aucune dépendance. Déplacé depuis `library.rs` en 0.4.4
-//! (refactoring mécanique, comportement inchangé).
+//! Affiche/pochette intégrée au fichier : attachment MKV (EBML),
+//! `covr` MP4/M4A, APIC ID3 (MP3) ou bloc PICTURE FLAC, extraite
+//! dans le cache affiches. Parseurs maison bornés, aucune
+//! dépendance. Déplacé depuis `library.rs` en 0.4.4.
 
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -22,8 +22,8 @@ fn embedded_image_extension(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Affiche intégrée au fichier (attachment MKV ou covr MP4),
-/// extraite dans le cache affiches. Parseurs maison bornés :
+/// Affiche/pochette intégrée au fichier, extraite dans le cache
+/// affiches. Parseurs maison bornés :
 /// on saute les gros éléments par seek, on ne lit que l'image
 /// retenue (8 Mo max, magic bytes vérifiés). Aucune dépendance.
 pub fn embedded_poster(video: &Path, cache_dir: Option<&Path>) -> Option<PathBuf> {
@@ -55,7 +55,9 @@ pub fn embedded_poster(video: &Path, cache_dir: Option<&Path>) -> Option<PathBuf
         .to_ascii_lowercase();
     let found = match ext.as_str() {
         "mkv" | "webm" => mkv_attachment_poster(video),
-        "mp4" | "m4v" | "mov" => mp4_covr_poster(video),
+        "mp4" | "m4v" | "mov" | "m4a" | "alac" => mp4_covr_poster(video),
+        "mp3" => id3_apic_poster(video),
+        "flac" => flac_picture_poster(video),
         _ => return None,
     };
     let bytes = found.and_then(|bytes| {
@@ -325,4 +327,164 @@ fn mp4_covr_poster(video: &Path) -> Option<Vec<u8>> {
     let mut bytes = vec![0u8; size as usize];
     file.read_exact(&mut bytes).ok()?;
     Some(bytes)
+}
+
+// -- Pochette musique : ID3 APIC (MP3) et PICTURE (FLAC) --
+// Même borne que les affiches : on ne lit que l'image retenue
+// (8 Mo max), les autres cadres/blocs sont sautés par seek.
+
+fn read_at(file: &mut std::fs::File, offset: u64, buf: &mut [u8]) -> Option<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    file.read_exact(buf).ok()
+}
+
+/// Image dans un payload APIC : encodage, MIME terminé par zéro,
+/// type d'image, description terminée selon l'encodage, image.
+fn apic_image(payload: &[u8]) -> Option<Vec<u8>> {
+    let encoding = *payload.first()?;
+    let mime_end = payload.iter().skip(1).position(|b| *b == 0)? + 1;
+    let mut pos = mime_end + 2; // zéro MIME + type d'image
+    if pos > payload.len() {
+        return None;
+    }
+    if encoding == 1 || encoding == 2 {
+        // UTF-16 : terminateur double zéro aligné sur 2 octets.
+        while pos + 1 < payload.len() && !(payload[pos] == 0 && payload[pos + 1] == 0) {
+            pos += 2;
+        }
+        pos += 2;
+    } else {
+        pos += payload[pos..].iter().position(|b| *b == 0)? + 1;
+    }
+    let image = payload.get(pos..)?;
+    (!image.is_empty() && image.len() as u64 <= MAX_EMBEDDED_POSTER)
+        .then(|| image.to_vec())
+}
+
+fn id3_apic_poster(path: &Path) -> Option<Vec<u8>> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let mut header = [0u8; 10];
+    read_at(&mut file, 0, &mut header)?;
+    if &header[0..3] != b"ID3" || !(2..=4).contains(&header[3]) {
+        return None;
+    }
+    let tag_size = ((header[6] as u64 & 0x7F) << 21)
+        | ((header[7] as u64 & 0x7F) << 14)
+        | ((header[8] as u64 & 0x7F) << 7)
+        | (header[9] as u64 & 0x7F);
+    // Tag absurde ou tronqué : rien, sans lire le fichier entier.
+    if tag_size > 64 * 1024 * 1024 || 10 + tag_size > len {
+        return None;
+    }
+    let tag_end = 10 + tag_size;
+    let mut offset = 10u64;
+    // En-tête étendu v2.3/v2.4 : le sauter proprement.
+    if header[5] & 0x40 != 0 && header[3] >= 3 {
+        let mut ext = [0u8; 4];
+        read_at(&mut file, offset, &mut ext)?;
+        let ext_size = if header[3] == 4 {
+            ((ext[0] as u64 & 0x7F) << 21)
+                | ((ext[1] as u64 & 0x7F) << 14)
+                | ((ext[2] as u64 & 0x7F) << 7)
+                | (ext[3] as u64 & 0x7F)
+        } else {
+            u32::from_be_bytes(ext) as u64 + 4
+        };
+        offset = offset.checked_add(ext_size)?;
+    }
+    for _ in 0..256 {
+        let (id_len, head_len) = if header[3] == 2 { (3usize, 6u64) } else { (4, 10) };
+        if offset + head_len > tag_end {
+            return None;
+        }
+        let mut frame = [0u8; 10];
+        read_at(&mut file, offset, &mut frame[..head_len as usize])?;
+        if frame[0] == 0 {
+            return None; // padding
+        }
+        let size = if header[3] == 2 {
+            ((frame[3] as u64) << 16) | ((frame[4] as u64) << 8) | frame[5] as u64
+        } else if header[3] == 4 {
+            ((frame[4] as u64 & 0x7F) << 21)
+                | ((frame[5] as u64 & 0x7F) << 14)
+                | ((frame[6] as u64 & 0x7F) << 7)
+                | (frame[7] as u64 & 0x7F)
+        } else {
+            u32::from_be_bytes(frame[4..8].try_into().ok()?) as u64
+        };
+        let data = offset + head_len;
+        if data.checked_add(size)? > tag_end {
+            return None;
+        }
+        let is_apic = if header[3] == 2 {
+            &frame[0..id_len] == b"PIC"
+        } else {
+            &frame[0..id_len] == b"APIC"
+        };
+        if is_apic && size <= MAX_EMBEDDED_POSTER + 4096 {
+            let mut payload = vec![0u8; size as usize];
+            read_at(&mut file, data, &mut payload)?;
+            // PIC v2.2 : format 3 lettres au lieu du MIME.
+            if header[3] == 2 && payload.len() > 5 {
+                let mut normalized = vec![payload[0]];
+                normalized.extend_from_slice(b"image/jpeg\0");
+                normalized.extend_from_slice(&payload[5..]);
+                return apic_image(&normalized);
+            }
+            return apic_image(&payload);
+        }
+        offset = data + size;
+    }
+    None
+}
+
+fn flac_picture_poster(path: &Path) -> Option<Vec<u8>> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let mut magic = [0u8; 4];
+    read_at(&mut file, 0, &mut magic)?;
+    if &magic != b"fLaC" {
+        return None;
+    }
+    let mut offset = 4u64;
+    for _ in 0..64 {
+        if offset + 4 > len || offset > 64 * 1024 * 1024 {
+            return None;
+        }
+        let mut head = [0u8; 4];
+        read_at(&mut file, offset, &mut head)?;
+        let last = head[0] & 0x80 != 0;
+        let kind = head[0] & 0x7F;
+        let size = ((head[1] as u64) << 16) | ((head[2] as u64) << 8) | head[3] as u64;
+        let data = offset + 4;
+        if data.checked_add(size)? > len {
+            return None;
+        }
+        if kind == 6 && size <= MAX_EMBEDDED_POSTER + 4096 {
+            let mut payload = vec![0u8; size as usize];
+            read_at(&mut file, data, &mut payload)?;
+            // PICTURE : type, MIME, description, géométrie, image.
+            let mut pos = 4usize;
+            for _ in 0..2 {
+                let field_len = u32::from_be_bytes(
+                    payload.get(pos..pos + 4)?.try_into().ok()?,
+                ) as usize;
+                pos = pos.checked_add(4 + field_len)?;
+            }
+            pos = pos.checked_add(16)?; // largeur/hauteur/profondeur/couleurs
+            let image_len = u32::from_be_bytes(
+                payload.get(pos..pos + 4)?.try_into().ok()?,
+            ) as usize;
+            let image = payload.get(pos + 4..pos + 4 + image_len)?;
+            return (!image.is_empty() && image.len() as u64 <= MAX_EMBEDDED_POSTER)
+                .then(|| image.to_vec());
+        }
+        if last {
+            return None;
+        }
+        offset = data + size;
+    }
+    None
 }

@@ -708,18 +708,28 @@ impl Store {
         true
     }
 
-    /// Élément suivant de la playlist après `current` ; boucle
-    /// vers le premier si activée. None si absent ou dernier
-    /// sans boucle : l'appelant retombe sur l'épisode suivant.
-    pub fn next_in_playlist(&self, current: &str) -> Option<String> {
-        let index = self.playlist.iter().position(|p| same_path(p, current))?;
-        match self.playlist.get(index + 1) {
-            Some(next) => Some(next.clone()),
-            None if self.playlist_loop && self.playlist.len() > 1 => {
-                self.playlist.first().cloned()
-            }
-            None => None,
+    /// Élément adjacent de la playlist (delta -1/+1, boutons
+    /// précédent/suivant musique/mini et enchaînement) ; boucle
+    /// vers l'autre extrémité si activée. None si absent ou
+    /// extrémité sans boucle.
+    pub fn adjacent_in_playlist(&self, current: &str, delta: i32) -> Option<String> {
+        let index = self.playlist.iter().position(|p| same_path(p, current))? as i32;
+        let target = index + delta.signum();
+        if target >= 0 && (target as usize) < self.playlist.len() {
+            return self.playlist.get(target as usize).cloned();
         }
+        if self.playlist_loop && self.playlist.len() > 1 {
+            return if delta < 0 {
+                self.playlist.last().cloned()
+            } else {
+                self.playlist.first().cloned()
+            };
+        }
+        None
+    }
+
+    pub fn next_in_playlist(&self, current: &str) -> Option<String> {
+        self.adjacent_in_playlist(current, 1)
     }
 
     pub fn delays_for(&self, path: &str) -> (f64, f64) {
@@ -1462,6 +1472,11 @@ mod tests {
             Some("D:\\Films\\C.mkv")
         );
         assert_eq!(store.next_in_playlist("D:\\Films\\B.mkv"), None);
+        assert_eq!(
+            store.adjacent_in_playlist("D:\\Films\\C.mkv", -1).as_deref(),
+            Some("D:\\Films\\A.mkv")
+        );
+        assert_eq!(store.adjacent_in_playlist("D:\\Films\\A.mkv", -1), None);
         store.playlist_loop = true;
         store.subtitle_scale = 1.3;
         store.wheel_action = "seek".into();
@@ -1613,6 +1628,55 @@ mod tests {
         let mp4_path = base.join("Film.mp4");
         std::fs::write(&mp4_path, &mp4).unwrap();
         let poster = embedded_poster(&mp4_path, Some(&cache)).unwrap();
+        assert_eq!(std::fs::read(&poster).unwrap(), jpeg);
+        // M4A : même covr, extension musique.
+        let m4a_path = base.join("Chanson.m4a");
+        std::fs::write(&m4a_path, &mp4).unwrap();
+        let poster = embedded_poster(&m4a_path, Some(&cache)).unwrap();
+        assert_eq!(std::fs::read(&poster).unwrap(), jpeg);
+        // MP3 : ID3v2.3, cadre APIC (encodage 0, MIME, type 3).
+        let mut apic = vec![0u8];
+        apic.extend_from_slice(b"image/jpeg\0");
+        apic.push(3);
+        apic.push(0); // description vide terminée
+        apic.extend_from_slice(&jpeg);
+        let mut frame = b"APIC".to_vec();
+        frame.extend_from_slice(&(apic.len() as u32).to_be_bytes());
+        frame.extend_from_slice(&[0, 0]);
+        frame.extend_from_slice(&apic);
+        let mut mp3 = b"ID3".to_vec();
+        mp3.extend_from_slice(&[3, 0, 0]);
+        let size = frame.len();
+        mp3.extend_from_slice(&[
+            ((size >> 21) & 0x7F) as u8,
+            ((size >> 14) & 0x7F) as u8,
+            ((size >> 7) & 0x7F) as u8,
+            (size & 0x7F) as u8,
+        ]);
+        mp3.extend_from_slice(&frame);
+        let mp3_path = base.join("Chanson.mp3");
+        std::fs::write(&mp3_path, &mp3).unwrap();
+        let poster = embedded_poster(&mp3_path, Some(&cache)).unwrap();
+        assert_eq!(std::fs::read(&poster).unwrap(), jpeg);
+        // FLAC : bloc PICTURE (type 6, dernier bloc).
+        let mut picture = 3u32.to_be_bytes().to_vec();
+        picture.extend_from_slice(&10u32.to_be_bytes());
+        picture.extend_from_slice(b"image/jpeg");
+        picture.extend_from_slice(&0u32.to_be_bytes()); // description
+        picture.extend_from_slice(&[0u8; 16]); // géométrie
+        picture.extend_from_slice(&(jpeg.len() as u32).to_be_bytes());
+        picture.extend_from_slice(&jpeg);
+        let mut flac = b"fLaC".to_vec();
+        flac.push(0x86);
+        flac.extend_from_slice(&[
+            ((picture.len() >> 16) & 0xFF) as u8,
+            ((picture.len() >> 8) & 0xFF) as u8,
+            (picture.len() & 0xFF) as u8,
+        ]);
+        flac.extend_from_slice(&picture);
+        let flac_path = base.join("Chanson.flac");
+        std::fs::write(&flac_path, &flac).unwrap();
+        let poster = embedded_poster(&flac_path, Some(&cache)).unwrap();
         assert_eq!(std::fs::read(&poster).unwrap(), jpeg);
         let _ = std::fs::remove_dir_all(&base);
     }

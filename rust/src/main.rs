@@ -2057,9 +2057,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let library_entries = library_entries.clone();
         let section_entries = section_entries.clone();
         let scan_generation = scan_generation.clone();
+        let open_path = open_path.clone();
         let weak = app.as_weak();
         app.on_playlist_action(move |action, index| {
             let Some(app) = weak.upgrade() else { return };
+            // Précédent/suivant de la coque musique/mini : même
+            // playlist, même ouverture, aucun chemin dupliqué.
+            if action == "previous" || action == "next" {
+                let delta = if action == "previous" { -1 } else { 1 };
+                let target = ui.borrow().current_path.as_deref().and_then(|current| {
+                    store.borrow().adjacent_in_playlist(current, delta)
+                }).filter(|path| std::path::Path::new(path).is_file());
+                match target {
+                    Some(path) => open_path(path),
+                    None => show_osd(
+                        &app,
+                        &mut ui.borrow_mut(),
+                        "Aucun autre média dans la playlist".to_string(),
+                    ),
+                }
+                return;
+            }
             *scan_generation.lock().unwrap() += 1;
             let path = library_entries
                 .lock()
@@ -2465,6 +2483,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // sidebar/en-tête masqués, géométrie restaurée à la sortie.
     let toggle_mini = {
         let ui = ui.clone();
+        let player = player.clone();
         let weak = app.as_weak();
         move || {
             let Some(app) = weak.upgrade() else { return };
@@ -2496,7 +2515,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_section("now".into());
                 app.set_mini_mode(true);
                 app.set_always_on_top_enabled(true);
-                app.window().set_size(slint::LogicalSize::new(560.0, 340.0));
+                // Coque IINA 300 de large : pochette carrée ou
+                // vidéo au ratio réel, plus zone basse 72.
+                let height = if app.get_music_mode() {
+                    if app.get_music_artwork_visible() { 372.0 } else { 72.0 }
+                } else {
+                    player.borrow().as_ref()
+                        .and_then(|m| m.video_size())
+                        .map(|(w, h)| (72.0 + 300.0 * h as f32 / w as f32).clamp(180.0, 500.0))
+                        .unwrap_or(241.0)
+                };
+                app.window().set_size(slint::LogicalSize::new(300.0, height));
                 show_osd(&app, &mut ui.borrow_mut(), "Mini-lecteur : toujours visible (P pour quitter)".to_string());
             }
             ui.borrow_mut().wake(&app);
@@ -2505,6 +2534,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let toggle_mini = toggle_mini.clone();
         app.on_toggle_mini(move || toggle_mini());
+    }
+    // Bascule pochette musique : composition 300x372 <-> 300x72,
+    // fenêtre mini redimensionnée d'autant, état de session.
+    {
+        let weak = app.as_weak();
+        app.on_toggle_music_artwork(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let visible = !app.get_music_artwork_visible();
+            app.set_music_artwork_visible(visible);
+            if app.get_mini_mode() && app.get_music_mode() {
+                app.window().set_size(slint::LogicalSize::new(
+                    300.0,
+                    if visible { 372.0 } else { 72.0 },
+                ));
+            }
+            app.window().request_redraw();
+        });
     }
 
     // Glisser-déposer depuis l'Explorateur (winit brut, Slint ne

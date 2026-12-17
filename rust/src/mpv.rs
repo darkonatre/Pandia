@@ -503,6 +503,13 @@ impl Mpv {
         )
     }
 
+    /// Dimensions vidéo courantes (mini-lecteur au ratio réel).
+    pub fn video_size(&self) -> Option<(i64, i64)> {
+        let width = self.property_i64("width")?;
+        let height = self.property_i64("height")?;
+        (width > 0 && height > 0).then_some((width, height))
+    }
+
     pub fn media_info(&self) -> Vec<String> {
         let mut lines = Vec::new();
         if let Some(codec) = self.property_string("video-codec") {

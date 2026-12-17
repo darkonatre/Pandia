@@ -1,12 +1,20 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 17 décembre 2026 (nuit, 0.7.4 refonte visuelle écran 5 playlist/chapitres poussée après validation de Redouane à 01 h 38 ; 0.7.3 poussée après validation de Redouane à 01 h 11)
+Dernière mise à jour : 17 décembre 2026 (nuit, 0.7.5 refonte visuelle écran 6 musique/mini-lecteur poussée après validation de Redouane à 02 h 04)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
 ---
+
+## Reprise — 17 décembre 2026 nuit : refonte visuelle écran 6 musique/mini-lecteur poussée après validation de Redouane à 02 h 04 (0.7.5)
+
+- Test 0.7.4 chez Redouane : accueil panda détouré intégré sans carré beige prouvé par capture (01 h 47), playlist vide propre onglets/recherche/outils bas (01 h 49) ; « Bibliothèq… » coupé dans la navigation du bas noté. Redouane a validé à 01 h 52 de coder l'écran 6 musique.
+- **0.7.5 poussée après validation de Redouane du 17 décembre 2026 à 02 h 04** (tête distante précédente `bbe64a7` vérifiée conforme avant push) : coque IINA unique musique/mini 300 de large, pochette/vidéo en haut, zone basse 72 (titre 13 gras/artiste 11 au repos, contrôles au survol volume 24, précédent/lecture/suivant 28, bascules 18, pilule volume rayon 18 slider 100, pilule retour mini 18×34) ; musique composition 300×372 centrée (300×72 pochette masquée), mini fenêtre 300×372 musique / 300×(72 + ratio vidéo réel), toujours visible, restauration à la sortie. Pilule et titre fin masqués dans la coque, mêmes callbacks, précédent/suivant playlist adjacente boucle comprise.
+- **Pochette unique sans doublon fond** : `audio-display=no` libmpv, fond Pandia opaque, pochette locale ou intégrée extraite bornée (APIC MP3, PICTURE FLAC, covr M4A/ALAC ajoutés ; 8 Mo max, seek) bord à bord, panda détouré sinon. Navigation du bas en largeurs flexibles : Bibliothèque plus coupée. 1 point macOS = 1 pixel logique, juste couleur Pandia, glyphes redessinés, aucun asset Apple/IINA.
+- Conseil IA gratuit, brief public, aucun code privé/paiement : Gemini architecture, Groq performance, OpenRouter `:free` cas limites, Cohere anti-doublon répondus ; NVIDIA NIM délai dépassé → Kilo (fenêtre secondaire rejetée), Z.AI 429 → OpenRouter 429 → Groq-qwen navigation ; inventions filtrées. Arbitrage suivi : Slint seul afficheur pochette, `audio-display=no`, extraction maison sans dépendance, playlist écran 5. Sources IINA publiques v1.5.2 (MiniPlayerWindowController). Tests Linux 86 verts (60+3+23), 0 échec, 2 ignorés Windows/DLL/MKV, aucun warning, aucune couleur nouvelle. Lignes : `app.slint` 2716→2876, `main.rs` 3513→3559, `library.rs` 1619→1683, `embedded.rs` 328→490.
+- Limites : pas de fenêtre séparée IINA, playlist par panneau écran 5 au lieu des +300 intégrés, pochette OGG/Opus/WAV intégrée non extraite, bascule pochette de session, pochette non carrée recadrée en carré, titre tronqué sans défilement, rendu Windows/DPI à prouver. **Test chez Redouane une question à la fois ensuite.**
 
 ## Reprise — 17 décembre 2026 nuit : refonte visuelle écran 5 playlist/chapitres poussée après validation de Redouane à 01 h 38 (0.7.4)
 

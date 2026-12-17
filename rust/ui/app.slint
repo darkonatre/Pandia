@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 
 // Pandia — un seul écran lecteur, design de référence
-// Écran 5 refonte IINA : playlist/chapitres panneau latéral,
+// Écran 6 refonte IINA : musique/mini coque 300, playlist/chapitres,
 // réglages groupes, menus/popovers, vidéo bord à bord,
 // panneaux à la demande, pilule de verre flottante en bas.
 // La vidéo libmpv est dessinée SOUS cette interface (src/main.rs).
@@ -46,6 +46,7 @@ component Icon inherits Rectangle {
         kind == "volume" ? "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" :
         kind == "mute" ? "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" :
         kind == "next" ? "M6 5.5v13l9-6.5zM16.6 5.5h2.9v13h-2.9z" :
+        kind == "previous" ? "M18 5.5v13l-9-6.5zM4.5 5.5h2.9v13H4.5z" :
         kind == "back" ? "M11 5.5v13L3.5 12zM20.5 5.5v13L13 12z" :
         kind == "forward" ? "M13 5.5v13l7.5-6.5zM3.5 5.5v13L11 12z" :
         "M0 0";
@@ -66,6 +67,7 @@ component Icon inherits Rectangle {
         kind == "down" ? "M6 9l6 6 6-6" :
         kind == "repeat" ? "M17 2.5l3.5 3.5L17 9.5M20.5 6H8a4 4 0 0 0-4 4v1M7 21.5L3.5 18 7 14.5M3.5 18H16a4 4 0 0 0 4-4v-1" :
         kind == "shuffle" ? "M3 6h4l10 12h4M21 6h-4l-2.5 3M3 18h4l2.5-3M17.5 15L21 18" :
+        kind == "photo" ? "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M9 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z" :
         kind == "gear" ? "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 3.5v2.6M12 17.9v2.6M3.5 12h2.6M17.9 12h2.6M6 6l1.8 1.8M16.2 16.2L18 18M18 6l-1.8 1.8M7.8 16.2L6 18" :
         "M0 0";
     Path {
@@ -1155,6 +1157,7 @@ export component AppWindow inherits Window {
     in-out property <string> tone-mapping: "auto";
     in-out property <bool> mini-mode: false;
     in-out property <bool> music-mode: false;
+    in-out property <bool> music-artwork-visible: true;
     // Écran accueil/historique façon IINA : ni barre latérale ni
     // barre supérieure permanentes, composition centrée.
     private property <bool> welcome-mode:
@@ -1162,7 +1165,8 @@ export component AppWindow inherits Window {
     // Lecture bord à bord : aucun panneau permanent, la vidéo
     // occupe toute la fenêtre sous le titre fin et la barre.
     private property <bool> playback-mode:
-        root.playing && root.section == "now" && !root.mini-mode;
+        root.playing && root.section == "now" && !root.mini-mode
+        && !root.music-mode;
     // Onglet du panneau playlist façon IINA : Playlist ou
     // Chapitres, mémorisé pendant la session comme la sidebar.
     private property <string> playlist-tab: "playlist";
@@ -1309,6 +1313,7 @@ export component AppWindow inherits Window {
     callback playlist-action(string, int);
     callback setting-action(string);
     callback toggle-mini;
+    callback toggle-music-artwork;
 
     pure function fmt(seconds: float) -> string {
         let total = max(0, floor(seconds));
@@ -1488,11 +1493,14 @@ export component AppWindow inherits Window {
                 spacing: 8px;
                 HorizontalLayout {
                     spacing: 4px; alignment: center;
-                    WelcomeNav { icon: "library"; label: "Bibliothèque"; width: 112px; clicked => { root.select-section("library"); } }
-                    WelcomeNav { icon: "heart"; label: "Favoris"; width: 88px; clicked => { root.select-section("favorites"); } }
-                    WelcomeNav { icon: "playlist"; label: "Playlist"; width: 88px; clicked => { root.select-section("playlist"); } }
-                    WelcomeNav { icon: "history"; label: "Historique"; width: 104px; clicked => { root.select-section("history"); } }
-                    WelcomeNav { icon: "gear"; label: "Réglages"; width: 96px; clicked => { root.select-section("settings"); } }
+                    // Largeurs flexibles proportionnées au libellé :
+                    // les 112 px fixes coupaient « Bibliothèque »
+                    // (icône + marges comprises) sur la capture 0.7.4.
+                    WelcomeNav { icon: "library"; label: "Bibliothèque"; horizontal-stretch: 1.35; clicked => { root.select-section("library"); } }
+                    WelcomeNav { icon: "heart"; label: "Favoris"; horizontal-stretch: 1; clicked => { root.select-section("favorites"); } }
+                    WelcomeNav { icon: "playlist"; label: "Playlist"; horizontal-stretch: 1; clicked => { root.select-section("playlist"); } }
+                    WelcomeNav { icon: "history"; label: "Historique"; horizontal-stretch: 1.2; clicked => { root.select-section("history"); } }
+                    WelcomeNav { icon: "gear"; label: "Réglages"; horizontal-stretch: 1.1; clicked => { root.select-section("settings"); } }
                 }
                 HorizontalLayout {
                     alignment: center; spacing: 12px;
@@ -1581,26 +1589,37 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Mode Musique 0.6.0 façon IINA, réécrit pour
-            // Windows : panneau compact dans la même fenêtre,
-            // pochette locale ou panda, métadonnées libmpv,
-            // contrôles et playlist existants réutilisés.
-            // Aucun second moteur, aucune couleur nouvelle.
-            if root.playing && root.music-mode && root.section == "now": Rectangle {
-                private property <length> card-w:
-                    min(560px, parent.width - 48px);
-                private property <length> card-h: root.mini-mode
-                    ? min(220px, parent.height - root.pill-h - 64px)
-                    : min(340px, parent.height - root.pill-h - 170px);
-                width: card-w; height: card-h;
-x: (parent.width - card-w) / 2;
-                y: max(root.mini-mode ? 16px : 84px,
-                    (parent.height - root.pill-h - 40px - card-h) / 2
-                    + (root.mini-mode ? 0px : 32px));
-                border-radius: Design.radius-surface;
-                background: #101826f2;
-                border-width: 1px; border-color: #ffffff26;
-                TouchArea {
+            // Écran 6 musique/mini façon IINA : une seule coque
+            // 300 de large, pochette/vidéo en haut, zone basse 72.
+            // Musique dans la grande fenêtre : composition cotée
+            // 300x372 centrée (300x72 pochette masquée). Mini :
+            // la fenêtre elle-même prend la coque. Une seule
+            // pochette, jamais en fond : libmpv audio-display=no,
+            // fond Pandia opaque derrière la composition.
+            if root.playing && root.music-mode && root.section == "now"
+                && !root.mini-mode: Rectangle {
+                width: 100%; height: 100%; background: #05070c;
+            }
+            if root.playing && root.section == "now"
+                && (root.music-mode || root.mini-mode): shell := Rectangle {
+                private property <bool> artwork: root.music-mode
+                    && root.music-artwork-visible;
+                private property <length> shell-w: root.mini-mode
+                    ? parent.width : min(300px, parent.width - 32px);
+                private property <length> art-h: artwork ? shell-w : 0px;
+                private property <length> shell-h: root.mini-mode
+                    ? parent.height : art-h + 72px;
+                private property <bool> volume-open: false;
+                width: shell-w; height: shell-h;
+                x: (parent.width - shell-w) / 2;
+                y: root.mini-mode ? 0px
+                    : max(24px, (parent.height - shell-h) / 2);
+                border-radius: root.mini-mode ? 0px : 12px;
+                clip: true;
+                background: #101826;
+                border-width: root.mini-mode ? 0px : 1px;
+                border-color: #ffffff26;
+                shell-touch := TouchArea {
                     pointer-event(event) => {
                         if (event.kind == PointerEventKind.move) {
                             PillBridge.activity();
@@ -1611,54 +1630,195 @@ x: (parent.width - card-w) / 2;
                     }
                     clicked => {
                         if (root.menu-open) { root.close-menu(); }
-                        else { root.video-clicked(); }
+                        else if (!root.music-mode) { root.video-clicked(); }
                     }
-                    double-clicked => { root.video-double-clicked(); }
+                    double-clicked => {
+                        if (!root.music-mode) { root.video-double-clicked(); }
+                    }
                     scroll-event(event) => {
                         PillBridge.volume-wheel(event.delta-y / 1px);
                         return accept;
                     }
                 }
-                HorizontalLayout {
-                    padding: Design.space-20; spacing: Design.space-20;
-                    Rectangle {
-                        width: parent.height - 40px;
-                        height: parent.height - 40px;
-                        border-radius: Design.radius-card; clip: true;
-                        background: #151e2e;
-                        if root.has-current-poster: Image {
-                            source: root.current-poster;
-                            width: 100%; height: 100%;
-                            image-fit: cover; opacity: 0.35;
-                        }
-                        if root.has-current-poster: Image {
-                            source: root.current-poster;
-                            width: 100%; height: 100%; image-fit: contain;
-                        }
-                        if !root.has-current-poster: Image {
-                            source: @image-url("../assets/panda_transparent.png");
-                            width: 100%; height: 100%; image-fit: contain;
-                        }
+                // Pochette unique bord à bord ; panda détouré
+                // intégré au fond Pandia quand il n'y en a pas.
+                if artwork: Rectangle {
+                    width: 100%; height: shell.art-h;
+                    background: #101826; clip: true;
+                    if root.has-current-poster: Image {
+                        source: root.current-poster;
+                        width: 100%; height: 100%; image-fit: cover;
                     }
-                    VerticalLayout {
-                        alignment: center; spacing: Design.space-8;
-                        Text {
-                            text: "MODE MUSIQUE"; color: #93a3b8;
-                            font-size: 11px; font-weight: 700;
-                        }
+                    if !root.has-current-poster: Image {
+                        source: @image-url("../assets/panda_transparent.png");
+                        width: 100%; height: 100%; image-fit: contain;
+                    }
+                }
+                // Pilule retour du mini, en haut à gauche (IINA :
+                // 18x34, marge 8/6, rayon 10) : retour grande
+                // fenêtre + playlist, glyphes redessinés.
+                if root.mini-mode && root.bars-visible: Rectangle {
+                    x: 8px; y: 6px; width: 18px; height: 34px;
+                    border-radius: 10px; background: #10141cd9;
+                    border-width: 1px; border-color: #ffffff2e;
+                    PillButton {
+                        icon: "fullscreen"; hover-id: "mini-return";
+                        icon-size: 11px; width: 12px; height: 12px;
+                        x: 3px; y: 3px;
+                        tooltip-text: "Quitter le mini-lecteur (P)";
+                        tooltip-suppressed: root.menu-open;
+                        clicked => { root.toggle-mini(); }
+                    }
+                    PillButton {
+                        icon: "playlist"; hover-id: "mini-playlist";
+                        icon-size: 11px; width: 12px; height: 12px;
+                        x: 3px; y: 19px;
+                        tooltip-text: "Playlist";
+                        tooltip-suppressed: root.menu-open;
+                        clicked => { root.select-section("playlist"); }
+                    }
+                }
+                // Zone basse 72 : repos titre/artiste, survol
+                // contrôles (mêmes emplacements IINA à 300),
+                // slider et temps toujours visibles.
+                Rectangle {
+                    y: parent.height - 72px;
+                    width: 100%; height: 72px;
+                    background: #101826;
+                    if !root.bars-visible: VerticalLayout {
+                        y: 14px; height: 32px; spacing: 4px;
+                        padding-left: 24px; padding-right: 24px;
                         Text {
                             text: root.file-title; color: white;
-                            font-size: root.mini-mode ? 20px : 28px;
-                            font-weight: 700; overflow: elide;
+                            font-size: 13px; font-weight: 700;
+                            horizontal-alignment: center; overflow: elide;
                         }
                         Text {
-                            text: root.file-subtitle; color: #aebbd0;
-                            font-size: root.mini-mode ? 13px : 16px;
-                            overflow: elide;
+                            text: root.file-subtitle; color: #93a3b8;
+                            font-size: 11px;
+                            horizontal-alignment: center; overflow: elide;
                         }
-                        if !root.mini-mode: Text {
-                            text: "Playlist dans le panneau du haut · P pour le mini-lecteur";
-                            color: #93a3b8; font-size: 13px; overflow: elide;
+                    }
+                    if root.bars-visible: Rectangle {
+                        y: 4px; height: 48px; width: 100%;
+                        PillButton {
+                            icon: root.muted || root.volume == 0 ? "mute" : "volume";
+                            hover-id: "shell-volume"; icon-size: 18px;
+                            width: 24px; height: 24px;
+                            x: parent.width / 2 - 108px; y: 12px;
+                            tooltip-text: "Volume (clic : curseur, re-clic : muet)";
+                            tooltip-suppressed: root.menu-open;
+                            clicked => {
+                                if (shell.volume-open) { root.toggle-mute(); }
+                                shell.volume-open = !shell.volume-open;
+                            }
+                        }
+                        PillButton {
+                            icon: "previous"; hover-id: "shell-previous";
+                            icon-size: 20px; width: 28px; height: 28px;
+                            x: parent.width / 2 - 64px; y: 10px;
+                            tooltip-text: "Précédent (playlist)";
+                            tooltip-suppressed: root.menu-open;
+                            clicked => { root.playlist-action("previous", -1); }
+                        }
+                        PillButton {
+                            icon: root.paused ? "play" : "pause";
+                            hover-id: "shell-play"; icon-size: 20px;
+                            width: 28px; height: 28px;
+                            x: parent.width / 2 - 12px; y: 10px;
+                            tooltip-text: root.paused
+                                ? "Lecture (Espace)" : "Pause (Espace)";
+                            tooltip-suppressed: root.menu-open;
+                            clicked => { root.play-pause(); }
+                        }
+                        PillButton {
+                            icon: "next"; hover-id: "shell-next";
+                            icon-size: 20px; width: 28px; height: 28px;
+                            x: parent.width / 2 + 36px; y: 10px;
+                            tooltip-text: "Suivant (playlist)";
+                            tooltip-suppressed: root.menu-open;
+                            clicked => { root.playlist-action("next", -1); }
+                        }
+                        PillButton {
+                            icon: "playlist"; hover-id: "shell-playlist";
+                            icon-size: 16px; width: 18px; height: 18px;
+                            x: parent.width / 2 + 84px; y: 15px;
+                            tooltip-text: "Playlist";
+                            tooltip-suppressed: root.menu-open;
+                            clicked => { root.select-section("playlist"); }
+                        }
+                        if root.music-mode: PillButton {
+                            icon: "photo"; hover-id: "shell-artwork";
+                            icon-size: 16px; width: 18px; height: 18px;
+                            x: parent.width / 2 + 118px; y: 15px;
+                            tooltip-text: root.music-artwork-visible
+                                ? "Masquer la pochette" : "Afficher la pochette";
+                            tooltip-suppressed: root.menu-open;
+                            clicked => { root.toggle-music-artwork(); }
+                        }
+                        if !root.music-mode: PillButton {
+                            icon: "gear"; hover-id: "shell-settings";
+                            icon-size: 16px; width: 18px; height: 18px;
+                            x: parent.width / 2 + 118px; y: 15px;
+                            tooltip-text: "Réglages de lecture";
+                            tooltip-suppressed: root.menu-open;
+                            clicked => { root.request-menu("full"); }
+                        }
+                    }
+                    HorizontalLayout {
+                        x: 6px; y: 72px - 10px - 17px;
+                        width: parent.width - 12px; height: 17px; spacing: 6px;
+                        Text {
+                            text: root.fmt(root.position);
+                            color: #d7e1ef; font-size: 11px; font-weight: 600;
+                            width: 32px; horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                        ThumbSlider {
+                            hover-id: "seek"; blue: true;
+                            horizontal-stretch: 1; height: 17px;
+                            track-height: 3px; thumb-diameter: 11px;
+                            drag-label-y: -54px;
+                            ratio <=> root.seek-ratio;
+                            dragging <=> root.seek-thumb-dragging;
+                            drag-label: root.fmt(self.ratio * root.duration);
+                            ticks: root.chapter-ticks;
+                            hover-ratio(r, on) => { root.seek-hover(r, on); }
+                            dragged(r) => { root.seek-dragging(r); }
+                            released(r) => { root.seek-released(r); }
+                            cancelled => { root.seek-cancelled(); }
+                        }
+                        Text {
+                            text: "-" + root.fmt(max(0, root.duration - root.position));
+                            color: #aebbd0; font-size: 11px; font-weight: 600;
+                            width: 32px; horizontal-alignment: left;
+                            vertical-alignment: center;
+                        }
+                    }
+                    // Pilule volume déployée façon IINA : rayon 18,
+                    // slider 100, valeur à droite, par-dessus la
+                    // rangée de contrôles.
+                    if shell.volume-open && root.bars-visible: Rectangle {
+                        x: parent.width / 2 - 118px; y: 6px;
+                        width: 182px; height: 36px; border-radius: 18px;
+                        background: #10141ce6;
+                        border-width: 1px; border-color: #ffffff2e;
+                        ThumbSlider {
+                            hover-id: "volume";
+                            x: 45px; width: 100px; height: 24px; y: 6px;
+                            track-height: 3px; thumb-diameter: 10px;
+                            ratio <=> root.volume-ratio;
+                            dragging <=> root.volume-thumb-dragging;
+                            drag-label: round(self.ratio * 100) + " %";
+                            dragged(r) => { root.volume-set(r * 100); }
+                            released(r) => { root.volume-set(r * 100); }
+                            cancelled => { root.volume-set(root.volume); }
+                        }
+                        Text {
+                            text: round(root.volume) + " %";
+                            color: white; font-size: 11px; font-weight: 600;
+                            x: 153px; width: 26px; height: 100%;
+                            vertical-alignment: center;
                         }
                     }
                 }
@@ -1671,7 +1831,7 @@ x: (parent.width - card-w) / 2;
             // Suivant conditionnel + engrenage unique +
             // plein écran à droite. Rayon r20 et
             // couleurs Pandia inchangés, aucun flou sur vidéo.
-            if root.playing: Rectangle {
+            if root.playing && !root.music-mode && !root.mini-mode: Rectangle {
                 x: root.pill-x; width: root.pill-w;
                 height: root.pill-h;
                 y: root.pill-top + (root.bars-visible ? 0px : root.pill-h + 24px);

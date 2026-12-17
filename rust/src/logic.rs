@@ -41,6 +41,10 @@ pub const MPV_OPTIONS: &[(&str, &str)] = &[
     // Pandia apparie lui-même les sous-titres externes (local,
     // borné) : mpv ne doit pas les charger en double.
     ("sub-auto", "no"),
+    // Musique : libmpv ne dessine jamais la pochette intégrée en
+    // fond plein écran. Pandia l'extrait (ou prend la locale) et
+    // l'affiche une seule fois dans la composition Musique.
+    ("audio-display", "no"),
 ];
 
 /// Volume toujours entre 0 et 100. NaN retombe sur 100 (volume par défaut).
@@ -1387,6 +1391,7 @@ mod tests {
         assert_eq!(get("hwdec"), Some("auto-safe"));
         assert_eq!(get("osc"), Some("no"));
         assert_eq!(get("ytdl"), Some("no"));
+        assert_eq!(get("audio-display"), Some("no"));
         assert!(get("demuxer-max-bytes").is_some());
     }
 

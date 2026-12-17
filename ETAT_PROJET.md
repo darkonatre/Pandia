@@ -8,6 +8,12 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — piste audio gardée, poussée pour test, 17 décembre 2026 23 h 20
+
+- Mode boucle chirurgicale (Redouane 23 h 16) : cible unique, aucun audit/note systématique. Anti-crash prouvé chez lui 22 h 38 (récent/reprise, espace, menus, mini P). Défaut réel : piste anglais choisie, fermeture/réouverture revenu français.
+- Codé : choix audio mémorisé par fichier (`track-choices.txt`), réappliqué après chargement, choix explicite prioritaire sur langue préférée ; capture menu/cycle/piste externe. **148 tests verts, contrôle Windows OK. Preuve PC en attente.**
+- Push autorisé 23 h 20, tête avant `0883043b68778141f761840f1460a843ce28c66e` vérifiée. Ancien intact. Test unique : anglais → fermer → rouvrir même film → anglais toujours là.
+
 ## Lecteur neuf — correctif anti-crash 9/10 poussé pour test, 17 décembre 2026 22 h 25
 
 - Crash réel chez Redouane après le push menus `9485342` : fenêtre prête puis panic `RefCell already borrowed` (main.rs:533) au clic récent/reprise, emprunt temporaire de l'historique vivant pendant `open_path`.

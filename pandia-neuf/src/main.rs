@@ -302,6 +302,201 @@ fn save_prefs(prefs: &Rc<RefCell<Preferences>>) {
     let snapshot = prefs.borrow().clone();
     let _ = snapshot.save_to(&Settings::data_dir().join("preferences.txt"));
 }
+// --- Choix de pistes par fichier (façon IINA) ---
+// Choix explicite mémorisé dans track-choices.txt, réappliqué
+// après chargement ; il gagne sur alang/slang. Sans choix
+// mémorisé, les langues préférées décident ; sans langue
+// préférée présente, on ne touche pas au défaut du fichier.
+use pandia_neuf::tracks::{AvailableTrack, SavedTrack, TrackChoices, TrackKind};
+
+fn read_available_tracks(m: &Mpv, kind: TrackKind) -> Vec<AvailableTrack> {
+    let n = m.get_i64("track-list/count").unwrap_or(0).clamp(0, 512);
+    let mut out = Vec::new();
+    for i in 0..n {
+        if m.get_string(&format!("track-list/{i}/type")).as_deref() != Some(kind.mpv_type()) {
+            continue;
+        }
+        let Some(id) = m.get_i64(&format!("track-list/{i}/id")).filter(|id| *id > 0) else {
+            continue;
+        };
+        let yes = |name: &str| {
+            m.get_string(&format!("track-list/{i}/{name}")).as_deref() == Some("yes")
+        };
+        out.push(AvailableTrack {
+            id,
+            lang: m.get_string(&format!("track-list/{i}/lang")),
+            title: m.get_string(&format!("track-list/{i}/title")),
+            external_filename: m.get_string(&format!("track-list/{i}/external-filename")),
+            is_default: yes("default"),
+            is_forced: yes("forced"),
+        });
+    }
+    out
+}
+
+fn save_track_choice(
+    store: &Rc<RefCell<TrackChoices>>,
+    path: &str,
+    kind: TrackKind,
+    choice: Option<SavedTrack>,
+) {
+    if path.is_empty() {
+        return;
+    }
+    // Relecture disque avant écriture : les choix d'une
+    // autre fenêtre ouverte ne sont pas écrasés.
+    let mut fresh = TrackChoices::load_from(&TrackChoices::file());
+    fresh.set(path, kind, choice);
+    let snapshot = {
+        let mut s = store.borrow_mut();
+        *s = fresh;
+        s.clone()
+    };
+    if let Err(e) = snapshot.save_to(&TrackChoices::file()) {
+        eprintln!("[pandia-neuf] choix de piste non sauvegardé : {e}");
+    }
+}
+
+/// Capture la sélection courante libmpv comme choix explicite
+/// (après cycle ou ajout externe, où l'id n'est pas connu
+/// d'avance). Aucune piste sélectionnée = « aucune » explicite.
+fn capture_selected_track(
+    m: &Mpv,
+    store: &Rc<RefCell<TrackChoices>>,
+    path: &str,
+    kind: TrackKind,
+) {
+    let available = read_available_tracks(m, kind);
+    // Illisible ou id absent de track-list : ne rien
+    // mémoriser (jamais un faux « aucune » explicite).
+    let raw = m.get_string(kind.mpv_property());
+    let choice = match raw.as_deref() {
+        Some("no") => None,
+        Some(v) => match v.parse::<i64>() {
+            Ok(id) if id > 0 => match available.iter().position(|t| t.id == id)
+                .and_then(|ordinal| SavedTrack::capture(&available, ordinal)) {
+                Some(saved) => Some(saved),
+                None => return,
+            },
+            _ => return,
+        },
+        None => return,
+    };
+    save_track_choice(store, path, kind, choice);
+}
+
+/// Une option mpv avancée explicite `alang=…`/`slang=…`
+/// gagne sur le panneau (elle est émise après dans mpv).
+fn advanced_language_override(options: &str, key: &str) -> Option<Vec<String>> {
+    options.lines().filter_map(|line| {
+        let (k, v) = line.split_once('=')?;
+        if k.trim() == key { Some(preferred_languages(v)) } else { None }
+    }).last()
+}
+
+fn preferred_languages(text: &str) -> Vec<String> {
+    text.split([',', ';', ' ', '\t'])
+        .map(|t| t.trim().to_ascii_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+/// Réapplique audio/sous-titres/secondaire pour ce fichier.
+/// Une piste externe mémorisée absente est ré-ajoutée si le
+/// fichier externe existe encore.
+fn apply_track_choices(
+    m: &Mpv,
+    choices: Option<pandia_neuf::tracks::FileTrackChoices>,
+    audio_preferred: &[String],
+    subtitle_preferred: &[String],
+) {
+    for (kind, preferred) in [
+        (TrackKind::Audio, audio_preferred),
+        (TrackKind::Subtitle, subtitle_preferred),
+        (TrackKind::SecondarySubtitle, subtitle_preferred),
+    ] {
+        let saved = choices.as_ref().map(|c| c.slot(kind).clone()).unwrap_or(None);
+        let available = read_available_tracks(m, kind);
+        // Externe mémorisée disparue : ré-ajout avant décision.
+        if pandia_neuf::tracks::resolve_saved(&saved, &available).is_none() {
+            if let Some(Some(track)) = &saved {
+                if let Some(ext) = &track.external_filename {
+                    if std::path::Path::new(ext).exists() {
+                        let (command, flag) = match kind {
+                            TrackKind::Audio => ("audio-add", "select"),
+                            TrackKind::Subtitle => ("sub-add", "select"),
+                            TrackKind::SecondarySubtitle => ("sub-add", "cached"),
+                        };
+                        let rc = m.command(&[command, ext, flag]);
+                        if rc < 0 {
+                            eprintln!("[pandia-neuf] {command} refusé (rc={rc}) : {ext}");
+                        }
+                    }
+                }
+            }
+        }
+        let available = read_available_tracks(m, kind);
+        // La secondaire ne suit pas les langues préférées
+        // toute seule : seul un choix explicite l'active.
+        let decision = if kind == TrackKind::SecondarySubtitle {
+            pandia_neuf::tracks::resolve_saved(&saved, &available)
+        } else {
+            pandia_neuf::tracks::decide(&saved, preferred, &available)
+        };
+        if let Some(choice) = decision {
+            // Jamais la même piste en principale et secondaire.
+            let choice = if kind == TrackKind::SecondarySubtitle {
+                match choice {
+                    Some(id) if m.get_string("sid")
+                        .and_then(|v| v.parse::<i64>().ok()) == Some(id) => Some(None),
+                    other => Some(other),
+                }
+            } else { Some(choice) };
+            if let Some(choice) = choice {
+                let value = choice.map(|id| id.to_string()).unwrap_or_else(|| "no".into());
+                let rc = m.command(&["set", kind.mpv_property(), &value]);
+                if rc < 0 {
+                    eprintln!("[pandia-neuf] set {}={value} refusé (rc={rc})",
+                        kind.mpv_property());
+                }
+            }
+        }
+    }
+}
+
+/// Sélection depuis un sous-menu pistes : `n` est le rang
+/// 1-based dans le menu, l'identifiant libmpv réel est lu
+/// dans track-list (jamais supposé égal au rang), puis le
+/// choix explicite est mémorisé pour ce fichier.
+fn select_track_menu(
+    player: &Rc<RefCell<Option<Mpv>>>,
+    store: &Rc<RefCell<TrackChoices>>,
+    current_path: &Rc<RefCell<String>>,
+    kind: TrackKind,
+    n: usize,
+) {
+    let available = {
+        let player_ref = player.borrow();
+        match player_ref.as_ref() {
+            Some(m) => read_available_tracks(m, kind),
+            None => return,
+        }
+    };
+    let Some(track) = available.get(n.saturating_sub(1)) else { return };
+    let Some(saved) = SavedTrack::capture(&available, n - 1) else { return };
+    let id = track.id;
+    let rc = {
+        let player_ref = player.borrow();
+        match player_ref.as_ref() {
+            Some(m) => m.command(&["set", kind.mpv_property(), &id.to_string()]),
+            None => -1,
+        }
+    };
+    if rc >= 0 {
+        save_track_choice(store, &current_path.borrow().clone(), kind, Some(saved));
+    }
+}
+
 fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCell<Option<Mpv>>>, osc_delay_ms:&Rc<std::cell::Cell<u64>>) {
     // Instantané possédé complet, emprunt relâché avant le
     // premier set_* / appel libmpv (anti-réentrance).
@@ -350,6 +545,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let history_path = History::file();
     let history = Rc::new(RefCell::new(History::load_from(&history_path)));
+    let track_store = Rc::new(RefCell::new(
+        TrackChoices::load_from(&TrackChoices::file())));
     let current_path: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     let pending_resume: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
 
@@ -459,9 +656,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_path_timer = history_path.clone();
         let playlist_timer = playlist.clone();
         let prefs_timer = prefs.clone();
+        let track_store_timer = track_store.clone();
         let mut last_save = Instant::now();
         let mut interpolation_applied = false;
         let mut notice_seen = String::new(); let mut notice_since = Instant::now();
+        let mut track_apply_pending = false;
+        let mut track_applied_path = String::new();
+        let mut track_applied_at: Option<Instant> = None;
         // Minuterie d'interface 100 ms : elle ne lit que le
         // canal d'événements (aucun polling libmpv) et met à
         // jour la ligne de mesures du prototype.
@@ -499,6 +700,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if !t.is_empty() { state.borrow_mut().title = t; }
                     }
                     PlayerEvent::FileLoaded => {
+                        track_apply_pending = true;
                         has_media_ui = Some(true);
                         notice = Some(String::new());
                         let at = resume_timer.borrow_mut().take();
@@ -524,6 +726,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     PlayerEvent::Path(path) => {
                         if !path.is_empty() {
+                            // Path tardif juste après FileLoaded :
+                            // réappliquer pour le bon fichier.
+                            if track_applied_at.is_some_and(|at| at.elapsed().as_secs() < 2)
+                                && track_applied_path != path {
+                                track_apply_pending = true;
+                            }
                             *current_timer.borrow_mut() = path.clone();
                             let mut pl = playlist_timer.borrow_mut();
                             if let Some(i) = pl.items().iter()
@@ -570,6 +778,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     .into());
                             eprintln!("[pandia-neuf] frame-drop-count={d} : interpolation coupée");
                         }
+                    }
+                }
+            }
+            // Choix de pistes du fichier chargé : après le
+            // drain, current_path reflète le dernier Path /
+            // PlaylistPos du même cycle.
+            if track_apply_pending {
+                let path = current_timer.borrow().clone();
+                if !path.is_empty() {
+                    track_apply_pending = false;
+                    track_applied_path = path.clone();
+                    track_applied_at = Some(Instant::now());
+                    let choices = track_store_timer.borrow().get(&path).cloned();
+                    let (audio_pref, sub_pref) = {
+                        let pr = prefs_timer.borrow();
+                        let advanced = pref_text(&pr, "advanced.mpv_options");
+                        (advanced_language_override(&advanced, "alang")
+                            .unwrap_or_else(|| preferred_languages(
+                                &pref_text(&pr, "audio.preferred_languages"))),
+                         advanced_language_override(&advanced, "slang")
+                            .unwrap_or_else(|| preferred_languages(
+                                &pref_text(&pr, "subtitles.preferred_languages"))))
+                    };
+                    if let Some(m) = player_timer.borrow().as_ref() {
+                        apply_track_choices(m, choices, &audio_pref, &sub_pref);
                     }
                 }
             }
@@ -1241,6 +1474,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let (mut flip_h, mut flip_v, mut loop_ab, mut hide_secondary) =
                 (false, false, false, false);
             let mut secondary_idx = None;
+            let mut sub_ids: Vec<i64> = Vec::new();
             let mut encoding = pandia_neuf::menus::SubtitleEncoding::Auto;
             if let Some(m) = player.borrow().as_ref() {
                 // Bornes de bon sens : un compteur aberrant de
@@ -1262,7 +1496,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     match ty.as_str() {
                         "video" => { if sel { cv = Some(vt); } vt += 1; video_labels.push(label); }
                         "audio" => { if sel { ca = Some(at); } at += 1; audio_labels.push(label); }
-                        _ => { if sel { cs = Some(st); } st += 1; sub_labels.push(label); }
+                        _ => { if sel { cs = Some(st); } st += 1; sub_labels.push(label);
+                               sub_ids.push(m.get_i64(&format!("track-list/{i}/id")).unwrap_or(0)); }
                     }
                 }
                 let chapters = m.get_i64("chapter-list/count").unwrap_or(0).clamp(0, 1000);
@@ -1323,9 +1558,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 hide_secondary = m.get_string("secondary-sub-visibility")
                     .is_some_and(|v| v != "yes");
                 secondary_idx = m.get_string("secondary-sid")
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .filter(|n| *n >= 1)
-                    .map(|n| n - 1);
+                    .and_then(|v| v.parse::<i64>().ok())
+                    .and_then(|id| sub_ids.iter().position(|candidate| *candidate == id));
                 encoding = match m.get_string("sub-codepage").as_deref() {
                     Some(v) if v.contains("1252") => SubtitleEncoding::Windows1252,
                     Some(v) if v.to_ascii_lowercase().contains("utf") => {
@@ -1403,6 +1637,7 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
         let playlist = playlist.clone(); let current_path = current_path.clone();
         let prefs = prefs.clone(); let state = state.clone();
         let editing_field = editing_field.clone(); let menu_context = menu_context.clone();
+        let track_store = track_store.clone();
         let always_on_top = always_on_top.clone(); let url_new_window = url_new_window.clone();
         app.on_menu_item(move |i| {
             let Some(app) = weak.upgrade() else { return };
@@ -1478,13 +1713,16 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                                 cmd(&["set", "vid", &format!("{n}")]);
                             }
                             (DynamicMenuKind::PisteAudio, DynamicParam::Index(n)) => {
-                                cmd(&["set", "aid", &format!("{n}")]);
+                                select_track_menu(&player, &track_store, &current_path,
+                                    TrackKind::Audio, n);
                             }
                             (DynamicMenuKind::PisteSousTitres, DynamicParam::Index(n)) => {
-                                cmd(&["set", "sid", &format!("{n}")]);
+                                select_track_menu(&player, &track_store, &current_path,
+                                    TrackKind::Subtitle, n);
                             }
                             (DynamicMenuKind::PisteSecondaire, DynamicParam::Index(n)) => {
-                                cmd(&["set", "secondary-sid", &format!("{n}")]);
+                                select_track_menu(&player, &track_store, &current_path,
+                                    TrackKind::SecondarySubtitle, n);
                             }
                             (DynamicMenuKind::FormatImage, DynamicParam::Slug(slug)) => {
                                 if let Some(v) = dynamic_mpv_value(kind, slug) {
@@ -1530,9 +1768,21 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                             h.recents.clear();
                             h.clone()
                         };
-                        let _ = snapshot.save_to(&pandia_neuf::history::History::file());
+                        let hist_ok = snapshot
+                            .save_to(&pandia_neuf::history::History::file());
+                        let cleared = {
+                            let mut store = track_store.borrow_mut();
+                            store.clear();
+                            store.clone()
+                        };
+                        let tracks_ok = cleared.save_to(&TrackChoices::file());
                         refresh_recents(&app, &history);
-                        app.set_notice("Récents vidés".into());
+                        if hist_ok.is_ok() && tracks_ok.is_ok() {
+                            app.set_notice("Récents vidés".into());
+                        } else {
+                            eprintln!("[pandia-neuf] vidage récents : {hist_ok:?} / {tracks_ok:?}");
+                            app.set_notice("Récents vidés à l'écran, sauvegarde en échec".into());
+                        }
                     }
                     "fichier.afficher_explorateur" => {
                         let path = current_path.borrow().clone();
@@ -1715,7 +1965,14 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                     "audio.panneau" => {
                         app.set_panel(2); app.set_panel_tab(2); refresh();
                     }
-                    "audio.boucler_pistes" => { cmd(&["cycle", "audio"]); }
+                    "audio.boucler_pistes" => {
+                        if cmd(&["cycle", "audio"]) >= 0 {
+                            if let Some(m) = player.borrow().as_ref() {
+                                capture_selected_track(m, &track_store,
+                                    &current_path.borrow().clone(), TrackKind::Audio);
+                            }
+                        }
+                    }
                     "audio.piste_externe" => {
                         if let Some(path) = rfd::FileDialog::new()
                             .add_filter("Audio", &["mp3", "flac", "ogg", "m4a", "wav", "opus", "aac"])
@@ -1727,6 +1984,10 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                                             &path.to_string_lossy(), "select"]) < 0 {
                                 app.set_notice("Piste audio externe refusée".into());
                             } else {
+                                if let Some(m) = player.borrow().as_ref() {
+                                    capture_selected_track(m, &track_store,
+                                        &current_path.borrow().clone(), TrackKind::Audio);
+                                }
                                 app.set_notice("Piste audio externe ajoutée".into());
                             }
                         }
@@ -1752,11 +2013,27 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                     "sous_titres.panneau" => {
                         app.set_panel(2); app.set_panel_tab(3); refresh();
                     }
-                    "sous_titres.boucler" => { cmd(&["cycle", "sub"]); }
-                    "sous_titres.piste.aucune" => { cmd(&["set", "sid", "no"]); }
+                    "sous_titres.boucler" => {
+                        if cmd(&["cycle", "sub"]) >= 0 {
+                            if let Some(m) = player.borrow().as_ref() {
+                                capture_selected_track(m, &track_store,
+                                    &current_path.borrow().clone(), TrackKind::Subtitle);
+                            }
+                        }
+                    }
+                    "sous_titres.piste.aucune" => {
+                        if cmd(&["set", "sid", "no"]) >= 0 {
+                            save_track_choice(&track_store,
+                                &current_path.borrow().clone(), TrackKind::Subtitle, None);
+                        }
+                    }
                     "sous_titres.masquer" => { cmd(&["cycle", "sub-visibility"]); }
                     "sous_titres.secondaire.aucune" => {
-                        cmd(&["set", "secondary-sid", "no"]);
+                        if cmd(&["set", "secondary-sid", "no"]) >= 0 {
+                            save_track_choice(&track_store,
+                                &current_path.borrow().clone(),
+                                TrackKind::SecondarySubtitle, None);
+                        }
                     }
                     "sous_titres.masquer_secondaire" => {
                         cmd(&["cycle", "secondary-sub-visibility"]);
@@ -1772,6 +2049,10 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                                             &path.to_string_lossy(), "select"]) < 0 {
                                 app.set_notice("Fichier de sous-titres refusé".into());
                             } else {
+                                if let Some(m) = player.borrow().as_ref() {
+                                    capture_selected_track(m, &track_store,
+                                        &current_path.borrow().clone(), TrackKind::Subtitle);
+                                }
                                 app.set_notice("Sous-titres ajoutés".into());
                             }
                         }

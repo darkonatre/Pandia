@@ -1301,6 +1301,9 @@ impl Preferences {
                 section("Traitement", vec![
                     bool_field("audio.equalizer_enabled", "Égaliseur", false),
                 ]),
+                section("Langues", vec![
+                    text_field("audio.preferred_languages", "Langues préférées", "fr,en"),
+                ]),
             ]),
             page("subtitles", "Sous-titres", vec![
                 section("Chargement", vec![
@@ -1596,7 +1599,11 @@ impl Preferences {
     ///   Si aucun intégré = `fuzzy`, Jamais = `no` ; mpv n'a pas de mode
     ///   « seulement si aucun sous-titre intégré », `fuzzy` est
     ///   l'approximation la plus proche, sans charger tout le dossier),
-    ///   `subtitles.preferred_languages` → `slang` (nettoyé/dédoublonné),
+    /// - `audio.preferred_languages` → `alang` et
+    ///   `subtitles.preferred_languages` → `slang` (nettoyés/dédoublonnés ;
+    ///   le choix explicite par fichier, mémorisé dans
+    ///   `track-choices.txt`, est réappliqué après chargement et
+    ///   gagne sur ces préférences),
     ///   `subtitles.font` → `sub-font` (vide = `sans-serif`, défaut mpv),
     ///   `subtitles.font_scale` → `sub-scale` (% converti en facteur),
     ///   `subtitles.text_color` → `sub-color` (`#RRGGBB` converti en
@@ -1664,6 +1671,7 @@ impl Preferences {
         let device = sanitize_single_line(&self.pref_text("audio.output_device", "auto"), "auto");
         push(&mut props, "audio-device", if device.is_empty() { "auto".to_string() } else { device });
         push(&mut props, "audio-delay", fmt_number(self.pref_number("audio.default_delay", 0.0)));
+        push(&mut props, "alang", sanitize_language_list(&self.pref_text("audio.preferred_languages", "fr,en")));
         push(
             &mut props,
             "af",
@@ -1675,7 +1683,7 @@ impl Preferences {
 
         // Sous-titres : chargement, langue, apparence, délai.
         push(&mut props, "sub-auto", sub_auto_value(self.pref_choice("subtitles.auto_load", 0)).to_string());
-        push(&mut props, "slang", sanitize_slang(&self.pref_text("subtitles.preferred_languages", "fr,en")));
+        push(&mut props, "slang", sanitize_language_list(&self.pref_text("subtitles.preferred_languages", "fr,en")));
         let font = sanitize_single_line(&self.pref_text("subtitles.font", ""), "sans-serif");
         push(&mut props, "sub-font", if font.is_empty() { "sans-serif".to_string() } else { font });
         push(&mut props, "sub-scale", fmt_number(self.pref_number("subtitles.font_scale", 100.0) / 100.0));
@@ -1766,12 +1774,12 @@ fn sub_auto_value(choice: usize) -> &'static str {
     }
 }
 
-/// Nettoie une liste de langues préférées pour `slang` : séparateurs
+/// Nettoie une liste de langues préférées pour `alang`/`slang` : séparateurs
 /// virgule/point-virgule/espace acceptés, jetons limités à
 /// `[a-z0-9-]` (codes type `fr`, `pt-br`, `zh-hans`), minuscules,
 /// dédoublonnés dans l'ordre. Tout jeton invalide est écarté ; une liste
 /// entièrement invalide donne une chaîne vide (aucune préférence).
-fn sanitize_slang(text: &str) -> String {
+fn sanitize_language_list(text: &str) -> String {
     let mut languages: Vec<String> = Vec::new();
     for token in text.split([',', ';', ' ', '\t']) {
         let token = token.trim().to_ascii_lowercase();
@@ -2642,6 +2650,7 @@ mod tests {
             ("volume-max", "130"),
             ("audio-device", "auto"),
             ("audio-delay", "0"),
+            ("alang", "fr,en"),
             ("af", ""),
             ("sub-auto", "all"),
             ("slang", "fr,en"),
@@ -2750,11 +2759,11 @@ mod tests {
 
     #[test]
     fn prefs_mpv_nettoyage_langues_couleur_textes() {
-        assert_eq!(sanitize_slang("fr,en"), "fr,en");
-        assert_eq!(sanitize_slang(" FR ; en,fr, pt-BR , zh-Hans "), "fr,en,pt-br,zh-hans");
-        assert_eq!(sanitize_slang("fr;rm -rf /"), "fr,rm", "jetons invalides écartés");
-        assert_eq!(sanitize_slang(""), "");
-        assert_eq!(sanitize_slang("!!!"), "");
+        assert_eq!(sanitize_language_list("fr,en"), "fr,en");
+        assert_eq!(sanitize_language_list(" FR ; en,fr, pt-BR , zh-Hans "), "fr,en,pt-br,zh-hans");
+        assert_eq!(sanitize_language_list("fr;rm -rf /"), "fr,rm", "jetons invalides écartés");
+        assert_eq!(sanitize_language_list(""), "");
+        assert_eq!(sanitize_language_list("!!!"), "");
         assert_eq!(normalize_sub_color("#FFFFFF"), "#FFFFFFFF");
         assert_eq!(normalize_sub_color("ffcc00"), "#FFFFCC00");
         assert_eq!(normalize_sub_color("#80FFCC00"), "#80FFCC00", "alpha conservé");

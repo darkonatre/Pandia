@@ -339,3 +339,9 @@ récent/reprise d'abord, puis espace. Ancien intact.
 Dans le dépôt, l'image panda de `ui/app.slint` pointe vers
 `../../rust/assets/panda_transparent.png` (voie prouvée
 chez lui, binaire local non poussable en snapshot texte).
+
+## Push piste audio gardée 17 déc. 2026 23 h 20
+Boucle chirurgicale : choix audio mémorisé par fichier
+(`track-choices.txt`), réappliqué à la réouverture.
+148 tests verts, contrôle Windows OK, preuve PC en attente :
+anglais → fermer → rouvrir le même film. Ancien intact.

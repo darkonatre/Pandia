@@ -6,6 +6,39 @@
 use crate::panels::Chapters;
 
 pub const MAX_CHAPTER_LABEL_CHARS: usize = 48;
+/// Largeur cible de la bulle, en points logiques × k.
+pub const BUBBLE_WIDTH_PT: f32 = 240.0;
+/// Marge minimale de la bulle aux bords de la fenêtre.
+pub const BUBBLE_EDGE_MARGIN: f32 = 8.0;
+/// Géométrie OSC partagée avec `ui/app.slint` : barre
+/// 460 × k, piste décalée de 66 × k (12 marge + 46 temps +
+/// 8 écart), piste = barre − 132 × k.
+pub const OSC_WIDTH_PT: f32 = 460.0;
+pub const TRACK_OFFSET_PT: f32 = 66.0;
+pub const TRACK_INSET_PT: f32 = 132.0;
+
+/// Position et largeur de la bulle, centrée sur le curseur
+/// et bornée dans la fenêtre, y compris fenêtre très
+/// étroite. Entrées invalides ramenées à des valeurs sûres :
+/// jamais de largeur négative, jamais hors fenêtre.
+pub fn bubble_geometry(window_w: f32, k: f32, fraction: f32) -> (f32, f32) {
+    let window_w = if window_w.is_finite() { window_w.max(0.0) } else { 0.0 };
+    let k = if k.is_finite() && k > 0.0 { k } else { 1.0 };
+    let fraction = if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let osc_w = (OSC_WIDTH_PT * k).min((window_w - 32.0).max(0.0));
+    let track_x = (window_w - osc_w) / 2.0 + TRACK_OFFSET_PT * k;
+    let track_w = (osc_w - TRACK_INSET_PT * k).max(0.0);
+    let bubble_w = (BUBBLE_WIDTH_PT * k)
+        .min((window_w - 2.0 * BUBBLE_EDGE_MARGIN).max(0.0));
+    let center = track_x + fraction * track_w;
+    let max_x = (window_w - bubble_w - BUBBLE_EDGE_MARGIN).max(BUBBLE_EDGE_MARGIN);
+    let x = (center - bubble_w / 2.0).clamp(BUBBLE_EDGE_MARGIN, max_x);
+    (x, bubble_w)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeekPreview {
@@ -142,6 +175,33 @@ mod tests {
         assert!((f[0] - 600.0 / 3600.0).abs() < 1e-6);
         assert!((f[1] - 3000.0 / 3600.0).abs() < 1e-6);
         assert!(chapter_fractions(&chapters(), 0.0).is_empty());
+    }
+
+    #[test]
+    fn bulle_centree_et_bornee_aux_bords() {
+        // Fenêtre de Redouane : 1920, k = 1,27.
+        let (x, w) = bubble_geometry(1920.0, 1.27, 0.5);
+        assert!((w - 240.0 * 1.27).abs() < 0.01);
+        // Centre de piste = centre fenêtre.
+        assert!(((x + w / 2.0) - 960.0).abs() < 0.01);
+        for fraction in [0.0, 1.0] {
+            let (x, w) = bubble_geometry(1920.0, 1.27, fraction);
+            assert!(x >= BUBBLE_EDGE_MARGIN);
+            assert!(x + w <= 1920.0 - BUBBLE_EDGE_MARGIN + 0.01);
+        }
+    }
+
+    #[test]
+    fn bulle_fenetre_etroite_et_invalides() {
+        for window_w in [320.0, 200.0, 100.0, 0.0] {
+            let (x, w) = bubble_geometry(window_w, 1.27, 0.5);
+            assert!(w >= 0.0 && w <= (window_w - 16.0).max(0.0) + 0.01);
+            assert!(x >= BUBBLE_EDGE_MARGIN);
+        }
+        let (x, w) = bubble_geometry(f32::NAN, f32::NAN, f32::NAN);
+        assert!(x.is_finite() && w.is_finite() && w >= 0.0);
+        let (x, w) = bubble_geometry(1920.0, 1.27, 5.0);
+        assert!(x + w <= 1920.0 - BUBBLE_EDGE_MARGIN + 0.01);
     }
 
     #[test]

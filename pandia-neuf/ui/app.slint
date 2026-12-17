@@ -54,7 +54,12 @@ export component App inherits Window {
     // Aperçu de seek façon IINA : heure + chapitre au survol.
     in-out property <bool> seek-hover-visible: false;
     in-out property <float> seek-hover-fraction: 0;
-    in-out property <string> seek-hover-label: "";
+    in-out property <string> seek-hover-time: "";
+    in-out property <string> seek-hover-chapter: "";
+    // Géométrie bulle calculée côté Rust (fonction pure
+    // testée aux extrêmes), l'interface ne fait qu'afficher.
+    in-out property <length> seek-hover-x: 8px;
+    in-out property <length> seek-hover-width: 240px;
     in-out property <[float]> chapter-fractions: [];
     property <duration> fade-dur: root.animations-enabled ? 250ms : 0ms;
 
@@ -562,19 +567,57 @@ export component App inherits Window {
                     background: white;
                 }
                 seek-touch := TouchArea {
+                    // Zone de survol élargie : la piste fait 3 px,
+                    // la cible réelle doit être facile à viser.
+                    x: 0;
+                    y: -3px * root.k;
+                    width: parent.width;
+                    height: parent.height + 9px * root.k;
                     clicked => {
                         root.seek-fraction(max(0, min(1, self.mouse-x / self.width)));
                     }
-                    moved => {
-                        root.pointer-activity();
-                        if (self.pressed) {
-                            root.seek-fraction(max(0, min(1, self.mouse-x / self.width)));
-                        } else {
+                    // Survol libre : ni `moved` (bouton pressé
+                    // seulement) ni `pointer-event` (bouton
+                    // pressé/relâché seulement, doc Slint) ne
+                    // partent au survol. En revanche `mouse-x`
+                    // est mis à jour par la TouchArea dès que le
+                    // curseur bouge dessus (réactivité Slint) :
+                    // c'est `changed mouse-x` qui alimente la
+                    // bulle, y compris pendant un drag.
+                    // États : survol souris = bulle suit ;
+                    // drag = bulle + seek (moved, même hors
+                    // zone) ; sortie sans drag ou relâchement
+                    // dehors = bulle fermée. Tactile : pas de
+                    // survol possible, la bulle n'apparaît que
+                    // pendant le drag (moved), comme IINA au
+                    // trackpad où le survol est souris.
+                    changed mouse-x => {
+                        if (self.has-hover && self.width > 0) {
+                            root.pointer-activity();
                             root.seek-hover(max(0, min(1, self.mouse-x / self.width)));
                         }
                     }
+                    pointer-event(event) => {
+                        // Drag sorti de la zone puis relâché dehors :
+                        // has-hover ne change plus, fermer la bulle ici.
+                        if ((event.kind == PointerEventKind.up
+                            || event.kind == PointerEventKind.cancel) && !self.has-hover) {
+                            root.seek-hover-end();
+                        }
+                    }
+                    moved => {
+                        root.pointer-activity();
+                        root.seek-hover(max(0, min(1, self.mouse-x / self.width)));
+                        if (self.pressed) {
+                            root.seek-fraction(max(0, min(1, self.mouse-x / self.width)));
+                        }
+                    }
                     changed has-hover => {
-                        if (!self.has-hover) { root.seek-hover-end(); }
+                        if (self.has-hover) {
+                            root.seek-hover(max(0, min(1, self.mouse-x / self.width)));
+                        } else if (!self.pressed) {
+                            root.seek-hover-end();
+                        }
                     }
                 }
             }
@@ -591,27 +634,37 @@ export component App inherits Window {
 
     // Bulle d'aperçu au-dessus de la barre, centrée sur le
     // curseur et bornée dans la fenêtre.
-    if root.has-media && root.osc-visible && root.seek-hover-visible && root.seek-hover-label != "": Rectangle {
-        width: 220px * root.k;
-        height: 34px * root.k;
-        x: max(8px, min(parent.width - self.width - 8px,
-            (parent.width - min(460px * root.k, parent.width - 32px)) / 2
-            + 66px * root.k
-            + root.seek-hover-fraction * (min(460px * root.k, parent.width - 32px) - 132px * root.k)
-            - self.width / 2));
+    if root.has-media && root.osc-visible && root.seek-hover-visible && root.seek-hover-time != "": Rectangle {
+        width: root.seek-hover-width;
+        height: (root.seek-hover-chapter == "" ? 34px : 50px) * root.k;
+        x: root.seek-hover-x;
         y: root.osc-position == 2 ? 76px * root.k + 67px * root.k + 10px * root.k
             : (root.osc-position == 1 ? parent.height - 67px * root.k - 12px * root.k : parent.height * 0.9 - 67px * root.k) - self.height - 10px * root.k;
         border-radius: 10px * root.k;
         background: #10141ce6;
         border-width: 1px;
         border-color: #ffffff2e;
-        Text {
-            text: root.seek-hover-label;
-            font-size: 12px * root.k;
-            color: white;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            overflow: elide;
+        VerticalLayout {
+            padding-top: 6px * root.k;
+            padding-bottom: 6px * root.k;
+            padding-left: 10px * root.k;
+            padding-right: 10px * root.k;
+            spacing: 1px * root.k;
+            Text {
+                text: root.seek-hover-time;
+                font-size: 13px * root.k;
+                font-weight: 700;
+                font-family: "Consolas, DejaVu Sans Mono, monospace";
+                color: white;
+                horizontal-alignment: center;
+            }
+            if root.seek-hover-chapter != "": Text {
+                text: root.seek-hover-chapter;
+                font-size: 11px * root.k;
+                color: #c7d2e0;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
         }
     }
 

@@ -348,3 +348,21 @@ Audit conseil scopé morceau (qualité du code, preuve PC
 étape séparée) : Groq 9 · Manus Lite 9, aucun bloquant ;
 Gemini/OpenRouter/Z.AI/OVHcloud 429, rôles transférés.
 Note du morceau : 9/10. Ressemblance globale ≈ 55 %.
+
+Correctif bulle invisible (vidéo Redouane 17 déc. 23 h 40 :
+repères visibles, glisser OK, bulle absente au survol) :
+cause = `moved` Slint seulement bouton pressé, et
+`pointer-event` seulement bouton pressé/relâché (doc
+Slint) : aucun ne voit le survol libre. Survol via
+`changed mouse-x` (mis à jour dès que le curseur bouge
+sur la zone), fermeture sur sortie/relâchement dehors,
+bulle deux lignes heure + chapitre, géométrie pure
+`bubble_geometry` testée aux extrêmes (1920, fenêtres
+320/200/100/0, NaN), tactile = bulle pendant drag
+seulement. 157 tests verts, check Windows OK, local,
+aucun push, à prouver chez Redouane.
+Re-notation conseil après corrections : Groq 9 ·
+Cohere 9 · Manus Lite 9,2, aucun bloquant.
+Note du morceau : environ 9,1/10.
+Ressemblance globale ≈ 55 % (inchangée, bulle non
+encore prouvée sur son PC).

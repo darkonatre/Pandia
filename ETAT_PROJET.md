@@ -8,6 +8,12 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — correctif bulle seek 9,1/10 poussé pour test, 17 décembre 2026 23 h 56
+
+- **Note du morceau : environ 9,1/10** (Groq 9, Cohere 9, Manus Lite 9,2, aucun bloquant). **Ressemblance globale IINA : environ 55 %** (inchangée tant que la bulle n'est pas vue chez Redouane).
+- Vidéo Redouane 23 h 40 : repères de chapitres visibles, glisser OK, bulle absente au survol libre. Cause : en Slint, `moved` et `pointer-event` exigent le bouton pressé. Corrigé via `changed mouse-x` : bulle deux lignes heure + chapitre suit le curseur sans cliquer, géométrie testée aux extrêmes. **157 tests verts, contrôle Windows OK. Preuve PC en attente.**
+- Push autorisé 23 h 56, tête avant `1c01a50494e8824c521581968c37bbb3acd2c1b3` vérifiée. Ancien intact. Test unique : survoler la barre sans cliquer, la bulle doit suivre le curseur.
+
 ## Lecteur neuf — aperçu de seek 9,1/10 poussé pour test, 17 décembre 2026 23 h 32
 
 - **Note du morceau : 9,1/10** (conseil, aucun bloquant). **Ressemblance globale IINA : environ 55 %.**

@@ -1198,11 +1198,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             match preview {
                 Some(p) => {
+                    let chapter = p.chapter_label.unwrap_or_default();
+                    // Anti-flood : micro-mouvements sans changement
+                    // visible ne réécrivent pas les propriétés UI.
+                    // Le libellé heure change chaque seconde, donc
+                    // la bulle suit le curseur sans retard visible.
+                    if app.get_seek_hover_visible()
+                        && (app.get_seek_hover_fraction() - p.fraction).abs() < 0.001
+                        && app.get_seek_hover_time().as_str() == p.time_label
+                        && app.get_seek_hover_chapter().as_str() == chapter
+                    {
+                        return;
+                    }
+                    let window_w = app.window().size().width as f32
+                        / app.window().scale_factor().max(0.1);
+                    let (bubble_x, bubble_w) =
+                        pandia_neuf::seek_preview::bubble_geometry(
+                            window_w,
+                            app.get_k(),
+                            p.fraction,
+                        );
+                    app.set_seek_hover_x(bubble_x);
+                    app.set_seek_hover_width(bubble_w);
                     app.set_seek_hover_fraction(p.fraction);
-                    app.set_seek_hover_label(match p.chapter_label {
-                        Some(chapter) => format!("{} · {}", p.time_label, chapter).into(),
-                        None => p.time_label.into(),
-                    });
+                    app.set_seek_hover_time(p.time_label.into());
+                    app.set_seek_hover_chapter(chapter.into());
                     app.set_seek_hover_visible(true);
                 }
                 None => app.set_seek_hover_visible(false),
@@ -2473,5 +2493,27 @@ mod tests {
         assert!(!mpv.contains("RefCell"), "RefCell dans la liaison libmpv");
         assert!(!mpv.contains("Rc<"), "Rc dans la liaison libmpv");
         assert!(mpv.contains("SyncSender<PlayerEvent>"));
+    }
+
+    #[test]
+    fn survol_seek_libre_passe_par_changed_mouse_x() {
+        // Régression vidéo du 17 déc. : bulle invisible au
+        // survol libre. `moved` ne part que bouton pressé et
+        // `pointer-event` seulement bouton pressé/relâché
+        // (doc Slint) : aucun des deux ne voit le survol.
+        // `mouse-x`, lui, est mis à jour par la TouchArea dès
+        // que le curseur bouge dessus : le survol passe par
+        // `changed mouse-x`, le drag reste sur `moved`.
+        let ui = include_str!("../ui/app.slint");
+        let debut = ui.find("seek-touch :=").expect("zone seek");
+        let zone = &ui[debut..debut + 3000.min(ui.len() - debut)];
+        assert!(zone.contains("changed mouse-x"), "survol libre seek absent");
+        assert!(
+            !zone.contains("PointerEventKind.move"),
+            "pointer-event move ne voit pas le survol libre"
+        );
+        assert!(zone.contains("root.seek-hover("), "bulle seek non alimentée");
+        assert!(zone.contains("root.seek-fraction("), "drag seek perdu");
+        assert!(zone.contains("changed has-hover"), "fermeture bulle perdue");
     }
 }

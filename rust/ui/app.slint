@@ -1178,7 +1178,7 @@ export component AppWindow inherits Window {
     in-out property <bool> seek-thumb-dragging: false;
     in-out property <string> volume-label: "";
     in-out property <bool> osd-visible: false;
-    private property <bool> shell-volume-open: false;
+    in-out property <bool> shell-volume-open: false;
     in property <[string]> chapter-labels;
     in-out property <int> chapter-selected: -1;
     in property <[float]> chapter-ticks;
@@ -1270,7 +1270,8 @@ export component AppWindow inherits Window {
         // séparateurs) puis Application (en-tête, mise à jour
         // 36, version) ; statut éventuel en plus.
         12px + 2 * 24px + 4 * 9px
-            + (16 + (root.next-episode-visible ? 1 : 0)) * 32px + 62px
+            + (16 + (root.next-episode-visible ? 1 : 0)
+               + (root.music-mode ? 1 : 0)) * 32px + 62px
             + (root.update-status != "" ? 36px : 0px);
     // Géométrie barre flottante 0.5.3 (460x67, voir
     // docs/COTATION_IINA.md) : source unique pour la barre et ses
@@ -1404,6 +1405,8 @@ export component AppWindow inherits Window {
             if (event.text == Key.RightArrow) { root.key-pressed("right"); return accept; }
             if (event.text == Key.UpArrow) { root.key-pressed("up"); return accept; }
             if (event.text == Key.DownArrow) { root.key-pressed("down"); return accept; }
+            // Échap : Slint émet, Rust décide seul (hiérarchie
+            // unique testée, pilule volume comprise).
             if (event.text == Key.Escape) { root.key-pressed("escape"); return accept; }
             if (event.text == Key.PageUp) { root.key-pressed("pageup"); return accept; }
             if (event.text == Key.PageDown) { root.key-pressed("pagedown"); return accept; }
@@ -1511,10 +1514,9 @@ export component AppWindow inherits Window {
                             alignment: center;
                             HorizontalLayout {
                                 spacing: 12px;
-                                WelcomeButton {
-                                    label: "Bibliothèque"; width: 118px;
-                                    clicked => { root.select-section("library"); }
-                                }
+                                // 0.7.8 épuration : Bibliothèque ne
+                                // vit plus qu'en navigation basse,
+                                // pas aussi en haut de carte.
                                 WelcomeButton {
                                     label: "Ouvrir…"; width: 92px;
                                     primary: true;
@@ -1737,7 +1739,9 @@ export component AppWindow inherits Window {
                 // 18x34, marge 8/6, rayon 10) : retour grande
                 // fenêtre + playlist, glyphes redessinés.
                 if root.mini-mode && root.bars-visible: Rectangle {
-                    x: 8px; y: 6px; width: 18px; height: 34px;
+                    // 0.7.8 : Retour seul, Playlist vit dans
+                    // la coque (doublon simultané retiré).
+                    x: 8px; y: 6px; width: 18px; height: 18px;
                     border-radius: 10px; background: #10141cd9;
                     border-width: 1px; border-color: #ffffff2e;
                     PillButton {
@@ -1747,14 +1751,6 @@ export component AppWindow inherits Window {
                         tooltip-text: "Quitter le mini-lecteur (P)";
                         tooltip-suppressed: root.menu-open;
                         clicked => { root.toggle-mini(); }
-                    }
-                    PillButton {
-                        icon: "playlist"; hover-id: "mini-playlist";
-                        icon-size: 11px; width: 12px; height: 12px;
-                        x: 3px; y: 19px;
-                        tooltip-text: "Playlist";
-                        tooltip-suppressed: root.menu-open;
-                        clicked => { root.select-section("playlist"); }
                     }
                 }
                 // Zone basse 72 : repos titre/artiste, survol
@@ -1846,20 +1842,14 @@ export component AppWindow inherits Window {
                             tooltip-suppressed: root.menu-open;
                             clicked => { root.select-section("playlist"); }
                         }
-                        if root.music-mode: PillButton {
-                            icon: "photo"; hover-id: "shell-artwork";
+                        // 0.7.8 : engrenage visible aussi en
+                        // musique (avant : menu au clic droit
+                        // invisible seul). Pochette dans le menu.
+                        PillButton {
+                            icon: "gear"; hover-id: "shell-menu";
                             icon-size: 16px; width: 18px; height: 18px;
                             x: parent.width / 2 + 118px; y: 21px;
-                            tooltip-text: root.music-artwork-visible
-                                ? "Masquer la pochette" : "Afficher la pochette";
-                            tooltip-suppressed: root.menu-open;
-                            clicked => { root.toggle-music-artwork(); }
-                        }
-                        if !root.music-mode: PillButton {
-                            icon: "gear"; hover-id: "shell-settings";
-                            icon-size: 16px; width: 18px; height: 18px;
-                            x: parent.width / 2 + 118px; y: 21px;
-                            tooltip-text: "Réglages de lecture";
+                            tooltip-text: "Menu de lecture";
                             tooltip-suppressed: root.menu-open;
                             clicked => { root.request-menu("full"); }
                         }
@@ -1934,7 +1924,11 @@ export component AppWindow inherits Window {
             // Suivant conditionnel + engrenage unique +
             // plein écran à droite. Rayon r20 et
             // couleurs Pandia inchangés, aucun flou sur vidéo.
-            if root.playing && !root.music-mode && !root.mini-mode: Rectangle {
+            // 0.7.8 : barre masquée panneau ouvert (section != now),
+            // comme le titre fin ; en musique/mini elle n'existe
+            // pas, la coque compacte porte seek/temps/volume/menu.
+            if root.playing && !root.music-mode && !root.mini-mode
+                && root.section == "now": Rectangle {
                 x: root.pill-x; width: root.pill-w;
                 height: root.pill-h;
                 y: root.pill-top;
@@ -2136,7 +2130,10 @@ export component AppWindow inherits Window {
                         : root.playing ? 20px : 32px;
                     padding-top: root.welcome-mode ? 48px : 20px;
                     padding-bottom: 24px; spacing: 16px;
-                    if !root.welcome-mode: PanelNav {
+                    // 0.7.8 : Historique sans lecture gardait
+                    // welcome-mode et perdait toute navigation
+                    // visible (aucun retour) ; nav montrée là.
+                    if !root.welcome-mode || root.section == "history": PanelNav {
                         playing: root.playing; section: root.section;
                         nav-scale: max(0.6, min(1, (root.panel-w - 64px) / 450px));
                         select(name) => { root.select-section(name); }
@@ -2239,6 +2236,13 @@ export component AppWindow inherits Window {
                             color: white; font-size: 13px;
                             vertical-alignment: center;
                             edited => { root.search-changed(self.text); }
+                            key-pressed(event) => {
+                                if (event.text == Key.Escape) {
+                                    root.key-pressed("escape");
+                                    return accept;
+                                }
+                                return reject;
+                            }
                         }
                     }
                     // ListView virtualisée : seules les lignes
@@ -2602,7 +2606,7 @@ export component AppWindow inherits Window {
             }
 
             // Bouton Passer l'intro, seulement dans un chapitre d'intro.
-            if root.playing && !root.music-mode && !root.mini-mode && root.skip-intro-visible && root.bars-visible: Rectangle {
+            if root.playing && !root.music-mode && !root.mini-mode && root.section == "now" && root.skip-intro-visible && root.bars-visible: Rectangle {
                 width: 168px; height: 44px; border-radius: 22px;
                 x: parent.width - self.width - 36px;
                 y: root.pill-top - 64px;
@@ -2620,7 +2624,7 @@ export component AppWindow inherits Window {
             }
 
             // Miniature au survol de la progression, au-dessus de la pilule.
-            if root.playing && !root.music-mode && !root.mini-mode && root.thumb-visible && root.bars-visible: Rectangle {
+            if root.playing && !root.music-mode && !root.mini-mode && root.section == "now" && root.thumb-visible && root.bars-visible: Rectangle {
                 width: 176px;
                 height: root.has-thumb-image ? 118px : 36px;
                 border-radius: Design.radius-card; clip: true;
@@ -2802,6 +2806,12 @@ export component AppWindow inherits Window {
                                 enabled: root.playing;
                                 clicked => { root.toggle-mini(); }
                             }
+                            if root.music-mode: MenuRow {
+                                label: root.music-artwork-visible
+                                    ? "Masquer la pochette" : "Afficher la pochette";
+                                selected: root.music-artwork-visible;
+                                clicked => { root.toggle-music-artwork(); }
+                            }
                             MenuSeparator { }
                             MenuRow {
                                 label: "Réglages"; shortcut: "Ctrl+,";
@@ -2920,7 +2930,7 @@ export component AppWindow inherits Window {
                                 "← → : −5 s / +5 s · J / L : −10 s / +10 s",
                                 "0 à 9 : aller à 0 % … 90 %",
                                 "↑ ↓ : volume · M : muet",
-                                "F : plein écran · Échap : fermer",
+                                "F : plein écran · Échap : retour (menu, panneau…)",
                                 "Ctrl+O : ouvrir · Ctrl+, : réglages",
                                 "[ ] : vitesse · \\ : vitesse normale",
                                 "Page ↑/↓ : chapitre précédent / suivant",

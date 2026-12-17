@@ -1,12 +1,19 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 17 décembre 2026 (04 h 26, 0.7.7 navigation + animations exactes IINA poussée après validation de Redouane pour son test, audit conseil 8,8/10 aucun bloquant ; test chez lui en attente)
+Dernière mise à jour : 17 décembre 2026 (0.7.8 épuration + Échap poussée après validation de Redouane à 05 h 04, test chez lui en attente, audit conseil tour 2 moyenne 9,7/10 aucun bloquant ; 0.7.7 poussée 04 h 26, tests 1 à 5 prouvés chez Redouane, test 6 Animations restant)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
 ---
+
+## Reprise — 17 décembre 2026 : 0.7.8 épuration + Échap poussée après validation de Redouane à 05 h 04, test en attente
+
+- Redouane a validé à 04 h 48 : barre MP3 trop imposante, doublons de boutons, Échap = Retour sans interrompre la lecture ; test 6 Animations 0.7.7 après, non bloqué. Tests 0.7.7 1 à 5 prouvés par sa vidéo 04 h 37 (navigation entière, coque panneau ouvert, volume un seul %, panneaux glissants).
+- Musique : grande barre déjà absente en musique/mini, coque compacte seule ; engrenage visible ajouté en musique, pochette dans le menu. Barre film masquée panneau ouvert. Doublons simultanés retirés : Bibliothèque haut accueil, Playlist pilule mini. Nav Historique sans lecture restaurée.
+- Échap hiérarchique unique Rust : sous-vue menu, menu, panneau, pilule volume, plein écran, mini ; retour panneau relance si pause causée par le panneau sans reprise manuelle.
+- Audit conseil : tour 1 7,3/10, corrections, tour 2 diff réel 9,7/10 aucun bloquant (notes généreuses signalées, Windows à prouver). 87 tests verts, diff couleurs vide. **Poussée après validation de Redouane à 05 h 04 (tête précédente `74abe82` vérifiée conforme avant push) ; test chez lui une question à la fois (Échap menu/panneau/plein écran/mini, engrenage musique, doublons retirés), puis test 6 Animations 0.7.7.**
 
 ## Reprise — 17 décembre 2026 04 h 26 : 0.7.7 navigation + animations exactes IINA poussée après validation de Redouane, test en attente
 

@@ -122,6 +122,10 @@ struct UiState {
     /// fonctions vidéo écartées (miniatures, capture, épisode).
     music_mode: bool,
     music_metadata_loaded: bool,
+    /// Lecture en cours mise en pause par l'ouverture d'un
+    /// panneau : relancée au retour lecteur (Échap ou Film),
+    /// sauf reprise en main manuelle entre-temps (0.7.8).
+    resume_on_panel_return: bool,
 }
 
 /// Commandes du thread miniatures. `Release` détruit vraiment le
@@ -184,6 +188,7 @@ impl UiState {
             mini_restore: None,
             music_mode: false,
             music_metadata_loaded: false,
+            resume_on_panel_return: false,
         }
     }
 
@@ -1438,6 +1443,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     return;
                 }
                 let mut ui = ui.borrow_mut();
+                ui.resume_on_panel_return = false;
                 if ui.ended {
                     // Fin de fichier : relire depuis le début.
                     ui.ended = false;
@@ -1688,6 +1694,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_menu_open(false);
                     ui.menu_closed_by_click_at = Some(Instant::now());
                 } else {
+                    app.set_shell_volume_open(false);
                     refresh_tracks(&app, &player.borrow(), &mut ui);
                     if let Some(m) = player.borrow().as_ref() {
                         if ui.chapters.is_empty() {
@@ -1797,6 +1804,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         move |name: String| {
             let Some(app) = weak.upgrade() else { return };
+            let was_section = app.get_section().to_string();
             app.set_section(name.clone().into());
             app.set_notice("".into());
             ui.borrow_mut().notice_until = None;
@@ -1813,10 +1821,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if app.get_playing() && !app.get_paused() {
                     if let Some(m) = player.borrow().as_ref() { m.set_paused(true); }
                     app.set_paused(true);
+                    if was_section == "now" {
+                        ui.borrow_mut().resume_on_panel_return = true;
+                    }
                 }
                 return;
             }
             if name == "now" {
+                // Retour lecteur : relancer si le panneau avait
+                // mis en pause une lecture en cours (0.7.8).
+                let resume = {
+                    let mut ui = ui.borrow_mut();
+                    let resume = logic::should_resume_on_panel_return(
+                        ui.resume_on_panel_return,
+                        app.get_paused(),
+                        ui.ended,
+                    );
+                    ui.resume_on_panel_return = false;
+                    resume
+                };
+                if resume {
+                    if let Some(m) = player.borrow().as_ref() { m.set_paused(false); }
+                    app.set_paused(false);
+                }
                 // Un scan en vol ne doit pas repeupler le panneau
                 // derrière le lecteur.
                 *scan_generation.lock().unwrap() += 1;
@@ -1846,6 +1873,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     m.set_paused(true);
                 }
                 app.set_paused(true);
+                if was_section == "now" {
+                    ui.borrow_mut().resume_on_panel_return = true;
+                }
             }
             app.set_library_title(section.title().into());
             app.set_library_folder(
@@ -2836,13 +2866,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ui.wake(&app);
                     }
                 }
-                Some(logic::KeyAction::ExitFullscreenOrMenu) => {
-                    if app.get_menu_open() {
-                        app.set_menu_open(false);
-                    } else if app.get_is_fullscreen() {
-                        app.set_is_fullscreen(false);
-                    } else if app.get_mini_mode() {
-                        toggle_mini();
+                Some(logic::KeyAction::EscapeBack) => {
+                    // Échap = Retour (0.7.8) : un niveau à la
+                    // fois, lecture jamais interrompue ni app
+                    // fermée. Hiérarchie unique dans logic.rs.
+                    match logic::escape_action(
+                        app.get_menu_open(),
+                        app.get_menu_kind() != "full",
+                        app.get_section() != "now",
+                        app.get_shell_volume_open(),
+                        app.get_is_fullscreen(),
+                        app.get_mini_mode(),
+                    ) {
+                        logic::EscapeAction::MenuBack => request_menu("full"),
+                        logic::EscapeAction::CloseMenu => app.set_menu_open(false),
+                        logic::EscapeAction::ClosePanel => {
+                            select_section("now".to_string())
+                        }
+                        logic::EscapeAction::CloseShellVolume => {
+                            app.set_shell_volume_open(false)
+                        }
+                        logic::EscapeAction::ExitFullscreen => {
+                            app.set_is_fullscreen(false)
+                        }
+                        logic::EscapeAction::ExitMini => toggle_mini(),
+                        logic::EscapeAction::Nothing => {}
                     }
                     ui.borrow_mut().wake(&app);
                 }

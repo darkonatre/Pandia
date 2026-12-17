@@ -2,6 +2,15 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.7.8 — Épuration des doublons + Échap retour (poussée après validation de Redouane à 05 h 04, test en attente)
+
+- Validée à coder par Redouane le 17 décembre 2026 à 04 h 48 : barre MP3 trop imposante, boutons en double, Échap comme Retour sans interrompre la lecture. Test 6 Animations de la 0.7.7 toujours à faire après, non bloqué.
+- Musique : la grande barre était déjà absente en musique/mini (coque compacte 300 seule : seek fin, temps, volume déployé, lecture, précédent/suivant, playlist) ; engrenage désormais visible en musique (menu avant au clic droit invisible seul), bascule pochette déplacée dans le menu. Grande barre film masquée panneau ouvert comme le titre fin.
+- Doublons simultanés retirés : Bibliothèque en haut de la carte accueil (navigation basse seule), Playlist dans la pilule mini (coque seule). Navigation Historique sans lecture restaurée (aucun retour visible avant). Doublons inter-écrans gardés quand seul accès visible du contexte (titre fin, menu, mise à jour accueil+menu).
+- Échap = Retour hiérarchique, un niveau par appui, jamais fermer l'app ni arrêter le média : sous-vue menu → index, menu → fermé, panneau → lecteur, pilule volume coque → fermée, plein écran → fenêtre, mini → grande fenêtre. Décision unique testée `logic::escape_action`, handler Escape explicite dans la recherche. Retour panneau relance la lecture si le panneau l'avait mise en pause sans reprise manuelle.
+- Audit conseil noté : tour 1 moyenne 7,3/10 (Groq 8,5, Manus Lite 7,8, Cohere 7,5 après Gemini 503, OpenRouter free 5,5 après Z.AI 429), corrections Échap unifié/pilule volume/focus recherche/reprise panneau, tour 2 sur diff réel moyenne 9,7/10 aucun bloquant (10/10 généreux signalés, Manus 8,9). Rendu/focus Windows à prouver chez Redouane.
+- Tests Linux 87 verts (61+3+23), 0 échec, 2 ignorés Windows/DLL/MKV, diff couleurs vide, panda détouré, aucun asset/polling/dépendance ajouté. **Rien poussé : présentation, accord explicite avant push sur main (tête attendue 74abe82).**
+
 ## 0.7.7 — Navigation restaurée + animations aux valeurs exactes IINA (poussée 04 h 26 après validation de Redouane, test en attente)
 
 - Validée à coder par Redouane le 17 décembre 2026 à 04 h 09 (navigation + animations exactes), précision 04 h 10 : partager les extraits pertinents au conseil IA gratuit pour relecture/correction.

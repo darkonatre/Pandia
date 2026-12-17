@@ -814,7 +814,7 @@ pub enum KeyAction {
     ToggleMute,
     OpenSettings,
     ToggleFullscreen,
-    ExitFullscreenOrMenu,
+    EscapeBack,
     SpeedDown,
     SpeedUp,
     SpeedNormal,
@@ -843,7 +843,7 @@ pub fn key_action(key: &str, playing: bool) -> Option<KeyAction> {
         "o" | "O" => return Some(KeyAction::OpenFile),
         "ctrl-comma" => return Some(KeyAction::OpenSettings),
         "f" | "F" => return Some(KeyAction::ToggleFullscreen),
-        "escape" => return Some(KeyAction::ExitFullscreenOrMenu),
+        "escape" => return Some(KeyAction::EscapeBack),
         "?" | "h" | "H" => return Some(KeyAction::ToggleHelp),
         _ if !playing => return None,
         _ => {}
@@ -887,6 +887,53 @@ pub fn key_action(key: &str, playing: bool) -> Option<KeyAction> {
     }
 }
 
+/// Échap = Retour hiérarchique (0.7.8), décidé ici, appliqué
+/// par l'interface sans jamais arrêter ni fermer le média :
+/// sous-vue menu -> index, menu -> fermé, panneau -> lecteur
+/// (film/musique/accueil), pilule volume coque -> fermée,
+/// plein écran -> fenêtre, mini -> grande fenêtre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EscapeAction {
+    MenuBack,
+    CloseMenu,
+    ClosePanel,
+    CloseShellVolume,
+    ExitFullscreen,
+    ExitMini,
+    Nothing,
+}
+
+pub fn escape_action(
+    menu_open: bool,
+    menu_is_subview: bool,
+    panel_open: bool,
+    shell_volume_open: bool,
+    fullscreen: bool,
+    mini: bool,
+) -> EscapeAction {
+    if menu_open && menu_is_subview {
+        EscapeAction::MenuBack
+    } else if menu_open {
+        EscapeAction::CloseMenu
+    } else if panel_open {
+        EscapeAction::ClosePanel
+    } else if shell_volume_open {
+        EscapeAction::CloseShellVolume
+    } else if fullscreen {
+        EscapeAction::ExitFullscreen
+    } else if mini {
+        EscapeAction::ExitMini
+    } else {
+        EscapeAction::Nothing
+    }
+}
+
+/// Retour panneau -> lecteur : relancer seulement si le
+/// panneau avait mis en pause une lecture en cours et que
+/// l'utilisateur n'a pas repris la main entre-temps.
+pub fn should_resume_on_panel_return(was_playing_before_panel: bool, paused: bool, ended: bool) -> bool {
+    was_playing_before_panel && paused && !ended
+}
 
 /// ---- 0.4.0 : chapitres, délais, épisodes, sous-titres, miniatures ----
 
@@ -1599,13 +1646,13 @@ mod tests {
         assert_eq!(key_action("down", true), Some(KeyAction::VolumeDown));
         assert_eq!(key_action("ctrl-comma", false), Some(KeyAction::OpenSettings));
         assert_eq!(key_action("F", true), Some(KeyAction::ToggleFullscreen));
-        assert_eq!(key_action("escape", true), Some(KeyAction::ExitFullscreenOrMenu));
+        assert_eq!(key_action("escape", true), Some(KeyAction::EscapeBack));
         assert_eq!(key_action("p", true), Some(KeyAction::ToggleMiniPlayer));
         assert_eq!(key_action("p", false), None);
         assert_eq!(key_action("space", false), None); // sans vidéo : pas de pause
         assert_eq!(key_action("f", false), Some(KeyAction::ToggleFullscreen));
         assert_eq!(key_action("o", false), Some(KeyAction::OpenFile));
-        assert_eq!(key_action("escape", false), Some(KeyAction::ExitFullscreenOrMenu));
+        assert_eq!(key_action("escape", false), Some(KeyAction::EscapeBack));
         assert_eq!(key_action("[", true), Some(KeyAction::SpeedDown));
         assert_eq!(key_action("]", true), Some(KeyAction::SpeedUp));
         assert_eq!(key_action("\\", true), Some(KeyAction::SpeedNormal));
@@ -1614,6 +1661,23 @@ mod tests {
         assert_eq!(key_action("j", true), Some(KeyAction::SeekBack10));
         assert_eq!(key_action("5", true), Some(KeyAction::SeekPercent(50)));
         assert_eq!(key_action("n", false), None);
+    }
+
+
+    #[test]
+    fn echap_retour_hierarchique() {
+        // Sous-vue d'abord, puis menu, panneau, plein écran, mini.
+        assert_eq!(escape_action(true, true, true, true, true, true), EscapeAction::MenuBack);
+        assert_eq!(escape_action(true, false, true, true, true, true), EscapeAction::CloseMenu);
+        assert_eq!(escape_action(false, false, true, true, true, true), EscapeAction::ClosePanel);
+        assert_eq!(escape_action(false, false, false, true, true, true), EscapeAction::CloseShellVolume);
+        assert_eq!(escape_action(false, false, false, false, true, true), EscapeAction::ExitFullscreen);
+        assert_eq!(escape_action(false, false, false, false, false, true), EscapeAction::ExitMini);
+        assert_eq!(escape_action(false, false, false, false, false, false), EscapeAction::Nothing);
+        assert!(should_resume_on_panel_return(true, true, false));
+        assert!(!should_resume_on_panel_return(false, true, false));
+        assert!(!should_resume_on_panel_return(true, false, false));
+        assert!(!should_resume_on_panel_return(true, true, true));
     }
 
     #[test]

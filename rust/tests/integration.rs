@@ -179,7 +179,7 @@ fn menu_vitesses_et_raccourcis() {
     }
     assert_eq!(key_action("space", true), Some(KeyAction::TogglePause));
     assert_eq!(key_action("f", true), Some(KeyAction::ToggleFullscreen));
-    assert_eq!(key_action("escape", true), Some(KeyAction::ExitFullscreenOrMenu));
+    assert_eq!(key_action("escape", true), Some(KeyAction::EscapeBack));
     assert_eq!(SPEEDS.len(), 6);
     // Index 1× cherché dans SPEEDS, pas codé en dur.
     assert_eq!(speed_at(NORMAL_SPEED_INDEX), 1.0);

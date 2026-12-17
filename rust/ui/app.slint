@@ -1,6 +1,8 @@
+import { ListView } from "std-widgets.slint";
+
 // Pandia — un seul écran lecteur, design de référence
-// Écran 4 refonte IINA : réglages groupes/interrupteurs macOS,
-// menus/popovers, vidéo bord à bord,
+// Écran 5 refonte IINA : playlist/chapitres panneau latéral,
+// réglages groupes, menus/popovers, vidéo bord à bord,
 // panneaux à la demande, pilule de verre flottante en bas.
 // La vidéo libmpv est dessinée SOUS cette interface (src/main.rs).
 // Sans vidéo : fond noir, petit panda au centre, barres visibles.
@@ -58,6 +60,12 @@ component Icon inherits Rectangle {
         kind == "now" ? "M12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM10.2 9.2l5 2.8-5 2.8z" :
         kind == "playlist" ? "M4 6h13M4 12h13M4 18h8M19 15l5 3-5 3z" :
         kind == "history" ? "M12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM12 8v4.5l3 1.8" :
+        kind == "plus" ? "M12 5v14M5 12h14" :
+        kind == "close" ? "M6 6l12 12M18 6L6 18" :
+        kind == "up" ? "M6 15l6-6 6 6" :
+        kind == "down" ? "M6 9l6 6 6-6" :
+        kind == "repeat" ? "M17 2.5l3.5 3.5L17 9.5M20.5 6H8a4 4 0 0 0-4 4v1M7 21.5L3.5 18 7 14.5M3.5 18H16a4 4 0 0 0 4-4v-1" :
+        kind == "shuffle" ? "M3 6h4l10 12h4M21 6h-4l-2.5 3M3 18h4l2.5-3M17.5 15L21 18" :
         kind == "gear" ? "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 3.5v2.6M12 17.9v2.6M3.5 12h2.6M17.9 12h2.6M6 6l1.8 1.8M16.2 16.2L18 18M18 6l-1.8 1.8M7.8 16.2L6 18" :
         "M0 0";
     Path {
@@ -342,23 +350,171 @@ component MenuSeparator inherits Rectangle {
     }
 }
 
-// Bouton-pastille des panneaux (playlist) : une définition,
-// couleurs existantes seulement, état actif accent Pandia.
-component PanelChip inherits Rectangle {
+// Une affiche de bibliothèque : image locale du film (ou panda en
+// repli), titre propre, année/reprise, coeur favori. Clic = ouvrir.
+export struct LibraryItem {
+    title: string,
+    title-detail: string,
+    detail: string,
+    resume-label: string,
+    favorite: bool,
+    // Média en cours de lecture (indicateur playlist écran 5).
+    current: bool,
+    progress: float,
+    poster: image,
+    has-poster: bool,
+}
+
+// Playlist écran 5 façon panneau latéral IINA : lignes fines
+// 32 (30 + espacement IINA), numéro/indicateur lecture à gauche, détail gris à
+// droite, actions ↑ ↓ × au survol, barre d'outils basse 28.
+// 1 pt macOS = 1 px logique, DPI Windows multiplie, juste
+// couleur Pandia, glyphes redessinés, aucun asset Apple/IINA.
+component PlaylistToolButton inherits Rectangle {
+    in property <string> icon;
     in property <string> label;
     in property <bool> active: false;
     callback clicked;
-    height: 40px; border-radius: 10px;
-    background: touch.pressed ? #3b9bff26
-        : root.active ? #3b9bff33
+    height: 28px; border-radius: 6px;
+    background: root.active ? #3b9bff33
+        : touch.pressed ? #ffffff33
         : touch.has-hover ? #ffffff26 : #ffffff14;
     border-width: 1px;
     border-color: root.active ? #3b9bff66 : #ffffff2e;
     animate background { duration: Design.anim-hover; easing: ease-out; }
-    Text {
-        text: root.label; color: white;
-        font-size: 13.5px; font-weight: 600;
-        horizontal-alignment: center; vertical-alignment: center;
+    HorizontalLayout {
+        padding-left: 10px; padding-right: 10px; spacing: 6px;
+        alignment: center;
+        Icon {
+            kind: root.icon; width: 15px; height: 15px;
+            tint: root.active ? #3b9bff : #c7d0dd;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.label; color: white;
+            font-family: Design.font-family;
+            font-size: 12.5px; font-weight: 600;
+            vertical-alignment: center; overflow: elide;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component PlaylistRowAction inherits Rectangle {
+    in property <string> icon;
+    callback clicked;
+    width: 24px; height: 24px; border-radius: 6px;
+    y: (32px - self.height) / 2;
+    background: touch.pressed ? #ffffff33
+        : touch.has-hover ? #ffffff26 : transparent;
+    animate background { duration: Design.anim-hover; easing: ease-out; }
+    Icon {
+        kind: root.icon; width: 15px; height: 15px;
+        x: 4.5px; y: 4.5px; tint: #c7d0dd;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component PlaylistRow inherits Rectangle {
+    in property <LibraryItem> item;
+    in property <int> index;
+    callback clicked;
+    callback move-up;
+    callback move-down;
+    callback remove;
+    height: 32px; border-radius: 4px;
+    // IINA : pas de fond spécial pour l'élément en cours,
+    // seulement le triangle indicateur et le titre gras.
+    background: touch.pressed ? #3b9bff33
+        : touch.has-hover ? #ffffff14 : transparent;
+    animate background { duration: Design.anim-hover; easing: ease-out; }
+    HorizontalLayout {
+        padding-left: 8px; padding-right: 6px; spacing: 8px;
+        Rectangle {
+            width: 22px;
+            if item.current: Icon {
+                kind: "play"; width: 12px; height: 12px;
+                x: 5px; y: (parent.height - self.height) / 2;
+                tint: #3b9bff;
+            }
+            if !item.current: Text {
+                text: root.index + 1; color: #93a3b8;
+                font-family: Design.font-family; font-size: 12px;
+                horizontal-alignment: right; vertical-alignment: center;
+                width: 100%; height: 100%;
+            }
+        }
+        Text {
+            text: item.title
+                + (item.title-detail != "" ? "  ·  " + item.title-detail : "");
+            color: white; font-family: Design.font-family;
+            font-size: 13.5px;
+            font-weight: item.current ? 700 : 500;
+            vertical-alignment: center; overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if item.detail != "": Text {
+            text: item.detail; color: #93a3b8;
+            font-family: Design.font-family; font-size: 12px;
+            vertical-alignment: center; overflow: elide;
+            max-width: 180px;
+        }
+        HorizontalLayout {
+            spacing: 2px;
+            opacity: touch.has-hover ? 1 : 0;
+            animate opacity { duration: Design.anim-hover; }
+            PlaylistRowAction { icon: "up"; clicked => { root.move-up(); } }
+            PlaylistRowAction { icon: "down"; clicked => { root.move-down(); } }
+            PlaylistRowAction { icon: "close"; clicked => { root.remove(); } }
+        }
+    }
+    // Barre de reprise IINA : 3 px au bas de la ligne,
+    // proportion lue, seulement si une reprise existe.
+    if item.progress > 0: Rectangle {
+        x: 0px; y: parent.height - 3px;
+        width: parent.width * clamp(item.progress, 0, 1);
+        height: 3px; background: #3b9bff66;
+    }
+    touch := TouchArea {
+        x: 0px; width: parent.width - 86px; height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Ligne chapitre IINA : 40 px fixes, indicateur triangle
+// sur le chapitre en cours, libellé temps + titre.
+component ChapterRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> current;
+    callback clicked;
+    height: 40px; border-radius: 4px;
+    background: touch.pressed ? #3b9bff33
+        : touch.has-hover ? #ffffff14 : transparent;
+    animate background { duration: Design.anim-hover; easing: ease-out; }
+    HorizontalLayout {
+        padding-left: 8px; padding-right: 8px; spacing: 8px;
+        Rectangle {
+            width: 16px;
+            if root.current: Icon {
+                kind: "play"; width: 12px; height: 12px;
+                x: 2px; y: (parent.height - self.height) / 2;
+                tint: #3b9bff;
+            }
+        }
+        Text {
+            text: root.label; color: white;
+            font-family: Design.font-family; font-size: 13.5px;
+            font-weight: root.current ? 700 : 500;
+            vertical-alignment: center; overflow: elide;
+            horizontal-stretch: 1;
+        }
     }
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -506,18 +662,6 @@ component ImageRow inherits HorizontalLayout {
     }
 }
 
-// Une affiche de bibliothèque : image locale du film (ou panda en
-// repli), titre propre, année/reprise, coeur favori. Clic = ouvrir.
-export struct LibraryItem {
-    title: string,
-    title-detail: string,
-    detail: string,
-    resume-label: string,
-    favorite: bool,
-    progress: float,
-    poster: image,
-    has-poster: bool,
-}
 
 
 // Bouton d'accueil façon IINA : grand bouton macOS redessiné
@@ -570,7 +714,7 @@ component WelcomeNav inherits Rectangle {
         Text {
             text: label; color: #c7d0dd;
             font-size: 13px; font-weight: 500;
-            vertical-alignment: center;
+            vertical-alignment: center; overflow: elide;
         }
     }
     touch := TouchArea {
@@ -586,12 +730,15 @@ component PanelNav inherits HorizontalLayout {
     in property <bool> playing;
     callback select(string);
     spacing: 4px; alignment: center;
-    WelcomeNav { icon: "now"; label: root.playing ? "Film" : "Accueil"; width: 76px; clicked => { root.select("now"); } }
-    WelcomeNav { icon: "library"; label: "Bibliothèque"; width: 104px; clicked => { root.select("library"); } }
-    WelcomeNav { icon: "heart"; label: "Favoris"; width: 76px; clicked => { root.select("favorites"); } }
-    WelcomeNav { icon: "playlist"; label: "Playlist"; width: 80px; clicked => { root.select("playlist"); } }
-    WelcomeNav { icon: "history"; label: "Historique"; width: 92px; clicked => { root.select("history"); } }
-    WelcomeNav { icon: "gear"; label: "Réglages"; width: 84px; clicked => { root.select("settings"); } }
+    // Largeurs flexibles : la navigation tient dans le
+    // panneau docké même en petite fenêtre (avant : 532 px
+    // fixes rognés des deux côtés sous ~1 192 px logiques).
+    WelcomeNav { icon: "now"; label: root.playing ? "Film" : "Accueil"; horizontal-stretch: 1; clicked => { root.select("now"); } }
+    WelcomeNav { icon: "library"; label: "Bibliothèque"; horizontal-stretch: 1.35; clicked => { root.select("library"); } }
+    WelcomeNav { icon: "heart"; label: "Favoris"; horizontal-stretch: 1; clicked => { root.select("favorites"); } }
+    WelcomeNav { icon: "playlist"; label: "Playlist"; horizontal-stretch: 1; clicked => { root.select("playlist"); } }
+    WelcomeNav { icon: "history"; label: "Historique"; horizontal-stretch: 1.2; clicked => { root.select("history"); } }
+    WelcomeNav { icon: "gear"; label: "Réglages"; horizontal-stretch: 1.1; clicked => { root.select("settings"); } }
 }
 
 // Ligne d'historique façon IINA : 36 px (32 cotés, échelle
@@ -612,13 +759,15 @@ component HistoryRow inherits Rectangle {
             width: 20px; height: 20px;
             y: (parent.height - self.height) / 2;
             border-radius: 4px; clip: true;
-            background: #151e2e;
+            // Panda détouré intégré au fond : aucun carré
+            // derrière lui quand il remplace l'affiche.
+            background: item.has-poster ? #151e2e : transparent;
             if item.has-poster: Image {
                 source: item.poster;
                 width: 100%; height: 100%; image-fit: cover;
             }
             if !item.has-poster: Image {
-                source: @image-url("../assets/panda_logo.png");
+                source: @image-url("../assets/panda_transparent.png");
                 width: 100%; height: 100%; image-fit: contain;
             }
         }
@@ -702,7 +851,7 @@ component LibraryCard inherits Rectangle {
             image-fit: contain;
         }
         if !item.has-poster: Image {
-            source: @image-url("../assets/panda_logo.png");
+            source: @image-url("../assets/panda_transparent.png");
             width: 112px; height: 112px;
             x: 19px; y: 50px;
             image-fit: contain;
@@ -829,8 +978,8 @@ component UpdateCard inherits Rectangle {
             alignment: center;
             Rectangle {
                 width: 168px; height: 168px;
-                border-radius: 84px;
-                background: #1d2a42;
+                // Panda détouré intégré au fond de la carte :
+                // plus de disque ni de carré derrière le logo.
                 Image {
                     source: @image-url("../assets/panda_transparent.png");
                     width: 150px; height: 150px;
@@ -909,7 +1058,7 @@ component UpdateCard inherits Rectangle {
 export component UpdateWindow inherits Window {
     title: "Pandia — Mise à jour";
     default-font-family: Design.font-family;
-    icon: @image-url("../assets/panda_logo.png");
+    icon: @image-url("../assets/panda_transparent.png");
     preferred-width: 620px;
     preferred-height: 520px;
     min-width: 480px;
@@ -933,7 +1082,7 @@ export component UpdateWindow inherits Window {
 export component AppWindow inherits Window {
     title: "Pandia";
     default-font-family: Design.font-family;
-    icon: @image-url("../assets/panda_logo.png");
+    icon: @image-url("../assets/panda_transparent.png");
     preferred-width: 1280px;
     preferred-height: 760px;
     background: transparent;
@@ -1014,8 +1163,16 @@ export component AppWindow inherits Window {
     // occupe toute la fenêtre sous le titre fin et la barre.
     private property <bool> playback-mode:
         root.playing && root.section == "now" && !root.mini-mode;
+    // Onglet du panneau playlist façon IINA : Playlist ou
+    // Chapitres, mémorisé pendant la session comme la sidebar.
+    private property <string> playlist-tab: "playlist";
+    // Playlist dockée bornée à 500 (fourchette IINA
+    // 300-500, défaut 360 ; Pandia garde navigation et
+    // libellés, d'où le haut de fourchette), autres
+    // panneaux 600 max comme validé aux écrans 2 à 4.
     private property <length> panel-w: root.playing
-        ? min(Design.panel-width, max(360px, root.width * 0.48))
+        ? min(root.section == "playlist" ? 500px : Design.panel-width,
+              max(360px, root.width * 0.48))
         : root.width;
     in-out property <string> update-status: "";
     in-out property <bool> update-busy: false;
@@ -1267,7 +1424,7 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 12px;
                         Image {
-                            source: @image-url("../assets/panda_logo.png");
+                            source: @image-url("../assets/panda_transparent.png");
                             width: 68px; height: 68px; image-fit: contain;
                         }
                         VerticalLayout {
@@ -1479,7 +1636,7 @@ x: (parent.width - card-w) / 2;
                             width: 100%; height: 100%; image-fit: contain;
                         }
                         if !root.has-current-poster: Image {
-                            source: @image-url("../assets/panda_logo.png");
+                            source: @image-url("../assets/panda_transparent.png");
                             width: 100%; height: 100%; image-fit: contain;
                         }
                     }
@@ -1701,9 +1858,11 @@ x: (parent.width - card-w) / 2;
                 }
                 VerticalLayout {
                     padding-left: root.welcome-mode
+                            || (root.section == "playlist" && !root.playing)
                         ? max(32px, (parent.width - 800px) / 2)
                         : root.playing ? 20px : 32px;
                     padding-right: root.welcome-mode
+                            || (root.section == "playlist" && !root.playing)
                         ? max(32px, (parent.width - 800px) / 2)
                         : root.playing ? 20px : 32px;
                     padding-top: root.welcome-mode ? 48px : 20px;
@@ -1712,7 +1871,39 @@ x: (parent.width - card-w) / 2;
                         playing: root.playing;
                         select(name) => { root.select-section(name); }
                     }
-                    HorizontalLayout {
+                    // En-tête playlist écran 5 : onglets segmentés
+                    // Playlist/Chapitres façon sidebar IINA, statut
+                    // à droite, pas de grand titre. Les autres
+                    // sections gardent leur en-tête actuel.
+                    if root.section == "playlist": HorizontalLayout {
+                        spacing: 12px;
+                        Rectangle {
+                            width: 280px; height: 28px; border-radius: 8px;
+                            background: #ffffff14;
+                            border-width: 1px; border-color: #ffffff1f;
+                            HorizontalLayout { padding: 2px; spacing: 2px;
+                                SegmentButton {
+                                    label: "Playlist";
+                                    active: root.playlist-tab == "playlist";
+                                    clicked => { root.playlist-tab = "playlist"; }
+                                }
+                                SegmentButton {
+                                    label: "Chapitres";
+                                    active: root.playlist-tab == "chapters";
+                                    clicked => { root.playlist-tab = "chapters"; }
+                                }
+                            }
+                        }
+                        Rectangle { }
+                        Text {
+                            text: root.playlist-tab == "chapters"
+                                ? root.chapter-labels.length + " chapitre(s)"
+                                : root.library-status;
+                            color: #93a3b8; font-size: 12.5px;
+                            vertical-alignment: center; overflow: elide;
+                        }
+                    }
+                    if root.section != "playlist": HorizontalLayout {
                         spacing: 16px;
                         VerticalLayout {
                             spacing: 4px;
@@ -1758,84 +1949,108 @@ x: (parent.width - card-w) / 2;
                             }
                         }
                     }
-                    if root.section == "playlist" || root.section == "history": HorizontalLayout {
-                        spacing: 10px;
-                        Rectangle {
-                            width: root.playing ? 140px : 320px; height: 40px; border-radius: 10px;
-                            background: #ffffff14;
-                            border-width: 1px; border-color: #ffffff2e;
-                            if root.search-query == "": Text {
-                                text: "Rechercher…"; color: #93a3b8;
-                                font-size: 13.5px;
-                                x: 14px; vertical-alignment: center;
-                            }
-                            search-input := TextInput {
-                                x: 14px; width: parent.width - 28px;
-                                height: 100%;
-                                text <=> root.search-query;
-                                color: white; font-size: 13.5px;
-                                vertical-alignment: center;
-                                edited => { root.search-changed(self.text); }
-                            }
+                    // Recherche fine 32, flexible : elle prend la
+                    // largeur restante, rien ne déborde à droite.
+                    if root.section == "history"
+                        || (root.section == "playlist"
+                            && root.playlist-tab == "playlist"): Rectangle {
+                        height: 32px; border-radius: 8px;
+                        background: #ffffff14;
+                        border-width: 1px; border-color: #ffffff2e;
+                        if root.search-query == "": Text {
+                            text: "Rechercher…"; color: #93a3b8;
+                            font-size: 13px;
+                            x: 12px; vertical-alignment: center;
                         }
-                        if root.section == "playlist": PanelChip {
-                            label: root.playing ? "Ajouter le média" : "Ajouter le média en cours"; width: root.playing ? 140px : 212px;
-                            clicked => { root.playlist-action("add-current", -1); }
+                        search-input := TextInput {
+                            x: 12px; width: parent.width - 24px;
+                            height: 100%;
+                            text <=> root.search-query;
+                            color: white; font-size: 13px;
+                            vertical-alignment: center;
+                            edited => { root.search-changed(self.text); }
                         }
-                        if root.section == "playlist": PanelChip {
-                            label: root.playlist-loop ? "Boucle : oui" : "Boucle : non";
-                            width: root.playing ? 100px : 132px; active: root.playlist-loop;
-                            clicked => { root.playlist-action("loop", -1); }
-                        }
-                        if root.section == "playlist": PanelChip {
-                            label: root.playlist-shuffled ? "Démélanger" : "Mélanger";
-                            width: root.playing ? 100px : 132px; active: root.playlist-shuffled;
-                            clicked => { root.playlist-action("shuffle", -1); }
-                        }
-                        Rectangle { }
                     }
-                    if root.section == "playlist": Flickable {
-                        content-width: self.width;
-                        content-height: root.library-items.length * 56px;
-                        for item[i] in root.library-items: Rectangle {
-                            y: i * 56px; width: parent.width; height: 52px;
-                            border-radius: Design.radius-card;
-                            background: row-touch.has-hover ? #ffffff14 : transparent;
-                            HorizontalLayout {
-                                padding-left: 16px; padding-right: 8px; spacing: 8px;
-                                Text {
-                                    text: (i + 1) + "  ·  " + item.title
-                                        + (item.title-detail != "" ? "  ·  " + item.title-detail : "");
-                                    color: white; font-size: 14px; font-weight: 600;
-                                    vertical-alignment: center; overflow: elide;
-                                    horizontal-stretch: 1;
-                                }
-                                Text {
-                                    text: item.detail; color: #93a3b8;
-                                    font-size: 12.5px; vertical-alignment: center;
-                                }
-                                PanelChip {
-                                    label: "↑"; width: 44px;
-                                    clicked => { root.playlist-action("up", i); }
-                                }
-                                PanelChip {
-                                    label: "↓"; width: 44px;
-                                    clicked => { root.playlist-action("down", i); }
-                                }
-                                PanelChip {
-                                    label: "Retirer"; width: 84px;
-                                    clicked => { root.playlist-action("remove", i); }
-                                }
-                            }
-                            row-touch := TouchArea {
-                                x: 0px; width: parent.width - 228px; height: 100%;
-                                mouse-cursor: pointer;
+                    // ListView virtualisée : seules les lignes
+                    // visibles sont instanciées, même playlist
+                    // pleine (500 max côté store).
+                    if root.section == "playlist"
+                        && root.playlist-tab == "playlist": Rectangle {
+                        vertical-stretch: 1;
+                        ListView {
+                            width: parent.width; height: parent.height;
+                            for item[i] in root.library-items: PlaylistRow {
+                                item: item; index: i;
+                                // Réserve la barre de défilement :
+                                // les actions de droite restent
+                                // cliquables liste pleine.
+                                width: parent.width - 14px;
                                 clicked => { root.open-library-item(i); }
+                                move-up => { root.playlist-action("up", i); }
+                                move-down => { root.playlist-action("down", i); }
+                                remove => { root.playlist-action("remove", i); }
                             }
                         }
                         if root.library-items.length == 0: Text {
-                            text: "Playlist vide : ajoutez le film en cours, puis réordonnez avec ↑ ↓.";
-                            color: #93a3b8; font-size: 13.5px;
+                            text: "Playlist vide : ajoutez le média en cours avec le bouton ci-dessous.";
+                            color: #93a3b8; font-size: 13px; wrap: word-wrap;
+                            width: parent.width;
+                        }
+                    }
+                    // Chapitres dans le panneau, mêmes données et
+                    // même action que le menu (zéro doublon de
+                    // logique) : lignes 40 IINA, triangle sur le chapitre
+                    // en cours, clic = aller au chapitre.
+                    if root.section == "playlist"
+                        && root.playlist-tab == "chapters": Rectangle {
+                        vertical-stretch: 1;
+                        ListView {
+                            width: parent.width; height: parent.height;
+                            for label[i] in root.chapter-labels: ChapterRow {
+                                label: label;
+                                width: parent.width - 14px;
+                                current: i == root.chapter-selected;
+                                clicked => { root.select-chapter(i); }
+                            }
+                        }
+                        if root.chapter-labels.length == 0: Text {
+                            text: root.playing
+                                ? "Aucun chapitre dans ce fichier."
+                                : "Ouvrez un film pour voir ses chapitres.";
+                            color: #93a3b8; font-size: 13px; wrap: word-wrap;
+                            width: parent.width;
+                        }
+                    }
+                    // Barre d'outils basse façon IINA : boucle et
+                    // mélange à gauche, ajouter à droite, boutons
+                    // 28 à icône+libellé (IINA icônes seules,
+                    // libellés gardés pour la clarté),
+                    // état actif bleu Pandia.
+                    if root.section == "playlist"
+                        && root.playlist-tab == "playlist": VerticalLayout {
+                        spacing: 12px;
+                        Rectangle { height: 1px; background: #ffffff1f; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PlaylistToolButton {
+                                icon: "repeat"; label: "Boucle";
+                                horizontal-stretch: 1; max-width: 120px;
+                                active: root.playlist-loop;
+                                clicked => { root.playlist-action("loop", -1); }
+                            }
+                            PlaylistToolButton {
+                                icon: "shuffle";
+                                label: root.playlist-shuffled ? "Démélanger" : "Mélanger";
+                                horizontal-stretch: 1.2; max-width: 150px;
+                                active: root.playlist-shuffled;
+                                clicked => { root.playlist-action("shuffle", -1); }
+                            }
+                            Rectangle { }
+                            PlaylistToolButton {
+                                icon: "plus"; label: "Ajouter le média";
+                                horizontal-stretch: 1.5; max-width: 190px;
+                                clicked => { root.playlist-action("add-current", -1); }
+                            }
                         }
                     }
                     if root.section == "history": Flickable {
@@ -1880,8 +2095,14 @@ x: (parent.width - card-w) / 2;
                 TouchArea { pointer-event(event) => { if (event.kind == PointerEventKind.move) { PillBridge.activity(); } } }
                 Flickable {
                     width: parent.width; height: parent.height;
-                    content-width: self.width; content-height: 1120px;
-                    VerticalLayout {
+                    content-width: self.width;
+                    // Hauteur réelle du layout, pas un 1120 figé :
+                    // avec une hauteur de contenu fausse, le
+                    // panneau s'ouvrait décalé vers le haut
+                    // (navigation/titre coupés, vidéo 0.7.3 chez
+                    // Redouane) puis sautait à sa place.
+                    content-height: settings-layout.preferred-height;
+                    settings-layout := VerticalLayout {
                         padding-left: root.playing ? 20px
                             : max(32px, (root.panel-w - 680px) / 2);
                         padding-right: root.playing ? 20px

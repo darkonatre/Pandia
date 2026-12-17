@@ -1,5 +1,6 @@
 fn main() {
-    materialize_transparent_panda();
+    materialize_panda("panda_transparent.b64.txt", "panda_transparent.png");
+    materialize_panda("panda_icon.b64.txt", "panda_icon.png");
     slint_build::compile("ui/app.slint").expect("compilation Slint");
 
     // Hash court du commit compilé, affiché à côté de la version :
@@ -25,7 +26,9 @@ fn main() {
 ///
 /// Le `.res` maison de la 0.3.2 était rejeté par le linker MSVC
 /// (`LNK1136: invalid or corrupt file`). On génère donc un vrai
-/// `.ico` depuis `assets/panda_logo.png`, un fichier `.rc`
+/// `.ico` depuis `assets/panda_icon.png` (panda détouré 256,
+/// fond transparent : aucun carré beige dans la barre des
+/// tâches), un fichier `.rc`
 /// minimal, puis on laisse `rc.exe` du Windows SDK produire le
 /// `.res`. Aucune dépendance ajoutée. Si `rc.exe` est absent ou
 /// échoue, Pandia compile sans icône d'exécutable plutôt que
@@ -34,7 +37,7 @@ fn embed_windows_icon() {
     let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
         .expect("CARGO_MANIFEST_DIR fourni par Cargo");
     let manifest_dir = std::path::Path::new(&manifest_dir);
-    let logo_path = manifest_dir.join("assets/panda_logo.png");
+    let logo_path = manifest_dir.join("assets/panda_icon.png");
     println!("cargo:rerun-if-changed={}", logo_path.display());
     println!(
         "cargo:rerun-if-changed={}",
@@ -216,7 +219,7 @@ fn parse_sdk_version(name: &str) -> Option<Vec<u64>> {
 fn png_to_ico(png: &[u8]) -> Result<Vec<u8>, String> {
     const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
     if !png.starts_with(PNG_SIGNATURE) || png.get(12..16) != Some(b"IHDR".as_slice()) {
-        return Err("assets/panda_logo.png n'est pas un PNG valide".into());
+        return Err("assets/panda_icon.png n'est pas un PNG valide".into());
     }
     let dimension = |offset: usize| -> Result<u32, String> {
         png.get(offset..offset + 4)
@@ -224,7 +227,7 @@ fn png_to_ico(png: &[u8]) -> Result<Vec<u8>, String> {
             .ok_or_else(|| "PNG tronqué".to_string())
     };
     if dimension(16)? != 256 || dimension(20)? != 256 {
-        return Err("assets/panda_logo.png doit faire 256×256".into());
+        return Err("assets/panda_icon.png doit faire 256×256".into());
     }
     let mut ico = Vec::with_capacity(22 + png.len());
     ico.extend_from_slice(&0u16.to_le_bytes()); // réservé
@@ -242,23 +245,22 @@ fn png_to_ico(png: &[u8]) -> Result<Vec<u8>, String> {
     Ok(ico)
 }
 
-/// Matérialise le panda détouré de l'écran de chargement.
+/// Matérialise un panda détouré (interface 512, icône 256).
 ///
-/// La source versionnée est `assets/panda_transparent.b64.txt`
-/// (base64 texte, lignes `#` ignorées) car le push snapshot
-/// GitHub n'accepte que des fichiers UTF-8, pas le PNG binaire.
-/// Avant la compilation Slint, on décode ce texte en
-/// `assets/panda_transparent.png` (généré, ignoré par Git),
-/// octet pour octet identique au PNG d'origine. Aucune
-/// dépendance ajoutée : décodeur base64 minimal ci-dessous.
-/// Si le décodage échoue, la compilation échoue franchement
-/// plutôt que de produire un écran sans panda.
-fn materialize_transparent_panda() {
+/// Les sources versionnées sont des `.b64.txt` (base64 texte,
+/// lignes `#` ignorées) car le push snapshot GitHub n'accepte
+/// que des fichiers UTF-8, pas le PNG binaire. Avant la
+/// compilation Slint, on décode le texte en PNG généré
+/// (ignoré par Git), octet pour octet identique à l'origine.
+/// Aucune dépendance ajoutée : décodeur base64 minimal
+/// ci-dessous. Si le décodage échoue, la compilation échoue
+/// franchement plutôt que de produire un écran sans panda.
+fn materialize_panda(encoded_name: &str, png_name: &str) {
     let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
         .expect("CARGO_MANIFEST_DIR fourni par Cargo");
     let manifest_dir = std::path::Path::new(&manifest_dir);
-    let encoded_path = manifest_dir.join("assets/panda_transparent.b64.txt");
-    let png_path = manifest_dir.join("assets/panda_transparent.png");
+    let encoded_path = manifest_dir.join("assets").join(encoded_name);
+    let png_path = manifest_dir.join("assets").join(png_name);
     println!("cargo:rerun-if-changed={}", encoded_path.display());
 
     let encoded = std::fs::read_to_string(&encoded_path).unwrap_or_else(|error| {

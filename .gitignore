@@ -50,3 +50,4 @@ desktop.ini
 
 # Panda détouré généré par build.rs depuis le base64 texte versionné
 rust/assets/panda_transparent.png
+rust/assets/panda_icon.png

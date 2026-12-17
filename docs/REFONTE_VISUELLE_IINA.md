@@ -97,7 +97,7 @@ celles d'IINA.
    à droite à la demande (600 max), sidebar/en-tête retirés.
 3. **Menus et popovers** (0.7.2, poussée le 17 décembre 2026 après validation de Redouane à 00 h 54) : menu 340, lignes 32, coche 14, raccourcis/valeurs à droite, chevrons, séparateurs inset, surbrillance bleue Pandia, OSD capsule rayon plein ; débordements du panneau docké corrigés (libellés/pastilles resserrés) sans refaire les Réglages.
 4. **Réglages** (0.7.3, poussée le 17 décembre 2026 après validation de Redouane à 01 h 11) : groupes arrondis rayon 10, lignes 38, séparateurs inset, interrupteur 38×22, segmentés flexibles bornés selon panneau, steppers joints, colonne 680 centrée sans film / dockée 600 max ; mise à jour retirée du titre fin (doublon), raccourci Chapitres clarifié.
-5. Playlist/chapitres : panneau latéral lignes fines.
+5. **Playlist/chapitres** (0.7.4, poussée le 17 décembre 2026 après validation de Redouane à 01 h 38) : onglets segmentés Playlist/Chapitres façon sidebar IINA (largeur IINA 300–500 redimensionnable défaut 360, Pandia docké 500 max sans poignée, navigation/libellés conservés), recherche 32 flexible, lignes fines 32 virtualisées (30 + espacement IINA), indicateur lecture sur le média en cours, actions ↑ ↓ × au survol, barre d'outils basse 28 Boucle/Mélanger à gauche, Ajouter à droite ; chapitres lignes 40 avec triangle, mêmes données que le menu. Logo Pandia détouré partout dans l'application (transparent 512, icône Windows 256 détourée) à la demande de Redouane du 17 décembre 2026 à 01 h 24. Fantôme d'ouverture Réglages corrigé côté code (hauteur de contenu réelle + redraw forcé), à prouver chez lui.
 6. Musique et mini-lecteur : compositions IINA dédiées.
 7. Vérification visuelle finale côte à côte avec les captures.
 

@@ -269,15 +269,27 @@ fn poster_image(path: &str) -> Option<slint::Image> {
     })
 }
 
-/// Modèle Slint des lignes de bibliothèque.
-fn library_model(entries: &[library::LibraryEntry]) -> ModelRc<LibraryItem> {
+/// Modèle Slint des lignes de bibliothèque. `current` marque
+/// le média en cours (indicateur playlist, écran 5) ;
+/// `with_posters` faux pour la playlist, dont les lignes fines
+/// façon IINA n'affichent pas d'affiche : aucun décodage
+/// d'image inutile à l'ouverture du panneau.
+fn library_model(
+    entries: &[library::LibraryEntry],
+    current: Option<&str>,
+    with_posters: bool,
+) -> ModelRc<LibraryItem> {
     // Élagage : le cache ne garde que les affiches de la grille
     // courante, il ne grossit pas au fil des sections visitées.
-    let displayed: HashSet<String> = entries
-        .iter()
-        .filter_map(|entry| entry.poster_path.as_deref())
-        .map(library::path_key)
-        .collect();
+    let displayed: HashSet<String> = if with_posters {
+        entries
+            .iter()
+            .filter_map(|entry| entry.poster_path.as_deref())
+            .map(library::path_key)
+            .collect()
+    } else {
+        HashSet::new()
+    };
     // Même grille vide : aucune affiche décodée ne doit survivre
     // à la section qui l'affichait.
     POSTER_CACHE.with(|cache| {
@@ -287,7 +299,11 @@ fn library_model(entries: &[library::LibraryEntry]) -> ModelRc<LibraryItem> {
         entries
             .iter()
             .map(|entry| {
-                let poster = entry.poster_path.as_deref().and_then(poster_image);
+                let poster = if with_posters {
+                    entry.poster_path.as_deref().and_then(poster_image)
+                } else {
+                    None
+                };
                 LibraryItem {
                     title: entry.title.clone().into(),
                     title_detail: entry.title_detail.clone().unwrap_or_default().into(),
@@ -298,6 +314,8 @@ fn library_model(entries: &[library::LibraryEntry]) -> ModelRc<LibraryItem> {
                         .unwrap_or_default()
                         .into(),
                     favorite: entry.favorite,
+                    current: current
+                        .is_some_and(|path| library::same_path(&entry.path, path)),
                     progress: entry.progress,
                     has_poster: poster.is_some(),
                     poster: poster.unwrap_or_default(),
@@ -1782,6 +1800,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_search_query("".into());
             app.set_menu_open(false);
             ui.borrow_mut().wake(&app);
+            // Frame complète forcée : en pause, mpv ne produit
+            // plus d'image et le panneau nouvellement créé
+            // pouvait rester décalé/fantôme jusqu'au prochain
+            // mouvement de souris (vu en 0.7.3 sur Réglages).
+            app.window().request_redraw();
             if name == "settings" {
                 *scan_generation.lock().unwrap() += 1;
                 if app.get_playing() && !app.get_paused() {
@@ -1804,7 +1827,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         library::Section::History,
                         &store.borrow(),
                     );
-                    app.set_library_items(library_model(&entries));
+                    app.set_library_items(library_model(&entries, None, true));
                     *section_entries.lock().unwrap() = entries.clone();
                     *library_entries.lock().unwrap() = entries;
                 }
@@ -1835,7 +1858,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .into(),
             );
             app.set_library_status("Analyse des dossiers…".into());
-            app.set_library_items(library_model(&[]));
+            app.set_library_items(library_model(&[], None, false));
             *library_entries.lock().unwrap() = Vec::new();
             *section_entries.lock().unwrap() = Vec::new();
             let generation = {
@@ -1844,6 +1867,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *current
             };
             let store_snapshot = store.borrow().clone();
+            let current_path = ui.borrow().current_path.clone();
+            let with_posters = section != library::Section::Playlist;
             let weak = weak.clone();
             let library_entries = library_entries.clone();
             let section_entries = section_entries.clone();
@@ -1856,7 +1881,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     if let Some(app) = weak.upgrade() {
                         app.set_library_status(logic::library_status(entries.len()).into());
-                        app.set_library_items(library_model(&entries));
+                        app.set_library_items(library_model(
+                            &entries,
+                            current_path.as_deref(),
+                            with_posters,
+                        ));
                         *section_entries.lock().unwrap() = entries.clone();
                         *library_entries.lock().unwrap() = entries;
                     }
@@ -1979,13 +2008,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &store.borrow(),
                     );
                     app.set_library_status(logic::library_status(refreshed.len()).into());
-                    app.set_library_items(library_model(&refreshed));
+                    app.set_library_items(library_model(&refreshed, None, true));
                     *entries = refreshed;
                 } else {
                     if let Some(entry) = entries.get_mut(index) {
                         entry.favorite = favorite;
                     }
-                    app.set_library_items(library_model(&entries[..]));
+                    app.set_library_items(library_model(&entries[..], None, true));
                 }
             }
         });
@@ -1996,6 +2025,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let library_entries = library_entries.clone();
         let section_entries = section_entries.clone();
+        let ui = ui.clone();
         let weak = app.as_weak();
         app.on_search_changed(move |query| {
             let Some(app) = weak.upgrade() else { return };
@@ -2007,7 +2037,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .cloned()
                 .collect();
             app.set_library_status(logic::library_status(filtered.len()).into());
-            app.set_library_items(library_model(&filtered));
+            let in_playlist = app.get_section().as_str() == "playlist";
+            let current_path = ui.borrow().current_path.clone();
+            app.set_library_items(library_model(
+                &filtered,
+                current_path.as_deref(),
+                !in_playlist,
+            ));
             *library_entries.lock().unwrap() = filtered;
         });
     }
@@ -2096,7 +2132,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .cloned()
                     .collect();
                 app.set_library_status(logic::library_status(filtered.len()).into());
-                app.set_library_items(library_model(&filtered));
+                let current_path = ui.borrow().current_path.clone();
+                app.set_library_items(library_model(
+                    &filtered,
+                    current_path.as_deref(),
+                    false,
+                ));
                 *section_entries.lock().unwrap() = entries;
                 *library_entries.lock().unwrap() = filtered;
             }

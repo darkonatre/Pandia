@@ -2,6 +2,16 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.7.4 — Refonte visuelle façon IINA, écran 5 : playlist/chapitres en panneau latéral, logo détouré (poussée le 17 décembre 2026 après validation de Redouane à 01 h 38)
+
+- Validée à coder par Redouane le 17 décembre 2026 à 01 h 23, après test 0.7.3 chez lui (réglages en groupes propres prouvés par vidéo ; panneau décalé ~1 s à l'ouverture noté). Précision de Redouane à 01 h 24 : logo Pandia détouré, plus de fond/carré, intégré au fond partout.
+- Playlist refaite façon sidebar IINA : onglets segmentés Playlist/Chapitres, recherche fine 32 flexible, lignes fines 32 virtualisées (30 + espacement IINA) (ListView, seules les lignes visibles instanciées), numéro ou glyphe lecture bleu sur le média en cours, titre élagué, détail gris à droite, actions ↑ ↓ × au survol, barre d'outils basse 28 (Boucle, Mélanger/Démélanger à gauche, Ajouter le média à droite, emplacement IINA) à icône+libellé et état actif bleu Pandia. Chapitres dans le panneau en lignes 40 IINA avec triangle sur le chapitre en cours, mêmes données et même action que le menu. Colonne bornée 800 centrée sans film, dockée 500 max pendant le film ; navigation du panneau flexible, fini le rognage en petite fenêtre. 1 point macOS = 1 pixel logique, DPI Windows multiplie, juste couleur Pandia, glyphes redessinés, aucun asset Apple/IINA.
+- Logo détouré partout dans l'application : panda transparent 512 RGBA existant (aucun halo vérifié sur fond sombre, lisible en 68/32/20) à l'accueil, en miniature d'historique sans carré derrière, en carte bibliothèque, en musique, sur l'écran de mise à jour sans disque, en icône de fenêtre ; icône Windows .ico depuis une version 256 détourée versionnée en base64 texte et générée par build.rs. Limite : l'image du README GitHub garde l'ancien fond crème (PNG transparent généré ignoré par Git, push snapshot sans binaire).
+- Fantôme d'ouverture des Réglages : hauteur de contenu du panneau calculée sur le layout réel au lieu du 1120 figé qui décalait l'ouverture, redraw forcé au changement de section. À prouver chez Redouane.
+- Optimisation : aucune affiche décodée pour la playlist, aucun polling/dépendance ajouté, ancien composant pastille supprimé. Aucune couleur nouvelle (occurrences de teintes existantes seulement). Lignes : `app.slint` 2495→2716, `main.rs` 3472→3513. Tests Linux : 86 verts, 0 échec, 2 ignorés Windows/DLL/MKV.
+- Conseil IA gratuit, brief public, aucun code privé/paiement : Gemini UX, Groq performance, OpenRouter `:free` cas limites ; Z.AI 429 transféré à Cohere architecture ; inventions filtrées.
+- Limites : pas de redimensionnement du panneau ni de glisser-déposer de réordonnancement comme IINA, musique/mini-lecteur inchangés (écran 6), rendu Windows/DPI à prouver. **Préparée, non poussée : accord explicite de Redouane requis avant push.**
+
 ## 0.7.3 — Refonte visuelle façon IINA, écran 4 : réglages en groupes et interrupteurs (poussée le 17 décembre 2026 après validation de Redouane à 01 h 11)
 
 - Validée à coder par Redouane le 17 décembre 2026 à 01 h 03, après test 0.7.2 chez lui (menu fin façon macOS prouvé par capture ; « Chapitres — Page ↑/↓ » peu clair et bouton mise à jour en double notés).

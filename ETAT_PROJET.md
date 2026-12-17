@@ -1,12 +1,22 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 17 décembre 2026 (nuit, 0.7.3 refonte visuelle écran 4 réglages poussée après validation de Redouane à 01 h 11 ; 0.7.2 poussée après validation de Redouane à 00 h 54)
+Dernière mise à jour : 17 décembre 2026 (nuit, 0.7.4 refonte visuelle écran 5 playlist/chapitres poussée après validation de Redouane à 01 h 38 ; 0.7.3 poussée après validation de Redouane à 01 h 11)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
 ---
+
+## Reprise — 17 décembre 2026 nuit : refonte visuelle écran 5 playlist/chapitres poussée après validation de Redouane à 01 h 38 (0.7.4)
+
+- Test 0.7.3 chez Redouane : accueil 0.7.3 installé, vidéo des Réglages en groupes arrondis propres, interrupteurs/segmentés, rien coupé ; défaut vu : panneau décalé vers le haut ~1 s à l'ouverture (navigation/titre coupés) puis saut à sa place. Redouane a validé à 01 h 23 de coder l'écran 5 playlist, et précisé à 01 h 24 : logo Pandia détouré, plus de fond/carré, intégré au fond partout.
+- **0.7.4 poussée après validation de Redouane du 17 décembre 2026 à 01 h 38** (tête distante précédente `e22a6bc` vérifiée conforme avant push) : panneau playlist façon sidebar IINA (onglets segmentés Playlist/Chapitres, recherche fine 32 flexible, lignes fines 32 virtualisées (30 + espacement IINA) ListView, numéro ou glyphe lecture bleu sur le média en cours, barre de reprise 3 px au bas de la ligne, détail gris à droite, actions ↑ ↓ × au survol, barre d'outils basse 28 Boucle/Mélanger à gauche, Ajouter à droite à icône+libellé, état actif bleu Pandia) ; chapitres dans le panneau en lignes 40 IINA avec triangle sur le chapitre en cours, mêmes données/action que le menu, zéro logique dupliquée. Colonne bornée 800 centrée sans film, dockée 500 max pendant le film (fourchette IINA 300–500, défaut 360 ; Pandia garde navigation et libellés, d'où le haut de fourchette), navigation du panneau flexible (fini les 532 px fixes rognés en petite fenêtre). 1 point macOS = 1 pixel logique, DPI multiplie, juste couleur Pandia.
+- **Logo détouré partout dans l'application** : asset transparent existant 512 RGBA (bords vérifiés sur fond sombre, aucun halo, lisible à 68/32/20) utilisé accueil, miniatures historique (plus de carré derrière), cartes bibliothèque, musique, écran de mise à jour (disque retiré), icônes de fenêtre ; icône Windows .ico régénérée depuis une version 256 détourée versionnée en base64 texte (`panda_icon.b64.txt`, générée par build.rs comme la 512). Limite honnête : l'image du README GitHub garde l'ancien logo à fond crème, le PNG transparent généré est ignoré par Git et le push snapshot refuse le binaire.
+- **Fantôme Réglages corrigé au mieux côté code** : hauteur de contenu du panneau = hauteur réelle du layout (le 1120 figé décalait l'ouverture), redraw forcé au changement de section (en pause mpv ne produit plus d'image). À prouver chez Redouane.
+- Optimisation : affiches non décodées pour la playlist (lignes sans image), listes virtualisées, aucun polling/dépendance ajouté, PanelChip supprimé remplacé par les boutons d'outils. Aucune couleur nouvelle (occurrences de teintes existantes seulement, une occurrence du disque retirée). Lignes : `app.slint` 2495→2716, `main.rs` 3472→3513. Tests Linux : 86 verts (60+3+23), 0 échec, 2 ignorés Windows/DLL/MKV, aucun warning.
+- Conseil IA gratuit, brief public, aucun code privé/paiement : Gemini UX, Groq performance, OpenRouter `:free` cas limites répondus ; Z.AI 429 transféré à Cohere architecture ; inventions filtrées (chiffres perf, API inventées, double échelle DPI, aléatoire destructif rejeté car le mélange/démélange existant est validé). Sources IINA publiques : code public IINA v1.5.2 (SidebarPlaylistPane/SidebarChaptersPane : panneau 360 défaut, 300–500, lignes playlist 30, chapitres 40, indicateur triangle, barre de reprise 3) et article 1.5.0.
+- Limites honnêtes : pas de poignée de redimensionnement du panneau comme IINA 1.5 (largeur dockée fixe 600 max), pas de glisser-déposer pour réordonner (↑ ↓ au survol conservés), musique/mini-lecteur gardent leur visuel actuel (écran 6), rendu Windows/DPI et fantôme Réglages à prouver chez Redouane. **Accord explicite requis avant push, puis test une question à la fois.**
 
 ## Reprise — 17 décembre 2026 nuit : refonte visuelle écran 4 réglages poussé après validation de Redouane à 01 h 11 (0.7.3)
 

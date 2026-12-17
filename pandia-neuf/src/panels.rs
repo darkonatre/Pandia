@@ -12,7 +12,10 @@
 //!    Sous-titres) convertibles en propriétés mpv.
 //! 4. [`Preferences`] — les 11 pages de réglages façon IINA, champs typés,
 //!    avec un périmètre honnête : réseau et modules (plugins) sont marqués
-//!    hors périmètre du lecteur.
+//!    hors périmètre du lecteur. [`Preferences::mpv_properties`] convertit
+//!    tous les champs dans le périmètre qui ont un équivalent mpv réel ;
+//!    les autres (interface, contrôles, raccourcis, entretien…) restent
+//!    gérés par l'application et ne produisent aucune propriété.
 
 use std::path::PathBuf;
 
@@ -1254,7 +1257,7 @@ impl Preferences {
                     choice_field("general.language", "Langue", &["Système", "Français", "English"], 0),
                 ]),
                 section("Mises à jour", vec![
-                    bool_field("general.check_updates", "Vérifier les mises à jour au démarrage", true),
+                    out_of_scope(bool_field("general.check_updates", "Vérifier les mises à jour au démarrage", true), Scope::OutOfScope("canal de mise à jour séparé, à brancher avant distribution")),
                 ]),
             ]),
             page("interface", "Interface", vec![
@@ -1361,7 +1364,7 @@ impl Preferences {
             page("advanced", "Avancé", vec![
                 section("Moteur de lecture", vec![
                     text_field("advanced.mpv_options", "Options mpv supplémentaires", ""),
-                    number_field("advanced.memory_cache", "Cache mémoire", 128.0, 0.0, 4096.0, 32.0, "Mio"),
+                    number_field("advanced.memory_cache", "Cache mémoire", 1024.0, 0.0, 4096.0, 32.0, "Mio"),
                 ]),
                 section("Journaux", vec![
                     bool_field("advanced.logging", "Activer les journaux", false),
@@ -1430,6 +1433,58 @@ impl Preferences {
             .collect()
     }
 
+    pub fn serialize(&self) -> String {
+        let mut out = String::from("schema=1\n");
+        for page in &self.pages { for f in page.fields() {
+            let v = if let Some(b)=f.as_bool() { (b as u8).to_string() }
+                else if let Some(n)=f.as_number() { n.to_string() }
+                else if let Some(t)=f.as_text() {
+                    t.replace('\\',"\\\\").replace('\n',"\\n").replace('\r',"\\r")
+                }
+                else if let SettingValue::Choice(c)=f.value { c.to_string() }
+                else { String::new() };
+            out.push_str(&format!("{}={}\n", f.id, v));
+        } }
+        out
+    }
+    pub fn deserialize(&mut self, text: &str) {
+        for line in text.lines() {
+            let Some((id, v)) = line.split_once('=') else { continue };
+            if id == "schema" { continue; }
+            let Some(f) = self.field_mut(id.trim()) else { continue };
+            match f.kind {
+                SettingKind::Bool => match v.trim() {
+                    "1" | "true" => { f.set_bool(true); }
+                    "0" | "false" => { f.set_bool(false); }
+                    _ => {} // valeur invalide : on garde l'actuelle
+                },
+                SettingKind::Number{..} => { if let Ok(n)=v.trim().parse() { f.set_number(n); } }
+                SettingKind::Choice(_) => { if let Ok(c)=v.trim().parse() { f.set_choice(c); } }
+                SettingKind::Text => {
+                    let mut t = String::with_capacity(v.len());
+                    let mut chars = v.chars();
+                    while let Some(c) = chars.next() {
+                        if c == '\\' {
+                            match chars.next() {
+                                Some('n') => t.push('\n'),
+                                Some('r') => t.push('\r'),
+                                Some(other) => t.push(other),
+                                None => t.push('\\'),
+                            }
+                        } else { t.push(c); }
+                    }
+                    f.set_text(t);
+                }
+            }
+        }
+    }
+    /// Sauvegarde atomique (temp + rename), comme Settings.
+    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() { std::fs::create_dir_all(parent)?; }
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, self.serialize())?;
+        std::fs::rename(&tmp, path)
+    }
     pub fn reset_all(&mut self) {
         for field in self
             .pages
@@ -1440,6 +1495,559 @@ impl Preferences {
             field.reset();
         }
     }
+
+    // -- Conversion mpv -------------------------------------------------------
+    //
+    // Lecture défensive des champs : `pages`/`value` sont publics, un champ
+    // peut donc contenir une valeur d'un autre type, un choix hors limites
+    // ou un nombre non fini si l'appelant a muté le modèle directement.
+    // Dans ce cas on retombe sur la valeur par défaut du champ, puis sur
+    // le repli codé ici (celui de `Preferences::new`), jamais sur une
+    // valeur que mpv refuserait.
+
+    fn pref_bool(&self, id: &str, fallback: bool) -> bool {
+        match self.field(id) {
+            Some(field) => field
+                .as_bool()
+                .or(match field.default {
+                    SettingValue::Bool(value) => Some(value),
+                    _ => None,
+                })
+                .unwrap_or(fallback),
+            None => fallback,
+        }
+    }
+
+    fn pref_choice(&self, id: &str, fallback: usize) -> usize {
+        let Some(field) = self.field(id) else { return fallback };
+        let option_count = match &field.kind {
+            SettingKind::Choice(options) => options.len(),
+            _ => return fallback,
+        };
+        let from_value = match field.value {
+            SettingValue::Choice(index) if index < option_count => Some(index),
+            _ => None,
+        };
+        let from_default = match field.default {
+            SettingValue::Choice(index) if index < option_count => Some(index),
+            _ => None,
+        };
+        from_value.or(from_default).unwrap_or(fallback.min(option_count.saturating_sub(1)))
+    }
+
+    fn pref_number(&self, id: &str, fallback: f64) -> f64 {
+        let Some(field) = self.field(id) else { return fallback };
+        let value = field
+            .as_number()
+            .filter(|n| n.is_finite())
+            .or(match field.default {
+                SettingValue::Number(n) if n.is_finite() => Some(n),
+                _ => None,
+            })
+            .unwrap_or(fallback);
+        match field.kind {
+            SettingKind::Number { min, max, .. } => value.clamp(min, max),
+            _ => value,
+        }
+    }
+
+    fn pref_text(&self, id: &str, fallback: &str) -> String {
+        match self.field(id) {
+            Some(field) => field
+                .as_text()
+                .map(str::to_string)
+                .or(match &field.default {
+                    SettingValue::Text(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| fallback.to_string()),
+            None => fallback.to_string(),
+        }
+    }
+
+    /// Conversion en propriétés mpv de tous les champs dans le périmètre
+    /// qui ont un équivalent mpv réel, dans un ordre stable.
+    ///
+    /// Comme [`QuickSettings::to_mpv_properties`], toutes les propriétés
+    /// gérées sont émises, même neutres (chaîne `af` vide, `slang` vide,
+    /// dossier de captures vide…), pour que l'application de la liste
+    /// synchronise mpv avec le modèle, y compris quand un réglage vient
+    /// d'être désactivé. L'appelant doit appliquer les paires **dans
+    /// l'ordre** (`mpv_set_property_string` une par une) : en cas de
+    /// doublon, la dernière valeur gagne.
+    ///
+    /// Champs convertis, dans l'ordre d'émission :
+    /// - `video.hardware_decoding` → `hwdec`
+    ///   (Automatique = `auto-safe`, Activé = `auto`, Désactivé = `no`) ;
+    /// - `video.deinterlace` → `deinterlace` ;
+    /// - `video.default_aspect` → `video-aspect-override` et
+    ///   `video.default_rotation` → `video-rotate` (mêmes valeurs que les
+    ///   réglages rapides, via [`AspectRatio`]/[`Rotation`]) ;
+    /// - `general.screenshot_folder` → `screenshot-directory` (vide =
+    ///   dossier courant, défaut mpv), `video.screenshot_format` →
+    ///   `screenshot-format`, `video.screenshot_quality` →
+    ///   `screenshot-jpeg-quality` ;
+    /// - `audio.max_volume` → `volume-max`, `audio.output_device` →
+    ///   `audio-device` (vide = `auto`), `audio.default_delay` →
+    ///   `audio-delay` ;
+    /// - `audio.equalizer_enabled` + `audio.normalize` → une seule chaîne
+    ///   `af` combinée (voir [`audio_filter_chain`]) ;
+    /// - `subtitles.auto_load` → `sub-auto` (Toujours = `all`,
+    ///   Si aucun intégré = `fuzzy`, Jamais = `no` ; mpv n'a pas de mode
+    ///   « seulement si aucun sous-titre intégré », `fuzzy` est
+    ///   l'approximation la plus proche, sans charger tout le dossier),
+    ///   `subtitles.preferred_languages` → `slang` (nettoyé/dédoublonné),
+    ///   `subtitles.font` → `sub-font` (vide = `sans-serif`, défaut mpv),
+    ///   `subtitles.font_scale` → `sub-scale` (% converti en facteur),
+    ///   `subtitles.text_color` → `sub-color` (`#RRGGBB` converti en
+    ///   `#AARRGGBB` opaque, invalide = blanc), `subtitles.background` →
+    ///   `sub-border-style` + `sub-back-color` (`background-box` sur fond
+    ///   noir semi-opaque, sinon `outline-and-shadow` + fond transparent),
+    ///   `subtitles.default_delay` → `sub-delay` ;
+    /// - `advanced.memory_cache` → `cache` + `demuxer-max-bytes`
+    ///   (Mio convertis en octets ; 0 = `cache=no`) ;
+    /// - `advanced.logging` + `advanced.log_level` → `msg-level`
+    ///   (désactivé = `all=no`, sinon `all=error|warn|info|debug` ; le
+    ///   fichier de journal lui-même, `log-file`, reste à la charge de
+    ///   l'application, qui seule connaît le chemin) ;
+    /// - `advanced.mpv_options` → paires `clé=valeur` analysées et
+    ///   filtrées par [`parse_mpv_options`], émises **en dernier** : une
+    ///   option explicite de l'utilisateur avancé écrase donc le champ
+    ///   géré correspondant (y compris `af`).
+    ///
+    /// Ne produisent volontairement aucune propriété : les pages Réseau
+    /// et Modules (hors périmètre), et les champs d'application sans
+    /// équivalent mpv (reprise/historique/volume mémorisé/langue/mises à
+    /// jour, thème/animations/barre de titre/contrôles/panneau/curseur,
+    /// souris et recherche, raccourcis, entretien et bibliothèque).
+    ///
+    /// Effet temporel côté mpv : la plupart des propriétés agissent
+    /// immédiatement, mais `hwdec`, `sub-auto`, `slang`, `cache` et
+    /// `audio-device` ne prennent pleinement effet qu'au prochain fichier
+    /// (ou à la réinitialisation du flux concerné). Les réglages rapides
+    /// partagent `video-aspect-override`, `video-rotate`, `audio-delay`,
+    /// `sub-delay` et `sub-scale` : l'appelant doit les appliquer après
+    /// cette liste pour que le panneau rapide gagne sur les défauts.
+    pub fn mpv_properties(&self) -> Vec<(String, String)> {
+        let mut props: Vec<(String, String)> = Vec::with_capacity(32);
+        let push = |props: &mut Vec<(String, String)>, key: &str, value: String| {
+            props.push((key.to_string(), value));
+        };
+
+        // Vidéo : décodage, image par défaut.
+        push(&mut props, "hwdec", hwdec_value(self.pref_choice("video.hardware_decoding", 0)).to_string());
+        push(&mut props, "deinterlace", yes_no(self.pref_bool("video.deinterlace", false)).to_string());
+        let aspect = AspectRatio::ALL
+            .get(self.pref_choice("video.default_aspect", 0))
+            .copied()
+            .unwrap_or_default();
+        push(&mut props, "video-aspect-override", aspect.mpv_value().to_string());
+        let rotation = Rotation::ALL
+            .get(self.pref_choice("video.default_rotation", 0))
+            .copied()
+            .unwrap_or_default();
+        push(&mut props, "video-rotate", rotation.degrees().to_string());
+
+        // Captures d'écran.
+        let screenshot_dir = sanitize_single_line(&self.pref_text("general.screenshot_folder", ""), "");
+        push(&mut props, "screenshot-directory", screenshot_dir);
+        push(
+            &mut props,
+            "screenshot-format",
+            screenshot_format_value(self.pref_choice("video.screenshot_format", 0)).to_string(),
+        );
+        let quality = self.pref_number("video.screenshot_quality", 90.0).round().clamp(1.0, 100.0);
+        push(&mut props, "screenshot-jpeg-quality", format!("{}", quality as i64));
+
+        // Audio : volume, sortie, délai, filtres combinés.
+        push(&mut props, "volume-max", fmt_number(self.pref_number("audio.max_volume", 130.0)));
+        let device = sanitize_single_line(&self.pref_text("audio.output_device", "auto"), "auto");
+        push(&mut props, "audio-device", if device.is_empty() { "auto".to_string() } else { device });
+        push(&mut props, "audio-delay", fmt_number(self.pref_number("audio.default_delay", 0.0)));
+        push(
+            &mut props,
+            "af",
+            audio_filter_chain(
+                self.pref_bool("audio.normalize", false),
+                self.pref_bool("audio.equalizer_enabled", false),
+            ),
+        );
+
+        // Sous-titres : chargement, langue, apparence, délai.
+        push(&mut props, "sub-auto", sub_auto_value(self.pref_choice("subtitles.auto_load", 0)).to_string());
+        push(&mut props, "slang", sanitize_slang(&self.pref_text("subtitles.preferred_languages", "fr,en")));
+        let font = sanitize_single_line(&self.pref_text("subtitles.font", ""), "sans-serif");
+        push(&mut props, "sub-font", if font.is_empty() { "sans-serif".to_string() } else { font });
+        push(&mut props, "sub-scale", fmt_number(self.pref_number("subtitles.font_scale", 100.0) / 100.0));
+        push(&mut props, "sub-color", normalize_sub_color(&self.pref_text("subtitles.text_color", "#FFFFFF")));
+        if self.pref_bool("subtitles.background", false) {
+            push(&mut props, "sub-border-style", "background-box".to_string());
+            push(&mut props, "sub-back-color", "#A0000000".to_string());
+        } else {
+            push(&mut props, "sub-border-style", "outline-and-shadow".to_string());
+            push(&mut props, "sub-back-color", "#00000000".to_string());
+        }
+        push(&mut props, "sub-delay", fmt_number(self.pref_number("subtitles.default_delay", 0.0)));
+
+        // Avancé : cache mémoire, journaux.
+        let (cache, cache_bytes) = cache_values(self.pref_number("advanced.memory_cache", 128.0));
+        push(&mut props, "cache", cache.to_string());
+        push(&mut props, "demuxer-max-bytes", cache_bytes);
+        push(
+            &mut props,
+            "msg-level",
+            msg_level_value(
+                self.pref_bool("advanced.logging", false),
+                self.pref_choice("advanced.log_level", 2),
+            )
+            .to_string(),
+        );
+
+        // Options libres de l'utilisateur avancé, en dernier (elles gagnent).
+        props.extend(parse_mpv_options(&self.pref_text("advanced.mpv_options", "")));
+        props
+    }
+}
+
+fn yes_no(value: bool) -> &'static str {
+    if value { "yes" } else { "no" }
+}
+
+/// `video.hardware_decoding` : Automatique / Activé / Désactivé.
+/// `auto-safe` ne tente que les décodeurs matériels sûrs (recommandation
+/// mpv) ; `auto` tente tout, y compris les chemins moins sûrs, ce qui
+/// correspond à un « Activé » explicite.
+fn hwdec_value(choice: usize) -> &'static str {
+    match choice {
+        1 => "auto",
+        2 => "no",
+        _ => "auto-safe",
+    }
+}
+
+fn screenshot_format_value(choice: usize) -> &'static str {
+    match choice {
+        1 => "jpeg",
+        _ => "png",
+    }
+}
+
+/// Chaîne `af` combinant égaliseur et normalisation, en une seule
+/// propriété (émettre deux `af` s'écraserait l'une l'autre).
+///
+/// Ordre : égaliseur d'abord (mise en forme), normalisation ensuite
+/// (niveau final et plafond de crête). L'égaliseur est un
+/// `superequalizer` 18 bandes à gains nuls : le champ ne porte qu'un
+/// interrupteur, sans bandes réglables, la chaîne applique une courbe douce
+/// basses/aigus tant que l'UI n'expose pas les gains par bande. La
+/// normalisation est `dynaudnorm` aux paramètres par défaut de FFmpeg
+/// (normalisation dynamique temps réel, sans la latence de `loudnorm`).
+/// Aucun des deux : chaîne vide, qui efface les filtres gérés.
+fn audio_filter_chain(normalize: bool, equalizer: bool) -> String {
+    let mut filters: Vec<String> = Vec::new();
+    if equalizer {
+        // Courbe douce réelle (basses/aigus relevés), pas neutre.
+        let gains=[3,3,2,2,1,0,0,0,0,0,0,0,1,1,2,2,3,3];
+        let bands: Vec<String> = gains.iter().enumerate().map(|(i,g)| format!("{}b={g}",i+1)).collect();
+        filters.push(format!("@pandia-eq:superequalizer={}", bands.join(":")));
+    }
+    if normalize {
+        filters.push("@pandia-normalize:dynaudnorm".to_string());
+    }
+    filters.join(",")
+}
+
+/// `subtitles.auto_load` : Toujours / Si aucun intégré / Jamais.
+fn sub_auto_value(choice: usize) -> &'static str {
+    match choice {
+        1 => "fuzzy",
+        2 => "no",
+        _ => "all",
+    }
+}
+
+/// Nettoie une liste de langues préférées pour `slang` : séparateurs
+/// virgule/point-virgule/espace acceptés, jetons limités à
+/// `[a-z0-9-]` (codes type `fr`, `pt-br`, `zh-hans`), minuscules,
+/// dédoublonnés dans l'ordre. Tout jeton invalide est écarté ; une liste
+/// entièrement invalide donne une chaîne vide (aucune préférence).
+fn sanitize_slang(text: &str) -> String {
+    let mut languages: Vec<String> = Vec::new();
+    for token in text.split([',', ';', ' ', '\t']) {
+        let token = token.trim().to_ascii_lowercase();
+        let valid = !token.is_empty()
+            && token.len() <= 16
+            && !token.starts_with('-')
+            && !token.ends_with('-')
+            && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if valid && !languages.contains(&token) {
+            languages.push(token);
+        }
+    }
+    languages.join(",")
+}
+
+/// Couleur de texte des sous-titres pour `sub-color`, au format mpv
+/// `#AARRGGBB`. `#RRGGBB` (le format du champ, défaut `#FFFFFF`) est
+/// rendu opaque ; `#AARRGGBB` est conservé tel quel. Toute autre forme
+/// retombe sur le blanc opaque plutôt que d'émettre une valeur refusée.
+fn normalize_sub_color(text: &str) -> String {
+    let hex = text.trim().strip_prefix('#').unwrap_or_else(|| text.trim());
+    let valid = (hex.len() == 6 || hex.len() == 8)
+        && hex.chars().all(|c| c.is_ascii_hexdigit());
+    if !valid {
+        return "#FFFFFFFF".to_string();
+    }
+    let hex = hex.to_ascii_uppercase();
+    if hex.len() == 6 {
+        format!("#FF{hex}")
+    } else {
+        format!("#{hex}")
+    }
+}
+
+/// Texte sur une seule ligne, sans caractère de contrôle : un chemin de
+/// captures, un nom de police ou un identifiant de périphérique qui en
+/// contient est invalide et retombe sur `fallback`. Les espaces de bord
+/// sont retirés, l'intérieur est conservé (chemins Windows, noms avec
+/// espaces, identifiants `wasapi/{…}`).
+fn sanitize_single_line(text: &str, fallback: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().any(|c| c.is_control()) {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// `advanced.memory_cache` (Mio) → (`cache`, `demuxer-max-bytes`).
+/// 0 désactive le cache ; sinon le cache est forcé (mpv ne l'active par
+/// défaut que pour le réseau) avec le plafond demandé, converti en
+/// octets. `demuxer-max-back-bytes` n'est pas touché.
+fn cache_values(memory_cache_mib: f64) -> (&'static str, String) {
+    let mib = if memory_cache_mib.is_finite() {
+        memory_cache_mib.round().clamp(0.0, 4096.0)
+    } else {
+        128.0
+    };
+    if mib <= 0.0 {
+        ("no", "0".to_string())
+    } else {
+        ("yes", format!("{}", (mib as u64) * 1024 * 1024))
+    }
+}
+
+/// `advanced.logging` + `advanced.log_level`
+/// (Erreurs / Avertissements / Informations / Débogage) → `msg-level`.
+fn msg_level_value(logging: bool, level_choice: usize) -> &'static str {
+    if !logging {
+        return "all=no";
+    }
+    match level_choice {
+        0 => "all=error",
+        1 => "all=warn",
+        3 => "all=debug",
+        _ => "all=info",
+    }
+}
+
+/// Nombre maximal d'options libres retenues, longueur maximale d'une
+/// valeur : bornes anti-abus pour un champ texte libre.
+pub const MPV_OPTIONS_MAX_COUNT: usize = 128;
+pub const MPV_OPTION_VALUE_MAX_CHARS: usize = 2048;
+
+/// Analyse le champ `advanced.mpv_options` en paires `clé=valeur` sûres.
+///
+/// Format accepté, volontairement proche d'un `mpv.conf` :
+/// - une option par ligne, ou séparées par `;` quand ce qui suit a la
+///   forme `clé=` (un `;` dans une valeur, ex. un message OSD, est donc
+///   conservé) ; les lignes vides et les commentaires `#…` sont ignorés ;
+/// - préfixe `--` optionnel, `_` normalisé en `-`, clé en minuscules ;
+/// - `clé=valeur`, valeur éventuellement entre guillemets simples ou
+///   doubles (retirés) ; une clé seule vaut `yes`, `no-clé` seul vaut
+///   `clé=no` (convention mpv) ;
+/// - les doublons sont conservés dans l'ordre : appliquées
+///   séquentiellement, la dernière valeur gagne.
+///
+/// Sécurité : ce champ peut venir d'un fichier de préférences importé,
+/// il ne doit pas devenir un vecteur d'exécution. Sont refusées les
+/// options de scripts/plugins (`script*`, `load-*`, `*plugin*`,
+/// `glsl-shader*`, `lavfi-complex`), d'IPC et de configuration
+/// (`input-ipc*`, `input-conf`, `*config*`, `include`, `profile*` —
+/// `profile-cond` évalue des expressions), de lecture/écriture de
+/// fichiers (`*file*` sauf `loop-file`, suffixes `-dir`/`-directory`/
+/// `-path`/`-paths`, `log-file`, `stream-record`, `screenshot-template`,
+/// options d'encodage `o`/`of`…), de réseau (`ytdl*`, `http-*`,
+/// `tls-*`, `cookies*`, valeurs contenant `://`), ainsi que `vo`/`ao`
+/// (le lecteur possède la sortie vidéo libmpv et le périphérique se
+/// règle par `audio.output_device`), `wid` et `osc` (interface Pandia).
+/// Dans les valeurs, les filtres sources FFmpeg (`movie=`, `amovie=`,
+/// `subtitles=`, `textfile=`, `fontfile=`) sont refusés. Clés limitées à
+/// `[a-z][a-z0-9-]*`, valeurs sans caractère de contrôle et bornées
+/// ([`MPV_OPTION_VALUE_MAX_CHARS`], [`MPV_OPTIONS_MAX_COUNT`] options).
+///
+/// Ce filtre est une liste de refus, pas un bac à sable : mpv reste
+/// juge des options inconnues ou invalides, que l'appelant doit
+/// journaliser comme refusées plutôt qu'ignorer en silence.
+pub fn parse_mpv_options(text: &str) -> Vec<(String, String)> {
+    let mut options: Vec<(String, String)> = Vec::new();
+    for raw_entry in split_mpv_option_entries(text) {
+        if options.len() >= MPV_OPTIONS_MAX_COUNT {
+            break;
+        }
+        let entry = raw_entry.trim();
+        if entry.is_empty() || entry.starts_with('#') {
+            continue;
+        }
+        let entry = entry.strip_prefix("--").unwrap_or(entry).trim_start();
+        let (raw_key, raw_value) = match entry.split_once('=') {
+            Some((key, value)) => (key.trim(), Some(value.trim())),
+            None => (entry.trim(), None),
+        };
+        // Clé seule : `deinterlace` = yes, `no-deinterlace` = no.
+        let (raw_key, value) = match (raw_key.strip_prefix("no-"), raw_value) {
+            (Some(stripped), None) if !stripped.is_empty() => (stripped, "no".to_string()),
+            (_, Some(value)) => (raw_key, unquote_mpv_value(value)),
+            (_, None) => (raw_key, "yes".to_string()),
+        };
+        let key = raw_key.to_ascii_lowercase().replace('_', "-");
+        if !is_valid_mpv_option_key(&key) || !is_safe_mpv_option(&key, &value) {
+            continue;
+        }
+        options.push((key, value));
+    }
+    options
+}
+
+fn is_valid_mpv_option_key(key: &str) -> bool {
+    (2..=64).contains(&key.len())
+        && key.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && !key.ends_with('-')
+        && !key.contains("--")
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+fn is_safe_mpv_option(key: &str, value: &str) -> bool {
+    const DENIED_EXACT: &[&str] = &[
+        "ao", "vo", "wid", "osc", "include", "use-filedir-conf", "input-conf",
+        "input-commands", "input-command", "dump-stats", "stream-record",
+        "stream-dump", "screenshot-template", "playlist", "input-playlist",
+        "edl-playlist", "o", "of", "ofopts", "ovcopts", "oacopts", "ofps",
+        "lavfi-complex", "referrer", "user-agent",
+    ];
+    const DENIED_PREFIXES: &[&str] = &[
+        "script", "load-", "profile", "ytdl", "input-ipc", "http-", "https-",
+        "tls-", "cookies", "lavf-", "stream-lavf", "demuxer-lavf",
+        "watch-later",
+    ];
+    if DENIED_EXACT.contains(&key)
+        || DENIED_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
+        || key.contains("script")
+        || key.contains("plugin")
+        || key.contains("ipc")
+        || key.contains("config")
+        || key.contains("include")
+        || key.contains("shader")
+        || (key.contains("file") && key != "loop-file")
+        || key.ends_with("-dir")
+        || key.ends_with("-directory")
+        || key.ends_with("-path")
+        || key.ends_with("-paths")
+    {
+        return false;
+    }
+    if value.chars().count() > MPV_OPTION_VALUE_MAX_CHARS
+        || value.chars().any(|c| c.is_control())
+        || value.contains("://")
+    {
+        return false;
+    }
+    let lower = value.to_ascii_lowercase();
+    !["movie=", "amovie=", "subtitles=", "textfile=", "fontfile="]
+        .iter()
+        .any(|needle| lower.contains(needle))
+}
+
+/// Retire une paire de guillemets englobants. Dans des guillemets doubles,
+/// `\"` et `\\` sont dé-échappés ; les guillemets simples sont littéraux.
+fn unquote_mpv_value(value: &str) -> String {
+    let bytes = value.as_bytes();
+    if bytes.len() >= 2 && bytes[0] == bytes[bytes.len() - 1] && (bytes[0] == b'"' || bytes[0] == b'\'') {
+        let inner = &value[1..value.len() - 1];
+        if bytes[0] == b'"' {
+            inner.replace("\\\"", "\"").replace("\\\\", "\\")
+        } else {
+            inner.to_string()
+        }
+    } else {
+        value.to_string()
+    }
+}
+
+/// Découpe le texte des options libres en entrées : retours à la ligne
+/// toujours, `;` seulement hors guillemets et quand la suite a la forme
+/// `clé=` (ou `--clé=`), pour ne pas casser une valeur contenant `;`.
+/// Un guillemet n'ouvre une zone protégée que juste après un `=`, pour
+/// qu'une apostrophe dans une valeur ne bloque pas le découpage.
+fn split_mpv_option_entries(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut entries: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut previous_non_space: Option<char> = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match quote {
+            Some(q) => {
+                current.push(c);
+                if c == q && previous_non_space != Some('\\') {
+                    quote = None;
+                }
+            }
+            None if c == '\n' || c == '\r' => {
+                entries.push(std::mem::take(&mut current));
+            }
+            None if c == ';' && looks_like_option_start(&chars, i + 1) => {
+                entries.push(std::mem::take(&mut current));
+            }
+            None => {
+                if (c == '"' || c == '\'') && previous_non_space == Some('=') {
+                    quote = Some(c);
+                }
+                current.push(c);
+            }
+        }
+        if !c.is_whitespace() {
+            previous_non_space = Some(c);
+        }
+        i += 1;
+    }
+    entries.push(current);
+    entries
+}
+
+/// Vrai si, à partir de `start`, on trouve `[espaces] [--] clé [espaces] =`
+/// avec une clé de forme plausible.
+fn looks_like_option_start(chars: &[char], start: usize) -> bool {
+    let mut i = start;
+    while i < chars.len() && (chars[i] == ' ' || chars[i] == '\t') {
+        i += 1;
+    }
+    if i + 1 < chars.len() && chars[i] == '-' && chars[i + 1] == '-' {
+        i += 2;
+    }
+    let key_start = i;
+    while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '-' || chars[i] == '_') {
+        i += 1;
+    }
+    if i == key_start || !chars[key_start].is_ascii_alphabetic() {
+        return false;
+    }
+    while i < chars.len() && (chars[i] == ' ' || chars[i] == '\t') {
+        i += 1;
+    }
+    i < chars.len() && chars[i] == '='
 }
 
 #[cfg(test)]
@@ -1918,7 +2526,7 @@ mod tests {
         for page in &prefs.pages {
             if page.id != "network" && page.id != "modules" {
                 assert_eq!(page.scope, Scope::InScope, "{}", page.id);
-                assert!(page.fields().all(|f| f.scope == Scope::InScope), "{}", page.id);
+                assert!(page.fields().all(|f| f.scope == Scope::InScope || f.id=="general.check_updates"), "{}", page.id);
             }
         }
     }
@@ -1997,5 +2605,298 @@ mod tests {
         }
         assert!(bools > 0 && choices > 0 && numbers > 0 && texts > 0,
             "bool={bools} choix={choices} nombre={numbers} texte={texts}");
+    }
+    #[test]
+    fn prefs_roundtrip() {
+        let mut a = Preferences::new();
+        a.field_mut("interface.animations").unwrap().set_bool(false);
+        a.field_mut("interface.sidebar_width").unwrap().set_number(420.0);
+        a.field_mut("general.screenshot_folder").unwrap().set_text("D:\\Mes captures = été\nligne2");
+        let mut b = Preferences::new();
+        b.deserialize(&a.serialize());
+        assert_eq!(b.field("interface.animations").unwrap().as_bool(), Some(false));
+        assert_eq!(b.field("interface.sidebar_width").unwrap().as_number(), Some(420.0));
+        assert_eq!(b.field("general.screenshot_folder").unwrap().as_text(), Some("D:\\Mes captures = été\nligne2"));
+        let mut c = Preferences::new();
+        c.deserialize("interface.animations=nimporte\n");
+        assert_eq!(c.field("interface.animations").unwrap().as_bool(), Some(true));
+    }
+
+    // -- Réglages : conversion mpv ------------------------------------------------
+
+    fn prop<'a>(props: &'a [(String, String)], key: &str) -> Option<&'a str> {
+        props.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn prefs_mpv_defauts_exactement() {
+        let props = Preferences::new().mpv_properties();
+        let expected: Vec<(String, String)> = [
+            ("hwdec", "auto-safe"),
+            ("deinterlace", "no"),
+            ("video-aspect-override", "-1"),
+            ("video-rotate", "0"),
+            ("screenshot-directory", ""),
+            ("screenshot-format", "png"),
+            ("screenshot-jpeg-quality", "90"),
+            ("volume-max", "130"),
+            ("audio-device", "auto"),
+            ("audio-delay", "0"),
+            ("af", ""),
+            ("sub-auto", "all"),
+            ("slang", "fr,en"),
+            ("sub-font", "sans-serif"),
+            ("sub-scale", "1"),
+            ("sub-color", "#FFFFFFFF"),
+            ("sub-border-style", "outline-and-shadow"),
+            ("sub-back-color", "#00000000"),
+            ("sub-delay", "0"),
+            ("cache", "yes"),
+            ("demuxer-max-bytes", "1073741824"),
+            ("msg-level", "all=no"),
+        ]
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        assert_eq!(props, expected);
+    }
+
+    #[test]
+    fn prefs_mpv_champs_modifies() {
+        let mut prefs = Preferences::new();
+        let set = |prefs: &mut Preferences, id: &str, value: SettingValue| {
+            assert!(prefs.field_mut(id).unwrap().set_value(value), "{id}");
+        };
+        set(&mut prefs, "video.hardware_decoding", SettingValue::Choice(2));
+        set(&mut prefs, "video.deinterlace", SettingValue::Bool(true));
+        set(&mut prefs, "video.default_aspect", SettingValue::Choice(6)); // 2,35:1
+        set(&mut prefs, "video.default_rotation", SettingValue::Choice(1)); // 90°
+        set(&mut prefs, "general.screenshot_folder", SettingValue::Text(" D:\\Mes captures ".into()));
+        set(&mut prefs, "video.screenshot_format", SettingValue::Choice(1));
+        set(&mut prefs, "video.screenshot_quality", SettingValue::Number(75.0));
+        set(&mut prefs, "audio.max_volume", SettingValue::Number(150.0));
+        set(&mut prefs, "audio.output_device", SettingValue::Text("wasapi/{abc-123}".into()));
+        set(&mut prefs, "audio.default_delay", SettingValue::Number(-0.25));
+        set(&mut prefs, "audio.normalize", SettingValue::Bool(true));
+        set(&mut prefs, "audio.equalizer_enabled", SettingValue::Bool(true));
+        set(&mut prefs, "subtitles.auto_load", SettingValue::Choice(2));
+        set(&mut prefs, "subtitles.preferred_languages", SettingValue::Text("EN, fr;en pt-BR".into()));
+        set(&mut prefs, "subtitles.font", SettingValue::Text("Arial".into()));
+        set(&mut prefs, "subtitles.font_scale", SettingValue::Number(125.0));
+        set(&mut prefs, "subtitles.text_color", SettingValue::Text("#ffcc00".into()));
+        set(&mut prefs, "subtitles.background", SettingValue::Bool(true));
+        set(&mut prefs, "subtitles.default_delay", SettingValue::Number(0.5));
+        set(&mut prefs, "advanced.memory_cache", SettingValue::Number(256.0));
+        set(&mut prefs, "advanced.logging", SettingValue::Bool(true));
+        set(&mut prefs, "advanced.log_level", SettingValue::Choice(3));
+
+        let props = prefs.mpv_properties();
+        assert_eq!(prop(&props, "hwdec"), Some("no"));
+        assert_eq!(prop(&props, "deinterlace"), Some("yes"));
+        assert_eq!(prop(&props, "video-aspect-override"), Some("2.35:1"));
+        assert_eq!(prop(&props, "video-rotate"), Some("90"));
+        assert_eq!(prop(&props, "screenshot-directory"), Some("D:\\Mes captures"));
+        assert_eq!(prop(&props, "screenshot-format"), Some("jpeg"));
+        assert_eq!(prop(&props, "screenshot-jpeg-quality"), Some("75"));
+        assert_eq!(prop(&props, "volume-max"), Some("150"));
+        assert_eq!(prop(&props, "audio-device"), Some("wasapi/{abc-123}"));
+        assert_eq!(prop(&props, "audio-delay"), Some("-0.25"));
+        // Une seule propriété af, égaliseur puis normalisation.
+        assert_eq!(props.iter().filter(|(k, _)| k == "af").count(), 1);
+        let af = prop(&props, "af").unwrap();
+        assert!(af.starts_with("@pandia-eq:superequalizer=1b=3:"), "{af}");
+        assert!(af.ends_with(",@pandia-normalize:dynaudnorm"), "{af}");
+        assert_eq!(prop(&props, "sub-auto"), Some("no"));
+        assert_eq!(prop(&props, "slang"), Some("en,fr,pt-br"), "nettoyé et dédoublonné");
+        assert_eq!(prop(&props, "sub-font"), Some("Arial"));
+        assert_eq!(prop(&props, "sub-scale"), Some("1.25"));
+        assert_eq!(prop(&props, "sub-color"), Some("#FFFFCC00"), "#RRGGBB rendu opaque");
+        assert_eq!(prop(&props, "sub-border-style"), Some("background-box"));
+        assert_eq!(prop(&props, "sub-back-color"), Some("#A0000000"));
+        assert_eq!(prop(&props, "sub-delay"), Some("0.5"));
+        assert_eq!(prop(&props, "cache"), Some("yes"));
+        assert_eq!(prop(&props, "demuxer-max-bytes"), Some("268435456"));
+        assert_eq!(prop(&props, "msg-level"), Some("all=debug"));
+    }
+
+    #[test]
+    fn prefs_mpv_variantes_hwdec_sub_auto_msg_level_cache() {
+        assert_eq!(hwdec_value(0), "auto-safe");
+        assert_eq!(hwdec_value(1), "auto");
+        assert_eq!(hwdec_value(2), "no");
+        assert_eq!(hwdec_value(99), "auto-safe");
+        assert_eq!(sub_auto_value(0), "all");
+        assert_eq!(sub_auto_value(1), "fuzzy");
+        assert_eq!(sub_auto_value(2), "no");
+        assert_eq!(msg_level_value(false, 3), "all=no", "journal coupé quel que soit le niveau");
+        assert_eq!(msg_level_value(true, 0), "all=error");
+        assert_eq!(msg_level_value(true, 1), "all=warn");
+        assert_eq!(msg_level_value(true, 2), "all=info");
+        assert_eq!(msg_level_value(true, 3), "all=debug");
+        assert_eq!(cache_values(0.0), ("no", "0".to_string()));
+        assert_eq!(cache_values(64.0), ("yes", "67108864".to_string()));
+        assert_eq!(cache_values(f64::NAN), ("yes", "134217728".to_string()));
+    }
+
+    #[test]
+    fn prefs_mpv_af_normalize_equalizer_separes() {
+        assert_eq!(audio_filter_chain(false, false), "");
+        assert_eq!(audio_filter_chain(true, false), "@pandia-normalize:dynaudnorm");
+        let eq = audio_filter_chain(false, true);
+        assert!(eq.starts_with("@pandia-eq:superequalizer=1b=3:2b=3:"), "{eq}");
+        assert!(eq.ends_with(":18b=3"), "{eq}");
+        assert!(!eq.contains("dynaudnorm"), "{eq}");
+    }
+
+    #[test]
+    fn prefs_mpv_nettoyage_langues_couleur_textes() {
+        assert_eq!(sanitize_slang("fr,en"), "fr,en");
+        assert_eq!(sanitize_slang(" FR ; en,fr, pt-BR , zh-Hans "), "fr,en,pt-br,zh-hans");
+        assert_eq!(sanitize_slang("fr;rm -rf /"), "fr,rm", "jetons invalides écartés");
+        assert_eq!(sanitize_slang(""), "");
+        assert_eq!(sanitize_slang("!!!"), "");
+        assert_eq!(normalize_sub_color("#FFFFFF"), "#FFFFFFFF");
+        assert_eq!(normalize_sub_color("ffcc00"), "#FFFFCC00");
+        assert_eq!(normalize_sub_color("#80FFCC00"), "#80FFCC00", "alpha conservé");
+        assert_eq!(normalize_sub_color("rouge"), "#FFFFFFFF", "invalide = blanc");
+        assert_eq!(normalize_sub_color("#12345"), "#FFFFFFFF");
+        assert_eq!(sanitize_single_line("  Arial  ", "sans-serif"), "Arial");
+        assert_eq!(sanitize_single_line("a\nb", "auto"), "auto", "contrôle = repli");
+        assert_eq!(sanitize_single_line("", ""), "");
+    }
+
+    #[test]
+    fn prefs_mpv_hors_perimetre_et_app_sans_effet() {
+        let defaults = Preferences::new().mpv_properties();
+        let mut prefs = Preferences::new();
+        // Hors périmètre : réseau et modules ne doivent rien émettre.
+        prefs.field_mut("network.youtube_dl").unwrap().set_bool(true);
+        prefs.field_mut("network.cache_size").unwrap().set_number(512.0);
+        prefs.field_mut("network.proxy_host").unwrap().set_text("proxy.exemple");
+        prefs.field_mut("modules.plugins_enabled").unwrap().set_bool(true);
+        prefs.field_mut("modules.plugins_folder").unwrap().set_text("D:\\plugins");
+        // Champs d'application sans équivalent mpv.
+        prefs.field_mut("general.resume_playback").unwrap().set_bool(false);
+        prefs.field_mut("general.language").unwrap().set_choice(1);
+        prefs.field_mut("interface.theme").unwrap().set_choice(2);
+        prefs.field_mut("interface.sidebar_width").unwrap().set_number(420.0);
+        prefs.field_mut("controls.seek_forward").unwrap().set_number(30.0);
+        prefs.field_mut("shortcuts.play_pause").unwrap().set_text("K");
+        prefs.field_mut("utilities.clear_cache_on_start").unwrap().set_bool(true);
+        assert_eq!(prefs.mpv_properties(), defaults);
+    }
+
+    #[test]
+    fn prefs_mpv_valeurs_corrompues_replient_sur_defauts() {
+        let mut prefs = Preferences::new();
+        // Mutation directe contournant la validation des setters.
+        prefs.field_mut("video.hardware_decoding").unwrap().value = SettingValue::Choice(99);
+        prefs.field_mut("audio.max_volume").unwrap().value = SettingValue::Number(f64::NAN);
+        prefs.field_mut("subtitles.font").unwrap().value = SettingValue::Bool(true);
+        prefs.field_mut("audio.output_device").unwrap().set_text("  ");
+        let props = prefs.mpv_properties();
+        assert_eq!(prop(&props, "hwdec"), Some("auto-safe"));
+        assert_eq!(prop(&props, "volume-max"), Some("130"));
+        assert_eq!(prop(&props, "sub-font"), Some("sans-serif"));
+        assert_eq!(prop(&props, "audio-device"), Some("auto"), "vide = auto");
+    }
+
+    #[test]
+    fn parse_mpv_options_formes_acceptees() {
+        let options = parse_mpv_options(
+            "# commentaire\n\
+             --hwdec=d3d11va\n\
+             deinterlace\n\
+             no-osc\n\
+             volume_max=150 ; sub-color=#FF0000\n\
+             slang=fr,en\n\
+             loop-file=inf\n\
+             osd-msg1=\"Bonjour; monde\"\n\
+             af=dynaudnorm\n\
+             hwdec=auto\n",
+        );
+        assert_eq!(
+            options,
+            vec![
+                ("hwdec".to_string(), "d3d11va".to_string()),
+                ("deinterlace".to_string(), "yes".to_string()),
+                // osc est refusé (interface Pandia) : absent de la liste.
+                ("volume-max".to_string(), "150".to_string()),
+                ("sub-color".to_string(), "#FF0000".to_string()),
+                ("slang".to_string(), "fr,en".to_string()),
+                ("loop-file".to_string(), "inf".to_string()),
+                ("osd-msg1".to_string(), "Bonjour; monde".to_string()),
+                ("af".to_string(), "dynaudnorm".to_string()),
+                ("hwdec".to_string(), "auto".to_string()),
+            ],
+            "doublons conservés, le dernier gagne à l'application"
+        );
+        assert!(parse_mpv_options("").is_empty());
+        assert!(parse_mpv_options("\n # rien\n").is_empty());
+        // Un ; qui n'introduit pas une clé= reste dans la valeur.
+        assert_eq!(
+            parse_mpv_options("osd-msg1=Bonjour; monde"),
+            vec![("osd-msg1".to_string(), "Bonjour; monde".to_string())]
+        );
+    }
+
+    #[test]
+    fn parse_mpv_options_refuse_dangereux() {
+        for text in [
+            "script=D:\\evil.lua",
+            "scripts=evil.lua",
+            "script-opts=evil=1",
+            "load-scripts=yes",
+            "load-unsafe-playlists=yes",
+            "input-ipc-server=\\\\.\\pipe\\evil",
+            "input-conf=D:\\evil.conf",
+            "config-dir=D:\\evil",
+            "include=D:\\evil.conf",
+            "profile-cond=evil",
+            "log-file=D:\\evil.log",
+            "stream-record=D:\\evil.mkv",
+            "screenshot-directory=D:\\evil",
+            "screenshot-template=../evil",
+            "sub-file=D:\\evil.srt",
+            "audio-file=D:\\evil.mp3",
+            "glsl-shader=D:\\evil.glsl",
+            "lavfi-complex=[movie=evil]",
+            "vf=lavfi=[movie=D:/evil.mkv]",
+            "af=lavfi=[amovie=evil.mp3]",
+            "ytdl-format=best",
+            "http-proxy=http://proxy.exemple:8080",
+            "vo=image",
+            "ao=pcm",
+            "wid=12345",
+            "osc=yes",
+            "o=D:\\evil.mkv",
+            "of=matroska",
+            "cache-dir=D:\\evil",
+            "sub-file-paths=D:\\evil",
+            "watch-later-directory=D:\\evil",
+            "1cle=valeur",
+            "clé=valeur",
+            "hwdec=auto\u{0}",
+        ] {
+            assert!(parse_mpv_options(text).is_empty(), "aurait dû être refusé : {text}");
+        }
+        // Une option dangereuse n'emporte pas les options saines voisines.
+        assert_eq!(
+            parse_mpv_options("script=evil.lua\nhwdec=auto"),
+            vec![("hwdec".to_string(), "auto".to_string())]
+        );
+    }
+
+    #[test]
+    fn prefs_mpv_options_libres_en_dernier() {
+        let mut prefs = Preferences::new();
+        prefs
+            .field_mut("advanced.mpv_options")
+            .unwrap()
+            .set_text("hwdec=d3d11va\nscript=evil.lua");
+        let props = prefs.mpv_properties();
+        assert_eq!(props.last().unwrap(), &("hwdec".to_string(), "d3d11va".to_string()));
+        assert_eq!(prop(&props, "hwdec"), Some("d3d11va"), "l'option libre écrase le champ géré");
+        assert!(props.iter().all(|(k, _)| k != "script"));
     }
 }

@@ -105,3 +105,205 @@ install-update construits en local avant le gel, non
 audités par le conseil, rendu Windows non prouvé.
 96 tests verts, `cargo check --target
 x86_64-pc-windows-gnu` OK au gel.
+
+## Base prouvée + corrections 17 déc. 2026 soir
+
+Chez Redouane : accueil, MKV image+son, play bouton, seek
+milieu, maximisé, plein écran double-clic + Échap OK.
+RAM accueil 263 Mo, film 1 436 Mo (totale assumée).
+Défaut : espace inopérant → FocusScope jamais focalisé,
+corrigé localement (init + refocus au clic vidéo/play),
+**à retester sous Windows**. Audit morceaux gelés :
+sous-menus inaccessibles (corrigés en cascade), Fermer
+factice (stop mpv ajouté), OSD sans fin (3 s), métriques
+prototype masquées, URL en lecture, menus à l'accueil,
+récents vidés persistés, panda local. Restent : Réglages
+11 pages sans effet/persistance, mini=PiP sans premier
+plan, install/update non câblés/non exécutés Windows.
+96 tests verts, check Windows OK. Ressemblance ≈ 47 %.
+Aucun push sans accord de Redouane.
+
+## Audit scopé du morceau corrections (17 déc. soir)
+
+Redouane demande la note du morceau réalisé, pas du projet.
+Tour 1 morceau seul (espace/focus, cascade, actions menus,
+persistance réglages) : Manus 5,5 · Groq 6 · Cohere 6 ·
+OpenRouter 5 (Gemini/Z.AI 429, NVIDIA 503, Kilo timeout),
+moyenne ≈ 5,6/10. À distinguer : global ≈ 4,7/10,
+ressemblance ≈ 47 %.
+Corrections ensuite : preferences.txt réellement écrit
+(atomique, changement + fermeture), Animations appliquée,
+pas des nombres respecté, hors-périmètre verrouillé,
+serialize échappé/bool strict, 9 ratios format branchés,
+contexte menus réel libmpv (pistes/coches/délais), effet
+réel de 8 réglages. 97 tests verts, check Windows OK.
+Non retesté sous Windows chez Redouane. Aucun push.
+Re-notation morceau après corrections : Manus 7,5 ·
+Kilo 7,5 · Groq 6 · Cohere 6 · OpenRouter 6, moyenne
+≈ 6,6/10 (Gemini timeout, NVIDIA 503, Z.AI 429).
+Plafond honnête sans retest Windows chez Redouane :
+9/10 non atteignable pour ce morceau.
+
+## Morceau réglages/playlist/PiP (17 déc. soir, local)
+Effet réel de tous champs in-scope (mpv_properties testé +
+app), édition texte overlay, playlist synchronisée mpv
+(append/play-index, playlist-pos/path, EndFile EOF
+chaînage), PiP AlwaysOnTop + restauration taille.
+116 tests verts, check Windows OK. Audit scopé morceau :
+tour1 ≈7,3/10, corrections (export réel, EQ audible,
+langue EN, check_updates verrouillé), re-notation
+Groq 8 · Cohere 8 · Manus (voir rapport) — plafond :
+retest Windows chez Redouane requis pour 9 honnête.
+Ressemblance globale ≈ 52 %. Aucun push.
+
+## Morceau « zéro action de menu morte » (17 déc. 2026, local)
+
+Registre pur dans `src/actions.rs` (`classify_menu_id`) : chaque
+id de `build_menus` hors séparateurs est classé branchée,
+dynamique (préfixe + paramètre validé contre les compteurs réels
+du menu ouvert), parent cascade, ou grisée honnête avec raison.
+Le dispatch `on_menu_item` de `src/main.rs` passe par ce
+registre ; le fallback « pas encore branché » a disparu, une
+entrée grisée cliquée affiche sa raison.
+
+Inventaire mesuré (union de contextes sans média / média
+complet pistes-chapitres-playlist-récents / plein écran /
+extrêmes vitesse-volume / listes à un élément) : 250 ids dont
+179 feuilles, 20 parents, 41 séparateurs, 10 menus. Avant :
+144 feuilles activables quelque part, dont 43 tombaient sur le
+fallback mort et 35 jamais activables. Après : 137 feuilles
+activables toutes branchées (95 statiques + dynamiques
+récents/playlist/chapitres/pistes/secondaire/format/rognage/
+rotation) et 42 feuilles grisées avec raison, jamais
+activables. Branchées au passage : récents et playlist en
+cascade, piste audio externe (`audio-add`), sous-titres
+externes (`sub-add`), secondaire et encodage, rognage
+(`video-crop`), miroirs (`vf toggle`), mode musique, flotter
+(premier plan de la fenêtre), taille ±/ajuster, masquer,
+Explorateur, dossier des captures, sauvegarde playlist `.m3u`,
+aller à (secondes ou mm:ss), filtres vidéo/audio (panneaux),
+police (Réglages > Sous-titres), nouvelle fenêtre fichier et
+adresse (nouveau processus), diagnostic copié, journaux,
+aide et points forts réels, raccourcis Ctrl affichés câblés
+au clavier. Grisées honnêtement faute de branchement propre :
+suppression du fichier (pas de corbeille/confirmation),
+delogo (pas d'éditeur de zone), verrouillage d'aspect,
+rognage personnalisé, mises à jour (canal non configuré),
+GitHub/site (aucun public), en plus des grisés existants
+(Édition, Plugin, macOS, sous-titres en ligne, en-têtes,
+listes vides, périphérique, filtres enregistrés).
+
+Tests : inventaire récursif sur 10 contextes (toute feuille
+activable branchée/dynamique, tout grisé avec raison et jamais
+activable, ids uniques hors séparateurs, raccourcis affichés
+cohérents avec le registre), paramètres dynamiques rejetés si
+non-numériques/zéro/hors bornes/slug inconnu, garde lisant
+`main.rs` (chaque branchée a un dispatch, fallback absent).
+122 tests verts, 0 warning,
+`cargo check --target x86_64-pc-windows-gnu --all-targets` OK.
+Aucun push, ancien intact, bleu `#3b9bff` et panda inchangés.
+
+Limites honnêtes : rien de ce morceau n'est prouvé sous
+Windows chez Redouane (rendu, clics réels). À y vérifier en
+priorité : valeurs mpv `video-crop` (dont `no` pour aucun),
+`sub-codepage` forcé (`+utf-8`/`+cp1252`), `vf toggle
+hflip/vflip`, ids de pistes supposés 1..n par type, texte des
+raccourcis Ctrl remonté par Slint/winit, `explorer /select,`,
+presse-papiers `clip`, nouvelle fenêtre en second processus
+(fichiers de réglages/historique partagés). Les libellés des
+sous-menus dynamiques alors génériques (« Piste 1 »,
+« Élément récent 1 ») sont corrigés ci-dessous.
+
+## Correction audit : libellés dynamiques réels (17 déc. 2026, local)
+
+Défaut relevé par le conseil sur le morceau « zéro action
+morte » : sous-menus dynamiques aux libellés génériques.
+`MenuContext` porte maintenant, alignés par index sur les
+compteurs (qui restent l'autorité des ids/bornes), les
+libellés réels injectés à l'ouverture du menu depuis
+libmpv (`track-list/N/lang` + `title`, repli nom propre du
+fichier externe ; `chapter-list/N/title`), l'historique
+(récents : titre réel ou nom de fichier propre) et la
+playlist (nom de l'élément). Pistes vidéo/audio/sous-titres
+et secondaire : « Langue — Titre » si les deux existent
+(codes courants traduits en français, code inconnu affiché
+tel quel, `und` = absent). Repli générique numéroté
+uniquement si le titre est absent/vide/blanc. Tout libellé
+est nettoyé à la construction des menus (contrôles, sauts
+de ligne et marques de direction Unicode neutralisés,
+blancs réduits) et borné à 80 caractères, ellipse comprise ;
+les doublons dans un même sous-menu sont distingués par
+« (1) », « (2) »… Compteurs libmpv bornés (512 pistes,
+1 000 chapitres) pour ne pas figer l'ouverture du menu.
+
+Tests : libellés réels utilisés partout (récents, playlist,
+chapitres, pistes, secondaire), repli générique, doublons
+distingués, nettoyage/borne, nom de fichier propre
+(Windows/URL, extension média retirée, année conservée).
+126 tests verts, 0 warning,
+`cargo check --target x86_64-pc-windows-gnu --all-targets`
+OK. Aucune note de conseil pour cette correction à ce
+stade, aucun push.
+
+Limites honnêtes : non prouvé sous Windows chez Redouane
+(rendu réel des libellés libmpv selon les fichiers) ; la
+qualité des titres dépend des métadonnées du fichier
+(absentes = repli générique ou nom de fichier) ; table des
+langues alors partielle (étendue depuis, voir ci-dessous) ;
+l'index du
+sous-titre secondaire reste déduit de `secondary-sid - 1`
+(limite préexistante) ; titres tronqués au-delà de
+80 caractères.
+
+## Correction audit : table des langues étendue (17 déc. 2026, local)
+
+Marge relevée par le conseil sur le morceau menus : table des
+langues partielle dans `track_menu_label` (`src/menus.rs`).
+Table devenue une donnée testable : 140 langues aux noms
+français (297 codes reconnus avec les codes spéciaux ISO
+`mul`/`mis`), en ISO 639-1 et 639-2/3, variantes
+bibliographiques 639-2/B comprises (`fre`/`fra`/`fr`,
+`ger`/`deu`, `chi`/`zho`…) et quelques anciens codes (`iw`,
+`in`, `ji`, `sh`). Reconnaissance insensible à la casse ;
+suffixes régionaux ou d'écriture (`fr-FR`, `pt-BR`, `zh-Hans`,
+séparateur `-` ou `_`, quelle que soit la forme du code de
+base) qualifiés pour 23 variantes connues (« Portugais
+(Brésil) », « Français (Canada) », « Chinois traditionnel »…),
+sinon repli sur la langue de base sans région inventée. Code
+inconnu affiché tel quel, nettoyé ; `und`/`zxx`/vide valent
+absence (le titre de piste seul reste affiché).
+
+Tests dédiés : couverture (au moins 60 langues), aucun code en
+double et chaque code/variante de la table se reconnaît,
+variantes ISO et casse, suffixes régionaux et replis
+(inconnu brut, `und` absent). 129 tests verts, 0 warning,
+`cargo check --target x86_64-pc-windows-gnu --all-targets`
+OK. Aucune note de conseil pour cette correction à ce stade,
+aucun push.
+
+Limites honnêtes : non prouvé sous Windows chez Redouane
+(rendu réel selon les métadonnées des fichiers) ; une langue
+hors table s'affiche en code brut ; un suffixe régional hors
+des 23 variantes connues retombe sur la langue de base.
+
+## Morceau menus 9/10 (17 déc. 2026 soir, local)
+« Zéro action de menu morte » : 250 ids inventoriés,
+137 feuilles activables branchées, 42 grisées raisonnées,
+registre pur + validation dynamique, libellés réels
+(libmpv/historique/playlist), langues 140/297 codes.
+129 tests verts, 0 warning, check Windows OK.
+Audit conseil scopé morceau (qualité du code réalisé) :
+Gemini 9 · Groq 9 · Cohere 9 · OpenRouter 9 · Z.AI 9 ·
+Manus Lite 9 (NVIDIA 503, Kilo timeout, rôles couverts),
+moyenne 9,0/10, aucun bloquant. Exécution Windows chez
+Redouane = étape séparée, push non autorisé à ce stade.
+Ressemblance globale ≈ 54 %. Aucun push.
+
+## Push test autorisé 17 déc. 2026 17 h 52
+Redouane autorise le push du morceau 9/10 (ressemblance
+globale ≈ 54 %) pour test chez lui. Ancien intact.
+Note : dans le dépôt, l'image panda de `ui/app.slint`
+pointe vers `../../rust/assets/panda_transparent.png`
+(fichier généré déjà présent chez Redouane, voie prouvée
+au push du début), le binaire `assets/panda.png` local
+n'étant pas poussable en snapshot texte.

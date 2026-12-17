@@ -10,10 +10,18 @@
 //! Les entrées impossibles ou hors périmètre (Édition, Plugin,
 //! Services macOS, Live Text, sous-titres en ligne…) sont présentes
 //! mais grisées honnêtement, jamais simulées comme fonctionnelles.
+//! Le classement branchée / dynamique / grisée de chaque id vit
+//! dans le registre `actions::classify_menu_id` (« zéro action de
+//! menu morte ») : toute feuille activable y est branchée ou
+//! dynamique validée, toute feuille grisée y a une raison.
 //!
 //! [`build_menus`] dérive tout d'un [`MenuContext`] : sans média,
 //! l'essentiel de Lecture/Vidéo/Audio/Sous-titres est grisé ;
 //! coches (plein écran, muet, boucle, panneau latéral, PiP, mini…)
+//! Les sous-menus dynamiques affichent les libellés réels injectés
+//! dans le contexte (titres de pistes/chapitres, noms de fichiers
+//! récents/playlist) ; le libellé générique numéroté n'est qu'un
+//! repli quand le titre est absent ou vide après nettoyage.
 //! et en-têtes dynamiques (vitesse, volume, délais) reflètent l'état.
 
 /// Panneau latéral actuellement affiché (un seul à la fois).
@@ -72,6 +80,15 @@ pub enum Rotation {
     Deg270,
 }
 
+/// Encodage des sous-titres choisi (menu Sous-titres ▸ Encodage).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SubtitleEncoding {
+    #[default]
+    Auto,
+    Utf8,
+    Windows1252,
+}
+
 /// État minimal dont dérivent coches et grisés des menus.
 ///
 /// Les compteurs (`*_count`) alimentent les sous-menus dynamiques
@@ -120,11 +137,25 @@ pub struct MenuContext {
     pub video_track_count: usize,
     pub audio_track_count: usize,
     pub subtitle_track_count: usize,
+    /// Libellés réels des sous-menus dynamiques, alignés par index
+    /// sur les compteurs ci-dessus (qui restent l'autorité pour les
+    /// ids et les bornes d'actions). `None`, absent, vide ou blanc
+    /// = repli générique numéroté. Tout libellé est nettoyé et borné
+    /// par [`clean_menu_label`] au moment de construire les menus,
+    /// quoi qu'ait fourni l'appelant (libmpv, historique, playlist).
+    pub recent_labels: Vec<Option<String>>,
+    pub playlist_labels: Vec<Option<String>>,
+    pub chapter_labels: Vec<Option<String>>,
+    pub video_track_labels: Vec<Option<String>>,
+    pub audio_track_labels: Vec<Option<String>>,
+    pub subtitle_track_labels: Vec<Option<String>>,
     pub current_playlist_index: Option<usize>,
     pub current_chapter_index: Option<usize>,
     pub current_video_track: Option<usize>,
     pub current_audio_track: Option<usize>,
     pub current_subtitle_track: Option<usize>,
+    pub current_secondary_subtitle_track: Option<usize>,
+    pub subtitle_encoding: SubtitleEncoding,
 }
 
 impl Default for MenuContext {
@@ -162,11 +193,19 @@ impl Default for MenuContext {
             video_track_count: 0,
             audio_track_count: 0,
             subtitle_track_count: 0,
+            recent_labels: Vec::new(),
+            playlist_labels: Vec::new(),
+            chapter_labels: Vec::new(),
+            video_track_labels: Vec::new(),
+            audio_track_labels: Vec::new(),
+            subtitle_track_labels: Vec::new(),
             current_playlist_index: None,
             current_chapter_index: None,
             current_video_track: None,
             current_audio_track: None,
             current_subtitle_track: None,
+            current_secondary_subtitle_track: None,
+            subtitle_encoding: SubtitleEncoding::default(),
         }
     }
 }
@@ -280,26 +319,403 @@ fn fr_number(value: f64) -> String {
     text.replace('.', ",")
 }
 
-/// Sous-menu dynamique numéroté (pistes, chapitres, éléments…) :
-/// libellés génériques en attendant les vrais titres fournis par
-/// l'appelant, coche sur l'indice courant, placeholder grisé si vide.
+/// Longueur maximale d'un libellé dynamique, en caractères
+/// (suffixe de désambiguïsation des doublons compris).
+pub const MAX_MENU_LABEL_CHARS: usize = 80;
+
+/// Nettoie un libellé venu de l'extérieur (métadonnées libmpv,
+/// historique, nom de fichier) pour l'affichage en menu : les
+/// caractères de contrôle, sauts de ligne et marques de direction
+/// Unicode (qui pourraient inverser visuellement le texte) sont
+/// remplacés par des espaces, les blancs sont réduits, puis le
+/// résultat est borné à [`MAX_MENU_LABEL_CHARS`] caractères avec
+/// une ellipse. `None` si rien d'affichable ne reste : l'appelant
+/// retombe alors sur le libellé générique numéroté.
+pub fn clean_menu_label(raw: &str) -> Option<String> {
+    let mut out = String::with_capacity(raw.len().min(256));
+    let mut pending_space = false;
+    for c in raw.chars() {
+        let invisible = c.is_control()
+            || matches!(
+                c,
+                '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+                    | '\u{2066}'..='\u{2069}' | '\u{feff}'
+            );
+        if invisible || c.is_whitespace() {
+            pending_space = !out.is_empty();
+        } else {
+            if pending_space {
+                out.push(' ');
+                pending_space = false;
+            }
+            out.push(c);
+        }
+    }
+    if out.is_empty() {
+        return None;
+    }
+    Some(truncate_label(&out, MAX_MENU_LABEL_CHARS))
+}
+
+/// Tronque à `max` caractères maximum, ellipse comprise.
+fn truncate_label(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let keep = max.saturating_sub(1);
+    let mut out: String = text.chars().take(keep).collect();
+    while out.ends_with(' ') {
+        out.pop();
+    }
+    out.push('…');
+    out
+}
+
+/// Table des langues des pistes : (codes, nom français).
+///
+/// Codes ISO 639-1 (2 lettres) puis ISO 639-2/3 (3 lettres,
+/// forme terminologique), plus les variantes bibliographiques
+/// ISO 639-2/B encore présentes dans les fichiers (`fre`, `ger`,
+/// `chi`…) et quelques anciens codes (`iw`, `in`, `ji`, `sh`,
+/// `scc`, `scr`). Le premier code est la forme canonique, celle
+/// qui sert à reconnaître les variantes régionales ci-dessous.
+/// `mul`/`mis` sont les codes spéciaux ISO « langues multiples »
+/// et « autre langue » ; `und`/`zxx` valent absence (voir
+/// [`language_label`]).
+const LANGUAGES: &[(&[&str], &str)] = &[
+    (&["af", "afr"], "Afrikaans"),
+    (&["sq", "sqi", "alb"], "Albanais"),
+    (&["de", "deu", "ger"], "Allemand"),
+    (&["am", "amh"], "Amharique"),
+    (&["en", "eng"], "Anglais"),
+    (&["ar", "ara"], "Arabe"),
+    (&["hy", "hye", "arm"], "Arménien"),
+    (&["ast"], "Asturien"),
+    (&["az", "aze"], "Azerbaïdjanais"),
+    (&["ba", "bak"], "Bachkir"),
+    (&["bm", "bam"], "Bambara"),
+    (&["eu", "eus", "baq"], "Basque"),
+    (&["bn", "ben"], "Bengali"),
+    (&["be", "bel"], "Biélorusse"),
+    (&["my", "mya", "bur"], "Birman"),
+    (&["bs", "bos"], "Bosnien"),
+    (&["br", "bre"], "Breton"),
+    (&["bg", "bul"], "Bulgare"),
+    (&["yue"], "Cantonais"),
+    (&["ca", "cat"], "Catalan"),
+    (&["ceb"], "Cebuano"),
+    (&["zh", "zho", "chi"], "Chinois"),
+    (&["si", "sin"], "Cingalais"),
+    (&["ko", "kor"], "Coréen"),
+    (&["co", "cos"], "Corse"),
+    (&["hr", "hrv"], "Croate"),
+    (&["ht", "hat"], "Créole haïtien"),
+    (&["da", "dan"], "Danois"),
+    (&["es", "spa"], "Espagnol"),
+    (&["eo", "epo"], "Espéranto"),
+    (&["et", "est"], "Estonien"),
+    (&["ee", "ewe"], "Éwé"),
+    (&["fo", "fao"], "Féroïen"),
+    (&["fj", "fij"], "Fidjien"),
+    (&["fi", "fin"], "Finnois"),
+    (&["fr", "fra", "fre"], "Français"),
+    (&["fy", "fry"], "Frison occidental"),
+    (&["gd", "gla"], "Gaélique écossais"),
+    (&["gl", "glg"], "Galicien"),
+    (&["cy", "cym", "wel"], "Gallois"),
+    (&["ka", "kat", "geo"], "Géorgien"),
+    (&["gu", "guj"], "Goudjarati"),
+    (&["el", "ell", "gre"], "Grec"),
+    (&["kl", "kal"], "Groenlandais"),
+    (&["gn", "grn"], "Guarani"),
+    (&["ha", "hau"], "Haoussa"),
+    (&["haw"], "Hawaïen"),
+    (&["he", "heb", "iw"], "Hébreu"),
+    (&["hi", "hin"], "Hindi"),
+    (&["hmn"], "Hmong"),
+    (&["hu", "hun"], "Hongrois"),
+    (&["ig", "ibo"], "Igbo"),
+    (&["id", "ind", "in"], "Indonésien"),
+    (&["iu", "iku"], "Inuktitut"),
+    (&["ga", "gle"], "Irlandais"),
+    (&["is", "isl", "ice"], "Islandais"),
+    (&["it", "ita"], "Italien"),
+    (&["ja", "jpn"], "Japonais"),
+    (&["jv", "jav"], "Javanais"),
+    (&["kn", "kan"], "Kannada"),
+    (&["kk", "kaz"], "Kazakh"),
+    (&["km", "khm"], "Khmer"),
+    (&["rw", "kin"], "Kinyarwanda"),
+    (&["ky", "kir"], "Kirghiz"),
+    (&["tlh"], "Klingon"),
+    (&["ku", "kur"], "Kurde"),
+    (&["lo", "lao"], "Lao"),
+    (&["la", "lat"], "Latin"),
+    (&["lv", "lav"], "Letton"),
+    (&["ln", "lin"], "Lingala"),
+    (&["lt", "lit"], "Lituanien"),
+    (&["lg", "lug"], "Louganda"),
+    (&["lb", "ltz"], "Luxembourgeois"),
+    (&["mk", "mkd", "mac"], "Macédonien"),
+    (&["ms", "msa", "may"], "Malais"),
+    (&["ml", "mal"], "Malayalam"),
+    (&["mg", "mlg"], "Malgache"),
+    (&["mt", "mlt"], "Maltais"),
+    (&["cmn"], "Mandarin"),
+    (&["mi", "mri", "mao"], "Maori"),
+    (&["mr", "mar"], "Marathi"),
+    (&["mn", "mon"], "Mongol"),
+    (&["nl", "nld", "dut"], "Néerlandais"),
+    (&["ne", "nep"], "Népalais"),
+    (&["no", "nor"], "Norvégien"),
+    (&["nb", "nob"], "Norvégien (bokmål)"),
+    (&["nn", "nno"], "Norvégien (nynorsk)"),
+    (&["oc", "oci"], "Occitan"),
+    (&["or", "ori"], "Oriya"),
+    (&["om", "orm"], "Oromo"),
+    (&["os", "oss"], "Ossète"),
+    (&["ug", "uig"], "Ouïghour"),
+    (&["ur", "urd"], "Ourdou"),
+    (&["uz", "uzb"], "Ouzbek"),
+    (&["ps", "pus"], "Pachto"),
+    (&["pa", "pan"], "Pendjabi"),
+    (&["fa", "fas", "per"], "Persan"),
+    (&["fil"], "Philippin"),
+    (&["pl", "pol"], "Polonais"),
+    (&["pt", "por"], "Portugais"),
+    (&["qu", "que"], "Quechua"),
+    (&["ro", "ron", "rum"], "Roumain"),
+    (&["ru", "rus"], "Russe"),
+    (&["sah"], "Sakha"),
+    (&["sm", "smo"], "Samoan"),
+    (&["sc", "srd"], "Sarde"),
+    (&["sr", "srp", "scc"], "Serbe"),
+    (&["sh", "scr"], "Serbo-croate"),
+    (&["sn", "sna"], "Shona"),
+    (&["sk", "slk", "slo"], "Slovaque"),
+    (&["sl", "slv"], "Slovène"),
+    (&["so", "som"], "Somalien"),
+    (&["st", "sot"], "Sotho"),
+    (&["sv", "swe"], "Suédois"),
+    (&["su", "sun"], "Sundanais"),
+    (&["sw", "swa"], "Swahili"),
+    (&["tg", "tgk"], "Tadjik"),
+    (&["tl", "tgl"], "Tagalog"),
+    (&["ty", "tah"], "Tahitien"),
+    (&["ta", "tam"], "Tamoul"),
+    (&["tt", "tat"], "Tatar"),
+    (&["cs", "ces", "cze"], "Tchèque"),
+    (&["ce", "che"], "Tchétchène"),
+    (&["te", "tel"], "Télougou"),
+    (&["th", "tha"], "Thaï"),
+    (&["bo", "bod", "tib"], "Tibétain"),
+    (&["ti", "tir"], "Tigrigna"),
+    (&["to", "ton"], "Tongan"),
+    (&["ts", "tso"], "Tsonga"),
+    (&["tn", "tsn"], "Tswana"),
+    (&["tr", "tur"], "Turc"),
+    (&["tk", "tuk"], "Turkmène"),
+    (&["uk", "ukr"], "Ukrainien"),
+    (&["ve", "ven"], "Venda"),
+    (&["vi", "vie"], "Vietnamien"),
+    (&["wo", "wol"], "Wolof"),
+    (&["xh", "xho"], "Xhosa"),
+    (&["yi", "yid", "ji"], "Yiddish"),
+    (&["yo", "yor"], "Yoruba"),
+    (&["zu", "zul"], "Zoulou"),
+    (&["mul"], "Langues multiples"),
+    (&["mis"], "Autre langue"),
+];
+
+/// Variantes régionales ou d'écriture dont la distinction compte
+/// pour choisir une piste (doublage/sous-titres), sous la forme
+/// « code canonique-suffixe » en minuscules. Un suffixe absent de
+/// cette table retombe sur le nom de la langue de base.
+const LANGUAGE_VARIANTS: &[(&str, &str)] = &[
+    ("de-at", "Allemand (Autriche)"),
+    ("de-ch", "Allemand (Suisse)"),
+    ("de-de", "Allemand (Allemagne)"),
+    ("en-au", "Anglais (Australie)"),
+    ("en-ca", "Anglais (Canada)"),
+    ("en-gb", "Anglais (Royaume-Uni)"),
+    ("en-us", "Anglais (États-Unis)"),
+    ("es-419", "Espagnol (Amérique latine)"),
+    ("es-es", "Espagnol (Espagne)"),
+    ("es-mx", "Espagnol (Mexique)"),
+    ("fr-be", "Français (Belgique)"),
+    ("fr-ca", "Français (Canada)"),
+    ("fr-ch", "Français (Suisse)"),
+    ("fr-fr", "Français (France)"),
+    ("pt-br", "Portugais (Brésil)"),
+    ("pt-pt", "Portugais (Portugal)"),
+    ("sr-cyrl", "Serbe (cyrillique)"),
+    ("sr-latn", "Serbe (latin)"),
+    ("zh-cn", "Chinois simplifié"),
+    ("zh-hans", "Chinois simplifié"),
+    ("zh-hant", "Chinois traditionnel"),
+    ("zh-hk", "Chinois traditionnel"),
+    ("zh-tw", "Chinois traditionnel"),
+];
+
+/// Nom de langue français pour un code de piste libmpv.
+///
+/// Insensible à la casse ; les suffixes régionaux ou d'écriture
+/// (`fr-FR`, `pt-BR`, `zh-Hans`, séparateur `-` ou `_`) donnent la
+/// variante connue de [`LANGUAGE_VARIANTS`] quand elle existe,
+/// sinon la langue de base. Un modificateur `@…` ou `.…`
+/// (`sr@latin`, `fr.UTF-8`) est ignoré pour la reconnaissance.
+/// Code inconnu rendu tel quel, nettoyé (repli honnête : jamais
+/// de nom inventé). `und` (indéterminée), `zxx` (aucun contenu
+/// linguistique) et vide valent absence.
+fn language_label(raw: &str) -> Option<String> {
+    let cleaned = clean_menu_label(raw)?;
+    let tag = cleaned.to_ascii_lowercase().replace('_', "-");
+    let tag = tag.split(['@', '.']).next().unwrap_or(&tag);
+    let mut subtags = tag.split('-');
+    let primary = subtags.next().unwrap_or("");
+    if matches!(primary, "und" | "zxx") {
+        return None;
+    }
+    let Some((codes, name)) = LANGUAGES
+        .iter()
+        .find(|(codes, _)| codes.contains(&primary))
+    else {
+        return Some(cleaned);
+    };
+    if let Some(suffix) = subtags.next() {
+        let variant = format!("{}-{suffix}", codes[0]);
+        if let Some((_, variant_name)) = LANGUAGE_VARIANTS
+            .iter()
+            .find(|(key, _)| *key == variant)
+        {
+            return Some(variant_name.to_string());
+        }
+    }
+    Some(name.to_string())
+}
+
+/// Libellé d'une piste (vidéo/audio/sous-titres, secondaire
+/// comprise) depuis les champs libmpv `lang` et `title` :
+/// « Langue — Titre » si les deux existent et diffèrent, sinon
+/// celui qui existe, sinon `None` (repli générique).
+pub fn track_menu_label(lang: Option<&str>, title: Option<&str>) -> Option<String> {
+    let lang = lang.and_then(language_label);
+    let title = title.and_then(clean_menu_label);
+    match (lang, title) {
+        (Some(lang), Some(title)) => {
+            if title.eq_ignore_ascii_case(&lang) {
+                Some(lang)
+            } else {
+                clean_menu_label(&format!("{lang} — {title}"))
+            }
+        }
+        (Some(lang), None) => Some(lang),
+        (None, title) => title,
+    }
+}
+
+/// Nom de fichier propre depuis un chemin local ou une URL :
+/// dernier composant (séparateurs `/` et `\\`), requête/fragment
+/// d'URL retirés, extension média retirée, `.`/`_` du nom
+/// remplacés par des espaces. `None` si rien d'affichable.
+pub fn file_menu_label(path: &str) -> Option<String> {
+    let without_query = path
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(path)
+        .trim_end_matches(['/', '\\']);
+    let name = without_query
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(without_query);
+    // Seule une extension média/sous-titres connue est retirée :
+    // « Film.2024 » garde son année, « Film.mkv » devient « Film ».
+    const EXTENSIONS: [&str; 24] = [
+        "mkv", "mp4", "m4v", "avi", "mov", "webm", "mpg", "mpeg", "ts", "m2ts",
+        "wmv", "flv", "mp3", "flac", "ogg", "oga", "m4a", "wav", "opus", "aac",
+        "srt", "ass", "ssa", "vtt",
+    ];
+    let stem = match name.rsplit_once('.') {
+        Some((stem, ext))
+            if !stem.is_empty() && EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()) =>
+        {
+            stem
+        }
+        _ => name,
+    };
+    clean_menu_label(&stem.replace(['.', '_'], " "))
+}
+
+/// Libellé d'un média récent ou d'un élément de playlist : le
+/// titre réel s'il existe et n'est pas simplement le nom de
+/// fichier brut, sinon le nom de fichier propre dérivé du
+/// chemin, sinon le titre nettoyé, sinon `None`.
+pub fn media_menu_label(path: &str, title: Option<&str>) -> Option<String> {
+    let file_name = path
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path);
+    if let Some(title) = title.and_then(clean_menu_label) {
+        if title != file_name {
+            return Some(title);
+        }
+    }
+    file_menu_label(path).or_else(|| title.and_then(clean_menu_label))
+}
+
+/// Sous-menu dynamique (pistes, chapitres, éléments…) : libellé
+/// réel injecté quand il existe, repli générique numéroté sinon,
+/// coche sur l'indice courant, placeholder grisé si vide. Les
+/// libellés identiques au sein du sous-menu sont distingués par
+/// un suffixe « (1) », « (2) »… pour rester différenciables.
 fn numbered(
     id_prefix: &str,
     label_prefix: &str,
     empty_label: &str,
     count: usize,
     current: Option<usize>,
+    labels: &[Option<String>],
 ) -> Vec<MenuItem> {
     if count == 0 {
         return vec![MenuItem::new(&format!("{id_prefix}.aucun"), empty_label).enabled(false)];
     }
-    (0..count)
+    let bases: Vec<String> = (0..count)
         .map(|index| {
-            MenuItem::new(
-                &format!("{id_prefix}.{}", index + 1),
-                format!("{label_prefix} {}", index + 1),
-            )
-            .checked(current == Some(index))
+            labels
+                .get(index)
+                .and_then(|label| label.as_deref())
+                .and_then(clean_menu_label)
+                .unwrap_or_else(|| format!("{label_prefix} {}", index + 1))
+        })
+        .collect();
+    let mut seen: Vec<(String, usize)> = Vec::new();
+    bases
+        .iter()
+        .enumerate()
+        .map(|(index, base)| {
+            let key = base.to_lowercase();
+            let total = bases.iter().filter(|b| b.to_lowercase() == key).count();
+            let label = if total > 1 {
+                let occurrence = seen
+                    .iter_mut()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, n)| {
+                        *n += 1;
+                        *n
+                    })
+                    .unwrap_or_else(|| {
+                        seen.push((key, 1));
+                        1
+                    });
+                let suffix = format!(" ({occurrence})");
+                let keep = MAX_MENU_LABEL_CHARS.saturating_sub(suffix.chars().count());
+                format!("{}{suffix}", truncate_label(base, keep))
+            } else {
+                base.clone()
+            };
+            MenuItem::new(&format!("{id_prefix}.{}", index + 1), label)
+                .checked(current == Some(index))
         })
         .collect()
 }
@@ -370,10 +786,13 @@ fn menu_pandia() -> Menu {
         "Pandia",
         vec![
             MenuItem::new("pandia.a_propos", "À propos de Pandia"),
+            // Canal de mise à jour non configuré : grisé honnêtement
+            // (registre actions.rs), pas de fausse vérification.
             MenuItem::new(
                 "pandia.mises_a_jour",
                 "Rechercher des mises à jour…",
-            ),
+            )
+            .enabled(false),
             MenuItem::separator("pandia.sep.1"),
             MenuItem::new("pandia.preferences", "Préférences…").shortcut("Ctrl+,"),
             MenuItem::separator("pandia.sep.2"),
@@ -402,6 +821,7 @@ fn menu_fichier(ctx: &MenuContext) -> Menu {
         "Aucun élément récent",
         ctx.recent_count,
         None,
+        &ctx.recent_labels,
     );
     // Les récents sont des actions, pas des choix : pas de coche.
     for item in &mut recents {
@@ -442,11 +862,13 @@ fn menu_fichier(ctx: &MenuContext) -> Menu {
                 "Afficher le fichier actuel dans l’Explorateur",
             )
             .enabled(media),
+            // Pas de corbeille ni de confirmation branchées :
+            // suppression définitive refusée, grisé honnêtement.
             MenuItem::new(
                 "fichier.supprimer",
                 "Supprimer le fichier en cours",
             )
-            .enabled(media),
+            .enabled(false),
             MenuItem::new(
                 "fichier.sauvegarder_playlist",
                 "Sauvegarder la liste de lecture en cours…",
@@ -579,6 +1001,7 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
                     "Aucun élément",
                     ctx.playlist_count,
                     ctx.current_playlist_index,
+                    &ctx.playlist_labels,
                 )),
             MenuItem::separator("lecture.sep.6"),
             MenuItem::new("lecture.fichier_suivant", "Fichier suivant")
@@ -600,6 +1023,7 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
                     "Aucun chapitre",
                     ctx.chapter_count,
                     ctx.current_chapter_index,
+                    &ctx.chapter_labels,
                 )),
             MenuItem::separator("lecture.sep.8"),
             MenuItem::new("lecture.chapitre_suivant", "Chapitre suivant")
@@ -631,10 +1055,9 @@ fn menu_video(ctx: &MenuContext, media: bool) -> Menu {
             .enabled(media)
             .checked(ctx.crop == crop_of(slug))
     }));
+    // Pas d'éditeur de rognage personnalisé : grisé honnêtement.
     rognages.push(
-        MenuItem::new("video.rognage.personnalise", "Personnalisé…")
-            .enabled(media)
-            .checked(ctx.crop == Crop::Custom),
+        MenuItem::new("video.rognage.personnalise", "Personnalisé…").enabled(false),
     );
     let rotations = [
         ("0", "0°", Rotation::Deg0),
@@ -666,6 +1089,7 @@ fn menu_video(ctx: &MenuContext, media: bool) -> Menu {
                     "Aucune piste vidéo",
                     ctx.video_track_count,
                     ctx.current_video_track,
+                    &ctx.video_track_labels,
                 )),
             MenuItem::separator("video.sep.2"),
             MenuItem::new("video.taille_moitie", "Taille moitiée").enabled(media),
@@ -684,12 +1108,12 @@ fn menu_video(ctx: &MenuContext, media: bool) -> Menu {
                 .checked(ctx.fullscreen),
             MenuItem::new("video.flotter", "Flotter au-dessus")
                 .checked(ctx.always_on_top),
+            // Verrou de ratio non fourni par la fenêtre actuelle.
             MenuItem::new(
                 "video.verrouiller_aspect",
                 "Verrouiller l’aspect de la fenêtre",
             )
-            .enabled(media)
-            .checked(ctx.lock_aspect),
+            .enabled(false),
             // Live Text est propre à macOS : présent, grisé honnêtement.
             MenuItem::new("video.texte_temps_reel", "Texte en temps réel")
                 .enabled(false),
@@ -723,9 +1147,8 @@ fn menu_video(ctx: &MenuContext, media: bool) -> Menu {
             MenuItem::new("video.desentrelacer", "Désentrelacer")
                 .enabled(media)
                 .checked(ctx.deinterlace),
-            MenuItem::new("video.delogo", "Delogo")
-                .enabled(media)
-                .checked(ctx.delogo),
+            // Delogo sans éditeur de zone : grisé honnêtement.
+            MenuItem::new("video.delogo", "Delogo").enabled(false),
             MenuItem::separator("video.sep.7"),
             MenuItem::new("video.filtres", "Filtres vidéo…")
                 .shortcut("Maj+Ctrl+F")
@@ -774,6 +1197,7 @@ fn menu_audio(ctx: &MenuContext, media: bool) -> Menu {
                     "Aucune piste audio",
                     ctx.audio_track_count,
                     ctx.current_audio_track,
+                    &ctx.audio_track_labels,
                 )),
             MenuItem::new(
                 "audio.piste_externe",
@@ -862,6 +1286,7 @@ fn menu_sous_titres(ctx: &MenuContext, media: bool) -> Menu {
         "Aucune piste de sous-titres",
         ctx.subtitle_track_count,
         ctx.current_subtitle_track,
+        &ctx.subtitle_track_labels,
     ));
     if ctx.subtitle_track_count == 0 {
         // Pas de placeholder en double : <Aucune> suffit.
@@ -870,18 +1295,23 @@ fn menu_sous_titres(ctx: &MenuContext, media: bool) -> Menu {
     let mut secondaires = vec![
         MenuItem::new("sous_titres.secondaire.aucune", "<Aucune>")
             .enabled(has_subtitles)
-            .checked(true),
+            .checked(ctx.current_secondary_subtitle_track.is_none()),
     ];
-    secondaires.extend(
-        (0..ctx.subtitle_track_count).map(|index| {
-            MenuItem::new(
-                &format!("sous_titres.secondaire.{}", index + 1),
-                format!("Piste {}", index + 1),
+    if ctx.subtitle_track_count > 0 {
+        // Mêmes libellés réels que la piste principale.
+        secondaires.extend(
+            numbered(
+                "sous_titres.secondaire",
+                "Piste",
+                "Aucune piste de sous-titres",
+                ctx.subtitle_track_count,
+                ctx.current_secondary_subtitle_track,
+                &ctx.subtitle_track_labels,
             )
-            .enabled(has_subtitles)
-            .checked(false)
-        }),
-    );
+            .into_iter()
+            .map(|item| item.enabled(has_subtitles)),
+        );
+    }
     Menu::new(
         "sous_titres",
         "Sous-titres",
@@ -947,16 +1377,18 @@ fn menu_sous_titres(ctx: &MenuContext, media: bool) -> Menu {
                 .submenu(vec![
                     MenuItem::new("sous_titres.encodage.auto", "Auto")
                         .enabled(has_subtitles)
-                        .checked(true),
+                        .checked(ctx.subtitle_encoding == SubtitleEncoding::Auto),
                     MenuItem::new("sous_titres.encodage.utf8", "UTF-8")
                         .enabled(has_subtitles)
-                        .checked(false),
+                        .checked(ctx.subtitle_encoding == SubtitleEncoding::Utf8),
                     MenuItem::new(
                         "sous_titres.encodage.windows1252",
                         "Windows-1252",
                     )
                     .enabled(has_subtitles)
-                    .checked(false),
+                    .checked(
+                        ctx.subtitle_encoding == SubtitleEncoding::Windows1252,
+                    ),
                 ]),
             MenuItem::separator("sous_titres.sep.4"),
             MenuItem::new("sous_titres.taille_augmenter", "Augmenter la taille")
@@ -1059,8 +1491,10 @@ fn menu_aide() -> Menu {
                 "Points forts de cette version",
             ),
             MenuItem::separator("aide.sep.2"),
-            MenuItem::new("aide.github", "GitHub"),
-            MenuItem::new("aide.site", "Site internet"),
+            // Aucun dépôt ni site publics : grisés honnêtement,
+            // pas de fausse adresse.
+            MenuItem::new("aide.github", "GitHub").enabled(false),
+            MenuItem::new("aide.site", "Site internet").enabled(false),
         ],
     )
 }
@@ -1274,6 +1708,342 @@ mod tests {
         // Hors périmètre aussi : sous-titres en ligne, Live Text.
         assert!(!item(&menus, "sous_titres.chercher_en_ligne").enabled);
         assert!(!item(&menus, "video.texte_temps_reel").enabled);
+    }
+
+    #[test]
+    fn grises_honnetes_et_coches_secondaire_encodage() {
+        // Zéro action morte : ces entrées restent grisées même
+        // avec un média complet (raisons dans actions.rs).
+        let mut ctx = media_ctx();
+        ctx.current_secondary_subtitle_track = Some(1);
+        ctx.subtitle_encoding = SubtitleEncoding::Windows1252;
+        let menus = build_menus(&ctx);
+        for id in [
+            "pandia.mises_a_jour",
+            "fichier.supprimer",
+            "video.delogo",
+            "video.verrouiller_aspect",
+            "video.rognage.personnalise",
+            "aide.github",
+            "aide.site",
+        ] {
+            assert!(!item(&menus, id).enabled, "{id} devrait rester grisé");
+        }
+        assert_eq!(
+            item(&menus, "sous_titres.secondaire.2").checked,
+            Some(true)
+        );
+        assert_eq!(
+            item(&menus, "sous_titres.secondaire.aucune").checked,
+            Some(false)
+        );
+        assert_eq!(
+            item(&menus, "sous_titres.encodage.windows1252").checked,
+            Some(true)
+        );
+        assert_eq!(
+            item(&menus, "sous_titres.encodage.auto").checked,
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn libelles_reels_injectes_partout() {
+        let mut ctx = media_ctx();
+        ctx.recent_count = 2;
+        ctx.recent_labels = vec![
+            media_menu_label(r"D:\Films\Mon_Film.2024.mkv", Some("Mon_Film.2024.mkv")),
+            media_menu_label("/home/x/Autre.mp4", Some("Titre réel")),
+        ];
+        ctx.playlist_labels = vec![
+            media_menu_label("/x/Episode_01.mkv", Some("Episode_01.mkv")),
+            media_menu_label("/x/ep2.mkv", Some("Le retour")),
+            None,
+        ];
+        ctx.chapter_labels = vec![
+            Some("Ouverture".into()),
+            None,
+            Some("  ".into()),
+            Some("Final".into()),
+        ];
+        ctx.video_track_labels = vec![track_menu_label(None, Some("HEVC 2160p"))];
+        ctx.audio_track_labels = vec![
+            track_menu_label(Some("fra"), Some("TrueHD 7.1")),
+            track_menu_label(Some("eng"), None),
+        ];
+        ctx.subtitle_track_labels = vec![
+            track_menu_label(Some("fr"), Some("Forcés")),
+            track_menu_label(Some("en"), Some("SDH")),
+        ];
+        let menus = build_menus(&ctx);
+        assert_eq!(item(&menus, "fichier.recent.1").label, "Mon Film 2024");
+        assert_eq!(item(&menus, "fichier.recent.2").label, "Titre réel");
+        assert_eq!(item(&menus, "lecture.playlist.1").label, "Episode 01");
+        assert_eq!(item(&menus, "lecture.playlist.2").label, "Le retour");
+        // Repli générique seulement si titre absent/vide.
+        assert_eq!(item(&menus, "lecture.playlist.3").label, "Élément 3");
+        assert_eq!(item(&menus, "lecture.chapitres.1").label, "Ouverture");
+        assert_eq!(item(&menus, "lecture.chapitres.2").label, "Chapitre 2");
+        assert_eq!(item(&menus, "lecture.chapitres.3").label, "Chapitre 3");
+        assert_eq!(item(&menus, "lecture.chapitres.4").label, "Final");
+        assert_eq!(item(&menus, "video.piste.1").label, "HEVC 2160p");
+        assert_eq!(item(&menus, "audio.piste.1").label, "Français — TrueHD 7.1");
+        assert_eq!(item(&menus, "audio.piste.2").label, "Anglais");
+        assert_eq!(item(&menus, "sous_titres.piste.1").label, "Français — Forcés");
+        assert_eq!(item(&menus, "sous_titres.piste.2").label, "Anglais — SDH");
+        // Le secondaire réutilise les mêmes libellés réels.
+        assert_eq!(
+            item(&menus, "sous_titres.secondaire.1").label,
+            "Français — Forcés"
+        );
+        assert_eq!(
+            item(&menus, "sous_titres.secondaire.2").label,
+            "Anglais — SDH"
+        );
+    }
+
+    #[test]
+    fn repli_generique_sans_titres() {
+        // Aucun libellé injecté : comportement historique inchangé.
+        let mut ctx = media_ctx();
+        ctx.recent_count = 1;
+        let menus = build_menus(&ctx);
+        assert_eq!(item(&menus, "fichier.recent.1").label, "Élément récent 1");
+        assert_eq!(item(&menus, "lecture.playlist.1").label, "Élément 1");
+        assert_eq!(item(&menus, "lecture.chapitres.1").label, "Chapitre 1");
+        assert_eq!(item(&menus, "video.piste.1").label, "Piste 1");
+        assert_eq!(item(&menus, "audio.piste.2").label, "Piste 2");
+        assert_eq!(item(&menus, "sous_titres.secondaire.1").label, "Piste 1");
+        // Libellés plus courts que le compteur : repli sur le reste.
+        ctx.audio_track_labels = vec![Some("Français".into())];
+        let menus = build_menus(&ctx);
+        assert_eq!(item(&menus, "audio.piste.1").label, "Français");
+        assert_eq!(item(&menus, "audio.piste.2").label, "Piste 2");
+        // Langue indéterminée / titre vide = absence.
+        assert_eq!(track_menu_label(Some("und"), Some("  ")), None);
+        assert_eq!(track_menu_label(None, None), None);
+        assert_eq!(
+            track_menu_label(Some("fra"), Some("français")),
+            Some("Français".to_string()),
+            "pas de doublon langue/titre"
+        );
+    }
+
+    #[test]
+    fn doublons_distingues_et_longueur_bornee() {
+        let mut ctx = media_ctx();
+        ctx.audio_track_count = 3;
+        ctx.audio_track_labels = vec![
+            track_menu_label(Some("fra"), None),
+            track_menu_label(Some("fr"), None),
+            track_menu_label(Some("eng"), None),
+        ];
+        ctx.chapter_count = 2;
+        let long = "Chapitre ".repeat(30);
+        ctx.chapter_labels = vec![Some(long.clone()), Some(long)];
+        let menus = build_menus(&ctx);
+        assert_eq!(item(&menus, "audio.piste.1").label, "Français (1)");
+        assert_eq!(item(&menus, "audio.piste.2").label, "Français (2)");
+        assert_eq!(item(&menus, "audio.piste.3").label, "Anglais");
+        for id in ["lecture.chapitres.1", "lecture.chapitres.2"] {
+            let label = &item(&menus, id).label;
+            assert!(
+                label.chars().count() <= MAX_MENU_LABEL_CHARS,
+                "{id} borné : {label}"
+            );
+        }
+        assert!(item(&menus, "lecture.chapitres.1").label.ends_with(" (1)"));
+        assert!(item(&menus, "lecture.chapitres.2").label.ends_with(" (2)"));
+    }
+
+    #[test]
+    fn nettoyage_libelles_externes() {
+        // Contrôles, sauts de ligne et marques de direction
+        // neutralisés ; blancs réduits ; longueur bornée.
+        assert_eq!(
+            clean_menu_label("  Titre\navec\tcontrôles\u{202e} inversé  ").as_deref(),
+            Some("Titre avec contrôles inversé")
+        );
+        assert_eq!(clean_menu_label(" \n\t "), None);
+        let long = clean_menu_label(&"é".repeat(200)).unwrap();
+        assert_eq!(long.chars().count(), MAX_MENU_LABEL_CHARS);
+        assert!(long.ends_with('…'));
+        // Nom de fichier propre : chemins Windows/URL, extension
+        // média retirée, année conservée.
+        assert_eq!(
+            file_menu_label(r"D:\Films\Mon.Film.2024.1080p.mkv").as_deref(),
+            Some("Mon Film 2024 1080p")
+        );
+        assert_eq!(
+            file_menu_label("https://exemple.test/a/Bande_annonce.mp4?x=1").as_deref(),
+            Some("Bande annonce")
+        );
+        assert_eq!(file_menu_label("Film.2024").as_deref(), Some("Film 2024"));
+        assert_eq!(file_menu_label("/"), None);
+        assert_eq!(
+            media_menu_label("/x/film.mkv", Some("")).as_deref(),
+            Some("film")
+        );
+    }
+
+    #[test]
+    fn table_langues_couverture_et_coherence() {
+        // Couverture large exigée : au moins 60 langues.
+        assert!(
+            LANGUAGES.len() >= 60,
+            "table trop petite : {}",
+            LANGUAGES.len()
+        );
+        // Aucun code en double (sinon la première entrée gagne en
+        // silence), codes courts en minuscules ASCII, et chaque
+        // code de la table se reconnaît lui-même.
+        let mut seen = HashSet::new();
+        for (codes, name) in LANGUAGES {
+            assert!(!name.is_empty());
+            for code in *codes {
+                assert!(
+                    (2..=3).contains(&code.len())
+                        && code.bytes().all(|b| b.is_ascii_lowercase()),
+                    "code mal formé : {code}"
+                );
+                assert!(seen.insert(*code), "code en double : {code}");
+                assert_eq!(
+                    language_label(code).as_deref(),
+                    Some(*name),
+                    "code {code}"
+                );
+            }
+        }
+        // Chaque variante régionale vise une langue de la table et
+        // se reconnaît sous sa forme canonique.
+        for (key, name) in LANGUAGE_VARIANTS {
+            let primary = key.split('-').next().unwrap();
+            assert!(
+                LANGUAGES.iter().any(|(codes, _)| codes[0] == primary),
+                "variante orpheline : {key}"
+            );
+            assert_eq!(language_label(key).as_deref(), Some(*name), "{key}");
+        }
+    }
+
+    #[test]
+    fn langues_variantes_iso_et_casse() {
+        // ISO 639-1, 639-2/T et variantes bibliographiques 639-2/B
+        // d'une même langue donnent le même nom français.
+        for (codes, name) in [
+            (&["fr", "fra", "fre"][..], "Français"),
+            (&["en", "eng"][..], "Anglais"),
+            (&["de", "deu", "ger"][..], "Allemand"),
+            (&["nl", "nld", "dut"][..], "Néerlandais"),
+            (&["zh", "zho", "chi"][..], "Chinois"),
+            (&["cs", "ces", "cze"][..], "Tchèque"),
+            (&["el", "ell", "gre"][..], "Grec"),
+            (&["fa", "fas", "per"][..], "Persan"),
+            (&["ro", "ron", "rum"][..], "Roumain"),
+            (&["sk", "slk", "slo"][..], "Slovaque"),
+            (&["eu", "eus", "baq"][..], "Basque"),
+            (&["my", "mya", "bur"][..], "Birman"),
+            (&["ka", "kat", "geo"][..], "Géorgien"),
+            (&["hy", "hye", "arm"][..], "Arménien"),
+            (&["mk", "mkd", "mac"][..], "Macédonien"),
+            (&["ms", "msa", "may"][..], "Malais"),
+            (&["sq", "sqi", "alb"][..], "Albanais"),
+            (&["bo", "bod", "tib"][..], "Tibétain"),
+            (&["cy", "cym", "wel"][..], "Gallois"),
+            (&["is", "isl", "ice"][..], "Islandais"),
+            (&["mi", "mri", "mao"][..], "Maori"),
+            (&["he", "heb", "iw"][..], "Hébreu"),
+            (&["id", "ind", "in"][..], "Indonésien"),
+            (&["yi", "yid", "ji"][..], "Yiddish"),
+        ] {
+            for code in codes {
+                assert_eq!(language_label(code).as_deref(), Some(name), "{code}");
+            }
+        }
+        // Insensible à la casse, blancs autour tolérés.
+        assert_eq!(language_label("FRA").as_deref(), Some("Français"));
+        assert_eq!(language_label(" Fr ").as_deref(), Some("Français"));
+        assert_eq!(language_label("eNg").as_deref(), Some("Anglais"));
+        // Échantillon hors Europe (noms français).
+        for (code, name) in [
+            ("ja", "Japonais"),
+            ("kor", "Coréen"),
+            ("ara", "Arabe"),
+            ("hin", "Hindi"),
+            ("tha", "Thaï"),
+            ("vie", "Vietnamien"),
+            ("ukr", "Ukrainien"),
+            ("pol", "Polonais"),
+            ("tur", "Turc"),
+            ("swa", "Swahili"),
+            ("yue", "Cantonais"),
+            ("cmn", "Mandarin"),
+            ("nob", "Norvégien (bokmål)"),
+            ("nno", "Norvégien (nynorsk)"),
+            ("mul", "Langues multiples"),
+        ] {
+            assert_eq!(language_label(code).as_deref(), Some(name), "{code}");
+        }
+    }
+
+    #[test]
+    fn langues_suffixes_regionaux_et_repli() {
+        // Variantes régionales/d'écriture connues, quelle que soit
+        // la forme du code de base (639-1 ou 639-2) et la casse.
+        for (tag, name) in [
+            ("fr-FR", "Français (France)"),
+            ("fr-CA", "Français (Canada)"),
+            ("fra-CA", "Français (Canada)"),
+            ("fre-BE", "Français (Belgique)"),
+            ("pt-BR", "Portugais (Brésil)"),
+            ("por-BR", "Portugais (Brésil)"),
+            ("Pt-Br", "Portugais (Brésil)"),
+            ("pt-PT", "Portugais (Portugal)"),
+            ("en-US", "Anglais (États-Unis)"),
+            ("eng-GB", "Anglais (Royaume-Uni)"),
+            ("es-419", "Espagnol (Amérique latine)"),
+            ("spa-MX", "Espagnol (Mexique)"),
+            ("de-AT", "Allemand (Autriche)"),
+            ("zh-Hans", "Chinois simplifié"),
+            ("zho-Hant", "Chinois traditionnel"),
+            ("zh-TW", "Chinois traditionnel"),
+            ("sr-Latn", "Serbe (latin)"),
+            ("sr_Cyrl", "Serbe (cyrillique)"),
+            ("pt_BR", "Portugais (Brésil)"),
+            ("zh-Hans-CN", "Chinois simplifié"),
+        ] {
+            assert_eq!(language_label(tag).as_deref(), Some(name), "{tag}");
+        }
+        // Suffixe sans variante connue : langue de base, pas de
+        // région inventée. Modificateur @/. ignoré.
+        assert_eq!(language_label("it-IT").as_deref(), Some("Italien"));
+        assert_eq!(language_label("ja-JP").as_deref(), Some("Japonais"));
+        assert_eq!(language_label("fr-XX").as_deref(), Some("Français"));
+        assert_eq!(language_label("sr@latin").as_deref(), Some("Serbe"));
+        assert_eq!(language_label("fr.UTF-8").as_deref(), Some("Français"));
+        // Code inconnu : repli sur le code brut nettoyé, tel quel.
+        assert_eq!(language_label("xyz").as_deref(), Some("xyz"));
+        assert_eq!(language_label("xx-YY").as_deref(), Some("xx-YY"));
+        assert_eq!(language_label(" Klingon ").as_deref(), Some("Klingon"));
+        // Indéterminée / aucun contenu / vide = absence, y compris
+        // avec suffixe ou casse différente ; le titre seul reste.
+        for absent in ["und", "UND", "und-FR", "zxx", "", "  "] {
+            assert_eq!(language_label(absent), None, "{absent:?}");
+            assert_eq!(
+                track_menu_label(Some(absent), Some("Commentaire")),
+                Some("Commentaire".to_string()),
+                "{absent:?}"
+            );
+        }
+        // Intégration libellé de piste : variante + titre.
+        assert_eq!(
+            track_menu_label(Some("pt-BR"), Some("Dublado")),
+            Some("Portugais (Brésil) — Dublado".to_string())
+        );
+        assert_eq!(
+            track_menu_label(Some("xyz"), None),
+            Some("xyz".to_string())
+        );
     }
 
     #[test]

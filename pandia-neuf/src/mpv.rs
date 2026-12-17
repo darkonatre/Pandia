@@ -11,7 +11,7 @@
 //! refusée par la DLL est journalisée, jamais fatale : la
 //! stabilité prime sur l'effet.
 
-use crate::events::PlayerEvent;
+use crate::events::{EndFileReason, PlayerEvent};
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,6 +37,56 @@ const EV_FILE_LOADED: c_int = 8;
 const EV_END_FILE: c_int = 7;
 const EV_PROPERTY_CHANGE: c_int = 22;
 
+// mpv_end_file_reason (client.h). Pas de valeur 1 (retirée).
+const END_FILE_REASON_EOF: c_int = 0;
+const END_FILE_REASON_STOP: c_int = 2;
+const END_FILE_REASON_QUIT: c_int = 3;
+const END_FILE_REASON_ERROR: c_int = 4;
+const END_FILE_REASON_REDIRECT: c_int = 5;
+
+/// Propriétés observées (nom, format mpv). L'observation émet
+/// immédiatement la valeur courante : au démarrage,
+/// `playlist-pos` vaut -1 et `path` est indisponible (aucun
+/// événement Path émis, propriété sans valeur).
+const OBSERVED_PROPERTIES: &[(&str, c_int)] = &[
+    ("time-pos", FORMAT_DOUBLE),
+    ("duration", FORMAT_DOUBLE),
+    ("pause", FORMAT_FLAG),
+    ("volume", FORMAT_DOUBLE),
+    ("media-title", FORMAT_STRING),
+    ("path", FORMAT_STRING),
+    ("playlist-pos", FORMAT_INT64),
+    ("frame-drop-count", FORMAT_INT64),
+    ("speed", FORMAT_DOUBLE),
+];
+
+fn end_file_reason(code: c_int) -> EndFileReason {
+    match code {
+        END_FILE_REASON_EOF => EndFileReason::Eof,
+        END_FILE_REASON_STOP => EndFileReason::Stop,
+        END_FILE_REASON_QUIT => EndFileReason::Quit,
+        END_FILE_REASON_ERROR => EndFileReason::Error,
+        END_FILE_REASON_REDIRECT => EndFileReason::Redirect,
+        other => EndFileReason::Unknown(other),
+    }
+}
+
+/// Événements d'un `MPV_EVENT_END_FILE`. Erreur de lecture
+/// (`error < 0`, raison Error chez mpv) : l'`Error` historique
+/// d'abord, puis `EndFile(Error)`, pour ne pas casser le
+/// traitement d'erreur existant tout en signalant la fin.
+fn end_file_events(reason_code: c_int, error: c_int) -> Vec<PlayerEvent> {
+    let reason = end_file_reason(reason_code);
+    if error < 0 {
+        vec![
+            PlayerEvent::Error(format!("Lecture impossible (code libmpv {error})")),
+            PlayerEvent::EndFile(reason),
+        ]
+    } else {
+        vec![PlayerEvent::EndFile(reason)]
+    }
+}
+
 #[repr(C)]
 struct RenderParam { kind: c_int, data: *mut c_void }
 #[repr(C)]
@@ -58,6 +108,14 @@ struct MpvEventProperty {
     name: *const c_char,
     format: c_int,
     data: *mut c_void,
+}
+/// Début de `mpv_event_end_file` (client.h) : seuls `reason`
+/// et `error` sont lus, les champs playlist suivants ne nous
+/// servent pas (playlist-pos/path sont observés à part).
+#[repr(C)]
+struct MpvEventEndFile {
+    reason: c_int,
+    error: c_int,
 }
 
 type FnCreate = unsafe extern "C" fn() -> Handle;
@@ -352,13 +410,9 @@ impl Mpv {
     /// traduit en PlayerEvent, aucun polling. Se termine sur
     /// shutdown ou canal fermé.
     pub fn spawn_event_thread(&mut self, tx: SyncSender<PlayerEvent>) {
-        self.observe("time-pos", FORMAT_DOUBLE);
-        self.observe("duration", FORMAT_DOUBLE);
-        self.observe("pause", FORMAT_FLAG);
-        self.observe("volume", FORMAT_DOUBLE);
-        self.observe("media-title", FORMAT_STRING);
-        self.observe("frame-drop-count", FORMAT_INT64);
-        self.observe("speed", FORMAT_DOUBLE);
+        for (name, format) in OBSERVED_PROPERTIES {
+            self.observe(name, *format);
+        }
         let api = self.api.clone();
         let handle = self.handle as usize;
         let stopping = self.stopping.clone();
@@ -374,24 +428,29 @@ impl Mpv {
                     break;
                 }
                 let (id, data) = unsafe { ((*ev).event_id, (*ev).data) };
-                let out = match id {
+                // Au plus deux événements par événement mpv
+                // (Error + EndFile en cas d'erreur de lecture).
+                let mut out: [Option<PlayerEvent>; 2] = [None, None];
+                match id {
                     EV_SHUTDOWN => break,
-                    EV_FILE_LOADED => Some(PlayerEvent::FileLoaded),
+                    EV_FILE_LOADED => out[0] = Some(PlayerEvent::FileLoaded),
                     EV_END_FILE => {
-                        // mpv_event_end_file { reason, error, ... }
-                        let err = if data.is_null() { 0 } else {
-                            unsafe { *((data as *const c_int).add(1)) }
-                        };
-                        if err < 0 {
-                            Some(PlayerEvent::Error(format!(
-                                "Lecture impossible (code libmpv {err})")))
+                        let (reason, error) = if data.is_null() {
+                            (-1, 0)
                         } else {
-                            Some(PlayerEvent::EndFile)
-                        }
+                            let end = unsafe { &*(data as *const MpvEventEndFile) };
+                            (end.reason, end.error)
+                        };
+                        let mut evs = end_file_events(reason, error).into_iter();
+                        out[0] = evs.next();
+                        out[1] = evs.next();
                     }
                     EV_PROPERTY_CHANGE if !data.is_null() => {
                         let prop = unsafe { &*(data as *const MpvEventProperty) };
-                        if prop.data.is_null() {
+                        // data nul = propriété indisponible
+                        // (ex. path sans fichier chargé) : aucun
+                        // événement, pas de valeur de nettoyage.
+                        out[0] = if prop.data.is_null() {
                             None
                         } else {
                             let name = unsafe { std::ffi::CStr::from_ptr(prop.name) }
@@ -407,27 +466,32 @@ impl Mpv {
                                     Some(PlayerEvent::Speed(unsafe { *(prop.data as *const f64) })),
                                 ("frame-drop-count", FORMAT_INT64) =>
                                     Some(PlayerEvent::FrameDrops(unsafe { *(prop.data as *const i64) })),
+                                ("playlist-pos", FORMAT_INT64) =>
+                                    Some(PlayerEvent::PlaylistPos(unsafe { *(prop.data as *const i64) })),
                                 ("pause", FORMAT_FLAG) =>
                                     Some(PlayerEvent::Paused(unsafe { *(prop.data as *const c_int) } != 0)),
-                                ("media-title", FORMAT_STRING) => {
+                                ("media-title" | "path", FORMAT_STRING) => {
                                     let p = unsafe { *(prop.data as *const *const c_char) };
                                     if p.is_null() { None } else {
-                                        Some(PlayerEvent::Title(
-                                            unsafe { std::ffi::CStr::from_ptr(p) }
-                                                .to_string_lossy().into_owned(),
-                                        ))
+                                        let value = unsafe { std::ffi::CStr::from_ptr(p) }
+                                            .to_string_lossy().into_owned();
+                                        Some(if name == "path" {
+                                            PlayerEvent::Path(value)
+                                        } else {
+                                            PlayerEvent::Title(value)
+                                        })
                                     }
                                 }
                                 _ => None,
                             }
-                        }
+                        };
                     }
-                    _ => None,
-                };
-                if let Some(PlayerEvent::Speed(v)) = &out {
-                    speed_bits.store(v.to_bits(), Ordering::Release);
+                    _ => {}
                 }
-                if let Some(ev) = out {
+                for ev in out.into_iter().flatten() {
+                    if let PlayerEvent::Speed(v) = &ev {
+                        speed_bits.store(v.to_bits(), Ordering::Release);
+                    }
                     if ev.is_critical() {
                         // Critique jamais perdue : on réessaie
                         // jusqu'à place libre ou arrêt demandé
@@ -514,5 +578,48 @@ mod tests {
     fn candidats_ordonnes() {
         let c = lib_candidates();
         assert!(c.iter().any(|p| p.ends_with("libmpv-2.dll")));
+    }
+    #[test]
+    fn proprietes_playlist_observees() {
+        assert!(OBSERVED_PROPERTIES.contains(&("playlist-pos", FORMAT_INT64)));
+        assert!(OBSERVED_PROPERTIES.contains(&("path", FORMAT_STRING)));
+    }
+    #[test]
+    fn raisons_end_file() {
+        // Valeurs mpv_end_file_reason (client.h).
+        assert_eq!(end_file_reason(0), EndFileReason::Eof);
+        assert_eq!(end_file_reason(2), EndFileReason::Stop);
+        assert_eq!(end_file_reason(3), EndFileReason::Quit);
+        assert_eq!(end_file_reason(4), EndFileReason::Error);
+        assert_eq!(end_file_reason(5), EndFileReason::Redirect);
+        assert_eq!(end_file_reason(1), EndFileReason::Unknown(1));
+        assert_eq!(end_file_reason(-1), EndFileReason::Unknown(-1));
+        assert_eq!(end_file_reason(99), EndFileReason::Unknown(99));
+    }
+    #[test]
+    fn end_file_eof_contre_stop() {
+        assert_eq!(
+            end_file_events(END_FILE_REASON_EOF, 0),
+            vec![PlayerEvent::EndFile(EndFileReason::Eof)]
+        );
+        assert_eq!(
+            end_file_events(END_FILE_REASON_STOP, 0),
+            vec![PlayerEvent::EndFile(EndFileReason::Stop)]
+        );
+        assert_eq!(
+            end_file_events(END_FILE_REASON_REDIRECT, 0),
+            vec![PlayerEvent::EndFile(EndFileReason::Redirect)]
+        );
+    }
+    #[test]
+    fn end_file_erreur_garde_evenement_error() {
+        // Error explicatif d'abord (historique), puis la fin.
+        assert_eq!(
+            end_file_events(END_FILE_REASON_ERROR, -13),
+            vec![
+                PlayerEvent::Error("Lecture impossible (code libmpv -13)".into()),
+                PlayerEvent::EndFile(EndFileReason::Error),
+            ]
+        );
     }
 }

@@ -38,6 +38,19 @@ export component App inherits Window {
     in-out property <string> menu-title: "";
     in-out property <[string]> menu-items: [];
     in-out property <bool> mini-mode: false;
+    in-out property <float> sidebar-w: 360;
+    in-out property <bool> text-edit-open: false;
+    in-out property <string> text-edit-label: "";
+    in-out property <string> text-edit-value: "";
+    in-out property <bool> light-theme: false;
+    in-out property <bool> show-title: true;
+    in-out property <int> osc-position: 0;
+    in-out property <string> shortcut-play: "Espace";
+    in-out property <string> shortcut-fullscreen: "F";
+    in-out property <string> shortcut-mute: "M";
+    in-out property <string> shortcut-screenshot: "S";
+    in-out property <bool> hide-cursor: true;
+    in-out property <bool> lang-en: false;
     property <duration> fade-dur: root.animations-enabled ? 250ms : 0ms;
 
     callback open-file();
@@ -57,9 +70,38 @@ export component App inherits Window {
     callback menu-family(string);
     callback menu-item(int);
     callback close-panel();
+    callback text-edit-accepted(string);
+    callback video-click();
+    callback video-double-click();
+    callback video-scroll(float);
 
-    FocusScope {
+    fs := FocusScope {
+        width: parent.width; height: parent.height;
+        init => { self.focus(); }
         key-pressed(event) => {
+            if (root.text-edit-open || root.url-open) { return reject; }
+            // Raccourcis affichés dans les menus (Ctrl+…) : traités
+            // avant les touches simples pour ne pas les déclencher.
+            if (event.text == Key.F1) { root.key-action("help"); return accept; }
+            if (event.modifiers.control) {
+                if (event.text.to-lowercase() == "o") { root.key-action(event.modifiers.shift ? "open-new-window" : "open"); return accept; }
+                if (event.text.to-lowercase() == "q") { root.key-action("quit"); return accept; }
+                if (event.text.to-lowercase() == "w") { root.key-action("close"); return accept; }
+                if (event.text.to-lowercase() == "m") { root.key-action("minimize"); return accept; }
+                if (event.text.to-lowercase() == "i") { root.key-action("inspector"); return accept; }
+                if (event.text.to-lowercase() == "l") { root.key-action("logs"); return accept; }
+                if (event.text.to-lowercase() == "j") { root.key-action("goto"); return accept; }
+                if (event.text.to-lowercase() == "h") { root.key-action("history"); return accept; }
+                if (event.text.to-lowercase() == "s") { root.key-action("screenshot"); return accept; }
+                if (event.text.to-lowercase() == "f") { root.key-action(event.modifiers.shift ? "video-filters" : "fullscreen"); return accept; }
+                if (event.text.to-lowercase() == "g" && event.modifiers.shift) { root.key-action("audio-filters"); return accept; }
+                if (event.text == ",") { root.key-action("settings"); return accept; }
+                return reject;
+            }
+            if ((root.shortcut-play == "Espace" && event.text == " ") || event.text == root.shortcut-play) { root.key-action("pause"); return accept; }
+            if (event.text == root.shortcut-fullscreen || event.text == root.shortcut-fullscreen.to-lowercase()) { root.key-action("fullscreen"); return accept; }
+            if (event.text == root.shortcut-mute || event.text == root.shortcut-mute.to-lowercase()) { root.key-action("mute"); return accept; }
+            if (event.text == root.shortcut-screenshot || event.text == root.shortcut-screenshot.to-lowercase()) { root.key-action("screenshot"); return accept; }
             if (event.text == " ") { root.key-action("pause"); return accept; }
             if (event.text == "o" || event.text == "O") { root.key-action("open"); return accept; }
             if (event.text == "f" || event.text == "F") { root.key-action("fullscreen"); return accept; }
@@ -85,7 +127,7 @@ export component App inherits Window {
     // Rust), padding 32, en-tête icône 68 + titre 20 gras +
     // version 13, boutons Ouvrir à droite, récents lignes 32.
     if !root.has-media: Rectangle {
-        background: #10141c;
+        background: root.light-theme ? #f2f5fa : #10141c;
         border-width: root.drop-hover ? 3px : 0px;
         border-color: #3b9bff;
         VerticalLayout {
@@ -105,7 +147,7 @@ export component App inherits Window {
                     alignment: center;
                     spacing: 2px;
                     Text { text: "Pandia"; font-size: 20px; font-weight: 700; color: white; }
-                    Text { text: "Neuf 0.1.0 — façon IINA 1.5.2"; font-size: 13px; color: #93a3b8; }
+                    Text { text: root.lang-en ? "New 0.1.0 — IINA 1.5.2 style" : "Neuf 0.1.0 — façon IINA 1.5.2"; font-size: 13px; color: #93a3b8; }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 VerticalLayout {
@@ -114,14 +156,14 @@ export component App inherits Window {
                     Rectangle {
                         width: 170px; height: 32px; border-radius: 8px;
                         background: open-touch.pressed ? #2f86e0 : #3b9bff;
-                        Text { text: "Ouvrir un fichier…"; color: white; font-size: 13px; font-weight: 600;
+                        Text { text: root.lang-en ? "Open a file…" : "Ouvrir un fichier…"; color: white; font-size: 13px; font-weight: 600;
                                horizontal-alignment: center; vertical-alignment: center; }
                         open-touch := TouchArea { clicked => { root.open-file(); } }
                     }
                     Rectangle {
                         width: 170px; height: 32px; border-radius: 8px;
                         background: url-touch.has-hover ? #ffffff26 : #ffffff14;
-                        Text { text: "Ouvrir une adresse…"; color: white; font-size: 13px;
+                        Text { text: root.lang-en ? "Open a URL…" : "Ouvrir une adresse…"; color: white; font-size: 13px;
                                horizontal-alignment: center; vertical-alignment: center; }
                         url-touch := TouchArea { clicked => { root.url-open = true; } }
                     }
@@ -134,7 +176,7 @@ export component App inherits Window {
                        font-size: 13px; color: white; vertical-alignment: center; overflow: elide; }
                 resume-touch := TouchArea { clicked => { root.resume-last(); } }
             }
-            Text { text: "Récents"; font-size: 13px; font-weight: 700; color: #93a3b8; }
+            Text { text: root.lang-en ? "Recent" : "Récents"; font-size: 13px; font-weight: 700; color: #93a3b8; }
             Flickable {
                 vertical-stretch: 1;
                 content-height: root.recent-titles.length * 32px;
@@ -154,7 +196,7 @@ export component App inherits Window {
                 }
             }
             if root.recent-titles.length == 0: Text {
-                text: "Glissez un film ici, ou ouvrez un fichier.";
+                text: root.lang-en ? "Drop a movie here, or open a file." : "Glissez un film ici, ou ouvrez un fichier.";
                 font-size: 12px; color: #93a3b8; horizontal-alignment: center;
             }
             if root.notice != "": Text {
@@ -208,17 +250,19 @@ export component App inherits Window {
 
     // Clic vidéo = pause, survol = OSC visible
     if root.has-media: TouchArea {
+        mouse-cursor: root.hide-cursor && !root.osc-visible ? none : default;
         x: 0;
         y: 40px * root.k;
         width: parent.width;
         height: parent.height - 40px * root.k;
-        clicked => { root.toggle-pause(); }
-        double-clicked => { root.toggle-fullscreen(); }
+        clicked => { fs.focus(); root.video-click(); }
+        double-clicked => { root.video-double-click(); }
+        scroll-event(event) => { root.video-scroll(event.delta-y / 1px); return accept; }
         moved => { root.pointer-activity(); }
     }
 
     // Titre fin 40 × k, fondu 250 ms.
-    if root.has-media: Rectangle {
+    if root.has-media && root.show-title: Rectangle {
         x: 0;
         y: 0;
         width: parent.width;
@@ -251,7 +295,7 @@ export component App inherits Window {
         width: min(460px * root.k, parent.width - 32px);
         height: 67px * root.k;
         x: (parent.width - self.width) / 2;
-        y: parent.height * 0.9 - self.height;
+        y: root.osc-position == 2 ? 76px * root.k : root.osc-position == 1 ? parent.height - self.height - 12px * root.k : parent.height * 0.9 - self.height;
         border-radius: 12px * root.k;
         background: #10141cc7;
         border-width: 1px;
@@ -361,7 +405,7 @@ export component App inherits Window {
                         width: 5px * root.k; height: 18px * root.k;
                         border-radius: 1px; background: white;
                     }
-                    play-touch := TouchArea { clicked => { root.toggle-pause(); } }
+                    play-touch := TouchArea { clicked => { fs.focus(); root.toggle-pause(); } }
                 }
                 Rectangle {
                     width: 24px * root.k;
@@ -549,13 +593,13 @@ export component App inherits Window {
 
     // Barre de menus dans la fenêtre (adaptation Windows des
     // menus IINA : mêmes familles FR, coches/grisés côté Rust).
-    if root.has-media && root.osc-visible: Rectangle {
-        x: 0; y: 40px * root.k; width: parent.width; height: 28px * root.k;
+    if root.osc-visible: Rectangle {
+        x: 0; y: root.has-media ? 40px * root.k : 0px; width: parent.width; height: 28px * root.k;
         background: #10141c99;
         HorizontalLayout {
             x: 12px * root.k; spacing: 4px * root.k; alignment: start;
-            for fam in ["Pandia", "Fichier", "Lecture", "Vidéo", "Audio", "Sous-titres", "Fenêtre", "Aide"]: Rectangle {
-                width: 86px * root.k; height: parent.height; border-radius: 6px;
+            for fam in ["Pandia", "Fichier", "Édition", "Lecture", "Vidéo", "Audio", "Sous-titres", "Plugin", "Fenêtre", "Aide"]: Rectangle {
+                width: 76px * root.k; height: parent.height; border-radius: 6px;
                 background: fam-touch.has-hover ? #ffffff26 : transparent;
                 Text { text: fam; font-size: 12px * root.k; color: white;
                        horizontal-alignment: center; vertical-alignment: center; }
@@ -593,7 +637,7 @@ export component App inherits Window {
     // pilule, lignes 30/40, glissement 240 ms.
     if root.panel != 0: Rectangle {
         x: parent.width - self.width; y: 0;
-        width: min(360px * root.k, parent.width * 0.9);
+        width: min(root.sidebar-w * 1px * root.k, parent.width * 0.9);
         height: parent.height;
         background: #141a24f2;
         border-width: 1px; border-color: #ffffff2e;
@@ -638,8 +682,43 @@ export component App inherits Window {
         }
     }
 
+    if root.has-media && root.url-open: Rectangle {
+        background: #10141ce6;
+        VerticalLayout { alignment: center; spacing: 12px;
+            HorizontalLayout { alignment: center; Text { text: "Ouvrir une adresse"; font-size: 14px; font-weight: 700; color: white; } }
+            HorizontalLayout { alignment: center;
+                Rectangle { width: 420px; height: 36px; border-radius: 8px; background: #ffffff14; border-width: 1px; border-color: #3b9bff;
+                    url-input2 := TextInput { x: 10px; width: parent.width - 20px; font-size: 13px; color: white; vertical-alignment: center;
+                        accepted => { root.url-open = false; root.open-url(self.text); fs.focus(); } } } }
+            HorizontalLayout { alignment: center; spacing: 10px;
+                Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #ffffff14;
+                    Text { text: "Annuler"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { clicked => { root.url-open = false; fs.focus(); } } }
+                Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #3b9bff;
+                    Text { text: "Ouvrir"; color: white; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { clicked => { root.url-open = false; root.open-url(url-input2.text); fs.focus(); } } } }
+        }
+    }
+    if root.text-edit-open: Rectangle {
+        background: #10141ce6;
+        VerticalLayout { alignment: center; spacing: 12px;
+            HorizontalLayout { alignment: center; Text { text: root.text-edit-label; font-size: 14px; font-weight: 700; color: white; } }
+            HorizontalLayout { alignment: center;
+                Rectangle { width: 460px; height: 36px; border-radius: 8px; background: #ffffff14; border-width: 1px; border-color: #3b9bff;
+                    edit-input := TextInput { x: 10px; width: parent.width - 20px; text: root.text-edit-value; font-size: 13px; color: white; vertical-alignment: center;
+                        init => { self.focus(); self.select-all(); }
+                        accepted => { root.text-edit-open = false; root.text-edit-accepted(self.text); fs.focus(); } } } }
+            HorizontalLayout { alignment: center; spacing: 10px;
+                Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #ffffff14;
+                    Text { text: "Annuler"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { clicked => { root.text-edit-open = false; fs.focus(); } } }
+                Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #3b9bff;
+                    Text { text: "Valider"; color: white; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { clicked => { root.text-edit-open = false; root.text-edit-accepted(edit-input.text); fs.focus(); } } } }
+        }
+    }
     // Mesures prototype (coin bas-gauche, discret)
-    if root.metrics-line != "": Text {
+    if false && root.metrics-line != "": Text {
         x: 10px;
         y: parent.height - 22px;
         text: root.metrics-line;

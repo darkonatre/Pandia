@@ -61,3 +61,20 @@ lecture :
   Accueil 560×440 + récents/reprise, barre proportion IINA,
   OSD, fonctions de base ; menus, sidebars, réglages,
   musique/mini, installateur : pas encore.
+
+- 17 déc. 2026, base prouvée chez Redouane (accueil, MKV
+  image+son, play, seek, maximisé, plein écran/Échap ;
+  espace cassé) + morceaux gelés audités + corrections
+  locales (focus espace, sous-menus cascade, actions menus,
+  Fermer stop, OSD 3 s, métriques masquées) : **≈ 47 %**
+  (visuel 58, menus 45, fonctions 55, animations 35,
+  sidebars/réglages 40, musique/mini 30, install 35).
+  Non retesté sous Windows après corrections.
+- 17 déc. 2026 soir, réglages effet réel + édition texte +
+  playlist sync mpv/chaînage + PiP premier plan : **≈ 52 %**
+  (visuel 58, menus 45, fonctions 65, animations 35,
+  sidebars/réglages 60, musique/mini 40, install 35).
+  Non retesté Windows après ce morceau.
+- 17 déc. 2026 soir, menus zéro action morte + libellés
+  réels + langues : **≈ 54 %** (menus 45→55, reste
+  inchangé). Morceau noté 9,0/10 par le conseil.

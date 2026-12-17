@@ -8,6 +8,14 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — morceau menus 9/10 poussé pour test, 17 décembre 2026 17 h 52
+
+- **Note du morceau réalisé : 9,0/10** (conseil scopé qualité du code du morceau, aucun bloquant ; Gemini/Groq/Cohere/OpenRouter/Z.AI/Manus Lite à 9, NVIDIA 503 et Kilo timeout rôles couverts). **Ressemblance globale IINA : environ 54 %.** Règle Redouane : noter le morceau réalisé, pas le projet ; minimum 9/10 sinon ne pas présenter.
+- Base prouvée chez Redouane 15 h 58–16 h 55 : accueil, MKV image+son, play bouton, seek milieu, maximisé, plein écran double-clic + Échap. Défaut espace corrigé localement (focus), à retester.
+- Morceau poussé : zéro action de menu morte (250 ids, 137 feuilles activables branchées, 42 grisées raisonnées), libellés réels pistes/chapitres/récents/playlist, langues 140/297 codes, sous-menus cascade, réglages à effet réel + persistance, édition texte, playlist synchronisée mpv + chaînage, PiP premier plan. **129 tests verts, 0 warning, check Windows OK.**
+- Push autorisé par Redouane le 17 décembre 2026 à 17 h 52 pour test chez lui, tête avant `c25e2bdbe470cd81a36fa43d613ad3466cc5b922` vérifiée. Ancien Pandia intact, aucune suppression. Dans le dépôt, panda de `pandia-neuf/ui/app.slint` pointe vers `../../rust/assets/panda_transparent.png` (voie prouvée, binaire local non poussable en snapshot texte).
+- Test chez lui une question à la fois : espace, menus, réglages, playlist, mini. Exécution Windows de ce morceau non prouvée avant ce test.
+
 ## Lecteur neuf façon IINA — début poussé pour test, exception 17 décembre 2026 15 h 09
 
 - Redouane a décidé de repartir de zéro (14 h 02-14 h 05) : lecteur neuf copiant IINA 1.5.2 au maximum, **seuls bleu Pandia + panda détouré gardés**, ancien Pandia et tous les anciens de côté en secours, suppression seulement quand le neuf marchera vraiment chez lui et avec son accord. Aucune limite RAM/CPU (14 h 23, 32 Go RAM + RTX 3070), optimisation à la fin du projet. Priorité absolue ressemblance IINA dernière version, viser 99,9 % global (menus, lancement, installation, mises à jour), % de ressemblance annoncé à chaque push, jamais gonflé.

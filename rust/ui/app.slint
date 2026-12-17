@@ -40,12 +40,12 @@ global Design {
     out property <length> radius-surface: 16px * ui-scale;
     out property <length> panel-width: 360px * ui-scale;
     out property <length> titlebar-height: 40px * ui-scale;
-    out property <length> pill-width: 460px * ui-scale;
-    out property <length> pill-height: 67px * ui-scale;
-    out property <length> pill-radius: 12px * ui-scale;
-    out property <length> pill-button: 24px * ui-scale;
-    out property <length> pill-disc: 24px * ui-scale;
-    out property <length> pill-seek: 24px * ui-scale;
+    out property <length> pill-width: 724px * ui-scale;
+    out property <length> pill-height: 104px * ui-scale;
+    out property <length> pill-radius: 18px * ui-scale;
+    out property <length> pill-button: 36px * ui-scale;
+    out property <length> pill-disc: 48px * ui-scale;
+    out property <length> pill-seek: 36px * ui-scale;
     out property <length> radius-pill-button: 8px * ui-scale;
     out property <length> menu-width: 340px * ui-scale;
     out property <length> menu-row: 32px * ui-scale;
@@ -101,6 +101,9 @@ component Icon inherits Rectangle {
         kind == "repeat" ? "M17 2.5l3.5 3.5L17 9.5M20.5 6H8a4 4 0 0 0-4 4v1M7 21.5L3.5 18 7 14.5M3.5 18H16a4 4 0 0 0 4-4v-1" :
         kind == "shuffle" ? "M3 6h4l10 12h4M21 6h-4l-2.5 3M3 18h4l2.5-3M17.5 15L21 18" :
         kind == "photo" ? "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M9 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z" :
+        kind == "pip" ? "M3.5 5.5h17v13h-17zM12.5 12.5h6v4.5h-6z" :
+        kind == "subtitles" ? "M3.5 5.5h17v13h-17zM6.5 15.5h4M12.5 15.5h5M6.5 11.5h7" :
+        kind == "info" ? "M12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM12 11v5M12 7.8v.2" :
         kind == "gear" ? "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 3.5v2.6M12 17.9v2.6M3.5 12h2.6M17.9 12h2.6M6 6l1.8 1.8M16.2 16.2L18 18M18 6l-1.8 1.8M7.8 16.2L6 18" :
         "M0 0";
     Path {
@@ -1350,9 +1353,15 @@ export component AppWindow inherits Window {
     // (OSCFloatingView/OSCView), échelle 1 dès 492 de fenêtre.
     // En dessous seulement, compression proportionnelle comme
     // IINA (min 200) pour ne pas déborder la petite fenêtre.
+    // Plancher compact 0,8 : sous 756 px les cibles ne
+    // descendent plus (boutons 28,8), la barre prend la
+    // largeur disponible et, sous 520 px, curseur volume
+    // et groupe droite se retirent (mute/centre/progression
+    // restent, aucun débordement ni recouvrement).
     private property <float> pill-scale:
-        min(1, (root.width - 32px * Design.ui-scale) / Design.pill-width);
-    private property <length> pill-w: Design.pill-width * root.pill-scale;
+        clamp((root.width - 32px * Design.ui-scale) / Design.pill-width, 0.8, 1);
+    private property <length> pill-w:
+        min(Design.pill-width, root.width - 32px * Design.ui-scale);
     private property <length> pill-h: Design.pill-height * root.pill-scale;
     private property <length> pill-x:
         clamp((root.width - root.pill-w) / 2,
@@ -1367,28 +1376,28 @@ export component AppWindow inherits Window {
     private property <length> pill-disc-size: Design.pill-disc * root.pill-scale;
     private property <length> pill-seek-size: Design.pill-seek * root.pill-scale;
     // Centre IINA : boutons 24, écarts 20, groupe 112.
-    private property <length> pill-centre-gap: 20px * Design.ui-scale * root.pill-scale;
+    private property <length> pill-centre-gap: 28px * Design.ui-scale * root.pill-scale;
     private property <length> pill-centre-w:
         root.pill-seek-size * 2 + root.pill-disc-size + root.pill-centre-gap * 2;
     // Volume IINA : bouton 24 + écart 4 + curseur 70 + trailing 6.
-    private property <length> pill-vol-w: 70px * Design.ui-scale * root.pill-scale;
+    private property <length> pill-vol-w: 150px * Design.ui-scale * root.pill-scale;
     private property <length> pill-left-w:
-        root.pill-btn + 10px * Design.ui-scale * root.pill-scale + root.pill-vol-w;
+        root.pill-btn + 12px * Design.ui-scale * root.pill-scale + root.pill-vol-w;
     // Outils IINA : boutons 24, écart 0.
-    private property <length> pill-right-gap: 0px;
+    private property <length> pill-right-gap: 14px * Design.ui-scale * root.pill-scale;
     private property <length> pill-right-w:
-        ((root.next-episode-visible || root.music-mode)
-            ? root.pill-btn : 0px)
-        + root.pill-btn * 2;
+        root.pill-btn * 3 + root.pill-right-gap * 2
+        + (!root.music-mode && root.next-episode-visible
+            ? root.pill-btn + root.pill-right-gap : 0px);
     // Glyphes outils 14 medium, centre 20/24 (voir instances).
-    private property <length> pill-icon: 14px * Design.ui-scale * root.pill-scale;
+    private property <length> pill-icon: 30px * Design.ui-scale * root.pill-scale;
     // Temps IINA : 12 regular mono, réserve min 46, écarts 2.
     private property <length> pill-time-w:
-        (root.duration >= 3600 ? 58px * Design.ui-scale : 46px * Design.ui-scale) * root.pill-scale;
+        (root.duration >= 3600 ? 68px * Design.ui-scale : 54px * Design.ui-scale) * root.pill-scale;
     private property <length> pill-seek-slider-w:
-        root.pill-w - 16px * Design.ui-scale * root.pill-scale - root.pill-time-w * 2 - 4px * Design.ui-scale * root.pill-scale;
+        root.pill-w - 32px * Design.ui-scale * root.pill-scale - root.pill-time-w * 2 - 12px * Design.ui-scale * root.pill-scale;
     private property <length> pill-track-x:
-        10px * Design.ui-scale * root.pill-scale + root.pill-time-w + 8px * Design.ui-scale * root.pill-scale;
+        16px * Design.ui-scale * root.pill-scale + root.pill-time-w + 6px * Design.ui-scale * root.pill-scale;
 
     callback open-file;
     callback play-pause;
@@ -1964,7 +1973,7 @@ export component AppWindow inherits Window {
                             hover-id: "seek"; blue: true;
                             horizontal-stretch: 1; height: 17px * Design.ui-scale;
                             track-height: 3px * Design.ui-scale; thumb-diameter: 11px * Design.ui-scale;
-                            drag-label-y: -54px * Design.ui-scale;
+                            drag-label-y: -70px * Design.ui-scale;
                             ratio <=> root.seek-ratio;
                             dragging <=> root.seek-thumb-dragging;
                             drag-label: root.fmt(self.ratio * root.duration);
@@ -1984,7 +1993,9 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Barre flottante 460x67 (0.5.3, cotation IINA
+            // Barre de rêve 724x104 base (0.8.2, image Redouane
+            // ~48 % largeur fenêtre, 920x132 à k=1,27 en 1920) ;
+            // remplace la barre 460x67 IINA (0.5.3, cotation
             // adaptée, docs/COTATION_IINA.md), commune film et
             // musique depuis 0.7.9 : contrôles en haut,
             // progression fine en bas, centre absolu symétrique
@@ -2024,11 +2035,11 @@ export component AppWindow inherits Window {
                 }
                 // Rangée contrôles : y 6, hauteur 34.
                 HorizontalLayout {
-                    x: 16px * Design.ui-scale * root.pill-scale; y: 14px * Design.ui-scale * root.pill-scale;
-                    width: root.pill-left-w; height: 24px * Design.ui-scale * root.pill-scale; spacing: 4px * Design.ui-scale * root.pill-scale;
+                    x: 24px * Design.ui-scale * root.pill-scale; y: 20px * Design.ui-scale * root.pill-scale;
+                    width: root.pill-left-w; height: 40px * Design.ui-scale * root.pill-scale; spacing: 4px * Design.ui-scale * root.pill-scale;
                     PillButton {
                         icon: root.muted || root.volume == 0 ? "mute" : "volume";
-                        hover-id: "mute"; icon-size: 13px * Design.ui-scale * root.pill-scale;
+                        hover-id: "mute"; icon-size: 32px * Design.ui-scale * root.pill-scale;
                         width: root.pill-btn; height: root.pill-btn;
                         tooltip-text: root.muted || root.volume == 0
                             ? "Rétablir le son (M)" : "Couper le son (M)";
@@ -2036,13 +2047,13 @@ export component AppWindow inherits Window {
                         y: (parent.height - self.height) / 2;
                         clicked => { root.toggle-mute(); }
                     }
-                    Rectangle {
-                        width: root.pill-vol-w; height: 24px * Design.ui-scale * root.pill-scale;
+                    if root.width >= 520px: Rectangle {
+                        width: root.pill-vol-w; height: 40px * Design.ui-scale * root.pill-scale;
                         volume-slider := ThumbSlider {
                             hover-id: "volume";
-                            width: 100%; height: 24px * Design.ui-scale * root.pill-scale; y: 0px;
-                            track-height: 3px * Design.ui-scale * root.pill-ui-scale;
-                            thumb-diameter: 10px * Design.ui-scale * root.pill-ui-scale;
+                            width: 100%; height: 40px * Design.ui-scale * root.pill-scale; y: 0px;
+                            track-height: 4px * Design.ui-scale * root.pill-ui-scale;
+                            thumb-diameter: 14px * Design.ui-scale * root.pill-ui-scale;
                             ratio <=> root.volume-ratio;
                             dragging <=> root.volume-thumb-dragging;
                             drag-label: round(self.ratio * 100) + " %";
@@ -2053,12 +2064,12 @@ export component AppWindow inherits Window {
                     }
                 }
                 HorizontalLayout {
-                    x: (root.pill-w - root.pill-centre-w) / 2; y: 14px * Design.ui-scale * root.pill-scale;
-                    width: root.pill-centre-w; height: 24px * Design.ui-scale * root.pill-scale;
+                    x: (root.pill-w - root.pill-centre-w) / 2; y: 20px * Design.ui-scale * root.pill-scale;
+                    width: root.pill-centre-w; height: 40px * Design.ui-scale * root.pill-scale;
                     spacing: root.pill-centre-gap;
                     PillButton {
                         icon: "back"; hover-id: "back10";
-                        icon-size: 20px * Design.ui-scale * root.pill-scale;
+                        icon-size: 44px * Design.ui-scale * root.pill-scale;
                         width: root.pill-seek-size; height: root.pill-seek-size;
                         tooltip-text: "Reculer de 10 s (J)";
                         tooltip-suppressed: root.menu-open;
@@ -2067,7 +2078,7 @@ export component AppWindow inherits Window {
                     }
                     PillButton {
                         icon: root.paused ? "play" : "pause"; hover-id: "play-pause";
-                        icon-size: root.pill-disc-size;
+                        icon-size: 72px * Design.ui-scale * root.pill-scale;
                         width: root.pill-disc-size; height: root.pill-disc-size;
                         tooltip-text: root.paused
                             ? "Lecture (Espace)" : "Pause (Espace)";
@@ -2077,7 +2088,7 @@ export component AppWindow inherits Window {
                     }
                     PillButton {
                         icon: "forward"; hover-id: "fwd10";
-                        icon-size: 20px * Design.ui-scale * root.pill-scale;
+                        icon-size: 44px * Design.ui-scale * root.pill-scale;
                         width: root.pill-seek-size; height: root.pill-seek-size;
                         tooltip-text: "Avancer de 10 s (L)";
                         tooltip-suppressed: root.menu-open;
@@ -2086,9 +2097,26 @@ export component AppWindow inherits Window {
                     }
                 }
                 HorizontalLayout {
-                    x: root.pill-w - 12px * Design.ui-scale * root.pill-scale - root.pill-right-w; y: 14px * Design.ui-scale * root.pill-scale;
-                    width: root.pill-right-w; height: 24px * Design.ui-scale * root.pill-scale;
+                    visible: root.width >= 520px;
+                    x: root.pill-w - 24px * Design.ui-scale * root.pill-scale - root.pill-right-w; y: 20px * Design.ui-scale * root.pill-scale;
+                    width: root.pill-right-w; height: 40px * Design.ui-scale * root.pill-scale;
                     spacing: root.pill-right-gap;
+                    // Barre de rêve 0.8.2 (image Redouane) :
+                    // droite = mini-lecteur / sous-titres /
+                    // infos en film ; précédent / suivant /
+                    // infos en musique (même géométrie).
+                    // Engrenage et plein écran retirés de la
+                    // barre : menu par clic droit / Ctrl+,
+                    // plein écran par double-clic / F.
+                    if !root.music-mode: PillButton {
+                        icon: "pip"; hover-id: "mini";
+                        icon-size: root.pill-icon;
+                        width: root.pill-btn; height: root.pill-btn;
+                        tooltip-text: "Mini-lecteur (P)";
+                        tooltip-suppressed: root.menu-open;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.toggle-mini(); }
+                    }
                     if root.music-mode: PillButton {
                         icon: "previous"; hover-id: "playlist-previous";
                         icon-size: root.pill-icon;
@@ -2097,6 +2125,15 @@ export component AppWindow inherits Window {
                         tooltip-suppressed: root.menu-open;
                         y: (parent.height - self.height) / 2;
                         clicked => { root.playlist-action("previous", -1); }
+                    }
+                    if !root.music-mode: PillButton {
+                        icon: "subtitles"; hover-id: "subtitles";
+                        icon-size: root.pill-icon;
+                        width: root.pill-btn; height: root.pill-btn;
+                        tooltip-text: "Sous-titres";
+                        tooltip-suppressed: root.menu-open;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.request-menu("subtitles"); }
                     }
                     if root.music-mode: PillButton {
                         icon: "next"; hover-id: "playlist-next";
@@ -2116,38 +2153,25 @@ export component AppWindow inherits Window {
                         y: (parent.height - self.height) / 2;
                         clicked => { root.next-episode(); }
                     }
-                    // Engrenage unique (0.5.5) : remplace les
-                    // trois boutons audio/sous-titres/vitesse,
-                    // la barre n'est pas densifiée, elle
-                    // s'allège. Même menu que le clic droit.
                     PillButton {
-                        icon: "gear"; hover-id: "settings";
+                        icon: "info"; hover-id: "info";
                         icon-size: root.pill-icon;
                         width: root.pill-btn; height: root.pill-btn;
-                        tooltip-text: "Réglages de lecture";
+                        tooltip-text: "Informations (I)";
                         tooltip-suppressed: root.menu-open;
                         y: (parent.height - self.height) / 2;
-                        clicked => { root.request-menu("full"); }
-                    }
-                    if !root.music-mode: PillButton {
-                        icon: "fullscreen"; hover-id: "fullscreen";
-                        icon-size: root.pill-icon;
-                        width: root.pill-btn; height: root.pill-btn;
-                        tooltip-text: "Plein écran (F)";
-                        tooltip-suppressed: root.menu-open;
-                        y: (parent.height - self.height) / 2;
-                        clicked => { root.toggle-fullscreen(); }
+                        clicked => { root.request-menu("info"); }
                     }
                 }
-                // Rangée progression : y 44, hauteur 17, padding
-                // bas 6. Temps 11 px, réserves fixes anti-saut.
+                // Rangée progression : y 70, hauteur 26, padding
+                // bas 8. Temps 15 px, réserves fixes anti-saut.
                 HorizontalLayout {
-                    x: 8px * Design.ui-scale * root.pill-scale; y: 42px * Design.ui-scale * root.pill-scale;
-                    width: root.pill-w - 16px * Design.ui-scale * root.pill-scale; height: 21px * Design.ui-scale * root.pill-scale; spacing: 2px * Design.ui-scale * root.pill-scale;
+                    x: 16px * Design.ui-scale * root.pill-scale; y: 70px * Design.ui-scale * root.pill-scale;
+                    width: root.pill-w - 32px * Design.ui-scale * root.pill-scale; height: 26px * Design.ui-scale * root.pill-scale; spacing: 6px * Design.ui-scale * root.pill-scale;
                     Text {
                         text: root.fmt(root.position);
                         color: #d7e1ef; font-family: Design.font-family;
-                        font-size: 12px * Design.ui-scale * root.pill-scale;
+                        font-size: 15px * Design.ui-scale * root.pill-scale;
                         font-weight: 400;
                         width: root.pill-time-w; horizontal-alignment: right;
                         vertical-alignment: center;
@@ -2156,9 +2180,9 @@ export component AppWindow inherits Window {
                     seek-slider := ThumbSlider {
                         hover-id: "seek";
                         blue: true;
-                        width: root.pill-seek-slider-w; height: 21px * Design.ui-scale * root.pill-scale;
-                        track-height: 3px * Design.ui-scale * root.pill-ui-scale;
-                        thumb-diameter: 11px * Design.ui-scale * root.pill-ui-scale;
+                        width: root.pill-seek-slider-w; height: 26px * Design.ui-scale * root.pill-scale;
+                        track-height: 4px * Design.ui-scale * root.pill-ui-scale;
+                        thumb-diameter: 14px * Design.ui-scale * root.pill-ui-scale;
                         drag-label-y: -54px * Design.ui-scale * root.pill-scale;
                         ratio <=> root.seek-ratio;
                         dragging <=> root.seek-thumb-dragging;
@@ -2172,7 +2196,7 @@ export component AppWindow inherits Window {
                     Text {
                         text: root.fmt(root.duration);
                         color: #aebbd0; font-family: Design.font-family;
-                        font-size: 12px * Design.ui-scale * root.pill-scale;
+                        font-size: 15px * Design.ui-scale * root.pill-scale;
                         font-weight: 400;
                         width: root.pill-time-w; horizontal-alignment: left;
                         vertical-alignment: center;

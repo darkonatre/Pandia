@@ -2,6 +2,13 @@
 
 Tout le projet a démarré le **14 décembre 2026**. Chaque étape a été installée et testée sous Windows avant de passer à la suivante. Ce fichier garde la trace de tout, depuis le début.
 
+## 0.8.2 barre de rêve poussée, test chez Redouane en attente — 17 décembre 2026, image de référence validée à 12 h 08, push validé à 12 h 36, audit conseil 9,1/10 aucun bloquant
+
+- Test 0.8.1 chez Redouane : accueil satisfaisant, panneau Bibliothèque parfait, barre encore un peu trop petite. Image de référence fournie : barre ~46-48 % de la largeur fenêtre, ~12 % de la hauteur, volume icône + curseur long à gauche, recul / pause grosse / avance au centre, mini-lecteur / sous-titres / infos à droite, temps + progression bleue + durée dessous, fond sombre translucide coins arrondis.
+- Appliqué : base 724x104 rayon 18 (k=1,27 à 1920x1080 => 920x132, 47,9 % x 12,2 %), boutons 36, pause 48 glyphe 72, seek glyphes 44, droite glyphes 30, volume curseur 150, progression y70 h26 temps 15. Même barre film/MP3 (droite préc/suiv/infos en musique), épisode suivant bouton conditionnel si épisode existe. Engrenage/plein écran retirés de la barre : menu clic droit / Ctrl+, (Réglages aussi via navigation panneau), plein écran double-clic / F. Accueil/panneau 0.8.1 et mini inchangés, couleurs Pandia md5 identique.
+- Compact : plancher d'échelle 0,8 (boutons >= 28,8), barre à largeur disponible sous 756 px, sous 520 px curseur volume et groupe droite retirés temporairement, aucun débordement.
+- 88 tests cargo verts, 2 ignorés Windows. Audit conseil tours 1-5 (toutes IA, Manus Lite comprise, Z.AI 429 arrêté transféré) : corrections épisode conditionnel, glyphes, compact plancher 0,8 ; notes finales Gemini 9,5, Kilo 9, Groq 9, Cohere 9, Manus 9, OpenRouter 9, NVIDIA 9 = 9,1/10 aucun bloquant, notes non gonflées, rendu Windows à prouver chez Redouane. **Poussée sur main après validation de Redouane à 12 h 36 (tête précédente 1414f91 vérifiée conforme avant push) ; test chez lui en attente.**
+
 ## 0.8.1 correction proportionnelle poussée, test chez Redouane en attente — 17 décembre 2026, validée par Redouane à 10 h 59, push validé à 11 h 47
 
 - Test 0.8.0 chez Redouane (captures 10 h 41) : dimensions exactes IINA trop petites en 1920x1080 à 100 % (accueil 560x440 perdu dans le vide, barre 460x67 noyée, panneau 360 navigation minuscule, bibliothèque 1 colonne). Diagnostic et formules des deux fichiers de Redouane appliqués : physique = logique x S (Windows S = DPI/96, macOS points x backing), px Slint logiques déjà multipliés par S, jamais de double DPI, vidéo libmpv jamais scalée.

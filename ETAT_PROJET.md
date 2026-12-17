@@ -1,12 +1,19 @@
 # État du projet Pandia — historique complet de A à Z
 
-Dernière mise à jour : 17 décembre 2026 (0.8.1 correction proportionnelle poussée après validation de Redouane à 11 h 47, audit conseil 9,0/10, test chez lui en attente ; 0.8.0 poussée 25c3a97 testée trop petite chez Redouane ; 0.7.9 lecteur unique poussée après validation de Redouane à 05 h 59 malgré audit conseil ~8,6/10 sans bloquant code (porte 9 plafonnée par rendu Windows non prouvé), test chez lui en attente, puis test 6 Animations rappelé ; 0.7.8 poussée, testée chez Redouane : accueil épuré, animations et Échap validés, tête distante `e7585ad`)
+Dernière mise à jour : 17 décembre 2026 (0.8.2 barre de rêve poussée après validation de Redouane à 12 h 36, audit conseil 9,1/10, test chez lui en attente ; 0.8.1 correction proportionnelle poussée après validation de Redouane à 11 h 47, audit conseil 9,0/10, test chez lui en attente ; 0.8.0 poussée 25c3a97 testée trop petite chez Redouane ; 0.7.9 lecteur unique poussée après validation de Redouane à 05 h 59 malgré audit conseil ~8,6/10 sans bloquant code (porte 9 plafonnée par rendu Windows non prouvé), test chez lui en attente, puis test 6 Animations rappelé ; 0.7.8 poussée, testée chez Redouane : accueil épuré, animations et Échap validés, tête distante `e7585ad`)
 
 Ce fichier raconte, étape par étape, comment Pandia est né, les problèmes rencontrés, les choix faits, les versions publiées et l’état actuel validé. Il sert de mémoire du projet pour reprendre le travail sans se perdre.
 
 Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce fichier.
 
 ---
+
+## 0.8.2 barre de rêve poussée, test chez Redouane en attente — 17 décembre 2026, image de référence validée à 12 h 08, push validé à 12 h 36, audit conseil 9,1/10 aucun bloquant
+
+- Test 0.8.1 chez Redouane : accueil satisfaisant, panneau Bibliothèque parfait, barre encore un peu trop petite. Image de référence fournie : barre ~46-48 % de la largeur fenêtre, ~12 % de la hauteur, volume icône + curseur long à gauche, recul / pause grosse / avance au centre, mini-lecteur / sous-titres / infos à droite, temps + progression bleue + durée dessous, fond sombre translucide coins arrondis.
+- Appliqué : base 724x104 rayon 18 (k=1,27 à 1920x1080 => 920x132, 47,9 % x 12,2 %), boutons 36, pause 48 glyphe 72, seek glyphes 44, droite glyphes 30, volume curseur 150, progression y70 h26 temps 15. Même barre film/MP3 (droite préc/suiv/infos en musique), épisode suivant bouton conditionnel si épisode existe. Engrenage/plein écran retirés de la barre : menu clic droit / Ctrl+, (Réglages aussi via navigation panneau), plein écran double-clic / F. Accueil/panneau 0.8.1 et mini inchangés, couleurs Pandia md5 identique.
+- Compact : plancher d'échelle 0,8 (boutons >= 28,8), barre à largeur disponible sous 756 px, sous 520 px curseur volume et groupe droite retirés temporairement, aucun débordement.
+- 88 tests cargo verts, 2 ignorés Windows. Audit conseil tours 1-5 (toutes IA, Manus Lite comprise, Z.AI 429 arrêté transféré) : corrections épisode conditionnel, glyphes, compact plancher 0,8 ; notes finales Gemini 9,5, Kilo 9, Groq 9, Cohere 9, Manus 9, OpenRouter 9, NVIDIA 9 = 9,1/10 aucun bloquant, notes non gonflées, rendu Windows à prouver chez Redouane. **Poussée sur main après validation de Redouane à 12 h 36 (tête précédente 1414f91 vérifiée conforme avant push) ; test chez lui en attente.**
 
 ## Reprise — 17 décembre 2026 10 h 59 : 0.8.1 correction proportionnelle poussée, test chez Redouane en attente — validée par Redouane à 10 h 59, push validé à 11 h 47
 

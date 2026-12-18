@@ -580,3 +580,102 @@ Limites honnêtes : délai d'intention et alignement
 cascade à ressentir chez Redouane, pas de mnémoniques
 Alt+lettre (initiales en double), clic droit extérieur
 sans effet. Aucun push.
+Depuis : menus cascade prouvés sur le PC de Redouane,
+donc menus comptés à leur valeur pleine 72 (voir
+morceau suivant), et non plus 64 compté à moitié.
+
+## Morceau Audio > Périphérique de sortie (18 déc. 2026, local)
+
+Le sous-menu n'est plus grisé : modèle pur
+`src/audio_devices.rs` (analyse des maps
+`name`/`description`, `auto` écarté de la liste car
+représenté par « Par défaut (automatique) », doublons
+dédoublonnés, bornes 64 périphériques / 512 caractères,
+sélection Default/Device/Unknown sans fausse coche),
+lecture du nœud libmpv `audio-device-list` dans
+`src/mpv.rs` (`mpv_get_property` format node,
+copie bornée 256 entrées / 32 clés, libération par
+`mpv_free_node_contents`, pointeurs nuls et formats
+inattendus sans déréférencement aveugle), menu réel
+dans `src/menus.rs` (défaut toujours activable même
+sans média, périphériques réels cochés sur le courant,
+libellés nettoyés/bornés et doublons distingués,
+placeholder grisé honnête si liste vide), registre
+`src/actions.rs` (famille dynamique indexée
+`audio.peripherique.N` bornée par le compteur réel,
+`defaut` branché, `aucun` grisé avec raison, parent
+cascade ; zéro action morte inchangé) et dispatch
+`src/main.rs` : liste relue au clic (périphérique
+débranché entre-temps = message clair, rien changé),
+`audio-device` appliqué à libmpv puis relu pour
+vérification (refus = retour à la valeur précédente,
+rien persisté), persistance dans le réglage existant
+`audio.output_device` (même valeur que
+`mpv_properties` réémet au lancement, Réglages
+synchronisés si ouverts), notice OSD honnête (sans
+libmpv : enregistré pour le prochain lancement
+seulement ; échec de sauvegarde dit, pas masqué).
+Sans libmpv, la coche retombe sur le réglage persisté.
+
+204 tests verts (194 bibliothèque + 10 binaire ;
+6 nouveaux : 5 `audio_devices` + 1 menu), 0 warning,
+`cargo check --target x86_64-pc-windows-gnu
+--all-targets` OK. Non prouvé sur le PC de
+Redouane : la liste WASAPI réelle, le basculement
+audible et la coche après redémarrage restent à voir
+chez lui. Limites honnêtes : pas d'icône par type de
+sortie, libellé = description libmpv (repli
+identifiant, jamais inventé), vérification par
+relecture exacte de `audio-device` (une normalisation
+libmpv de la valeur serait traitée comme un refus avec
+retour arrière). Aucun push, ancien Pandia intact.
+
+Corrections audit conseil du même morceau (18 déc.
+2026, local) : (1) retour arrière vérifié — logique
+pure testée `apply_with_verified_rollback` : après un
+refus, le précédent est réappliqué puis relu ; seul un
+retour relu à l'identique est annoncé comme restauré,
+sinon notice explicite d'état audio incohérent (ou
+précédent illisible, retour au défaut tenté sans
+garantie) et, dans tous les cas de refus, rien n'est
+persisté ; liste illisible au clic ne conclut plus à
+un débranchement, l'application vérifiée protège.
+(2) Rafraîchissement en direct : `audio-device` et
+`audio-device-list` observés libmpv (événements
+coalescés jamais perdus, copie du nœud d'événement
+sans le libérer car il appartient à libmpv, format
+NONE/indisponible signalé sans vider la liste) ; menu
+ouvert, l'instantané est reconstruit depuis le même
+contexte en préservant famille, cascade et sélections
+(`menu_nav::refresh_menus`, clé stable = nom du
+périphérique car les ids sont positionnels, repli
+actif le plus proche, survol différé annulé, bornes de
+dispatch mises à jour) ; relecture à l'ouverture et
+revérification au clic restent en filet si libmpv ne
+notifie pas un changement de liste, et une observation
+refusée est journalisée. (3) FFI nœud durci : code
+retour `mpv_get_property` vérifié avant toute lecture
+(erreur = rien lu, rien libéré), garde de libération
+`mpv_free_node_contents` exactement une fois même en
+forme inattendue, compteurs incohérents rejetés sans
+fabriquer de liste vide, disposition des structures
+`client.h` et copies possédées testées sur nœuds
+synthétiques. 221 tests verts (211 bibliothèque + 10
+binaire ; 17 nouveaux), 0 warning, check
+windows-gnu `--all-targets` OK. Toujours non prouvé
+chez Redouane : notification libmpv d'un branchement
+WASAPI menu ouvert et basculement audible. Aucun push.
+
+Ressemblance globale ≈ 62 % (calcul dans
+`RESSEMBLANCE_IINA.md` : menus cascade prouvés PC
+64→72 à pleine valeur, puis ce morceau non prouvé
+compté à moitié, menus 72→73 et fonctions 74→75 ;
+total pondéré ≈ 62,3).
+
+Audit conseil morceau périphérique audio (18 déc. 2026) :
+tour 1 sous le seuil (refresh live, rollback vérifié),
+corrections réelles ci-dessus, re-notation Groq 9,2 ·
+Gemini 9,5 · Manus Lite 10 plafonnés à 9 par honnêteté,
+aucun bloquant (Cohere sans note exploitable, rôle
+couvert). Note du morceau : 9,0/10. Ressemblance
+globale ≈ 62 %. Aucun push.

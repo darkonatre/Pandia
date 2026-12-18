@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — périphérique de sortie audio réel 9,0/10 poussé pour test, 18 décembre 2026 12 h 08
+
+- **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 62 %.**
+- Menus cascade + clavier prouvés chez Redouane le 18 décembre vers 11 h 05–11 h 06 (menu Audio → Piste audio à côté aux flèches, Échap referme d'abord le sous-menu).
+- Menu Audio > Périphérique de sortie réel façon IINA : vraies sorties listées, « Par défaut (automatique) » en tête, coche sur la sortie en cours, clic = bascule immédiate et choix gardé dans les Réglages, liste rafraîchie en direct si un périphérique est branché/débranché menu ouvert, retour arrière vérifié si libmpv refuse.
+- **221 tests verts, contrôle Windows OK. Preuve PC en attente.** Push autorisé 18 décembre 12 h 08, tête avant `dddc43a20ae6b3ad97f45eb982068e0a98d42ee7` vérifiée. Ancien intact, aucune suppression. Test : menu Audio > Périphérique de sortie, choisir une autre sortie, son bascule et coche gardée après fermeture/réouverture.
+
 ## Lecteur neuf — menus cascade + clavier 9,0/10 poussés pour test, 18 décembre 2026 10 h 55
 
 - **Note du morceau : 9,0/10** (conseil, aucun bloquant). **Ressemblance globale IINA : environ 61 %.**

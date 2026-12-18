@@ -69,6 +69,12 @@ pub struct MenuLevel {
     /// Élément sélectionné, toujours actif et non séparateur,
     /// ou `None` (menu fraîchement ouvert à la souris).
     pub selected: Option<usize>,
+    /// Id de l'élément parent qui a ouvert ce niveau
+    /// (`None` pour le menu de famille) : permet de
+    /// retrouver la cascade dans un instantané de menus
+    /// rafraîchi, même si la sélection du parent a été
+    /// effacée entre-temps (clic sur un grisé).
+    pub parent_id: Option<String>,
 }
 
 /// État complet d'un menu ouvert : toutes les familles (pour
@@ -93,6 +99,46 @@ fn last_selectable(items: &[MenuItem]) -> Option<usize> {
     items.iter().rposition(selectable)
 }
 
+/// Sélection restaurée après rafraîchissement d'un niveau :
+/// même clé stable, sinon même id actif, sinon actif le
+/// plus proche
+/// de l'ancien index (à partir de lui vers le bas, puis
+/// vers le haut), `None` si rien n'était sélectionné ou
+/// si plus rien n'est actif.
+fn restore_selection(
+    items: &[MenuItem],
+    selected_key: Option<&str>,
+    selected_id: Option<&str>,
+    old_index: Option<usize>,
+) -> Option<usize> {
+    let old_index = old_index?;
+    // Clé stable d'abord : les ids positionnels
+    // (audio.peripherique.N) changent de cible quand la
+    // liste bouge, la clé suit l'élément réel.
+    if let Some(key) = selected_key {
+        if let Some(pos) = items.iter().position(|item| {
+            item.stable_key.as_deref() == Some(key) && selectable(item)
+        }) {
+            return Some(pos);
+        }
+    }
+    if let Some(id) = selected_id {
+        if let Some(pos) = items
+            .iter()
+            .position(|item| item.id == id && selectable(item))
+        {
+            return Some(pos);
+        }
+    }
+    (old_index..items.len())
+        .find(|&i| selectable(&items[i]))
+        .or_else(|| {
+            (0..old_index.min(items.len()))
+                .rev()
+                .find(|&i| selectable(&items[i]))
+        })
+}
+
 impl MenuNav {
     /// Ouvre la famille `family` sans sélection (ouverture à
     /// la souris : la première flèche bas sélectionne le
@@ -104,6 +150,7 @@ impl MenuNav {
             title: menu.label.clone(),
             items: menu.items.clone(),
             selected: None,
+            parent_id: None,
         };
         Some(Self { menus, family, levels: vec![level] })
     }
@@ -158,6 +205,7 @@ impl MenuNav {
             title: menu.label.clone(),
             items: menu.items.clone(),
             selected: if select_first { first_selectable(&menu.items) } else { None },
+            parent_id: None,
         }];
         true
     }
@@ -167,6 +215,99 @@ impl MenuNav {
             Some(family) => self.switch_to_family(family, select_first),
             None => false,
         }
+    }
+
+    /// Remplace l'instantané de menus par un plus frais
+    /// (ex. périphérique audio branché/débranché ou coche
+    /// déplacée, menu ouvert) sans casser la navigation :
+    /// même famille (par id), même pile de cascades (parents
+    /// retrouvés par id), sélection de chaque niveau
+    /// retrouvée par id si l'élément existe encore et reste
+    /// actif ; sinon sélection portée sur l'actif le plus
+    /// proche de l'ancien index (jamais un grisé ni un
+    /// séparateur). Un parent disparu referme proprement
+    /// les niveaux en dessous. `false` si la famille
+    /// courante n'existe plus dans le nouvel instantané
+    /// (état alors inchangé, à l'appelant de fermer).
+    pub fn refresh_menus(&mut self, menus: Vec<Menu>) -> bool {
+        let family_id = self.menus[self.family].id.clone();
+        let Some(family) = menus.iter().position(|m| m.id == family_id) else {
+            return false;
+        };
+        // Parents ouverts (par id, indépendamment de la
+        // sélection qui a pu être effacée) et sélections
+        // (clé stable, id, ancien index) : les index et les
+        // ids positionnels audio.peripherique.N bougent
+        // quand la liste change, la clé stable suit
+        // l'élément réel, le repli par proximité couvre le
+        // reste.
+        let parent_ids: Vec<Option<String>> =
+            self.levels.iter().map(|level| level.parent_id.clone()).collect();
+        let selected_ids: Vec<Option<String>> = self
+            .levels
+            .iter()
+            .map(|level| {
+                level
+                    .selected
+                    .and_then(|i| level.items.get(i))
+                    .map(|item| item.id.clone())
+            })
+            .collect();
+        let selected_keys: Vec<Option<String>> = self
+            .levels
+            .iter()
+            .map(|level| {
+                level
+                    .selected
+                    .and_then(|i| level.items.get(i))
+                    .and_then(|item| item.stable_key.clone())
+            })
+            .collect();
+        let old_selections: Vec<Option<usize>> =
+            self.levels.iter().map(|level| level.selected).collect();
+        let depth = self.levels.len();
+
+        let mut levels: Vec<MenuLevel> = Vec::with_capacity(depth);
+        let root = &menus[family];
+        levels.push(MenuLevel {
+            title: root.label.clone(),
+            items: root.items.clone(),
+            selected: restore_selection(
+                &root.items,
+                selected_keys[0].as_deref(),
+                selected_ids[0].as_deref(),
+                old_selections[0],
+            ),
+            parent_id: None,
+        });
+        for level_index in 1..depth {
+            let Some(parent_id) = parent_ids[level_index].as_deref() else {
+                break;
+            };
+            let Some(parent) = levels[level_index - 1]
+                .items
+                .iter()
+                .find(|item| item.id == parent_id && !item.submenu.is_empty())
+                .cloned()
+            else {
+                break;
+            };
+            levels.push(MenuLevel {
+                title: parent.label.clone(),
+                selected: restore_selection(
+                    &parent.submenu,
+                    selected_keys[level_index].as_deref(),
+                    selected_ids[level_index].as_deref(),
+                    old_selections[level_index],
+                ),
+                parent_id: Some(parent_id.to_string()),
+                items: parent.submenu,
+            });
+        }
+        self.menus = menus;
+        self.family = family;
+        self.levels = levels;
+        true
     }
 
     fn switch_family_by(&mut self, delta: isize) {
@@ -192,6 +333,7 @@ impl MenuNav {
             } else {
                 None
             },
+            parent_id: Some(item.id.clone()),
             items: item.submenu.clone(),
         };
         self.levels.push(level);
@@ -465,6 +607,7 @@ mod tests {
     fn item(id: &str, label: &str) -> MenuItem {
         MenuItem {
             id: id.into(),
+            stable_key: None,
             label: label.into(),
             shortcut: None,
             enabled: true,
@@ -814,5 +957,157 @@ mod tests {
             }
             assert_eq!(nav.handle_key(MenuKey::Escape), MenuOutcome::Close);
         }
+    }
+
+    fn audio_menus(devices: &[(&str, &str, bool)]) -> Vec<Menu> {
+        let mut submenu = vec![
+            MenuItem { checked: Some(false), ..item("audio.peripherique.defaut", "Par défaut") },
+            separator("audio.peripherique.sep"),
+        ];
+        for (index, (stable, label, checked)) in devices.iter().enumerate() {
+            // Id positionnel comme le vrai menu, clé stable =
+            // nom du périphérique.
+            submenu.push(MenuItem {
+                checked: Some(*checked),
+                stable_key: Some(stable.to_string()),
+                ..item(&format!("audio.peripherique.{}", index + 1), label)
+            });
+        }
+        vec![
+            Menu {
+                id: "audio".into(),
+                label: "Audio".into(),
+                items: vec![
+                    disabled("audio.grise", "Grisé"),
+                    parent("audio.peripherique", "Périphérique de sortie", submenu),
+                    item("audio.muet", "Muet"),
+                ],
+            },
+            Menu {
+                id: "video".into(),
+                label: "Vidéo".into(),
+                items: vec![item("video.plein_ecran", "Plein écran")],
+            },
+        ]
+    }
+
+    #[test]
+    fn refresh_menu_ouvert_cascade_coche_et_selection() {
+        // Cascade périphériques ouverte, Casque sélectionné
+        // et coché ; un périphérique se branche (ajouté en
+        // tête, index décalés) et la coche passe dessus.
+        let mut nav = MenuNav::open(
+            audio_menus(&[
+                ("dev.haut_parleurs", "Haut-parleurs", false),
+                ("dev.casque", "Casque", true),
+            ]),
+            0,
+        )
+        .expect("famille audio");
+        nav.hover_visible(0, 1);
+        nav.hover_visible(1, 3);
+        assert_eq!(nav.depth(), 2);
+        assert_eq!(selected(&nav), Some(3));
+
+        assert!(nav.refresh_menus(audio_menus(&[
+            ("dev.nouveau", "Nouveau casque", true),
+            ("dev.haut_parleurs", "Haut-parleurs", false),
+            ("dev.casque", "Casque", false),
+        ])));
+        assert_eq!(nav.family_label(), "Audio");
+        assert_eq!(nav.depth(), 2, "cascade toujours ouverte");
+        assert_eq!(nav.level(0).expect("racine").selected, Some(1), "parent gardé");
+        let cascade = nav.level(1).expect("cascade");
+        assert_eq!(cascade.title, "Périphérique de sortie");
+        assert_eq!(cascade.items.len(), 5);
+        assert_eq!(cascade.items[2].checked, Some(true), "coche déplacée");
+        assert_eq!(cascade.items[4].checked, Some(false));
+        assert_eq!(
+            cascade.selected,
+            Some(4),
+            "sélection suit le périphérique Casque (clé stable) malgré ids positionnels décalés"
+        );
+        // Navigation toujours fonctionnelle après refresh.
+        nav.handle_key(MenuKey::Up);
+        assert_eq!(selected(&nav), Some(3));
+        assert_eq!(nav.handle_key(MenuKey::Escape), MenuOutcome::None);
+        assert_eq!(nav.depth(), 1);
+    }
+
+    #[test]
+    fn refresh_selection_retiree_ou_grisee_plus_proche_actif() {
+        let mut nav = MenuNav::open(
+            audio_menus(&[
+                ("dev.a", "A", false),
+                ("dev.b", "B", true),
+                ("dev.c", "C", false),
+            ]),
+            0,
+        )
+        .expect("famille audio");
+        nav.hover_visible(0, 1);
+        nav.hover_visible(1, 3); // B
+        // B débranché : sélection sur l'actif le plus proche
+        // de l'ancien index, jamais séparateur/grisé.
+        assert!(nav.refresh_menus(audio_menus(&[
+            ("dev.a", "A", false),
+            ("dev.c", "C", true),
+        ])));
+        let cascade = nav.level(1).expect("cascade");
+        assert_eq!(cascade.selected, Some(3), "C prend la place");
+        assert_eq!(cascade.items[3].stable_key.as_deref(), Some("dev.c"));
+        // Tous les périphériques disparaissent : il reste
+        // « Par défaut », sélection retombe dessus.
+        assert!(nav.refresh_menus(audio_menus(&[])));
+        let cascade = nav.level(1).expect("cascade");
+        assert_eq!(cascade.selected, Some(0));
+        assert!(selectable(&cascade.items[0]));
+    }
+
+    #[test]
+    fn refresh_sans_selection_parent_disparu_famille_disparue() {
+        // Ouverture souris sans sélection dans la cascade,
+        // puis clic grisé racine (sélection effacée, cascade
+        // gardée) : le refresh ne sélectionne rien de force
+        // et garde la cascade.
+        let mut nav = MenuNav::open(
+            audio_menus(&[("dev.a", "A", true)]),
+            0,
+        )
+        .expect("famille audio");
+        nav.hover_visible(0, 1);
+        assert_eq!(
+            nav.click_visible(0, 0),
+            MenuOutcome::Disabled("audio.grise".into())
+        );
+        assert_eq!(nav.depth(), 2);
+        assert!(nav.refresh_menus(audio_menus(&[
+            ("dev.a", "A", false),
+            ("dev.b", "B", true),
+        ])));
+        assert_eq!(nav.depth(), 2, "cascade gardée malgré sélection effacée");
+        assert_eq!(nav.level(0).expect("racine").selected, None);
+        assert_eq!(nav.level(1).expect("cascade").selected, None);
+
+        // Parent disparu du nouvel instantané : cascade
+        // refermée proprement, famille gardée.
+        let sans_parent = vec![Menu {
+            id: "audio".into(),
+            label: "Audio".into(),
+            items: vec![item("audio.muet", "Muet")],
+        }];
+        assert!(nav.refresh_menus(sans_parent));
+        assert_eq!(nav.depth(), 1);
+        assert_eq!(nav.family_label(), "Audio");
+
+        // Famille disparue : refus, état inchangé.
+        let autre = vec![Menu {
+            id: "video".into(),
+            label: "Vidéo".into(),
+            items: vec![item("video.plein_ecran", "Plein écran")],
+        }];
+        assert!(!nav.refresh_menus(autre));
+        assert_eq!(nav.family_label(), "Audio");
+        assert_eq!(nav.depth(), 1);
     }
 }

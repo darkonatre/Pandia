@@ -146,6 +146,7 @@ pub enum DynamicMenuKind {
     Chapitre,
     PisteVideo,
     PisteAudio,
+    PeripheriqueAudio,
     PisteSousTitres,
     PisteSecondaire,
     FormatImage,
@@ -160,6 +161,7 @@ impl DynamicMenuKind {
         DynamicMenuKind::Chapitre,
         DynamicMenuKind::PisteVideo,
         DynamicMenuKind::PisteAudio,
+        DynamicMenuKind::PeripheriqueAudio,
         DynamicMenuKind::PisteSousTitres,
         DynamicMenuKind::PisteSecondaire,
         DynamicMenuKind::FormatImage,
@@ -175,6 +177,7 @@ impl DynamicMenuKind {
             DynamicMenuKind::Chapitre => "lecture.chapitres.",
             DynamicMenuKind::PisteVideo => "video.piste.",
             DynamicMenuKind::PisteAudio => "audio.piste.",
+            DynamicMenuKind::PeripheriqueAudio => "audio.peripherique.",
             DynamicMenuKind::PisteSousTitres => "sous_titres.piste.",
             DynamicMenuKind::PisteSecondaire => "sous_titres.secondaire.",
             DynamicMenuKind::FormatImage => "video.format.",
@@ -203,6 +206,7 @@ pub struct MenuCounts {
     pub chapitres: usize,
     pub pistes_video: usize,
     pub pistes_audio: usize,
+    pub peripheriques_audio: usize,
     pub pistes_sous_titres: usize,
 }
 
@@ -214,6 +218,7 @@ impl MenuCounts {
             chapitres: ctx.chapter_count,
             pistes_video: ctx.video_track_count,
             pistes_audio: ctx.audio_track_count,
+            peripheriques_audio: ctx.audio_devices.len(),
             pistes_sous_titres: ctx.subtitle_track_count,
         }
     }
@@ -225,6 +230,7 @@ impl MenuCounts {
             DynamicMenuKind::Chapitre => self.chapitres,
             DynamicMenuKind::PisteVideo => self.pistes_video,
             DynamicMenuKind::PisteAudio => self.pistes_audio,
+            DynamicMenuKind::PeripheriqueAudio => self.peripheriques_audio,
             DynamicMenuKind::PisteSousTitres | DynamicMenuKind::PisteSecondaire => {
                 self.pistes_sous_titres
             }
@@ -356,6 +362,7 @@ pub const MENU_BRANCHEES: &[(&str, Option<&str>)] = &[
     ("audio.filtres", Some("Maj+Ctrl+G")),
     ("audio.muet", None),
     ("audio.panneau", None),
+    ("audio.peripherique.defaut", None),
     ("audio.piste_externe", None),
     ("audio.volume_moins_1", None),
     ("audio.volume_moins_5", None),
@@ -460,7 +467,7 @@ pub const MENU_GRISEES: &[(&str, &str, Option<&str>)] = &[
     ("aide.site", "Aucun site internet pour le moment", None),
     ("audio.delai", RAISON_ENTETE, None),
     ("audio.filtres_enregistres.aucun", RAISON_FILTRES_ENREGISTRES, None),
-    ("audio.peripherique.defaut", "Périphérique de sortie à régler dans Réglages, pas encore en menu", None),
+    ("audio.peripherique.aucun", "Aucun périphérique de sortie détecté pour le moment", None),
     ("audio.piste.aucun", RAISON_VIDE, None),
     ("audio.volume", RAISON_ENTETE, None),
     ("edition.annuler", RAISON_EDITION, Some("Ctrl+Z")),
@@ -502,6 +509,7 @@ pub const MENU_GRISEES: &[(&str, &str, Option<&str>)] = &[
 
 /// Parents qui ouvrent un sous-menu (cascade, jamais dispatchés).
 pub const MENU_PARENTS_CASCADE: &[&str] = &[
+    "audio.peripherique",
     "audio.piste",
     "fichier.recent",
     "lecture.chapitres",
@@ -520,7 +528,6 @@ pub const MENU_PARENTS_CASCADE: &[&str] = &[
 /// contient que des feuilles grisées.
 pub const MENU_PARENTS_GRISES: &[(&str, &str)] = &[
     ("audio.filtres_enregistres", RAISON_FILTRES_ENREGISTRES),
-    ("audio.peripherique", "Périphérique de sortie à régler dans Réglages, pas encore en menu"),
     ("edition.parole", RAISON_EDITION),
     ("edition.transformations", RAISON_EDITION),
     ("pandia.services", RAISON_MACOS),
@@ -666,6 +673,18 @@ mod menu_registry_tests {
             video_track_labels: vec![Some("HEVC".into()), None],
             audio_track_labels: vec![Some("Français".into()), Some("Anglais".into())],
             subtitle_track_labels: vec![Some("Français".into()), None],
+            audio_devices: vec![
+                crate::audio_devices::AudioDevice {
+                    name: "wasapi/{a}".into(),
+                    description: "Haut-parleurs".into(),
+                },
+                crate::audio_devices::AudioDevice {
+                    name: "wasapi/{b}".into(),
+                    description: "Casque USB".into(),
+                },
+            ],
+            audio_device_selection:
+                crate::audio_devices::AudioDeviceSelection::Device(1),
         }
     }
 
@@ -869,6 +888,7 @@ mod menu_registry_tests {
             chapitres: 4,
             pistes_video: 2,
             pistes_audio: 2,
+            peripheriques_audio: 2,
             pistes_sous_titres: 2,
         };
         // Bornes incluses acceptées.
@@ -879,6 +899,7 @@ mod menu_registry_tests {
             "lecture.chapitres.4",
             "video.piste.2",
             "audio.piste.1",
+            "audio.peripherique.2",
             "sous_titres.piste.2",
             "sous_titres.secondaire.2",
             "video.format.defaut",
@@ -896,6 +917,7 @@ mod menu_registry_tests {
             "lecture.chapitres.5",
             "video.piste.3",
             "audio.piste.3",
+            "audio.peripherique.3",
             "sous_titres.piste.3",
             "sous_titres.secondaire.3",
         ] {
@@ -914,6 +936,8 @@ mod menu_registry_tests {
             "audio.piste.+1",
             "audio.piste.1.5",
             "audio.piste.abc",
+            "audio.peripherique.0",
+            "audio.peripherique.01",
             "audio.piste.",
             "audio.piste. 1",
             "video.format.21_9",
@@ -929,6 +953,8 @@ mod menu_registry_tests {
         // Les placeholders et choix statiques ne sont pas dynamiques.
         for id in [
             "audio.piste.aucun",
+            "audio.peripherique.aucun",
+            "audio.peripherique.defaut",
             "sous_titres.piste.aucune",
             "sous_titres.secondaire.aucune",
             "video.rognage.personnalise",

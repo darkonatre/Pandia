@@ -406,6 +406,104 @@ fn save_prefs(prefs: &Rc<RefCell<Preferences>>) {
     let snapshot = prefs.borrow().clone();
     let _ = snapshot.save_to(&Settings::data_dir().join("preferences.txt"));
 }
+
+/// Applique un choix Audio > Périphérique de sortie :
+/// libmpv d'abord (`audio-device`, effet immédiat), puis
+/// persistance dans le réglage existant
+/// `audio.output_device` (même valeur, donc Réglages et
+/// prochain lancement cohérents), puis notice OSD.
+///
+/// Périphérique disparu entre l'ouverture du menu et le
+/// clic (liste relue ici) : message clair, rien tenté.
+/// Refus libmpv : précédent réappliqué puis relu
+/// (logique pure `audio_devices::apply_with_verified_rollback`) ;
+/// retour arrière vérifié ou échoué, rien n'est persisté
+/// dans les deux cas, et l'échec du retour arrière est dit
+/// comme un état incohérent, jamais masqué. Sans libmpv,
+/// le choix est seulement persisté et la notice le dit
+/// honnêtement.
+fn apply_audio_device(
+    app: &App,
+    player: &Rc<RefCell<Option<Mpv>>>,
+    prefs: &Rc<RefCell<Preferences>>,
+    name: &str,
+    label: &str,
+) {
+    use pandia_neuf::audio_devices::{
+        apply_with_verified_rollback, device_still_present, parse_audio_devices,
+        preference_value, refusal_notice, AUTO_DEVICE,
+    };
+    let player_ref = player.borrow();
+    if let Some(m) = player_ref.as_ref() {
+        if name != AUTO_DEVICE {
+            match m.get_node_maps("audio-device-list") {
+                Some(maps) => {
+                    let fresh = parse_audio_devices(&maps);
+                    if !device_still_present(&fresh, name) {
+                        app.set_notice(format!(
+                            "Périphérique introuvable, il a peut-être été débranché : {label}. Rien n'a été changé."
+                        ).into());
+                        return;
+                    }
+                }
+                // Liste illisible au clic : on ne conclut pas
+                // à un débranchement, l'application vérifiée
+                // ci-dessous (relecture + retour arrière)
+                // reste la protection.
+                None => eprintln!(
+                    "[pandia-neuf] audio-device-list illisible au clic, application vérifiée seule"
+                ),
+            }
+        }
+        let previous = m.get_string("audio-device");
+        let outcome = apply_with_verified_rollback(
+            name,
+            previous.as_deref(),
+            |value| m.set_string("audio-device", value),
+            || m.get_string("audio-device"),
+        );
+        if !outcome.should_persist() {
+            eprintln!(
+                "[pandia-neuf] périphérique audio refusé ({label}) : {outcome:?}, rien persisté"
+            );
+            if let Some(notice) = refusal_notice(label, &outcome) {
+                app.set_notice(notice.into());
+            }
+            return;
+        }
+    }
+    let libmpv_present = player_ref.is_some();
+    drop(player_ref);
+    {
+        let mut pr = prefs.borrow_mut();
+        if let Some(field) = pr.field_mut("audio.output_device") {
+            field.set_text(preference_value(name).to_string());
+        }
+    }
+    let snapshot = prefs.borrow().clone();
+    match snapshot.save_to(&Settings::data_dir().join("preferences.txt")) {
+        Ok(()) if libmpv_present => {
+            app.set_notice(format!("Sortie audio : {label}").into());
+        }
+        Ok(()) => {
+            app.set_notice(format!(
+                "Sortie audio enregistrée pour le prochain lancement : {label}"
+            ).into());
+        }
+        Err(e) if libmpv_present => {
+            eprintln!("[pandia-neuf] périphérique audio non sauvegardé : {e}");
+            app.set_notice(format!(
+                "Sortie audio appliquée mais réglage non sauvegardé : {label}"
+            ).into());
+        }
+        Err(e) => {
+            eprintln!("[pandia-neuf] périphérique audio non sauvegardé : {e}");
+            app.set_notice(
+                "Réglage de sortie audio non sauvegardé".into(),
+            );
+        }
+    }
+}
 // --- Choix de pistes par fichier (façon IINA) ---
 // Choix explicite mémorisé dans track-choices.txt, réappliqué
 // après chargement ; il gagne sur alang/slang. Sans choix
@@ -835,6 +933,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let chapters_timer = chapters.clone();
         let drop_subtitles_timer = pending_drop_subtitles.clone();
         let menu_nav_timer = menu_nav.clone();
+        let menu_context_timer = menu_context.clone();
+        let menu_scroll_timer = menu_scroll.clone();
+        let menu_hover_pending_timer = menu_hover_pending.clone();
+        // Dernier état périphériques audio notifié par
+        // libmpv (propriétés observées) : liste parsée et
+        // courant, `None` externe = pas encore notifié.
+        let mut audio_devices_live: Option<Vec<pandia_neuf::audio_devices::AudioDevice>> =
+            None;
+        let mut audio_current_live: Option<Option<String>> = None;
         let mut last_save = Instant::now();
         let mut interpolation_applied = false;
         let mut notice_seen = String::new(); let mut notice_since = Instant::now();
@@ -870,6 +977,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut resume_seek: Option<f64> = None;
             let mut playlist_next = false;
             let mut dropped_subtitles: Vec<String> = Vec::new();
+            let mut audio_refresh_pending = false;
             let mut quit = false;
             for ev in queue.drain() {
                 match ev {
@@ -969,6 +1077,82 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             eprintln!("[pandia-neuf] frame-drop-count={d} : interpolation coupée");
                         }
                     }
+                    PlayerEvent::AudioDeviceChanged(current) => {
+                        audio_current_live = Some(current);
+                        audio_refresh_pending = true;
+                    }
+                    PlayerEvent::AudioDeviceListChanged(maps) => {
+                        // Liste illisible/indisponible : garder
+                        // la précédente plutôt que vider le menu.
+                        if let Some(maps) = maps {
+                            audio_devices_live = Some(
+                                pandia_neuf::audio_devices::parse_audio_devices(&maps));
+                        }
+                        audio_refresh_pending = true;
+                    }
+                }
+            }
+            // Périphériques audio notifiés par libmpv :
+            // contexte de menu mis à jour (bornes des ids
+            // dynamiques comprises), et si un menu est
+            // ouvert, instantané reconstruit depuis le même
+            // contexte — seul l'audio change — en préservant
+            // famille, cascade et sélections
+            // (menu_nav::refresh_menus). Aucun emprunt ne
+            // traverse publish_menu.
+            if audio_refresh_pending {
+                let devices = audio_devices_live.clone().unwrap_or_else(|| {
+                    menu_context_timer.borrow().audio_devices.clone()
+                });
+                let pref_device =
+                    pref_text(&prefs_timer.borrow(), "audio.output_device");
+                let current = audio_current_live.clone().flatten()
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or(pref_device);
+                let selection =
+                    pandia_neuf::audio_devices::selection_for_current(
+                        Some(&current), &devices);
+                enum AudioMenuRefresh { None, Publish(MenuView), Close }
+                let refresh = {
+                    let mut ctx = menu_context_timer.borrow_mut();
+                    if ctx.audio_devices == devices
+                        && ctx.audio_device_selection == selection {
+                        AudioMenuRefresh::None
+                    } else {
+                        ctx.audio_devices = devices;
+                        ctx.audio_device_selection = selection;
+                        let menus = pandia_neuf::menus::build_menus(&ctx);
+                        drop(ctx);
+                        let mut slot = menu_nav_timer.borrow_mut();
+                        match slot.as_mut() {
+                            Some(nav) => {
+                                if nav.refresh_menus(menus) {
+                                    AudioMenuRefresh::Publish(menu_view(nav))
+                                } else {
+                                    // Famille disparue de
+                                    // l'instantané : fermer plutôt
+                                    // qu'afficher un menu périmé
+                                    // aux bornes incohérentes.
+                                    *slot = None;
+                                    AudioMenuRefresh::Close
+                                }
+                            }
+                            None => AudioMenuRefresh::None,
+                        }
+                    }
+                };
+                match refresh {
+                    AudioMenuRefresh::Publish(view) => {
+                        // Un survol différé visait les anciennes
+                        // lignes : annulé, les index ont pu bouger.
+                        menu_hover_pending_timer.set(None);
+                        publish_menu(&app, Some(view), menu_scroll_timer.get());
+                    }
+                    AudioMenuRefresh::Close => {
+                        menu_hover_pending_timer.set(None);
+                        publish_menu(&app, None, 0.0);
+                    }
+                    AudioMenuRefresh::None => {}
                 }
             }
             // Choix de pistes du fichier chargé : après le
@@ -1862,6 +2046,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak(); let state = state.clone(); let history = history.clone();
         let playlist = playlist.clone();
         let player = player.clone(); let menu_context = menu_context.clone();
+        let prefs = prefs.clone();
         let always_on_top = always_on_top.clone();
         let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
         app.on_menu_family(move |fam| {
@@ -1912,7 +2097,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut secondary_idx = None;
             let mut sub_ids: Vec<i64> = Vec::new();
             let mut encoding = pandia_neuf::menus::SubtitleEncoding::Auto;
+            // Périphériques de sortie réels + courant ; sans
+            // libmpv, repli honnête sur le réglage persisté
+            // (défaut coché si auto/vide, aucune coche sinon).
+            let pref_device = pref_text(&prefs.borrow(), "audio.output_device");
+            let mut audio_devices = Vec::new();
+            let mut audio_device_selection =
+                pandia_neuf::audio_devices::selection_for_current(
+                    Some(&pref_device), &audio_devices);
             if let Some(m) = player.borrow().as_ref() {
+                audio_devices = pandia_neuf::audio_devices::parse_audio_devices(
+                    &m.get_node_maps("audio-device-list").unwrap_or_default());
+                let current = m.get_string("audio-device")
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or(pref_device);
+                audio_device_selection =
+                    pandia_neuf::audio_devices::selection_for_current(
+                        Some(&current), &audio_devices);
                 // Bornes de bon sens : un compteur aberrant de
                 // libmpv ne doit pas figer l'ouverture du menu.
                 let n = m.get_i64("track-list/count").unwrap_or(0).clamp(0, 512);
@@ -2049,6 +2250,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 current_video_track: cv, current_audio_track: ca, current_subtitle_track: cs,
                 current_chapter_index: chapter_idx,
                 current_playlist_index,
+                audio_devices, audio_device_selection,
                 ..Default::default()
             };
             // Bornes des ids dynamiques au moment du dispatch.
@@ -2133,6 +2335,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             (DynamicMenuKind::PisteAudio, DynamicParam::Index(n)) => {
                                 select_track_menu(&player, &track_store, &current_path,
                                     TrackKind::Audio, n);
+                            }
+                            (DynamicMenuKind::PeripheriqueAudio, DynamicParam::Index(n)) => {
+                                let device = menu_context.borrow()
+                                    .audio_devices.get(n - 1).cloned();
+                                match device {
+                                    Some(device) => {
+                                        let label = pandia_neuf::menus::clean_menu_label(
+                                            device.label())
+                                            .unwrap_or_else(|| "Périphérique audio".into());
+                                        apply_audio_device(&app, &player, &prefs,
+                                            &device.name, &label);
+                                        // Réglages synchronisés si ouverts.
+                                        refresh();
+                                    }
+                                    None => app.set_notice(
+                                        "Entrée hors de la liste actuelle".into()),
+                                }
                             }
                             (DynamicMenuKind::PisteSousTitres, DynamicParam::Index(n)) => {
                                 select_track_menu(&player, &track_store, &current_path,
@@ -2423,6 +2642,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if let Some(m) = player.borrow().as_ref() {
                             m.set_double("audio-delay", 0.0);
                         }
+                    }
+                    "audio.peripherique.defaut" => {
+                        apply_audio_device(&app, &player, &prefs,
+                            pandia_neuf::audio_devices::AUTO_DEVICE,
+                            "Par défaut (automatique)");
+                        // Réglages synchronisés si ouverts.
+                        refresh();
                     }
                     "audio.filtres" => {
                         app.set_panel(2); app.set_panel_tab(2); refresh();

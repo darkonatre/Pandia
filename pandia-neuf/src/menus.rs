@@ -24,6 +24,8 @@
 //! repli quand le titre est absent ou vide après nettoyage.
 //! et en-têtes dynamiques (vitesse, volume, délais) reflètent l'état.
 
+use crate::audio_devices::{AudioDevice, AudioDeviceSelection};
+
 /// Panneau latéral actuellement affiché (un seul à la fois).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sidebar {
@@ -156,6 +158,15 @@ pub struct MenuContext {
     pub current_subtitle_track: Option<usize>,
     pub current_secondary_subtitle_track: Option<usize>,
     pub subtitle_encoding: SubtitleEncoding,
+    /// Périphériques de sortie réels (libmpv
+    /// `audio-device-list`, `auto` déjà écarté : il est
+    /// représenté par « Par défaut (automatique) ») et
+    /// sélection courante déduite de `audio-device`.
+    /// Liste vide = aucun périphérique détecté : le menu
+    /// garde « Par défaut » activable et un placeholder
+    /// grisé honnête.
+    pub audio_devices: Vec<AudioDevice>,
+    pub audio_device_selection: AudioDeviceSelection,
 }
 
 impl Default for MenuContext {
@@ -206,6 +217,8 @@ impl Default for MenuContext {
             current_subtitle_track: None,
             current_secondary_subtitle_track: None,
             subtitle_encoding: SubtitleEncoding::default(),
+            audio_devices: Vec::new(),
+            audio_device_selection: AudioDeviceSelection::default(),
         }
     }
 }
@@ -220,6 +233,14 @@ impl Default for MenuContext {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuItem {
     pub id: String,
+    /// Identité stable à travers les reconstructions du
+    /// menu, quand l'`id` de dispatch est positionnel
+    /// (périphériques audio : `audio.peripherique.N` change
+    /// de cible quand la liste bouge, la clé est le nom
+    /// libmpv du périphérique). Sert à restaurer la
+    /// sélection sur le même élément après un
+    /// rafraîchissement menu ouvert ; jamais affichée.
+    pub stable_key: Option<String>,
     pub label: String,
     pub shortcut: Option<String>,
     pub enabled: bool,
@@ -232,6 +253,7 @@ impl MenuItem {
     fn new(id: &str, label: impl Into<String>) -> Self {
         Self {
             id: id.to_string(),
+            stable_key: None,
             label: label.into(),
             shortcut: None,
             enabled: true,
@@ -244,6 +266,7 @@ impl MenuItem {
     fn separator(id: &str) -> Self {
         Self {
             id: id.to_string(),
+            stable_key: None,
             label: String::new(),
             shortcut: None,
             enabled: false,
@@ -1184,6 +1207,54 @@ fn menu_audio(ctx: &MenuContext, media: bool) -> Menu {
     } else {
         0.0
     };
+    // Périphérique de sortie façon IINA : « Par défaut
+    // (automatique) » (= libmpv `auto`) toujours activable,
+    // puis les périphériques réels avec coche sur le courant
+    // et doublons de libellé distingués par `numbered`.
+    // Liste vide/indisponible : placeholder grisé honnête,
+    // le défaut reste choisissable (et persisté).
+    let mut peripheriques = vec![
+        MenuItem::new(
+            "audio.peripherique.defaut",
+            "Par défaut (automatique)",
+        )
+        .checked(ctx.audio_device_selection == AudioDeviceSelection::Default),
+        MenuItem::separator("audio.peripherique.sep"),
+    ];
+    if ctx.audio_devices.is_empty() {
+        peripheriques.push(
+            MenuItem::new(
+                "audio.peripherique.aucun",
+                "Aucun périphérique détecté",
+            )
+            .enabled(false),
+        );
+    } else {
+        let labels: Vec<Option<String>> = ctx
+            .audio_devices
+            .iter()
+            .map(|device| Some(device.label().to_string()))
+            .collect();
+        let current = match ctx.audio_device_selection {
+            AudioDeviceSelection::Device(index) => Some(index),
+            _ => None,
+        };
+        let mut devices = numbered(
+            "audio.peripherique",
+            "Périphérique",
+            "Aucun périphérique détecté",
+            ctx.audio_devices.len(),
+            current,
+            &labels,
+        );
+        // Clé stable = nom libmpv : la sélection suit le
+        // périphérique, pas la ligne, quand la liste est
+        // rafraîchie menu ouvert (ids positionnels).
+        for (item, device) in devices.iter_mut().zip(&ctx.audio_devices) {
+            item.stable_key = Some(device.name.clone());
+        }
+        peripheriques.extend(devices);
+    }
     Menu::new(
         "audio",
         "Audio",
@@ -1241,16 +1312,11 @@ fn menu_audio(ctx: &MenuContext, media: bool) -> Menu {
             )
             .enabled(media && delay.abs() > f64::EPSILON),
             MenuItem::separator("audio.sep.4"),
-            MenuItem::new("audio.peripherique", "Périphérique audio")
-                .enabled(false)
-                .submenu(vec![
-                    MenuItem::new(
-                        "audio.peripherique.defaut",
-                        "Périphérique par défaut",
-                    )
-                    .enabled(false)
-                    .checked(true),
-                ]),
+            // Toujours activable, même sans média : le choix
+            // s'applique à libmpv et se persiste dans le
+            // réglage existant `audio.output_device`.
+            MenuItem::new("audio.peripherique", "Périphérique de sortie")
+                .submenu(peripheriques),
             MenuItem::separator("audio.sep.5"),
             MenuItem::new("audio.filtres", "Filtres audio…")
                 .shortcut("Maj+Ctrl+G")
@@ -2048,6 +2114,88 @@ mod tests {
             track_menu_label(Some("xyz"), None),
             Some("xyz".to_string())
         );
+    }
+
+    #[test]
+    fn peripherique_sortie_reel_coche_et_repli() {
+        // Sans liste (libmpv indisponible ou aucun
+        // périphérique) : parent et défaut activables et
+        // cochés, placeholder grisé honnête.
+        let menus = build_menus(&MenuContext::default());
+        assert!(item(&menus, "audio.peripherique").enabled);
+        assert!(item(&menus, "audio.peripherique.defaut").enabled);
+        assert_eq!(
+            item(&menus, "audio.peripherique.defaut").label,
+            "Par défaut (automatique)"
+        );
+        assert_eq!(
+            item(&menus, "audio.peripherique.defaut").checked,
+            Some(true)
+        );
+        assert!(!item(&menus, "audio.peripherique.aucun").enabled);
+
+        // Liste réelle : libellés nettoyés, doublons
+        // distingués, coche sur le courant, défaut décoché.
+        let mut ctx = media_ctx();
+        ctx.audio_devices = vec![
+            AudioDevice {
+                name: "wasapi/{a}".into(),
+                description: "Haut-parleurs\n(Realtek)".into(),
+            },
+            AudioDevice {
+                name: "wasapi/{b}".into(),
+                description: "Haut-parleurs (Realtek)".into(),
+            },
+            AudioDevice {
+                name: "wasapi/{c}".into(),
+                description: String::new(),
+            },
+        ];
+        ctx.audio_device_selection = AudioDeviceSelection::Device(1);
+        let menus = build_menus(&ctx);
+        assert_eq!(
+            item(&menus, "audio.peripherique.1").label,
+            "Haut-parleurs (Realtek) (1)"
+        );
+        assert_eq!(
+            item(&menus, "audio.peripherique.2").label,
+            "Haut-parleurs (Realtek) (2)"
+        );
+        assert_eq!(
+            item(&menus, "audio.peripherique.2").checked,
+            Some(true)
+        );
+        assert_eq!(
+            item(&menus, "audio.peripherique.1").checked,
+            Some(false)
+        );
+        // Description vide : identifiant affiché, pas inventé.
+        assert_eq!(item(&menus, "audio.peripherique.3").label, "wasapi/{c}");
+        // Clé stable = nom libmpv, pour restaurer la
+        // sélection sur le même périphérique après un
+        // rafraîchissement menu ouvert (ids positionnels).
+        assert_eq!(
+            item(&menus, "audio.peripherique.2").stable_key.as_deref(),
+            Some("wasapi/{b}")
+        );
+        assert_eq!(item(&menus, "audio.peripherique.defaut").stable_key, None);
+        assert_eq!(
+            item(&menus, "audio.peripherique.defaut").checked,
+            Some(false)
+        );
+        assert!(item(&menus, "audio.peripherique.1").enabled);
+
+        // Courant absent de la liste : aucune fausse coche.
+        ctx.audio_device_selection = AudioDeviceSelection::Unknown;
+        let menus = build_menus(&ctx);
+        for id in [
+            "audio.peripherique.defaut",
+            "audio.peripherique.1",
+            "audio.peripherique.2",
+            "audio.peripherique.3",
+        ] {
+            assert_eq!(item(&menus, id).checked, Some(false), "{id}");
+        }
     }
 
     #[test]

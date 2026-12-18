@@ -21,10 +21,15 @@ use std::sync::OnceLock;
 type Handle = *mut c_void;
 type RenderCtx = *mut c_void;
 
+const FORMAT_NONE: c_int = 0;
 const FORMAT_STRING: c_int = 1;
 const FORMAT_FLAG: c_int = 3;
 const FORMAT_DOUBLE: c_int = 5;
 const FORMAT_INT64: c_int = 4;
+// mpv_format (client.h) : nœud, tableau de nœuds, map de nœuds.
+const FORMAT_NODE: c_int = 6;
+const FORMAT_NODE_ARRAY: c_int = 7;
+const FORMAT_NODE_MAP: c_int = 8;
 
 const PARAM_API_TYPE: c_int = 1;
 const PARAM_OPENGL_INIT: c_int = 2;
@@ -47,7 +52,15 @@ const END_FILE_REASON_REDIRECT: c_int = 5;
 /// Propriétés observées (nom, format mpv). L'observation émet
 /// immédiatement la valeur courante : au démarrage,
 /// `playlist-pos` vaut -1 et `path` est indisponible (aucun
-/// événement Path émis, propriété sans valeur).
+/// événement Path émis, propriété sans valeur). Une propriété
+/// indisponible arrive en format NONE avec `data` nul
+/// (contrat client.h), quel que soit le format demandé.
+/// `audio-device`/`audio-device-list` alimentent le
+/// rafraîchissement en direct du menu Périphérique de
+/// sortie (branchement/débranchement ou bascule, menu
+/// ouvert compris) ; la relecture à l'ouverture du menu et
+/// la revérification au clic restent en filet si libmpv ne
+/// notifie pas un changement de liste.
 const OBSERVED_PROPERTIES: &[(&str, c_int)] = &[
     ("time-pos", FORMAT_DOUBLE),
     ("duration", FORMAT_DOUBLE),
@@ -58,6 +71,8 @@ const OBSERVED_PROPERTIES: &[(&str, c_int)] = &[
     ("playlist-pos", FORMAT_INT64),
     ("frame-drop-count", FORMAT_INT64),
     ("speed", FORMAT_DOUBLE),
+    ("audio-device", FORMAT_STRING),
+    ("audio-device-list", FORMAT_NODE),
 ];
 
 fn end_file_reason(code: c_int) -> EndFileReason {
@@ -84,6 +99,88 @@ fn end_file_events(reason_code: c_int, error: c_int) -> Vec<PlayerEvent> {
         ]
     } else {
         vec![PlayerEvent::EndFile(reason)]
+    }
+}
+
+/// Traduit un `MPV_EVENT_PROPERTY_CHANGE` déjà nommé en
+/// événement interface, en copiant toute valeur hors de la
+/// mémoire libmpv (valide seulement jusqu'au prochain
+/// `mpv_wait_event` : rien n'est conservé par pointeur, et
+/// le nœud d'événement appartient à libmpv, donc jamais
+/// libéré ici, contrairement à celui de `mpv_get_property`).
+///
+/// `data` nul ou format NONE = propriété indisponible :
+/// aucun événement, sauf périphériques audio où
+/// l'indisponibilité est elle-même signalée (`None`) pour
+/// que l'interface garde sa liste précédente en le sachant.
+///
+/// # Safety
+/// `data` doit suivre le contrat client.h pour `format` :
+/// pointeur sur la valeur du format annoncé (chaîne C pour
+/// STRING via un `*const c_char`, `mpv_node` pour NODE…),
+/// ou nul. Tout format inattendu est ignoré sans lecture.
+unsafe fn property_change_event(
+    name: &str,
+    format: c_int,
+    data: *mut c_void,
+) -> Option<PlayerEvent> {
+    if data.is_null() || format == FORMAT_NONE {
+        return match name {
+            "audio-device" => Some(PlayerEvent::AudioDeviceChanged(None)),
+            "audio-device-list" => Some(PlayerEvent::AudioDeviceListChanged(None)),
+            _ => None,
+        };
+    }
+    // SAFETY : délégué à l'appelant, voir ci-dessus ; chaque
+    // branche ne lit que le type de son format exact.
+    unsafe {
+        match (name, format) {
+            ("time-pos", FORMAT_DOUBLE) =>
+                Some(PlayerEvent::Position(*(data as *const f64))),
+            ("duration", FORMAT_DOUBLE) =>
+                Some(PlayerEvent::Duration(*(data as *const f64))),
+            ("volume", FORMAT_DOUBLE) =>
+                Some(PlayerEvent::Volume(*(data as *const f64))),
+            ("speed", FORMAT_DOUBLE) =>
+                Some(PlayerEvent::Speed(*(data as *const f64))),
+            ("frame-drop-count", FORMAT_INT64) =>
+                Some(PlayerEvent::FrameDrops(*(data as *const i64))),
+            ("playlist-pos", FORMAT_INT64) =>
+                Some(PlayerEvent::PlaylistPos(*(data as *const i64))),
+            ("pause", FORMAT_FLAG) =>
+                Some(PlayerEvent::Paused(*(data as *const c_int) != 0)),
+            ("media-title" | "path" | "audio-device", FORMAT_STRING) => {
+                let p = *(data as *const *const c_char);
+                if p.is_null() {
+                    // Chaîne absente : indisponible signalée
+                    // pour le périphérique, silence sinon.
+                    return (name == "audio-device")
+                        .then_some(PlayerEvent::AudioDeviceChanged(None));
+                }
+                let value = std::ffi::CStr::from_ptr(p)
+                    .to_string_lossy()
+                    .into_owned();
+                Some(match name {
+                    "path" => PlayerEvent::Path(value),
+                    "audio-device" => PlayerEvent::AudioDeviceChanged(Some(value)),
+                    _ => PlayerEvent::Title(value),
+                })
+            }
+            ("audio-device-list", FORMAT_NODE) => {
+                // Copie bornée immédiate ; le nœud reste à
+                // libmpv (pas de mpv_free_node_contents ici).
+                Some(PlayerEvent::AudioDeviceListChanged(node_maps(
+                    &*(data as *const MpvNode),
+                )))
+            }
+            // Format inattendu pour ce nom (y compris liste
+            // audio non-nœud) : rien lu, indisponibilité
+            // signalée pour la liste afin de garder l'ancienne.
+            ("audio-device-list", _) =>
+                Some(PlayerEvent::AudioDeviceListChanged(None)),
+            ("audio-device", _) => Some(PlayerEvent::AudioDeviceChanged(None)),
+            _ => None,
+        }
     }
 }
 
@@ -118,6 +215,33 @@ struct MpvEventEndFile {
     error: c_int,
 }
 
+/// `mpv_node` (client.h) : union de valeur puis format.
+/// Seules les formes tableau/map/chaîne sont lues ici
+/// (`audio-device-list` : liste de maps `name`/`description`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+union MpvNodeUnion {
+    string: *mut c_char,
+    flag: c_int,
+    int64: i64,
+    double: f64,
+    list: *mut MpvNodeList,
+    byte_array: *mut c_void,
+}
+#[repr(C)]
+struct MpvNode {
+    u: MpvNodeUnion,
+    format: c_int,
+}
+/// `mpv_node_list` (client.h) : pour une map, `keys` est
+/// parallèle à `values` ; pour un tableau, `keys` est nul.
+#[repr(C)]
+struct MpvNodeList {
+    num: c_int,
+    values: *mut MpvNode,
+    keys: *mut *mut c_char,
+}
+
 type FnCreate = unsafe extern "C" fn() -> Handle;
 type FnInitialize = unsafe extern "C" fn(Handle) -> c_int;
 type FnSetOption = unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int;
@@ -127,6 +251,8 @@ type FnObserve = unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_in
 type FnWaitEvent = unsafe extern "C" fn(Handle, f64) -> *mut MpvEvent;
 type FnWakeup = unsafe extern "C" fn(Handle);
 type FnGetString = unsafe extern "C" fn(Handle, *const c_char) -> *mut c_char;
+type FnGetProperty = unsafe extern "C" fn(Handle, *const c_char, c_int, *mut c_void) -> c_int;
+type FnFreeNodeContents = unsafe extern "C" fn(*mut MpvNode);
 type FnFree = unsafe extern "C" fn(*mut c_void);
 type FnTerminate = unsafe extern "C" fn(Handle);
 type FnRenderCreate = unsafe extern "C" fn(*mut RenderCtx, Handle, *mut RenderParam) -> c_int;
@@ -146,6 +272,8 @@ struct Api {
     wait_event: FnWaitEvent,
     wakeup: FnWakeup,
     get_string: FnGetString,
+    get_property: FnGetProperty,
+    free_node_contents: FnFreeNodeContents,
     free: FnFree,
     terminate: FnTerminate,
     render_create: FnRenderCreate,
@@ -201,6 +329,8 @@ fn load_api() -> Result<Api, String> {
         wait_event: sym!(b"mpv_wait_event\0"),
         wakeup: sym!(b"mpv_wakeup\0"),
         get_string: sym!(b"mpv_get_property_string\0"),
+        get_property: sym!(b"mpv_get_property\0"),
+        free_node_contents: sym!(b"mpv_free_node_contents\0"),
         free: sym!(b"mpv_free\0"),
         terminate: sym!(b"mpv_terminate_destroy\0"),
         render_create: sym!(b"mpv_render_context_create\0"),
@@ -391,19 +521,29 @@ impl Mpv {
         };
     }
 
-    pub fn set_string(&self, name: &str, value: &str) {
-        let n = CString::new(name).unwrap();
-        let v = CString::new(value).unwrap();
+    /// Pose une propriété texte et rend le code libmpv
+    /// (`< 0` = refusé). Un nom ou une valeur contenant un
+    /// NUL est refusé ici plutôt que de paniquer.
+    pub fn set_string(&self, name: &str, value: &str) -> c_int {
+        let (Ok(n), Ok(v)) = (CString::new(name), CString::new(value)) else {
+            return -1;
+        };
         let mut ptr = v.as_ptr();
         unsafe {
             (self.api.set_property)(self.handle, n.as_ptr(), FORMAT_STRING,
                 &mut ptr as *mut _ as *mut c_void)
-        };
+        }
     }
 
     fn observe(&self, name: &str, format: c_int) {
         let n = CString::new(name).unwrap();
-        unsafe { (self.api.observe)(self.handle, 0, n.as_ptr(), format) };
+        let rc = unsafe { (self.api.observe)(self.handle, 0, n.as_ptr(), format) };
+        if rc < 0 {
+            // Jamais fatal (la relecture à l'ouverture des
+            // menus reste en filet), mais jamais silencieux :
+            // sans observation, pas de rafraîchissement live.
+            eprintln!("[pandia-neuf] observation {name} refusée par libmpv (code {rc})");
+        }
     }
 
     /// Thread d'événements : bloque dans mpv_wait_event,
@@ -447,42 +587,17 @@ impl Mpv {
                     }
                     EV_PROPERTY_CHANGE if !data.is_null() => {
                         let prop = unsafe { &*(data as *const MpvEventProperty) };
-                        // data nul = propriété indisponible
-                        // (ex. path sans fichier chargé) : aucun
-                        // événement, pas de valeur de nettoyage.
-                        out[0] = if prop.data.is_null() {
+                        // Nom nul : événement ignoré, jamais
+                        // déréférencé. Valeur copiée par
+                        // property_change_event avant le
+                        // prochain mpv_wait_event.
+                        out[0] = if prop.name.is_null() {
                             None
                         } else {
                             let name = unsafe { std::ffi::CStr::from_ptr(prop.name) }
                                 .to_string_lossy().into_owned();
-                            match (name.as_str(), prop.format) {
-                                ("time-pos", FORMAT_DOUBLE) =>
-                                    Some(PlayerEvent::Position(unsafe { *(prop.data as *const f64) })),
-                                ("duration", FORMAT_DOUBLE) =>
-                                    Some(PlayerEvent::Duration(unsafe { *(prop.data as *const f64) })),
-                                ("volume", FORMAT_DOUBLE) =>
-                                    Some(PlayerEvent::Volume(unsafe { *(prop.data as *const f64) })),
-                                ("speed", FORMAT_DOUBLE) =>
-                                    Some(PlayerEvent::Speed(unsafe { *(prop.data as *const f64) })),
-                                ("frame-drop-count", FORMAT_INT64) =>
-                                    Some(PlayerEvent::FrameDrops(unsafe { *(prop.data as *const i64) })),
-                                ("playlist-pos", FORMAT_INT64) =>
-                                    Some(PlayerEvent::PlaylistPos(unsafe { *(prop.data as *const i64) })),
-                                ("pause", FORMAT_FLAG) =>
-                                    Some(PlayerEvent::Paused(unsafe { *(prop.data as *const c_int) } != 0)),
-                                ("media-title" | "path", FORMAT_STRING) => {
-                                    let p = unsafe { *(prop.data as *const *const c_char) };
-                                    if p.is_null() { None } else {
-                                        let value = unsafe { std::ffi::CStr::from_ptr(p) }
-                                            .to_string_lossy().into_owned();
-                                        Some(if name == "path" {
-                                            PlayerEvent::Path(value)
-                                        } else {
-                                            PlayerEvent::Title(value)
-                                        })
-                                    }
-                                }
-                                _ => None,
+                            unsafe {
+                                property_change_event(&name, prop.format, prop.data)
                             }
                         };
                     }
@@ -547,9 +662,160 @@ impl Mpv {
         self.get_string(name).and_then(|v| v.trim().parse().ok())
     }
 
+    /// Lit une propriété « liste de maps de chaînes » au
+    /// format nœud libmpv (`audio-device-list` : maps
+    /// `name`/`description`), copiée en valeurs possédées
+    /// puis libérée par `mpv_free_node_contents`.
+    ///
+    /// Bornes de bon sens partout (256 entrées, 32 clés par
+    /// map) : un nœud aberrant ne fige ni ne fait paniquer
+    /// l'ouverture du menu. `None` si la propriété est
+    /// illisible ou n'a pas la forme attendue ; les valeurs
+    /// non-chaînes d'une map sont simplement ignorées.
+    pub fn get_node_maps(&self, name: &str) -> Option<Vec<Vec<(String, String)>>> {
+        let n = CString::new(name).ok()?;
+        let mut node = MpvNode {
+            u: MpvNodeUnion { string: std::ptr::null_mut() },
+            format: 0,
+        };
+        let rc = unsafe {
+            (self.api.get_property)(
+                self.handle,
+                n.as_ptr(),
+                FORMAT_NODE,
+                &mut node as *mut _ as *mut c_void,
+            )
+        };
+        // Code retour vérifié avant toute lecture : en
+        // erreur le contenu n'est pas à nous (rien lu, rien
+        // libéré) ; en succès, copie possédée puis
+        // mpv_free_node_contents exactement une fois, même
+        // si la forme du nœud est inattendue.
+        let api = &self.api;
+        copy_node_contents(rc, &mut node, |node| unsafe {
+            (api.free_node_contents)(node)
+        })
+    }
+
     pub fn wakeup(&self) {
         unsafe { (self.api.wakeup)(self.handle) };
     }
+}
+
+/// Garde de libération du contenu d'un nœud obtenu par
+/// `mpv_get_property` : `free` est appelé exactement une
+/// fois à la destruction, y compris si la copie panique
+/// (fuite évitée, jamais de double libération car le
+/// pointeur est pris au premier appel).
+struct NodeContentsGuard<F: FnMut(*mut MpvNode)> {
+    node: *mut MpvNode,
+    free: Option<F>,
+}
+
+impl<F: FnMut(*mut MpvNode)> Drop for NodeContentsGuard<F> {
+    fn drop(&mut self) {
+        if let Some(mut free) = self.free.take() {
+            free(self.node);
+        }
+    }
+}
+
+/// Copie un nœud `mpv_get_property` selon son code retour.
+/// `rc < 0` : contenu non possédé, rien lu, `free` jamais
+/// appelé. `rc >= 0` : contenu possédé quelle que soit sa
+/// forme, copié en valeurs possédées puis libéré
+/// exactement une fois par la garde (avant le retour, donc
+/// aucune valeur retournée ne pointe dans le nœud libéré).
+fn copy_node_contents(
+    rc: c_int,
+    node: &mut MpvNode,
+    free: impl FnMut(*mut MpvNode),
+) -> Option<Vec<Vec<(String, String)>>> {
+    if rc < 0 {
+        return None;
+    }
+    let guard = NodeContentsGuard {
+        node: node as *mut MpvNode,
+        free: Some(free),
+    };
+    let out = node_maps(node);
+    drop(guard);
+    out
+}
+
+/// Copie bornée d'un nœud tableau-de-maps-de-chaînes.
+/// Tout pointeur nul ou format inattendu donne `None` (ou
+/// une map partielle), jamais de déréférencement aveugle.
+/// Un compteur incohérent avec ses pointeurs (`num > 0`
+/// mais `values`/`keys` nul, `num < 0`) est une forme
+/// aberrante : `None` en racine, entrée écartée en map,
+/// plutôt qu'une liste vide fabriquée qui viderait le menu.
+fn node_maps(node: &MpvNode) -> Option<Vec<Vec<(String, String)>>> {
+    if node.format != FORMAT_NODE_ARRAY {
+        return None;
+    }
+    // SAFETY : format tableau confirmé ci-dessus ; libmpv
+    // garantit `list` valide jusqu'à `mpv_free_node_contents`
+    // (nœud get_property) ou au prochain mpv_wait_event
+    // (nœud d'événement), toujours après cette copie.
+    let list = unsafe { node.u.list.as_ref() }?;
+    if list.num < 0 || (list.num > 0 && list.values.is_null()) {
+        return None;
+    }
+    if list.num == 0 {
+        return Some(Vec::new());
+    }
+    let count = (list.num as usize).min(256);
+    // SAFETY : `values` pointe sur `num` nœuds contigus
+    // (contrat client.h), on en lit au plus `count`.
+    let values = unsafe { std::slice::from_raw_parts(list.values, count) };
+    let mut out = Vec::with_capacity(count);
+    for value in values {
+        if value.format != FORMAT_NODE_MAP {
+            continue;
+        }
+        // SAFETY : format map confirmé ; même contrat que
+        // ci-dessus pour `list`, `values` et `keys`.
+        let Some(map) = (unsafe { value.u.list.as_ref() }) else {
+            continue;
+        };
+        if map.num < 0
+            || (map.num > 0 && (map.values.is_null() || map.keys.is_null()))
+        {
+            continue;
+        }
+        if map.num == 0 {
+            out.push(Vec::new());
+            continue;
+        }
+        let entries = (map.num as usize).min(32);
+        // SAFETY : `values`/`keys` parallèles sur `num`
+        // entrées (contrat client.h), bornés à `entries`.
+        let map_values = unsafe { std::slice::from_raw_parts(map.values, entries) };
+        let map_keys = unsafe { std::slice::from_raw_parts(map.keys, entries) };
+        let mut pairs = Vec::new();
+        for (key, entry) in map_keys.iter().zip(map_values) {
+            if key.is_null() || entry.format != FORMAT_STRING {
+                continue;
+            }
+            // SAFETY : chaînes C terminées par NUL fournies
+            // par libmpv ; copie immédiate en String possédée.
+            let key = unsafe { std::ffi::CStr::from_ptr(*key) }
+                .to_string_lossy()
+                .into_owned();
+            // SAFETY : format chaîne confirmé ; pointeur
+            // vérifié non nul avant lecture, copie immédiate.
+            let text_ptr = unsafe { entry.u.string };
+            if !text_ptr.is_null() {
+                let text = unsafe { std::ffi::CStr::from_ptr(text_ptr) }
+                    .to_string_lossy()
+                    .into_owned();
+                pairs.push((key, text));
+            }
+        }
+        out.push(pairs);
+    }
+    Some(out)
 }
 
 impl Drop for Mpv {
@@ -620,6 +886,299 @@ mod tests {
                 PlayerEvent::Error("Lecture impossible (code libmpv -13)".into()),
                 PlayerEvent::EndFile(EndFileReason::Error),
             ]
+        );
+    }
+    #[test]
+    fn proprietes_peripheriques_audio_observees() {
+        assert!(OBSERVED_PROPERTIES.contains(&("audio-device", FORMAT_STRING)));
+        assert!(OBSERVED_PROPERTIES.contains(&("audio-device-list", FORMAT_NODE)));
+    }
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn disposition_ffi_conforme_client_h() {
+        // mpv_node : union (8) + format à l'offset 8.
+        assert_eq!(std::mem::size_of::<MpvNode>(), 16);
+        assert_eq!(std::mem::align_of::<MpvNode>(), 8);
+        assert_eq!(std::mem::offset_of!(MpvNode, format), 8);
+        // mpv_node_list : num, values, keys.
+        assert_eq!(std::mem::size_of::<MpvNodeList>(), 24);
+        assert_eq!(std::mem::offset_of!(MpvNodeList, values), 8);
+        assert_eq!(std::mem::offset_of!(MpvNodeList, keys), 16);
+        // mpv_event_property : name, format, data.
+        assert_eq!(std::mem::size_of::<MpvEventProperty>(), 24);
+        assert_eq!(std::mem::offset_of!(MpvEventProperty, format), 8);
+        assert_eq!(std::mem::offset_of!(MpvEventProperty, data), 16);
+    }
+
+    fn string_node(value: &CString) -> MpvNode {
+        MpvNode {
+            u: MpvNodeUnion { string: value.as_ptr() as *mut c_char },
+            format: FORMAT_STRING,
+        }
+    }
+
+    #[test]
+    fn noeud_liste_maps_copie_possedee() {
+        // La copie survit à la destruction de tout le nœud
+        // source : aucune valeur retournée ne pointe dedans
+        // (pas de use-after-free après libération libmpv).
+        let out = {
+            let name_key = CString::new("name").unwrap();
+            let desc_key = CString::new("description").unwrap();
+            let name_val = CString::new("wasapi/{a}").unwrap();
+            let desc_val = CString::new("Casque").unwrap();
+            let mut map_values = [string_node(&name_val), string_node(&desc_val)];
+            let mut map_keys = [
+                name_key.as_ptr() as *mut c_char,
+                desc_key.as_ptr() as *mut c_char,
+            ];
+            let mut map_list = MpvNodeList {
+                num: 2,
+                values: map_values.as_mut_ptr(),
+                keys: map_keys.as_mut_ptr(),
+            };
+            let mut root_values = [MpvNode {
+                u: MpvNodeUnion { list: &mut map_list },
+                format: FORMAT_NODE_MAP,
+            }];
+            let mut root_list = MpvNodeList {
+                num: 1,
+                values: root_values.as_mut_ptr(),
+                keys: std::ptr::null_mut(),
+            };
+            let root = MpvNode {
+                u: MpvNodeUnion { list: &mut root_list },
+                format: FORMAT_NODE_ARRAY,
+            };
+            node_maps(&root)
+        };
+        assert_eq!(
+            out,
+            Some(vec![vec![
+                ("name".to_string(), "wasapi/{a}".to_string()),
+                ("description".to_string(), "Casque".to_string()),
+            ]])
+        );
+    }
+
+    #[test]
+    fn noeud_formes_aberrantes_sans_lecture_aveugle() {
+        let empty = MpvNode {
+            u: MpvNodeUnion { string: std::ptr::null_mut() },
+            format: FORMAT_NONE,
+        };
+        assert_eq!(node_maps(&empty), None, "format NONE");
+        let mut null_list = MpvNode {
+            u: MpvNodeUnion { list: std::ptr::null_mut() },
+            format: FORMAT_NODE_ARRAY,
+        };
+        assert_eq!(node_maps(&null_list), None, "list nul");
+        for (num, values_null, attendu) in [
+            (-1, true, None),
+            (3, true, None),
+            (0, true, Some(Vec::new())),
+        ] {
+            let mut list = MpvNodeList {
+                num,
+                values: if values_null {
+                    std::ptr::null_mut()
+                } else {
+                    &mut null_list
+                },
+                keys: std::ptr::null_mut(),
+            };
+            let root = MpvNode {
+                u: MpvNodeUnion { list: &mut list },
+                format: FORMAT_NODE_ARRAY,
+            };
+            assert_eq!(node_maps(&root), attendu, "num={num}");
+        }
+        // Map aux clés nulles écartée, entrée non-map écartée,
+        // valeur non-chaîne et clé/chaîne nulles ignorées.
+        let key = CString::new("name").unwrap();
+        let val = CString::new("wasapi/{a}").unwrap();
+        let mut map_values = [
+            string_node(&val),
+            MpvNode { u: MpvNodeUnion { int64: 7 }, format: FORMAT_INT64 },
+            MpvNode {
+                u: MpvNodeUnion { string: std::ptr::null_mut() },
+                format: FORMAT_STRING,
+            },
+            string_node(&val),
+        ];
+        let mut map_keys = [
+            key.as_ptr() as *mut c_char,
+            key.as_ptr() as *mut c_char,
+            key.as_ptr() as *mut c_char,
+            std::ptr::null_mut(),
+        ];
+        let mut map_list = MpvNodeList {
+            num: 4,
+            values: map_values.as_mut_ptr(),
+            keys: map_keys.as_mut_ptr(),
+        };
+        let mut broken_list = MpvNodeList {
+            num: 2,
+            values: map_values.as_mut_ptr(),
+            keys: std::ptr::null_mut(),
+        };
+        let mut root_values = [
+            MpvNode { u: MpvNodeUnion { list: &mut map_list }, format: FORMAT_NODE_MAP },
+            MpvNode { u: MpvNodeUnion { list: &mut broken_list }, format: FORMAT_NODE_MAP },
+            string_node(&val),
+        ];
+        let mut root_list = MpvNodeList {
+            num: 3,
+            values: root_values.as_mut_ptr(),
+            keys: std::ptr::null_mut(),
+        };
+        let root = MpvNode {
+            u: MpvNodeUnion { list: &mut root_list },
+            format: FORMAT_NODE_ARRAY,
+        };
+        assert_eq!(
+            node_maps(&root),
+            Some(vec![vec![("name".to_string(), "wasapi/{a}".to_string())]])
+        );
+    }
+
+    #[test]
+    fn noeud_bornes_entrees_et_cles() {
+        let key = CString::new("name").unwrap();
+        let val = CString::new("wasapi/{a}").unwrap();
+        // 40 clés dans une map : 32 copiées au maximum.
+        let mut map_values: Vec<MpvNode> =
+            (0..40).map(|_| string_node(&val)).collect();
+        let mut map_keys: Vec<*mut c_char> =
+            (0..40).map(|_| key.as_ptr() as *mut c_char).collect();
+        let mut map_list = MpvNodeList {
+            num: 40,
+            values: map_values.as_mut_ptr(),
+            keys: map_keys.as_mut_ptr(),
+        };
+        // 300 entrées : 256 copiées au maximum.
+        let mut root_values: Vec<MpvNode> = (0..300)
+            .map(|_| MpvNode {
+                u: MpvNodeUnion { list: &mut map_list as *mut MpvNodeList },
+                format: FORMAT_NODE_MAP,
+            })
+            .collect();
+        let mut root_list = MpvNodeList {
+            num: 300,
+            values: root_values.as_mut_ptr(),
+            keys: std::ptr::null_mut(),
+        };
+        let root = MpvNode {
+            u: MpvNodeUnion { list: &mut root_list },
+            format: FORMAT_NODE_ARRAY,
+        };
+        let out = node_maps(&root).expect("liste bornée");
+        assert_eq!(out.len(), 256);
+        assert_eq!(out[0].len(), 32);
+    }
+
+    #[test]
+    fn copie_noeud_code_retour_et_liberation_exactement_une_fois() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let malformed = || MpvNode {
+            u: MpvNodeUnion { string: std::ptr::null_mut() },
+            format: FORMAT_NONE,
+        };
+        // Erreur mpv_get_property : rien lu, rien libéré.
+        let frees = Rc::new(Cell::new(0));
+        let counter = frees.clone();
+        let mut node = malformed();
+        assert_eq!(
+            copy_node_contents(-1, &mut node, move |_| {
+                counter.set(counter.get() + 1)
+            }),
+            None
+        );
+        assert_eq!(frees.get(), 0);
+        // Succès forme inattendue : contenu possédé, libéré
+        // exactement une fois malgré le None.
+        let counter = frees.clone();
+        let mut node = malformed();
+        assert_eq!(
+            copy_node_contents(0, &mut node, move |_| {
+                counter.set(counter.get() + 1)
+            }),
+            None
+        );
+        assert_eq!(frees.get(), 1);
+    }
+
+    #[test]
+    fn evenement_propriete_peripheriques_audio() {
+        // audio-device en chaîne, copié en valeur possédée.
+        let device = CString::new("wasapi/{a}").unwrap();
+        let mut ptr = device.as_ptr();
+        let ev = unsafe {
+            property_change_event(
+                "audio-device",
+                FORMAT_STRING,
+                &mut ptr as *mut _ as *mut c_void,
+            )
+        };
+        assert_eq!(
+            ev,
+            Some(PlayerEvent::AudioDeviceChanged(Some("wasapi/{a}".into())))
+        );
+        // Indisponible (NONE / data nul) signalée, pas tue.
+        for (format, data) in [
+            (FORMAT_NONE, std::ptr::null_mut()),
+            (FORMAT_STRING, std::ptr::null_mut()),
+            (FORMAT_NONE, &mut ptr as *mut _ as *mut c_void),
+        ] {
+            assert_eq!(
+                unsafe { property_change_event("audio-device", format, data) },
+                Some(PlayerEvent::AudioDeviceChanged(None))
+            );
+            assert_eq!(
+                unsafe { property_change_event("audio-device-list", format, data) },
+                Some(PlayerEvent::AudioDeviceListChanged(None))
+            );
+        }
+        // Format inattendu : aucune lecture du pointeur.
+        let mut dummy: u8 = 0;
+        assert_eq!(
+            unsafe {
+                property_change_event(
+                    "audio-device-list",
+                    FORMAT_DOUBLE,
+                    &mut dummy as *mut _ as *mut c_void,
+                )
+            },
+            Some(PlayerEvent::AudioDeviceListChanged(None))
+        );
+        // path indisponible : toujours aucun événement.
+        assert_eq!(
+            unsafe {
+                property_change_event("path", FORMAT_NONE, std::ptr::null_mut())
+            },
+            None
+        );
+        // Liste en nœud d'événement : copiée, jamais libérée
+        // ici (le nœud reste à libmpv).
+        let mut root_list = MpvNodeList {
+            num: 0,
+            values: std::ptr::null_mut(),
+            keys: std::ptr::null_mut(),
+        };
+        let mut root = MpvNode {
+            u: MpvNodeUnion { list: &mut root_list },
+            format: FORMAT_NODE_ARRAY,
+        };
+        assert_eq!(
+            unsafe {
+                property_change_event(
+                    "audio-device-list",
+                    FORMAT_NODE,
+                    &mut root as *mut _ as *mut c_void,
+                )
+            },
+            Some(PlayerEvent::AudioDeviceListChanged(Some(Vec::new())))
         );
     }
 }

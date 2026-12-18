@@ -2,6 +2,7 @@
 //! Prototype 0B : composition vidéo libmpv sous Slint.
 
 pub mod actions;
+pub mod audio_devices;
 pub mod events;
 pub mod history;
 pub mod install;

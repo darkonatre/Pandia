@@ -45,15 +45,28 @@ pub enum PlayerEvent {
     EndFile(EndFileReason),
     Error(String),
     FrameDrops(i64),
+    /// Périphérique de sortie courant (`audio-device`
+    /// observé) : `Some(nom)` ou `None` si libmpv signale
+    /// la propriété indisponible (format NONE). Sert au
+    /// rafraîchissement en direct de la coche du menu
+    /// Audio > Périphérique de sortie, menu ouvert compris.
+    AudioDeviceChanged(Option<String>),
+    /// Liste des périphériques (`audio-device-list`
+    /// observé), maps `name`/`description` déjà copiées
+    /// hors du nœud libmpv : `None` si indisponible ou de
+    /// forme inattendue (l'appelant garde alors la liste
+    /// précédente plutôt que de vider le menu).
+    AudioDeviceListChanged(Option<Vec<Vec<(String, String)>>>),
 }
 
 impl PlayerEvent {
     /// Valeur remplaçable par une plus récente du même type
     /// tant qu'elle est encore en file : seule la dernière
-    /// compte. `PlaylistPos`/`Path` sont coalescibles mais
-    /// critiques (voir `is_critical`) : une valeur en attente
-    /// peut être remplacée par la suivante, jamais perdue ni
-    /// éjectée — et jamais fusionnée à travers un événement
+    /// compte. `PlaylistPos`/`Path` et les périphériques
+    /// audio sont coalescibles mais critiques (voir
+    /// `is_critical`) : une valeur en attente peut être
+    /// remplacée par la suivante, jamais perdue ni éjectée
+    /// — et jamais fusionnée à travers un événement
     /// critique (barrière d'ordre, voir `EventQueue::push`).
     fn coalescible(&self) -> bool {
         matches!(
@@ -63,6 +76,8 @@ impl PlayerEvent {
                 | PlayerEvent::Speed(_)
                 | PlayerEvent::PlaylistPos(_)
                 | PlayerEvent::Path(_)
+                | PlayerEvent::AudioDeviceChanged(_)
+                | PlayerEvent::AudioDeviceListChanged(_)
         )
     }
     /// Critique = jamais perdue : le thread libmpv réessaie
@@ -71,6 +86,9 @@ impl PlayerEvent {
     /// `PlaylistPos`/`Path` identifient l'élément courant :
     /// les perdre désynchroniserait playlist/historique, et
     /// ils sont rares (changement d'élément), donc critiques.
+    /// Idem périphériques audio : rares (branchement,
+    /// bascule), et les perdre laisserait un menu ouvert
+    /// périmé jusqu'à sa réouverture.
     pub fn is_critical(&self) -> bool {
         matches!(
             self,
@@ -79,6 +97,8 @@ impl PlayerEvent {
                 | PlayerEvent::FileLoaded
                 | PlayerEvent::EndFile(_)
                 | PlayerEvent::Error(_)
+                | PlayerEvent::AudioDeviceChanged(_)
+                | PlayerEvent::AudioDeviceListChanged(_)
         )
     }
     fn same_kind(&self, other: &PlayerEvent) -> bool {
@@ -242,5 +262,42 @@ mod tests {
             ]
         );
         assert_ne!(EndFileReason::Eof, EndFileReason::Stop);
+    }
+    #[test]
+    fn peripheriques_audio_coalesces_critiques_jamais_ejectes() {
+        // Rafale branchement/bascule : seule la dernière
+        // valeur de chaque propriété compte, mais elle ne
+        // doit jamais être perdue (menu ouvert à jour).
+        let mut q = EventQueue::new(8);
+        q.push(PlayerEvent::AudioDeviceChanged(Some("auto".into())));
+        q.push(PlayerEvent::AudioDeviceChanged(Some("wasapi/{a}".into())));
+        q.push(PlayerEvent::AudioDeviceListChanged(Some(vec![])));
+        q.push(PlayerEvent::AudioDeviceListChanged(None));
+        assert_eq!(
+            q.drain(),
+            vec![
+                PlayerEvent::AudioDeviceChanged(Some("wasapi/{a}".into())),
+                PlayerEvent::AudioDeviceListChanged(None),
+            ]
+        );
+        // Entrelacés, la barrière d'ordre des critiques les
+        // garde tous, dans l'ordre : le traitement en file
+        // aboutit quand même à la dernière valeur de chaque
+        // propriété.
+        q.push(PlayerEvent::AudioDeviceChanged(Some("auto".into())));
+        q.push(PlayerEvent::AudioDeviceListChanged(Some(vec![])));
+        q.push(PlayerEvent::AudioDeviceChanged(Some("wasapi/{a}".into())));
+        assert_eq!(q.drain().len(), 3);
+        assert!(PlayerEvent::AudioDeviceChanged(None).is_critical());
+        assert!(PlayerEvent::AudioDeviceListChanged(None).is_critical());
+        // File pleine de critiques : les périphériques
+        // dépassent la capacité au lieu d'être éjectés.
+        for i in 0..8 {
+            q.push(PlayerEvent::Error(format!("e{i}")));
+        }
+        q.push(PlayerEvent::AudioDeviceChanged(Some("auto".into())));
+        let out = q.drain();
+        assert_eq!(out.len(), 9);
+        assert!(out.contains(&PlayerEvent::AudioDeviceChanged(Some("auto".into()))));
     }
 }

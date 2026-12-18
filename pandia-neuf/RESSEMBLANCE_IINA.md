@@ -118,3 +118,33 @@ lecture :
   (Groq 9, Cohere 9, Manus Lite 9 après corrections
   clic grisé/séparateur ; Gemini 503, Z.AI 429,
   OpenRouter timeout, rôles transférés).
+- 18 déc. 2026, menus cascade prouvés sur le PC de
+  Redouane + Audio > Périphérique de sortie local
+  (liste réelle libmpv `audio-device-list`, défaut
+  automatique, coche sur le courant, application
+  immédiate vérifiée par relecture, persistance
+  `audio.output_device`) : **≈ 62 %**. Calcul honnête :
+  cascade prouvée PC, menus 64→72 à pleine valeur
+  (+8 × poids 15 = +1,2 point global) ; morceau
+  périphérique non prouvé PC, gain plein estimé
+  +2 menus et +2 fonctions (un sous-menu et une
+  fonction, pas plus) compté à moitié, soit menus
+  72→73 et fonctions 74→75 (+0,15 +0,20 = +0,35).
+  Détail pondéré : visuel 60×25 + menus 73×15 +
+  fonctions 75×20 + animations 58×10 +
+  sidebars/réglages 60×15 + musique/mini 40×5 +
+  lancement 45×10 = 6 225/100 ≈ 62,3, annoncé
+  **≈ 62 %**. Le reste non prouvé PC (animations,
+  raccourcis, périphérique) reste compté à moitié
+  comme avant ; rien d'autre n'est regonflé.
+- 18 déc. 2026, corrections audit du morceau
+  périphérique (retour arrière vérifié par relecture
+  avec notice d'état incohérent si échec et rien
+  persisté, rafraîchissement en direct menu ouvert via
+  `audio-device`/`audio-device-list` observés en
+  préservant cascade et sélection par clé stable, FFI
+  nœud durci et testé) : **≈ 62 % inchangé**. C'est de
+  la robustesse sur un morceau déjà compté à moitié
+  car non prouvé PC, pas un élément visible nouveau :
+  aucun point regonflé tant que le branchement menu
+  ouvert n'est pas vu chez Redouane.

@@ -848,6 +848,14 @@ fn open_about(app: &App) {
             .collect::<Vec<_>>(),
     )));
     app.set_about_note(content.note.into());
+    app.set_about_notes_title(content.notes_title.into());
+    app.set_about_notes(slint::ModelRc::new(slint::VecModel::from(
+        content
+            .notes
+            .into_iter()
+            .map(slint::SharedString::from)
+            .collect::<Vec<_>>(),
+    )));
     app.set_about_open(true);
 }
 
@@ -7821,6 +7829,9 @@ mod tests {
             "animate opacity { duration: root.controls-dur;",
             "../../rust/assets/panda_transparent.png",
             "\"Version \" + root.app-version",
+            "text: root.about-notes-title;",
+            "for note in root.about-notes: Text {",
+            "wrap: word-wrap;",
         ] {
             assert!(zone.contains(requis),
                     "à propos non inerte/capture incomplète : {requis}");
@@ -7855,6 +7866,8 @@ mod tests {
             "app.set_app_version(pandia_neuf::about::version().into());",
             "app.set_home_line(pandia_neuf::about::home_line(lang_en).into());",
             "app.on_about_closed(",
+            "app.set_about_notes_title(content.notes_title.into());",
+            "app.set_about_notes(slint::ModelRc::new",
             "|| app.get_about_open()",
             "&& !app.get_about_open()",
         ] {

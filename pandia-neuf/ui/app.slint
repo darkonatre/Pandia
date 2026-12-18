@@ -334,6 +334,8 @@ export component App inherits Window {
     in-out property <string> about-tagline: "";
     in-out property <[string]> about-lines: [];
     in-out property <string> about-note: "";
+    in-out property <string> about-notes-title: "";
+    in-out property <[string]> about-notes: [];
     // Visibilité retardée des modales rognage/delogo : vraie
     // dès l'ouverture, repassée à faux seulement après le
     // fondu de sortie (minuteries ci-dessous). Pendant le
@@ -3129,6 +3131,16 @@ export component App inherits Window {
                             Text { text: root.about-note; font-size: 11px;
                                    color: #93a3b8; wrap: word-wrap;
                                    horizontal-alignment: center; }
+                            Rectangle { height: 1px; background: #ffffff2e; }
+                            Text { text: root.about-notes-title;
+                                   font-size: 13px; font-weight: 700;
+                                   color: #3b9bff; wrap: word-wrap;
+                                   horizontal-alignment: center; }
+                            for note in root.about-notes: Text {
+                                text: "•  " + note;
+                                font-size: 12px; color: #c7d2e0;
+                                wrap: word-wrap;
+                            }
                         }
                     }
                     HorizontalLayout { alignment: center;

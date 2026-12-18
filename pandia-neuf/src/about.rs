@@ -45,6 +45,15 @@ pub struct AboutContent {
     pub tagline: String,
     pub lines: Vec<String>,
     pub note: String,
+    /// Notes de version façon IINA : titre composé depuis
+    /// la version réelle (jamais recopiée) et nouveautés
+    /// récentes, de la plus récente à la plus ancienne.
+    /// Le lecteur neuf est en construction : les notes
+    /// disent les morceaux présents dans cette version,
+    /// sans promettre une version publiée ni un test PC
+    /// qui n'a pas eu lieu.
+    pub notes_title: String,
+    pub notes: Vec<String>,
 }
 
 pub fn content(lang_en: bool) -> AboutContent {
@@ -61,6 +70,15 @@ pub fn content(lang_en: bool) -> AboutContent {
                    or asset reused, glyphs redrawn. Only the Pandia \
                    blue and the cut-out panda are kept."
                 .into(),
+            notes_title: format!("Release notes — {} (in progress)", version()),
+            notes: vec![
+                "Release notes in this About card.".into(),
+                "Current-time OSD (O key) and clickable total/remaining duration.".into(),
+                "Drag to reorder the playlist, with edge auto-scroll.".into(),
+                "Right-click menus on video, playlist and history.".into(),
+                "About card, resizable sidebar and music mode.".into(),
+                "File inspector (Ctrl+I) and docked control bar.".into(),
+            ],
         }
     } else {
         AboutContent {
@@ -75,6 +93,15 @@ pub fn content(lang_en: bool) -> AboutContent {
                    Apple/IINA repris, glyphes redessinés. Seuls le bleu \
                    Pandia et le panda détouré sont gardés."
                 .into(),
+            notes_title: format!("Notes de version — {} (en construction)", version()),
+            notes: vec![
+                "Notes de version dans cette carte À propos.".into(),
+                "Heure actuelle en OSD (touche O) et durée totale/restante cliquable.".into(),
+                "Glisser pour réordonner la playlist, défilement aux bords.".into(),
+                "Menus clic droit vidéo, playlist et historique.".into(),
+                "Carte À propos, sidebar redimensionnable et mode musique.".into(),
+                "Inspecteur fichier (Ctrl+I) et barre de contrôle dockée.".into(),
+            ],
         }
     }
 }
@@ -158,6 +185,28 @@ mod tests {
         // français servi tel quel en anglais.
         assert_ne!(content(false).tagline, content(true).tagline);
         assert_ne!(content(false).note, content(true).note);
+    }
+
+    #[test]
+    fn notes_de_version_recentes_honnetes_deux_langues() {
+        for lang_en in [false, true] {
+            let c = content(lang_en);
+            // Titre composé depuis la version réelle, état
+            // de construction dit, jamais un numéro recopié.
+            assert!(c.notes_title.contains(version()), "{}", c.notes_title);
+            assert!(c.notes.len() >= 5, "notes trop courtes");
+            assert!(c.notes.iter().all(|n| !n.trim().is_empty()
+                && n.len() <= 120), "note vide ou trop longue");
+            // Aucun doublon, ordre récent d'abord gardé par
+            // construction : la première note est ce morceau.
+            let mut vues = std::collections::HashSet::new();
+            assert!(c.notes.iter().all(|n| vues.insert(n.clone())));
+        }
+        assert!(content(false).notes[0].contains("Notes de version"));
+        assert!(content(true).notes[0].contains("Release notes"));
+        assert!(content(false).notes_title.contains("en construction"));
+        assert!(content(true).notes_title.contains("in progress"));
+        assert_ne!(content(false).notes, content(true).notes);
     }
 
     #[test]

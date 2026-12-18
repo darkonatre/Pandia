@@ -54,7 +54,7 @@ lecture :
    rollback — reprendre le protocole prouvé de l'ancien
    Pandia, canal séparé tant que le neuf n'est pas stable.
 4. À propos / version façon IINA (carte modale faite le
-   18 déc. 2026 soir, locale) ; notes de version à construire.
+   18 déc. 2026 soir, locale) ; notes de version locales faites le 18 déc. 2026 soir dans la carte (fenêtre séparée et historique par version publiée absents).
 
 ## Historique des % annoncés
 
@@ -567,6 +567,29 @@ lecture :
   musique/mini 52, lancement 56. Détail pondéré :
   63×25 + 87×15 + 92,5×20 + 82×10 + 69×15 + 52×5 +
   56×10 = 7 405/100 ≈ 74,05, annoncé **≈ 74 %** par
+  prudence (la moitié restante de ce morceau et celles
+  des morceaux précédents attendent les tests chez
+  Redouane ; rien d'autre n'est regonflé).
+- 18 déc. 2026 soir, notes de version locales dans la
+  carte À propos (titre composé de la version réelle du
+  Cargo avec mention « en construction » FR/EN, six
+  nouveautés récentes en puces défilantes sous les
+  crédits, aucune zone tactile nouvelle, modale inerte
+  fermée inchangée) : **≈ 74 %**, arrondi prudent
+  inchangé. Recalcul sans gonfler, à partir des
+  catégories précédentes (visuel 63, menus 87, fonctions
+  92,5, animations 82, sidebars/réglages 69,
+  musique/mini 52, lancement 56 ; total ≈ 74,05) : notes
+  de version, gain plein estimé lancement +1 (56 → 57,
+  la moitié restante du point 4 « À propos / notes de
+  version » ; fenêtre séparée et historique par version
+  publiée toujours absents), non prouvées PC comptées à
+  moitié, soit lancement +0,5 (56 → 56,5, +0,05 au
+  total). Catégories : visuel 63, menus 87, fonctions
+  92,5, animations 82, sidebars/réglages 69,
+  musique/mini 52, lancement 56,5. Détail pondéré :
+  63×25 + 87×15 + 92,5×20 + 82×10 + 69×15 + 52×5 +
+  56,5×10 = 7 410/100 ≈ 74,10, annoncé **≈ 74 %** par
   prudence (la moitié restante de ce morceau et celles
   des morceaux précédents attendent les tests chez
   Redouane ; rien d'autre n'est regonflé).

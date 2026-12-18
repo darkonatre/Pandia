@@ -2222,3 +2222,40 @@ relance. Ressemblance globale ≈ 74 % inchangée à
 l'arrondi prudent (calcul dans `RESSEMBLANCE_IINA.md`,
 non prouvé PC compté à moitié). Ancien Pandia intact,
 bleu et panda détouré inchangés, aucun asset Apple/IINA.
+
+## Notes de version dans la carte À propos (18 déc. 2026 soir)
+
+Façon IINA : la carte Pandia > À propos de Pandia porte
+maintenant, sous les crédits et dans la même zone
+défilante (Fermer toujours visible, carré musique 300
+compris), les notes de version : titre bleu Pandia
+« Notes de version — X (en construction) » composé depuis
+la version réelle du Cargo (`CARGO_PKG_VERSION`, jamais un
+numéro recopié, FR/EN), puis six nouveautés récentes en
+puces qui reviennent à la ligne, de la plus récente à la
+plus ancienne (ce morceau, OSD heure/restant, glisser
+playlist, menus clic droit, À propos/sidebar/mode musique,
+inspecteur/barre dockée). Contenu pur dans `src/about.rs`,
+publié à l'ouverture dans la langue courante comme les
+crédits ; aucune zone tactile nouvelle, modale inerte
+fermée et exclusion mutuelle inchangées. Limite honnête :
+notes locales des morceaux présents, pas une fenêtre de
+notes séparée ni un historique par version publiée — le
+lecteur neuf est dit « en construction » dans le titre.
+
+423 tests verts (406 bibliothèque + 17 binaire ; 1
+nouveau : titre version réelle + mention construction,
+puces non vides ≤ 120 octets sans doublon, FR/EN
+distinctes ; garde UI étendue titre/boucle/wrap/setters),
+0 warning, `cargo check --target x86_64-pc-windows-gnu
+--all-targets` OK. Audit conseil rôles distincts : Groq 9
+(logique), Cohere 9 (honnêteté FR/EN), Manus Lite 9
+(revue globale), aucun bloquant ; Gemini 429 et
+OpenRouter timeout, rôles transférés. Note arbitrée
+9,0/10. Non prouvé sur le PC de Redouane : ouvrir
+Pandia > À propos, faire défiler jusqu'aux notes, Échap
+ferme, clics vivants juste après. Ressemblance globale
+≈ 74 % inchangée à l'arrondi prudent (calcul dans
+`RESSEMBLANCE_IINA.md`, non prouvé PC compté à moitié).
+Ancien Pandia intact, bleu et panda détouré inchangés,
+aucun asset Apple/IINA.

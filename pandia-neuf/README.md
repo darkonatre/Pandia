@@ -419,3 +419,111 @@ corrections (cycle Rc, budget de scan, ignorés comptés,
 cachés, doublon de sous-titre) ; Gemini/OpenRouter/Z.AI
 429, rôles transférés. Note du morceau : environ 9,0/10.
 Ressemblance globale ≈ 57 %.
+
+## Morceau animations IINA complètes (18 déc. 2026, local)
+
+Avant : fondu OSC 250 ms seul, et `animate x` sidebar
+240 ms qui ne s'animait jamais (panneau créé par `if` à sa
+position finale). Maintenant chaque élément visible
+apparaît/disparaît aux durées relevées du cahier IINA,
+toutes coupées à 0 ms par le réglage Animations
+(`theme.rs` `AnimElement` pur et testé, 5 propriétés
+durée nommées dans `ui/app.slint`, aucun `animate` en
+durée littérale — garde de régression lisant le fichier) :
+barre/titre/barre de menus/accueil/audio seul fondu
+250 ms, sidebar vrai glissement de bord 240 ms ease-in
+(fermée hors écran, contenu retenu pendant la sortie),
+onglets pilule 300 ms ease-in-out, contrôles 200 ms
+(glyphes lecture/pause en fondu croisé, vitesse, curseur
+et bulle seek sans animer x pour suivre le curseur,
+reprise accueil, survols), popover menu 200 ms
+(adaptation : natif macOS sans durée écrite), OSD
+apparition immédiate et sortie fondu 500 ms avec texte
+retenu pendant la sortie. Overlays modaux (adresse,
+édition texte) : fondu
+d'entrée et de sortie 200 ms (présence retenue, clics
+coupés dès la fermeture, focus champ à l'ouverture,
+Échap ferme et rend le focus). Onglets : pilule 300 ms
+plus transition push directionnelle du contenu
+(décalage 24 px clippé, retour animé 300 ms). Courbes
+non écrites chez IINA = défaut système macOS
+ease-in-ease-out, plus aucun ease-out. Éléments masqués
+sans vol de clics : TouchAreas `enabled` liées à l'état
+visible, listes fermées `interactive` coupé +
+`content-height` 0 (molette ignorée, vérifié dans le
+code Slint 1.19.1), défilement des listes remis à zéro
+à l'ouverture, overlay OSC masqué aligné sur la
+position OSC choisie et sur la vidéo (double-clic
+plein écran, molette volume), fonds bloquants
+sidebar/menu/modales (un clic dans le vide ne met plus
+la vidéo en pause ni ne traverse un fondu modal),
+zone titre active. Réveil de l'OSC au mouvement libre
+de la souris par `changed mouse-x/y` (vidéo, fond OSC,
+overlay masqué, menus, titre, sidebar, popover) :
+`moved` ne part que bouton pressé, et le blocage des
+clics de l'OSC masqué avait supprimé l'ancien chemin
+de réveil par la piste seek invisible. Auto-masquage
+suspendu menu/panneau/modale ouverts (la barre de
+menus s'éteignait sous un menu ouvert). Survol des
+lignes de listes instantané comme les listes natives
+macOS, aucune animation par ligne sur les grandes
+playlists ; boutons en fondu 200 ms. Libellé vitesse
+retenu pendant son fondu de sortie. Limites honnêtes :
+indicateur/détail Réglages (100/250 ms) et recadrage
+(200 ms) en constantes `theme.rs` sans élément dédié.
+174 tests verts, 0 warning,
+`cargo check --target x86_64-pc-windows-gnu --all-targets`
+OK. Non prouvé sur le PC de Redouane, aucun push.
+Ressemblance globale ≈ 59 % (animations 35→58 compté
+à moitié car non prouvé PC, valeur pleine ≈ 82).
+Audit conseil scopé morceau, tour final après
+corrections des défauts réels relevés (auto-masquage,
+clics traversants, focus/Échap modales, sortie modale,
+push onglets, courbes système) : Manus Lite 9,5
+plafonné à 9 · Cohere 9 · Groq 9 · Kilo 10 plafonné
+à 9 · Z.AI Flash 10 plafonné à 9 (Gemini 429,
+NVIDIA NIM 503, OVHcloud anonyme 429, rôles
+transférés). Aucun bloquant réel restant selon les
+cinq voix ; les réserves restantes portent sur les
+constantes sans élément dédié et des durées à exposer
+individuellement, ce qu'IINA ne fait pas (seul
+l'interrupteur Disable animations existe, présent).
+Note du morceau : 9,0/10. Ressemblance globale ≈ 59 %.
+
+## Morceau raccourcis + navigation clavier (18 déc. 2026, local)
+
+Choisi distinct des animations non encore prouvées chez
+Redouane (fonctionnel, aucun changement visuel sauf les
+raccourcis affichés dans le menu Lecture) pour ne pas
+brouiller son test. Trou réel corrigé : les champs
+Réglages « Élément suivant/précédent » (Maj+Droite/Gauche,
+profil mpv `>`/`<`) n'étaient jamais appliqués —
+Maj+Droite faisait un seek. Résolution clavier sortie de
+`ui/app.slint` vers le module pur `src/shortcuts.rs`
+(l'interface envoie touche nommée/caractère + Ctrl/Maj/
+Alt/Meta, Rust rend l'action du dispatch existant) :
+priorité Meta jamais interceptée, F1 et Ctrl des menus
+réservés, 8 raccourcis personnalisables (ajout chapitre
+suivant/précédent PageDown/PageUp), touches simples
+historiques inchangées, Alt/AltGr sans effet. Édition
+dans les Réglages validée (forme FR/EN, réservés, doublon
+entre les 8) avec refus expliqué, acceptation = profil
+Personnalisé ; le profil ne s'applique plus qu'au clic du
+champ profil (avant, tout clic Réglages écrasait les
+personnalisations). Champ invalide/réservé d'un ancien
+fichier de réglages = repli sur le défaut. 184 tests
+verts (9 nouveaux), 0 warning,
+`cargo check --target x86_64-pc-windows-gnu --all-targets`
+OK. Non prouvé sur le PC de Redouane, aucun push.
+Ressemblance globale ≈ 59 % (inchangée à l'arrondi :
+fonctions 72→74 compté à moitié car non prouvé PC,
+valeur pleine ≈ 76, menus +1 compté à moitié).
+**Audit conseil IA non réalisé dans cette session** :
+appels sortants bloqués (403 tunnel / connexions fermées
+sur Gemini, Groq, NVIDIA, OpenRouter, Cohere, Z.AI, Kilo,
+OVHcloud ; Manus non tenté après le blocage confirmé).
+Auto-audit adversarial fait (Ctrl+G libéré, seuls
+Maj+Ctrl+G réservé), mais **aucune note /10 revendiquée**
+tant que le conseil n'a pas noté : prompt d'audit prêt
+dans la session de préparation, à lancer depuis le chat
+principal avant présentation comme morceau prêt.

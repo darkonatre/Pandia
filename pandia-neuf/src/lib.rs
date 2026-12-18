@@ -9,6 +9,7 @@ pub mod launch;
 pub mod menus;
 pub mod panels;
 pub mod seek_preview;
+pub mod shortcuts;
 pub mod layout;
 pub mod metrics;
 pub mod mpv;

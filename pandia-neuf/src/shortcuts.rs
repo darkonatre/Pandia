@@ -1,0 +1,536 @@
+//! Raccourcis clavier : résolution pure, testable sans fenêtre.
+//!
+//! Avant ce module, la logique vivait dans `ui/app.slint` et
+//! les champs Réglages « Élément suivant/précédent »
+//! (`shortcuts.next` / `shortcuts.previous`) n'étaient jamais
+//! appliqués : Maj+Droite cherchait dans la vidéo au lieu de
+//! passer à l'épisode suivant. Ici, une seule source de
+//! vérité : l'interface envoie la touche et les modificateurs,
+//! ce module rend le nom d'action (mêmes noms que le dispatch
+//! de `main.rs`), ou `None` si la touche ne doit rien faire.
+//!
+//! Priorité, de la plus forte à la plus faible :
+//! 1. touches système (Meta/Windows) : jamais interceptées ;
+//! 2. F1 (aide) et combinaisons Ctrl des menus : réservées,
+//!    un raccourci personnalisé ne peut pas les voler ;
+//! 3. raccourcis personnalisables des Réglages (8 actions) ;
+//! 4. touches simples intégrées (flèches, lettres…).
+//! Alt seul ne déclenche que les raccourcis personnalisés
+//! explicites ; AltGr (Ctrl+Alt) ne déclenche rien (sauf
+//! [ et ] vitesse, qui l'exigent sur AZERTY).
+
+/// Touche nommée ou caractère unique, normalisée.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    /// Caractère, minuscule si c'est une lettre.
+    Char(char),
+    Space,
+    Left,
+    Right,
+    Up,
+    Down,
+    Escape,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    /// F1..=F12.
+    F(u8),
+}
+
+/// Une combinaison écrite dans les Réglages, ex. `Maj+Droite`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub key: Key,
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+/// Événement clavier normalisé par l'interface : `key` est le
+/// nom anglais Slint pour les touches spéciales (`Left`,
+/// `Escape`, `F1`…) ou le caractère tapé sinon.
+#[derive(Clone, Copy, Debug)]
+pub struct KeyEvent<'a> {
+    pub key: &'a str,
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub meta: bool,
+}
+
+/// Les 8 raccourcis réglables, déjà analysés. Un champ
+/// invalide ou vide retombe sur son défaut (jamais de touche
+/// morte en silence : l'édition dans les Réglages refuse les
+/// valeurs invalides, ce repli ne sert qu'aux anciens
+/// fichiers de réglages).
+#[derive(Clone, Copy, Debug)]
+pub struct CustomShortcuts {
+    pub play_pause: Binding,
+    pub fullscreen: Binding,
+    pub next: Binding,
+    pub previous: Binding,
+    pub chapter_next: Binding,
+    pub chapter_previous: Binding,
+    pub mute: Binding,
+    pub screenshot: Binding,
+}
+
+/// Défauts façon IINA, dans l'ordre des champs Réglages.
+pub const DEFAULTS: [(&str, &str); 8] = [
+    ("shortcuts.play_pause", "Espace"),
+    ("shortcuts.fullscreen", "F"),
+    ("shortcuts.next", "Maj+Droite"),
+    ("shortcuts.previous", "Maj+Gauche"),
+    ("shortcuts.chapter_next", "PageDown"),
+    ("shortcuts.chapter_previous", "PageUp"),
+    ("shortcuts.mute", "M"),
+    ("shortcuts.screenshot", "S"),
+];
+
+impl CustomShortcuts {
+    /// Construit depuis les textes des Réglages, dans
+    /// l'ordre de [`DEFAULTS`].
+    pub fn from_specs(specs: [&str; 8]) -> Self {
+        // Invalide, réservé, Ctrl+Alt ou doublon d'un champ
+        // déjà accepté (ancien fichier édité à la main) :
+        // défaut, jamais de touche morte en silence.
+        let mut accepted: Vec<Binding> = Vec::new();
+        let mut b = |i: usize| {
+            let candidate = parse_binding(specs[i])
+                .filter(|binding| !is_reserved(binding) && !(binding.ctrl && binding.alt))
+                .filter(|binding| !accepted.iter().any(|a| conflicts(a, binding)))
+                .unwrap_or_else(|| {
+                    let default = parse_binding(DEFAULTS[i].1).expect("défaut valide");
+                    if accepted.iter().any(|a| conflicts(a, &default)) {
+                        // Collision secondaire : première touche F libre.
+                        (2..=12)
+                            .map(|n| Binding { key: Key::F(n), ctrl: false, shift: false, alt: false })
+                            .find(|b| !accepted.iter().any(|a| conflicts(a, b)))
+                            .unwrap_or(default)
+                    } else {
+                        default
+                    }
+                });
+            accepted.push(candidate);
+            candidate
+        };
+        Self {
+            play_pause: b(0),
+            fullscreen: b(1),
+            next: b(2),
+            previous: b(3),
+            chapter_next: b(4),
+            chapter_previous: b(5),
+            mute: b(6),
+            screenshot: b(7),
+        }
+    }
+
+    fn actions(&self) -> [(Binding, &'static str); 8] {
+        [
+            (self.play_pause, "pause"),
+            (self.fullscreen, "fullscreen"),
+            (self.next, "next"),
+            (self.previous, "prev"),
+            (self.chapter_next, "chapter-next"),
+            (self.chapter_previous, "chapter-prev"),
+            (self.mute, "mute"),
+            (self.screenshot, "screenshot"),
+        ]
+    }
+}
+
+/// Analyse une combinaison écrite à la main : modificateurs
+/// `Maj`/`Shift`, `Ctrl`, `Alt` séparés par `+`, puis la
+/// touche (nom français ou anglais, ou un caractère).
+/// `None` si la forme n'est pas reconnue.
+pub fn parse_binding(spec: &str) -> Option<Binding> {
+    let spec = spec.trim();
+    if spec.is_empty() || spec.chars().count() > 32 {
+        return None;
+    }
+    // Le caractère « + » lui-même : « + » seul ou « Ctrl++ ».
+    let (mods_part, key_part) = if spec == "+" {
+        ("", "+")
+    } else if let Some(prefix) = spec.strip_suffix("++") {
+        (prefix, "+")
+    } else {
+        match spec.rsplit_once('+') {
+            Some((mods, key)) => (mods, key),
+            None => ("", spec),
+        }
+    };
+    let (mut ctrl, mut shift, mut alt) = (false, false, false);
+    if !mods_part.is_empty() {
+        for part in mods_part.split('+') {
+            match part.trim().to_lowercase().as_str() {
+                "maj" | "shift" if !shift => shift = true,
+                "ctrl" | "control" | "contrôle" if !ctrl => ctrl = true,
+                "alt" if !alt => alt = true,
+                _ => return None,
+            }
+        }
+    }
+    let key = parse_key(key_part.trim())?;
+    Some(Binding { key, ctrl, shift, alt })
+}
+
+fn parse_key(token: &str) -> Option<Key> {
+    let lower = token.to_lowercase();
+    let named = match lower.as_str() {
+        "espace" | "space" => Some(Key::Space),
+        "droite" | "right" => Some(Key::Right),
+        "gauche" | "left" => Some(Key::Left),
+        "haut" | "up" => Some(Key::Up),
+        "bas" | "down" => Some(Key::Down),
+        "échap" | "echap" | "escape" | "esc" => Some(Key::Escape),
+        "pageup" | "pgup" | "pageprécédente" | "pageprecedente" => Some(Key::PageUp),
+        "pagedown" | "pgdn" | "pagesuivante" => Some(Key::PageDown),
+        "début" | "debut" | "home" => Some(Key::Home),
+        "fin" | "end" => Some(Key::End),
+        _ => None,
+    };
+    if named.is_some() {
+        return named;
+    }
+    if let Some(num) = lower.strip_prefix('f') {
+        if let Ok(n) = num.parse::<u8>() {
+            if (1..=12).contains(&n) && num.len() == n.to_string().len() {
+                return Some(Key::F(n));
+            }
+            return None;
+        }
+    }
+    let mut chars = token.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if !c.is_control() && c != ' ' => {
+            Some(Key::Char(c.to_lowercase().next().unwrap_or(c)))
+        }
+        _ => None,
+    }
+}
+
+/// Touche d'un événement, normalisée comme [`parse_key`].
+fn event_key(name: &str) -> Option<Key> {
+    match name {
+        " " => Some(Key::Space),
+        _ => parse_key(name),
+    }
+}
+
+impl Binding {
+    fn matches(&self, event: &KeyEvent, key: Key) -> bool {
+        if self.key != key || self.ctrl != event.ctrl || self.alt != event.alt {
+            return false;
+        }
+        // Caractère sans Maj explicite : Maj est ignorée, car
+        // « > » se tape avec Maj sur AZERTY et « F » doit
+        // marcher en minuscule comme en majuscule (comportement
+        // historique). Touche nommée : Maj doit correspondre
+        // exactement, sinon « Droite » volerait Maj+Droite.
+        match self.key {
+            Key::Char(_) | Key::Space if !self.shift => true,
+            _ => self.shift == event.shift,
+        }
+    }
+}
+
+/// Deux raccourcis personnalisés se marchent-ils dessus ?
+/// Sert à refuser un doublon à l'édition dans les Réglages.
+pub fn conflicts(a: &Binding, b: &Binding) -> bool {
+    if a.key != b.key || a.ctrl != b.ctrl || a.alt != b.alt {
+        return false;
+    }
+    match a.key {
+        // « N » capte aussi Maj+N : conflit avec « Maj+N ».
+        Key::Char(_) | Key::Space => true,
+        _ => a.shift == b.shift,
+    }
+}
+
+/// Combinaisons réservées aux menus/système : un raccourci
+/// personnalisé ne peut pas les prendre.
+fn is_reserved(binding: &Binding) -> bool {
+    if binding.key == Key::Escape || binding.key == Key::F(1) {
+        return true;
+    }
+    if !binding.ctrl || binding.alt {
+        return false;
+    }
+    // Mêmes combinaisons que la branche Ctrl de `resolve`
+    // (Ctrl+G seul est libre : seul Maj+Ctrl+G est pris).
+    match binding.key {
+        Key::Char('g') => binding.shift,
+        Key::Char(c) => "oqwmilhjsf,".contains(c),
+        _ => false,
+    }
+}
+
+/// Valide un raccourci tapé dans les Réglages. Message
+/// d'erreur en français simple, prêt à afficher.
+pub fn validate_spec(spec: &str) -> Result<Binding, &'static str> {
+    let binding = parse_binding(spec).ok_or(
+        "Raccourci non reconnu : une touche, ou Maj+/Ctrl+/Alt+ suivi d'une touche (ex. Maj+Droite)",
+    )?;
+    if binding.ctrl && binding.alt {
+        return Err("Ctrl+Alt sert à taper des caractères (AltGr) : choisis une autre combinaison");
+    }
+    if is_reserved(&binding) {
+        return Err("Raccourci réservé aux menus (Ctrl+O, Ctrl+Q, Échap, F1…) : choisis-en un autre");
+    }
+    Ok(binding)
+}
+
+/// Résout un événement clavier en nom d'action du dispatch
+/// principal, ou `None` (touche laissée tranquille).
+pub fn resolve(event: &KeyEvent, custom: &CustomShortcuts) -> Option<&'static str> {
+    if event.meta {
+        return None;
+    }
+    let key = event_key(event.key)?;
+    if key == Key::F(1) {
+        return Some("help");
+    }
+    if event.ctrl {
+        if event.alt {
+            // AltGr tape des caractères : rien, sauf [ et ]
+            // vitesse, qui exigent AltGr sur AZERTY.
+            return match key {
+                Key::Char('[') => Some("speed-down"),
+                Key::Char(']') => Some("speed-up"),
+                _ => None,
+            };
+        }
+        let reserved = match key {
+            Key::Char('o') => Some(if event.shift { "open-new-window" } else { "open" }),
+            Key::Char('q') => Some("quit"),
+            Key::Char('w') => Some("close"),
+            Key::Char('m') => Some("minimize"),
+            Key::Char('i') => Some("inspector"),
+            Key::Char('l') => Some("logs"),
+            Key::Char('j') => Some("goto"),
+            Key::Char('h') => Some("history"),
+            Key::Char('s') => Some("screenshot"),
+            Key::Char('f') => Some(if event.shift { "video-filters" } else { "fullscreen" }),
+            Key::Char('g') if event.shift => Some("audio-filters"),
+            Key::Char(',') => Some("settings"),
+            _ => None,
+        };
+        if reserved.is_some() {
+            return reserved;
+        }
+        // Ctrl+autre touche : un raccourci personnalisé peut
+        // l'utiliser (ex. Ctrl+N), sinon rien.
+        for (binding, action) in custom.actions() {
+            if binding.matches(event, key) {
+                return Some(action);
+            }
+        }
+        return None;
+    }
+    for (binding, action) in custom.actions() {
+        if binding.matches(event, key) {
+            return Some(action);
+        }
+    }
+    if event.alt {
+        return None;
+    }
+    // Touches simples intégrées (comportement historique,
+    // Maj ignorée sauf flèches déjà captées ci-dessus par
+    // les raccourcis personnalisés).
+    Some(match key {
+        Key::Space => "pause",
+        Key::Char('o') => "open",
+        Key::Char('f') => "fullscreen",
+        Key::Left => "back",
+        Key::Right => "forward",
+        Key::Up => "vol-up",
+        Key::Down => "vol-down",
+        Key::Escape => "escape",
+        Key::Char('m') => "mute",
+        Key::Char('[') => "speed-down",
+        Key::Char(']') => "speed-up",
+        Key::Char('=') => "speed-reset",
+        Key::Char('p') => "mini",
+        Key::Char('h') => "history",
+        Key::Char(',') => "settings",
+        Key::Char('l') => "playlist",
+        Key::Char('s') => "screenshot",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(key: &str) -> KeyEvent<'_> {
+        KeyEvent { key, ctrl: false, shift: false, alt: false, meta: false }
+    }
+    fn defaults() -> CustomShortcuts {
+        CustomShortcuts::from_specs(DEFAULTS.map(|(_, v)| v))
+    }
+
+    #[test]
+    fn defauts_iina() {
+        let c = defaults();
+        assert_eq!(resolve(&ev(" "), &c), Some("pause"));
+        assert_eq!(resolve(&ev("f"), &c), Some("fullscreen"));
+        assert_eq!(resolve(&ev("F"), &c), Some("fullscreen"));
+        // Le trou corrigé : Maj+Droite/Gauche = épisode
+        // suivant/précédent, plus un seek.
+        let mut e = ev("Right");
+        e.shift = true;
+        assert_eq!(resolve(&e, &c), Some("next"));
+        let mut e = ev("Left");
+        e.shift = true;
+        assert_eq!(resolve(&e, &c), Some("prev"));
+        // Flèches simples : seek inchangé.
+        assert_eq!(resolve(&ev("Right"), &c), Some("forward"));
+        assert_eq!(resolve(&ev("Left"), &c), Some("back"));
+        assert_eq!(resolve(&ev("PageDown"), &c), Some("chapter-next"));
+        assert_eq!(resolve(&ev("PageUp"), &c), Some("chapter-prev"));
+        assert_eq!(resolve(&ev("m"), &c), Some("mute"));
+        assert_eq!(resolve(&ev("s"), &c), Some("screenshot"));
+    }
+
+    #[test]
+    fn profil_mpv() {
+        // Profil « Façon mpv » des Réglages : > et <, tapés
+        // avec Maj sur AZERTY.
+        let c = CustomShortcuts::from_specs(
+            ["Espace", "F", ">", "<", "PageDown", "PageUp", "M", "S"]);
+        let mut e = ev(">");
+        e.shift = true;
+        assert_eq!(resolve(&e, &c), Some("next"));
+        assert_eq!(resolve(&ev("<"), &c), Some("prev"));
+        // Maj+Droite redevient un seek dans ce profil.
+        let mut e = ev("Right");
+        e.shift = true;
+        assert_eq!(resolve(&e, &c), Some("forward"));
+    }
+
+    #[test]
+    fn personnalise_remplace_integre() {
+        let c = CustomShortcuts::from_specs(
+            ["K", "F", "N", "B", "PageDown", "PageUp", "M", "S"]);
+        assert_eq!(resolve(&ev("k"), &c), Some("pause"));
+        // Espace reste pause (touche intégrée), N/B naviguent.
+        assert_eq!(resolve(&ev(" "), &c), Some("pause"));
+        assert_eq!(resolve(&ev("n"), &c), Some("next"));
+        assert_eq!(resolve(&ev("b"), &c), Some("prev"));
+        // Ctrl+lettre libre : utilisable en personnalisé.
+        let c = CustomShortcuts::from_specs(
+            ["Espace", "F", "Ctrl+N", "Ctrl+B", "PageDown", "PageUp", "M", "S"]);
+        let mut e = ev("n");
+        e.ctrl = true;
+        assert_eq!(resolve(&e, &c), Some("next"));
+        assert_eq!(resolve(&ev("n"), &c), None);
+    }
+
+    #[test]
+    fn reserves_et_systeme() {
+        let c = defaults();
+        let mut e = ev("o");
+        e.ctrl = true;
+        assert_eq!(resolve(&e, &c), Some("open"));
+        e.shift = true;
+        assert_eq!(resolve(&e, &c), Some("open-new-window"));
+        // AltGr / Alt / Meta : rien ne se déclenche.
+        let mut e = ev("o");
+        e.ctrl = true;
+        e.alt = true;
+        assert_eq!(resolve(&e, &c), None);
+        let mut e = ev("o");
+        e.alt = true;
+        assert_eq!(resolve(&e, &c), None);
+        let mut e = ev("o");
+        e.meta = true;
+        assert_eq!(resolve(&e, &c), None);
+        // [ et ] via AltGr AZERTY : vitesse, seule exception.
+        let mut e = ev("[");
+        e.ctrl = true;
+        e.alt = true;
+        assert_eq!(resolve(&e, &c), Some("speed-down"));
+        assert_eq!(resolve(&ev("F1"), &c), Some("help"));
+        assert_eq!(resolve(&ev("Escape"), &c), Some("escape"));
+        // Ctrl inconnu : rien (pas de repli sur la lettre).
+        let mut e = ev("x");
+        e.ctrl = true;
+        assert_eq!(resolve(&e, &c), None);
+    }
+
+    #[test]
+    fn integres_historiques() {
+        let c = defaults();
+        for (key, action) in [
+            ("o", "open"), ("Up", "vol-up"), ("Down", "vol-down"),
+            ("[", "speed-down"), ("]", "speed-up"), ("=", "speed-reset"),
+            ("p", "mini"), ("h", "history"), (",", "settings"),
+            ("l", "playlist"),
+        ] {
+            assert_eq!(resolve(&ev(key), &c), Some(action), "{key}");
+        }
+        assert_eq!(resolve(&ev("x"), &c), None);
+        assert_eq!(resolve(&ev(""), &c), None);
+    }
+
+    #[test]
+    fn analyse_formes() {
+        assert_eq!(parse_binding("Maj+Droite"),
+            Some(Binding { key: Key::Right, ctrl: false, shift: true, alt: false }));
+        assert_eq!(parse_binding(" shift + right "),
+            Some(Binding { key: Key::Right, ctrl: false, shift: true, alt: false }));
+        assert_eq!(parse_binding("Échap").unwrap().key, Key::Escape);
+        assert_eq!(parse_binding("PageSuivante").unwrap().key, Key::PageDown);
+        assert_eq!(parse_binding("F5").unwrap().key, Key::F(5));
+        assert_eq!(parse_binding("+").unwrap().key, Key::Char('+'));
+        assert_eq!(parse_binding("Ctrl++"),
+            Some(Binding { key: Key::Char('+'), ctrl: true, shift: false, alt: false }));
+        for bad in ["", "  ", "Maj+", "Maj+Maj+N", "Ctrl+Ctrl+O", "Super+N",
+                    "F13", "F0", "Bonjour", "Maj", "Ctrl", "a b"] {
+            assert_eq!(parse_binding(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn validation_et_conflits() {
+        assert!(validate_spec("N").is_ok());
+        assert!(validate_spec("Maj+Droite").is_ok());
+        assert!(validate_spec("Ctrl+N").is_ok());
+        assert!(validate_spec("Ctrl+Alt+P").is_err());
+        assert!(validate_spec("Ctrl+G").is_ok());
+        assert!(validate_spec("Maj+Ctrl+G").is_err());
+        for reserved in ["Ctrl+O", "Ctrl+Q", "Échap", "F1", "Maj+Ctrl+S"] {
+            assert!(validate_spec(reserved).is_err(), "{reserved}");
+        }
+        assert!(validate_spec("n'importe quoi").is_err());
+        let n = parse_binding("N").unwrap();
+        assert!(conflicts(&n, &parse_binding("Maj+N").unwrap()));
+        assert!(conflicts(&n, &parse_binding("n").unwrap()));
+        assert!(!conflicts(&n, &parse_binding("Ctrl+N").unwrap()));
+        assert!(!conflicts(&parse_binding("Droite").unwrap(),
+                            &parse_binding("Maj+Droite").unwrap()));
+    }
+
+    #[test]
+    fn defauts_alignes_sur_les_champs_reglages() {
+        // Les 8 ids/défauts doivent exister tels quels dans
+        // la page Raccourcis des Réglages, sinon un champ
+        // affiché resterait sans effet (le trou d'origine).
+        let prefs = crate::panels::Preferences::default();
+        for (id, defaut) in DEFAULTS {
+            assert_eq!(prefs.field(id).and_then(|f| f.as_text()), Some(defaut), "{id}");
+        }
+    }
+
+    #[test]
+    fn champ_invalide_retombe_sur_defaut() {
+        let c = CustomShortcuts::from_specs(
+            ["", "??", "Maj+Droite", "Maj+Gauche", "PageDown", "PageUp", "M", "S"]);
+        assert_eq!(resolve(&ev(" "), &c), Some("pause"));
+        assert_eq!(resolve(&ev("f"), &c), Some("fullscreen"));
+    }
+}

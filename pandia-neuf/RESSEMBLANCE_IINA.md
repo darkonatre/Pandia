@@ -90,3 +90,21 @@ lecture :
   fichiers regroupés, dossier trié, sous-titres déposés) :
   **≈ 57 %** (fonctions 70→72, lancement 40→45, reste
   inchangé). Non prouvé PC, compté à moitié.
+- 18 déc. 2026, animations IINA complètes locales (tous
+  les éléments visibles animés aux durées relevées :
+  250 barre/titre/menus/accueil, 240 sidebar ease-in,
+  300 onglets ease-in-out, 200 contrôles/bulle/popover,
+  OSD sortie 500 ; réglage coupé = 0 ms) : **≈ 59 %**
+  (animations 35→58, reste inchangé ; total pondéré
+  ≈ 59). Non prouvé PC : la valeur pleine estimée
+  ≈ 82 % (push onglets et sortie des modales ajoutés
+  au tour conseil ; manquent indicateur/détail
+  réglages dédiés et recadrage) est comptée à moitié
+  sur le gain, d'où 58.
+- 18 déc. 2026, raccourcis personnalisables réellement
+  appliqués + navigation épisode/chapitre au clavier
+  locaux (Maj+Droite/Gauche, PageDown/PageUp, validation
+  et anti-écrasement dans les Réglages) : **≈ 59 %**
+  (fonctions 72→74 compté à moitié car non prouvé PC,
+  valeur pleine ≈ 76 ; menus +1 compté à moitié ; total
+  pondéré ≈ 59,4, inchangé à l'arrondi). Audit conseil 18 déc. : 9,0/10 (Groq 9, Cohere 9, Gemini 9 et Manus 9 après corrections AltGr/doublons).

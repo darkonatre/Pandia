@@ -15,7 +15,94 @@ pub const TEXT_SECONDARY: u32 = 0x93a3b8;
 /// Échelle typographique IINA relevée : 20/14/13/12/11/9.
 pub const FONT_SCALE: [f32; 6] = [20.0, 14.0, 13.0, 12.0, 11.0, 9.0];
 
-/// Durées d'animation IINA relevées (ms), désactivables.
+/// Élément animé de l'interface. Les durées sont celles
+/// relevées dans le cahier IINA
+/// (`couleurs-proportions-animations.md`, code develop
+/// 17 déc. 2026) ; quand IINA ne pose pas de courbe, c'est le
+/// défaut système macOS, non écrit : c'est
+/// `kCAMediaTimingFunctionDefault`, soit ease-in-ease-out,
+/// appliqué côté Slint comme adaptation sourcée.
+/// Menus/popovers/survols sont natifs macOS sans durée écrite
+/// ([INCONNU] système) : ils prennent la durée « contrôles »
+/// 200 ms, adaptation documentée, jamais présentée comme
+/// relevée.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnimElement {
+    /// Barre OSC + titre fin + barre de menus + accueil :
+    /// fondu alpha 250 ms, pas de glissement (relevé).
+    OscTitle,
+    /// Sidebar (playlist/chapitres, réglages rapides,
+    /// historique, Réglages) : glissement de bord 240 ms,
+    /// ease-in (relevé).
+    Sidebar,
+    /// Onglets de sidebar : transition 300 ms, ease-in-out
+    /// (relevé ; ici fondu de la pilule active, le contenu
+    /// générique ne peut pas glisser en « push »).
+    SidebarTabs,
+    /// Mini contrôles ↔ titre, pilule volume : fondu 200 ms
+    /// (relevé). Aussi : bulle seek, glyphes lecture/pause,
+    /// reprise accueil.
+    Controls,
+    /// Menu/popover et survols : natif macOS, durée inconnue,
+    /// adaptation 200 ms (= Controls).
+    Popover,
+    /// OSD : apparition immédiate, sortie en fondu 500 ms
+    /// (relevé). L'entrée vaut donc 0 ms, voir `ui/app.slint`.
+    OsdExit,
+    /// Réglages, indicateur : 100 ms linear (relevé, pas
+    /// encore d'élément dédié dans l'interface générique).
+    SettingsIndicator,
+    /// Réglages, détail dépliable : fondu différé 250 ms
+    /// (relevé, pas encore d'élément dédié).
+    SettingsDetail,
+    /// Recadrage : 200 ms (relevé, pas d'éditeur de zone).
+    Crop,
+}
+
+impl AnimElement {
+    pub const ALL: [AnimElement; 9] = [
+        AnimElement::OscTitle,
+        AnimElement::Sidebar,
+        AnimElement::SidebarTabs,
+        AnimElement::Controls,
+        AnimElement::Popover,
+        AnimElement::OsdExit,
+        AnimElement::SettingsIndicator,
+        AnimElement::SettingsDetail,
+        AnimElement::Crop,
+    ];
+
+    /// Durée relevée (ou adaptation documentée), animations
+    /// activées.
+    pub fn base_ms(self) -> u64 {
+        match self {
+            AnimElement::OscTitle => Animations::OSC_FADE_MS,
+            AnimElement::Sidebar => Animations::SIDEBAR_MS,
+            AnimElement::SidebarTabs => Animations::TABS_MS,
+            AnimElement::Controls | AnimElement::Popover | AnimElement::Crop => {
+                Animations::CONTROLS_MS
+            }
+            AnimElement::OsdExit => Animations::OSD_OUT_MS,
+            AnimElement::SettingsIndicator => Animations::SETTINGS_INDICATOR_MS,
+            AnimElement::SettingsDetail => Animations::SETTINGS_DETAIL_MS,
+        }
+    }
+
+    /// Courbe relevée quand le cahier l'écrit, sinon défaut
+    /// système macOS ease-in-ease-out (non écrit chez IINA).
+    pub fn easing(self) -> &'static str {
+        match self {
+            AnimElement::Sidebar => "ease-in",
+            AnimElement::SidebarTabs => "ease-in-out",
+            AnimElement::SettingsIndicator => "linear",
+            _ => "ease-in-out",
+        }
+    }
+}
+
+/// Durées d'animation IINA relevées (ms), désactivables :
+/// réglage coupé = 0 ms partout, instantané, comme le
+/// « Disable animations » d'IINA.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Animations {
     pub enabled: bool,
@@ -26,8 +113,14 @@ impl Animations {
     pub const TABS_MS: u64 = 300;
     pub const CONTROLS_MS: u64 = 200;
     pub const OSD_OUT_MS: u64 = 500;
+    pub const SETTINGS_INDICATOR_MS: u64 = 100;
+    pub const SETTINGS_DETAIL_MS: u64 = 250;
     pub fn dur(&self, ms: u64) -> u64 {
         if self.enabled { ms } else { 0 }
+    }
+    /// Durée effective d'un élément selon le réglage.
+    pub fn duration_ms(&self, element: AnimElement) -> u64 {
+        self.dur(element.base_ms())
     }
 }
 impl Default for Animations {
@@ -46,5 +139,206 @@ mod tests {
         let off = Animations { enabled: false };
         assert_eq!(off.dur(Animations::OSC_FADE_MS), 0);
         assert_eq!(Animations::default().dur(250), 250);
+    }
+    #[test]
+    fn durees_par_element_valeurs_relevees() {
+        // Cahier IINA : 250 barre/titre, 240 sidebar ease-in,
+        // 300 onglets ease-in-out, 200 contrôles, OSD sortie
+        // 500, réglages 100 linear / 250, recadrage 200.
+        let on = Animations::default();
+        assert_eq!(on.duration_ms(AnimElement::OscTitle), 250);
+        assert_eq!(on.duration_ms(AnimElement::Sidebar), 240);
+        assert_eq!(AnimElement::Sidebar.easing(), "ease-in");
+        assert_eq!(on.duration_ms(AnimElement::SidebarTabs), 300);
+        assert_eq!(AnimElement::SidebarTabs.easing(), "ease-in-out");
+        assert_eq!(on.duration_ms(AnimElement::Controls), 200);
+        assert_eq!(on.duration_ms(AnimElement::Popover), 200);
+        assert_eq!(on.duration_ms(AnimElement::OsdExit), 500);
+        assert_eq!(on.duration_ms(AnimElement::SettingsIndicator), 100);
+        assert_eq!(AnimElement::SettingsIndicator.easing(), "linear");
+        assert_eq!(on.duration_ms(AnimElement::SettingsDetail), 250);
+        assert_eq!(on.duration_ms(AnimElement::Crop), 200);
+        // Réglage coupé : instantané pour chaque élément.
+        let off = Animations { enabled: false };
+        for element in AnimElement::ALL {
+            assert_eq!(off.duration_ms(element), 0, "{element:?}");
+            assert!(element.base_ms() > 0, "{element:?}");
+        }
+    }
+
+    /// Source UI lue telle quelle : les gardes ci-dessous
+    /// empêchent une animation d'échapper au réglage ou un
+    /// élément masqué de voler les clics (piège vécu OSC).
+    const UI: &str = include_str!("../ui/app.slint");
+
+    #[test]
+    fn app_slint_toute_animation_respecte_le_reglage() {
+        // Chaque durée nommée est coupée à 0 ms par le réglage.
+        let mut named = Vec::new();
+        for line in UI.lines() {
+            let line = line.trim();
+            if line.starts_with("property <duration>") {
+                assert!(
+                    line.contains("root.animations-enabled ?")
+                        && line.contains(": 0ms;"),
+                    "durée non coupable : {line}"
+                );
+                named.push(line.to_string());
+            }
+        }
+        // 250/240/300/200/500 : les valeurs relevées utilisées
+        // par l'interface (100/250 détail/recadrage attendent
+        // leur élément dédié, constantes theme.rs seulement).
+        for ms in ["250ms", "240ms", "300ms", "200ms", "500ms"] {
+            assert!(
+                named.iter().any(|l| l.contains(ms)),
+                "durée {ms} absente des propriétés UI"
+            );
+        }
+        assert_eq!(named.len(), 5, "durées UI : {named:?}");
+        // Aucun `animate` en durée littérale : tous passent par
+        // une propriété *-dur coupable. Seule exception, l'OSD
+        // asymétrique relevé (entrée immédiate 0 ms, sortie
+        // 500 ms via osd-out-dur).
+        let mut animates = 0;
+        for line in UI.lines() {
+            let line = line.trim();
+            if line.starts_with("animate ") {
+                animates += 1;
+                assert!(
+                    line.contains("duration: root.") && line.contains("-dur"),
+                    "animate hors réglage : {line}"
+                );
+                if line.contains("ms") {
+                    assert!(
+                        line.contains("? 0ms : root.osd-out-dur"),
+                        "animate en durée littérale : {line}"
+                    );
+                }
+            }
+        }
+        assert!(animates >= 25, "animations UI trop peu nombreuses : {animates}");
+    }
+
+    #[test]
+    fn app_slint_elements_masques_ne_volent_pas_les_clics() {
+        // Zones tactiles fermées quand l'élément est masqué,
+        // listes non interactives et non défilables à la
+        // molette (content-height 0) quand fermées.
+        for requis in [
+            "enabled: root.has-media && root.osc-visible",
+            "enabled: !root.has-media",
+            "enabled: root.osc-visible || !root.has-media",
+            "enabled: root.menu-open",
+            "enabled: root.panel != 0",
+            "interactive: !root.has-media",
+            "interactive: root.menu-open",
+            "interactive: root.panel != 0",
+            "content-height: root.menu-open ?",
+            "content-height: root.panel != 0 ?",
+            "content-height: root.has-media ? 0px :",
+        ] {
+            assert!(UI.contains(requis), "garde clics absente : {requis}");
+        }
+        // La sidebar glisse vraiment : fermée = hors écran à
+        // droite, ouverte = à sa place, animée 240 ms.
+        assert!(UI.contains(
+            "x: root.panel != 0 ? parent.width - self.width : parent.width;"
+        ));
+        assert!(UI.contains("animate x { duration: root.sidebar-dur; easing: ease-in; }"));
+        // Le contenu du panneau survit à la fermeture le temps
+        // du glissement de sortie (refresh ne vide pas à 0).
+        let main = include_str!("main.rs");
+        assert!(main.contains("if panel == 0 { return; }"));
+        // Défilement remis à zéro à l'ouverture (listes
+        // toujours présentes pour les fondus).
+        assert!(UI.contains("menu-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant);"));
+        assert!(UI.contains("panel-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant);"));
+        // Réveil OSC au survol libre : `moved` ne part que
+        // bouton pressé, changed mouse-x/y voit le mouvement
+        // (vidéo, fond OSC, overlay OSC masqué, menus).
+        assert!(UI.matches("changed mouse-x => { root.pointer-activity(); }").count() >= 3);
+        assert!(UI.matches("changed mouse-y => { root.pointer-activity(); }").count() >= 3);
+        // OSD : texte retenu pendant le fondu de sortie 500 ms
+        // (sinon le texte disparaît d'un coup à la fermeture).
+        assert!(UI.contains("changed notice =>"));
+        assert!(UI.contains("text: root.notice-shown;"));
+        // OSD sans TouchArea : le clic traverse vers la vidéo,
+        // pendant l'affichage comme pendant le fondu de sortie.
+        let debut_osd = UI.find("OSD : notice").expect("OSD");
+        let osd = &UI[debut_osd..debut_osd + 700.min(UI.len() - debut_osd)];
+        assert!(!osd.contains("TouchArea"), "OSD bloquant les clics");
+        // Bulle seek : fondu sans animer x (elle suit le
+        // curseur, aucun retard de survol).
+        let debut = UI.find("Bulle d'aperçu").expect("bulle seek");
+        let bulle = &UI[debut..debut + 900.min(UI.len() - debut)];
+        assert!(bulle.contains("animate opacity { duration: root.controls-dur"));
+        assert!(!bulle.contains("animate x"), "bulle seek retardée en x");
+    }
+
+    #[test]
+    fn app_slint_transitions_sans_zone_morte_ni_clic_traversant() {
+        // Auto-masquage : jamais menu/panneau/modale ouverts
+        // (la barre de menus s'éteignait sous un menu ouvert).
+        let main = include_str!("main.rs");
+        for garde in [
+            "!app.get_menu_open() && app.get_panel() == 0",
+            "!app.get_url_open() && !app.get_text_edit_open()",
+        ] {
+            assert!(main.contains(garde), "garde auto-masquage absente : {garde}");
+        }
+        // Fonds bloquants : sidebar, menu et les trois modales
+        // consomment leurs clics (sinon pause vidéo / bouton
+        // d'accueil déclenché à travers le fondu).
+        assert!(UI.contains("enabled: root.panel != 0;\n            changed mouse-x"));
+        assert!(UI.contains("enabled: root.menu-open;\n            changed mouse-x"));
+        assert_eq!(UI.matches("TouchArea { enabled:").count() >= 3, true, "fonds modaux");
+        // Modales toujours présentes : fondu de sortie 200 ms,
+        // clics coupés dès la fermeture.
+        for modale in ["opacity: !root.has-media && root.url-open ? 1 : 0;",
+                       "opacity: root.has-media && root.url-open ? 1 : 0;",
+                       "opacity: root.text-edit-open ? 1 : 0;"] {
+            assert!(UI.contains(modale), "modale sans fondu sortie : {modale}");
+        }
+        assert!(!UI.contains("if root.url-open: Rectangle"), "modale URL créée/détruite");
+        assert!(!UI.contains("if root.text-edit-open: Rectangle"), "modale édition créée/détruite");
+        // Zone titre active et overlay OSC masqué aligné vidéo
+        // (double-clic plein écran + molette volume).
+        assert_eq!(UI.matches("double-clicked => { root.video-double-click(); }").count(), 3);
+        assert_eq!(UI.matches("root.video-scroll(event.delta-y / 1px)").count(), 3);
+        // Modales clavier : focus champ à l'ouverture, Échap
+        // ferme et rend le focus (avant : frappe perdue, Échap
+        // piégé par le rejet global des touches).
+        assert!(UI.contains("changed url-open =>"));
+        assert!(UI.contains("changed text-edit-open =>"));
+        // Aucun init focus de champ : les modales toujours
+        // présentes voleraient le focus au démarrage.
+        assert_eq!(UI.matches("init => { self.focus(); }").count(), 1, "focus init");
+        assert!(UI.contains("root.text-edit-open = false; root.url-open = false;"));
+        // Vitesse retenue pendant son fondu de sortie.
+        assert!(UI.contains("text: root.speed-shown;"));
+        assert!(UI.contains("changed speed =>"));
+        // Survol des lignes de listes instantané (natif macOS,
+        // aucune animation par ligne sur grandes playlists) :
+        // les trois lignes n'ont plus d'animate background,
+        // les boutons gardent le leur.
+        for ligne in ["row-touch.has-hover", "mi-touch.has-hover", "pi-touch.has-hover"] {
+            let debut = UI.find(ligne).expect(ligne);
+            let zone = &UI[debut..debut + 220.min(UI.len() - debut)];
+            assert!(!zone.contains("animate background"), "ligne animée : {ligne}");
+        }
+        // Popover menu : hauteur animée au changement de
+        // famille, collé à la barre (accueil sans média aussi).
+        assert!(UI.contains("y: root.has-media ? 68px * root.k : 28px * root.k;"));
+        assert!(UI.contains("animate height { duration: root.controls-dur; easing: ease-in-out; }"));
+        // Push du contenu d'onglet 300 ms directionnel, coupé
+        // avec le réglage ; courbes non écrites chez IINA =
+        // défaut système macOS ease-in-ease-out, plus aucun
+        // ease-out dans l'interface.
+        assert!(UI.contains("x: root.tab-slide;"));
+        assert!(UI.contains("animate x { duration: root.tabs-dur; easing: ease-in-out; }"));
+        assert!(UI.contains("root.panel != 0 && root.animations-enabled"));
+        assert!(!UI.contains("ease-out"), "ease-out restant");
+        assert_eq!(AnimElement::Controls.easing(), "ease-in-out");
     }
 }

@@ -8,6 +8,7 @@ use pandia_neuf::metrics::Metrics;
 use pandia_neuf::mpv::Mpv;
 use pandia_neuf::settings::Settings;
 use pandia_neuf::panels::{Chapter, Chapters, Playlist, PlaylistItem, Preferences, QuickSettings};
+use pandia_neuf::shortcuts::{CustomShortcuts, KeyEvent};
 use pandia_neuf::state::PlayerState;
 use slint::{ComponentHandle, GraphicsAPI, RenderingState};
 use std::cell::RefCell;
@@ -537,11 +538,11 @@ fn select_track_menu(
     }
 }
 
-fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCell<Option<Mpv>>>, osc_delay_ms:&Rc<std::cell::Cell<u64>>) {
+fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCell<Option<Mpv>>>, osc_delay_ms:&Rc<std::cell::Cell<u64>>, shortcuts:&Rc<std::cell::Cell<CustomShortcuts>>) {
     // Instantané possédé complet, emprunt relâché avant le
     // premier set_* / appel libmpv (anti-réentrance).
     let (animations, light, show_title, osc_pos, hide_cursor, lang_en,
-         sidebar_w, osc_delay, sc_play, sc_fs, sc_mute, sc_shot, props, log) = {
+         sidebar_w, osc_delay, sc_specs, props, log) = {
         let pr = prefs.borrow();
         let log = if pref_bool(&pr,"advanced.logging",false) {
             Settings::data_dir().join("pandia-neuf.log").to_string_lossy().into_owned()
@@ -554,10 +555,14 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
          pref_choice(&pr,"general.language")==2,
          pref_num(&pr,"interface.sidebar_width",360.0) as f32,
          (pref_num(&pr,"interface.osc_hide_delay",3.0)*1000.0) as u64,
-         pref_text(&pr,"shortcuts.play_pause"),
-         pref_text(&pr,"shortcuts.fullscreen"),
-         pref_text(&pr,"shortcuts.mute"),
-         pref_text(&pr,"shortcuts.screenshot"),
+         [pref_text(&pr,"shortcuts.play_pause"),
+          pref_text(&pr,"shortcuts.fullscreen"),
+          pref_text(&pr,"shortcuts.next"),
+          pref_text(&pr,"shortcuts.previous"),
+          pref_text(&pr,"shortcuts.chapter_next"),
+          pref_text(&pr,"shortcuts.chapter_previous"),
+          pref_text(&pr,"shortcuts.mute"),
+          pref_text(&pr,"shortcuts.screenshot")],
          pr.mpv_properties(), log)
     };
     app.set_animations_enabled(animations);
@@ -568,10 +573,8 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     app.set_lang_en(lang_en);
     app.set_sidebar_w(sidebar_w);
     osc_delay_ms.set(osc_delay);
-    app.set_shortcut_play(sc_play.into());
-    app.set_shortcut_fullscreen(sc_fs.into());
-    app.set_shortcut_mute(sc_mute.into());
-    app.set_shortcut_screenshot(sc_shot.into());
+    shortcuts.set(CustomShortcuts::from_specs(
+        sc_specs.each_ref().map(|v| v.as_str())));
     if let Some(m)=player.borrow().as_ref() {
         for (k,v) in props { m.set_string(&k,&v); }
         m.set_string("log-file",&log);
@@ -608,6 +611,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let metrics = Rc::new(RefCell::new(Metrics::new()));
     let osc_deadline = Rc::new(RefCell::new(Instant::now()));
     let osc_delay_ms = Rc::new(std::cell::Cell::new(2500u64));
+    // Raccourcis résolus (shortcuts.rs), relus à chaque
+    // apply_preferences : Cell car CustomShortcuts est Copy,
+    // aucun emprunt ne traverse un appel interface.
+    let shortcuts = Rc::new(std::cell::Cell::new(
+        CustomShortcuts::from_specs(
+            pandia_neuf::shortcuts::DEFAULTS.map(|(_, v)| v))));
     let playlist = Rc::new(RefCell::new(Playlist::new()));
     let quick = Rc::new(RefCell::new(QuickSettings::new()));
     let prefs = Rc::new(RefCell::new({
@@ -657,7 +666,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         m.set_double("volume", settings.volume);
     }
     app.set_volume(settings.volume as f32);
-    apply_preferences(&app,&prefs,&player,&osc_delay_ms);
+    apply_preferences(&app,&prefs,&player,&osc_delay_ms,&shortcuts);
     { // Utilitaires au démarrage + vérification bibliothèque.
         // Valeurs extraites puis emprunt relâché avant toute
         // E/S et tout appel interface (anti-réentrance).
@@ -992,14 +1001,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_k(pandia_neuf::layout::proportion_k(w));
             let metrics_line = metrics.borrow().summary();
             app.set_metrics_line(metrics_line.into());
-            // OSD : sortie après 3 s (fondu côté UI à venir)
+            // OSD : sortie après 3 s, fondu de sortie 500 ms côté UI (IINA)
             let notice = app.get_notice().to_string();
             if notice != notice_seen { notice_seen = notice.clone(); notice_since = Instant::now(); }
             else if !notice.is_empty() && notice_since.elapsed().as_secs() >= 3 { app.set_notice("".into()); }
             // Auto-masquage OSC façon IINA : visible en pause,
             // fondu 250 ms après 2,5 s sans pointeur en lecture.
+            // Jamais pendant un menu, un panneau ou une modale :
+            // la barre de menus s'éteignait sous un menu ouvert
+            // (familles invisibles et désactivées), et l'OSC
+            // disparaissait derrière la sidebar en cours d'usage.
             let deadline = *osc_deadline.borrow();
             if has_media && !paused && !app.get_seek_hover_visible()
+                && !app.get_menu_open() && app.get_panel() == 0
+                && !app.get_url_open() && !app.get_text_edit_open()
                 && Instant::now() > deadline {
                 app.set_osc_visible(false);
             } else if has_media {
@@ -1414,6 +1429,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Rc::new(move || {
             let Some(app) = weak.upgrade() else { return };
             let panel = app.get_panel(); let tab = app.get_panel_tab();
+            // Panneau fermé : garder le contenu affiché pour le
+            // glissement de sortie 240 ms (sinon sidebar vide
+            // qui glisse). Invisible hors écran ensuite, clics
+            // coupés côté UI quand panel == 0.
+            if panel == 0 { return; }
             let (title, tabs, items): (&str, Vec<String>, Vec<String>) = match panel {
                 1 => {
                     if tab == 1 {
@@ -1520,7 +1540,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let playlist = playlist.clone(); let quick = quick.clone(); let prefs = prefs.clone();
         let history = history.clone(); let player = player.clone(); let chapters = chapters.clone();
         let open_path = open_path.clone(); let osc_delay_ms = osc_delay_ms.clone();
-        let editing_field = editing_field.clone(); let player_apply = player.clone();
+        let editing_field = editing_field.clone(); let player_apply = player.clone(); let shortcuts = shortcuts.clone();
         app.on_panel_item(move |i| {
             let Some(app) = weak.upgrade() else { return };
             let (panel, tab, idx) = (app.get_panel(), app.get_panel_tab(), i.max(0) as usize);
@@ -1551,6 +1571,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // Effets interface collectés, appliqués
                             // emprunt relâché (anti-réentrance).
                             let mut notice: Option<String> = None;
+                            let mut clicked_id: Option<String> = None;
                             let mut animations_ui: Option<bool> = None;
                             let mut text_edit: Option<(String, String, String)> = None;
                             {
@@ -1559,6 +1580,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let mut n=0usize; let mut done=false;
                             for sec in &mut pr.pages[page_i].sections { n+=1;
                                 for f in &mut sec.fields { if n==idx && !done {
+                                    clicked_id = Some(f.id.to_string());
                                     if f.scope.is_out_of_scope() {
                                         notice = Some(format!("{} : hors périmètre du lecteur", f.label));
                                     } else if let Some(b)=f.as_bool() { f.set_bool(!b);
@@ -1587,13 +1609,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 app.set_text_edit_open(true);
                             }
                             save_prefs(&prefs);
+                            if clicked_id.as_deref() == Some("shortcuts.profile") {
                             { let prof=pref_choice(&prefs.borrow(),"shortcuts.profile");
-                              let vals: &[(&str,&str)] = match prof { 1=>&[("shortcuts.play_pause","Espace"),("shortcuts.fullscreen","F"),("shortcuts.next",">"),("shortcuts.previous","<"),("shortcuts.mute","M"),("shortcuts.screenshot","S")],
-                                0=>&[("shortcuts.play_pause","Espace"),("shortcuts.fullscreen","F"),("shortcuts.next","Maj+Droite"),("shortcuts.previous","Maj+Gauche"),("shortcuts.mute","M"),("shortcuts.screenshot","S")], _=>&[] };
+                              let vals: &[(&str,&str)] = match prof { 1=>&[("shortcuts.play_pause","Espace"),("shortcuts.fullscreen","F"),("shortcuts.next",">"),("shortcuts.previous","<"),("shortcuts.chapter_next","PageDown"),("shortcuts.chapter_previous","PageUp"),("shortcuts.mute","M"),("shortcuts.screenshot","S")],
+                                0=>&[("shortcuts.play_pause","Espace"),("shortcuts.fullscreen","F"),("shortcuts.next","Maj+Droite"),("shortcuts.previous","Maj+Gauche"),("shortcuts.chapter_next","PageDown"),("shortcuts.chapter_previous","PageUp"),("shortcuts.mute","M"),("shortcuts.screenshot","S")], _=>&[] };
                               let mut pr=prefs.borrow_mut();
                               for (id,v) in vals { if let Some(f)=pr.field_mut(id) { f.set_text(*v); } }
-                              drop(pr); save_prefs(&prefs); }
-                            apply_preferences(&app,&prefs,&player_apply,&osc_delay_ms); }
+                              drop(pr); save_prefs(&prefs); } }
+                            apply_preferences(&app,&prefs,&player_apply,&osc_delay_ms,&shortcuts); }
                 _ => {}
             }
             refresh();
@@ -1602,6 +1625,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let weak=app.as_weak(); let prefs=prefs.clone(); let editing_field=editing_field.clone();
         let player=player.clone(); let osc_delay_ms=osc_delay_ms.clone(); let refresh=refresh_panel.clone();
+        let shortcuts=shortcuts.clone();
         app.on_text_edit_accepted(move |text| {
             let id=editing_field.borrow().clone();
             if id.is_empty() { return; }
@@ -1623,6 +1647,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 return;
             }
+            if id.starts_with("shortcuts.") {
+                // Raccourci personnalisé : validé (forme,
+                // réservés menus, doublon avec les 7 autres)
+                // avant sauvegarde ; refus = notice, rien
+                // n'est écrit. Accepté = profil Personnalisé,
+                // sinon le profil IINA/mpv l'écraserait.
+                let verdict = pandia_neuf::shortcuts::validate_spec(&text).and_then(|binding| {
+                    let pr=prefs.borrow();
+                    let doublon = pandia_neuf::shortcuts::DEFAULTS.iter()
+                        .filter(|(autre,_)| *autre != id)
+                        .filter_map(|(autre,_)| pr.field(autre).and_then(|f| f.as_text()))
+                        .filter_map(pandia_neuf::shortcuts::parse_binding)
+                        .any(|autre| pandia_neuf::shortcuts::conflicts(&binding,&autre));
+                    if doublon { Err("Raccourci déjà pris par une autre action : choisis-en un autre") }
+                    else { Ok(binding) }
+                });
+                if let Err(message)=verdict {
+                    if let Some(app)=weak.upgrade() { app.set_notice(message.into()); }
+                    return;
+                }
+                { let mut pr=prefs.borrow_mut();
+                  if let Some(f)=pr.field_mut(&id) { f.set_text(text.trim().to_string()); }
+                  if let Some(f)=pr.field_mut("shortcuts.profile") { f.set_choice(2); } }
+                save_prefs(&prefs);
+                if let Some(app)=weak.upgrade() {
+                    apply_preferences(&app,&prefs,&player,&osc_delay_ms,&shortcuts);
+                    app.set_notice(format!("Raccourci enregistré : {}", text.trim()).into());
+                }
+                refresh();
+                return;
+            }
             { let mut pr=prefs.borrow_mut(); if let Some(f)=pr.field_mut(&id) { f.set_text(text.to_string()); } }
             save_prefs(&prefs);
             if id=="utilities.export_folder" && !text.trim().is_empty() {
@@ -1637,7 +1692,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             if id=="general.screenshot_folder" && !text.trim().is_empty() { let _=std::fs::create_dir_all(text.trim()); }
-            if let Some(app)=weak.upgrade() { apply_preferences(&app,&prefs,&player,&osc_delay_ms); }
+            if let Some(app)=weak.upgrade() { apply_preferences(&app,&prefs,&player,&osc_delay_ms,&shortcuts); }
             refresh();
         });
     }
@@ -2328,7 +2383,7 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                     "fenetre.premier_plan" => focus_window(&app),
                     // Aide
                     "aide.aide" => app.set_notice(
-                        "Espace lecture/pause · F plein écran · Ctrl+O ouvrir · Ctrl+, réglages · Échap retour".into()),
+                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · Échap retour".into()),
                     "aide.diagnostic" => {
                         let diagnostic = format!(
                             "Pandia neuf 0.1.0 ({})\n{}",
@@ -2355,6 +2410,21 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
         let weak = app.as_weak(); let prefs_key = prefs.clone();
         let editing_field = editing_field.clone(); let state = state.clone();
         let current_path = current_path.clone();
+        let shortcuts_key = shortcuts.clone(); let weak_key = app.as_weak();
+        app.on_key_event(move |key, ctrl, shift, alt, meta| {
+            // Résolution pure (shortcuts.rs) ; l'action part
+            // dans le même dispatch que les menus.
+            let event = KeyEvent { key: &key, ctrl, shift, alt, meta };
+            match pandia_neuf::shortcuts::resolve(&event, &shortcuts_key.get()) {
+                Some(action) => {
+                    if let Some(app) = weak_key.upgrade() {
+                        app.invoke_key_action(action.into());
+                    }
+                    true
+                }
+                None => false,
+            }
+        });
         app.on_key_action(move |name| {
             let Some(app) = weak.upgrade() else { return };
             if !app.get_has_media() && !matches!(name.as_str(), "fullscreen"|"open"|"open-new-window"|"settings"|"history"|"playlist"|"escape"|"quit"|"close"|"help"|"logs"|"minimize"|"video-filters"|"audio-filters") {
@@ -2388,7 +2458,7 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                 "inspector" => app.set_notice(app.get_metrics_line()),
                 "logs" => open_log(&app),
                 "help" => app.set_notice(
-                    "Espace lecture/pause · F plein écran · Ctrl+O ouvrir · Ctrl+, réglages · Échap retour".into()),
+                    "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · Échap retour".into()),
                 "pause" => if let Some(m) = player.borrow().as_ref() {
                     m.command(&["cycle", "pause"]);
                 },
@@ -2431,6 +2501,12 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                 },
                 "prev" => if let Some(m) = player.borrow().as_ref() {
                     m.command(&["playlist-prev"]);
+                },
+                "chapter-next" => if let Some(m) = player.borrow().as_ref() {
+                    m.command(&["add", "chapter", "1"]);
+                },
+                "chapter-prev" => if let Some(m) = player.borrow().as_ref() {
+                    m.command(&["add", "chapter", "-1"]);
                 },
                 "next" => if let Some(m) = player.borrow().as_ref() {
                     m.command(&["playlist-next"]);
@@ -2745,6 +2821,21 @@ mod tests {
         assert!(!mpv.contains("RefCell"), "RefCell dans la liaison libmpv");
         assert!(!mpv.contains("Rc<"), "Rc dans la liaison libmpv");
         assert!(mpv.contains("SyncSender<PlayerEvent>"));
+    }
+
+    #[test]
+    fn clavier_resolu_cote_rust_pas_dans_slint() {
+        // Régression d'origine : shortcuts.next/previous
+        // affichés dans les Réglages mais jamais appliqués,
+        // la résolution vivait en dur dans app.slint. Elle
+        // doit rester dans shortcuts.rs, alimentée par
+        // key-event, sans retour des propriétés shortcut-*.
+        let ui = include_str!("../ui/app.slint");
+        assert!(ui.contains("root.key-event("), "key-event non alimenté");
+        assert!(!ui.contains("shortcut-play"), "ancienne résolution Slint revenue");
+        let main = include_str!("main.rs");
+        assert!(main.contains("shortcuts::resolve"), "résolution Rust non branchée");
+        assert!(main.contains("\"chapter-next\""), "chapitre suivant non dispatché");
     }
 
     #[test]

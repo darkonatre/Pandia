@@ -1358,6 +1358,8 @@ impl Preferences {
                     text_field("shortcuts.fullscreen", "Plein écran", "F"),
                     text_field("shortcuts.next", "Élément suivant", "Maj+Droite"),
                     text_field("shortcuts.previous", "Élément précédent", "Maj+Gauche"),
+                    text_field("shortcuts.chapter_next", "Chapitre suivant", "PageDown"),
+                    text_field("shortcuts.chapter_previous", "Chapitre précédent", "PageUp"),
                 ]),
                 section("Audio et image", vec![
                     text_field("shortcuts.mute", "Couper le son", "M"),

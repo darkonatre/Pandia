@@ -8,6 +8,14 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — animations IINA + raccourcis épisode/chapitre 9,0/10 poussés pour test, 18 décembre 2026 10 h 15
+
+- **Note du morceau : 9,0/10** (conseil, aucun bloquant). **Ressemblance globale IINA : environ 59 %.**
+- Ouverture multiple + glisser-déposer prouvés chez Redouane le 18 décembre vers 02 h 23–02 h 25.
+- Animations IINA complètes : fondus barre/titre/accueil/menus, glissement panneau et onglets, OSD en douceur, bulle seek, fenêtres de saisie ; réglage Animations coupé = instantané. Défauts corrigés : menus maintenus, clic panneau sans pause, souris réveille la barre, Échap/focus saisie.
+- Raccourcis : Maj+Droite/Gauche épisode suivant/précédent, PageDown/PageUp chapitre, 8 raccourcis Réglages personnalisables avec refus clair invalides/réservés/déjà pris ; bug d'écrasement des raccourcis corrigé ; Ctrl+Alt/AltGr refusé, `[`/`]` AZERTY corrigés.
+- **184 tests verts, contrôle Windows OK. Preuve PC en attente.** Push autorisé 18 décembre 10 h 15, tête avant `f770d83ef2da37903a2a5a124a4b23267f5c9cad` vérifiée. Ancien intact, aucune suppression. Test : animations panneau/menu + Animations coupé instantané, puis Maj+Droite/Gauche et PageDown.
+
 ## Lecteur neuf — ouverture multiple + glisser-déposer complet 9,0/10 poussés pour test, 18 décembre 2026 02 h 14
 
 - **Note du morceau : environ 9,0/10** (conseil, aucun bloquant). **Ressemblance globale IINA : environ 57 %.**

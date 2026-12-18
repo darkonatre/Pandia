@@ -1005,8 +1005,10 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
                 )),
             MenuItem::separator("lecture.sep.6"),
             MenuItem::new("lecture.fichier_suivant", "Fichier suivant")
+                .shortcut("Maj+Droite")
                 .enabled(ctx.playlist_count > 1),
             MenuItem::new("lecture.fichier_precedent", "Fichier précédent")
+                .shortcut("Maj+Gauche")
                 .enabled(ctx.playlist_count > 1),
             MenuItem::separator("lecture.sep.7"),
             MenuItem::new(
@@ -1027,8 +1029,10 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
                 )),
             MenuItem::separator("lecture.sep.8"),
             MenuItem::new("lecture.chapitre_suivant", "Chapitre suivant")
+                .shortcut("PageDown")
                 .enabled(media && ctx.chapter_count > 0),
             MenuItem::new("lecture.chapitre_precedent", "Chapitre précédent")
+                .shortcut("PageUp")
                 .enabled(media && ctx.chapter_count > 0),
         ],
     )

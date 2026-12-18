@@ -2259,3 +2259,61 @@ ferme, clics vivants juste après. Ressemblance globale
 `RESSEMBLANCE_IINA.md`, non prouvé PC compté à moitié).
 Ancien Pandia intact, bleu et panda détouré inchangés,
 aucun asset Apple/IINA.
+
+## Heure + batterie en plein écran (18 déc. 2026 soir)
+
+Façon IINA : en plein écran avec un média, une pilule
+haut-droite dit l'heure locale « 21:47 » et, sur un
+portable, « Batterie 82 % », « · en charge » quand ça
+charge, « · branchée » sur secteur sans charge (FR/EN).
+Batterie Windows réelle via `GetSystemPowerStatus`
+(structure documentée 12 octets verrouillée à la
+compilation, retour vérifié, pourcentage borné 0–100,
+drapeau 0 = niveau moyen 33–66 % vraie batterie).
+PC fixe sans batterie (drapeau 128) ou état inconnu
+(255) : heure seule, jamais un pourcentage inventé ;
+heure et batterie toutes deux illisibles : pilule
+retirée plutôt qu'un fond vide. Heure réutilisée de
+`osd_time::local_clock` (jamais d'UTC déguisé), logique
+pure dans `src/fullscreen_status.rs`.
+
+La pilule est liée à la visibilité des contrôles : elle
+suit l'auto-masquage de l'OSC en flottante et dockée
+bas, reste en dockée haute permanente comme titre,
+menus et barre, posée sous eux (122 × k, comme l'OSD,
+aucun recouvrement ; 76 × k sinon, sous titre + menus),
+décalée quand la sidebar est ouverte, largeur au texte
+(heure seule = petite pilule). Musique et mini/PiP
+exclus. Aucune TouchArea : les clics traversent vers la
+vidéo. Fondu du réglage Animations (coupé =
+instantané). Heure/batterie relues seulement pilule
+affichée, une fois par seconde et immédiatement à
+l'apparition, libellé republié seulement s'il change,
+décision dans le même cycle minuterie que
+l'auto-masquage OSC. Limite honnête : batterie lue sous
+Windows seulement (heure seule ailleurs), pas encore
+d'OSD en panneau séparé façon IINA.
+
+428 tests verts (411 bibliothèque + 17 binaire ; 5
+nouveaux : décodage Windows charge/branchée/moyen/
+faible/critique/secteur inconnu, PC fixe et inconnus
+heure seule + bornes, libellés FR/EN heure/batterie/
+charge/branchée/illisibles, visibilité liée OSC
+dockée haute/musique/mini, garde UI pilule sans
+TouchArea + fondu + dockée haute + sidebar), 0
+warning, `cargo check --target x86_64-pc-windows-gnu
+--all-targets` OK. Audit conseil rôles distincts :
+Groq 9 après re-notation (format Rust 2021 et drapeau
+0 moyen vérifiés chez Microsoft, test verrouillé),
+Cohere 9 (honnêteté libellés), OpenRouter 9 après
+correctif (assert taille FFI 12 octets, libellé vide
+documenté), Gemini timeout, rôle transféré ; aucun
+bloquant. Note arbitrée 9,0/10. Non prouvé sur le PC
+de Redouane : pilule à l'écran en plein écran (heure
+seule attendue sur son PC fixe), départ avec
+l'auto-masquage, retour au mouvement de souris, clics
+vivants à travers. Ressemblance globale ≈ 74 %
+inchangée à l'arrondi prudent (calcul dans
+`RESSEMBLANCE_IINA.md`, non prouvé PC compté à
+moitié). Ancien Pandia intact, bleu et panda détouré
+inchangés, aucun asset Apple/IINA.

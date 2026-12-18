@@ -593,3 +593,26 @@ lecture :
   prudence (la moitié restante de ce morceau et celles
   des morceaux précédents attendent les tests chez
   Redouane ; rien d'autre n'est regonflé).
+- 18 déc. 2026 soir, heure + batterie en plein écran
+  façon IINA (pilule haut-droite liée à la visibilité
+  OSC, dockée haute permanente sous la barre sans
+  recouvrement, sidebar décalée, musique/mini exclus,
+  aucune TouchArea, fondu Animations ; batterie Windows
+  réelle GetSystemPowerStatus, PC fixe heure seule
+  honnête, charge/branchée dites FR/EN) : **≈ 74 %**,
+  arrondi prudent inchangé. Recalcul sans gonfler, à
+  partir des catégories précédentes (visuel 63, menus
+  87, fonctions 92,5, animations 82, sidebars/réglages
+  69, musique/mini 52, lancement 56,5 ; total ≈ 74,10) :
+  gain plein estimé fonctions +0,5 (92,5 → 93,
+  l'heure+batterie plein écran qui manquait ; OSD en
+  panneau séparé toujours absent), non prouvé PC compté
+  à moitié, soit fonctions +0,25 (92,5 → 92,75, +0,05
+  au total). Catégories : visuel 63, menus 87,
+  fonctions 92,75, animations 82, sidebars/réglages 69,
+  musique/mini 52, lancement 56,5. Détail pondéré :
+  63×25 + 87×15 + 92,75×20 + 82×10 + 69×15 + 52×5 +
+  56,5×10 = 7 415/100 ≈ 74,15, annoncé **≈ 74 %** par
+  prudence (la moitié restante de ce morceau et celles
+  des morceaux précédents attendent les tests chez
+  Redouane ; rien d'autre n'est regonflé).

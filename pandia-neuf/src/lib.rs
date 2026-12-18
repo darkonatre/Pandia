@@ -9,6 +9,7 @@ pub mod custom_crop;
 pub mod delogo;
 pub mod audio_devices;
 pub mod events;
+pub mod fullscreen_status;
 pub mod history;
 pub mod inspector;
 pub mod install;

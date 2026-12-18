@@ -2520,6 +2520,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // présentation audio pour les tags tardifs).
         let mut music_info_key = String::new();
         let mut music_info_ticks = 0u32;
+        // Heure + batterie plein écran : âge du libellé
+        // (relecture 1 s quand la pilule est affichée,
+        // immédiate à son apparition) et visibilité du
+        // cycle précédent pour détecter l'apparition.
+        let mut fs_status_ticks = 0u32;
+        let mut fs_status_was_shown = false;
         let mut inspector_absent_ticks = 0u32;
         let mut inspector_refresh_ticks = 0u32;
         // Dernier instantané inspecteur + chemin associé :
@@ -3282,6 +3288,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_osc_visible(false);
             } else if has_media {
                 app.set_osc_visible(true);
+            }
+            // Heure + batterie plein écran façon IINA
+            // (fullscreen_status.rs) : publié après la
+            // décision d'auto-masquage ci-dessus, donc en
+            // phase exacte avec l'OSC dans le même cycle.
+            // Heure/batterie relues seulement pilule
+            // affichée, une fois par seconde (immédiat à
+            // l'apparition) ; libellé republié seulement
+            // s'il change, aucun redessin gratuit.
+            {
+                let fullscreen = app.window().is_fullscreen();
+                if app.get_fullscreen() != fullscreen {
+                    app.set_fullscreen(fullscreen);
+                }
+                let shown = pandia_neuf::fullscreen_status::should_show(
+                    fullscreen, has_media, app.get_osc_visible(),
+                    app.get_osc_position(), music_active, music_mini);
+                if shown {
+                    fs_status_ticks += 1;
+                    if !fs_status_was_shown || fs_status_ticks >= 10 {
+                        fs_status_ticks = 0;
+                        let label = pandia_neuf::fullscreen_status::status_label(
+                            pandia_neuf::osd_time::local_clock(),
+                            pandia_neuf::fullscreen_status::system_battery(),
+                            app.get_lang_en());
+                        if app.get_fullscreen_status().as_str() != label {
+                            app.set_fullscreen_status(label.into());
+                        }
+                    }
+                } else {
+                    fs_status_ticks = 0;
+                }
+                fs_status_was_shown = shown;
             }
             if quit { let _ = slint::quit_event_loop(); }
         });

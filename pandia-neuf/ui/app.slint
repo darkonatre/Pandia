@@ -351,6 +351,12 @@ export component App inherits Window {
     property <bool> inspector-shown: false;
     // Même visibilité retardée pour la carte À propos.
     property <bool> about-shown: false;
+    // Heure + batterie plein écran façon IINA
+    // (fullscreen_status.rs) : état plein écran et libellé
+    // publiés par Rust (heure locale, batterie Windows si
+    // portable, heure seule sur PC fixe), jamais devinés ici.
+    in-out property <bool> fullscreen: false;
+    in-out property <string> fullscreen-status: "";
     in-out property <bool> light-theme: false;
     in-out property <bool> show-title: true;
     in-out property <int> osc-position: 0;
@@ -1701,6 +1707,49 @@ export component App inherits Window {
         }
     }
 
+
+    // Heure + batterie plein écran façon IINA : pilule
+    // haut-droite sous le titre fin et les menus (76 × k),
+    // sous la barre en dockée haute (122 × k, comme l'OSD,
+    // aucun recouvrement), décalée quand la sidebar est
+    // ouverte. Liée à la visibilité des contrôles : elle
+    // suit l'auto-masquage OSC, sauf dockée haute
+    // permanente comme titre/menus/barre. Musique et mini
+    // exclus. Libellé vide seulement si heure ET batterie
+    // sont illisibles (status_label testé) : la pilule se
+    // retire plutôt que montrer un fond vide ; sur PC fixe
+    // le libellé est l'heure, jamais vide. Aucune
+    // TouchArea : les clics traversent vers
+    // la vidéo (leçon overlay invisible du 18 déc.), fondu
+    // du réglage Animations (coupé = instantané).
+    Rectangle {
+        opacity: root.fullscreen && root.has-media && !root.music-mode && !root.mini-mode
+            && (root.osc-visible || root.osc-position == 2)
+            && root.fullscreen-status != "" ? 1 : 0;
+        animate opacity { duration: root.fade-dur; easing: ease-in-out; }
+        // Largeur au texte : heure seule = petite pilule,
+        // batterie + charge = pilule plus large, jamais un
+        // grand fond vide.
+        width: min(parent.width - 32px, fs-label.preferred-width + 24px * root.k);
+        height: 28px * root.k;
+        x: parent.width - self.width - 16px * root.k
+            - (root.panel != 0 ? min(root.sidebar-w * 1px * root.k, parent.width * 0.9) : 0px);
+        y: root.osc-position == 2 ? 122px * root.k : 76px * root.k;
+        border-radius: 14px * root.k;
+        background: #10141cc7;
+        border-width: 1px;
+        border-color: #ffffff2e;
+        fs-label := Text {
+            x: 12px * root.k;
+            width: parent.width - 24px * root.k;
+            text: root.fullscreen-status;
+            font-size: 12px * root.k;
+            color: white;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
 
     // Sidebar droite 360 (300-500 côté réglages), onglets en
     // pilule, lignes 30/40, glissement 240 ms.

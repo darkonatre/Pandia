@@ -18,6 +18,7 @@ pub mod media_keys;
 pub mod menu_nav;
 pub mod menus;
 pub mod music_mode;
+pub mod osd_settings;
 pub mod osd_time;
 pub mod panels;
 pub mod playlist_ops;

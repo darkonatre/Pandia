@@ -641,3 +641,27 @@ lecture :
   (la moitié restante de ce morceau et celles des
   morceaux précédents attendent les tests chez
   Redouane ; rien d'autre n'est regonflé).
+- 18 déc. 2026 soir, réglages OSD façon IINA
+  (Réglages > Interface > Affichage à l'écran : messages
+  courants activables, début/reprise et saut « Aller à… »
+  masquables séparément, délai 1–10 s défaut 3, taille
+  texte 10–24 px défaut 14 rendu historique inchangé ;
+  erreurs et confirmations toujours affichées, notice
+  unique donc délai/taille pour tous les messages,
+  assainissement NaN/clamps, module pur
+  `osd_settings.rs`) : **≈ 74 %**, arrondi prudent
+  inchangé. Recalcul sans gonfler, à partir des
+  catégories précédentes (visuel 63, menus 87, fonctions
+  93, animations 82, sidebars/réglages 69, musique/mini
+  52, lancement 56,5 ; total ≈ 74,20) : gain plein estimé
+  sidebars/réglages +1 (69 → 70, réglages OSD IINA qui
+  manquaient ; catégories pause/vitesse et OSD panneau
+  séparé toujours absents), non prouvé PC compté à
+  moitié, soit sidebars/réglages +0,5 (69 → 69,5, +0,075
+  au total). Catégories : visuel 63, menus 87, fonctions
+  93, animations 82, sidebars/réglages 69,5,
+  musique/mini 52, lancement 56,5. Détail pondéré :
+  63×25 + 87×15 + 93×20 + 82×10 + 69,5×15 + 52×5 +
+  56,5×10 = 7 427,5/100 ≈ 74,28, annoncé **≈ 74 %** par
+  prudence (la moitié restante attend le test chez
+  Redouane ; rien d'autre n'est regonflé).

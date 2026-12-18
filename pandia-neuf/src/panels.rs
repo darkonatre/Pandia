@@ -1360,6 +1360,13 @@ impl Preferences {
                     bool_field("interface.hide_cursor", "Masquer le curseur en plein écran", true),
                     bool_field("interface.show_remaining_time", "Afficher le temps restant (ou clic sur la durée)", false),
                 ]),
+                section("Affichage à l'écran (OSD)", vec![
+                    bool_field("interface.osd_enabled", "Messages courants à l'écran (erreurs et confirmations toujours affichées)", true),
+                    bool_field("interface.osd_show_start", "Message de début / reprise", true),
+                    bool_field("interface.osd_show_seek", "Message de saut (Aller à…)", true),
+                    number_field("interface.osd_hide_delay", "Masquer les messages après", 3.0, 1.0, 10.0, 0.5, "s"),
+                    number_field("interface.osd_text_size", "Taille du texte des messages", 14.0, 10.0, 24.0, 1.0, "px"),
+                ]),
                 section("Panneau latéral", vec![
                     number_field("interface.sidebar_width", "Largeur du panneau", 360.0, 300.0, 500.0, 10.0, "px"),
                 ]),

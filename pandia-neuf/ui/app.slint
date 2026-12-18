@@ -160,6 +160,7 @@ export component App inherits Window {
     in-out property <bool> osc-visible: true;
     in-out property <string> media-title: "";
     in-out property <string> notice: "";
+    in-out property <float> osd-text-size: 14;
     in-out property <string> metrics-line: "";
     in-out property <float> progress: 0;
     in-out property <string> pos-label: "0:00";
@@ -1694,12 +1695,12 @@ export component App inherits Window {
         // le titre/menus/transport.
         y: root.osc-position == 2 ? 122px * root.k : 48px * root.k;
         width: min(parent.width - 64px, 560px * root.k);
-        height: 44px * root.k;
+        height: max(44px, root.osd-text-size * 2.4px) * root.k;
         border-radius: 16px * root.k;
         background: #10141cc7;
         Text {
             text: root.notice-shown;
-            font-size: 14px * root.k;
+            font-size: root.osd-text-size * 1px * root.k;
             color: white;
             horizontal-alignment: center;
             vertical-alignment: center;

@@ -1564,6 +1564,14 @@ fn pref_bool(pr:&Preferences,id:&str,d:bool)->bool{pr.field(id).and_then(|f|f.as
 fn pref_num(pr:&Preferences,id:&str,d:f64)->f64{pr.field(id).and_then(|f|f.as_number()).unwrap_or(d)}
 fn pref_text(pr:&Preferences,id:&str)->String{pr.field(id).and_then(|f|f.as_text()).unwrap_or("").to_string()}
 fn pref_choice(pr:&Preferences,id:&str)->usize{match pr.field(id).map(|f|&f.value){Some(pandia_neuf::panels::SettingValue::Choice(c))=>*c,_=>0}}
+fn osd_settings(pr:&Preferences)->pandia_neuf::osd_settings::OsdSettings{
+    pandia_neuf::osd_settings::OsdSettings::sanitized(
+        pref_bool(pr,"interface.osd_enabled",true),
+        pref_bool(pr,"interface.osd_show_start",true),
+        pref_bool(pr,"interface.osd_show_seek",true),
+        pref_num(pr,"interface.osd_hide_delay",3.0),
+        pref_num(pr,"interface.osd_text_size",14.0))
+}
 
 /// Sauvegarde des préférences sur instantané possédé :
 /// l'emprunt ne traverse jamais l'E/S disque.
@@ -2157,7 +2165,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     // Instantané possédé complet, emprunt relâché avant le
     // premier set_* / appel libmpv (anti-réentrance).
     let (animations, light, show_title, osc_pos, hide_cursor, lang_en,
-         sidebar_w, osc_delay, sc_specs, props, log) = {
+         sidebar_w, osc_delay, sc_specs, props, log, osd_text_size) = {
         let pr = prefs.borrow();
         let log = if pref_bool(&pr,"advanced.logging",false) {
             Settings::data_dir().join("pandia-neuf.log").to_string_lossy().into_owned()
@@ -2178,7 +2186,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
           pref_text(&pr,"shortcuts.chapter_previous"),
           pref_text(&pr,"shortcuts.mute"),
           pref_text(&pr,"shortcuts.screenshot")],
-         pr.mpv_properties(), log)
+         pr.mpv_properties(), log, osd_settings(&pr).text_size as f32)
     };
     app.set_animations_enabled(animations);
     app.set_light_theme(light);
@@ -2188,6 +2196,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     app.set_lang_en(lang_en);
     app.set_home_line(pandia_neuf::about::home_line(lang_en).into());
     app.set_sidebar_w(sidebar_w);
+    app.set_osd_text_size(osd_text_size);
     osc_delay_ms.set(osc_delay);
     shortcuts.set(CustomShortcuts::from_specs(
         sc_specs.each_ref().map(|v| v.as_str())));
@@ -2690,7 +2699,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let at = resume_timer.borrow_mut().take();
                         if let Some(at) = at {
                             resume_seek = Some(at);
-                            notice = Some(format!("Reprise à {}", pandia_neuf::fmt_time(at)));
+                            if osd_settings(&prefs_timer.borrow())
+                                .should_show(pandia_neuf::osd_settings::OsdCategory::Start) {
+                                notice = Some(format!("Reprise à {}", pandia_neuf::fmt_time(at)));
+                            }
                         }
                         // Notice prioritaire (échec de corbeille
                         // puis reprise) : elle remplace le
@@ -3353,10 +3365,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             {
                 disarm_history_clear(&app, &history_clear_timer);
             }
-            // OSD : sortie après 3 s, fondu de sortie 500 ms côté UI (IINA)
+            // OSD : sortie après le délai réglé (défaut 3 s),
+            // fondu de sortie 500 ms côté UI (IINA)
             let notice = app.get_notice().to_string();
             if notice != notice_seen { notice_seen = notice.clone(); notice_since = Instant::now(); }
-            else if !notice.is_empty() && notice_since.elapsed().as_secs() >= 3 { app.set_notice("".into()); }
+            else if !notice.is_empty()
+                && osd_settings(&prefs_timer.borrow())
+                    .expired(notice_since.elapsed().as_secs_f64()) {
+                app.set_notice("".into());
+            }
             // Auto-masquage façon IINA : visible en pause,
             // fondu 250 ms après 2,5 s sans pointeur en lecture.
             // En docké (positions 1/2), `osc_visible` ne pilote
@@ -4608,8 +4625,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if let Some(m)=player.borrow().as_ref() {
                             m.command(&["seek", &format!("{at}"), "absolute"]);
                         }
-                        if let Some(app)=weak.upgrade() {
-                            app.set_notice(format!("Aller à {}", pandia_neuf::fmt_time(at)).into());
+                        if osd_settings(&prefs.borrow())
+                            .should_show(pandia_neuf::osd_settings::OsdCategory::Seek) {
+                            if let Some(app)=weak.upgrade() {
+                                app.set_notice(format!("Aller à {}", pandia_neuf::fmt_time(at)).into());
+                            }
                         }
                     }
                     None => if let Some(app)=weak.upgrade() {

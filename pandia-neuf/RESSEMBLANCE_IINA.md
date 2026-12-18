@@ -185,3 +185,28 @@ lecture :
   **≈ 63 %**. La moitié restante attend l'audit conseil
   puis le test de tirage de coin chez Redouane ; rien
   d'autre n'est regonflé.
+- 18 déc. 2026, pièces prouvées chez Redouane comptées à
+  pleine valeur + Vidéo > Rognage > Personnalisé… local
+  (éditeur modal %/px, aperçu libmpv `video-crop` rectangle,
+  Annuler restauration exacte, validation anti-image-vide,
+  coche Personnalisé) : **≈ 67 %**. Recalcul sans gonfler,
+  à partir des catégories précédentes (visuel 60, menus 76,
+  fonctions 78, animations 58, sidebars/réglages 60,
+  musique/mini 40, lancement 45 ; total ≈ 63,3) :
+  animations prouvées, 58→82 (la valeur pleine ≈ 82 déjà
+  écrite à leur arrivée, moitié restante +24) ;
+  raccourcis prouvés, menus +1 et fonctions +2 (moitiés
+  restantes) ; corbeille prouvée, menus +1 et fonctions
+  +1 ; verrou d'aspect prouvé, menus +1 et fonctions +1 ;
+  rognage personnalisé non prouvé PC, gain plein estimé
+  +2 menus et +2 fonctions (une entrée, un éditeur, une
+  fonction, pas plus) compté à moitié, soit menus +1 et
+  fonctions +1. Catégories : visuel 60, menus
+  76+1+1+1+1 = 80, fonctions 78+2+1+1+1 = 83, animations
+  82, sidebars/réglages 60, musique/mini 40, lancement 45.
+  Détail pondéré : 60×25 + 80×15 + 83×20 + 82×10 + 60×15
+  + 40×5 + 45×10 = 6 730/100 ≈ 67,3, annoncé **≈ 67 %**.
+  La moitié restante du rognage attend l'audit conseil
+  puis le test chez Redouane ; rien d'autre n'est regonflé
+  (le visuel, les sidebars et le lancement restent à leur
+  valeur précédente malgré les preuves).

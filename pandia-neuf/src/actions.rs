@@ -442,6 +442,7 @@ pub const MENU_BRANCHEES: &[(&str, Option<&str>)] = &[
     ("video.pivoter.horizontal", None),
     ("video.pivoter.vertical", None),
     ("video.plein_ecran", None),
+    ("video.rognage.personnalise", None),
     ("video.taille_augmenter", None),
     ("video.taille_diminuer", None),
     ("video.taille_double", None),
@@ -503,7 +504,6 @@ pub const MENU_GRISEES: &[(&str, &str, Option<&str>)] = &[
     ("video.delogo", "Delogo sans zone définie : pas d'éditeur de zone pour le moment", None),
     ("video.filtres_enregistres.aucun", RAISON_FILTRES_ENREGISTRES, None),
     ("video.piste.aucun", RAISON_VIDE, None),
-    ("video.rognage.personnalise", "Pas d'éditeur de rognage personnalisé pour le moment", None),
     ("video.texte_temps_reel", RAISON_MACOS, None),
 ];
 

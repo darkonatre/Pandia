@@ -1000,3 +1000,115 @@ Ressemblance globale ≈ 63 % inchangée à l'arrondi
 +2 menus et +2 fonctions compté à moitié car non prouvé
 PC, menus 75→76 et fonctions 77→78 ; total pondéré
 ≈ 63,3).
+
+## Morceau rognage personnalisé (18 déc. 2026, local)
+
+Vidéo > Rognage > Personnalisé… réel, façon IINA : entrée
+activable seulement avec une vraie piste vidéo hors mode
+musique (grisée à l'accueil et en audio seul), cochée quand
+le rognage courant est un rectangle personnalisé, dispatch
+réel par le registre (`video.rognage.personnalise` passe
+des grisées aux branchées : 140 feuilles activables,
+39 grisées raisonnées). Bleu Pandia `#3b9bff` et panda
+détouré inchangés, aucun push, ancien Pandia intact.
+
+Éditeur modal simple : carte basse translucide (l'image
+reste visible derrière, fondu 200 ms relevé pour le
+recadrage, coupé = instantané par le réglage Animations),
+quatre marges Gauche/Droite/Haut/Bas en % de l'image source
+ou en px depuis chaque bord, bascule %/px qui convertit les
+valeurs (arrondis vers le bas, jamais rogner plus), aperçu
+réel en direct dans libmpv à chaque frappe valide,
+Réinitialiser (marges à zéro, aperçu sans rognage),
+Annuler/Échap, Appliquer, Tab/Maj+Tab entre champs,
+Entrée applique, focus initial sur Gauche avec anneau
+bleu Pandia sur le champ focalisé, aucun raccourci lecteur
+ne traverse la modale, OSC qui ne se masque pas dessous.
+
+Modèle pur `src/custom_crop.rs` : branchement sur la même
+propriété libmpv `video-crop` que les rognages ratio
+existants, sous sa forme rectangle `WxH+X+Y` — le
+personnalisé remplace donc un ratio et inversement, sans
+les casser, et les miroirs horizontal/vertical
+(`vf toggle hflip/vflip`) ne sont jamais touchés. À
+l'ouverture, aucun aperçu n'est écrit (l'image ne saute
+pas) : les champs partent du rognage courant, rectangle
+relu en % ou ratio converti en marges centrées
+équivalentes. Annuler/Échap restaurent exactement la
+chaîne `video-crop` capturée à l'ouverture (ratio,
+rectangle, `no`, même une valeur inconnue) ; Appliquer
+sans modification garde l'état d'origine au lieu de le
+réécrire en rectangle approché ; Appliquer après
+Réinitialiser retire le rognage (coche Aucun), après
+marges non nulles coche Personnalisé. Validation bornes :
+NaN/infini/négatif/texte rejetés avec le champ fautif
+nommé (virgule décimale et suffixes %/px acceptés), jamais
+d'image vide (au moins 16 px restants en large et en haut,
+champ invalide = erreur affichée et dernier aperçu valide
+intact, Appliquer refuse et reste ouvert), coordonnées
+paires sans rogner plus que demandé. Dimensions source
+lues dans `video-params/w|h` (avant rognage), replis
+`width/height` puis `dwidth/dheight` ; si le fichier
+change pendant l'édition, les % se réinterprètent sur la
+nouvelle image et les px sont revalidés contre elle.
+
+289 tests verts (279 bibliothèque + 10 binaire ;
+21 nouveaux : 20 sur le modèle pur — analyse NaN/infini/
+négatif, rectangles % et px, arrondi pair, image vide
+refusée à 16 px près, classement/restauration exacte,
+marges initiales rectangle/ratio, session
+annuler/appliquer/reset/bascule d'unité/fichier changé,
+focus clavier — et 1 sur le menu vidéo seulement + coche
+réelle), 0 warning, `cargo check --target
+x86_64-pc-windows-gnu --all-targets` OK.
+
+Corrections d'audit conseil (18 déc. 2026, tour 1 Cohere 8,
+OpenRouter 8, Manus Lite 8,5, aucun bloquant ; Groq
+413/vide, Gemini 503, NVIDIA timeout, Z.AI/OVH 429, rôles
+transférés) : source impaire au bord, taille impaire
+gardée plutôt que rogner 1 px de plus que demandé ;
+retour exact aux valeurs d'ouverture (retaper, bascule
+d'unité seule) = état d'origine exact gardé, aucun aperçu
+rectangle approché écrit, valeur inconnue non effacée par
+un 0 retapé (Réinitialiser explicite retire toujours
+vraiment) ; focus rendu au champ courant après clic
+%/px/Réinitialiser ; vidéo arrêtée/en erreur ou passée en
+audio seul pendant l'édition = modale annulée proprement
+avec restauration de l'état d'ouverture ; message NaN
+direct nommant le champ. Tour 2 (OpenRouter 8,5 prêt,
+Groq 7,5, Manus 7,5, Cohere timeout) : vraie régression
+trouvée par Manus et corrigée — une bascule d'unité dont
+la conversion s'écarte de l'origine marque la session
+modifiée et Appliquer juge les champs, jamais le seul
+drapeau, donc aucune modification perdue ; grâce de
+500 ms avant l'auto-annulation (changement de fichier) ;
+`explicit_reset` levé dès que l'utilisateur reprend la
+main avec des marges non nulles ; fichier changé avec
+les mêmes % qu'à l'ouverture réinterprétés sur la
+nouvelle image (`initial_source`, bloquant Manus tour 3
+corrigé et testé). Re-notation finale tour 4 : Groq 9,
+Cohere 9, OpenRouter 9 (tour 3, avant ce dernier
+correctif), Manus Lite 9, aucun bloquant. Note du
+morceau : 9,0/10. Aucun push, ancien Pandia intact.
+
+Depuis le morceau précédent, prouvés chez Redouane et donc
+comptés à pleine valeur dans la grille : verrou d'aspect,
+animations IINA, raccourcis et corbeille. Ce morceau
+rognage, lui, n'est pas encore prouvé sur son PC : compté
+à moitié. Ressemblance globale ≈ 67 % (calcul détaillé
+dans `RESSEMBLANCE_IINA.md`).
+
+Limites honnêtes : non prouvé sur le PC de Redouane
+(rendu de la carte, focus/Tab réels dans les champs,
+aperçu rectangle libmpv sous Windows). Éditeur numérique
+simple, pas de zone de rognage à poignées glissables comme
+IINA. Le rognage n'est pas persisté (session seulement,
+comme les ratios) et la propriété `video-crop` persiste
+d'un fichier à l'autre dans la session : un rectangle en
+px appliqué à un épisode de dimensions différentes
+rognera autrement (les % de l'éditeur, eux, se
+réinterprètent à la réouverture). Vidéos anamorphiques ou
+avec rotation : dimensions codées utilisées, combinaison
+non prouvée. Changer le rognage pendant le verrou
+d'aspect ne recapture pas son ratio (décocher/recocher,
+limite déjà connue).

@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — rognage personnalisé 9,0/10 poussé pour test, 18 décembre 2026 13 h 28
+
+- **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 67 %.**
+- Verrouiller l'aspect de la fenêtre prouvé chez Redouane le 18 décembre vers 13 h 05 (tirer un coin garde la forme du film).
+- Vidéo > Rognage > Personnalisé… façon IINA : éditeur sur le film, gauche/droite/haut/bas en % ou en pixels, aperçu réel en direct pendant la saisie, Réinitialiser, Annuler, Appliquer ; Échap annule et l'image revient exactement comme avant ; Appliquer coche « Personnalisé » dans le menu, rognages ratio et miroirs intacts.
+- **289 tests verts, contrôle Windows OK. Preuve PC en attente.** Push autorisé 18 décembre 13 h 28, tête avant `fa8cfcacbe23b073d6804820404d05ca10c9e8fe` vérifiée. Ancien intact, aucune suppression. Test : film, menu Vidéo > Rognage > Personnalisé…, taper 10 dans Gauche et Droite, l'image se rogne en direct des deux côtés ; Échap, l'image revient exactement comme avant.
+
 ## Lecteur neuf — verrouiller l'aspect de la fenêtre 9,0/10 poussé pour test, 18 décembre 2026 13 h 00
 
 - **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 63 %.**

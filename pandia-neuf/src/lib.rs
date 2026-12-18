@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod aspect_lock;
+pub mod custom_crop;
 pub mod audio_devices;
 pub mod events;
 pub mod history;

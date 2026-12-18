@@ -448,6 +448,45 @@ fn display_dims(
     }
 }
 
+/// Dimensions de l'image source pour le rognage
+/// personnalisé : paramètres vidéo décodés d'abord
+/// (`video-params/w|h`, avant rognage), puis taille vidéo,
+/// puis taille d'affichage en dernier repli (elle peut déjà
+/// être rognée par un ratio). Lecture ponctuelle à
+/// l'ouverture de l'éditeur et à chaque aperçu, jamais en
+/// polling.
+fn source_dims(
+    player: &Rc<RefCell<Option<Mpv>>>,
+) -> Option<(u32, u32)> {
+    let player = player.borrow();
+    let m = player.as_ref()?;
+    for (w_name, h_name) in [
+        ("video-params/w", "video-params/h"),
+        ("width", "height"),
+        ("dwidth", "dheight"),
+    ] {
+        if let (Some(w), Some(h)) = (m.get_i64(w_name), m.get_i64(h_name)) {
+            if (2..=i64::from(pandia_neuf::custom_crop::MAX_SOURCE_DIM)).contains(&w)
+                && (2..=i64::from(pandia_neuf::custom_crop::MAX_SOURCE_DIM)).contains(&h)
+            {
+                return Some((w as u32, h as u32));
+            }
+        }
+    }
+    None
+}
+
+/// Écrit la propriété `video-crop` (ratio, rectangle
+/// personnalisé ou `no`) : la même que les rognages ratio
+/// existants, donc personnalisé et ratio se remplacent, et
+/// les miroirs `vf hflip/vflip` ne sont jamais touchés ici.
+fn set_video_crop(player: &Rc<RefCell<Option<Mpv>>>, value: &str) -> bool {
+    match player.borrow().as_ref() {
+        Some(m) => m.command(&["set", "video-crop", value]) >= 0,
+        None => false,
+    }
+}
+
 /// Demande une taille à la fenêtre en la signalant au
 /// verrou d'aspect comme nôtre : son observation ne sera
 /// pas prise pour un tirage de l'utilisateur.
@@ -933,6 +972,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Rc::new(std::cell::Cell::new(
             pandia_neuf::trash::DeleteConfirm::new(),
         ));
+    // Session d'édition du rognage personnalisé
+    // (custom_crop.rs) : état video-crop exact capturé à
+    // l'ouverture, restauré tel quel par Annuler/Échap.
+    let crop_session: Rc<RefCell<Option<
+        pandia_neuf::custom_crop::CropEditorSession,
+    >>> = Rc::new(RefCell::new(None));
     // Notice à afficher au prochain FileLoaded à la place
     // de « Reprise à… » (échec de corbeille puis reprise :
     // la raison de l'échec ne doit pas être écrasée).
@@ -1087,6 +1132,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let menu_scroll_timer = menu_scroll.clone();
         let menu_hover_pending_timer = menu_hover_pending.clone();
         let aspect_lock_timer = aspect_lock.clone();
+        let crop_session_timer = crop_session.clone();
         let player_aspect_timer = player.clone();
         // Dernier état périphériques audio notifié par
         // libmpv (propriétés observées) : liste parsée et
@@ -1106,6 +1152,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Ratio du verrou à recapturer au prochain fichier
         // vidéo chargé (événement, pas de polling libmpv).
         let mut aspect_refresh_pending = false;
+        // Cycles consécutifs sans vidéo pendant l'édition du
+        // rognage (grâce anti-vacillation au changement de fichier).
+        let mut crop_absent_ticks = 0u32;
         let mut aspect_refresh_tries = 0u32;
         // Minuterie d'interface 100 ms : elle ne lit que le
         // canal d'événements (aucun polling libmpv) et met à
@@ -1463,6 +1512,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_paused(paused);
             app.set_speed(speed as f32);
             app.set_audio_only(music);
+            // Éditeur de rognage ouvert mais vidéo disparue
+            // (erreur, retour accueil) ou passée en audio
+            // seul/musique (épisode suivant, dépôt) : annuler
+            // proprement et restaurer l'état d'ouverture au
+            // lieu de laisser la modale flotter sur l'accueil
+            // ou d'écrire un rognage pour un autre média.
+            // Grâce de 5 cycles (500 ms) : un changement de
+            // fichier vidéo ne doit pas fermer l'éditeur si
+            // l'état vacille un instant ; erreur/accueil/audio
+            // durable annulent ensuite proprement.
+            if app.get_crop_open() && (!has_media || music) {
+                crop_absent_ticks += 1;
+            } else {
+                crop_absent_ticks = 0;
+            }
+            if app.get_crop_open() && crop_absent_ticks >= 5 {
+                crop_absent_ticks = 0;
+                if let Some(session) = crop_session_timer.borrow_mut().take() {
+                    let edited = session.edited();
+                    let restored = set_video_crop(&player_timer, &session.cancel());
+                    app.set_crop_error("".into());
+                    app.set_crop_open(false);
+                    if edited {
+                        app.set_notice(if restored {
+                            "Rognage annulé : la vidéo s’est arrêtée, état d’origine restauré"
+                        } else {
+                            "Rognage annulé : restauration refusée par libmpv"
+                        }.into());
+                    }
+                } else {
+                    app.set_crop_open(false);
+                }
+            }
             app.set_media_title(title.into());
             app.set_progress(progress);
             app.set_pos_label(pandia_neuf::fmt_time(pos_s).into());
@@ -1549,7 +1631,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if has_media && !paused && !app.get_seek_hover_visible()
                 && !app.get_menu_open() && app.get_panel() == 0
                 && !app.get_url_open() && !app.get_text_edit_open()
-                && !app.get_delete_open()
+                && !app.get_delete_open() && !app.get_crop_open()
                 && Instant::now() > deadline {
                 app.set_osc_visible(false);
             } else if has_media {
@@ -2406,7 +2488,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Some("2.21:1") => Crop::R2_21_1,
                     Some("2.35:1") => Crop::R2_35_1,
                     Some("2.39:1") => Crop::R2_39_1,
-                    _ => Crop::None,
+                    // Rectangle personnalisé (ou valeur de
+                    // rognage inconnue) : coche Personnalisé,
+                    // jamais « Aucun » alors qu'un rognage
+                    // est actif.
+                    other => match pandia_neuf::custom_crop::classify_video_crop(other) {
+                        pandia_neuf::custom_crop::VideoCropClass::Custom(_)
+                        | pandia_neuf::custom_crop::VideoCropClass::Other => Crop::Custom,
+                        _ => Crop::None,
+                    },
                 };
                 rotation = match m.get_i64("video-rotate") {
                     Some(90) => Rotation::Deg90,
@@ -2533,6 +2623,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let aspect_lock_dispatch = aspect_lock.clone();
         let pending_delete = pending_delete.clone();
         let delete_confirm = delete_confirm.clone();
+        let crop_session = crop_session.clone();
         Rc::new(move |id: String| {
             let Some(app) = weak.upgrade() else { return };
             use pandia_neuf::actions::{
@@ -2986,6 +3077,57 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "video.pivoter.horizontal" => { cmd(&["vf", "toggle", "hflip"]); }
                     "video.pivoter.vertical" => { cmd(&["vf", "toggle", "vflip"]); }
+                    "video.rognage.personnalise" => {
+                        // Éditeur modal (custom_crop.rs) :
+                        // revérifié au clic (menu peut être
+                        // périmé) : vidéo en cours seulement,
+                        // dimensions source connues, état
+                        // video-crop exact capturé pour
+                        // Annuler. Aucun aperçu écrit à
+                        // l'ouverture : l'image ne saute pas,
+                        // les champs partent du rognage
+                        // courant (ratio converti en marges).
+                        if app.get_crop_open() {
+                            // Déjà ouvert : rien à rouvrir.
+                        } else if !state.borrow().has_media || app.get_audio_only() {
+                            app.set_notice(
+                                "Rognage personnalisé : seulement avec une vidéo en cours".into());
+                        } else if player.borrow().is_none() {
+                            app.set_notice("libmpv indisponible".into());
+                        } else {
+                            match source_dims(&player) {
+                                None => app.set_notice(
+                                    "Rognage personnalisé : dimensions de la vidéo inconnues pour le moment".into()),
+                                Some(source) => {
+                                    let previous = player.borrow().as_ref()
+                                        .and_then(|m| m.get_string("video-crop"))
+                                        .unwrap_or_default();
+                                    match pandia_neuf::custom_crop::CropEditorSession::open(
+                                        &previous, source) {
+                                        None => app.set_notice(
+                                            "Rognage personnalisé : dimensions de la vidéo inconnues pour le moment".into()),
+                                        Some(session) => {
+                                            let fields = pandia_neuf::custom_crop::format_fields(
+                                                session.insets(),
+                                                pandia_neuf::custom_crop::CropUnit::Percent);
+                                            *crop_session.borrow_mut() = Some(session);
+                                            app.set_crop_left(fields[0].clone().into());
+                                            app.set_crop_right(fields[1].clone().into());
+                                            app.set_crop_top(fields[2].clone().into());
+                                            app.set_crop_bottom(fields[3].clone().into());
+                                            app.set_crop_unit_px(false);
+                                            app.set_crop_error("".into());
+                                            app.set_crop_info(format!(
+                                                "Image source {} × {} · marges depuis chaque bord",
+                                                source.0, source.1).into());
+                                            app.set_crop_focus(0);
+                                            app.set_crop_open(true);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     "video.desentrelacer" => { cmd(&["cycle", "deinterlace"]); }
                     "video.filtres" => {
                         app.set_panel(2); app.set_panel_tab(1); refresh();
@@ -3197,6 +3339,167 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 DeleteConfirmOutcome::Cancel => 1,
                 DeleteConfirmOutcome::Confirm => 2,
             }
+        });
+    }
+    // Éditeur de rognage personnalisé : aperçu en direct
+    // dans libmpv à chaque frappe valide, erreur affichée
+    // sans toucher au dernier aperçu valide, Annuler/Échap
+    // qui restaurent l'état video-crop exact d'ouverture.
+    // Toute la logique (validation, bornes, conversion
+    // d'unité, restauration) vit dans custom_crop.rs ; ici
+    // on ne fait qu'écrire la valeur rendue. Aucun emprunt
+    // de session ne traverse un appel interface/libmpv.
+    {
+        let weak = app.as_weak();
+        let player = player.clone();
+        let crop_session = crop_session.clone();
+        app.on_crop_preview(move |left, right, top, bottom| {
+            let Some(app) = weak.upgrade() else { return };
+            let dims = source_dims(&player);
+            let result = {
+                let mut slot = crop_session.borrow_mut();
+                slot.as_mut().map(|session| session.preview(
+                    [&left, &right, &top, &bottom], dims))
+            };
+            match result {
+                None => {}
+                Some(Ok(value)) => {
+                    if set_video_crop(&player, &value) {
+                        app.set_crop_error("".into());
+                    } else {
+                        app.set_crop_error(
+                            "libmpv a refusé l’aperçu du rognage".into());
+                    }
+                }
+                Some(Err(e)) => app.set_crop_error(e.into()),
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let player = player.clone();
+        let crop_session = crop_session.clone();
+        app.on_crop_apply(move |left, right, top, bottom| {
+            let Some(app) = weak.upgrade() else { return };
+            let dims = source_dims(&player);
+            let result = {
+                let mut slot = crop_session.borrow_mut();
+                slot.as_mut().map(|session| session.apply(
+                    [&left, &right, &top, &bottom], dims))
+            };
+            match result {
+                None => {}
+                // Champs invalides : erreur affichée, éditeur
+                // ouvert, aperçu valide précédent intact.
+                Some(Err(e)) => app.set_crop_error(e.into()),
+                Some(Ok(outcome)) => {
+                    if set_video_crop(&player, &outcome.value) {
+                        *crop_session.borrow_mut() = None;
+                        app.set_crop_error("".into());
+                        app.set_crop_open(false);
+                        app.set_notice(if outcome.unchanged {
+                            "Rognage inchangé"
+                        } else if outcome.custom {
+                            "Rognage personnalisé appliqué"
+                        } else {
+                            "Rognage retiré"
+                        }.into());
+                    } else {
+                        app.set_crop_error(
+                            "libmpv a refusé ce rognage : rien n’a été appliqué".into());
+                    }
+                }
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let player = player.clone();
+        let crop_session = crop_session.clone();
+        app.on_crop_cancelled(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(session) = crop_session.borrow_mut().take() else { return };
+            let edited = session.edited();
+            let restored = set_video_crop(&player, &session.cancel());
+            app.set_crop_error("".into());
+            app.set_crop_open(false);
+            if !restored {
+                app.set_notice(
+                    "Restauration du rognage d’origine refusée par libmpv".into());
+            } else if edited {
+                app.set_notice("Rognage inchangé".into());
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let player = player.clone();
+        let crop_session = crop_session.clone();
+        app.on_crop_reset(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let result = {
+                let mut slot = crop_session.borrow_mut();
+                slot.as_mut().map(|session| {
+                    let value = session.reset();
+                    (value, session.unit())
+                })
+            };
+            if let Some((value, unit)) = result {
+                let fields = pandia_neuf::custom_crop::format_fields(
+                    pandia_neuf::custom_crop::CropInsets::ZERO, unit);
+                app.set_crop_left(fields[0].clone().into());
+                app.set_crop_right(fields[1].clone().into());
+                app.set_crop_top(fields[2].clone().into());
+                app.set_crop_bottom(fields[3].clone().into());
+                if set_video_crop(&player, &value) {
+                    app.set_crop_error("".into());
+                } else {
+                    app.set_crop_error(
+                        "libmpv a refusé la réinitialisation du rognage".into());
+                }
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let player = player.clone();
+        let crop_session = crop_session.clone();
+        app.on_crop_unit(move |to_px, left, right, top, bottom| {
+            let Some(app) = weak.upgrade() else { return };
+            let dims = source_dims(&player);
+            let result = {
+                let mut slot = crop_session.borrow_mut();
+                slot.as_mut().map(|session| session.switch_unit(
+                    [&left, &right, &top, &bottom],
+                    pandia_neuf::custom_crop::CropUnit::from_is_pixels(to_px),
+                    dims))
+            };
+            match result {
+                None => {}
+                // Champs invalides : erreur, unité inchangée.
+                Some(Err(e)) => app.set_crop_error(e.into()),
+                Some(Ok((fields, value))) => {
+                    app.set_crop_unit_px(to_px);
+                    app.set_crop_left(fields[0].clone().into());
+                    app.set_crop_right(fields[1].clone().into());
+                    app.set_crop_top(fields[2].clone().into());
+                    app.set_crop_bottom(fields[3].clone().into());
+                    if set_video_crop(&player, &value) {
+                        app.set_crop_error("".into());
+                    } else {
+                        app.set_crop_error(
+                            "libmpv a refusé l’aperçu du rognage".into());
+                    }
+                }
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        app.on_crop_tab(move |shift| {
+            let Some(app) = weak.upgrade() else { return };
+            app.set_crop_focus(pandia_neuf::custom_crop::next_focus(
+                app.get_crop_focus(), shift));
         });
     }
     {

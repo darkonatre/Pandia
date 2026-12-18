@@ -1092,9 +1092,14 @@ fn menu_video(ctx: &MenuContext, media: bool) -> Menu {
             .enabled(media)
             .checked(ctx.crop == crop_of(slug))
     }));
-    // Pas d'éditeur de rognage personnalisé : grisé honnêtement.
+    // Éditeur de rognage personnalisé (custom_crop.rs) :
+    // seulement avec une vraie piste vidéo hors mode musique
+    // (il faut les dimensions source), coché quand le
+    // rognage courant est un rectangle personnalisé.
     rognages.push(
-        MenuItem::new("video.rognage.personnalise", "Personnalisé…").enabled(false),
+        MenuItem::new("video.rognage.personnalise", "Personnalisé…")
+            .enabled(media && ctx.video_track_count > 0 && !ctx.music_mode)
+            .checked(ctx.crop == Crop::Custom),
     );
     let rotations = [
         ("0", "0°", Rotation::Deg0),
@@ -1821,7 +1826,6 @@ mod tests {
         for id in [
             "pandia.mises_a_jour",
             "video.delogo",
-            "video.rognage.personnalise",
             "aide.github",
             "aide.site",
         ] {
@@ -1874,6 +1878,43 @@ mod tests {
         ctx.music_mode = true;
         let menus = build_menus(&ctx);
         assert!(!item(&menus, "video.verrouiller_aspect").enabled);
+    }
+
+    #[test]
+    fn rognage_personnalise_video_seulement_et_coche_reelle() {
+        // Vidéo en cours : éditeur activable, coche seulement
+        // quand le rognage courant est personnalisé.
+        let mut ctx = media_ctx();
+        let menus = build_menus(&ctx);
+        let entry = item(&menus, "video.rognage.personnalise");
+        assert!(entry.enabled);
+        assert_eq!(entry.checked, Some(false));
+        ctx.crop = Crop::Custom;
+        let menus = build_menus(&ctx);
+        let entry = item(&menus, "video.rognage.personnalise");
+        assert!(entry.enabled);
+        assert_eq!(entry.checked, Some(true));
+        // Un rognage ratio coche son ratio, pas Personnalisé.
+        ctx.crop = Crop::R16_9;
+        let menus = build_menus(&ctx);
+        assert_eq!(item(&menus, "video.rognage.16_9").checked, Some(true));
+        assert_eq!(
+            item(&menus, "video.rognage.personnalise").checked,
+            Some(false)
+        );
+        // Accueil, audio seul et mode musique : grisé (pas de
+        // dimensions source à rogner), jamais activable à vide.
+        let menus = build_menus(&MenuContext::default());
+        assert!(!item(&menus, "video.rognage.personnalise").enabled);
+        let mut ctx = media_ctx();
+        ctx.video_track_count = 0;
+        ctx.music_mode = true;
+        let menus = build_menus(&ctx);
+        assert!(!item(&menus, "video.rognage.personnalise").enabled);
+        let mut ctx = media_ctx();
+        ctx.music_mode = true;
+        let menus = build_menus(&ctx);
+        assert!(!item(&menus, "video.rognage.personnalise").enabled);
     }
 
     #[test]

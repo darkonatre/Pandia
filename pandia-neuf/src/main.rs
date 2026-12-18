@@ -404,6 +404,17 @@ fn open_in_explorer(path: &std::path::Path, reveal: bool) -> Result<(), String> 
 
 /// Copie du texte dans le presse-papiers système (clip / pbcopy /
 /// wl-copy / xclip). `false` si aucun outil n'a accepté.
+/// Copie hors thread UI : l'outil externe (clip/pbcopy/…)
+/// peut traîner, l'interface ne doit jamais geler pour un
+/// diagnostic. Résultat rendu par `on_done` sur un thread
+/// de travail ; à l'appelant de revenir sur l'UI.
+fn copy_to_clipboard_async(
+    text: String,
+    on_done: impl FnOnce(bool) + Send + 'static,
+) {
+    std::thread::spawn(move || on_done(copy_to_clipboard(&text)));
+}
+
 fn copy_to_clipboard(text: &str) -> bool {
     use std::io::Write;
     #[cfg(target_os = "windows")]
@@ -422,11 +433,31 @@ fn copy_to_clipboard(text: &str) -> bool {
         else {
             continue;
         };
-        if let Some(stdin) = child.stdin.as_mut() {
-            let _ = stdin.write_all(text.as_bytes());
-        }
-        if child.wait().map(|s| s.success()).unwrap_or(false) {
-            return true;
+        let written = match child.stdin.take() {
+            Some(mut stdin) => stdin.write_all(text.as_bytes()).is_ok(),
+            None => false,
+        };
+        // Attente bornée : un outil presse-papiers bloqué ne
+        // doit jamais figer l'interface (thread UI).
+        let deadline = std::time::Instant::now()
+            + std::time::Duration::from_secs(2);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if written && status.success() {
+                        return true;
+                    }
+                    break;
+                }
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+            }
         }
     }
     false
@@ -6263,16 +6294,56 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "aide.aide" => app.set_notice(
                         "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus, flèches + Entrée, Échap retour".into()),
                     "aide.diagnostic" => {
-                        let diagnostic = format!(
-                            "Pandia neuf {} ({})\n{}",
-                            pandia_neuf::about::version(),
-                            std::env::consts::OS,
-                            app.get_metrics_line());
-                        if copy_to_clipboard(&diagnostic) {
-                            app.set_notice("Diagnostic copié".into());
-                        } else {
-                            app.set_notice(app.get_metrics_line());
-                        }
+                        // Diagnostic support complet, sans chemin
+                        // ni donnée personnelle (module pur).
+                        let (engine_loaded, hwdec_current) =
+                            match player.try_borrow() {
+                                Ok(p) => match p.as_ref() {
+                                    Some(m) => (Some(true), m.get_string("hwdec-current")),
+                                    None => (Some(false), None),
+                                },
+                                Err(_) => (None, None),
+                            };
+                        let installed_copy = std::env::current_exe().ok()
+                            .and_then(|exe| {
+                                let local = std::env::var("LOCALAPPDATA")
+                                    .unwrap_or_default();
+                                if local.trim().is_empty() {
+                                    None // indéterminable, pas « non »
+                                } else {
+                                    Some(pandia_neuf::update_trigger::is_installed_exe(
+                                        &exe.to_string_lossy(), &local))
+                                }
+                            });
+                        let diagnostic = pandia_neuf::diagnostic::report(
+                            &pandia_neuf::diagnostic::Facts {
+                                version: pandia_neuf::about::version().into(),
+                                os: std::env::consts::OS.into(),
+                                arch: std::env::consts::ARCH.into(),
+                                installed_copy,
+                                engine_loaded,
+                                hwdec_current,
+                                media_open: state.try_borrow().ok().map(|st| st.has_media),
+                                metrics_line: app.get_metrics_line().into(),
+                            },
+                            app.get_lang_en());
+                        let lang_en = app.get_lang_en();
+                        let weak = app.as_weak();
+                        copy_to_clipboard_async(diagnostic.clone(), move |ok| {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(app) = weak.upgrade() {
+                                    if ok {
+                                        app.set_notice(if lang_en {
+                                            "Diagnostic copied".into()
+                                        } else {
+                                            "Diagnostic copié".into()
+                                        });
+                                    } else {
+                                        app.set_notice(diagnostic.into());
+                                    }
+                                }
+                            });
+                        });
                     }
                     "aide.points_forts" => app.set_notice(
                         "Lecture MKV/MP4/MP3 façon IINA, menus complets, playlist et chapitres, réglages rapides".into()),

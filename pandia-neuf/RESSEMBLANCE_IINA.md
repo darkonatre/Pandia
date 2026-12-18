@@ -698,3 +698,9 @@ lecture :
   prouvé PC compté à moitié, soit lancement +0,5
   (57,5 → 58, +0,05 au total ≈ 74,4). Distribuable suivi
   séparément : environ 56 % → 57 %.
+- 19 déc. 2026 nuit, diagnostic support copiable complet
+  sans donnée personnelle (version, système, copie
+  installée, moteur, hwdec liste blanche, média, rendu ;
+  copie hors thread UI bornée) : **≈ 74 %**, arrondi
+  prudent inchangé (support, pas un écran IINA).
+  Distribuable suivi séparément : environ 57 % → 58 %.

@@ -7,6 +7,7 @@ pub mod aspect_lock;
 pub mod context_menu;
 pub mod custom_crop;
 pub mod default_apps;
+pub mod diagnostic;
 pub mod delogo;
 pub mod audio_devices;
 pub mod events;

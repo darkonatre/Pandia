@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — Delogo 9,0/10 poussé pour test, 18 décembre 2026 14 h 08
+
+- **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 68 %.**
+- Rognage personnalisé + Échap prouvés chez Redouane le 18 décembre vers 13 h 52 (« c'est bon » : éditeur fermé au clavier, image revenue comme avant).
+- Vidéo > Delogo… façon IINA : éditeur sur le film, zone X/Y/largeur/hauteur en % ou en pixels, aperçu réel en direct pendant la saisie, Réinitialiser, Annuler, Appliquer ; Échap annule et l'image revient exactement comme avant ; Appliquer coche « Delogo… » dans le menu, miroirs et autres filtres intacts.
+- **311 tests verts, contrôle Windows OK. Preuve PC en attente.** Push autorisé 18 décembre 14 h 08, tête avant `b537ef2b98cba2a77e42f35875dfc57311baa472` vérifiée. Ancien intact, aucune suppression. Test : film, menu Vidéo > Delogo…, Appliquer, la zone en haut à droite est adoucie et le menu est coché ; rouvrir, modifier X, aperçu en direct, Échap, image revenue exactement comme avant.
+
 ## Lecteur neuf — correctif Échap rognage 9,0/10 poussé pour test, 18 décembre 2026 13 h 45
 
 - **Note du morceau : 9,0/10** (conseil après renforcement, aucun bloquant). **Ressemblance globale IINA : environ 67 %** (inchangée, réparation du morceau rognage déjà compté).

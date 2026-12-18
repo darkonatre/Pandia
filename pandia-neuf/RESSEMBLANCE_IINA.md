@@ -210,3 +210,25 @@ lecture :
   puis le test chez Redouane ; rien d'autre n'est regonflé
   (le visuel, les sidebars et le lancement restent à leur
   valeur précédente malgré les preuves).
+- 18 déc. 2026, rognage personnalisé + Échap prouvés chez
+  Redouane comptés à pleine valeur + Vidéo > Delogo…
+  local (éditeur de zone X/Y/Largeur/Hauteur en % ou px,
+  aperçu libmpv `vf delogo`, Annuler/Échap restauration
+  exacte de la chaîne `vf` autres filtres préservés,
+  coche réelle, Réinitialiser, validation bord d'1 px
+  exigé par libavfilter) : **≈ 68 %**. Recalcul sans
+  gonfler, à partir des catégories précédentes (visuel
+  60, menus 80, fonctions 83, animations 82,
+  sidebars/réglages 60, musique/mini 40, lancement 45 ;
+  total ≈ 67,3) : rognage prouvé, moitié restante
+  menus +1 et fonctions +1 (+0,35) ; delogo non prouvé
+  PC, gain plein estimé +2 menus et +2 fonctions (une
+  entrée, un éditeur, une fonction, pas plus) compté à
+  moitié, soit menus +1 et fonctions +1 (+0,35).
+  Catégories : visuel 60, menus 80+1+1 = 82, fonctions
+  83+1+1 = 85, animations 82, sidebars/réglages 60,
+  musique/mini 40, lancement 45. Détail pondéré :
+  60×25 + 82×15 + 85×20 + 82×10 + 60×15 + 40×5 + 45×10
+  = 6 800/100 ≈ 68,0, annoncé **≈ 68 %**. La moitié
+  restante du delogo attend l'audit conseil puis le test
+  chez Redouane ; rien d'autre n'est regonflé.

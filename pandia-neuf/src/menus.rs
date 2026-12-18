@@ -1193,8 +1193,13 @@ fn menu_video(ctx: &MenuContext, media: bool) -> Menu {
             MenuItem::new("video.desentrelacer", "Désentrelacer")
                 .enabled(media)
                 .checked(ctx.deinterlace),
-            // Delogo sans éditeur de zone : grisé honnêtement.
-            MenuItem::new("video.delogo", "Delogo").enabled(false),
+            // Éditeur de zone delogo (delogo.rs) : seulement
+            // avec une vraie piste vidéo hors mode musique
+            // (il faut les dimensions source), coché quand un
+            // filtre delogo actif est dans la chaîne vf.
+            MenuItem::new("video.delogo", "Delogo…")
+                .enabled(media && ctx.video_track_count > 0 && !ctx.music_mode)
+                .checked(ctx.delogo),
             MenuItem::separator("video.sep.7"),
             MenuItem::new("video.filtres", "Filtres vidéo…")
                 .shortcut("Maj+Ctrl+F")
@@ -1825,7 +1830,6 @@ mod tests {
         let menus = build_menus(&ctx);
         for id in [
             "pandia.mises_a_jour",
-            "video.delogo",
             "aide.github",
             "aide.site",
         ] {
@@ -1915,6 +1919,37 @@ mod tests {
         ctx.music_mode = true;
         let menus = build_menus(&ctx);
         assert!(!item(&menus, "video.rognage.personnalise").enabled);
+    }
+
+    #[test]
+    fn delogo_video_seulement_et_coche_reelle() {
+        // Vidéo en cours : éditeur activable, coche = delogo
+        // actif dans la chaîne vf (contexte lu par main.rs).
+        let mut ctx = media_ctx();
+        let menus = build_menus(&ctx);
+        let entry = item(&menus, "video.delogo");
+        assert!(entry.enabled);
+        assert_eq!(entry.checked, Some(false));
+        ctx.delogo = true;
+        let menus = build_menus(&ctx);
+        let entry = item(&menus, "video.delogo");
+        assert!(entry.enabled);
+        assert_eq!(entry.checked, Some(true));
+        // Accueil, audio seul et mode musique : grisé (pas de
+        // dimensions source), jamais activable à vide, même
+        // si un delogo traîne dans la chaîne de session.
+        let menus = build_menus(&MenuContext::default());
+        assert!(!item(&menus, "video.delogo").enabled);
+        let mut ctx = media_ctx();
+        ctx.video_track_count = 0;
+        ctx.music_mode = true;
+        ctx.delogo = true;
+        let menus = build_menus(&ctx);
+        assert!(!item(&menus, "video.delogo").enabled);
+        let mut ctx = media_ctx();
+        ctx.music_mode = true;
+        let menus = build_menus(&ctx);
+        assert!(!item(&menus, "video.delogo").enabled);
     }
 
     #[test]

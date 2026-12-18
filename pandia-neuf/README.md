@@ -1121,3 +1121,110 @@ avec rotation : dimensions codées utilisées, combinaison
 non prouvée. Changer le rognage pendant le verrou
 d'aspect ne recapture pas son ratio (décocher/recocher,
 limite déjà connue).
+
+## Morceau delogo (18 déc. 2026, local)
+
+Vidéo > Delogo… réel, façon IINA : entrée activable
+seulement avec une vraie piste vidéo hors mode musique
+(grisée à l'accueil et en audio seul), cochée quand un
+filtre `delogo` actif est dans la chaîne `vf` libmpv
+(un delogo désactivé `!delogo` ou caché dans un `lavfi`
+ne coche pas), dispatch réel par le registre
+(`video.delogo` passe des grisées aux branchées : 141
+feuilles activables, 38 grisées raisonnées). Bleu Pandia
+`#3b9bff` et panda détouré inchangés, aucun push, ancien
+Pandia intact.
+
+Éditeur modal simple, même carte basse translucide que le
+rognage prouvé (image visible derrière, fondu 200 ms
+coupé = instantané par le réglage Animations, même
+capture Échap/Tab par le FocusScope de la modale) : zone
+X/Y/Largeur/Hauteur en % de l'image source ou en px,
+bascule %/px qui convertit par les bords, aperçu réel en
+direct dans libmpv à chaque frappe valide,
+Réinitialiser (champs à zéro, aperçu sans delogo),
+Annuler/Échap, Appliquer, Tab/Maj+Tab entre champs,
+Entrée applique, focus initial sur X avec anneau bleu
+Pandia, aucun raccourci lecteur ne traverse la modale,
+OSC qui ne se masque pas dessous, un seul éditeur à la
+fois (rognage et delogo s'excluent). Sans delogo
+existant, les champs partent d'une zone par défaut
+haut-droite (X 80, Y 5, Largeur 15, Hauteur 10 %) sans
+aucun aperçu écrit à l'ouverture : Appliquer l'applique,
+Annuler ne change rien, basculer d'unité seule ne
+l'applique pas en surprise. Avec un delogo existant, les
+champs partent de sa zone relue en %.
+
+Modèle pur `src/delogo.rs` : branchement sur le filtre
+libmpv `delogo=x=…:y=…:w=…:h=…` de la chaîne `vf`
+(interpolation des pixels autour du logo, bande par
+défaut de libmpv). Seul le segment `delogo` est remplacé
+ou retiré, à sa place, libellé `@nom:` conservé : les
+autres filtres (miroirs `hflip`/`vflip`, `lavfi=[…]` à
+virgules internes, quoting `%n%`) sont préservés tels
+quels dans leur ordre. Annuler/Échap restaurent
+exactement la chaîne `vf` capturée à l'ouverture
+(chaîne vide d'origine = `vf clr`) ; Appliquer sans
+modification garde un delogo existant tel quel, même
+illisible ou avec bande/`show` que l'éditeur ne gère pas
+(remplacé dès qu'on modifie la zone ; un delogo désactivé
+est activé) ; Appliquer après Réinitialiser ou champs
+tout à zéro retire le delogo (coche enlevée) ; retour
+exact aux valeurs d'ouverture = état d'origine gardé,
+bascule d'unité seule sans décalage d'1 px. Validation
+bornes : NaN/infini/négatif/texte rejetés avec le champ
+fautif nommé (virgule décimale et suffixes %/px
+acceptés), largeur/hauteur nulles refusées sauf tout à
+zéro, zone hors image refusée, et borne libavfilter
+vérifiée avec ffmpeg 8.1 le 18 déc. : au moins 1 px de
+bord tout autour (`x ≥ 1`, `y ≥ 1`, bord droit/bas à
+1 px de l'image), sinon le filtre refuse de se
+configurer — refusé ici avec message clair plutôt
+qu'envoyé cassé à libmpv. Champ invalide = erreur
+affichée et dernier aperçu valide intact, Appliquer
+refuse et reste ouvert. Dimensions source lues comme le
+rognage (`video-params/w|h`, replis `width/height` puis
+`dwidth/dheight`) ; fichier changé pendant l'édition :
+les % se réinterprètent, les px sont revalidés, et si les
+dimensions courantes deviennent inconnues, aperçu/
+Appliquer/bascule refusent avec message au lieu de valider
+sur les anciennes dimensions (audit conseil 18 déc.) ; vidéo
+arrêtée ou passée en audio seul pendant l'édition =
+modale annulée proprement avec restauration (grâce
+500 ms, comme le rognage).
+
+311 tests verts (299 bibliothèque + 12 binaire ;
+21 nouveaux : 19 sur le modèle pur — analyse
+NaN/infini/négatif, rectangles % et px, zéro/partiel,
+bord d'1 px exigé partout, chaîne `vf` préservée
+(miroirs, libellé, `lavfi`, quoting), coche et lecture
+existant/illisible/désactivé, session
+annuler/appliquer défaut/existant/reset/bascule sans
+surprise ni décalage/fichier changé — 1 sur le menu
+vidéo seulement + coche réelle, 1 garde Échap modale
+dans le binaire), 0 warning, `cargo check --target
+x86_64-pc-windows-gnu --all-targets` OK.
+
+Depuis le morceau précédent, prouvés chez Redouane et
+donc comptés à pleine valeur dans la grille : rognage
+personnalisé et son Échap. Ce morceau delogo, lui, n'est
+pas encore prouvé sur son PC : compté à moitié.
+Ressemblance globale ≈ 68 % (calcul détaillé dans
+`RESSEMBLANCE_IINA.md`).
+
+Limites honnêtes : non prouvé sur le PC de Redouane
+(rendu de la carte, focus/Tab réels, aperçu `vf delogo`
+sous Windows, présence du filtre delogo dans sa libmpv).
+Éditeur numérique simple, pas de zone à poignées
+glissables ni de rectangle de repérage `show=1` comme
+IINA ; pas de réglage de bande (défaut libmpv, une
+bande/`show` préexistants sont perdus si la zone est
+modifiée, gardés si elle est inchangée). Le delogo n'est
+pas persisté (session seulement) et la chaîne `vf`
+persiste d'un fichier à l'autre dans la session : un
+rectangle en px appliqué à un épisode de dimensions
+différentes peut sortir de l'image et être refusé par
+libmpv (les % de l'éditeur, eux, se réinterprètent à la
+réouverture). Coordonnées dans l'image source codée :
+combinaisons anamorphique/rotation/miroir/rognage non
+prouvées.

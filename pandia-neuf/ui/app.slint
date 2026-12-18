@@ -187,6 +187,21 @@ export component App inherits Window {
     in-out property <string> crop-info: "";
     in-out property <string> crop-error: "";
     in-out property <int> crop-focus: 0;
+    // Éditeur de zone delogo (delogo.rs) : même carte basse
+    // translucide que le rognage pour voir l'aperçu libmpv
+    // en direct, zone X/Y/Largeur/Hauteur en % ou px, erreur
+    // de validation affichée sans toucher au dernier aperçu
+    // valide. Tab cycle les champs, Entrée applique, Échap
+    // annule (restauration exacte de la chaîne vf côté Rust).
+    in-out property <bool> delogo-open: false;
+    in-out property <string> delogo-x: "80";
+    in-out property <string> delogo-y: "5";
+    in-out property <string> delogo-w: "15";
+    in-out property <string> delogo-h: "10";
+    in-out property <bool> delogo-unit-px: false;
+    in-out property <string> delogo-info: "";
+    in-out property <string> delogo-error: "";
+    in-out property <int> delogo-focus: 0;
     in-out property <bool> light-theme: false;
     in-out property <bool> show-title: true;
     in-out property <int> osc-position: 0;
@@ -250,6 +265,23 @@ export component App inherits Window {
             else { crop-bottom-input.focus(); }
         }
     }
+    changed delogo-open => {
+        if (root.delogo-open) {
+            root.delogo-focus = 0;
+            delogo-x-input.focus();
+            delogo-x-input.select-all();
+        } else {
+            fs.focus();
+        }
+    }
+    changed delogo-focus => {
+        if (root.delogo-open) {
+            if (root.delogo-focus == 0) { delogo-x-input.focus(); }
+            else if (root.delogo-focus == 1) { delogo-y-input.focus(); }
+            else if (root.delogo-focus == 2) { delogo-w-input.focus(); }
+            else { delogo-h-input.focus(); }
+        }
+    }
     // Transition push du contenu d'onglet (300 ms relevés) :
     // décalage directionnel puis retour animé à zéro.
     property <int> prev-panel-tab: 0;
@@ -306,6 +338,14 @@ export component App inherits Window {
     callback crop-reset();
     callback crop-unit(bool, string, string, string, string);
     callback crop-tab(bool);
+    // Delogo : champs X/Y/Largeur/Hauteur dans l'unité
+    // courante (session Rust autoritaire).
+    callback delogo-preview(string, string, string, string);
+    callback delogo-apply(string, string, string, string);
+    callback delogo-cancelled();
+    callback delogo-reset();
+    callback delogo-unit(bool, string, string, string, string);
+    callback delogo-tab(bool);
     callback video-click();
     callback video-double-click();
     callback video-scroll(float);
@@ -314,6 +354,26 @@ export component App inherits Window {
         width: parent.width; height: parent.height;
         init => { self.focus(); }
         key-pressed(event) => {
+            if (root.delogo-open) {
+                // Modale delogo, filet seulement : la modale
+                // est hors de ce FocusScope, Échap/Tab sont
+                // gérés sur chaque champ focalisé (voir les
+                // TextInput delogo). Ce qui arrive ici, focus
+                // hors champ, garde le même sens : Échap
+                // annule (restauration exacte côté Rust),
+                // Tab change de champ, Entrée applique.
+                // Tout le reste est avalé : aucun raccourci
+                // lecteur ne traverse la modale.
+                if (event.text == Key.Escape) {
+                    root.delogo-cancelled();
+                } else if (event.text == Key.Tab || event.text == Key.Backtab) {
+                    root.delogo-tab(event.modifiers.shift);
+                } else if (event.text == Key.Return) {
+                    root.delogo-apply(delogo-x-input.text, delogo-y-input.text,
+                        delogo-w-input.text, delogo-h-input.text);
+                }
+                return accept;
+            }
             if (root.crop-open) {
                 // Modale rognage, filet seulement : la modale
                 // est hors de ce FocusScope, Échap/Tab sont
@@ -1498,6 +1558,219 @@ export component App inherits Window {
                                 clicked => { root.crop-apply(crop-left-input.text,
                                     crop-right-input.text, crop-top-input.text,
                                     crop-bottom-input.text); } } }
+                    }
+                    Text {
+                        height: 14px;
+                        text: "Aperçu en direct · Tab : champ suivant · Entrée : appliquer · Échap : annuler";
+                        font-size: 11px; color: #93a3b8;
+                        horizontal-alignment: center; vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+    // Éditeur de zone delogo : au-dessus de tout,
+    // mais carte basse translucide (pas de fond opaque) pour
+    // voir l'aperçu libmpv en direct pendant l'édition.
+    // Fondu 200 ms des contrôles, coupé = instantané par
+    // le réglage Animations. Le fond
+    // transparent bloque les clics vidéo sans masquer l'image.
+    // Capture clavier de la modale : ce FocusScope est
+    // l'ancêtre des champs, capture-key-pressed voit la
+    // touche avant le champ focalisé (chaîne fenêtre ->
+    // élément focalisé). Indispensable : la modale est hors
+    // du FocusScope fs (accueil), une touche rejetée par un
+    // champ ne remonte jamais jusqu'à lui (bug prouvé chez
+    // Redouane le 18 déc. sur le rognage, même pattern ici).
+    // Échap annule, Tab change de champ, le reste
+    // est rejeté : frappe et Entrée restent aux champs.
+    // Focus hors modale (fs) : la branche delogo de fs
+    // garde le même sens en filet.
+    delogo-fs := FocusScope {
+        width: parent.width; height: parent.height;
+        capture-key-pressed(event) => {
+            if (!root.delogo-open) { return reject; }
+            if (event.text == Key.Escape) {
+                root.delogo-cancelled();
+                return accept;
+            }
+            if (event.text == Key.Tab
+                || event.text == Key.Backtab) {
+                root.delogo-tab(event.modifiers.shift);
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle {
+            opacity: root.delogo-open ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            TouchArea { enabled: root.delogo-open; }
+            Rectangle {
+                width: min(660px, parent.width - 24px);
+                height: 226px;
+                x: (parent.width - self.width) / 2;
+                y: max(8px, parent.height - self.height - 18px);
+                border-radius: 14px;
+                background: #10141cd9;
+                border-width: 1px; border-color: #ffffff2e;
+                TouchArea { enabled: root.delogo-open; }
+                VerticalLayout {
+                    x: 16px; y: 16px;
+                    width: parent.width - 32px; height: parent.height - 32px;
+                    spacing: 10px;
+                    HorizontalLayout { height: 28px; spacing: 10px;
+                        Text { text: "Delogo — zone du logo"; font-size: 14px;
+                               font-weight: 700; color: white; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
+                        // Bascule d'unité % / px (conversion côté
+                        // Rust, champs invalides = pas de bascule).
+                        HorizontalLayout { spacing: 4px;
+                            Rectangle { width: 44px; height: 28px; border-radius: 8px;
+                                background: !root.delogo-unit-px ? #3b9bff
+                                    : delogo-pct-touch.has-hover ? #ffffff26 : #ffffff14;
+                                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                                Text { text: "%"; color: white; font-size: 13px; font-weight: 600;
+                                       horizontal-alignment: center; vertical-alignment: center; }
+                                delogo-pct-touch := TouchArea { enabled: root.delogo-open;
+                                    clicked => { root.delogo-unit(false, delogo-x-input.text,
+                                        delogo-y-input.text, delogo-w-input.text,
+                                        delogo-h-input.text); if (root.delogo-focus == 0) { delogo-x-input.focus(); } else if (root.delogo-focus == 1) { delogo-y-input.focus(); } else if (root.delogo-focus == 2) { delogo-w-input.focus(); } else { delogo-h-input.focus(); } } } }
+                            Rectangle { width: 44px; height: 28px; border-radius: 8px;
+                                background: root.delogo-unit-px ? #3b9bff
+                                    : delogo-px-touch.has-hover ? #ffffff26 : #ffffff14;
+                                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                                Text { text: "px"; color: white; font-size: 13px; font-weight: 600;
+                                       horizontal-alignment: center; vertical-alignment: center; }
+                                delogo-px-touch := TouchArea { enabled: root.delogo-open;
+                                    clicked => { root.delogo-unit(true, delogo-x-input.text,
+                                        delogo-y-input.text, delogo-w-input.text,
+                                        delogo-h-input.text); if (root.delogo-focus == 0) { delogo-x-input.focus(); } else if (root.delogo-focus == 1) { delogo-y-input.focus(); } else if (root.delogo-focus == 2) { delogo-w-input.focus(); } else { delogo-h-input.focus(); } } } }
+                        }
+                    }
+                    Text {
+                        height: 18px;
+                        text: root.delogo-error != "" ? root.delogo-error : root.delogo-info;
+                        font-size: 12px;
+                        color: root.delogo-error != "" ? #ff5a76 : #93a3b8;
+                        horizontal-alignment: center; vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    HorizontalLayout { spacing: 10px;
+                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
+                            Text { text: root.delogo-unit-px ? "X (px)" : "X (%)";
+                                   font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
+                            Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
+                                border-width: 1px;
+                                border-color: root.delogo-focus == 0 ? #3b9bff : #ffffff2e;
+                                animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+                                delogo-x-input := TextInput {
+                                    enabled: root.delogo-open;
+                                    text <=> root.delogo-x;
+                                    font-size: 13px; color: white;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                    edited => { root.delogo-preview(delogo-x-input.text,
+                                        delogo-y-input.text, delogo-w-input.text,
+                                        delogo-h-input.text); }
+                                    accepted => { root.delogo-apply(delogo-x-input.text,
+                                        delogo-y-input.text, delogo-w-input.text,
+                                        delogo-h-input.text); }
+                                    changed has-focus => {
+                                        if (self.has-focus) { root.delogo-focus = 0; }
+                                    }
+                                } } }
+                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
+                            Text { text: root.delogo-unit-px ? "Y (px)" : "Y (%)";
+                                   font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
+                            Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
+                                border-width: 1px;
+                                border-color: root.delogo-focus == 1 ? #3b9bff : #ffffff2e;
+                                animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+                                delogo-y-input := TextInput {
+                                    enabled: root.delogo-open;
+                                    text <=> root.delogo-y;
+                                    font-size: 13px; color: white;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                    edited => { root.delogo-preview(delogo-x-input.text,
+                                        delogo-y-input.text, delogo-w-input.text,
+                                        delogo-h-input.text); }
+                                    accepted => { root.delogo-apply(delogo-x-input.text,
+                                        delogo-y-input.text, delogo-w-input.text,
+                                        delogo-h-input.text); }
+                                    changed has-focus => {
+                                        if (self.has-focus) { root.delogo-focus = 1; }
+                                    }
+                                } } }
+                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
+                            Text { text: root.delogo-unit-px ? "Largeur (px)" : "Largeur (%)";
+                                   font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
+                            Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
+                                border-width: 1px;
+                                border-color: root.delogo-focus == 2 ? #3b9bff : #ffffff2e;
+                                animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+                                delogo-w-input := TextInput {
+                                    enabled: root.delogo-open;
+                                    text <=> root.delogo-w;
+                                    font-size: 13px; color: white;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                    edited => { root.delogo-preview(delogo-x-input.text,
+                                        delogo-y-input.text, delogo-w-input.text,
+                                        delogo-h-input.text); }
+                                    accepted => { root.delogo-apply(delogo-x-input.text,
+                                        delogo-y-input.text, delogo-w-input.text,
+                                        delogo-h-input.text); }
+                                    changed has-focus => {
+                                        if (self.has-focus) { root.delogo-focus = 2; }
+                                    }
+                                } } }
+                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
+                            Text { text: root.delogo-unit-px ? "Hauteur (px)" : "Hauteur (%)";
+                                   font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
+                            Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
+                                border-width: 1px;
+                                border-color: root.delogo-focus == 3 ? #3b9bff : #ffffff2e;
+                                animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+                                delogo-h-input := TextInput {
+                                    enabled: root.delogo-open;
+                                    text <=> root.delogo-h;
+                                    font-size: 13px; color: white;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                    edited => { root.delogo-preview(delogo-x-input.text,
+                                        delogo-y-input.text, delogo-w-input.text,
+                                        delogo-h-input.text); }
+                                    accepted => { root.delogo-apply(delogo-x-input.text,
+                                        delogo-y-input.text, delogo-w-input.text,
+                                        delogo-h-input.text); }
+                                    changed has-focus => {
+                                        if (self.has-focus) { root.delogo-focus = 3; }
+                                    }
+                                } } }
+                    }
+                    HorizontalLayout { height: 32px; spacing: 10px;
+                        Rectangle { width: 130px; height: 32px; border-radius: 8px;
+                            background: delogo-reset-touch.has-hover ? #ffffff26 : #ffffff14;
+                            animate background { duration: root.controls-dur; easing: ease-in-out; }
+                            Text { text: "Réinitialiser"; color: white; font-size: 13px;
+                                   horizontal-alignment: center; vertical-alignment: center; }
+                            delogo-reset-touch := TouchArea { enabled: root.delogo-open;
+                                clicked => { root.delogo-reset(); if (root.delogo-focus == 0) { delogo-x-input.focus(); } else if (root.delogo-focus == 1) { delogo-y-input.focus(); } else if (root.delogo-focus == 2) { delogo-w-input.focus(); } else { delogo-h-input.focus(); } } } }
+                        Rectangle { horizontal-stretch: 1; }
+                        Rectangle { width: 110px; height: 32px; border-radius: 8px;
+                            background: delogo-cancel-touch.has-hover ? #ffffff26 : #ffffff14;
+                            animate background { duration: root.controls-dur; easing: ease-in-out; }
+                            Text { text: "Annuler"; color: white; font-size: 13px;
+                                   horizontal-alignment: center; vertical-alignment: center; }
+                            delogo-cancel-touch := TouchArea { enabled: root.delogo-open;
+                                clicked => { root.delogo-cancelled(); } } }
+                        Rectangle { width: 120px; height: 32px; border-radius: 8px;
+                            background: delogo-apply-touch.pressed ? #2f86e0 : #3b9bff;
+                            animate background { duration: root.controls-dur; easing: ease-in-out; }
+                            Text { text: "Appliquer"; color: white; font-size: 13px; font-weight: 600;
+                                   horizontal-alignment: center; vertical-alignment: center; }
+                            delogo-apply-touch := TouchArea { enabled: root.delogo-open;
+                                clicked => { root.delogo-apply(delogo-x-input.text,
+                                    delogo-y-input.text, delogo-w-input.text,
+                                    delogo-h-input.text); } } }
                     }
                     Text {
                         height: 14px;

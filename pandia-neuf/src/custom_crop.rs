@@ -251,7 +251,7 @@ pub fn parse_fields(fields: [&str; 4]) -> Result<CropInsets, String> {
     Ok(CropInsets::from_array(values))
 }
 
-fn parse_field(text: &str) -> Option<f64> {
+pub(crate) fn parse_field(text: &str) -> Option<f64> {
     let mut text = text.trim();
     if let Some(stripped) = text.strip_suffix('%') {
         text = stripped.trim();

@@ -487,6 +487,21 @@ fn set_video_crop(player: &Rc<RefCell<Option<Mpv>>>, value: &str) -> bool {
     }
 }
 
+/// Écrit la chaîne de filtres vidéo `vf` entière (delogo.rs
+/// a déjà préservé les autres filtres, miroirs compris, et
+/// Annuler rend la chaîne d'ouverture exacte). Chaîne vide
+/// = aucun filtre : `vf clr`, jamais un `set vf ""` dont le
+/// sens serait ambigu ; ce cas n'arrive que quand la chaîne
+/// visée est réellement vide (origine sans filtre, ou
+/// delogo seul retiré).
+fn set_vf_chain(player: &Rc<RefCell<Option<Mpv>>>, value: &str) -> bool {
+    match player.borrow().as_ref() {
+        Some(m) if value.trim().is_empty() => m.command(&["vf", "clr"]) >= 0,
+        Some(m) => m.command(&["set", "vf", value]) >= 0,
+        None => false,
+    }
+}
+
 /// Demande une taille à la fenêtre en la signalant au
 /// verrou d'aspect comme nôtre : son observation ne sera
 /// pas prise pour un tirage de l'utilisateur.
@@ -978,6 +993,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let crop_session: Rc<RefCell<Option<
         pandia_neuf::custom_crop::CropEditorSession,
     >>> = Rc::new(RefCell::new(None));
+    // Session d'édition delogo (delogo.rs) : chaîne vf
+    // exacte capturée à l'ouverture, restaurée telle quelle
+    // par Annuler/Échap, autres filtres compris.
+    let delogo_session: Rc<RefCell<Option<
+        pandia_neuf::delogo::DelogoEditorSession,
+    >>> = Rc::new(RefCell::new(None));
     // Notice à afficher au prochain FileLoaded à la place
     // de « Reprise à… » (échec de corbeille puis reprise :
     // la raison de l'échec ne doit pas être écrasée).
@@ -1133,6 +1154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let menu_hover_pending_timer = menu_hover_pending.clone();
         let aspect_lock_timer = aspect_lock.clone();
         let crop_session_timer = crop_session.clone();
+        let delogo_session_timer = delogo_session.clone();
         let player_aspect_timer = player.clone();
         // Dernier état périphériques audio notifié par
         // libmpv (propriétés observées) : liste parsée et
@@ -1155,6 +1177,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Cycles consécutifs sans vidéo pendant l'édition du
         // rognage (grâce anti-vacillation au changement de fichier).
         let mut crop_absent_ticks = 0u32;
+        let mut delogo_absent_ticks = 0u32;
         let mut aspect_refresh_tries = 0u32;
         // Minuterie d'interface 100 ms : elle ne lit que le
         // canal d'événements (aucun polling libmpv) et met à
@@ -1545,6 +1568,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_crop_open(false);
                 }
             }
+            // Même garde pour l'éditeur delogo : vidéo
+            // disparue ou passée en audio seul pendant
+            // l'édition (grâce 500 ms) = annulation propre
+            // avec restauration de la chaîne vf d'ouverture,
+            // jamais un filtre écrit pour un autre média.
+            if app.get_delogo_open() && (!has_media || music) {
+                delogo_absent_ticks += 1;
+            } else {
+                delogo_absent_ticks = 0;
+            }
+            if app.get_delogo_open() && delogo_absent_ticks >= 5 {
+                delogo_absent_ticks = 0;
+                if let Some(session) = delogo_session_timer.borrow_mut().take() {
+                    let edited = session.edited();
+                    let restored = set_vf_chain(&player_timer, &session.cancel());
+                    app.set_delogo_error("".into());
+                    app.set_delogo_open(false);
+                    if edited {
+                        app.set_notice(if restored {
+                            "Delogo annulé : la vidéo s’est arrêtée, état d’origine restauré"
+                        } else {
+                            "Delogo annulé : restauration refusée par libmpv"
+                        }.into());
+                    }
+                } else {
+                    app.set_delogo_open(false);
+                }
+            }
             app.set_media_title(title.into());
             app.set_progress(progress);
             app.set_pos_label(pandia_neuf::fmt_time(pos_s).into());
@@ -1632,6 +1683,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && !app.get_menu_open() && app.get_panel() == 0
                 && !app.get_url_open() && !app.get_text_edit_open()
                 && !app.get_delete_open() && !app.get_crop_open()
+                && !app.get_delogo_open()
                 && Instant::now() > deadline {
                 app.set_osc_visible(false);
             } else if has_media {
@@ -2404,6 +2456,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut rotation = pandia_neuf::menus::Rotation::Deg0;
             let (mut flip_h, mut flip_v, mut loop_ab, mut hide_secondary) =
                 (false, false, false, false);
+            let mut delogo = false;
             let mut secondary_idx = None;
             let mut sub_ids: Vec<i64> = Vec::new();
             let mut encoding = pandia_neuf::menus::SubtitleEncoding::Auto;
@@ -2507,6 +2560,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(vf) = m.get_string("vf") {
                     flip_h = vf.contains("hflip");
                     flip_v = vf.contains("vflip");
+                    // Coche Delogo réelle : filtre delogo
+                    // actif dans la chaîne (delogo.rs, un
+                    // delogo désactivé ou dans un lavfi ne
+                    // coche pas).
+                    delogo = pandia_neuf::delogo::has_active_delogo(&vf);
                 }
                 loop_ab = m.get_string("ab-loop-a")
                     .is_some_and(|v| v != "no" && !v.is_empty());
@@ -2541,7 +2599,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 has_media: s_has_media, paused: s_paused, fullscreen: app.window().is_fullscreen(),
                 speed: s_speed, volume: s_volume, mini: app.get_mini_mode(),
                 music_mode: app.get_audio_only(), muted, loop_file, loop_playlist,
-                deinterlace, hide_subtitles: hide_subs,
+                deinterlace, delogo, hide_subtitles: hide_subs,
                 audio_delay_s: audio_delay, subtitle_delay_s: sub_delay,
                 sidebar: match (app.get_panel(), app.get_panel_tab()) {
                     (1, 1) => pandia_neuf::menus::Sidebar::Chapters,
@@ -2624,6 +2682,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let pending_delete = pending_delete.clone();
         let delete_confirm = delete_confirm.clone();
         let crop_session = crop_session.clone();
+        let delogo_session = delogo_session.clone();
         Rc::new(move |id: String| {
             let Some(app) = weak.upgrade() else { return };
             use pandia_neuf::actions::{
@@ -3087,8 +3146,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // l'ouverture : l'image ne saute pas,
                         // les champs partent du rognage
                         // courant (ratio converti en marges).
-                        if app.get_crop_open() {
-                            // Déjà ouvert : rien à rouvrir.
+                        if app.get_crop_open() || app.get_delogo_open() {
+                            // Déjà un éditeur ouvert : rien à rouvrir.
                         } else if !state.borrow().has_media || app.get_audio_only() {
                             app.set_notice(
                                 "Rognage personnalisé : seulement avec une vidéo en cours".into());
@@ -3122,6 +3181,57 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                                 source.0, source.1).into());
                                             app.set_crop_focus(0);
                                             app.set_crop_open(true);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "video.delogo" => {
+                        // Éditeur modal (delogo.rs) :
+                        // revérifié au clic (menu peut être
+                        // périmé) : vidéo en cours seulement,
+                        // dimensions source connues, chaîne
+                        // vf exacte capturée pour Annuler.
+                        // Aucun aperçu écrit à l'ouverture :
+                        // l'image ne saute pas, les champs
+                        // partent du delogo courant ou de la
+                        // zone par défaut haut-droite.
+                        if app.get_delogo_open() || app.get_crop_open() {
+                            // Déjà un éditeur ouvert : rien à rouvrir.
+                        } else if !state.borrow().has_media || app.get_audio_only() {
+                            app.set_notice(
+                                "Delogo : seulement avec une vidéo en cours".into());
+                        } else if player.borrow().is_none() {
+                            app.set_notice("libmpv indisponible".into());
+                        } else {
+                            match source_dims(&player) {
+                                None => app.set_notice(
+                                    "Delogo : dimensions de la vidéo inconnues pour le moment".into()),
+                                Some(source) => {
+                                    let previous = player.borrow().as_ref()
+                                        .and_then(|m| m.get_string("vf"))
+                                        .unwrap_or_default();
+                                    match pandia_neuf::delogo::DelogoEditorSession::open(
+                                        &previous, source) {
+                                        None => app.set_notice(
+                                            "Delogo : dimensions de la vidéo inconnues pour le moment".into()),
+                                        Some(session) => {
+                                            let fields = pandia_neuf::delogo::format_fields(
+                                                session.zone(),
+                                                pandia_neuf::custom_crop::CropUnit::Percent);
+                                            *delogo_session.borrow_mut() = Some(session);
+                                            app.set_delogo_x(fields[0].clone().into());
+                                            app.set_delogo_y(fields[1].clone().into());
+                                            app.set_delogo_w(fields[2].clone().into());
+                                            app.set_delogo_h(fields[3].clone().into());
+                                            app.set_delogo_unit_px(false);
+                                            app.set_delogo_error("".into());
+                                            app.set_delogo_info(format!(
+                                                "Image source {} × {} · zone du logo, 1 px de bord minimum",
+                                                source.0, source.1).into());
+                                            app.set_delogo_focus(0);
+                                            app.set_delogo_open(true);
                                         }
                                     }
                                 }
@@ -3506,6 +3616,197 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(app) = weak.upgrade() else { return };
             app.set_crop_focus(pandia_neuf::custom_crop::next_focus(
                 app.get_crop_focus(), shift));
+        });
+    }
+    // Éditeur delogo : même pattern que le rognage, aperçu
+    // en direct dans libmpv à chaque frappe valide, erreur
+    // affichée sans toucher au dernier aperçu valide,
+    // Annuler/Échap qui restaurent la chaîne vf exacte
+    // d'ouverture (autres filtres compris). Toute la logique
+    // vit dans delogo.rs ; ici on ne fait qu'écrire la
+    // chaîne rendue. Aucun emprunt de session ne traverse un
+    // appel interface/libmpv.
+    {
+        let weak = app.as_weak();
+        let player = player.clone();
+        let delogo_session = delogo_session.clone();
+        app.on_delogo_preview(move |x, y, w, h| {
+            let Some(app) = weak.upgrade() else { return };
+            // Dimensions courantes inconnues (fichier en
+            // transition) : ne jamais valider sur les anciennes
+            // dimensions, erreur affichée et rien n'est écrit.
+            let Some(dims) = source_dims(&player)
+                .filter(|(w, h)| *w >= 3 && *h >= 3) else {
+                app.set_delogo_error(
+                    "Delogo : dimensions de la vidéo inconnues pour le moment".into());
+                return;
+            };
+            let result = {
+                let mut slot = delogo_session.borrow_mut();
+                slot.as_mut().map(|session| session.preview(
+                    [&x, &y, &w, &h], Some(dims)))
+            };
+            match result {
+                None => {}
+                Some(Ok(value)) => {
+                    if set_vf_chain(&player, &value) {
+                        app.set_delogo_error("".into());
+                    } else {
+                        app.set_delogo_error(
+                            "libmpv a refusé l’aperçu du delogo".into());
+                    }
+                }
+                Some(Err(e)) => app.set_delogo_error(e.into()),
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let player = player.clone();
+        let delogo_session = delogo_session.clone();
+        app.on_delogo_apply(move |x, y, w, h| {
+            let Some(app) = weak.upgrade() else { return };
+            // Dimensions courantes inconnues (fichier en
+            // transition) : ne jamais valider sur les anciennes
+            // dimensions, erreur affichée et rien n'est écrit.
+            let Some(dims) = source_dims(&player)
+                .filter(|(w, h)| *w >= 3 && *h >= 3) else {
+                app.set_delogo_error(
+                    "Delogo : dimensions de la vidéo inconnues pour le moment".into());
+                return;
+            };
+            let result = {
+                let mut slot = delogo_session.borrow_mut();
+                slot.as_mut().map(|session| session.apply(
+                    [&x, &y, &w, &h], Some(dims)))
+            };
+            match result {
+                None => {}
+                // Champs invalides : erreur affichée, éditeur
+                // ouvert, aperçu valide précédent intact.
+                Some(Err(e)) => app.set_delogo_error(e.into()),
+                Some(Ok(outcome)) => {
+                    if set_vf_chain(&player, &outcome.vf) {
+                        *delogo_session.borrow_mut() = None;
+                        app.set_delogo_error("".into());
+                        app.set_delogo_open(false);
+                        app.set_notice(if outcome.unchanged {
+                            "Delogo inchangé"
+                        } else if outcome.active {
+                            "Delogo appliqué"
+                        } else {
+                            "Delogo retiré"
+                        }.into());
+                    } else {
+                        app.set_delogo_error(
+                            "libmpv a refusé ce delogo : rien n’a été appliqué".into());
+                    }
+                }
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let player = player.clone();
+        let delogo_session = delogo_session.clone();
+        app.on_delogo_cancelled(move || {
+            let Some(app) = weak.upgrade() else { return };
+            // Session déjà partie : fermer quand même, jamais
+            // un éditeur coincé ouvert sur Échap/Annuler.
+            let Some(session) = delogo_session.borrow_mut().take() else {
+                app.set_delogo_error("".into());
+                app.set_delogo_open(false);
+                return;
+            };
+            let edited = session.edited();
+            let restored = set_vf_chain(&player, &session.cancel());
+            app.set_delogo_error("".into());
+            app.set_delogo_open(false);
+            if !restored {
+                app.set_notice(
+                    "Restauration des filtres d’origine refusée par libmpv".into());
+            } else if edited {
+                app.set_notice("Delogo inchangé".into());
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let player = player.clone();
+        let delogo_session = delogo_session.clone();
+        app.on_delogo_reset(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let result = {
+                let mut slot = delogo_session.borrow_mut();
+                slot.as_mut().map(|session| {
+                    let value = session.reset();
+                    (value, session.unit())
+                })
+            };
+            if let Some((value, unit)) = result {
+                let fields = pandia_neuf::delogo::format_fields(
+                    pandia_neuf::delogo::DelogoZone::ZERO, unit);
+                app.set_delogo_x(fields[0].clone().into());
+                app.set_delogo_y(fields[1].clone().into());
+                app.set_delogo_w(fields[2].clone().into());
+                app.set_delogo_h(fields[3].clone().into());
+                if set_vf_chain(&player, &value) {
+                    app.set_delogo_error("".into());
+                } else {
+                    app.set_delogo_error(
+                        "libmpv a refusé la réinitialisation du delogo".into());
+                }
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let player = player.clone();
+        let delogo_session = delogo_session.clone();
+        app.on_delogo_unit(move |to_px, x, y, w, h| {
+            let Some(app) = weak.upgrade() else { return };
+            // Dimensions courantes inconnues (fichier en
+            // transition) : ne jamais valider sur les anciennes
+            // dimensions, erreur affichée et rien n'est écrit.
+            let Some(dims) = source_dims(&player)
+                .filter(|(w, h)| *w >= 3 && *h >= 3) else {
+                app.set_delogo_error(
+                    "Delogo : dimensions de la vidéo inconnues pour le moment".into());
+                return;
+            };
+            let result = {
+                let mut slot = delogo_session.borrow_mut();
+                slot.as_mut().map(|session| session.switch_unit(
+                    [&x, &y, &w, &h],
+                    pandia_neuf::custom_crop::CropUnit::from_is_pixels(to_px),
+                    Some(dims)))
+            };
+            match result {
+                None => {}
+                // Champs invalides : erreur, unité inchangée.
+                Some(Err(e)) => app.set_delogo_error(e.into()),
+                Some(Ok((fields, value))) => {
+                    app.set_delogo_unit_px(to_px);
+                    app.set_delogo_x(fields[0].clone().into());
+                    app.set_delogo_y(fields[1].clone().into());
+                    app.set_delogo_w(fields[2].clone().into());
+                    app.set_delogo_h(fields[3].clone().into());
+                    if set_vf_chain(&player, &value) {
+                        app.set_delogo_error("".into());
+                    } else {
+                        app.set_delogo_error(
+                            "libmpv a refusé l’aperçu du delogo".into());
+                    }
+                }
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        app.on_delogo_tab(move |shift| {
+            let Some(app) = weak.upgrade() else { return };
+            app.set_delogo_focus(pandia_neuf::custom_crop::next_focus(
+                app.get_delogo_focus(), shift));
         });
     }
     {
@@ -4527,6 +4828,43 @@ mod tests {
                 "fermeture annulation absente");
         assert!(!zone.contains(concat!("take() else { ", "return };")),
                 "annulation coincée si session absente");
+    }
+    #[test]
+    fn echap_delogo_capture_par_le_focus_scope_de_la_modale() {
+        // Même pattern que le rognage prouvé chez Redouane :
+        // la modale delogo vit dans son propre FocusScope
+        // ancêtre des champs, capture Échap/Tab avant le
+        // champ focalisé ; le filet fs garde le même sens ;
+        // Annuler ferme toujours, même session déjà partie.
+        let ui = include_str!("../ui/app.slint");
+        let debut = ui.find("delogo-fs := FocusScope").expect("capture delogo");
+        let zone = &ui[debut..debut + 900.min(ui.len() - debut)];
+        for requis in ["capture-key-pressed(event)",
+                       "if (!root.delogo-open) { return reject; }",
+                       "event.text == Key.Escape",
+                       "root.delogo-cancelled()",
+                       "root.delogo-tab(event.modifiers.shift)",
+                       "return reject;"] {
+            assert!(zone.contains(requis), "capture delogo incomplète : {requis}");
+        }
+        for champ in ["delogo-x-input :=", "delogo-y-input :=",
+                      "delogo-w-input :=", "delogo-h-input :="] {
+            let pos = ui.find(champ).expect("champ delogo");
+            assert!(pos > debut, "{champ} hors capture delogo");
+        }
+        // Filet fs : Échap annule aussi focus hors champ.
+        assert!(ui.contains("if (root.delogo-open) {"),
+                "filet fs delogo absent");
+        let main = include_str!("main.rs");
+        let debut = main.find("app.on_delogo_cancelled").expect("annulation delogo");
+        let zone = &main[debut..debut + 1200.min(main.len() - debut)];
+        assert!(zone.contains("app.set_delogo_open(false);"),
+                "fermeture annulation delogo absente");
+        assert!(zone.contains("session.cancel()"),
+                "restauration exacte delogo absente");
+        // Dispatch menu réel, pas un fallback.
+        assert!(main.contains("\"video.delogo\""), "dispatch delogo absent");
+        assert!(main.contains("has_active_delogo"), "coche delogo non lue");
     }
     #[test]
     fn survol_seek_libre_passe_par_changed_mouse_x() {

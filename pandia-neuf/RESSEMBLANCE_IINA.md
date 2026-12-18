@@ -303,3 +303,30 @@ lecture :
   **≈ 71 %**. La moitié restante de l'historique attend
   l'audit conseil puis le test chez Redouane ; rien
   d'autre n'est regonflé.
+- 18 déc. 2026, instance unique Windows locale (mutex de
+  session + canal nommé sécurisé branchés sur la logique
+  `install.rs`, seconde invocation transmet fichiers/
+  adresses puis quitte sans fenêtre, sans fichier = focus,
+  accusé après prise en charge interface, retrait/réessai/
+  repli sans perte ni doublon en file, mutex abandonné
+  repris, nouvelle fenêtre explicite des menus préservée
+  par argument interne jamais dans les associations) :
+  **≈ 72 %**. Recalcul sans gonfler, à partir des
+  catégories précédentes (visuel 60, menus 85, fonctions
+  91, animations 82, sidebars/réglages 66, musique/mini
+  40, lancement 45 ; total ≈ 70,6) : instance unique, gain
+  plein estimé lancement +20 (45 → 65, le cœur du
+  lancement façon IINA hors installation/mises à jour),
+  non prouvée PC comptée à moitié, soit lancement +10
+  (45 → 55, +1,0 au total). Historique gérable toujours
+  non prouvé chez Redouane (pull fait, test Maj+Ctrl+H
+  non confirmé ; correctif CRLF `2c33709` poussé,
+  pull/test SSH attendus) : sa moitié restante n'est pas
+  comptée. Catégories : visuel 60, menus 85, fonctions 91,
+  animations 82, sidebars/réglages 66, musique/mini 40,
+  lancement 55. Détail pondéré : 60×25 + 85×15 + 91×20 +
+  82×10 + 66×15 + 40×5 + 55×10 = 7 155/100 ≈ 71,6,
+  annoncé **≈ 72 %**. Les moitiés restantes de
+  l'historique et de l'instance unique attendent l'audit
+  conseil puis les tests chez Redouane ; rien d'autre
+  n'est regonflé.

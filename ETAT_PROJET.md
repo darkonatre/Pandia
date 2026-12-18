@@ -8,6 +8,15 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — instance unique 9,0/10 poussée pour test, 18 décembre 2026 soir
+
+- **Note du morceau : 9,0/10** (conseil, aucun bloquant). **Ressemblance globale IINA : environ 72 %** (instance unique non prouvée PC comptée à moitié, historique toujours à moitié).
+- **Push automatisé autorisé par Redouane le 18 décembre 2026 au soir** : pousser sans demander à chaque fois uniquement si la note du morceau est d'au moins 9/10 au conseil ; en dessous de 9, push interdit et morceau non présenté ; jamais de suppression sans son accord.
+- Accès PC phase 2 prouvé le 18 décembre : Tailscale privé + OpenSSH Preview, compte `muse-dev` non-admin, clé seule, pare-feu limité à Muse, écriture dans `D:\dev`, PowerShell, cargo via `.cargo`/`.rustup` en lecture/exécution. Le `git pull` chez Redouane reste fait avec ses identifiants.
+- Correctif CRLF poussé (commit `2c33709c4ed8b51ba61cab076aba33cbff0430a2`, 9,0/10, ressemblance environ 71 %) : normalisation CRLF→LF dans les 2 tests concernés, `.gitattributes` eol=lf, test de régression CRLF.
+- Instance unique façon IINA : si Pandia tourne déjà, une seconde invocation (double-clic, « Ouvrir avec », raccourci, ligne de commande) lui transmet ses fichiers/adresses puis quitte sans fenêtre et sans toucher réglages/historique ; sans fichier, elle demande seulement le retour au premier plan. Mutex de session locale + canal nommé sécurisé (SID du seul utilisateur courant, même exécutable vérifié des deux côtés, message borné, délais partout, aucune commande arbitraire), accusé après prise en charge par l'interface, retrait/réessai puis repli sans perte, mutex abandonné repris, nouvelle fenêtre explicite des menus préservée par argument interne jamais écrit dans les associations. Nouveau `pandia-neuf/src/single_instance.rs`, aucune dépendance ajoutée.
+- **349 tests verts, contrôle Windows OK. Preuve PC en attente.** Tête avant `2c33709c4ed8b51ba61cab076aba33cbff0430a2` vérifiée. Ancien intact, aucune suppression. Test : Redouane fait d'abord `git pull` chez lui, puis tests via SSH attendus verts, puis lancement double : Pandia déjà ouvert avec un film, double-cliquer un deuxième fichier (ou relancer Pandia avec un fichier) — aucune deuxième fenêtre, le deuxième fichier rejoint l'instance ouverte et joue / entre en playlist, fenêtre revenue au premier plan ; relancer sans fichier ramène seulement la fenêtre devant.
+
 ## Lecteur neuf — correctif CRLF 9,0/10 poussé pour test, 18 décembre 2026 17 h 51
 
 - **Note du morceau : 9,0/10** (conseil après correction du point soulevé, aucun bloquant). **Ressemblance globale IINA : environ 71 %** (inchangée, réparation).

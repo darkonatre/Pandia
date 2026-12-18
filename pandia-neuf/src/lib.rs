@@ -16,6 +16,7 @@ pub mod panels;
 pub mod playlist_ops;
 pub mod saved_filters;
 pub mod seek_preview;
+pub mod single_instance;
 pub mod shortcuts;
 pub mod layout;
 pub mod metrics;

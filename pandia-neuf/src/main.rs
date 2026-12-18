@@ -353,10 +353,14 @@ fn copy_to_clipboard(text: &str) -> bool {
 }
 
 /// Ouvre une nouvelle fenêtre Pandia (nouveau processus) sur un
-/// fichier ou une adresse.
+/// fichier ou une adresse. L'argument interne exact en tête
+/// contourne l'instance unique : geste explicite des menus,
+/// jamais présent dans les associations de fichiers, donc un
+/// double-clic va toujours à l'instance déjà ouverte.
 fn spawn_new_window(arg: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("Nouvelle fenêtre impossible : {e}"))?;
     std::process::Command::new(exe)
+        .arg(pandia_neuf::single_instance::NEW_WINDOW_ARG)
         .arg(arg)
         .spawn()
         .map(|_| ())
@@ -1591,6 +1595,28 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     }
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Instance unique façon IINA, avant fenêtre, réglages et
+    // historique : si Pandia tourne déjà, cette invocation lui
+    // transmet ses fichiers/adresses (ou un simple retour au
+    // premier plan) puis quitte sans rien toucher d'autre.
+    // Nouvelle fenêtre explicite et repli documentés dans
+    // single_instance.rs. Arguments lus en perteux : un chemin
+    // non UTF-8 ne doit pas paniquer le lancement.
+    let gate = pandia_neuf::single_instance::gate(
+        std::env::args_os()
+            .skip(1)
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect(),
+    );
+    if gate.forwarded {
+        return Ok(());
+    }
+    let pandia_neuf::single_instance::GateOutcome {
+        items: launch_items,
+        guard: primary_guard,
+        notice: gate_notice,
+        ..
+    } = gate;
     install_crash_log();
     let boot = Instant::now();
     let settings_path = Settings::data_dir().join("settings.txt");
@@ -1759,6 +1785,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // lieu de l'écraser. La minuterie l'efface comme les
     // autres notices.
     if let Some(notice) = saved_filters_notice {
+        let existing = app.get_notice().to_string();
+        if existing.is_empty() {
+            app.set_notice(notice.into());
+        } else {
+            app.set_notice(format!("{existing} · {notice}").into());
+        }
+    }
+    // Notice d'instance unique (repli fenêtre séparée…) :
+    // complétée de la même façon, jamais écrasée en silence.
+    if let Some(notice) = gate_notice {
         let existing = app.get_notice().to_string();
         if existing.is_empty() {
             app.set_notice(notice.into());
@@ -5747,16 +5783,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Lancement façon IINA (« Ouvrir avec », double-clic,
     // plusieurs fichiers d'un coup) : premier en lecture,
-    // reste en file dans la playlist.
-    // Existence vérifiée avant la borne de 500 : des fichiers
-    // absents ne doivent pas évincer des fichiers valides.
-    let launch: Vec<String> = pandia_neuf::launch::launch_items(
-        std::env::args().skip(1).filter(|item| {
-            pandia_neuf::launch::is_stream_url(item)
-                || std::path::Path::new(item).is_file()
-        }),
-    );
-    if let Some((first, rest)) = pandia_neuf::launch::split_first(launch) {
+    // reste en file dans la playlist. Éléments déjà validés
+    // par la porte d'instance unique, exactement comme
+    // l'ancien filtrage d'arguments (existence avant la
+    // borne de 500, chemins relatifs rendus absolus).
+    if let Some((first, rest)) = pandia_neuf::launch::split_first(launch_items) {
         if pandia_neuf::launch::is_stream_url(&first) {
             app.invoke_open_url(first.into());
         } else {
@@ -5764,6 +5795,96 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         queue_items(rest);
     }
+
+    // Instance unique, côté instance principale : les
+    // demandes transmises par une seconde invocation sont
+    // prises en charge ici, sur le thread interface, par les
+    // mêmes mécanismes que le lancement (premier en lecture,
+    // reste en file, vide = retour au premier plan). L'accusé
+    // part après prise en charge ; si cette minuterie ne
+    // tourne pas dans le délai (modale longue, gel), le
+    // serveur retire la demande et la seconde invocation
+    // réessaie puis replie sans doublon (single_instance.rs).
+    // Revalidation à la réception : le canal ne peut ouvrir
+    // que ce qu'un lancement normal ouvrirait.
+    let _single_instance_timer = primary_guard.as_ref().map(|guard| {
+        let queue = guard.queue();
+        let weak = app.as_weak();
+        let open_path = open_path.clone();
+        let queue_items = queue_items.clone();
+        let url_new_window = url_new_window.clone();
+        let timer = Rc::new(slint::Timer::default());
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(150),
+            move || {
+                let Some(app) = weak.upgrade() else {
+                    // Fermeture en cours : accuser quand même
+                    // pour libérer la seconde invocation.
+                    for request in
+                        queue.take_all(std::time::Instant::now())
+                    {
+                        request.acknowledge();
+                    }
+                    return;
+                };
+                // Modale ouverte (rognage, delogo, suppression,
+                // texte, adresse) : ne pas ouvrir un film sous
+                // une édition en cours. La demande reste en
+                // file ; passé le délai serveur elle est
+                // retirée, la seconde invocation réessaie puis
+                // replie en fenêtre séparée si la modale dure.
+                if app.get_text_edit_open()
+                    || app.get_crop_open()
+                    || app.get_delogo_open()
+                    || app.get_delete_open()
+                    || app.get_url_open()
+                {
+                    return;
+                }
+                let requests =
+                    queue.take_all(std::time::Instant::now());
+                if requests.is_empty() {
+                    return;
+                }
+                for request in requests {
+                    focus_window(&app);
+                    let cwd = std::env::current_dir().ok();
+                    let items =
+                        pandia_neuf::single_instance::validated_launch_items(
+                            request.items.clone(),
+                            cwd.as_deref(),
+                            |item| std::path::Path::new(item).is_file(),
+                        );
+                    if items.is_empty() && !request.items.is_empty() {
+                        // Fichier disparu entre l'envoi et la
+                        // réception : le dire, pas accuser en
+                        // silence comme un simple focus.
+                        app.set_notice(
+                            "Fichier transmis introuvable : rien n'a été ouvert.".into(),
+                        );
+                    }
+                    if let Some((first, rest)) =
+                        pandia_neuf::launch::split_first(items)
+                    {
+                        if pandia_neuf::launch::is_stream_url(&first)
+                            && !url_new_window.get()
+                        {
+                            app.invoke_open_url(first.into());
+                        } else {
+                            // Fichier, ou adresse pendant qu'une
+                            // saisie « nouvelle fenêtre » est en
+                            // attente : jamais de fenêtre surprise.
+                            open_path(std::path::PathBuf::from(first));
+                        }
+                        queue_items(rest);
+                    }
+                    request.acknowledge();
+                }
+            },
+        );
+        timer
+    });
 
     eprintln!(
         "[pandia-neuf] fenêtre prête en {:?} (données : {})",
@@ -5799,6 +5920,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = out.save_to(&settings_path);
     save_prefs(&prefs);
     eprintln!("[pandia-neuf] {}", metrics.borrow().summary());
+    // Instance principale : mutex libéré proprement, une
+    // invocation suivante peut reprendre la place aussitôt.
+    drop(primary_guard);
     Ok(())
 }
 

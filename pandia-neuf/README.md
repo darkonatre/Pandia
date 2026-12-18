@@ -1506,3 +1506,100 @@ intact, bleu `#3b9bff` et panda détouré inchangés.
 Ressemblance globale ≈ 71 % (calcul dans
 `RESSEMBLANCE_IINA.md` : playlist prouvée comptée pleine,
 historique non prouvé compté à moitié).
+
+## Morceau instance unique Windows (18 déc. 2026, local)
+
+Façon IINA : si Pandia tourne déjà, une seconde invocation
+(double-clic, « Ouvrir avec », raccourci, ligne de
+commande) lui transmet ses fichiers/adresses puis quitte
+sans fenêtre et sans toucher réglages/historique ; sans
+fichier, elle demande seulement le retour au premier plan.
+L'instance ouverte revient devant si Windows l'autorise
+(`AllowSetForegroundWindow` cédé par la seconde
+invocation avant l'envoi, focus winit côté principale
+pendant la prise en charge ; au pire l'icône clignote, règle
+anti-vol-de-focus), ouvre le premier élément et met le
+reste en file par les mêmes mécanismes que le lancement.
+Branchement de la logique pure existante `src/install.rs`
+(mutex `Local\PandiaNeuf.SingleInstance`, canal
+`\\.\pipe\PandiaNeuf.Open`, protocole
+`encode/decode_open_request` inchangé) dans le nouveau
+`src/single_instance.rs`, FFI Windows chargé
+dynamiquement (`kernel32`/`advapi32`/`user32` via
+`libloading`, patron `trash.rs`), aucune dépendance
+ajoutée, compilation et tests Linux gardés (hors Windows,
+chaque invocation reste indépendante).
+
+Sécurité/bornes : mutex de session locale jamais global ;
+canal rejetant les clients distants, première instance
+seulement (anti-squat), descripteur de sécurité construit
+depuis le SID réel du seul utilisateur courant (ni
+SYSTEM ni administrateurs, jamais tout le monde ;
+sans lui, pas de canal) ; identité
+du processus vérifiée des deux côtés (même exécutable)
+avant tout envoi de chemin ; message borné (1 Mio, 500
+éléments, 32 768 caractères par élément), délais partout,
+aucune commande arbitraire exécutable par le canal, seuls
+des chemins/adresses validés comme au lancement normal —
+et revalidés à la réception — sont ouverts. Chemins
+relatifs rendus absolus avant transmission (le dossier
+courant de l'instance ouverte peut différer) ; au passage,
+le lancement direct stocke aussi des chemins absolus.
+
+Accusé après prise en charge par l'interface (minuterie
+150 ms, différée pendant une modale rognage/delogo/
+suppression/texte/adresse) : interface pas prête dans les
+6 s = demande retirée de la file avant réponse
+« réessaie », seconde invocation réessayant jusqu'à 14 s (deux
+cycles accusé/retrait, aucune tentative tardive qui
+laisserait une demande en file pendant le repli),
+puis repli sans perte — fenêtre séparée avec notice si des
+fichiers attendaient, sortie silencieuse si c'était un
+simple focus (pas de fenêtre d'accueil en double). Mutex
+abandonné ou libéré entre-temps : reprise propre de la
+place d'instance principale, re-sondée après l'échéance
+avant tout repli. Accusé perdu après acceptation :
+déduplication PID client + empreinte du message, la
+retransmission est ré-accusée sans rouvrir. Cas étroit
+assumé : accusé perdu ET principale muette jusqu'à
+l'échéance, le repli ouvre sa fenêtre et la principale
+réveillée ensuite peut ouvrir le même fichier — ne rien
+perdre prime sur ce doublon rare, la notice le dit.
+
+Nouvelle fenêtre explicite préservée : les menus fichier/
+adresse relancent le processus avec l'argument interne
+exact `--pandia-neuf-fenetre-supplementaire` en première
+position ; jamais écrit dans les associations (commande
+enregistrée toujours `"exe" "%1"`, garde source), donc un
+double-clic ne peut pas le produire. La fenêtre
+supplémentaire ne prend ni mutex ni canal.
+
+Limites honnêtes : copie de l'exécutable à un autre
+chemin refusée par l'identité (fenêtre séparée + notice) ;
+principale lancée en administrateur et seconde invocation
+normale : l'isolation d'intégrité Windows peut refuser le
+canal, même repli — ne pas lancer Pandia en
+administrateur ; premier plan sans garantie Windows ; sélection
+multiple dans l'Explorateur = un processus par fichier
+(commande `"exe" "%1"`), chacun transmis à tour de
+rôle : tous rejoignent la playlist, le dernier joue
+(l'ouverture multiple en une demande reste celle des
+menus/glisser-déposer).
+349 tests verts (335 bibliothèque + 14 binaire ; 10
+nouveaux : argument nouvelle fenêtre première position,
+validation/absolutisation, message borné jamais tronqué,
+accusé aller-retour/rejets, même exécutable, repli,
+file/accusé/déduplication, retrait avant repli et borne,
+empreinte, garde source branchement/sécurité/
+associations), 0 warning, `cargo check --target
+x86_64-pc-windows-gnu --all-targets` OK. Non prouvé sur
+le PC de Redouane : transmission réelle double-clic,
+retour premier plan, nouvelle fenêtre des menus, repli
+instance muette. Historique gérable toujours non prouvé
+chez lui (pull fait, test Maj+Ctrl+H non confirmé ;
+correctif CRLF `2c33709` poussé, pull/test SSH attendus) :
+compté à moitié, pas à pleine valeur. Aucun push, ancien
+Pandia intact, bleu `#3b9bff` et panda détouré inchangés.
+Ressemblance globale ≈ 72 % (calcul dans
+`RESSEMBLANCE_IINA.md` : instance unique locale comptée à
+moitié, historique toujours à moitié).

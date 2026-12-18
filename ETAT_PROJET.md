@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — historique gérable 9,0/10 poussé pour test, 18 décembre 2026 16 h 04
+
+- **Note du morceau : 9,0/10** (conseil après vérification des points soulevés, aucun bloquant). **Ressemblance globale IINA : environ 71 %.**
+- Playlist gérable prouvée chez Redouane le 18 décembre vers 15 h 49–15 h 50 (Mélanger : ordre changé, même film, lecture pas interrompue). Accès direct PC étudié puis écarté par Redouane le même jour (« laisse tomber continue à travailler sur Pandia »), rien installé. Rappel noté : Czkawka/Krokiet le jour du ménage `D:\dev`/doublons, quand le neuf marchera vraiment chez lui, suppression après sa validation.
+- Panneau Historique (Maj+Ctrl+H) gérable façon IINA : date de lecture affichée (« Titre · 42 % · aujourd'hui / hier / il y a N jours / date »), ✕ au survol retire une entrée sans jamais toucher au fichier, « Tout effacer » en bas avec confirmation en deux temps désarmée après 5 secondes ou à la fermeture du panneau. Ancien historique lu sans perte, entrées sans date sans fausse date.
+- **338 tests verts, compilation Windows OK. Preuve PC en attente.** Push autorisé 18 décembre 16 h 04, tête avant `370d29b6d4e3ef68101b142c3693d93ddc439299` vérifiée. Ancien intact, aucune suppression. Test : ouvrir un film, Maj+Ctrl+H, vérifier la ligne « Titre · % · aujourd'hui », survoler une entrée sans importance et cliquer le ✕, elle disparaît sans toucher au fichier. Ne pas confirmer « Tout effacer » sauf acceptation de perdre la liste.
+
 ## Lecteur neuf — playlist gérable 9,0/10 poussée pour test, 18 décembre 2026 15 h 42
 
 - **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 70 %.**

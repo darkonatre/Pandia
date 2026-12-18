@@ -1,10 +1,23 @@
-//! Historique / récents / reprise façon IINA (morceau 1).
-//! Persistance atomique séparée de l'ancien Pandia, format
-//! texte échappé, corruption récupérée sans crash.
+//! Historique / récents / reprise façon IINA (morceau 1),
+//! rendu gérable (date de lecture, retrait d'une entrée,
+//! effacement total confirmé). Persistance atomique séparée
+//! de l'ancien Pandia, format texte échappé, corruption
+//! récupérée sans crash. Le schéma 2 ajoute la date de
+//! lecture ; le schéma 1 reste lu (date inconnue = 0, jamais
+//! de fausse date affichée).
+//!
+//! Dates : secondes Unix, jours calculés en UTC. C'est une
+//! approximation assumée (pas de dépendance fuseau horaire) :
+//! près de minuit, « aujourd'hui »/« hier » peuvent différer
+//! d'un jour de l'heure locale, sans autre conséquence.
 
 use std::path::{Path, PathBuf};
 
 pub const MAX_RECENTS: usize = 50;
+
+/// Délai de confirmation de « Tout effacer » : passé ce
+/// délai, le bouton se désarme tout seul.
+pub const CLEAR_CONFIRM_SECS: i64 = 5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recent {
@@ -13,6 +26,113 @@ pub struct Recent {
     pub position_s: f64,
     pub duration_s: f64,
     pub audio_only: bool,
+    /// Dernière lecture, secondes Unix ; 0 = inconnue
+    /// (entrée héritée du schéma 1).
+    pub played_at: i64,
+}
+
+/// Maintenant en secondes Unix (0 si l'horloge système est
+/// avant 1970 : date inconnue plutôt qu'aberrante).
+pub fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Jour civil (année, mois, jour) d'un numéro de jour depuis
+/// 1970-01-01, algorithme de Hinnant en arithmétique large :
+/// aucune valeur d'entrée ne peut paniquer.
+fn civil_from_days(days: i128) -> (i128, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097; // [0, 146096]
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153; // [0, 11], mars = 0
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// Libellé de date de lecture, pur et testable (`now`
+/// injecté) : « aujourd'hui », « hier », « il y a N jours »
+/// jusqu'à 29 jours, puis « JJ/MM/AAAA » (UTC, voir en-tête).
+/// `None` si la date est inconnue (0), négative, ou dans un
+/// jour futur (horloge fausse / fichier corrompu : on
+/// n'affiche pas de fausse date plutôt que d'inventer).
+pub fn played_label(played_at: i64, now: i64) -> Option<String> {
+    if played_at <= 0 || now <= 0 {
+        return None;
+    }
+    let day = |t: i64| (t as i128).div_euclid(86_400);
+    let diff = day(now) - day(played_at);
+    match diff {
+        d if d < 0 => None,
+        0 => Some("aujourd'hui".into()),
+        1 => Some("hier".into()),
+        2..=29 => Some(format!("il y a {diff} jours")),
+        _ => {
+            let (y, m, d) = civil_from_days(day(played_at));
+            Some(format!("{d:02}/{m:02}/{y:04}"))
+        }
+    }
+}
+
+/// Confirmation en deux temps de « Tout effacer » : premier
+/// appui arme, second appui dans le délai efface, sinon le
+/// bouton se désarme (délai écoulé, panneau fermé/changé via
+/// `disarm`). État pur, `now` injecté.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClearConfirm {
+    armed_at: Option<i64>,
+}
+
+/// Résultat d'un appui sur « Tout effacer ».
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClearPress {
+    /// Historique vide : rien à armer ni effacer.
+    Nothing,
+    /// Premier appui : bouton armé, rien effacé.
+    Armed,
+    /// Second appui dans le délai : effacer tout.
+    Confirmed,
+}
+
+impl ClearConfirm {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_armed(&self, now: i64) -> bool {
+        self.armed_at
+            .is_some_and(|at| now >= at && now - at <= CLEAR_CONFIRM_SECS)
+    }
+
+    /// Vrai si l'armement vient d'expirer (à désarmer et
+    /// réafficher côté interface).
+    pub fn expired(&self, now: i64) -> bool {
+        self.armed_at.is_some() && !self.is_armed(now)
+    }
+
+    pub fn disarm(&mut self) {
+        self.armed_at = None;
+    }
+
+    pub fn press(&mut self, now: i64, has_entries: bool) -> ClearPress {
+        if !has_entries {
+            self.disarm();
+            return ClearPress::Nothing;
+        }
+        if self.is_armed(now) {
+            self.disarm();
+            ClearPress::Confirmed
+        } else {
+            self.armed_at = Some(now);
+            ClearPress::Armed
+        }
+    }
 }
 
 impl Recent {
@@ -33,6 +153,18 @@ impl Recent {
             Some(self.position_s)
         } else {
             None
+        }
+    }
+
+    /// Ligne du panneau Historique : « Titre · 42 % ·
+    /// aujourd'hui ». Sans date connue, pas de segment date
+    /// (et pas de séparateur orphelin).
+    pub fn panel_label(&self, now: i64) -> String {
+        let title = if self.title.is_empty() { &self.path } else { &self.title };
+        let base = format!("{} · {:.0} %", title, self.progress() * 100.0);
+        match played_label(self.played_at, now) {
+            Some(date) => format!("{base} · {date}"),
+            None => base,
         }
     }
 }
@@ -69,8 +201,15 @@ impl History {
         crate::settings::Settings::data_dir().join("history.txt")
     }
 
-    /// Ajoute/remonte un média en tête, dédoublonné par chemin.
+    /// Ajoute/remonte un média en tête, dédoublonné par
+    /// chemin, date de lecture = maintenant.
     pub fn touch(&mut self, path: &str, title: &str, audio_only: bool) {
+        self.touch_at(path, title, audio_only, now_unix());
+    }
+
+    /// `touch` à date injectée (tests). Une date négative
+    /// vaut inconnue (0), jamais stockée telle quelle.
+    pub fn touch_at(&mut self, path: &str, title: &str, audio_only: bool, played_at: i64) {
         let old = self.recents.iter().find(|r| r.path == path).cloned();
         self.recents.retain(|r| r.path != path);
         self.recents.insert(
@@ -85,6 +224,7 @@ impl History {
                 position_s: old.as_ref().map(|r| r.position_s).unwrap_or(0.0),
                 duration_s: old.as_ref().map(|r| r.duration_s).unwrap_or(0.0),
                 audio_only,
+                played_at: played_at.max(0),
             },
         );
         self.recents.truncate(MAX_RECENTS);
@@ -116,16 +256,39 @@ impl History {
         before - self.recents.len()
     }
 
+    /// Retire l'entrée affichée à `index` du panneau
+    /// Historique, doublons du même chemin compris
+    /// (comparaison façon Windows, comme `remove_path`) :
+    /// seule l'entrée d'historique part, jamais le fichier
+    /// sur le disque. Renvoie l'entrée retirée (pour la
+    /// notice) et le nombre d'entrées enlevées ; `None` si
+    /// l'indice est hors liste, rien n'est alors touché.
+    pub fn remove_entry(&mut self, index: usize) -> Option<(Recent, usize)> {
+        let entry = self.recents.get(index)?.clone();
+        let removed = self.remove_path(&entry.path);
+        Some((entry, removed))
+    }
+
+    /// Efface tout l'historique (entrées seulement : ni
+    /// fichiers, ni playlist en cours, ni choix de pistes).
+    /// Renvoie le nombre d'entrées effacées.
+    pub fn clear(&mut self) -> usize {
+        let n = self.recents.len();
+        self.recents.clear();
+        n
+    }
+
     fn serialize(&self) -> String {
-        let mut out = String::from("schema=1\n");
+        let mut out = String::from("schema=2\n");
         for r in &self.recents {
             out.push_str(&format!(
-                "{}\t{}\t{}\t{}\t{}\n",
+                "{}\t{}\t{}\t{}\t{}\t{}\n",
                 esc(&r.path),
                 esc(&r.title),
                 r.position_s,
                 r.duration_s,
-                r.audio_only as u8
+                r.audio_only as u8,
+                r.played_at.max(0)
             ));
         }
         out
@@ -133,19 +296,36 @@ impl History {
 
     fn parse(text: &str) -> History {
         let mut h = History::default();
-        for line in text.lines().skip(1) {
+        for line in text.lines() {
+            // En-tête de schéma (1 ou 2, inconnu toléré) :
+            // les lignes de données des deux schémas se
+            // distinguent au nombre de champs, pas à
+            // l'en-tête, donc une migration 1 -> 2 ne perd
+            // rien et un en-tête absent/corrompu non plus.
+            if line.starts_with("schema=") {
+                continue;
+            }
             let f: Vec<&str> = line.split('\t').collect();
             if f.len() < 5 || f[0].is_empty() {
                 continue;
             }
             let position_s: f64 = f[2].parse().unwrap_or(0.0);
             let duration_s: f64 = f[3].parse().unwrap_or(0.0);
+            // Schéma 1 : pas de 6e champ, date inconnue (0).
+            // Valeur aberrante (texte, négatif) : inconnue
+            // aussi ; un futur lointain est gardé tel quel
+            // et assaini à l'affichage (`played_label`).
+            let played_at: i64 = f
+                .get(5)
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(0);
             h.recents.push(Recent {
                 path: unesc(f[0]),
                 title: unesc(f[1]),
                 position_s: if position_s.is_finite() { position_s.max(0.0) } else { 0.0 },
                 duration_s: if duration_s.is_finite() { duration_s.max(0.0) } else { 0.0 },
                 audio_only: f[4].trim() == "1",
+                played_at: played_at.max(0),
             });
             if h.recents.len() >= MAX_RECENTS {
                 break;
@@ -194,7 +374,7 @@ mod tests {
     }
     #[test]
     fn reprise_milieu_seulement() {
-        let mut r = Recent { path: "x".into(), title: "x".into(), position_s: 5.0, duration_s: 3600.0, audio_only: false };
+        let mut r = Recent { path: "x".into(), title: "x".into(), position_s: 5.0, duration_s: 3600.0, audio_only: false, played_at: 0 };
         assert_eq!(r.resume_at(), None);
         r.position_s = 1800.0;
         assert_eq!(r.resume_at(), Some(1800.0));
@@ -212,5 +392,167 @@ mod tests {
         assert_eq!(History::load_from(&path), h);
         assert_eq!(History::load_from(Path::new("/inexistant/h.txt")), History::default());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 18 déc. 2026, 12 h 00 UTC.
+    const NOW: i64 = 1_797_595_200;
+    const DAY: i64 = 86_400;
+
+    #[test]
+    fn migration_schema1_sans_date_puis_schema2() {
+        // Fichier écrit par l'ancien schéma : 5 champs, pas
+        // de date. Lu sans perte, date inconnue, réécrit en
+        // schéma 2 à la sauvegarde suivante.
+        let old = "schema=1\nD:\\\\Films\\\\A.mkv\tFilm A\t42\t100\t0\n\
+                   D:\\\\Films\\\\B.mp3\tTitre B\t0\t0\t1\n";
+        let h = History::parse(old);
+        assert_eq!(h.recents.len(), 2);
+        assert_eq!(h.recents[0].title, "Film A");
+        assert_eq!(h.recents[0].position_s, 42.0);
+        assert_eq!(h.recents[0].played_at, 0);
+        assert!(h.recents[1].audio_only);
+        let written = h.serialize();
+        assert!(written.starts_with("schema=2\n"), "{written}");
+        assert_eq!(History::parse(&written), h);
+        // Pas de fausse date pour une entrée migrée.
+        assert_eq!(h.recents[0].panel_label(NOW), "Film A · 42 %");
+    }
+
+    #[test]
+    fn aller_retour_date_et_valeurs_aberrantes() {
+        let mut h = History::default();
+        h.touch_at(r"D:\Films\A.mkv", "A", false, NOW - DAY);
+        assert_eq!(h.recents[0].played_at, NOW - DAY);
+        assert_eq!(History::parse(&h.serialize()), h);
+        // Relecture (re-touch) : la date avance, la reprise
+        // déjà connue est gardée.
+        h.update_progress(r"D:\Films\A.mkv", 30.0, 60.0);
+        h.touch_at(r"D:\Films\A.mkv", "A", false, NOW);
+        assert_eq!(h.recents[0].played_at, NOW);
+        assert_eq!(h.recents[0].position_s, 30.0);
+        // Dates aberrantes relues : négatif/texte = inconnue,
+        // futur lointain gardé mais jamais affiché, aucun
+        // panic même aux extrêmes i64.
+        let weird = format!(
+            "schema=2\na.mkv\tA\t0\t0\t0\t-50\nb.mkv\tB\t0\t0\t0\tpas-un-nombre\n\
+             c.mkv\tC\t0\t0\t0\t{}\nd.mkv\tD\t0\t0\t0\t{}\n",
+            NOW + 365 * DAY,
+            i64::MAX
+        );
+        let h = History::parse(&weird);
+        assert_eq!(h.recents[0].played_at, 0);
+        assert_eq!(h.recents[1].played_at, 0);
+        assert_eq!(played_label(h.recents[2].played_at, NOW), None);
+        assert_eq!(played_label(h.recents[3].played_at, NOW), None);
+        assert_eq!(played_label(i64::MIN, NOW), None);
+        assert_eq!(played_label(NOW, 0), None);
+    }
+
+    #[test]
+    fn libelles_relatifs_aux_bornes() {
+        assert_eq!(played_label(NOW, NOW).as_deref(), Some("aujourd'hui"));
+        // Même jour UTC, plus tôt ou (horloge) plus tard.
+        assert_eq!(played_label(NOW - 3_600, NOW).as_deref(), Some("aujourd'hui"));
+        assert_eq!(played_label(NOW + 3_600, NOW).as_deref(), Some("aujourd'hui"));
+        assert_eq!(played_label(NOW - DAY, NOW).as_deref(), Some("hier"));
+        assert_eq!(played_label(NOW - 2 * DAY, NOW).as_deref(), Some("il y a 2 jours"));
+        assert_eq!(played_label(NOW - 29 * DAY, NOW).as_deref(), Some("il y a 29 jours"));
+        // À 30 jours, la date exacte prend le relais.
+        assert_eq!(played_label(NOW - 30 * DAY, NOW).as_deref(), Some("18/11/2026"));
+        // Jour bissextile, conversion civile exacte.
+        assert_eq!(played_label(1_709_208_000, NOW).as_deref(), Some("29/02/2024"));
+        // Futur (jour suivant et au-delà) et inconnue : rien.
+        assert_eq!(played_label(NOW + DAY, NOW), None);
+        assert_eq!(played_label(0, NOW), None);
+        assert_eq!(played_label(-1, NOW), None);
+        // Ligne complète du panneau.
+        let mut h = History::default();
+        h.touch_at(r"D:\Films\A.mkv", "Film A", false, NOW);
+        h.update_progress(r"D:\Films\A.mkv", 42.0, 100.0);
+        assert_eq!(h.recents[0].panel_label(NOW), "Film A · 42 % · aujourd'hui");
+    }
+
+    #[test]
+    fn retrait_entree_doublons_casse_windows() {
+        let mut h = History::default();
+        h.touch_at(r"D:\Films\B.mkv", "B", false, NOW);
+        h.touch_at(r"d:/films/a.MKV", "A doublon", false, NOW - DAY);
+        h.touch_at(r"D:\Films\A.mkv", "A", false, NOW);
+        // Retirer la ligne affichée enlève aussi son doublon
+        // de casse/séparateurs, rien d'autre.
+        let (entry, removed) = h.remove_entry(0).expect("entrée présente");
+        assert_eq!(entry.title, "A");
+        assert_eq!(removed, 2);
+        assert_eq!(h.recents.len(), 1);
+        assert_eq!(h.recents[0].title, "B");
+        // Indice hors liste : aucun effet.
+        assert_eq!(h.remove_entry(9), None);
+        assert_eq!(h.recents.len(), 1);
+    }
+
+    #[test]
+    fn effacement_total_et_confirmation_deux_temps() {
+        let mut h = History::default();
+        h.touch_at(r"D:\Films\A.mkv", "A", false, NOW);
+        h.touch_at(r"D:\Films\B.mkv", "B", false, NOW);
+        assert_eq!(h.clear(), 2);
+        assert!(h.recents.is_empty());
+        assert_eq!(h.clear(), 0);
+        assert_eq!(History::parse(&h.serialize()), h);
+
+        let mut confirm = ClearConfirm::new();
+        // Vide : jamais armé.
+        assert_eq!(confirm.press(NOW, false), ClearPress::Nothing);
+        assert!(!confirm.is_armed(NOW));
+        // Premier appui arme, second dans le délai confirme.
+        assert_eq!(confirm.press(NOW, true), ClearPress::Armed);
+        assert!(confirm.is_armed(NOW + CLEAR_CONFIRM_SECS));
+        assert_eq!(confirm.press(NOW + 2, true), ClearPress::Confirmed);
+        assert!(!confirm.is_armed(NOW + 2));
+        // Délai écoulé : expiré, l'appui suivant ré-arme au
+        // lieu d'effacer.
+        assert_eq!(confirm.press(NOW, true), ClearPress::Armed);
+        assert!(confirm.expired(NOW + CLEAR_CONFIRM_SECS + 1));
+        assert_eq!(
+            confirm.press(NOW + CLEAR_CONFIRM_SECS + 1, true),
+            ClearPress::Armed
+        );
+        // Fermeture/changement de panneau : désarmé.
+        confirm.disarm();
+        assert!(!confirm.is_armed(NOW));
+        assert_eq!(confirm.press(NOW, true), ClearPress::Armed);
+    }
+
+    #[test]
+    fn ui_historique_gate_sans_overlay_invisible() {
+        // Garde source : le mode historique est gaté sur le
+        // panneau 3 côté Rust, et chaque zone cliquable
+        // historique exige panneau 3 + mode dans l'UI :
+        // fermé ou autre panneau, rien d'invisible n'avale
+        // les clics (leçon overlay invisible du delogo).
+        let ui = include_str!("../ui/app.slint");
+        let main = include_str!("main.rs");
+        assert!(ui.contains("in-out property <bool> history-mode: false;"));
+        assert!(ui.contains("in-out property <bool> history-clear-armed: false;"));
+        assert!(ui.contains("callback history-remove(int);"));
+        assert!(ui.contains("callback history-clear();"));
+        assert!(ui.contains("if root.history-mode: Rectangle {"));
+        assert!(ui.contains(
+            "hist-rm-touch := TouchArea { enabled: root.panel == 3 && root.history-mode;"
+        ));
+        assert!(ui.contains("clicked => { root.history-remove(i); }"));
+        assert!(ui.contains("height: root.history-mode ? 34px : 0px;"));
+        assert!(ui.contains(
+            "enabled: root.panel == 3 && root.history-mode\n                            && root.panel-items.length > 0;"
+        ));
+        assert!(ui.contains("clicked => { root.history-clear(); }"));
+        assert!(ui.contains("root.history-clear-armed ? \"Confirmer l’effacement ?\" : \"Tout effacer\""));
+        // Côté Rust : mode posé depuis le panneau réel,
+        // callbacks refusés hors panneau 3, désarmement à
+        // la fermeture/changement de panneau.
+        assert!(main.contains("app.set_history_mode(panel == 3);"));
+        assert!(main.contains("if app.get_panel() != 3 {"));
+        assert!(main.contains("history_clear_confirm.get().disarm()")
+            || main.contains("confirm.disarm()"));
     }
 }

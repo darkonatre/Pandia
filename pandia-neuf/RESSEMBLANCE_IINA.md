@@ -280,3 +280,26 @@ lecture :
   restante de la sidebar playlist attend l'audit conseil
   puis le test chez Redouane ; rien d'autre n'est
   regonflé.
+- 18 déc. 2026, sidebar playlist prouvée chez Redouane
+  comptée à pleine valeur + historique gérable local
+  (date de lecture schéma 2 rétrocompatible schéma 1,
+  lignes « Titre · % · aujourd'hui/hier/il y a N
+  jours/date », retrait d'entrée au survol sans toucher
+  au fichier, « Tout effacer » en deux temps désarmé à
+  la fermeture et après 5 s) : **≈ 71 %**. Recalcul sans
+  gonfler, à partir des catégories précédentes (visuel
+  60, menus 85, fonctions 89, animations 82,
+  sidebars/réglages 62, musique/mini 40, lancement 45 ;
+  total ≈ 69,6) : playlist prouvée, moitié restante
+  sidebars +2 et fonctions +1 ; historique non prouvé
+  PC, gain plein estimé +4 sidebars et +2 fonctions
+  (gestion complète du panneau, pas plus) compté à
+  moitié, soit sidebars +2 et fonctions +1.
+  Catégories : visuel 60, menus 85, fonctions
+  89+1+1 = 91, animations 82, sidebars/réglages
+  62+2+2 = 66, musique/mini 40, lancement 45. Détail
+  pondéré : 60×25 + 85×15 + 91×20 + 82×10 + 66×15
+  + 40×5 + 45×10 = 7 055/100 ≈ 70,6, annoncé
+  **≈ 71 %**. La moitié restante de l'historique attend
+  l'audit conseil puis le test chez Redouane ; rien
+  d'autre n'est regonflé.

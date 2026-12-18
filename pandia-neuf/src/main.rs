@@ -142,6 +142,19 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
 /// Chemin d'un récent, extrait en valeur possédée : l'emprunt
 /// de l'historique est relâché avant tout appel qui le réemprunte
 /// en écriture (open_path). Régression crash 17 déc. 2026.
+/// Désarme « Tout effacer » (état pur history.rs) et
+/// réaffiche le libellé normal : fermeture ou changement
+/// de panneau, délai écoulé, contexte modifié.
+fn disarm_history_clear(
+    app: &App,
+    cell: &Rc<std::cell::Cell<pandia_neuf::history::ClearConfirm>>,
+) {
+    let mut confirm = cell.get();
+    confirm.disarm();
+    cell.set(confirm);
+    app.set_history_clear_armed(false);
+}
+
 fn recent_path(history: &History, index: Option<usize>) -> Option<String> {
     match index {
         Some(i) => history.recents.get(i).map(|r| r.path.clone()),
@@ -1585,6 +1598,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let history_path = History::file();
     let history = Rc::new(RefCell::new(History::load_from(&history_path)));
+    // Confirmation en deux temps de « Tout effacer » du
+    // panneau Historique (état pur history.rs, Copy en Cell
+    // comme le verrou d'aspect) : désarmée à la fermeture
+    // ou au changement de panneau et après le délai.
+    let history_clear_confirm: Rc<
+        std::cell::Cell<pandia_neuf::history::ClearConfirm>,
+    > = Rc::new(std::cell::Cell::new(
+        pandia_neuf::history::ClearConfirm::new(),
+    ));
     let track_store = Rc::new(RefCell::new(
         TrackChoices::load_from(&TrackChoices::file())));
     // Filtres enregistrés relus au lancement (saved-filters.txt,
@@ -1801,6 +1823,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let crop_session_timer = crop_session.clone();
         let delogo_session_timer = delogo_session.clone();
         let player_aspect_timer = player.clone();
+        let history_clear_timer = history_clear_confirm.clone();
         // Dernier état périphériques audio notifié par
         // libmpv (propriétés observées) : liste parsée et
         // courant, `None` externe = pas encore notifié.
@@ -2313,6 +2336,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             last_win_size = (w, h);
             let metrics_line = metrics.borrow().summary();
             app.set_metrics_line(metrics_line.into());
+            // « Tout effacer » armé : désarmé dès que le
+            // panneau Historique n'est plus affiché (quel que
+            // soit le chemin de fermeture) ou que le délai de
+            // confirmation est écoulé, libellé réaffiché.
+            if app.get_history_clear_armed()
+                && (app.get_panel() != 3
+                    || history_clear_timer
+                        .get()
+                        .expired(pandia_neuf::history::now_unix()))
+            {
+                disarm_history_clear(&app, &history_clear_timer);
+            }
             // OSD : sortie après 3 s, fondu de sortie 500 ms côté UI (IINA)
             let notice = app.get_notice().to_string();
             if notice != notice_seen { notice_seen = notice.clone(); notice_since = Instant::now(); }
@@ -2747,9 +2782,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let playlist = playlist.clone(); let quick = quick.clone();
         let prefs = prefs.clone(); let history = history.clone();
         let chapters = chapters.clone(); let player = player.clone();
+        let history_clear_confirm = history_clear_confirm.clone();
         Rc::new(move || {
             let Some(app) = weak.upgrade() else { return };
             let panel = app.get_panel(); let tab = app.get_panel_tab();
+            // « Tout effacer » ne survit ni à la fermeture ni
+            // au changement de panneau.
+            if panel != 3 {
+                disarm_history_clear(&app, &history_clear_confirm);
+            }
             // Panneau fermé : garder le contenu affiché pour le
             // glissement de sortie 240 ms (sinon sidebar vide
             // qui glisse). Invisible hors écran ensuite, clics
@@ -2793,7 +2834,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ("Réglages rapides", vec!["Mise en page".into(),"Vidéo".into(),"Audio".into(),"Sous-titres".into()], items)
                 }
                 3 => ("Historique", vec![],
-                      history.borrow().recents.iter().map(|r| format!("{}  ({:.0} %)", r.title, r.progress()*100.0)).collect()),
+                      history.borrow().recents.iter()
+                          .map(|r| r.panel_label(pandia_neuf::history::now_unix()))
+                          .collect()),
                 4 => {
                     let pr = prefs.borrow();
                     let tabs: Vec<String> = pr.pages.iter().map(|pg| pg.title.to_string()).collect();
@@ -2827,6 +2870,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_playlist_shuffled(false);
                 app.set_panel_current_index(-1);
             }
+            // Actions historique seulement sur son panneau :
+            // retrait au survol et pied « Tout effacer ».
+            app.set_history_mode(panel == 3);
             app.set_panel_title(title.into());
             app.set_panel_tabs(slint::ModelRc::new(slint::VecModel::from(tabs.into_iter().map(slint::SharedString::from).collect::<Vec<_>>())));
             app.set_panel_items(slint::ModelRc::new(slint::VecModel::from(items.into_iter().map(slint::SharedString::from).collect::<Vec<_>>())));
@@ -3070,11 +3116,110 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
+        // Historique gérable façon IINA : retrait d'une
+        // entrée au survol et « Tout effacer » en deux
+        // temps. Seules les entrées d'historique partent :
+        // jamais le fichier sur le disque, ni la playlist
+        // en cours, ni les choix de pistes. Persistance
+        // atomique immédiate ; sauvegarde en échec = retour
+        // à l'historique d'avant, notice claire, rien de
+        // différent entre l'écran et le disque.
+        let weak = app.as_weak(); let refresh = refresh_panel.clone();
+        let history = history.clone(); let history_path = history_path.clone();
+        let history_clear_confirm = history_clear_confirm.clone();
+        app.on_history_remove(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            // Callback périmé après fermeture/changement de
+            // panneau : aucune action hors de l'Historique.
+            if app.get_panel() != 3 {
+                return;
+            }
+            let Ok(index) = usize::try_from(index) else { return };
+            // Le contexte change : un « Tout effacer » armé
+            // ne doit pas survivre au retrait d'une entrée.
+            disarm_history_clear(&app, &history_clear_confirm);
+            let backup = history.borrow().clone();
+            let removed = history.borrow_mut().remove_entry(index);
+            let Some((entry, _count)) = removed else { return };
+            let snapshot = history.borrow().clone();
+            match snapshot.save_to(&history_path) {
+                Ok(()) => {
+                    let title = if entry.title.is_empty() {
+                        entry.path.clone()
+                    } else {
+                        entry.title.clone()
+                    };
+                    app.set_notice(format!(
+                        "Retiré de l'historique : {title} (fichier conservé)"
+                    ).into());
+                }
+                Err(e) => {
+                    eprintln!("[pandia-neuf] historique non sauvegardé : {e}");
+                    *history.borrow_mut() = backup;
+                    app.set_notice(
+                        "Retrait non sauvegardé : historique inchangé".into());
+                }
+            }
+            refresh_recents(&app, &history);
+            refresh();
+        });
+    }
+    {
+        let weak = app.as_weak(); let refresh = refresh_panel.clone();
+        let history = history.clone(); let history_path = history_path.clone();
+        let history_clear_confirm = history_clear_confirm.clone();
+        app.on_history_clear(move || {
+            use pandia_neuf::history::ClearPress;
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_panel() != 3 {
+                disarm_history_clear(&app, &history_clear_confirm);
+                return;
+            }
+            let has_entries = !history.borrow().recents.is_empty();
+            let mut confirm = history_clear_confirm.get();
+            let press = confirm.press(
+                pandia_neuf::history::now_unix(), has_entries);
+            history_clear_confirm.set(confirm);
+            match press {
+                ClearPress::Nothing => {
+                    app.set_history_clear_armed(false);
+                }
+                ClearPress::Armed => {
+                    // Premier clic : libellé de confirmation
+                    // seulement, rien n'est effacé.
+                    app.set_history_clear_armed(true);
+                }
+                ClearPress::Confirmed => {
+                    app.set_history_clear_armed(false);
+                    let backup = history.borrow().clone();
+                    history.borrow_mut().clear();
+                    let snapshot = history.borrow().clone();
+                    match snapshot.save_to(&history_path) {
+                        Ok(()) => app.set_notice(
+                            "Historique effacé (fichiers et playlist conservés)"
+                                .into()),
+                        Err(e) => {
+                            eprintln!(
+                                "[pandia-neuf] historique non sauvegardé : {e}");
+                            *history.borrow_mut() = backup;
+                            app.set_notice(
+                                "Effacement non sauvegardé : historique inchangé"
+                                    .into());
+                        }
+                    }
+                    refresh_recents(&app, &history);
+                    refresh();
+                }
+            }
+        });
+    }
+    {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
         let playlist = playlist.clone(); let quick = quick.clone(); let prefs = prefs.clone();
         let history = history.clone(); let player = player.clone(); let chapters = chapters.clone();
         let open_path = open_path.clone(); let osc_delay_ms = osc_delay_ms.clone();
         let editing_field = editing_field.clone(); let player_apply = player.clone(); let shortcuts = shortcuts.clone();
+        let history_clear_confirm = history_clear_confirm.clone();
         app.on_panel_item(move |i| {
             let Some(app) = weak.upgrade() else { return };
             let (panel, tab, idx) = (app.get_panel(), app.get_panel_tab(), i.max(0) as usize);
@@ -3100,7 +3245,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             match idx { 1=>{ { let v=q.sub_scale()+0.1; q.set_sub_scale(v); }; } 2=>{ { let v=q.sub_scale()-0.1; q.set_sub_scale(v); }; }
                                 4=>{ { let v=q.sub_delay_secs()+0.1; q.set_sub_delay_secs(v); }; } 5=>{ { let v=q.sub_delay_secs()-0.1; q.set_sub_delay_secs(v); }; } _=>{} }
                             let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } }
-                (3, _) => { let path=recent_path(&history.borrow(), Some(idx)); if let Some(path)=path { open_path(std::path::PathBuf::from(path)); } }
+                (3, _) => { // Ouvrir une ligne désarme un
+                            // « Tout effacer » en attente.
+                            disarm_history_clear(&app, &history_clear_confirm);
+                            let path=recent_path(&history.borrow(), Some(idx)); if let Some(path)=path { open_path(std::path::PathBuf::from(path)); } }
                 (4, _) => { // bascule/cycle le champ cliqué (lignes sections ignorées)
                             // Effets interface collectés, appliqués
                             // emprunt relâché (anti-réentrance).
@@ -3643,6 +3791,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let delogo_session = delogo_session.clone();
         let saved_filters_store = saved_filters_store.clone();
         let pending_saved_filter = pending_saved_filter.clone();
+        let history_clear_confirm = history_clear_confirm.clone();
         Rc::new(move |id: String| {
             let Some(app) = weak.upgrade() else { return };
             use pandia_neuf::actions::{
@@ -3813,9 +3962,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "fichier.historique" => { app.set_panel(3); refresh(); }
                     "fichier.recent.vider" => {
+                        disarm_history_clear(&app, &history_clear_confirm);
                         let snapshot = {
                             let mut h = history.borrow_mut();
-                            h.recents.clear();
+                            h.clear();
                             h.clone()
                         };
                         let hist_ok = snapshot
@@ -3827,6 +3977,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         };
                         let tracks_ok = cleared.save_to(&TrackChoices::file());
                         refresh_recents(&app, &history);
+                        refresh();
                         if hist_ok.is_ok() && tracks_ok.is_ok() {
                             app.set_notice("Récents vidés".into());
                         } else {

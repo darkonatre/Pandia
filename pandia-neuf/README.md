@@ -1447,3 +1447,62 @@ glisser-déposer de lignes (monter/descendre pas à pas),
 pas de sélection multiple, playlist libmpv de plus de
 10 000 éléments refusée par prudence anti-gel. Aucun
 push, ancien Pandia intact.
+Depuis : sidebar playlist prouvée chez Redouane
+(survol monter/descendre/retirer, pied Mélanger/Vider),
+donc comptée à pleine valeur dans la grille.
+
+## Morceau historique gérable (18 déc. 2026, local)
+
+Le panneau Historique (Maj+Ctrl+H) n'est plus une liste
+cliquable seulement, même motif que la sidebar playlist
+prouvée : chaque ligne affiche « Titre · 42 % ·
+aujourd'hui / hier / il y a N jours / JJ/MM/AAAA », le
+survol fait apparaître un ✕ qui retire l'entrée
+(doublons de casse/séparateurs Windows compris, jamais le
+fichier sur le disque, lecture en cours inchangée), et le
+pied de panneau « Tout effacer » demande confirmation en
+deux temps (premier clic arme « Confirmer
+l'effacement ? », second efface ; désarmé à la fermeture
+ou au changement de panneau, après 5 s, au retrait d'une
+entrée ou à l'ouverture d'une ligne ; grisé si
+l'historique est vide). L'effacement ne touche ni les
+fichiers, ni la playlist en cours, ni les choix de pistes
+(le « Vider la liste » du menu Fichier, lui, garde son
+comportement existant). Clic de ligne = ouverture,
+inchangé. Persistance atomique immédiate pour le retrait
+et l'effacement ; sauvegarde en échec = historique
+d'avant restauré et notice claire, jamais d'écran qui
+ment sur le disque.
+
+Date de lecture : champ `played_at` (secondes Unix) posé
+à chaque ouverture, schéma d'historique passé en 2, le
+schéma 1 reste lu sans perte (date inconnue = aucun
+segment date affiché, pas de fausse date) et réécrit en
+schéma 2 à la sauvegarde suivante. Valeurs aberrantes
+assainies sans panic : négatif/texte = inconnue, jour
+futur = rien affiché. Jours calculés en UTC, approximation
+assumée et documentée dans `src/history.rs` (près de
+minuit, « aujourd'hui »/« hier » peuvent différer d'un
+jour de l'heure locale ; aucune dépendance ajoutée).
+
+338 tests verts (324 bibliothèque + 14 binaire ;
+6 nouveaux : migration schéma 1 → 2, aller-retour date et
+valeurs aberrantes, libellés relatifs aux bornes
+aujourd'hui/hier/2 j/29 j/30 j/futur/0, retrait d'entrée
+avec doublons de casse Windows, effacement total et
+confirmation deux temps, garde source UI `history-mode`
+gaté panel 3 sans overlay invisible), 0 warning,
+`cargo check --target x86_64-pc-windows-gnu
+--all-targets` OK. Non prouvé sur le PC de Redouane :
+survol du ✕, libellés de date réels, confirmation
+d'effacement. Audit conseil 18 déc. : **9,0/10**, aucun
+défaut bloquant (Cohere 9, Manus Lite 10 plafonné à 9
+après preuves sur les points soulevés — minuterie de
+désarmement, échappement tab, rename Windows —,
+OpenRouter 8 sur l'interprétation des doublons de
+chemin, Groq/Gemini/Z.AI quota, Kilo vide, rôles
+transférés). Aucun push, ancien Pandia
+intact, bleu `#3b9bff` et panda détouré inchangés.
+Ressemblance globale ≈ 71 % (calcul dans
+`RESSEMBLANCE_IINA.md` : playlist prouvée comptée pleine,
+historique non prouvé compté à moitié).

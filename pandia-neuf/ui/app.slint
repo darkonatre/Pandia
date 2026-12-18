@@ -150,6 +150,14 @@ export component App inherits Window {
     in-out property <bool> playlist-mode: false;
     in-out property <bool> playlist-shuffled: false;
     in-out property <int> panel-current-index: -1;
+    // Sidebar historique (panel 3) : retrait d'entrée au
+    // survol et pied « Tout effacer » en deux temps, façon
+    // IINA. L'état (armé ou non) vient du modèle Rust,
+    // jamais deviné ici ; les clics exigent panel == 3,
+    // donc rien d'invisible n'avale les clics panneau
+    // fermé ou autre panneau affiché.
+    in-out property <bool> history-mode: false;
+    in-out property <bool> history-clear-armed: false;
     in-out property <bool> menu-open: false;
     in-out property <int> menu-family-index: -1;
     in-out property <string> menu-title: "";
@@ -404,6 +412,11 @@ export component App inherits Window {
     // ligne, "shuffle"/"clear" + 0. Décodée et validée
     // côté Rust (playlist_ops::PlaylistAction).
     callback playlist-action(string, int);
+    // Historique : retirer l'entrée i (jamais le fichier),
+    // et « Tout effacer » (premier clic arme, second
+    // efface ; logique et délai côté Rust, history.rs).
+    callback history-remove(int);
+    callback history-clear();
     callback menu-family(string);
     // Panneau visible (0 gauche, 1 cascade) + ligne.
     callback menu-item(int, int);
@@ -1266,7 +1279,7 @@ export component App inherits Window {
                         background: root.playlist-mode && i == root.panel-current-index ? #3b9bff33
                             : pi-touch.has-hover ? #ffffff1f : #ffffff0d;
                         Text { x: 10px;
-                               width: parent.width - (root.playlist-mode ? 104px : 20px);
+                               width: parent.width - (root.playlist-mode ? 104px : root.history-mode ? 44px : 20px);
                                text: item;
                                font-size: 12px; color: white;
                                vertical-alignment: center; overflow: elide; }
@@ -1312,6 +1325,24 @@ export component App inherits Window {
                                 rm-touch := TouchArea { enabled: root.panel != 0;
                                     clicked => { root.playlist-action("remove", i); } } }
                         }
+                        // Retrait d'historique au survol, même
+                        // motif que playlist retirer : seule
+                        // l'entrée part, le fichier reste sur
+                        // le disque. Instancié seulement en
+                        // mode historique et clic gaté
+                        // panel == 3 : aucun overlay invisible.
+                        if root.history-mode: Rectangle {
+                            x: parent.width - 34px; width: 28px; height: 28px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 7px;
+                            opacity: pi-touch.has-hover || hist-rm-touch.has-hover ? 1 : 0;
+                            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                            background: hist-rm-touch.has-hover ? #ff5a7633 : transparent;
+                            Text { text: "✕"; font-size: 12px; color: white;
+                                   horizontal-alignment: center; vertical-alignment: center; }
+                            hist-rm-touch := TouchArea { enabled: root.panel == 3 && root.history-mode;
+                                clicked => { root.history-remove(i); } }
+                        }
                     }
                 }
                 }
@@ -1349,6 +1380,30 @@ export component App inherits Window {
                         enabled: root.panel != 0 && root.playlist-mode
                             && root.panel-items.length > 1 && root.panel-current-index >= 0;
                         clicked => { root.playlist-action("clear", 0); } } }
+            }
+            // Pied de sidebar historique : « Tout effacer »
+            // en deux temps (premier clic arme, libellé de
+            // confirmation ; second efface). Grisé si
+            // l'historique est vide. Hauteur 0 et clic gaté
+            // panel == 3 + mode hors historique : aucun
+            // overlay invisible ne vole les clics.
+            HorizontalLayout {
+                height: root.history-mode ? 34px : 0px; spacing: 8px;
+                opacity: root.history-mode ? 1 : 0;
+                animate height { duration: root.controls-dur; easing: ease-in-out; }
+                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                Rectangle { horizontal-stretch: 1; height: 34px; border-radius: 9px;
+                    background: root.history-clear-armed ? #ff5a76
+                        : hist-clear-touch.has-hover && root.panel-items.length > 0 ? #ffffff26 : #ffffff14;
+                    animate background { duration: root.controls-dur; easing: ease-in-out; }
+                    Text { text: root.history-clear-armed ? "Confirmer l’effacement ?" : "Tout effacer";
+                           font-size: 12px; font-weight: 600;
+                           color: root.panel-items.length > 0 ? white : #ffffff40;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    hist-clear-touch := TouchArea {
+                        enabled: root.panel == 3 && root.history-mode
+                            && root.panel-items.length > 0;
+                        clicked => { root.history-clear(); } } }
             }
             Text {
                 height: root.panel-items.length == 0 ? 16px : 0px;

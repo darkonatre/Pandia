@@ -5,6 +5,7 @@ pub mod actions;
 pub mod events;
 pub mod history;
 pub mod install;
+pub mod launch;
 pub mod menus;
 pub mod panels;
 pub mod seek_preview;

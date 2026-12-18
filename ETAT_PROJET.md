@@ -8,6 +8,14 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — ouverture multiple + glisser-déposer complet 9,0/10 poussés pour test, 18 décembre 2026 02 h 14
+
+- **Note du morceau : environ 9,0/10** (conseil, aucun bloquant). **Ressemblance globale IINA : environ 57 %.**
+- Bulle seek prouvée chez Redouane par vidéo le 17 décembre vers 23 h 59 (heure + chapitre au survol, sans cliquer) ; les lettres à gauche de sa vidéo étaient PowerShell ouvert, pas un bug.
+- Ouverture multiple façon IINA : plusieurs fichiers sélectionnés ou passés au lancement, le premier joue, les autres attendent dans la playlist dans l'ordre ; doublons et fichiers absents écartés, notice « N fichier(s) en file ». **164 tests verts à ce stade, contrôle Windows OK.**
+- Glisser-déposer complet façon IINA : plusieurs fichiers déposés regroupés (premier joue, reste en file), dossier déposé = médias et sous-titres directs triés naturellement sans récursion, sous-titres déposés ajoutés au film en cours ou appliqués au chargement. **170 tests verts, contrôle Windows OK. Preuve PC en attente.**
+- Push autorisé le 18 décembre à 02 h 14, tête avant `a1ba03c36e4e8d93f8aee10a72d09f4af7e508f4` vérifiée. Ancien intact, aucune suppression. Tests : ouvrir 2 ou 3 fichiers d'un coup (premier joue, autres en playlist), puis glisser-déposer plusieurs fichiers / un dossier / des sous-titres.
+
 ## Lecteur neuf — correctif bulle seek 9,1/10 poussé pour test, 17 décembre 2026 23 h 56
 
 - **Note du morceau : environ 9,1/10** (Groq 9, Cohere 9, Manus Lite 9,2, aucun bloquant). **Ressemblance globale IINA : environ 55 %** (inchangée tant que la bulle n'est pas vue chez Redouane).

@@ -385,6 +385,46 @@ fn capture_selected_track(
     save_track_choice(store, path, kind, choice);
 }
 
+/// Ajoute des sous-titres externes déposés : le premier
+/// accepté est sélectionné, les suivants restent en réserve
+/// dans la liste des pistes. Rend le nombre ajouté. Le choix
+/// est mémorisé pour ce fichier, comme un ajout par menu.
+fn add_subtitle_files(
+    m: &Mpv,
+    store: &Rc<RefCell<TrackChoices>>,
+    path: &str,
+    subtitles: &[String],
+) -> usize {
+    // Déjà chargé : resélectionner, jamais empiler un doublon.
+    let existing: Vec<(i64, String)> =
+        read_available_tracks(m, TrackKind::Subtitle).into_iter()
+            .filter_map(|t| t.external_filename.map(|ext| (t.id, ext)))
+            .collect();
+    let mut added = 0usize;
+    for sub in subtitles {
+        if let Some(id) =
+            pandia_neuf::launch::existing_subtitle_id(&existing, sub)
+        {
+            if added == 0
+                && m.command(&["set", "sid", &id.to_string()]) >= 0
+            {
+                added += 1;
+            }
+            continue;
+        }
+        let flag = if added == 0 { "select" } else { "cached" };
+        if m.command(&["sub-add", sub, flag]) >= 0 {
+            added += 1;
+        } else {
+            eprintln!("[pandia-neuf] sous-titre déposé refusé : {sub}");
+        }
+    }
+    if added > 0 && !path.is_empty() {
+        capture_selected_track(m, store, path, TrackKind::Subtitle);
+    }
+    added
+}
+
 /// Une option mpv avancée explicite `alang=…`/`slang=…`
 /// gagne sur le panneau (elle est émise après dans mpv).
 fn advanced_language_override(options: &str, key: &str) -> Option<Vec<String>> {
@@ -549,6 +589,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         TrackChoices::load_from(&TrackChoices::file())));
     let current_path: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     let pending_resume: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
+    // Sous-titres déposés avec un film : appliqués à son
+    // FileLoaded (avant, ils iraient au film précédent).
+    // (sous-titres, instant du dépôt) : périmés après 60 s
+    // sans FileLoaded, ils ne doivent pas atterrir sur un
+    // film ouvert plus tard sans rapport.
+    let pending_drop_subtitles: Rc<RefCell<(Vec<String>, Option<Instant>)>> =
+        Rc::new(RefCell::new((Vec::new(), None)));
 
     let app = App::new()?;
     // Accueil IINA : petite fenêtre 560x440, pas un plein écran.
@@ -658,6 +705,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let prefs_timer = prefs.clone();
         let track_store_timer = track_store.clone();
         let chapters_timer = chapters.clone();
+        let drop_subtitles_timer = pending_drop_subtitles.clone();
         let mut last_save = Instant::now();
         let mut interpolation_applied = false;
         let mut notice_seen = String::new(); let mut notice_since = Instant::now();
@@ -691,6 +739,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut resize_welcome = false;
             let mut resume_seek: Option<f64> = None;
             let mut playlist_next = false;
+            let mut dropped_subtitles: Vec<String> = Vec::new();
             let mut quit = false;
             for ev in queue.drain() {
                 match ev {
@@ -703,6 +752,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if !t.is_empty() { state.borrow_mut().title = t; }
                     }
                     PlayerEvent::FileLoaded => {
+                        let (subs, at) = std::mem::take(
+                            &mut *drop_subtitles_timer.borrow_mut());
+                        dropped_subtitles = match at {
+                            Some(at) if at.elapsed().as_secs() <= 60 => subs,
+                            _ => Vec::new(),
+                        };
                         track_apply_pending = true;
                         chapters_pending = true;
                         chapter_ticks_duration = 0.0;
@@ -809,6 +864,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(m) = player_timer.borrow().as_ref() {
                         apply_track_choices(m, choices, &audio_pref, &sub_pref);
                     }
+                }
+            }
+            // Sous-titres déposés avec ce film : après les
+            // choix mémorisés, le dépôt explicite gagne.
+            if !dropped_subtitles.is_empty() {
+                let path = current_timer.borrow().clone();
+                let added = match player_timer.borrow().as_ref() {
+                    Some(m) => add_subtitle_files(
+                        m, &track_store_timer, &path, &dropped_subtitles),
+                    None => 0,
+                };
+                if added > 0 {
+                    notice = Some(match notice.take() {
+                        Some(prev) if !prev.is_empty() =>
+                            format!("{prev} · Sous-titres déposés ajoutés"),
+                        _ => "Sous-titres déposés ajoutés".into(),
+                    });
                 }
             }
             // Chapitres du fichier chargé, pour l'aperçu de
@@ -1093,14 +1165,71 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    // File d'attente façon IINA (ouverture multiple) : les
+    // éléments suivants rejoignent la playlist et la playlist
+    // mpv en `append`, sans voler la lecture en cours. Doublons
+    // déjà en liste et fichiers locaux absents écartés.
+    let queue_items: Rc<dyn Fn(Vec<String>)> = {
+        let player = player.clone();
+        let playlist_q = playlist.clone();
+        let weak = app.as_weak();
+        Rc::new(move |items: Vec<String>| {
+            let mut queued = 0usize;
+            for item in items {
+                // Pas de vérification d'existence ici (thread
+                // interface, disque lent) : les appelants ont
+                // filtré, et mpv refuse proprement un append
+                // impossible, sans entrée fantôme affichée.
+                let path = std::path::PathBuf::from(&item);
+                if playlist_q.borrow().items().iter().any(|it| pandia_neuf::launch::dedup_key(&it.path.to_string_lossy()) == pandia_neuf::launch::dedup_key(&item)) {
+                    continue;
+                }
+                // Sans lecteur, rien n'est mis en file ni compté.
+                // Toujours append : la playlist mpv reste le
+                // miroir exact de la playlist affichée, même si
+                // le premier loadfile n'est pas encore compté
+                // par mpv. Append ne vole pas la lecture.
+                let rc = match player.borrow().as_ref() {
+                    Some(m) => m.command(&["loadfile", &item, "append"]),
+                    None => continue,
+                };
+                if rc < 0 {
+                    continue;
+                }
+                playlist_q.borrow_mut().add(PlaylistItem::new(
+                    path,
+                    pandia_neuf::launch::queue_title(&item),
+                    None,
+                ));
+                queued += 1;
+            }
+            if queued > 0 {
+                if let Some(app) = weak.upgrade() {
+                    app.set_notice(
+                        format!("{queued} fichier(s) en file dans la playlist").into(),
+                    );
+                }
+            }
+        })
+    };
+
     {
         let open_path = open_path.clone();
+        let queue_items = queue_items.clone();
         app.on_open_file(move || {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Médias", &["mkv", "mp4", "avi", "mov", "webm", "mp3", "flac", "ogg", "m4a", "wav"])
-                .pick_file()
+            // Sélection multiple façon IINA : le premier joue,
+            // les autres attendent dans la playlist.
+            if let Some(paths) = rfd::FileDialog::new()
+                .add_filter("Médias", pandia_neuf::launch::MEDIA_EXTENSIONS)
+                .pick_files()
             {
-                open_path(path);
+                let items = pandia_neuf::launch::launch_items(
+                    paths.iter().map(|p| p.to_string_lossy().into_owned()),
+                );
+                if let Some((first, rest)) = pandia_neuf::launch::split_first(items) {
+                    open_path(std::path::PathBuf::from(first));
+                    queue_items(rest);
+                }
             }
         });
     }
@@ -2323,8 +2452,108 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
     }
 
     {
+        // Glisser-déposer façon IINA : winit livre un événement
+        // par fichier, on regroupe le dépôt (300 ms de calme)
+        // avant d'agir — premier média joue, reste en file,
+        // dossier étendu trié, sous-titres ajoutés au film.
+        // Avant, chaque fichier remplaçait le précédent : un
+        // dépôt de trois épisodes n'en gardait qu'un.
         use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
-        let open_path = open_path.clone();
+        use pandia_neuf::launch::DropBatch;
+        let batch: Rc<RefCell<DropBatch>> = Rc::new(RefCell::new(DropBatch::default()));
+        let drop_timer = Rc::new(slint::Timer::default());
+        let boot_drop = Instant::now();
+        // Le flush se réarme lui-même si le minuteur réveille
+        // trop tôt : référence à soi via une cellule partagée.
+        let flush_slot: Rc<RefCell<Option<std::rc::Weak<dyn Fn()>>>> =
+            Rc::new(RefCell::new(None));
+        let flush: Rc<dyn Fn()> = {
+            let batch = batch.clone();
+            let open_path = open_path.clone();
+            let queue_items = queue_items.clone();
+            let player = player.clone();
+            let track_store = track_store.clone();
+            let current_path = current_path.clone();
+            let pending_drop_subtitles = pending_drop_subtitles.clone();
+            let weak = app.as_weak();
+            let timer_weak = Rc::downgrade(&drop_timer);
+            let flush_slot = flush_slot.clone();
+            Rc::new(move || {
+                let now_ms = u64::try_from(boot_drop.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let (items, batch_dropped) = {
+                    let mut b = batch.borrow_mut();
+                    if b.is_empty() && b.dropped_count() == 0 { return; }
+                    if !b.due(now_ms) {
+                        // Réveil trop tôt : réarmer pour le reste.
+                        let remaining = b.remaining_ms(now_ms).max(1);
+                        drop(b);
+                        let again = flush_slot.borrow().as_ref()
+                            .and_then(|w| w.upgrade());
+                        if let (Some(timer), Some(again)) =
+                            (timer_weak.upgrade(), again)
+                        {
+                            timer.start(slint::TimerMode::SingleShot,
+                                std::time::Duration::from_millis(remaining),
+                                move || again());
+                        }
+                        return;
+                    }
+                    b.take()
+                };
+                // Scan des dossiers borné globalement pour
+                // tout le dépôt, pas par dossier.
+                let mut scan_budget = 5000usize;
+                let mut expanded: Vec<String> = Vec::new();
+                let mut scan_ignored = 0usize;
+                for item in &items {
+                    let (paths, ignored) =
+                        pandia_neuf::launch::expand_dropped_path(
+                            std::path::Path::new(item), &mut scan_budget);
+                    expanded.extend(paths);
+                    scan_ignored += ignored;
+                }
+                let mut plan = pandia_neuf::launch::classify_dropped(expanded);
+                plan.ignored += scan_ignored + batch_dropped;
+                let Some(app) = weak.upgrade() else { return };
+                if plan.media.is_empty() && plan.subtitles.is_empty() {
+                    app.set_notice(
+                        "Rien d'ouvrable dans ce dépôt (ni film, ni sous-titres)".into());
+                    return;
+                }
+                if plan.media.is_empty() {
+                    // Sous-titres seuls : sur le film en cours.
+                    if !app.get_has_media() {
+                        app.set_notice(
+                            "Ouvrez d'abord un film pour y ajouter ces sous-titres".into());
+                        return;
+                    }
+                    let path = current_path.borrow().clone();
+                    let added = match player.borrow().as_ref() {
+                        Some(m) => add_subtitle_files(
+                            m, &track_store, &path, &plan.subtitles),
+                        None => 0,
+                    };
+                    app.set_notice(if added > 0 {
+                        "Sous-titres déposés ajoutés".into()
+                    } else {
+                        "Fichier de sous-titres refusé".into()
+                    });
+                    return;
+                }
+                if !plan.subtitles.is_empty() {
+                    let mut pending = pending_drop_subtitles.borrow_mut();
+                    pending.0.extend(plan.subtitles.iter().cloned());
+                    pending.1 = Some(Instant::now());
+                }
+                if let Some((first, rest)) =
+                    pandia_neuf::launch::split_first(plan.media)
+                {
+                    open_path(std::path::PathBuf::from(first));
+                    queue_items(rest);
+                }
+            })
+        };
+        *flush_slot.borrow_mut() = Some(Rc::downgrade(&flush));
         let weak = app.as_weak();
         app.window().on_winit_window_event(move |_window, event| {
             match event {
@@ -2336,7 +2565,14 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                 }
                 winit::event::WindowEvent::DroppedFile(path) => {
                     if let Some(app) = weak.upgrade() { app.set_drop_hover(false); }
-                    open_path(path.clone());
+                    batch.borrow_mut().push(
+                        path.to_string_lossy().into_owned(),
+                        u64::try_from(boot_drop.elapsed().as_millis()).unwrap_or(u64::MAX));
+                    let flush = flush.clone();
+                    drop_timer.start(slint::TimerMode::SingleShot,
+                        std::time::Duration::from_millis(
+                            pandia_neuf::launch::DROP_BATCH_WINDOW_MS),
+                        move || flush());
                 }
                 _ => {}
             }
@@ -2344,8 +2580,24 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
         });
     }
 
-    if let Some(arg) = std::env::args().nth(1) {
-        open_path(std::path::PathBuf::from(arg));
+    // Lancement façon IINA (« Ouvrir avec », double-clic,
+    // plusieurs fichiers d'un coup) : premier en lecture,
+    // reste en file dans la playlist.
+    // Existence vérifiée avant la borne de 500 : des fichiers
+    // absents ne doivent pas évincer des fichiers valides.
+    let launch: Vec<String> = pandia_neuf::launch::launch_items(
+        std::env::args().skip(1).filter(|item| {
+            pandia_neuf::launch::is_stream_url(item)
+                || std::path::Path::new(item).is_file()
+        }),
+    );
+    if let Some((first, rest)) = pandia_neuf::launch::split_first(launch) {
+        if pandia_neuf::launch::is_stream_url(&first) {
+            app.invoke_open_url(first.into());
+        } else {
+            open_path(std::path::PathBuf::from(first));
+        }
+        queue_items(rest);
     }
 
     eprintln!(

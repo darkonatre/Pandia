@@ -81,3 +81,12 @@ lecture :
 - 17 déc. 2026 soir, aperçu de seek heure + chapitre +
   repères sur la piste (local, non prouvé PC) : **≈ 55 %**
   (visuel 58→60, fonctions 65→68, reste inchangé).
+- 18 déc. 2026, bulle seek prouvée chez Redouane (vidéo
+  23 h 59, heure + chapitre au survol) + ouverture multiple
+  locale (premier joue, reste en playlist) : **≈ 56 %**
+  (fonctions 68→70, lancement 35→40, reste inchangé).
+  Ouverture multiple non prouvée PC.
+- 18 déc. 2026, glisser-déposer complet local (plusieurs
+  fichiers regroupés, dossier trié, sous-titres déposés) :
+  **≈ 57 %** (fonctions 70→72, lancement 40→45, reste
+  inchangé). Non prouvé PC, compté à moitié.

@@ -366,3 +366,56 @@ Cohere 9 · Manus Lite 9,2, aucun bloquant.
 Note du morceau : environ 9,1/10.
 Ressemblance globale ≈ 55 % (inchangée, bulle non
 encore prouvée sur son PC).
+
+## Morceau ouverture multiple (18 déc. 2026, local)
+
+Façon IINA : plusieurs fichiers d'un coup, le premier joue,
+les autres attendent dans la playlist. Logique pure
+`src/launch.rs` (options/vides/non-médias écartés, doublons
+insensibles à la casse écartés, guillemets nettoyés, borne
+500, adresses http/https/rtsp/rtmp), file `queue_items`
+(playlist affichée + playlist mpv en append, doublons et
+fichiers absents écartés, notice « N fichier(s) en file »),
+dialogue « Ouvrir » en sélection multiple, arguments de
+lancement filtrés par existence. Avant : seul le premier
+argument était pris. 164 tests verts, check Windows OK.
+Non prouvé sur le PC de Redouane, aucun push.
+Ressemblance globale ≈ 56 % (fonctions 68→70,
+lancement 35→40).
+Audit conseil scopé morceau : Groq 9 · Manus Lite 9,1,
+aucun bloquant (Gemini 429, rôle transféré à Manus).
+Note du morceau : environ 9,0/10.
+Ressemblance globale ≈ 56 %.
+
+## Morceau glisser-déposer complet (18 déc. 2026, local)
+
+Façon IINA : déposer plusieurs fichiers d'un coup, un
+dossier, ou des sous-titres. Avant, winit livrant un
+événement par fichier, chaque dépôt remplaçait le
+précédent : trois épisodes déposés n'en gardaient qu'un.
+Maintenant le dépôt est regroupé (300 ms de calme, minuteur
+réarmable, référence `Weak` sans cycle) : premier média
+joue, reste en file dans la playlist, doublons écartés.
+Un dossier déposé devient ses médias et sous-titres
+directs, triés naturellement (épisode 2 avant 10), sans
+récursion, fichiers cachés écartés, scan borné
+globalement à 5 000 entrées avec arrêt net. Des
+sous-titres déposés seuls s'ajoutent au film en cours
+(premier sélectionné, suivants en réserve, déjà chargé
+resélectionné sans doublon, choix mémorisé) ; déposés
+avec un film, ils s'appliquent à son chargement, après
+les choix mémorisés, et périment après 60 s sans
+chargement. Dépôt sans rien d'ouvrable ou sous-titres
+sans film : message clair, rien ne casse. Accueil :
+« Glissez des films, un dossier ou des sous-titres ici. »
+170 tests verts, 0 warning,
+`cargo check --target x86_64-pc-windows-gnu --all-targets`
+OK. Non prouvé sur le PC de Redouane, aucun push.
+Ressemblance globale ≈ 57 % (fonctions 70→72,
+lancement 40→45, élément non prouvé compté à moitié).
+Audit conseil scopé morceau : Groq 9 · Manus Lite 10
+plafonné à 9 par honnêteté, aucun bloquant après
+corrections (cycle Rc, budget de scan, ignorés comptés,
+cachés, doublon de sous-titre) ; Gemini/OpenRouter/Z.AI
+429, rôles transférés. Note du morceau : environ 9,0/10.
+Ressemblance globale ≈ 57 %.

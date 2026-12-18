@@ -315,14 +315,15 @@ export component App inherits Window {
         init => { self.focus(); }
         key-pressed(event) => {
             if (root.crop-open) {
-                // Modale rognage : les champs consomment la
-                // frappe avant ce FocusScope ; ce qui arrive
-                // ici est Échap (annule, restauration exacte
-                // côté Rust), Tab/Maj+Tab (champ suivant/
-                // précédent si le champ ne l'a pas pris pour
-                // sa propre traversée) et Entrée hors champ
-                // (applique). Tout le reste est avalé : aucun
-                // raccourci lecteur ne traverse la modale.
+                // Modale rognage, filet seulement : la modale
+                // est hors de ce FocusScope, Échap/Tab sont
+                // gérés sur chaque champ focalisé (voir les
+                // TextInput rognage). Ce qui arrive ici, focus
+                // hors champ, garde le même sens : Échap
+                // annule (restauration exacte côté Rust),
+                // Tab change de champ, Entrée applique.
+                // Tout le reste est avalé : aucun raccourci
+                // lecteur ne traverse la modale.
                 if (event.text == Key.Escape) {
                     root.crop-cancelled();
                 } else if (event.text == Key.Tab || event.text == Key.Backtab) {
@@ -1216,6 +1217,14 @@ export component App inherits Window {
             HorizontalLayout { alignment: center;
                 Rectangle { width: 420px; height: 36px; border-radius: 8px; background: #ffffff14; border-width: 1px; border-color: #3b9bff;
                     url-input2 := TextInput { enabled: root.has-media && root.url-open; x: 10px; width: parent.width - 20px; font-size: 13px; color: white; vertical-alignment: center;
+                        // Hors fs : Échap sur le champ (voir rognage).
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) {
+                                root.url-open = false; fs.focus();
+                                return accept;
+                            }
+                            return reject;
+                        }
                         accepted => { root.url-open = false; root.open-url(self.text); fs.focus(); } } } }
             HorizontalLayout { alignment: center; spacing: 10px;
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #ffffff14;
@@ -1236,6 +1245,14 @@ export component App inherits Window {
             HorizontalLayout { alignment: center;
                 Rectangle { width: 460px; height: 36px; border-radius: 8px; background: #ffffff14; border-width: 1px; border-color: #3b9bff;
                     edit-input := TextInput { enabled: root.text-edit-open; x: 10px; width: parent.width - 20px; text: root.text-edit-value; font-size: 13px; color: white; vertical-alignment: center;
+                        // Hors fs : Échap sur le champ (voir rognage).
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) {
+                                root.text-edit-open = false; fs.focus();
+                                return accept;
+                            }
+                            return reject;
+                        }
                         accepted => { root.text-edit-open = false; root.text-edit-accepted(self.text); fs.focus(); } } } }
             HorizontalLayout { alignment: center; spacing: 10px;
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #ffffff14;
@@ -1286,182 +1303,209 @@ export component App inherits Window {
     // Fondu 200 ms relevé pour le recadrage (theme.rs Crop),
     // coupé = instantané par le réglage Animations. Le fond
     // transparent bloque les clics vidéo sans masquer l'image.
-    Rectangle {
-        opacity: root.crop-open ? 1 : 0;
-        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-        TouchArea { enabled: root.crop-open; }
+    // Capture clavier de la modale : ce FocusScope est
+    // l'ancêtre des champs, capture-key-pressed voit la
+    // touche avant le champ focalisé (chaîne fenêtre ->
+    // élément focalisé). Indispensable : la modale est hors
+    // du FocusScope fs (accueil), une touche rejetée par un
+    // champ ne remonte jamais jusqu'à lui (bug prouvé chez
+    // Redouane le 18 déc. : Échap sans effet dans le
+    // rognage). Échap annule, Tab change de champ, le reste
+    // est rejeté : frappe et Entrée restent aux champs.
+    // Focus hors modale (fs) : la branche rognage de fs
+    // garde le même sens en filet.
+    crop-fs := FocusScope {
+        width: parent.width; height: parent.height;
+        capture-key-pressed(event) => {
+            if (!root.crop-open) { return reject; }
+            if (event.text == Key.Escape) {
+                root.crop-cancelled();
+                return accept;
+            }
+            if (event.text == Key.Tab
+                || event.text == Key.Backtab) {
+                root.crop-tab(event.modifiers.shift);
+                return accept;
+            }
+            return reject;
+        }
         Rectangle {
-            width: min(660px, parent.width - 24px);
-            height: 226px;
-            x: (parent.width - self.width) / 2;
-            y: max(8px, parent.height - self.height - 18px);
-            border-radius: 14px;
-            background: #10141cd9;
-            border-width: 1px; border-color: #ffffff2e;
+            opacity: root.crop-open ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             TouchArea { enabled: root.crop-open; }
-            VerticalLayout {
-                x: 16px; y: 16px;
-                width: parent.width - 32px; height: parent.height - 32px;
-                spacing: 10px;
-                HorizontalLayout { height: 28px; spacing: 10px;
-                    Text { text: "Rognage personnalisé"; font-size: 14px;
-                           font-weight: 700; color: white; vertical-alignment: center; }
-                    Rectangle { horizontal-stretch: 1; }
-                    // Bascule d'unité % / px (conversion côté
-                    // Rust, champs invalides = pas de bascule).
-                    HorizontalLayout { spacing: 4px;
-                        Rectangle { width: 44px; height: 28px; border-radius: 8px;
-                            background: !root.crop-unit-px ? #3b9bff
-                                : crop-pct-touch.has-hover ? #ffffff26 : #ffffff14;
-                            animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { text: "%"; color: white; font-size: 13px; font-weight: 600;
-                                   horizontal-alignment: center; vertical-alignment: center; }
-                            crop-pct-touch := TouchArea { enabled: root.crop-open;
-                                clicked => { root.crop-unit(false, crop-left-input.text,
-                                    crop-right-input.text, crop-top-input.text,
-                                    crop-bottom-input.text); if (root.crop-focus == 0) { crop-left-input.focus(); } else if (root.crop-focus == 1) { crop-right-input.focus(); } else if (root.crop-focus == 2) { crop-top-input.focus(); } else { crop-bottom-input.focus(); } } } }
-                        Rectangle { width: 44px; height: 28px; border-radius: 8px;
-                            background: root.crop-unit-px ? #3b9bff
-                                : crop-px-touch.has-hover ? #ffffff26 : #ffffff14;
-                            animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { text: "px"; color: white; font-size: 13px; font-weight: 600;
-                                   horizontal-alignment: center; vertical-alignment: center; }
-                            crop-px-touch := TouchArea { enabled: root.crop-open;
-                                clicked => { root.crop-unit(true, crop-left-input.text,
-                                    crop-right-input.text, crop-top-input.text,
-                                    crop-bottom-input.text); if (root.crop-focus == 0) { crop-left-input.focus(); } else if (root.crop-focus == 1) { crop-right-input.focus(); } else if (root.crop-focus == 2) { crop-top-input.focus(); } else { crop-bottom-input.focus(); } } } }
+            Rectangle {
+                width: min(660px, parent.width - 24px);
+                height: 226px;
+                x: (parent.width - self.width) / 2;
+                y: max(8px, parent.height - self.height - 18px);
+                border-radius: 14px;
+                background: #10141cd9;
+                border-width: 1px; border-color: #ffffff2e;
+                TouchArea { enabled: root.crop-open; }
+                VerticalLayout {
+                    x: 16px; y: 16px;
+                    width: parent.width - 32px; height: parent.height - 32px;
+                    spacing: 10px;
+                    HorizontalLayout { height: 28px; spacing: 10px;
+                        Text { text: "Rognage personnalisé"; font-size: 14px;
+                               font-weight: 700; color: white; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
+                        // Bascule d'unité % / px (conversion côté
+                        // Rust, champs invalides = pas de bascule).
+                        HorizontalLayout { spacing: 4px;
+                            Rectangle { width: 44px; height: 28px; border-radius: 8px;
+                                background: !root.crop-unit-px ? #3b9bff
+                                    : crop-pct-touch.has-hover ? #ffffff26 : #ffffff14;
+                                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                                Text { text: "%"; color: white; font-size: 13px; font-weight: 600;
+                                       horizontal-alignment: center; vertical-alignment: center; }
+                                crop-pct-touch := TouchArea { enabled: root.crop-open;
+                                    clicked => { root.crop-unit(false, crop-left-input.text,
+                                        crop-right-input.text, crop-top-input.text,
+                                        crop-bottom-input.text); if (root.crop-focus == 0) { crop-left-input.focus(); } else if (root.crop-focus == 1) { crop-right-input.focus(); } else if (root.crop-focus == 2) { crop-top-input.focus(); } else { crop-bottom-input.focus(); } } } }
+                            Rectangle { width: 44px; height: 28px; border-radius: 8px;
+                                background: root.crop-unit-px ? #3b9bff
+                                    : crop-px-touch.has-hover ? #ffffff26 : #ffffff14;
+                                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                                Text { text: "px"; color: white; font-size: 13px; font-weight: 600;
+                                       horizontal-alignment: center; vertical-alignment: center; }
+                                crop-px-touch := TouchArea { enabled: root.crop-open;
+                                    clicked => { root.crop-unit(true, crop-left-input.text,
+                                        crop-right-input.text, crop-top-input.text,
+                                        crop-bottom-input.text); if (root.crop-focus == 0) { crop-left-input.focus(); } else if (root.crop-focus == 1) { crop-right-input.focus(); } else if (root.crop-focus == 2) { crop-top-input.focus(); } else { crop-bottom-input.focus(); } } } }
+                        }
                     }
-                }
-                Text {
-                    height: 18px;
-                    text: root.crop-error != "" ? root.crop-error : root.crop-info;
-                    font-size: 12px;
-                    color: root.crop-error != "" ? #ff5a76 : #93a3b8;
-                    horizontal-alignment: center; vertical-alignment: center;
-                    overflow: elide;
-                }
-                HorizontalLayout { spacing: 10px;
-                    VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                        Text { text: root.crop-unit-px ? "Gauche (px)" : "Gauche (%)";
-                               font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
-                        Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
-                            border-width: 1px;
-                            border-color: root.crop-focus == 0 ? #3b9bff : #ffffff2e;
-                            animate border-color { duration: root.controls-dur; easing: ease-in-out; }
-                            crop-left-input := TextInput {
-                                enabled: root.crop-open;
-                                text <=> root.crop-left;
-                                font-size: 13px; color: white;
-                                horizontal-alignment: center; vertical-alignment: center;
-                                edited => { root.crop-preview(crop-left-input.text,
+                    Text {
+                        height: 18px;
+                        text: root.crop-error != "" ? root.crop-error : root.crop-info;
+                        font-size: 12px;
+                        color: root.crop-error != "" ? #ff5a76 : #93a3b8;
+                        horizontal-alignment: center; vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    HorizontalLayout { spacing: 10px;
+                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
+                            Text { text: root.crop-unit-px ? "Gauche (px)" : "Gauche (%)";
+                                   font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
+                            Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
+                                border-width: 1px;
+                                border-color: root.crop-focus == 0 ? #3b9bff : #ffffff2e;
+                                animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+                                crop-left-input := TextInput {
+                                    enabled: root.crop-open;
+                                    text <=> root.crop-left;
+                                    font-size: 13px; color: white;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                    edited => { root.crop-preview(crop-left-input.text,
+                                        crop-right-input.text, crop-top-input.text,
+                                        crop-bottom-input.text); }
+                                    accepted => { root.crop-apply(crop-left-input.text,
+                                        crop-right-input.text, crop-top-input.text,
+                                        crop-bottom-input.text); }
+                                    changed has-focus => {
+                                        if (self.has-focus) { root.crop-focus = 0; }
+                                    }
+                                } } }
+                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
+                            Text { text: root.crop-unit-px ? "Droite (px)" : "Droite (%)";
+                                   font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
+                            Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
+                                border-width: 1px;
+                                border-color: root.crop-focus == 1 ? #3b9bff : #ffffff2e;
+                                animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+                                crop-right-input := TextInput {
+                                    enabled: root.crop-open;
+                                    text <=> root.crop-right;
+                                    font-size: 13px; color: white;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                    edited => { root.crop-preview(crop-left-input.text,
+                                        crop-right-input.text, crop-top-input.text,
+                                        crop-bottom-input.text); }
+                                    accepted => { root.crop-apply(crop-left-input.text,
+                                        crop-right-input.text, crop-top-input.text,
+                                        crop-bottom-input.text); }
+                                    changed has-focus => {
+                                        if (self.has-focus) { root.crop-focus = 1; }
+                                    }
+                                } } }
+                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
+                            Text { text: root.crop-unit-px ? "Haut (px)" : "Haut (%)";
+                                   font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
+                            Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
+                                border-width: 1px;
+                                border-color: root.crop-focus == 2 ? #3b9bff : #ffffff2e;
+                                animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+                                crop-top-input := TextInput {
+                                    enabled: root.crop-open;
+                                    text <=> root.crop-top;
+                                    font-size: 13px; color: white;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                    edited => { root.crop-preview(crop-left-input.text,
+                                        crop-right-input.text, crop-top-input.text,
+                                        crop-bottom-input.text); }
+                                    accepted => { root.crop-apply(crop-left-input.text,
+                                        crop-right-input.text, crop-top-input.text,
+                                        crop-bottom-input.text); }
+                                    changed has-focus => {
+                                        if (self.has-focus) { root.crop-focus = 2; }
+                                    }
+                                } } }
+                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
+                            Text { text: root.crop-unit-px ? "Bas (px)" : "Bas (%)";
+                                   font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
+                            Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
+                                border-width: 1px;
+                                border-color: root.crop-focus == 3 ? #3b9bff : #ffffff2e;
+                                animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+                                crop-bottom-input := TextInput {
+                                    enabled: root.crop-open;
+                                    text <=> root.crop-bottom;
+                                    font-size: 13px; color: white;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                    edited => { root.crop-preview(crop-left-input.text,
+                                        crop-right-input.text, crop-top-input.text,
+                                        crop-bottom-input.text); }
+                                    accepted => { root.crop-apply(crop-left-input.text,
+                                        crop-right-input.text, crop-top-input.text,
+                                        crop-bottom-input.text); }
+                                    changed has-focus => {
+                                        if (self.has-focus) { root.crop-focus = 3; }
+                                    }
+                                } } }
+                    }
+                    HorizontalLayout { height: 32px; spacing: 10px;
+                        Rectangle { width: 130px; height: 32px; border-radius: 8px;
+                            background: crop-reset-touch.has-hover ? #ffffff26 : #ffffff14;
+                            animate background { duration: root.controls-dur; easing: ease-in-out; }
+                            Text { text: "Réinitialiser"; color: white; font-size: 13px;
+                                   horizontal-alignment: center; vertical-alignment: center; }
+                            crop-reset-touch := TouchArea { enabled: root.crop-open;
+                                clicked => { root.crop-reset(); if (root.crop-focus == 0) { crop-left-input.focus(); } else if (root.crop-focus == 1) { crop-right-input.focus(); } else if (root.crop-focus == 2) { crop-top-input.focus(); } else { crop-bottom-input.focus(); } } } }
+                        Rectangle { horizontal-stretch: 1; }
+                        Rectangle { width: 110px; height: 32px; border-radius: 8px;
+                            background: crop-cancel-touch.has-hover ? #ffffff26 : #ffffff14;
+                            animate background { duration: root.controls-dur; easing: ease-in-out; }
+                            Text { text: "Annuler"; color: white; font-size: 13px;
+                                   horizontal-alignment: center; vertical-alignment: center; }
+                            crop-cancel-touch := TouchArea { enabled: root.crop-open;
+                                clicked => { root.crop-cancelled(); } } }
+                        Rectangle { width: 120px; height: 32px; border-radius: 8px;
+                            background: crop-apply-touch.pressed ? #2f86e0 : #3b9bff;
+                            animate background { duration: root.controls-dur; easing: ease-in-out; }
+                            Text { text: "Appliquer"; color: white; font-size: 13px; font-weight: 600;
+                                   horizontal-alignment: center; vertical-alignment: center; }
+                            crop-apply-touch := TouchArea { enabled: root.crop-open;
+                                clicked => { root.crop-apply(crop-left-input.text,
                                     crop-right-input.text, crop-top-input.text,
-                                    crop-bottom-input.text); }
-                                accepted => { root.crop-apply(crop-left-input.text,
-                                    crop-right-input.text, crop-top-input.text,
-                                    crop-bottom-input.text); }
-                                changed has-focus => {
-                                    if (self.has-focus) { root.crop-focus = 0; }
-                                }
-                            } } }
-                    VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                        Text { text: root.crop-unit-px ? "Droite (px)" : "Droite (%)";
-                               font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
-                        Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
-                            border-width: 1px;
-                            border-color: root.crop-focus == 1 ? #3b9bff : #ffffff2e;
-                            animate border-color { duration: root.controls-dur; easing: ease-in-out; }
-                            crop-right-input := TextInput {
-                                enabled: root.crop-open;
-                                text <=> root.crop-right;
-                                font-size: 13px; color: white;
-                                horizontal-alignment: center; vertical-alignment: center;
-                                edited => { root.crop-preview(crop-left-input.text,
-                                    crop-right-input.text, crop-top-input.text,
-                                    crop-bottom-input.text); }
-                                accepted => { root.crop-apply(crop-left-input.text,
-                                    crop-right-input.text, crop-top-input.text,
-                                    crop-bottom-input.text); }
-                                changed has-focus => {
-                                    if (self.has-focus) { root.crop-focus = 1; }
-                                }
-                            } } }
-                    VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                        Text { text: root.crop-unit-px ? "Haut (px)" : "Haut (%)";
-                               font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
-                        Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
-                            border-width: 1px;
-                            border-color: root.crop-focus == 2 ? #3b9bff : #ffffff2e;
-                            animate border-color { duration: root.controls-dur; easing: ease-in-out; }
-                            crop-top-input := TextInput {
-                                enabled: root.crop-open;
-                                text <=> root.crop-top;
-                                font-size: 13px; color: white;
-                                horizontal-alignment: center; vertical-alignment: center;
-                                edited => { root.crop-preview(crop-left-input.text,
-                                    crop-right-input.text, crop-top-input.text,
-                                    crop-bottom-input.text); }
-                                accepted => { root.crop-apply(crop-left-input.text,
-                                    crop-right-input.text, crop-top-input.text,
-                                    crop-bottom-input.text); }
-                                changed has-focus => {
-                                    if (self.has-focus) { root.crop-focus = 2; }
-                                }
-                            } } }
-                    VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                        Text { text: root.crop-unit-px ? "Bas (px)" : "Bas (%)";
-                               font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
-                        Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
-                            border-width: 1px;
-                            border-color: root.crop-focus == 3 ? #3b9bff : #ffffff2e;
-                            animate border-color { duration: root.controls-dur; easing: ease-in-out; }
-                            crop-bottom-input := TextInput {
-                                enabled: root.crop-open;
-                                text <=> root.crop-bottom;
-                                font-size: 13px; color: white;
-                                horizontal-alignment: center; vertical-alignment: center;
-                                edited => { root.crop-preview(crop-left-input.text,
-                                    crop-right-input.text, crop-top-input.text,
-                                    crop-bottom-input.text); }
-                                accepted => { root.crop-apply(crop-left-input.text,
-                                    crop-right-input.text, crop-top-input.text,
-                                    crop-bottom-input.text); }
-                                changed has-focus => {
-                                    if (self.has-focus) { root.crop-focus = 3; }
-                                }
-                            } } }
-                }
-                HorizontalLayout { height: 32px; spacing: 10px;
-                    Rectangle { width: 130px; height: 32px; border-radius: 8px;
-                        background: crop-reset-touch.has-hover ? #ffffff26 : #ffffff14;
-                        animate background { duration: root.controls-dur; easing: ease-in-out; }
-                        Text { text: "Réinitialiser"; color: white; font-size: 13px;
-                               horizontal-alignment: center; vertical-alignment: center; }
-                        crop-reset-touch := TouchArea { enabled: root.crop-open;
-                            clicked => { root.crop-reset(); if (root.crop-focus == 0) { crop-left-input.focus(); } else if (root.crop-focus == 1) { crop-right-input.focus(); } else if (root.crop-focus == 2) { crop-top-input.focus(); } else { crop-bottom-input.focus(); } } } }
-                    Rectangle { horizontal-stretch: 1; }
-                    Rectangle { width: 110px; height: 32px; border-radius: 8px;
-                        background: crop-cancel-touch.has-hover ? #ffffff26 : #ffffff14;
-                        animate background { duration: root.controls-dur; easing: ease-in-out; }
-                        Text { text: "Annuler"; color: white; font-size: 13px;
-                               horizontal-alignment: center; vertical-alignment: center; }
-                        crop-cancel-touch := TouchArea { enabled: root.crop-open;
-                            clicked => { root.crop-cancelled(); } } }
-                    Rectangle { width: 120px; height: 32px; border-radius: 8px;
-                        background: crop-apply-touch.pressed ? #2f86e0 : #3b9bff;
-                        animate background { duration: root.controls-dur; easing: ease-in-out; }
-                        Text { text: "Appliquer"; color: white; font-size: 13px; font-weight: 600;
-                               horizontal-alignment: center; vertical-alignment: center; }
-                        crop-apply-touch := TouchArea { enabled: root.crop-open;
-                            clicked => { root.crop-apply(crop-left-input.text,
-                                crop-right-input.text, crop-top-input.text,
-                                crop-bottom-input.text); } } }
-                }
-                Text {
-                    height: 14px;
-                    text: "Aperçu en direct · Tab : champ suivant · Entrée : appliquer · Échap : annuler";
-                    font-size: 11px; color: #93a3b8;
-                    horizontal-alignment: center; vertical-alignment: center;
-                    overflow: elide;
+                                    crop-bottom-input.text); } } }
+                    }
+                    Text {
+                        height: 14px;
+                        text: "Aperçu en direct · Tab : champ suivant · Entrée : appliquer · Échap : annuler";
+                        font-size: 11px; color: #93a3b8;
+                        horizontal-alignment: center; vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
             }
         }

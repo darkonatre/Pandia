@@ -1052,7 +1052,16 @@ lues dans `video-params/w|h` (avant rognage), replis
 change pendant l'édition, les % se réinterprètent sur la
 nouvelle image et les px sont revalidés contre elle.
 
-289 tests verts (279 bibliothèque + 10 binaire ;
+Correctif du 18 déc. après test chez Redouane : Échap
+ne fermait pas l'éditeur (la modale est hors du
+FocusScope d'accueil, la touche rejetée par un champ ne
+lui remontait jamais). La modale vit maintenant dans son
+propre FocusScope ancêtre des champs, capture Échap/Tab
+avant le champ focalisé ; même Échap ajouté sur les
+champs adresse/édition, hors FocusScope eux aussi, et
+Annuler ferme toujours même si la session a disparu.
+
+290 tests verts (279 bibliothèque + 11 binaire ;
 21 nouveaux : 20 sur le modèle pur — analyse NaN/infini/
 négatif, rectangles % et px, arrondi pair, image vide
 refusée à 16 px près, classement/restauration exacte,

@@ -3418,7 +3418,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let crop_session = crop_session.clone();
         app.on_crop_cancelled(move || {
             let Some(app) = weak.upgrade() else { return };
-            let Some(session) = crop_session.borrow_mut().take() else { return };
+            // Session déjà partie : fermer quand même, jamais
+            // un éditeur coincé ouvert sur Échap/Annuler.
+            let Some(session) = crop_session.borrow_mut().take() else {
+                app.set_crop_error("".into());
+                app.set_crop_open(false);
+                return;
+            };
             let edited = session.edited();
             let restored = set_video_crop(&player, &session.cancel());
             app.set_crop_error("".into());
@@ -4477,6 +4483,51 @@ mod tests {
         }
     }
 
+    #[test]
+    fn echap_rognage_capture_par_le_focus_scope_de_la_modale() {
+        // Régression prouvée chez Redouane le 18 déc. :
+        // Échap ne fermait pas l'éditeur de rognage. Cause :
+        // la modale est hors du FocusScope fs (accueil), une
+        // touche rejetée par le TextInput focalisé ne remonte
+        // jamais jusqu'à lui. La modale vit donc dans son
+        // propre FocusScope ancêtre des champs, dont
+        // capture-key-pressed voit Échap/Tab avant le champ
+        // focalisé, quel qu'il soit ; le reste est rejeté
+        // (frappe et Entrée restent aux champs). Même cause
+        // latente corrigée sur les champs adresse/édition,
+        // hors fs eux aussi : Échap sur le champ.
+        let ui = include_str!("../ui/app.slint");
+        let debut = ui.find("crop-fs := FocusScope").expect("capture rognage");
+        let zone = &ui[debut..debut + 900.min(ui.len() - debut)];
+        for requis in ["capture-key-pressed(event)",
+                       "if (!root.crop-open) { return reject; }",
+                       "event.text == Key.Escape",
+                       "root.crop-cancelled()",
+                       "root.crop-tab(event.modifiers.shift)",
+                       "return reject;"] {
+            assert!(zone.contains(requis), "capture rognage incomplète : {requis}");
+        }
+        // La capture enveloppe bien les quatre champs.
+        for champ in ["crop-left-input :=", "crop-right-input :=",
+                      "crop-top-input :=", "crop-bottom-input :="] {
+            let pos = ui.find(champ).expect("champ rognage");
+            assert!(pos > debut, "{champ} hors capture rognage");
+        }
+        for champ in ["url-input2 :=", "edit-input :="] {
+            let pos = ui.find(champ).expect("champ saisie");
+            let zone = &ui[pos..pos + 900.min(ui.len() - pos)];
+            assert!(zone.contains("event.text == Key.Escape"),
+                    "Échap absent sur {champ}");
+        }
+        // Annuler ferme toujours, même session déjà partie.
+        let main = include_str!("main.rs");
+        let debut = main.find("app.on_crop_cancelled").expect("annulation rognage");
+        let zone = &main[debut..debut + 1200.min(main.len() - debut)];
+        assert!(zone.contains("app.set_crop_open(false);"),
+                "fermeture annulation absente");
+        assert!(!zone.contains(concat!("take() else { ", "return };")),
+                "annulation coincée si session absente");
+    }
     #[test]
     fn survol_seek_libre_passe_par_changed_mouse_x() {
         // Régression vidéo du 17 déc. : bulle invisible au

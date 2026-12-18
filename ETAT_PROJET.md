@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — correctif Échap rognage 9,0/10 poussé pour test, 18 décembre 2026 13 h 45
+
+- **Note du morceau : 9,0/10** (conseil après renforcement, aucun bloquant). **Ressemblance globale IINA : environ 67 %** (inchangée, réparation du morceau rognage déjà compté).
+- Rognage personnalisé prouvé chez Redouane le 18 décembre vers 13 h 37 (10 gauche/droite, image rognée en direct), mais défaut réel signalé à 13 h 38 : Échap au clavier sans effet. Cause : la modale est hors du FocusScope d'accueil, la touche rejetée par le champ focalisé ne lui remontait jamais ; Tab mort pour la même raison.
+- Correctif : la modale vit dans son propre FocusScope ancêtre des champs, capture Échap/Tab avant le champ focalisé ; Échap annule avec restauration exacte, frappe et Entrée restent aux champs ; même Échap ajouté sur les champs adresse/édition ; Annuler ferme toujours, même si la session a disparu ; test de garde anti-régression ajouté.
+- **290 tests verts, contrôle Windows OK. Preuve PC en attente.** Push autorisé 18 décembre 13 h 45, tête avant `b6186f28d46c4fe99fe68dc9cccbc2bbddc5d630` vérifiée. Ancien intact, aucune suppression. Test : film, menu Vidéo > Rognage > Personnalisé…, taper 10 dans Gauche et Droite, puis Échap au clavier, l'éditeur se ferme et l'image revient exactement comme avant.
+
 ## Lecteur neuf — rognage personnalisé 9,0/10 poussé pour test, 18 décembre 2026 13 h 28
 
 - **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 67 %.**

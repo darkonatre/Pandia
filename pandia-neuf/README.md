@@ -1911,3 +1911,59 @@ morceau : **9,0/10**, aucun bloquant. Ressemblance
 globale ≈ 73 % inchangée à l'arrondi (calcul dans
 `RESSEMBLANCE_IINA.md`). Aucun push par ce morceau,
 ancien Pandia intact, bleu et panda détouré inchangés.
+
+## Carte À propos façon IINA (18 déc. 2026 soir)
+
+Pandia > À propos de Pandia : fini la simple notice, vraie
+carte modale centrée (400 × k max, fond translucide, panda
+détouré 84 px, nom Pandia, version en bleu `#3b9bff`,
+accroche, séparateur, crédits, note d'honnêteté, bouton
+Fermer bleu). La version est la vraie version du
+`Cargo.toml`, lue par `env!("CARGO_PKG_VERSION")` dans le
+module pur `about.rs` et publiée à l'interface : plus aucun
+numéro recopié en dur, ni dans la carte, ni dans la ligne
+d'accueil « Neuf … — façon IINA 1.5.2 » (composée par le
+même module, dans la langue courante), ni dans le
+diagnostic copié. Crédits honnêtes dans les deux langues :
+moteur libmpv (mpv), interface Slint, langage Rust,
+référence de design IINA 1.5.2 ; la note dit la
+réimplémentation indépendante, aucun code ni asset
+Apple/IINA repris, glyphes redessinés, seuls le bleu Pandia
+et le panda détouré gardés.
+
+Fermeture : Échap, Entrée, clic hors carte (sans pause) ou
+bouton Fermer ; clic dans la carte bloqué. Contenu défilant
+(molette, flèches) si la fenêtre est petite — carré musique
+300 compris — bouton Fermer toujours visible ; fondu
+200 ms coupé par le réglage Animations (instantané). Même
+garde modale que l'inspecteur (leçon clics du 18 déc.) :
+FocusScope ancêtre capturant le clavier, `visible` retardé
+après le fondu, `enabled` gaté partout, jamais opacity 0
+seule, fermée totalement inerte ; aucun raccourci lecteur
+ne traverse. Exclusion mutuelle dans les deux sens : la
+carte ne s'ouvre pas par-dessus rognage/delogo/inspecteur/
+corbeille/édition/adresse (logique pure
+`about::OtherModals`), et inspecteur/rognage/delogo ne
+s'ouvrent pas sous elle ; auto-masquage OSC suspendu carte
+ouverte. Limites honnêtes : carte modale dans la fenêtre,
+pas une fenêtre système séparée comme IINA ; pas de notes
+de version ni de liens licences ; carte sombre comme
+l'inspecteur, thème clair non décliné.
+
+395 tests verts (378 bibliothèque + 17 binaire ; 5
+nouveaux : 4 module pur à propos — version relue dans
+`Cargo.toml`, ligne d'accueil composée, crédits honnêtes
+FR/EN, exclusion de chaque autre modale — et 1 garde
+source modale inerte/dispatch/aucune version recopiée ;
+garde panda passée de 3 à 4 usages, même image détourée),
+0 warning, `cargo check --target x86_64-pc-windows-gnu
+--all-targets` OK. Non prouvé sur le PC de Redouane :
+carte à l'écran depuis l'accueil et en lecture, Échap,
+clic hors carte, défilement en petite fenêtre, clics
+vivants après fermeture. Audit conseil : Manus Lite 10 plafonné à 9, OpenRouter 9,
+défauts Groq/Cohere vérifiés faux dans le code, Gemini
+429 rôle transféré. Note du morceau : **9,0/10**,
+aucun bloquant. Ressemblance globale
+≈ 73 % inchangée à l'arrondi prudent (calcul dans
+`RESSEMBLANCE_IINA.md`). Push groupé automatisé autorisé si note au moins 9/10, ancien
+Pandia intact, bleu et panda détouré inchangés.

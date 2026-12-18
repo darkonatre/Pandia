@@ -711,6 +711,7 @@ fn toggle_inspector(
     }
     if app.get_crop_open()
         || app.get_delogo_open()
+        || app.get_about_open()
         || app.get_delete_open()
         || app.get_text_edit_open()
         || app.get_url_open()
@@ -734,6 +735,41 @@ fn toggle_inspector(
     };
     publish_inspector(app, &snapshot);
     app.set_inspector_open(true);
+}
+
+/// Pandia > À propos de Pandia : vraie carte façon IINA
+/// (about.rs), plus la simple notice. Revérifié à l'appel :
+/// déjà ouverte = rien (le menu est de toute façon bloqué
+/// par la modale), jamais par-dessus une autre modale.
+/// Le contenu est publié dans la langue courante à chaque
+/// ouverture, la version vient de CARGO_PKG_VERSION.
+fn open_about(app: &App) {
+    if app.get_about_open() {
+        return;
+    }
+    let others = pandia_neuf::about::OtherModals {
+        crop: app.get_crop_open(),
+        delogo: app.get_delogo_open(),
+        inspector: app.get_inspector_open(),
+        delete: app.get_delete_open(),
+        text_edit: app.get_text_edit_open(),
+        url: app.get_url_open(),
+    };
+    if !others.can_open_about() {
+        // Déjà une modale ouverte : rien à ouvrir par-dessus.
+        return;
+    }
+    let content = pandia_neuf::about::content(app.get_lang_en());
+    app.set_about_tagline(content.tagline.into());
+    app.set_about_lines(slint::ModelRc::new(slint::VecModel::from(
+        content
+            .lines
+            .into_iter()
+            .map(slint::SharedString::from)
+            .collect::<Vec<_>>(),
+    )));
+    app.set_about_note(content.note.into());
+    app.set_about_open(true);
 }
 
 /// Demande une taille à la fenêtre en la signalant au
@@ -2063,6 +2099,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     app.set_osc_position(osc_pos);
     app.set_hide_cursor(hide_cursor);
     app.set_lang_en(lang_en);
+    app.set_home_line(pandia_neuf::about::home_line(lang_en).into());
     app.set_sidebar_w(sidebar_w);
     osc_delay_ms.set(osc_delay);
     shortcuts.set(CustomShortcuts::from_specs(
@@ -2170,6 +2207,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Rc::new(RefCell::new((Vec::new(), None)));
 
     let app = App::new()?;
+    // Version réelle (Cargo.toml) pour la carte À propos :
+    // source unique, aucun numéro recopié dans l'interface.
+    app.set_app_version(pandia_neuf::about::version().into());
     // Accueil IINA : petite fenêtre 560x440, pas un plein écran.
     app.window().set_size(slint::LogicalSize::new(
         pandia_neuf::layout::WELCOME_W,
@@ -3072,6 +3112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && !app.get_url_open() && !app.get_text_edit_open()
                 && !app.get_delete_open() && !app.get_crop_open()
                 && !app.get_delogo_open() && !app.get_inspector_open()
+                && !app.get_about_open()
                 && Instant::now() > deadline {
                 app.set_osc_visible(false);
             } else if has_media {
@@ -4802,8 +4843,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Some(MenuActionClass::Branchee) => match id.as_str() {
                     // Pandia
-                    "pandia.a_propos" => app.set_notice(
-                        "Pandia neuf 0.1.0 — façon IINA 1.5.2, bleu Pandia + panda".into()),
+                    "pandia.a_propos" => open_about(&app),
                     "pandia.preferences" => {
                         app.set_panel(4); app.set_panel_tab(0); refresh();
                     }
@@ -5206,7 +5246,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // l'ouverture : l'image ne saute pas,
                         // les champs partent du rognage
                         // courant (ratio converti en marges).
-                        if app.get_crop_open() || app.get_delogo_open() || app.get_inspector_open() {
+                        if app.get_crop_open() || app.get_delogo_open() || app.get_inspector_open() || app.get_about_open() {
                             // Déjà un éditeur ouvert : rien à rouvrir.
                         } else if !state.borrow().has_media || app.get_audio_only() {
                             app.set_notice(
@@ -5257,7 +5297,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // l'image ne saute pas, les champs
                         // partent du delogo courant ou de la
                         // zone par défaut haut-droite.
-                        if app.get_delogo_open() || app.get_crop_open() || app.get_inspector_open() {
+                        if app.get_delogo_open() || app.get_crop_open() || app.get_inspector_open() || app.get_about_open() {
                             // Déjà un éditeur ouvert : rien à rouvrir.
                         } else if !state.borrow().has_media || app.get_audio_only() {
                             app.set_notice(
@@ -5477,7 +5517,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus, flèches + Entrée, Échap retour".into()),
                     "aide.diagnostic" => {
                         let diagnostic = format!(
-                            "Pandia neuf 0.1.0 ({})\n{}",
+                            "Pandia neuf {} ({})\n{}",
+                            pandia_neuf::about::version(),
                             std::env::consts::OS,
                             app.get_metrics_line());
                         if copy_to_clipboard(&diagnostic) {
@@ -5502,6 +5543,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // faux côté interface ; le rafraîchissement par seconde
     // de la minuterie s'arrête de lui-même.
     app.on_inspector_closed(|| {});
+    // Carte À propos fermée depuis l'interface (Échap,
+    // Entrée, clic hors carte, Fermer) : rien à restaurer,
+    // l'état vit dans la propriété about-open déjà repassée
+    // à faux côté interface.
+    app.on_about_closed(|| {});
     // Confirmation corbeille : annulation sans aucun effet
     // (le candidat figé est simplement oublié, la lecture
     // n'a jamais été touchée).
@@ -7272,6 +7318,82 @@ mod tests {
         assert!(!main.contains(
             "\"inspector\" => app.set_notice"),
             "stub notice Ctrl+I revenu");
+    }
+
+    #[test]
+    fn a_propos_vraie_carte_et_modale_inerte_fermee() {
+        // Pandia > À propos : vraie carte façon IINA, plus
+        // la simple notice. Même garde modale que
+        // l'inspecteur (leçon clics du 18 déc.) — FocusScope
+        // ancêtre capturant Échap/Entrée, visible retardé
+        // après fondu, enabled gaté partout, jamais opacity
+        // 0 seule ; clic hors carte et Fermer ferment, clic
+        // dans la carte bloqué ; fondu coupé par le réglage
+        // Animations (controls-dur, aucune durée littérale).
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        let debut = ui.find("about-fs := FocusScope")
+            .expect("capture à propos");
+        let zone = &ui[debut..];
+        for requis in [
+            "visible: root.about-shown;",
+            "enabled: root.about-open;",
+            "capture-key-pressed(event)",
+            "if (!root.about-open) { return reject; }",
+            "event.text == Key.Escape || event.text == Key.Return",
+            "root.about-closed();",
+            "interactive: root.about-open;",
+            "color: #3b9bff;",
+            "animate opacity { duration: root.controls-dur;",
+            "../../rust/assets/panda_transparent.png",
+            "\"Version \" + root.app-version",
+        ] {
+            assert!(zone.contains(requis),
+                    "à propos non inerte/capture incomplète : {requis}");
+        }
+        // Toutes les zones tactiles de la carte sont gatées :
+        // fond, carte, bouton Fermer (3 zones, aucune libre).
+        assert_eq!(zone.matches("TouchArea { enabled: root.about-open;")
+            .count()
+            + zone.matches("enabled: root.about-open;\n                                clicked")
+            .count(), 3, "zone à propos non gatée");
+        for requis in [
+            "about-hide-timer",
+            "if (!root.about-open) { root.about-shown = false; }",
+            "callback about-closed();",
+            "if (root.about-open) {",
+            "text: root.home-line;",
+        ] {
+            assert!(ui.contains(requis), "garde à propos absente : {requis}");
+        }
+        // Dispatch réel, contenu publié depuis le module pur,
+        // exclusion mutuelle dans les deux sens (ouverture
+        // gardée par OtherModals, inspecteur/rognage/delogo
+        // et auto-masquage OSC gardés par about-open), et
+        // plus aucun stub notice ni numéro de version recopié
+        // en dur dans le binaire ou l'interface.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for requis in [
+            "\"pandia.a_propos\" => open_about(&app),",
+            "fn open_about(app: &App)",
+            "pandia_neuf::about::OtherModals",
+            "can_open_about()",
+            "app.set_app_version(pandia_neuf::about::version().into());",
+            "app.set_home_line(pandia_neuf::about::home_line(lang_en).into());",
+            "app.on_about_closed(",
+            "|| app.get_about_open()",
+            "&& !app.get_about_open()",
+        ] {
+            assert!(main.contains(requis),
+                    "branchement à propos absent : {requis}");
+        }
+        assert!(!main.contains(
+            "\"pandia.a_propos\" => app.set_notice"),
+            "stub notice à propos revenu");
+        let version_figee = concat!("0.1", ".0");
+        assert!(!main.contains(version_figee),
+                "version recopiée en dur dans main.rs");
+        assert!(!ui.contains(version_figee),
+                "version recopiée en dur dans app.slint");
     }
 
     #[test]

@@ -186,8 +186,10 @@ mod tests {
         // Régression vécue chez Redouane 18 déc. : ../assets/panda.png
         // existait en local Muse, jamais poussé, compilation cassée
         // chez lui. Le panda détouré vit dans rust/assets du dépôt.
+        // Quatre usages : accueil, audio/musique, inspecteur,
+        // carte À propos — tous la même image détourée.
         assert!(!UI.contains("../assets/panda.png"));
-        assert_eq!(UI.matches("../../rust/assets/panda_transparent.png").count(), 3);
+        assert_eq!(UI.matches("../../rust/assets/panda_transparent.png").count(), 4);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Fondations du lecteur neuf Pandia façon IINA.
 //! Prototype 0B : composition vidéo libmpv sous Slint.
 
+pub mod about;
 pub mod actions;
 pub mod aspect_lock;
 pub mod custom_crop;

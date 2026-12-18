@@ -53,7 +53,8 @@ lecture :
    écran de progression panda bleu, fermeture fiable,
    rollback — reprendre le protocole prouvé de l'ancien
    Pandia, canal séparé tant que le neuf n'est pas stable.
-4. À propos / version / notes de version façon IINA.
+4. À propos / version façon IINA (carte modale faite le
+   18 déc. 2026 soir, locale) ; notes de version à construire.
 
 ## Historique des % annoncés
 
@@ -440,3 +441,27 @@ lecture :
   La moitié restante du glisser et celles des morceaux
   précédents attendent les tests chez Redouane ; rien
   d'autre n'est regonflé.
+- 18 déc. 2026 soir, carte À propos locale (Pandia > À
+  propos : carte modale centrée panda détouré, nom, version
+  réelle du Cargo en bleu Pandia, accroche, crédits
+  libmpv/Slint/Rust et référence IINA 1.5.2 honnêtes FR/EN,
+  note aucun asset Apple/IINA repris, Échap/Entrée/clic hors
+  carte/Fermer, contenu défilant en petite fenêtre, modale
+  inerte fermée, exclusion mutuelle ; plus aucun numéro de
+  version recopié en dur, accueil et diagnostic compris) :
+  **≈ 73 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler, à partir des catégories précédentes (visuel 63,
+  menus 85, fonctions 92, animations 82, sidebars/réglages
+  68, musique/mini 52, lancement 55 ; total ≈ 73,4) : carte
+  À propos, gain plein estimé lancement +2 (55 → 57, la
+  fenêtre à propos/version du point 4 de la liste
+  lancement ; notes de version et fenêtre système séparée
+  absentes, pas plus), non prouvée PC comptée à moitié,
+  soit lancement +1 (55 → 56, +0,1 au total). Catégories :
+  visuel 63, menus 85, fonctions 92, animations 82,
+  sidebars/réglages 68, musique/mini 52, lancement 56.
+  Détail pondéré : 63×25 + 85×15 + 92×20 + 82×10 + 68×15
+  + 52×5 + 56×10 = 7 350/100 ≈ 73,5, annoncé **≈ 73 %**
+  par prudence (moitiés PC des morceaux précédents toujours
+  en attente). Audit conseil et push par le parent ;
+  rien d'autre n'est regonflé.

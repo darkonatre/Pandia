@@ -252,6 +252,19 @@ export component App inherits Window {
     // (visible retardé + enabled gaté, leçon clics).
     in-out property <bool> inspector-open: false;
     in-out property <[InspectorRow]> inspector-rows: [];
+    // Carte À propos façon IINA (about.rs) : panda détouré,
+    // nom, version réelle du Cargo publiée par Rust dans
+    // app-version (jamais un numéro recopié ici), crédits
+    // honnêtes Rust/Slint/libmpv publiés à l'ouverture dans
+    // la langue courante. Échap, Entrée, clic hors carte ou
+    // bouton Fermer ferment ; fermée, totalement inerte
+    // (visible retardé + enabled gaté, leçon clics).
+    in-out property <bool> about-open: false;
+    in-out property <string> app-version: "";
+    in-out property <string> home-line: "";
+    in-out property <string> about-tagline: "";
+    in-out property <[string]> about-lines: [];
+    in-out property <string> about-note: "";
     // Visibilité retardée des modales rognage/delogo : vraie
     // dès l'ouverture, repassée à faux seulement après le
     // fondu de sortie (minuteries ci-dessous). Pendant le
@@ -265,6 +278,8 @@ export component App inherits Window {
     // Même visibilité retardée pour l'inspecteur : fondu de
     // sortie sans jamais avaler un clic une fois fermé.
     property <bool> inspector-shown: false;
+    // Même visibilité retardée pour la carte À propos.
+    property <bool> about-shown: false;
     in-out property <bool> light-theme: false;
     in-out property <bool> show-title: true;
     in-out property <int> osc-position: 0;
@@ -402,6 +417,19 @@ export component App inherits Window {
             inspector-hide-timer.running = true;
         }
     }
+    changed about-open => {
+        if (root.about-open) {
+            root.about-shown = true;
+            about-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant);
+            about-fs.focus();
+            // Re-focus différé d'une frame, comme les autres
+            // modales : visible vient de basculer.
+            modal-focus-timer.running = true;
+        } else {
+            fs.focus();
+            about-hide-timer.running = true;
+        }
+    }
     changed delogo-focus => {
         if (root.delogo-open) {
             if (root.delogo-focus == 0) { delogo-x-input.focus(); }
@@ -443,6 +471,8 @@ export component App inherits Window {
                 edit-input.select-all();
             } else if (root.inspector-open) {
                 inspector-fs.focus();
+            } else if (root.about-open) {
+                about-fs.focus();
             }
         }
     }
@@ -479,6 +509,14 @@ export component App inherits Window {
         triggered => {
             self.running = false;
             if (!root.inspector-open) { root.inspector-shown = false; }
+        }
+    }
+    about-hide-timer := Timer {
+        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (!root.about-open) { root.about-shown = false; }
         }
     }
 
@@ -557,6 +595,10 @@ export component App inherits Window {
     // clic hors carte, bouton Fermer) : Rust n'a rien à
     // restaurer, l'état vit dans inspector-open.
     callback inspector-closed();
+    // Carte À propos fermée depuis l'interface (Échap,
+    // Entrée, clic hors carte, bouton Fermer) : Rust n'a
+    // rien à restaurer, l'état vit dans about-open.
+    callback about-closed();
     callback video-click();
     callback video-double-click();
     callback video-scroll(float);
@@ -617,6 +659,19 @@ export component App inherits Window {
                             && (event.text == "i" || event.text == "I"))) {
                     root.inspector-open = false;
                     root.inspector-closed();
+                }
+                return accept;
+            }
+            if (root.about-open) {
+                // À propos, filet seulement : la capture de
+                // sa propre modale gère Échap/Entrée et le
+                // défilement des crédits. Focus hors carte,
+                // même sens : Échap/Entrée ferment, tout le
+                // reste est avalé, aucun raccourci lecteur
+                // ne traverse la modale.
+                if (event.text == Key.Escape || event.text == Key.Return) {
+                    root.about-open = false;
+                    root.about-closed();
                 }
                 return accept;
             }
@@ -722,7 +777,7 @@ export component App inherits Window {
                     alignment: center;
                     spacing: 2px;
                     Text { text: "Pandia"; font-size: 20px; font-weight: 700; color: white; }
-                    Text { text: root.lang-en ? "New 0.1.0 — IINA 1.5.2 style" : "Neuf 0.1.0 — façon IINA 1.5.2"; font-size: 13px; color: #93a3b8; }
+                    Text { text: root.home-line; font-size: 13px; color: #93a3b8; }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 VerticalLayout {
@@ -2460,6 +2515,137 @@ export component App inherits Window {
                     Text {
                         height: 14px;
                         text: "Échap ou Ctrl+I : fermer · flèches : défiler";
+                        font-size: 11px; color: #93a3b8;
+                        horizontal-alignment: center; vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+    // Carte À propos façon IINA : au-dessus de tout, carte
+    // centrée sur fond translucide (le film ou l'accueil
+    // restent visibles autour), panda détouré, nom, version
+    // réelle, crédits défilants si la fenêtre est petite
+    // (carré musique 300), fondu 200 ms coupé par le réglage
+    // Animations. Même garde que l'inspecteur (leçon clics
+    // du 18 déc.) : FocusScope ancêtre capturant le clavier,
+    // visible retardé après le fondu, enabled gaté partout,
+    // jamais opacity 0 seule. Clic hors carte ou bouton
+    // Fermer ferment ; clic dans la carte bloqué sans
+    // fermer ; molette et flèches défilent les crédits.
+    about-fs := FocusScope {
+        width: parent.width; height: parent.height;
+        visible: root.about-shown;
+        enabled: root.about-open;
+        capture-key-pressed(event) => {
+            if (!root.about-open) { return reject; }
+            if (event.text == Key.Escape || event.text == Key.Return) {
+                root.about-open = false;
+                root.about-closed();
+                fs.focus();
+            } else if (event.text == Key.DownArrow) {
+                about-flick.scroll-to({ x: 0px, y: max(0px,
+                    min(about-flick.content-height - about-flick.height,
+                        -about-flick.content-y + 66px)) },
+                    ScrollBehavior.instant);
+            } else if (event.text == Key.UpArrow) {
+                about-flick.scroll-to({ x: 0px, y: max(0px,
+                    -about-flick.content-y - 66px) },
+                    ScrollBehavior.instant);
+            }
+            // Tout le reste est avalé : aucun raccourci
+            // lecteur (espace, flèches de seek…) ne traverse.
+            return accept;
+        }
+        Rectangle {
+            opacity: root.about-open ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            background: #10141c99;
+            // Clic hors carte : ferme, sans mettre en pause.
+            TouchArea { enabled: root.about-open;
+                clicked => {
+                    root.about-open = false;
+                    root.about-closed();
+                    fs.focus();
+                } }
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: min(400px * root.k, parent.width - 32px);
+                height: min(440px * root.k, parent.height - 32px);
+                border-radius: 12px;
+                background: #171d28f2;
+                border-width: 1px;
+                border-color: #ffffff2e;
+                // Clic dans la carte : bloqué, ne ferme pas,
+                // ne met pas la vidéo en pause.
+                TouchArea { enabled: root.about-open; }
+                VerticalLayout {
+                    x: 24px; y: 20px;
+                    width: parent.width - 48px;
+                    height: parent.height - 40px;
+                    spacing: 8px;
+                    // Tout le contenu défile si la fenêtre est
+                    // petite (carré musique 300, accueil 440) :
+                    // le bouton Fermer, lui, reste toujours
+                    // visible sous la zone défilante.
+                    about-flick := Flickable {
+                        vertical-stretch: 1;
+                        interactive: root.about-open;
+                        content-height: about-content.preferred-height;
+                        about-content := VerticalLayout {
+                            width: about-flick.width;
+                            spacing: 8px;
+                            HorizontalLayout { alignment: center;
+                                Image {
+                                    source: @image-url("../../rust/assets/panda_transparent.png");
+                                    width: 84px; height: 84px;
+                                    image-fit: contain;
+                                }
+                            }
+                            Text { text: "Pandia"; font-size: 26px;
+                                   font-weight: 700; color: white;
+                                   horizontal-alignment: center; }
+                            Text { text: "Version " + root.app-version;
+                                   font-size: 13px; font-weight: 600;
+                                   color: #3b9bff;
+                                   horizontal-alignment: center; }
+                            Text { text: root.about-tagline; font-size: 13px;
+                                   color: #c7d2e0; wrap: word-wrap;
+                                   horizontal-alignment: center; }
+                            Rectangle { height: 1px; background: #ffffff2e; }
+                            for line in root.about-lines: Text {
+                                height: 22px; text: line;
+                                font-size: 12px; color: white;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text { text: root.about-note; font-size: 11px;
+                                   color: #93a3b8; wrap: word-wrap;
+                                   horizontal-alignment: center; }
+                        }
+                    }
+                    HorizontalLayout { alignment: center;
+                        Rectangle { width: 120px; height: 34px; border-radius: 8px;
+                            background: about-close-touch.pressed ? #2f86e0 : #3b9bff;
+                            animate background { duration: root.controls-dur; easing: ease-in-out; }
+                            Text { text: root.lang-en ? "Close" : "Fermer";
+                                   color: white; font-size: 13px;
+                                   font-weight: 600; horizontal-alignment: center;
+                                   vertical-alignment: center; }
+                            about-close-touch := TouchArea {
+                                enabled: root.about-open;
+                                clicked => {
+                                    root.about-open = false;
+                                    root.about-closed();
+                                    fs.focus();
+                                } } }
+                    }
+                    Text {
+                        height: 14px;
+                        text: root.lang-en ? "Esc: close" : "Échap : fermer";
                         font-size: 11px; color: #93a3b8;
                         horizontal-alignment: center; vertical-alignment: center;
                         overflow: elide;

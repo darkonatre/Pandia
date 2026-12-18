@@ -712,6 +712,10 @@ export component App inherits Window {
     // efface ; logique et délai côté Rust, history.rs).
     callback history-remove(int);
     callback history-clear();
+    // Réglages > Général : ouvrir les Applications par
+    // défaut Windows pour choisir Pandia (jamais forcé,
+    // default_apps.rs). Rust ouvre et dit le résultat.
+    callback open-default-apps();
     callback menu-family(string);
     // Panneau visible (0 gauche, 1 cascade) + ligne.
     callback menu-item(int, int);
@@ -2129,6 +2133,35 @@ export component App inherits Window {
                         enabled: root.panel != 0 && root.playlist-mode
                             && root.panel-items.length > 1 && root.panel-current-index >= 0;
                         clicked => { root.playlist-action("clear", 0); } } }
+            }
+            // Pied de Réglages > Général (panel 4, onglet 0) :
+            // bouton Applications par défaut Windows, bleu
+            // Pandia, aide dessous. Hauteur 0 et clic gaté
+            // hors Général : aucun overlay invisible ne vole
+            // les clics (leçon delogo). Le choix reste dans
+            // Windows, jamais forcé par Pandia.
+            VerticalLayout {
+                height: root.panel == 4 && root.panel-tab == 0 ? 58px : 0px;
+                spacing: 4px;
+                opacity: root.panel == 4 && root.panel-tab == 0 ? 1 : 0;
+                animate height { duration: root.controls-dur; easing: ease-in-out; }
+                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                Rectangle { height: 34px; border-radius: 9px;
+                    background: default-apps-touch.has-hover ? #5caeff : #3b9bff;
+                    animate background { duration: root.controls-dur; easing: ease-in-out; }
+                    Text { text: root.lang-en ? "Choose Pandia as default in Windows…"
+                                               : "Choisir Pandia par défaut dans Windows…";
+                           font-size: 12px; font-weight: 600; color: white;
+                           horizontal-alignment: center; vertical-alignment: center;
+                           overflow: elide; }
+                    default-apps-touch := TouchArea {
+                        enabled: root.panel == 4 && root.panel-tab == 0;
+                        clicked => { root.open-default-apps(); } } }
+                Text { height: 20px;
+                       text: root.lang-en ? "Opens Windows Settings > Default apps. Pandia never forces this choice."
+                                          : "Ouvre Paramètres Windows > Applications par défaut. Pandia ne force jamais ce choix.";
+                       font-size: 10px; color: #93a3b8; wrap: word-wrap;
+                       horizontal-alignment: center; vertical-alignment: center; }
             }
             // Pied de sidebar historique : « Tout effacer »
             // en deux temps (premier clic arme, libellé de

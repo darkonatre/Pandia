@@ -685,3 +685,16 @@ lecture :
   toujours absents), non prouvé PC compté à moitié, soit
   lancement +1 (56,5 → 57,5, +0,10 au total ≈ 74,3).
   Distribuable suivi séparément : environ 55 % → 56 %.
+- 19 déc. 2026 nuit, bouton Applications par défaut
+  Windows (Réglages > Général, pied de panneau bleu
+  Pandia : ouvre `ms-settings:defaultapps` ciblé
+  `registeredAppUser=PandiaNeuf` quand l'enregistrement
+  opt-in existe, repli page générale, choix jamais forcé,
+  notice FR/EN, aucun `UserChoice`) : **≈ 74 %**, arrondi
+  prudent inchangé. Recalcul : lancement 57,5, gain plein
+  estimé +1 (57,5 → 58,5, le geste « lecteur par défaut »
+  depuis l'app qui manquait ; preuve à l'écran et page
+  ciblée réelle toujours à confirmer chez Redouane), non
+  prouvé PC compté à moitié, soit lancement +0,5
+  (57,5 → 58, +0,05 au total ≈ 74,4). Distribuable suivi
+  séparément : environ 56 % → 57 %.

@@ -4312,6 +4312,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.on_panel_tab_clicked(move |i| { if let Some(app)=weak.upgrade() { app.set_panel_tab(i); } refresh(); });
     }
     {
+        // Réglages > Général : Applications par défaut
+        // Windows (default_apps.rs). Ouverture ciblée sur
+        // Pandia, repli page générale, échec/hors-Windows
+        // dits en notice dans la langue courante ; aucun
+        // registre écrit, choix jamais forcé.
+        let weak = app.as_weak();
+        app.on_open_default_apps(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let outcome =
+                pandia_neuf::default_apps::open_default_apps();
+            app.set_notice(
+                pandia_neuf::default_apps::notice(outcome, app.get_lang_en())
+                    .into());
+        });
+    }
+    {
         // Actions sidebar playlist façon IINA : monter,
         // descendre, déplacer au glisser (MoveTo), retirer,
         // mélanger/restaurer, vider sauf en cours. Le

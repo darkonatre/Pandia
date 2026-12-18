@@ -2382,3 +2382,60 @@ inchangée à l'arrondi prudent (calcul dans
 `RESSEMBLANCE_IINA.md`, non prouvé PC compté à
 moitié). Ancien Pandia intact, bleu et panda détouré
 inchangés, aucun asset Apple/IINA.
+
+## Applications par défaut Windows (19 déc. 2026 nuit)
+
+Réglages > Général, pied de panneau : bouton bleu Pandia
+« Choisir Pandia par défaut dans Windows… » (FR/EN selon
+la langue), aide dessous. Il ouvre la page Windows
+*Applications par défaut* via l'URI documentée par
+Microsoft `ms-settings:defaultapps`, ciblée sur Pandia
+(`registeredAppUser=PandiaNeuf`, le nom posé sous
+`HKCU\Software\RegisteredApplications` par l'installation
+opt-in `-RegisterAssociations`, verrouillé par test sur
+`install::APP_NAME` et le plan de registre) ; si
+l'ouverture ciblée échoue, repli sur la page générale ;
+si les deux échouent, notice avec les codes d'erreur
+Windows et le chemin manuel ; hors Windows, refus dit.
+Ouverture par `ShellExecuteExW` lié directement à
+`shell32` (`SEE_MASK_FLAG_NO_UI`, pas de dialogue système
+en double, structure taille + offsets assertés), logique
+pure dans `src/default_apps.rs`, aucune dépendance
+ajoutée. Le succès du shell ne prouve pas la page ciblée
+sur un Windows qui ignore le paramètre (avant la mise à
+jour cumulative 2023-04) ou sans enregistrement opt-in :
+la notice dit seulement page ouverte, choisis Pandia,
+et Pandia absent = réinstaller avec les associations
+proposées. Aucun registre écrit, aucun `UserChoice`,
+choix jamais forcé. Bouton gaté Réglages > Général
+(panel 4, onglet 0), hauteur 0 et clic coupé ailleurs :
+aucun overlay invisible, aucun champ de réglage factice
+persisté.
+
+455 tests verts (437 bibliothèque + 18 binaire ; 4
+nouveaux : alignement URI/enregistrement opt-in sans
+`UserChoice`/`HKLM`, enchaînement ciblée → repli général
+→ échec codes gardés, libellés/notices FR/EN, garde
+source bouton branché sans overlay invisible), 0 warning,
+`cargo check --target x86_64-pc-windows-gnu --all-targets`
+OK (liaison locale impossible, `dlltool` absent de la VM ;
+prouvée par les tests sur le PC de Redouane). Audit
+conseil rôles distincts : défauts réels corrigés
+(chargement dynamique `shell32.dll` remplacé par liaison
+directe `ShellExecuteExW` sans dialogue système, outcome
+« ciblé » renommé « ouvert » car le succès shell ne
+prouve pas la page ciblée, `#[link]` au niveau module,
+offsets FFI assertés en plus de la taille), Groq
+sécurité 8 → 9, Z.AI 7 sur prémisse fausse (tests absents
+de l'extrait) → 9 après envoi des tests, Manus Lite 8
+sans bloquant (réserve preuve écran), OpenRouter 7 sur
+même prémisse fausse, Cohere timeout et Gemini 429 rôles
+transférés. Note arbitrée 9,0/10, aucun bloquant. Non
+prouvé sur le PC de Redouane : bouton à l'écran, page
+Windows ouverte (ciblée Pandia si installé avec les
+associations, générale sinon), choix effectif puis
+double-clic MKV dans Pandia. Ressemblance globale ≈ 74 %
+inchangée à l'arrondi prudent (lancement +0,5 compté à
+moitié), distribuable environ 56 % → 57 %. Ancien Pandia
+intact, bleu et panda détouré inchangés, aucun asset
+Apple/IINA.

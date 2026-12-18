@@ -32,6 +32,11 @@ paquet et installation depuis le paquet restent à prouver.
   « Ouvrir avec » et Paramètres > Applications par défaut.
   Aucun `UserChoice`, aucun `HKLM` : le lecteur par défaut reste
   le choix de l'utilisateur dans les réglages Windows.
+  Depuis l'app, Réglages > Général > « Choisir Pandia par
+  défaut dans Windows… » ouvre cette page (ciblée sur
+  Pandia quand l'enregistrement opt-in existe, page
+  générale en repli) ; sans `-RegisterAssociations`,
+  Pandia n'y apparaît pas et la notice le dit.
 - **libmpv embarquée** : `libmpv-2.dll` obligatoire à côté de
   l'exécutable (premier candidat cherché par `src/mpv.rs`).
 - **Icône panda** : `panda.ico.b64.txt` versionné ici (détouré,

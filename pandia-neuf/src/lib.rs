@@ -19,6 +19,7 @@ pub mod settings;
 pub mod state;
 pub mod theme;
 pub mod tracks;
+pub mod trash;
 
 pub fn fmt_time(seconds: f64) -> String {
     if !seconds.is_finite() || seconds < 0.0 {

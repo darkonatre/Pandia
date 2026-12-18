@@ -162,6 +162,16 @@ export component App inherits Window {
     in-out property <bool> text-edit-open: false;
     in-out property <string> text-edit-label: "";
     in-out property <string> text-edit-value: "";
+    // Confirmation corbeille (Fichier > Supprimer…) : le
+    // message nomme le fichier, Annuler ne touche à rien.
+    // Focus clavier initial sur Annuler (sûr) : Entrée ou
+    // Espace immédiats annulent ; Tab/Maj+Tab et flèches
+    // gauche/droite basculent, anneau bleu Pandia sur le
+    // bouton focalisé, Échap annule toujours. État et
+    // logique dans trash.rs (DeleteConfirm), affichés ici.
+    in-out property <bool> delete-open: false;
+    in-out property <string> delete-message: "";
+    in-out property <bool> delete-focus-trash: false;
     in-out property <bool> light-theme: false;
     in-out property <bool> show-title: true;
     in-out property <int> osc-position: 0;
@@ -204,6 +214,10 @@ export component App inherits Window {
     changed panel => { if (root.panel != 0) { panel-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } }
     changed url-open => { if (root.url-open) { if (root.has-media) { url-input2.focus(); } else { url-input.focus(); } } }
     changed text-edit-open => { if (root.text-edit-open) { edit-input.focus(); edit-input.select-all(); } }
+    // Confirmation corbeille rouverte : focus revenu sur
+    // Annuler, jamais celui laissé par la fois précédente
+    // (main.rs remet aussi son état pur à zéro).
+    changed delete-open => { if (root.delete-open) { root.delete-focus-trash = false; } }
     // Transition push du contenu d'onglet (300 ms relevés) :
     // décalage directionnel puis retour animé à zéro.
     property <int> prev-panel-tab: 0;
@@ -247,6 +261,11 @@ export component App inherits Window {
     callback menu-scrolled(int, float);
     callback close-panel();
     callback text-edit-accepted(string);
+    callback delete-confirmed();
+    callback delete-cancelled();
+    // Touche normalisée + Maj + Ctrl/Alt/Meta -> 0 rester
+    // ouvert (focus mis à jour), 1 annuler, 2 confirmer.
+    callback delete-key(string, bool, bool) -> int;
     callback video-click();
     callback video-double-click();
     callback video-scroll(float);
@@ -255,6 +274,34 @@ export component App inherits Window {
         width: parent.width; height: parent.height;
         init => { self.focus(); }
         key-pressed(event) => {
+            if (root.delete-open) {
+                // Modale destructive : la logique vit dans
+                // trash.rs (DeleteConfirm). Focus initial
+                // Annuler, donc Entrée/Espace immédiats
+                // annulent ; Tab/Maj+Tab et gauche/droite
+                // basculent ; Échap annule toujours ; toute
+                // autre touche est avalée.
+                let name = event.text == Key.Escape ? "Escape"
+                    : event.text == Key.Tab || event.text == Key.Backtab ? "Tab"
+                    : event.text == Key.LeftArrow ? "Left"
+                    : event.text == Key.RightArrow ? "Right"
+                    : event.text == Key.Return ? "Return"
+                    : event.text;
+                let outcome = root.delete-key(name,
+                    event.modifiers.shift,
+                    event.modifiers.control || event.modifiers.alt
+                        || event.modifiers.meta);
+                if (outcome == 1) {
+                    root.delete-open = false;
+                    root.delete-cancelled();
+                    fs.focus();
+                } else if (outcome == 2) {
+                    root.delete-open = false;
+                    root.delete-confirmed();
+                    fs.focus();
+                }
+                return accept;
+            }
             if (root.text-edit-open || root.url-open) {
                 if (event.text == Key.Escape) {
                     root.text-edit-open = false; root.url-open = false;
@@ -1138,6 +1185,40 @@ export component App inherits Window {
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #3b9bff;
                     Text { text: "Valider"; color: white; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea { enabled: root.text-edit-open; clicked => { root.text-edit-open = false; root.text-edit-accepted(edit-input.text); fs.focus(); } } } }
+        }
+    }
+    // Confirmation corbeille : au-dessus de tout, fond
+    // bloquant, fondu 200 ms comme les autres modales
+    // (coupé = instantané par le réglage Animations).
+    Rectangle {
+        opacity: root.delete-open ? 1 : 0;
+        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+        background: #10141ce6;
+        TouchArea { enabled: root.delete-open; }
+        VerticalLayout { x: 0px; y: 0px; width: parent.width; height: parent.height; alignment: center; spacing: 12px;
+            HorizontalLayout { alignment: center; Text { text: "Mettre ce fichier à la corbeille ?"; font-size: 14px; font-weight: 700; color: white; } }
+            HorizontalLayout { alignment: center;
+                Text { text: root.delete-message; width: min(520px, parent.width - 48px); font-size: 13px; color: #d7e3f2; horizontal-alignment: center; wrap: word-wrap; } }
+            HorizontalLayout { alignment: center; spacing: 10px;
+                // Anneau de focus extérieur bleu Pandia (3 px
+                // autour du bouton, visible aussi sur le
+                // bouton bleu) ; clic inchangé sur les deux.
+                Rectangle { width: 130px; height: 32px;
+                    Rectangle { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
+                        border-radius: 11px; border-width: 2px; border-color: #3b9bff; background: transparent;
+                        opacity: root.delete-open && !root.delete-focus-trash ? 1 : 0;
+                        animate opacity { duration: root.controls-dur; easing: ease-in-out; } }
+                    Rectangle { width: parent.width; height: parent.height; border-radius: 8px; background: #ffffff14;
+                        Text { text: "Annuler"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea { enabled: root.delete-open; clicked => { root.delete-open = false; root.delete-cancelled(); fs.focus(); } } } }
+                Rectangle { width: 190px; height: 32px;
+                    Rectangle { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
+                        border-radius: 11px; border-width: 2px; border-color: #3b9bff; background: transparent;
+                        opacity: root.delete-open && root.delete-focus-trash ? 1 : 0;
+                        animate opacity { duration: root.controls-dur; easing: ease-in-out; } }
+                    Rectangle { width: parent.width; height: parent.height; border-radius: 8px; background: #3b9bff;
+                        Text { text: "Mettre à la corbeille"; color: white; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea { enabled: root.delete-open; clicked => { root.delete-open = false; root.delete-confirmed(); fs.focus(); } } } } }
         }
     }
     // Mesures prototype (coin bas-gauche, discret)

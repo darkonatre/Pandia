@@ -105,6 +105,17 @@ impl History {
         self.recents.iter().find(|r| r.path == path)
     }
 
+    /// Retire un chemin des récents (fichier mis à la
+    /// corbeille) : comparaison façon Windows (casse et
+    /// séparateurs ignorés), doublons compris. Renvoie le
+    /// nombre d'entrées retirées.
+    pub fn remove_path(&mut self, path: &str) -> usize {
+        let key = crate::launch::dedup_key(path);
+        let before = self.recents.len();
+        self.recents.retain(|r| crate::launch::dedup_key(&r.path) != key);
+        before - self.recents.len()
+    }
+
     fn serialize(&self) -> String {
         let mut out = String::from("schema=1\n");
         for r in &self.recents {
@@ -170,6 +181,16 @@ mod tests {
         h.touch("C:\\films\\f79.mkv", "Nouveau", false);
         assert_eq!(h.recents[0].title, "Nouveau");
         assert_eq!(h.recents.iter().filter(|r| r.path.ends_with("f79.mkv")).count(), 1);
+    }
+    #[test]
+    fn retrait_chemin_casse_et_separateurs() {
+        let mut h = History::default();
+        h.touch(r"D:\Films\A.mkv", "A", false);
+        h.touch(r"D:\Films\B.mkv", "B", false);
+        assert_eq!(h.remove_path(r"d:/films/a.MKV"), 1);
+        assert_eq!(h.recents.len(), 1);
+        assert_eq!(h.recents[0].title, "B");
+        assert_eq!(h.remove_path(r"D:\Films\absent.mkv"), 0);
     }
     #[test]
     fn reprise_milieu_seulement() {

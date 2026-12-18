@@ -167,6 +167,12 @@ pub struct MenuContext {
     /// grisé honnête.
     pub audio_devices: Vec<AudioDevice>,
     pub audio_device_selection: AudioDeviceSelection,
+    /// Fichier en cours éligible à la corbeille (local,
+    /// existant, pas un flux) : calculé par l'appelant via
+    /// `trash::eligibility`, revérifié au clic et à la
+    /// confirmation. Faux = entrée grisée, jamais un clic
+    /// qui découvre l'impossibilité après coup.
+    pub can_delete_current_file: bool,
 }
 
 impl Default for MenuContext {
@@ -219,6 +225,7 @@ impl Default for MenuContext {
             subtitle_encoding: SubtitleEncoding::default(),
             audio_devices: Vec::new(),
             audio_device_selection: AudioDeviceSelection::default(),
+            can_delete_current_file: false,
         }
     }
 }
@@ -885,13 +892,16 @@ fn menu_fichier(ctx: &MenuContext) -> Menu {
                 "Afficher le fichier actuel dans l’Explorateur",
             )
             .enabled(media),
-            // Pas de corbeille ni de confirmation branchées :
-            // suppression définitive refusée, grisé honnêtement.
+            // Corbeille façon IINA : confirmation nommant le
+            // fichier, déplacement récupérable, jamais de
+            // suppression définitive. Activé seulement si le
+            // fichier en cours est local et existant
+            // (trash::eligibility, revérifié au clic).
             MenuItem::new(
                 "fichier.supprimer",
-                "Supprimer le fichier en cours",
+                "Supprimer le fichier en cours…",
             )
-            .enabled(false),
+            .enabled(ctx.can_delete_current_file),
             MenuItem::new(
                 "fichier.sauvegarder_playlist",
                 "Sauvegarder la liste de lecture en cours…",
@@ -1586,6 +1596,7 @@ mod tests {
             current_audio_track: Some(1),
             current_subtitle_track: Some(0),
             current_chapter_index: Some(2),
+            can_delete_current_file: true,
             ..MenuContext::default()
         }
     }
@@ -1677,6 +1688,21 @@ mod tests {
         ctx.paused = true;
         let menus = build_menus(&ctx);
         assert_eq!(item(&menus, "lecture.pause").label, "Lire");
+    }
+
+    #[test]
+    fn supprimer_actif_seulement_si_fichier_eligible() {
+        // Média local existant : entrée réelle (confirmation
+        // + corbeille). Flux ou fichier absent : grisée,
+        // même avec un média en cours.
+        let menus = build_menus(&media_ctx());
+        assert!(item(&menus, "fichier.supprimer").enabled);
+        let mut ctx = media_ctx();
+        ctx.can_delete_current_file = false;
+        let menus = build_menus(&ctx);
+        assert!(!item(&menus, "fichier.supprimer").enabled);
+        let menus = build_menus(&MenuContext::default());
+        assert!(!item(&menus, "fichier.supprimer").enabled);
     }
 
     #[test]
@@ -1790,7 +1816,6 @@ mod tests {
         let menus = build_menus(&ctx);
         for id in [
             "pandia.mises_a_jour",
-            "fichier.supprimer",
             "video.delogo",
             "video.verrouiller_aspect",
             "video.rognage.personnalise",

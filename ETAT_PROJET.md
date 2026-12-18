@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — supprimer le fichier en cours (corbeille) 9,0/10 poussé pour test, 18 décembre 2026 12 h 35
+
+- **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 63 %.**
+- Périphérique de sortie audio prouvé chez Redouane le 18 décembre vers 12 h 13 (vraies sorties listées, coche, bascule immédiate).
+- Fichier > Supprimer le fichier en cours façon IINA : confirmation nommant le fichier (focus Annuler), déplacement corbeille Windows récupérable, jamais suppression définitive ; réessai après arrêt si verrou, sinon reprise à la même place avec message clair ; succès = épisode suivant ou accueil, playlist/historique/récents nettoyés ; disque interne seulement, amovible/réseau refusé avec message.
+- **257 tests verts, contrôle Windows OK. Preuve PC en attente.** Push autorisé 18 décembre 12 h 35, tête avant `4b760057a3ceb12ba9fcf065a8b5f40b0e2727b4` vérifiée. Ancien intact, aucune suppression dans le dépôt. Test **copie jetable uniquement, jamais un vrai film** : deux copies d'une petite vidéo, supprimer la première via le menu, la deuxième se lance, la première est dans la corbeille Windows restaurable.
+
 ## Lecteur neuf — périphérique de sortie audio réel 9,0/10 poussé pour test, 18 décembre 2026 12 h 08
 
 - **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 62 %.**

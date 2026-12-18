@@ -236,6 +236,48 @@ impl Playlist {
         Some(removed)
     }
 
+    /// Retire tous les éléments acceptés par `pred` (fichier
+    /// mis à la corbeille, doublons compris) et renvoie leur
+    /// nombre. L'ordre d'origine du mélange est nettoyé de
+    /// même. Si le courant disparaît, le courant devient
+    /// l'élément qui prend sa place (ou le dernier), comme
+    /// [`Playlist::remove`] ; l'appelant peut ensuite
+    /// imposer son plan (suivant ou accueil via
+    /// [`Playlist::clear_current`]).
+    pub fn remove_matching(&mut self, mut pred: impl FnMut(&PlaylistItem) -> bool) -> usize {
+        let current_path = self.current_item().map(|i| i.path.clone());
+        let old_current = self.current;
+        // Prédicat évalué une seule fois par élément.
+        let flags: Vec<bool> = self.items.iter().map(|i| pred(i)).collect();
+        let current_removed = old_current.is_some_and(|cur| flags[cur]);
+        let before = self.items.len();
+        let mut flags = flags.into_iter();
+        self.items.retain(|_| !flags.next().unwrap_or(false));
+        let removed = before - self.items.len();
+        if removed == 0 {
+            return 0;
+        }
+        if let Some(original) = &mut self.original_order {
+            let kept: Vec<PathBuf> = self.items.iter().map(|i| i.path.clone()).collect();
+            original.retain(|p| kept.contains(p));
+        }
+        self.current = if self.items.is_empty() {
+            None
+        } else if current_removed {
+            old_current.map(|cur| cur.min(self.items.len() - 1))
+        } else {
+            current_path.and_then(|p| self.items.iter().position(|i| i.path == p))
+        };
+        removed
+    }
+
+    /// Plus aucun élément courant (accueil après suppression
+    /// du dernier élément joué) : la liste reste, la lecture
+    /// ne désigne plus rien.
+    pub fn clear_current(&mut self) {
+        self.current = None;
+    }
+
     /// Déplace un élément de `from` vers `to` (indices dans la liste
     /// actuelle). L'élément courant reste le même élément, où qu'il aille.
     /// `false` si un index est hors limites.
@@ -2125,6 +2167,32 @@ mod tests {
         assert_eq!(p.current_index(), None);
         assert!(p.remove(0).is_none());
         assert!(p.remove(99).is_none());
+    }
+
+    #[test]
+    fn retrait_par_predicat_et_accueil() {
+        // Suppression du fichier en cours : doublons retirés,
+        // courant recalé, puis accueil sans courant.
+        let mut p = Playlist::from_items([
+            PlaylistItem::new(r"D:\ep1.mkv", "ep1", None),
+            PlaylistItem::new(r"D:\Film.mkv", "Film", None),
+            PlaylistItem::new(r"d:/film.MKV", "Film bis", None),
+            PlaylistItem::new(r"D:\ep3.mkv", "ep3", None),
+        ]);
+        p.set_current(1);
+        let key = crate::launch::dedup_key(r"D:\FILM.mkv");
+        let removed = p.remove_matching(|i| {
+            crate::launch::dedup_key(&i.path.to_string_lossy()) == key
+        });
+        assert_eq!(removed, 2);
+        assert_eq!(titles(&p), ["ep1", "ep3"]);
+        assert_eq!(p.current_item().unwrap().title, "ep3");
+        // Aucun retrait : rien ne bouge.
+        assert_eq!(p.remove_matching(|_| false), 0);
+        assert_eq!(p.current_item().unwrap().title, "ep3");
+        p.clear_current();
+        assert_eq!(p.current_index(), None);
+        assert_eq!(p.len(), 2, "la liste reste à l'accueil");
     }
 
     #[test]

@@ -248,6 +248,17 @@ impl TrackChoices {
         self.entries.clear();
     }
 
+    /// Oublie les choix d'un fichier (mis à la corbeille) :
+    /// s'il revient un jour, il repart sur les langues
+    /// préférées, pas sur un choix d'une autre vie.
+    /// `true` si une entrée a été retirée.
+    pub fn remove(&mut self, path: &str) -> bool {
+        let key = normalize_key(path);
+        let before = self.entries.len();
+        self.entries.retain(|(p, _)| *p != key);
+        self.entries.len() != before
+    }
+
     /// Enregistre un choix explicite et remonte le fichier
     /// en tête (LRU, plafond [`MAX_TRACK_FILES`]).
     pub fn set(&mut self, path: &str, kind: TrackKind, choice: Option<SavedTrack>) {
@@ -605,6 +616,17 @@ mod tests {
 
     fn saved_from(available: &[AvailableTrack], ordinal: usize) -> TrackSlot {
         Some(SavedTrack::capture(available, ordinal))
+    }
+
+    #[test]
+    fn retrait_choix_fichier_supprime() {
+        let mut store = TrackChoices::default();
+        store.set(r"D:\Films\A.mkv", TrackKind::Audio, None);
+        store.set(r"D:\Films\B.mkv", TrackKind::Audio, None);
+        assert!(store.remove(r"d:/films/a.MKV"));
+        assert!(store.get(r"D:\Films\A.mkv").is_none());
+        assert!(store.get(r"D:\Films\B.mkv").is_some());
+        assert!(!store.remove(r"D:\Films\A.mkv"));
     }
 
     #[test]

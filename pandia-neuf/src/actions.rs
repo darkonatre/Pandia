@@ -383,6 +383,7 @@ pub const MENU_BRANCHEES: &[(&str, Option<&str>)] = &[
     ("fichier.ouvrir_url_nouvelle_fenetre", None),
     ("fichier.recent.vider", None),
     ("fichier.sauvegarder_playlist", None),
+    ("fichier.supprimer", None),
     ("lecture.aller_a", Some("Ctrl+J")),
     ("lecture.arreter", None),
     ("lecture.avancer_5s", None),
@@ -483,7 +484,6 @@ pub const MENU_GRISEES: &[(&str, &str, Option<&str>)] = &[
     ("edition.transformations.majuscules", RAISON_EDITION, None),
     ("edition.transformations.minuscules", RAISON_EDITION, None),
     ("fichier.recent.aucun", RAISON_VIDE, None),
-    ("fichier.supprimer", "Suppression sans corbeille ni confirmation : refusée pour ne pas perdre un fichier", None),
     ("lecture.chapitres.aucun", RAISON_VIDE, None),
     ("lecture.playlist.aucun", RAISON_VIDE, None),
     ("lecture.vitesse", RAISON_ENTETE, None),
@@ -685,6 +685,7 @@ mod menu_registry_tests {
             ],
             audio_device_selection:
                 crate::audio_devices::AudioDeviceSelection::Device(1),
+            can_delete_current_file: true,
         }
     }
 

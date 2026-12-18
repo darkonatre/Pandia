@@ -395,6 +395,49 @@ fn open_log(app: &App) {
     }
 }
 
+/// Reconstruit la playlist libmpv en miroir exact de
+/// `paths`, puis joue `play_index` si demandé (sinon rien
+/// ne joue : accueil avec liste conservée). Sert après une
+/// mise à la corbeille (élément suivant) et pour la reprise
+/// après échec (même film, même place). Si l'ajout de
+/// l'élément à jouer échoue, repli `loadfile replace` sur
+/// lui : le bon film joue, même si le miroir est dégradé.
+/// `Err` = message affichable, jamais un silence.
+fn rebuild_mpv_playlist(
+    player: &Rc<RefCell<Option<Mpv>>>,
+    paths: &[String],
+    play_index: Option<usize>,
+    paused: bool,
+) -> Result<(), String> {
+    let player_ref = player.borrow();
+    let Some(m) = player_ref.as_ref() else {
+        return Ok(()); // Sans libmpv, l'état interface fait foi.
+    };
+    m.command(&["stop"]);
+    m.command(&["playlist-clear"]);
+    let mut appended: Vec<bool> = Vec::with_capacity(paths.len());
+    for path in paths {
+        appended.push(m.command(&["loadfile", path, "append"]) >= 0);
+    }
+    let Some(index) = play_index else {
+        return Ok(());
+    };
+    let Some(target) = paths.get(index) else {
+        return Err("Élément suivant introuvable dans la liste".into());
+    };
+    if appended.get(index).copied().unwrap_or(false) {
+        // Indice libmpv = rang parmi les ajouts réussis.
+        let mpv_index = appended[..index].iter().filter(|ok| **ok).count();
+        if m.command(&["playlist-play-index", &format!("{mpv_index}")]) < 0 {
+            return Err("Lecture de l'élément suivant impossible".into());
+        }
+    } else if m.command(&["loadfile", target, "replace"]) < 0 {
+        return Err("Lecture de l'élément suivant impossible".into());
+    }
+    m.set_flag("pause", paused);
+    Ok(())
+}
+
 fn pref_bool(pr:&Preferences,id:&str,d:bool)->bool{pr.field(id).and_then(|f|f.as_bool()).unwrap_or(d)}
 fn pref_num(pr:&Preferences,id:&str,d:f64)->f64{pr.field(id).and_then(|f|f.as_number()).unwrap_or(d)}
 fn pref_text(pr:&Preferences,id:&str)->String{pr.field(id).and_then(|f|f.as_text()).unwrap_or("").to_string()}
@@ -793,6 +836,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         TrackChoices::load_from(&TrackChoices::file())));
     let current_path: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     let pending_resume: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
+    // Suppression en attente de confirmation (candidat et
+    // identité du fichier figés à l'ouverture de la modale,
+    // revérifiés à la confirmation : fichier en cours
+    // changé, ou fichier remplacé/modifié au même chemin
+    // pendant la modale = annulation, rien n'est supprimé).
+    let pending_delete: Rc<RefCell<Option<(
+        pandia_neuf::trash::DeleteCandidate,
+        pandia_neuf::trash::FileIdentity,
+    )>>> = Rc::new(RefCell::new(None));
+    // Focus clavier de la confirmation corbeille (état pur
+    // trash.rs) : Annuler à chaque ouverture, basculé par
+    // Tab/Maj+Tab/flèches, affiché par l'anneau bleu.
+    let delete_confirm: Rc<std::cell::Cell<pandia_neuf::trash::DeleteConfirm>> =
+        Rc::new(std::cell::Cell::new(
+            pandia_neuf::trash::DeleteConfirm::new(),
+        ));
+    // Notice à afficher au prochain FileLoaded à la place
+    // de « Reprise à… » (échec de corbeille puis reprise :
+    // la raison de l'échec ne doit pas être écrasée).
+    let pending_notice: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     // Sous-titres déposés avec un film : appliqués à son
     // FileLoaded (avant, ils iraient au film précédent).
     // (sous-titres, instant du dépôt) : périmés après 60 s
@@ -926,6 +989,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_timer = history.clone();
         let current_timer = current_path.clone();
         let resume_timer = pending_resume.clone();
+        let notice_timer = pending_notice.clone();
         let history_path_timer = history_path.clone();
         let playlist_timer = playlist.clone();
         let prefs_timer = prefs.clone();
@@ -1006,6 +1070,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             resume_seek = Some(at);
                             notice = Some(format!("Reprise à {}", pandia_neuf::fmt_time(at)));
                         }
+                        // Notice prioritaire (échec de corbeille
+                        // puis reprise) : elle remplace le
+                        // message de reprise, le seek reste.
+                        if let Some(priority) = notice_timer.borrow_mut().take() {
+                            notice = Some(priority);
+                        }
                     }
                     PlayerEvent::PlaylistPos(pos) => {
                         if pos >= 0 {
@@ -1057,6 +1127,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     PlayerEvent::Error(e) => {
+                        // Une notice de reprise en attente ne
+                        // doit pas resurgir sur un autre film.
+                        *notice_timer.borrow_mut() = None;
                         state.borrow_mut().close_media();
                         has_media_ui = Some(false);
                         audio_only_ui = Some(false);
@@ -1331,6 +1404,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if has_media && !paused && !app.get_seek_hover_visible()
                 && !app.get_menu_open() && app.get_panel() == 0
                 && !app.get_url_open() && !app.get_text_edit_open()
+                && !app.get_delete_open()
                 && Instant::now() > deadline {
                 app.set_osc_visible(false);
             } else if has_media {
@@ -2049,6 +2123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let prefs = prefs.clone();
         let always_on_top = always_on_top.clone();
         let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
+        let current_path_menu = current_path.clone();
         app.on_menu_family(move |fam| {
             let Some(app) = weak.upgrade() else { return };
             // Menu déjà ouvert : recliquer la famille ouverte
@@ -2251,6 +2326,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 current_chapter_index: chapter_idx,
                 current_playlist_index,
                 audio_devices, audio_device_selection,
+                // Corbeille : seulement fichier local existant
+                // en cours (revérifié au clic/confirmation).
+                // Exception : chemin trop long pour la
+                // corbeille Windows = entrée cliquable pour
+                // afficher le refus explicite et le remède au
+                // clic, sans jamais ouvrir la confirmation.
+                can_delete_current_file: {
+                    let cur = current_path_menu.borrow().clone();
+                    matches!(
+                        pandia_neuf::trash::eligibility(
+                            s_has_media,
+                            Some(&cur),
+                            pandia_neuf::trash::file_facts(std::path::Path::new(&cur)),
+                        ),
+                        Ok(_)
+                            | Err(pandia_neuf::trash::DeleteRefusal::PathTooLong)
+                    )
+                },
                 ..Default::default()
             };
             // Bornes des ids dynamiques au moment du dispatch.
@@ -2283,6 +2376,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let editing_field = editing_field.clone(); let menu_context = menu_context.clone();
         let track_store = track_store.clone();
         let always_on_top = always_on_top.clone(); let url_new_window = url_new_window.clone();
+        let pending_delete = pending_delete.clone();
+        let delete_confirm = delete_confirm.clone();
         Rc::new(move |id: String| {
             let Some(app) = weak.upgrade() else { return };
             use pandia_neuf::actions::{
@@ -2431,6 +2526,68 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             open_in_explorer(std::path::Path::new(&path), true)
                         {
                             app.set_notice(e.into());
+                        }
+                    }
+                    "fichier.supprimer" => {
+                        // Confirmation d'abord, rien n'est
+                        // supprimé ici : candidat figé, message
+                        // nommant le fichier, annulation sans
+                        // effet (on_delete_cancelled).
+                        let cur = current_path.borrow().clone();
+                        let has_media = state.borrow().has_media;
+                        match pandia_neuf::trash::eligibility(
+                            has_media,
+                            Some(&cur),
+                            pandia_neuf::trash::file_facts(std::path::Path::new(&cur)),
+                        ) {
+                            Ok(candidate) => {
+                                // Identité capturée à
+                                // l'ouverture (chemin canonique,
+                                // taille, date, volume/index) :
+                                // revérifiée juste avant la
+                                // corbeille, un fichier remplacé
+                                // ou modifié pendant la modale
+                                // ne sera pas supprimé. Identité
+                                // illisible = pas de modale, on
+                                // ne confirme pas à l'aveugle.
+                                let identity =
+                                    match pandia_neuf::trash::capture_identity(
+                                        std::path::Path::new(&candidate.path),
+                                    ) {
+                                        Ok(identity) => identity,
+                                        Err(e) => {
+                                            app.set_notice(
+                                                e.message().to_string().into(),
+                                            );
+                                            return;
+                                        }
+                                    };
+                                // Lecture seule relevée à
+                                // l'ouverture (faits de
+                                // l'éligibilité, portés par le
+                                // candidat) : signalée dans la
+                                // modale, Windows peut refuser,
+                                // rien ne sera forcé.
+                                app.set_delete_message(
+                                    pandia_neuf::trash::confirmation_message(
+                                        &candidate.file_name,
+                                        candidate.readonly,
+                                    ).into(),
+                                );
+                                *pending_delete.borrow_mut() =
+                                    Some((candidate, identity));
+                                // Focus initial sur Annuler
+                                // (sûr) : Entrée immédiate
+                                // annulera, jamais confirmer.
+                                let mut confirm = delete_confirm.get();
+                                confirm.reset();
+                                delete_confirm.set(confirm);
+                                app.set_delete_focus_trash(false);
+                                app.set_delete_open(true);
+                            }
+                            Err(refusal) => {
+                                app.set_notice(refusal.message_fr().into());
+                            }
                         }
                     }
                     "fichier.sauvegarder_playlist" => {
@@ -2767,6 +2924,290 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
     };
+
+    // Confirmation corbeille : annulation sans aucun effet
+    // (le candidat figé est simplement oublié, la lecture
+    // n'a jamais été touchée).
+    {
+        let pending_delete = pending_delete.clone();
+        app.on_delete_cancelled(move || {
+            *pending_delete.borrow_mut() = None;
+        });
+    }
+    // Clavier de la confirmation (logique pure trash.rs) :
+    // l'interface nomme la touche, ici on applique l'état
+    // et on republie le focus pour l'anneau bleu. Rendu :
+    // 0 rester ouvert, 1 annuler, 2 confirmer — la fermeture
+    // et les callbacks annulé/confirmé restent côté
+    // interface, comme pour le clic (inchangé).
+    {
+        let weak = app.as_weak();
+        let delete_confirm = delete_confirm.clone();
+        app.on_delete_key(move |name, shift, modified| {
+            let Some(app) = weak.upgrade() else { return 0 };
+            if !app.get_delete_open() {
+                return 0;
+            }
+            use pandia_neuf::trash::{
+                DeleteConfirmKey, DeleteConfirmOutcome,
+            };
+            let mut confirm = delete_confirm.get();
+            let outcome = confirm.handle_key(DeleteConfirmKey::from_name(
+                &name, shift, modified,
+            ));
+            delete_confirm.set(confirm);
+            app.set_delete_focus_trash(confirm.trash_focused());
+            match outcome {
+                DeleteConfirmOutcome::None => 0,
+                DeleteConfirmOutcome::Cancel => 1,
+                DeleteConfirmOutcome::Confirm => 2,
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let player = player.clone(); let state = state.clone();
+        let playlist = playlist.clone(); let history = history.clone();
+        let current_path = current_path.clone(); let track_store = track_store.clone();
+        let chapters = chapters.clone(); let refresh = refresh_panel.clone();
+        let pending_delete = pending_delete.clone();
+        let pending_resume = pending_resume.clone();
+        let pending_notice = pending_notice.clone();
+        let pending_drop_subtitles = pending_drop_subtitles.clone();
+        app.on_delete_confirmed(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some((candidate, identity)) =
+                pending_delete.borrow_mut().take() else { return };
+            use pandia_neuf::trash::{
+                eligibility, file_facts, move_to_trash_verified, TrashError,
+            };
+            // Revérification complète : le fichier en cours a
+            // pu changer pendant la confirmation (fin du film,
+            // dépôt…) — dans ce cas on annule, on ne supprime
+            // jamais un autre fichier que celui nommé.
+            let cur = current_path.borrow().clone();
+            if pandia_neuf::launch::dedup_key(&cur)
+                != pandia_neuf::launch::dedup_key(&candidate.path)
+            {
+                app.set_notice(
+                    "Le fichier en cours a changé : suppression annulée, rien n'a été supprimé".into(),
+                );
+                return;
+            }
+            let has_media = state.borrow().has_media;
+            // Éligibilité fraîche exigée, mais le candidat
+            // d'origine reste l'autorité (chemin nommé dans
+            // la modale + identité capturée à l'ouverture) :
+            // move_to_trash_verified revérifiera cette
+            // identité juste avant chaque tentative.
+            match eligibility(
+                has_media,
+                Some(&cur),
+                file_facts(std::path::Path::new(&cur)),
+            ) {
+                Ok(_) => {}
+                Err(refusal) => {
+                    app.set_notice(refusal.message_fr().into());
+                    return;
+                }
+            }
+            // Instantanés possédés avant tout appel système :
+            // aucun emprunt ne traverse la corbeille.
+            let (position, was_paused) = {
+                let s = state.borrow();
+                (s.position_s, s.paused)
+            };
+            let playlist_paths: Vec<String> = playlist.borrow().items().iter()
+                .map(|it| it.path.to_string_lossy().into_owned()).collect();
+            let plan = pandia_neuf::trash::plan_after_delete(
+                &playlist_paths, &candidate.path);
+            // Ordre sûr, en trois temps :
+            // 1. essai sans couper la lecture (si le fichier
+            //    n'est pas verrouillé en suppression, tout se
+            //    fait sans interruption) ;
+            // 2. échec seulement : arrêt pour libérer le
+            //    verrou Windows, puis réessais courts bornés
+            //    (pauses totalisant 450 ms, premier immédiat :
+            //    le verrou se libère vite après stop, au-delà
+            //    ce n'est presque plus libmpv et l'interface
+            //    ne doit pas rester figée) ;
+            // 3. échec persistant : reprise du même film à la
+            //    même place, raison affichée — on ne perd pas
+            //    la lecture pour une corbeille refusée.
+            // Refus et annulation système ne coupent rien —
+            // identité changée pendant la modale comprise
+            // (fichier remplacé/modifié au même chemin :
+            // move_to_trash_verified refuse avant tout appel
+            // système, notice claire, lecture intacte).
+            // move_to_trash_verified ne rend un succès que
+            // fichier prouvé disparu (verify_outcome) : un
+            // succès annoncé avec le fichier encore là
+            // arrive ici en échec et suit le même chemin
+            // arrêt/réessais puis reprise, sans nettoyage.
+            let outcome = match move_to_trash_verified(
+                std::path::Path::new(&candidate.path), &identity,
+            ) {
+                Ok(()) => Ok(()),
+                Err(e @ (TrashError::Refused(_) | TrashError::Cancelled(_))) => {
+                    app.set_notice(
+                        format!("{} Lecture inchangée.", e.message()).into(),
+                    );
+                    return;
+                }
+                Err(first) => {
+                    if let Some(m) = player.borrow().as_ref() {
+                        m.command(&["stop"]);
+                    }
+                    let mut last = Err(first);
+                    for delay_ms in
+                        pandia_neuf::trash::RETRY_DELAYS_AFTER_STOP_MS
+                    {
+                        if *delay_ms > 0 {
+                            std::thread::sleep(
+                                std::time::Duration::from_millis(*delay_ms),
+                            );
+                        }
+                        // Identité revérifiée avant chaque
+                        // réessai aussi : un remplacement
+                        // pendant les pauses n'est pas
+                        // supprimé (refus, reprise ci-dessous).
+                        match move_to_trash_verified(
+                            std::path::Path::new(&candidate.path), &identity,
+                        ) {
+                            Ok(()) => { last = Ok(()); break; }
+                            Err(e @ (TrashError::Refused(_) | TrashError::Cancelled(_))) => {
+                                last = Err(e);
+                                break;
+                            }
+                            Err(e) => last = Err(e),
+                        }
+                    }
+                    last
+                }
+            };
+            // Dernière preuve avant tout nettoyage playlist/
+            // historique : le fichier doit être prouvé absent
+            // à cet instant. Encore présent (ou présence
+            // indéterminable) = échec ci-dessous, reprise de
+            // lecture, listes intactes — et surtout pas de
+            // nouvelle tentative de suppression, un fichier
+            // réapparu peut être un autre fichier.
+            let outcome = outcome.and_then(|()| {
+                pandia_neuf::trash::confirm_gone(
+                    pandia_neuf::trash::probe_existence(
+                        std::path::Path::new(&candidate.path),
+                    ),
+                )
+            });
+            if let Err(e) = outcome {
+                // Reprise : même playlist, même place, même
+                // position, même pause. La raison de l'échec
+                // est la notice du FileLoaded de reprise.
+                let index = pandia_neuf::trash::recovery_index(
+                    &playlist_paths, &candidate.path);
+                let (paths, play_index) = match index {
+                    Some(i) => (playlist_paths.clone(), i),
+                    None => (vec![candidate.path.clone()], 0),
+                };
+                if player.borrow().is_none() {
+                    app.set_notice(e.message().to_string().into());
+                    return;
+                }
+                *pending_resume.borrow_mut() =
+                    if position > 1.0 { Some(position) } else { None };
+                *pending_notice.borrow_mut() =
+                    Some(format!("{} Lecture reprise.", e.message()));
+                if let Err(recovery) = rebuild_mpv_playlist(
+                    &player, &paths, Some(play_index), was_paused,
+                ) {
+                    *pending_resume.borrow_mut() = None;
+                    *pending_notice.borrow_mut() = None;
+                    app.set_notice(format!(
+                        "{} Reprise impossible : {recovery}", e.message()
+                    ).into());
+                }
+                return;
+            }
+            // Succès vérifié : le fichier est prouvé absent du
+            // disque. Nettoyage complet puis élément suivant
+            // ou accueil propre.
+            *pending_resume.borrow_mut() = None;
+            *pending_drop_subtitles.borrow_mut() = (Vec::new(), None);
+            let rebuild = rebuild_mpv_playlist(
+                &player, &plan.remaining, plan.next_index, was_paused);
+            {
+                let key = pandia_neuf::launch::dedup_key(&candidate.path);
+                let mut pl = playlist.borrow_mut();
+                pl.remove_matching(|it| {
+                    pandia_neuf::launch::dedup_key(&it.path.to_string_lossy()) == key
+                });
+                match plan.next_index {
+                    Some(i) => { pl.set_current(i); }
+                    None => pl.clear_current(),
+                }
+            }
+            let hist_snapshot = {
+                let mut h = history.borrow_mut();
+                h.remove_path(&candidate.path);
+                h.clone()
+            };
+            let hist_ok = hist_snapshot.save_to(&History::file());
+            let tracks_snapshot = {
+                let mut store = track_store.borrow_mut();
+                store.remove(&candidate.path);
+                store.clone()
+            };
+            let tracks_ok = tracks_snapshot.save_to(&TrackChoices::file());
+            refresh_recents(&app, &history);
+            *chapters.borrow_mut() = Chapters::new([]);
+            app.set_chapter_fractions(
+                slint::ModelRc::new(slint::VecModel::from(Vec::<f32>::new())));
+            match &plan.next_path {
+                Some(next) => {
+                    *current_path.borrow_mut() = next.clone();
+                    let title = playlist.borrow().current_item()
+                        .map(|it| it.title.clone())
+                        .unwrap_or_else(|| pandia_neuf::launch::queue_title(next));
+                    {
+                        let mut s = state.borrow_mut();
+                        s.open_media(title, is_audio(std::path::Path::new(next)));
+                        s.paused = was_paused;
+                    }
+                    app.set_has_media(true);
+                    app.set_audio_only(is_audio(std::path::Path::new(next)));
+                }
+                None => {
+                    current_path.borrow_mut().clear();
+                    {
+                        let mut s = state.borrow_mut();
+                        s.close_media();
+                        s.title.clear();
+                    }
+                    app.set_has_media(false);
+                    app.set_audio_only(false);
+                    app.set_panel(0);
+                    app.window().set_fullscreen(false);
+                    app.window().set_size(slint::LogicalSize::new(
+                        pandia_neuf::layout::WELCOME_W,
+                        pandia_neuf::layout::WELCOME_H));
+                }
+            }
+            refresh();
+            let mut notice = match rebuild {
+                Ok(()) => format!("« {} » mis à la corbeille", candidate.file_name),
+                Err(e) => format!(
+                    "« {} » mis à la corbeille, mais {e}", candidate.file_name),
+            };
+            if plan.next_path.is_some() {
+                notice.push_str(" · élément suivant");
+            }
+            if hist_ok.is_err() || tracks_ok.is_err() {
+                eprintln!("[pandia-neuf] corbeille : nettoyage non sauvegardé {hist_ok:?} / {tracks_ok:?}");
+                notice.push_str(" · nettoyage de l'historique non sauvegardé");
+            }
+            app.set_notice(notice.into());
+        });
+    }
 
     // Gestes des panneaux de menu (survol, clic, clic
     // extérieur, défilement) : ils pilotent le même état

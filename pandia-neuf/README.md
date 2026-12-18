@@ -679,3 +679,236 @@ Gemini 9,5 · Manus Lite 10 plafonnés à 9 par honnêteté,
 aucun bloquant (Cohere sans note exploitable, rôle
 couvert). Note du morceau : 9,0/10. Ressemblance
 globale ≈ 62 %. Aucun push.
+
+## Morceau Fichier > Supprimer le fichier en cours (18 déc. 2026, local)
+
+L'entrée n'est plus grisée : corbeille réelle façon IINA,
+jamais de suppression définitive silencieuse. Logique pure
+`src/trash.rs` (éligibilité : fichier local existant en
+cours seulement — flux, UNC/réseau, absent, dossier et lien
+symbolique refusés avec raison ; confirmation nommant le
+fichier et disant qu'il est récupérable dans la corbeille ;
+plan d'après-suppression : premier élément suivant ou
+accueil propre sans rebouclage, doublons retirés) et
+déplacement système sans dépendance ajoutée : Windows
+`SHFileOperationW` chargé dynamiquement de `shell32.dll`
+avec `FOF_ALLOWUNDO | FOF_SILENT | FOF_NOERRORUI |
+FOF_WANTNUKEWARNING`, sans `FOF_NOCONFIRMATION` — si
+Windows ne peut pas recycler (corbeille désactivée,
+fichier trop gros), son avertissement de suppression
+définitive reste annulable ; lecteur fixe seulement
+(`GetDriveTypeW`), amovible/réseau refusé avant tout appel
+car la corbeille n'y est pas garantie. Linux : `gio trash`.
+Menu activé seulement si éligible à l'ouverture
+(`MenuContext.can_delete_current_file`), revérifié au clic
+et à la confirmation (fichier en cours changé entre-temps
+= annulation, jamais un autre fichier supprimé).
+Confirmation modale dans l'interface (fondu 200 ms existant,
+bleu Pandia) : Annuler/Échap sans aucun effet. Clavier
+(état pur `DeleteConfirm` dans `src/trash.rs`, câblé par
+le callback `delete-key`) : focus initial sur Annuler
+(anneau extérieur bleu Pandia, visible aussi sur le bouton
+bleu), donc Entrée/Espace immédiats annulent ; Tab,
+Maj+Tab et flèches gauche/droite basculent entre Annuler
+et « Mettre à la corbeille », Entrée/Espace activent le
+bouton focalisé uniquement, Échap annule quel que soit le
+focus, autres touches et raccourcis Ctrl/Alt/Meta avalés
+sans effet. Clic inchangé sur les deux boutons.
+
+Ordre sûr à la confirmation : (1) essai corbeille sans
+couper la lecture ; (2) échec seulement (verrou Windows
+probable) : arrêt libmpv pour libérer le fichier, réessais
+bornés 30 × 50 ms ; (3) échec persistant : reprise du même
+film à la même place de playlist, même position et même
+pause, raison affichée en notice de reprise — la lecture
+n'est pas perdue pour une corbeille refusée. Refus et
+annulation dans le dialogue système ne coupent rien.
+Succès : playlist libmpv reconstruite en miroir des
+restants, élément suivant joué (pause respectée) ou
+accueil propre 560×440 plein écran quitté, playlist
+affichée, historique/récents et choix de pistes du fichier
+nettoyés et sauvegardés, chapitres et reprise en attente
+effacés. Registre zéro action morte : `fichier.supprimer`
+branchée, 138 feuilles activables, 41 grisées raisonnées.
+
+235 tests verts (225 bibliothèque + 10 binaire ;
+14 nouveaux : éligibilité/refus, confirmation, plans
+suivant/dernier/doublons/absent, reprise, chemin Windows
+normalisé/refusé, drapeaux corbeille, refus absent/dossier/
+lien sans toucher, faits disque, menu éligible seul,
+nettoyages historique/pistes/playlist), 0 warning,
+`cargo check --target x86_64-pc-windows-gnu --all-targets`
+OK. Non prouvé sur le PC de Redouane : le déplacement
+corbeille Windows réel, le verrou libmpv et sa libération,
+le passage à l'élément suivant. Limites honnêtes :
+lecteur amovible/réseau refusé (message explicite, passer
+par l'Explorateur), chemins très longs > MAX_PATH et noms
+non-UTF8 peuvent échouer proprement avec reprise, réessais
+après arrêt bloquent l'interface au pire ~1,5 s, mini/PiP
+non réinitialisé à l'accueil (comme Fermer). Test chez
+Redouane uniquement sur une copie jetable, jamais un vrai
+film. Aucun push, ancien Pandia intact.
+
+Ressemblance globale ≈ 63 % (calcul dans
+`RESSEMBLANCE_IINA.md` : périphérique audio depuis prouvé
+chez Redouane donc compté à pleine valeur, puis ce morceau
+non prouvé PC compté à moitié, menus 74→75 et fonctions
+76→77 ; total pondéré ≈ 63,0).
+
+Corrections audit conseil du même morceau (18 déc. 2026,
+local ; remplacent les limites réessais/chemins longs
+ci-dessus) : (1) Succès vérifié contre le disque —
+logique pure `verify_outcome`/`confirm_gone` : après
+`SHFileOperationW`/`gio`, l'absence du fichier doit être
+prouvée (sonde `symlink_metadata`, seule l'erreur
+« introuvable » vaut disparition ; `Path::exists` écarté
+car il confond erreur et absence) avant tout nettoyage
+playlist/historique, et `main.rs` revérifie juste avant
+de nettoyer. Succès annoncé mais fichier toujours
+présent, ou présence indéterminable = échec avec reprise
+de lecture et notice claire, listes intactes ; un fichier
+réapparu n'est pas re-supprimé. À l'inverse, disparu
+prouvé malgré un code d'erreur = succès vérifié.
+(2) Réessais après arrêt libmpv raccourcis : pauses
+0/50/100/150/150 ms (total 450 ms ≤ 500 ms, au plus
+5 appels système, contre 30 × 50 ms) — le verrou se
+libère vite après `stop`, au-delà l'échec n'est presque
+plus libmpv et l'interface ne reste pas figée ; mécanisme
+non bloquant écarté (état playlist/historique à faire
+traverser entre threads pour moins d'une demi-seconde).
+(3) Chemins longs Windows : l'API shell reste limitée à
+`MAX_PATH` (259 unités UTF-16 utiles) et rejette le
+préfixe verbatim `\\?\` même sous la limite, donc aucun
+préfixe ne sauve la corbeille shell ; le préfixe n'est
+appliqué qu'aux sondes disque (éligibilité, existence,
+chemin propre sans `.`/`..` seulement), où il lève la
+limite sans casser `SHFileOperationW`. Au-delà de 259,
+refus explicite avant confirmation (entrée menu
+cliquable pour afficher le message et le remède :
+raccourcir le chemin), filet sur l'absolu canonique avant
+l'appel shell pour les chemins relatifs ; verbatim de
+lecteur local accepté et normalisé sans préfixe,
+verbatim UNC refusé comme réseau. 242 tests verts
+(232 bibliothèque + 10 binaire ; 7 nouveaux), 0 warning,
+check windows-gnu `--all-targets` OK. Toujours non
+prouvé chez Redouane : corbeille Windows réelle et
+libération du verrou. Aucun push.
+
+UX clavier de la modale (18 déc. 2026, local) : focus
+initial Annuler, bascule Tab/Maj+Tab/gauche/droite,
+anneau bleu Pandia, Entrée/Espace sur le focalisé seul
+(immédiats = annulation), Échap toujours annulation,
+clic inchangé — détail ci-dessus. 246 tests verts
+(236 bibliothèque + 10 binaire ; 4 nouveaux sur l'état
+clavier), 0 warning, check windows-gnu `--all-targets`
+OK. Non prouvé sur le PC de Redouane : l'anneau et les
+touches dans la vraie fenêtre. Aucun push.
+
+TOCTOU modale corbeille corrigé (18 déc. 2026, local) :
+avant, un fichier remplacé ou modifié au même chemin
+pendant l'affichage de la confirmation aurait été mis à
+la corbeille alors que l'utilisateur n'avait confirmé
+que l'ancien. Maintenant l'identité du fichier est
+capturée à l'ouverture de la modale (`capture_identity`
+dans `src/trash.rs` : chemin canonique normalisé —
+jonctions/liens parents résolus, verbatim Windows
+retiré — taille, date de modification, et couple
+volume/index sans dépendance ajoutée : `dev`/`ino` Unix
+via std, numéro de série de volume + index Windows via
+`GetFileInformationByHandle` chargé dynamiquement de
+`kernel32.dll`, poignée en attributs seuls et partage
+maximal ; index indisponible = repli chemin + taille +
+date, jamais un blocage) et revérifiée juste avant
+chaque tentative de corbeille, premier essai et
+réessais après arrêt libmpv compris
+(`move_to_trash_verified`, comparaison pure
+`compare_identity` : un remplacement à taille et date
+restaurées est attrapé par l'index ; index connu à la
+capture puis perdu = annulation fermée). Différence,
+disparition ou identité illisible = refus avant tout
+appel système, notice claire (« a changé depuis
+l'ouverture de la confirmation… suppression annulée,
+rien n'a été supprimé »), et à la première tentative la
+lecture n'a jamais été coupée (notice « Lecture
+inchangée », playlist/historique intacts). Identité
+illisible dès l'ouverture (absent, lien, dossier, date
+ou chemin réel illisibles) = modale non ouverte, pas de
+confirmation à l'aveugle. 252 tests verts
+(242 bibliothèque + 10 binaire ; 6 nouveaux : comparaison
+pure champ par champ, normalisation canonique, capture
+réelle inchangée, modifié/remplacé/disparu refusés sans
+toucher au fichier, déplacement vérifié refusé fichier
+intact, refus de capture absent/dossier/lien), 0 warning,
+check windows-gnu `--all-targets` OK. Limites honnêtes :
+l'API corbeille travaille par chemin, pas par
+descripteur ouvert, donc une fenêtre de quelques
+microsecondes subsiste entre revérification et appel
+système (contre toute la durée de la modale avant) ;
+un fichier en cours d'écriture (téléchargement) verra
+sa suppression annulée et devra être reconfirmé ;
+l'index Windows réel et le partage avec libmpv en
+lecture restent à prouver sur le PC de Redouane, sur
+copie jetable uniquement. Aucun push.
+
+Derniers durcissements corbeille (18 déc. 2026, local) :
+(1) Lecture seule détectée à l'ouverture de la
+confirmation — faits disque de l'éligibilité
+(`FileFacts.readonly`, attribut du fichier suivi via
+std, porté par `DeleteCandidate`) — et signalée dans
+la modale : « Attention : ce fichier est en lecture
+seule. Windows peut refuser de le mettre à la
+corbeille ; Pandia ne forcera rien (l'attribut lecture
+seule ne sera pas retiré). » Pas un refus
+d'éligibilité (entrée de menu et confirmation restent
+possibles), et rien n'est forcé : aucun
+`set_readonly` dans le code de production, drapeaux
+shell inchangés, pas de suppression définitive de
+remplacement si Windows refuse. (2) Notice d'échec
+différenciée selon la cause au lieu du générique
+« refusé par Windows (code N) » : mapping pur testé
+`TrashFailureCause` — verrouillé/accès refusé (Win32
+5/32/33, `DE_ACCESSDENIEDSRC`, nature d'erreur
+`PermissionDenied`/`ReadOnlyFilesystem`, détail gio
+FR/EN), absent (2/3, `NotFound`), chemin trop long
+(206, `DE_PATHTOODEEP`/`DE_FILENAMETOOLONG`,
+`InvalidFilename`), autre cause = code système
+affiché tel quel (`DE_INVALIDFILES` y reste : source
+invalide n'est pas une preuve d'absence). Branché sur
+le code retour `SHFileOperationW`, les sondes/
+canonicalisations d'identité et de chemin, le détail
+`gio trash` (classé sur le texte complet, affichage
+borné) et la recapture d'identité pendant la modale
+(cause gardée, plus de « changé ou disparu »
+générique). La cause décide aussi de l'ordre sûr :
+verrouillé et cause inconnue restent réessayables
+après arrêt libmpv (`Failed`), absent et chemin trop
+long ressortent en refus sans couper la lecture ;
+`gio`/`shell32` introuvables passent aussi en refus
+(arrêter la lecture ne les ferait pas apparaître).
+257 tests verts (247 bibliothèque + 10 binaire ;
+5 nouveaux : lecture seule éligible + modale signalée
+sans forçage, faits disque lecture seule réelle,
+mapping pur codes shell Windows, mapping pur
+E/S + détail système, notices différenciées et classe
+de réessai), 0 warning, check windows-gnu
+`--all-targets` OK. Limites honnêtes : attribut
+lecture seule posé ou retiré pendant l'affichage de
+la modale non re-signalé (l'identité ne le couvre
+pas ; si Windows refuse ensuite, la notice nomme la
+lecture seule parmi les causes possibles, et rien
+n'est forcé dans les deux sens) ; comportement réel
+de `SHFileOperationW` face à un fichier lecture seule
+et notices sur le PC de Redouane toujours à prouver,
+sur copie jetable uniquement. Aucun push.
+
+Audit conseil morceau corbeille (18 déc. 2026) : tours
+sous le seuil corrigés réellement (succès vérifié
+contre disque, réessais 450 ms, chemin trop long refusé
+avant confirmation, focus clavier Annuler d'abord,
+identité fichier anti-substitution, lecture seule
+signalée, notices par cause), re-notation finale
+Groq 9 · Kilo 10 plafonné à 9 · Manus Lite 9,5
+plafonné à 9, aucun bloquant (Gemini 503, Z.AI 429,
+OpenRouter sans note, rôles transférés).
+Note du morceau : 9,0/10. Ressemblance globale ≈ 63 %.
+Aucun push, à prouver chez Redouane sur copie jetable.

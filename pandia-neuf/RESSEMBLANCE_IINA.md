@@ -148,3 +148,22 @@ lecture :
   car non prouvé PC, pas un élément visible nouveau :
   aucun point regonflé tant que le branchement menu
   ouvert n'est pas vu chez Redouane.
+- 18 déc. 2026, périphérique audio prouvé chez Redouane
+  (compté à pleine valeur : menus 73→74, fonctions
+  75→76, le +0,35 restant du morceau) + Fichier >
+  Supprimer le fichier en cours local (confirmation
+  nommant le fichier, corbeille Windows
+  `SHFileOperationW` `FOF_ALLOWUNDO` sans confirmation
+  supprimée, lecteur fixe seulement, ordre sûr
+  essai/arrêt-réessais/reprise si échec, nettoyage
+  playlist/historique/récents/choix de pistes, élément
+  suivant ou accueil) : **≈ 63 %**. Morceau suppression
+  non prouvé PC, gain plein estimé +2 menus et
+  +2 fonctions compté à moitié, soit menus 74→75 et
+  fonctions 76→77 (+0,15 +0,20 = +0,35). Détail
+  pondéré : visuel 60×25 + menus 75×15 + fonctions
+  77×20 + animations 58×10 + sidebars/réglages 60×15 +
+  musique/mini 40×5 + lancement 45×10 = 6 295/100
+  ≈ 63,0, annoncé **≈ 63 %**. Rien d'autre n'est
+  regonflé ; la moitié restante du morceau suppression
+  attend le test sur copie jetable chez Redouane.

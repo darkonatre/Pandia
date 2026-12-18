@@ -1949,4 +1949,21 @@ mod tests {
         assert!(build.contains("CARGO_PKG_VERSION"), "version source unique");
         assert!(build.contains("ProductName"), "nom produit Pandia");
     }
+    #[test]
+    fn paquet_distribuable_liste_blanche_et_empreintes() {
+        // Garde distribuable : package.ps1 assemble le paquet en
+        // liste blanche fermée, dry-run par défaut, jamais
+        // d'écrasement ni de suppression, empreintes SHA-256.
+        let package = include_str!("../packaging/package.ps1");
+        for attendu in ["PandiaNeuf.exe", "libmpv-2.dll", "install.ps1",
+                        "uninstall.ps1", "LICENCES.txt",
+                        "panda.ico.b64.txt", "SHA256SUMS.txt",
+                        "VERSION.txt", "Get-FileHash", "Dry-run"] {
+            assert!(package.contains(attendu), "package.ps1 sans {attendu}");
+        }
+        assert!(!package.contains("Remove-Item"),
+                "package.ps1 ne supprime jamais");
+        assert!(package.contains("refus d'ecraser"),
+                "package.ps1 refuse d'écraser");
+    }
 }

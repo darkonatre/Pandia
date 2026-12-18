@@ -104,3 +104,17 @@ transmet ses fichiers à la fenêtre déjà ouverte puis se termine,
 façon IINA. Protocole d'ouverture versionné et décision de
 lancement testés dans `src/install.rs` ; le branchement
 mutex/canal côté Windows reste à câbler dans `main.rs`.
+
+## Assembler un paquet distribuable
+
+`package.ps1` assemble le dossier a distribuer (et son ZIP avec
+`-Zip`) : `PandiaNeuf.exe`, `libmpv-2.dll`, `install.ps1`,
+`uninstall.ps1`, `LICENCES.txt`, `panda.ico.b64.txt`, `README.md`,
+plus `VERSION.txt` et `SHA256SUMS.txt` generes. Dry-run par
+defaut, liste blanche fermee, refus d'ecraser un dossier non vide
+ou un ZIP existant, aucune suppression, en-tete MZ verifie sur
+l'executable et la DLL.
+
+```powershell
+.\package.ps1 -Apply -Zip -ExePath ..\target\release\pandia-neuf.exe -DllPath .\libmpv-2.dll -Version 0.1.0
+```

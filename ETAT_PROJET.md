@@ -2446,3 +2446,8 @@ Note du morceau 9,0/10 au conseil, ressemblance environ 72 %, 353 tests verts, c
 
 ## 18 décembre 2026 soir — mode musique façon IINA
 Note du morceau 9,0/10 au conseil, ressemblance environ 73 %, 385 tests verts, compilation Windows OK. Carré 300×300 bas-droite zone de travail moniteur réel, premier plan, pochette libmpv sinon panda détouré, titre/artiste métadonnées, barre compacte, retour exact taille/position, MP3 auto, mini suspendu, plein écran refusé/différé. Push groupé automatisé autorisé par Redouane si note au moins 9/10. Ancien intact. Preuve PC en attente.
+
+## 18 décembre 2026 ~20 h 41 — correctif panda manquant, note 9,0/10, ressemblance ~73 %
+- Défaut trouvé chez Redouane après pull automatisé (deploy key lecture seule) : `app.slint` pointait `../assets/panda.png`, fichier local Muse jamais poussé, compilation Slint cassée chez lui.
+- Correctif : 3 références vers `../../rust/assets/panda_transparent.png`, déjà versionné, fichier identique, panda détouré gardé. Test de garde anti-régression ajouté.
+- Audit conseil : OpenRouter 9/10, Groq aucun bloquant ; Cohere 404, Z.AI 429, Gemini vide, rôles transférés. 390 tests verts en local. Ancien intact, aucune suppression.

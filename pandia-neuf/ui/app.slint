@@ -692,7 +692,7 @@ export component App inherits Window {
                 height: 68px;
                 spacing: 14px;
                 Image {
-                    source: @image-url("../assets/panda.png");
+                    source: @image-url("../../rust/assets/panda_transparent.png");
                     width: 68px; height: 68px;
                     image-fit: contain;
                 }
@@ -828,7 +828,7 @@ export component App inherits Window {
         Image {
             opacity: root.music-cover ? 0 : 1;
             animate opacity { duration: root.fade-dur; easing: ease-in-out; }
-            source: @image-url("../assets/panda.png");
+            source: @image-url("../../rust/assets/panda_transparent.png");
             width: root.music-mode ? 148px : min(360px, parent.width * 0.42, parent.height * 0.5);
             height: self.width;
             x: (parent.width - self.width) / 2;
@@ -2331,7 +2331,7 @@ export component App inherits Window {
                     HorizontalLayout {
                         height: 32px; spacing: 10px;
                         Image {
-                            source: @image-url("../assets/panda.png");
+                            source: @image-url("../../rust/assets/panda_transparent.png");
                             width: 32px; height: 32px;
                             image-fit: contain;
                         }

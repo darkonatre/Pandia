@@ -181,6 +181,15 @@ mod tests {
         assert!(normalise.contains("enabled: root.panel != 0;\n            changed mouse-x"));
     }
 
+#[test]
+    fn panda_detoure_pointe_vers_asset_du_depot() {
+        // Régression vécue chez Redouane 18 déc. : ../assets/panda.png
+        // existait en local Muse, jamais poussé, compilation cassée
+        // chez lui. Le panda détouré vit dans rust/assets du dépôt.
+        assert!(!UI.contains("../assets/panda.png"));
+        assert_eq!(UI.matches("../../rust/assets/panda_transparent.png").count(), 3);
+    }
+
     #[test]
     fn app_slint_toute_animation_respecte_le_reglage() {
         // Chaque durée nommée est coupée à 0 ms par le réglage.

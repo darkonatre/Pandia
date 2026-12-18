@@ -459,6 +459,185 @@ fn pick_and_spawn_new_window(app: &App) {
     }
 }
 
+/// Menu Pandia > Rechercher des mises à jour… façon IINA,
+/// en local honnête : aucun canal réseau n'est configuré, donc
+/// l'utilisateur choisit le dossier d'un paquet local. Version
+/// strictement supérieure et pièces d'intégrité exigées avant
+/// confirmation ; ensuite un relais PowerShell visible attend
+/// la fermeture de ce Pandia, applique le paquet via son
+/// update.ps1 (sauvegarde, SHA256, rollback) et relance.
+/// Aucun emprunt ne traverse les dialogues ni le lancement.
+fn check_local_update(app: &App) {
+    use pandia_neuf::update_trigger as ut;
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => {
+            app.set_notice(format!("Mise à jour impossible : {e}").into());
+            return;
+        }
+    };
+    let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_default();
+    if !ut::is_installed_exe(&exe.to_string_lossy(), &local_app_data) {
+        app.set_notice(
+            "Mise à jour seulement depuis le Pandia installé (cette copie n'est pas l'installée). Rien modifié."
+                .into(),
+        );
+        return;
+    }
+    let Some(chosen) = rfd::FileDialog::new()
+        .set_title("Choisir le dossier du paquet de mise à jour Pandia")
+        .pick_folder()
+    else {
+        return; // Annulation : rien, en silence.
+    };
+    // Canoniser : junctions/symlinks résolus avant toute
+    // comparaison au dossier d'installation.
+    let package = match std::fs::canonicalize(&chosen) {
+        Ok(p) => p,
+        Err(e) => {
+            app.set_notice(
+                format!("Dossier du paquet illisible : {e}. Rien modifié.").into(),
+            );
+            return;
+        }
+    };
+    if ut::package_is_install_dir(&package.to_string_lossy(), &local_app_data) {
+        app.set_notice(
+            "Ce dossier est l'installation actuelle, pas un paquet de mise à jour. Rien modifié."
+                .into(),
+        );
+        return;
+    }
+    let present: Vec<&str> = ut::REQUIRED_PACKAGE_FILES
+        .iter()
+        .copied()
+        .filter(|name| package.join(name).is_file())
+        .collect();
+    let version_text = std::fs::read_to_string(package.join("VERSION.txt"))
+        .unwrap_or_default();
+    let current = match pandia_neuf::install::Version::parse(
+        pandia_neuf::about::version(),
+    ) {
+        Some(v) => v,
+        None => {
+            app.set_notice("Version actuelle illisible : mise à jour refusée.".into());
+            return;
+        }
+    };
+    let candidate = match ut::assess_package(&current, &version_text, &present) {
+        Ok(v) => v,
+        Err(reason) => {
+            app.set_notice(reason.into());
+            return;
+        }
+    };
+    let confirmed = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Info)
+        .set_title("Mise à jour de Pandia")
+        .set_description(format!(
+            "Paquet {candidate} trouvé (Pandia actuel : {current}).\n\n\
+             Pandia va se fermer, appliquer la mise à jour avec sauvegarde \
+             et retour arrière automatique en cas d'échec, puis se rouvrir.\n\
+             L'intégrité du paquet est vérifiée par empreinte SHA256 \
+             (ce n'est pas une signature).\n\nContinuer ?"
+        ))
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show();
+    if confirmed != rfd::MessageDialogResult::Yes {
+        app.set_notice("Mise à jour annulée : rien modifié.".into());
+        return;
+    }
+    // Script de confiance : la copie installée de update.ps1,
+    // copiée en temporaire (lancée depuis l'installation, elle
+    // se remplacerait elle-même et se refuse). Le update.ps1
+    // du paquet n'est jamais exécuté tel quel : c'est le script
+    // installé qui vérifie les empreintes du paquet.
+    let installed_script = exe
+        .parent()
+        .map(|dir| dir.join("update.ps1"))
+        .unwrap_or_default();
+    if !installed_script.is_file() {
+        app.set_notice(
+            "update.ps1 installé absent : réinstalle Pandia depuis un paquet complet. Rien modifié."
+                .into(),
+        );
+        return;
+    }
+    // Création exclusive, nom imprévisible : jamais d'écrasement
+    // d'un fichier pré-créé dans le temporaire.
+    let script_bytes = match std::fs::read(&installed_script) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            app.set_notice(
+                format!("Script de mise à jour installé illisible : {e}. Rien modifié.")
+                    .into(),
+            );
+            return;
+        }
+    };
+    let mut script = std::path::PathBuf::new();
+    let mut created = false;
+    for attempt in 0..16u64 {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        script = std::env::temp_dir().join(format!(
+            "pandia-update-relay-{}-{}-{}.ps1",
+            std::process::id(),
+            stamp,
+            attempt
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&script)
+        {
+            Ok(mut file) => {
+                use std::io::Write;
+                if file.write_all(&script_bytes).is_ok() {
+                    created = true;
+                    break;
+                }
+            }
+            Err(_) => continue,
+        }
+    }
+    if !created {
+        app.set_notice(
+            "Copie temporaire du script de mise à jour impossible. Rien modifié."
+                .into(),
+        );
+        return;
+    }
+    let spawned = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            ut::HELPER_SCRIPT,
+        ])
+        .env("PANDIA_UPDATE_PID", std::process::id().to_string())
+        .env("PANDIA_UPDATE_EXE", &exe)
+        .env("PANDIA_UPDATE_SCRIPT", &script)
+        .env("PANDIA_UPDATE_PACKAGE", &package)
+        .spawn();
+    match spawned {
+        Ok(_) => {
+            // Le relais attend cette fermeture (borne 120 s).
+            let _ = slint::quit_event_loop();
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&script);
+            app.set_notice(
+                format!("Relais de mise à jour impossible à lancer : {e}. Rien modifié.")
+                    .into(),
+            );
+        }
+    }
+}
+
 /// Premier plan permanent de la fenêtre Slint (pas celui de mpv,
 /// dont la vidéo est composée dans cette fenêtre).
 fn set_always_on_top(app: &App, on: bool) {
@@ -2572,7 +2751,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             refresh_recents(&app,&history);
         }
         if check_updates {
-            eprintln!("[pandia-neuf] vérification mises à jour : canal séparé non branché");
+            eprintln!("[pandia-neuf] vérification mises à jour au démarrage : canal réseau non branché, mise à jour locale via le menu Pandia");
         }
     }
     let _timer = {
@@ -5394,6 +5573,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(MenuActionClass::Branchee) => match id.as_str() {
                     // Pandia
                     "pandia.a_propos" => open_about(&app),
+                    "pandia.mises_a_jour" => check_local_update(&app),
                     "pandia.preferences" => {
                         app.set_panel(4); app.set_panel_tab(0); refresh();
                     }

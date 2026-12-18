@@ -1345,7 +1345,7 @@ impl Preferences {
                     choice_field("general.language", "Langue", &["Système", "Français", "English"], 0),
                 ]),
                 section("Mises à jour", vec![
-                    out_of_scope(bool_field("general.check_updates", "Vérifier les mises à jour au démarrage", true), Scope::OutOfScope("canal de mise à jour séparé, à brancher avant distribution")),
+                    out_of_scope(bool_field("general.check_updates", "Vérifier les mises à jour au démarrage", true), Scope::OutOfScope("canal réseau séparé ; mise à jour locale via le menu Pandia")),
                 ]),
             ]),
             page("interface", "Interface", vec![

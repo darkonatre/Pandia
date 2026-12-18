@@ -72,7 +72,7 @@ pub fn content(lang_en: bool) -> AboutContent {
                 .into(),
             notes_title: format!("Release notes — {} (in progress)", version()),
             notes: vec![
-                "Release notes in this About card.".into(),
+                "Local update from the Pandia menu, with backup and rollback.".into(),
                 "Current-time OSD (O key) and clickable total/remaining duration.".into(),
                 "Drag to reorder the playlist, with edge auto-scroll.".into(),
                 "Right-click menus on video, playlist and history.".into(),
@@ -95,7 +95,7 @@ pub fn content(lang_en: bool) -> AboutContent {
                 .into(),
             notes_title: format!("Notes de version — {} (en construction)", version()),
             notes: vec![
-                "Notes de version dans cette carte À propos.".into(),
+                "Mise à jour locale depuis le menu Pandia, avec sauvegarde et retour arrière.".into(),
                 "Heure actuelle en OSD (touche O) et durée totale/restante cliquable.".into(),
                 "Glisser pour réordonner la playlist, défilement aux bords.".into(),
                 "Menus clic droit vidéo, playlist et historique.".into(),
@@ -202,8 +202,8 @@ mod tests {
             let mut vues = std::collections::HashSet::new();
             assert!(c.notes.iter().all(|n| vues.insert(n.clone())));
         }
-        assert!(content(false).notes[0].contains("Notes de version"));
-        assert!(content(true).notes[0].contains("Release notes"));
+        assert!(content(false).notes[0].contains("Mise à jour locale"));
+        assert!(content(true).notes[0].contains("Local update"));
         assert!(content(false).notes_title.contains("en construction"));
         assert!(content(true).notes_title.contains("in progress"));
         assert_ne!(content(false).notes, content(true).notes);

@@ -674,3 +674,14 @@ lecture :
   attendent RENDER_SETTLED, filet 5 s journalisé,
   garde fenêtre vivante) : **≈ 74 %**, inchangé
   (réparation, aucun gain de ressemblance compté).
+- 19 déc. 2026 nuit, déclencheur mise à jour locale dans
+  l'app (menu Pandia > Rechercher des mises à jour… activé,
+  choix d'un paquet local vérifié, confirmation, relais
+  visible fermeture → update.ps1 installé de confiance →
+  relance ; aucun canal réseau inventé) : **≈ 74 %**,
+  arrondi prudent inchangé. Recalcul : lancement 56,5,
+  gain plein estimé +2 (56,5 → 58,5, le déclencheur IINA
+  qui manquait ; canal réseau et vérification au démarrage
+  toujours absents), non prouvé PC compté à moitié, soit
+  lancement +1 (56,5 → 57,5, +0,10 au total ≈ 74,3).
+  Distribuable suivi séparément : environ 55 % → 56 %.

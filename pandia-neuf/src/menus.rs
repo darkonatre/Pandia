@@ -834,13 +834,12 @@ fn menu_pandia() -> Menu {
         "Pandia",
         vec![
             MenuItem::new("pandia.a_propos", "À propos de Pandia"),
-            // Canal de mise à jour non configuré : grisé honnêtement
-            // (registre actions.rs), pas de fausse vérification.
+            // Mise à jour locale façon IINA : choix d'un paquet
+            // local vérifié (aucun canal réseau inventé).
             MenuItem::new(
                 "pandia.mises_a_jour",
                 "Rechercher des mises à jour…",
-            )
-            .enabled(false),
+            ),
             MenuItem::separator("pandia.sep.1"),
             MenuItem::new("pandia.preferences", "Préférences…").shortcut("Ctrl+,"),
             MenuItem::separator("pandia.sep.2"),
@@ -1943,8 +1942,8 @@ mod tests {
         ctx.current_secondary_subtitle_track = Some(1);
         ctx.subtitle_encoding = SubtitleEncoding::Windows1252;
         let menus = build_menus(&ctx);
+        assert!(item(&menus, "pandia.mises_a_jour").enabled);
         for id in [
-            "pandia.mises_a_jour",
             "aide.github",
             "aide.site",
         ] {

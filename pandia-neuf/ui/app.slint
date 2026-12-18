@@ -199,6 +199,30 @@ export component App inherits Window {
     in-out property <bool> playlist-mode: false;
     in-out property <bool> playlist-shuffled: false;
     in-out property <int> panel-current-index: -1;
+    // Glisser vertical d'une ligne playlist façon IINA
+    // (playlist_ops.rs : seuil 6 px, pas de ligne 36 px =
+    // 34 + 2). from/target : indices de départ et d'arrivée
+    // (-1 hors geste) ; dragging ne passe à vrai qu'au
+    // seuil franchi, avant c'est encore un clic de lecture.
+    // cancelled : Échap pendant le geste, le relâchement
+    // ne déplace ni ne lit rien. suppress-click : posé dès
+    // le seuil (clicked part avant le relâchement dans
+    // Slint, et seulement si on relâche dans la ligne
+    // d'origine), consommé par clicked ou remis à zéro au
+    // prochain appui si on a relâché ailleurs.
+    // pointer-y/press-offset-y : le fantôme de la ligne
+    // suit le pointeur en gardant le point de prise.
+    // outside : pointeur sorti horizontalement de la
+    // ligne, dépôt annulé si on relâche là, geste vivant
+    // si on rentre.
+    property <int> playlist-drag-from: -1;
+    property <int> playlist-drag-target: -1;
+    property <bool> playlist-dragging: false;
+    property <bool> playlist-drag-cancelled: false;
+    property <bool> playlist-drag-suppress-click: false;
+    property <bool> playlist-drag-outside: false;
+    property <length> playlist-drag-pointer-y: 0px;
+    property <length> playlist-drag-press-offset-y: 0px;
     // Sidebar historique (panel 3) : retrait d'entrée au
     // survol et pied « Tout effacer » en deux temps, façon
     // IINA. L'état (armé ou non) vient du modèle Rust,
@@ -396,7 +420,18 @@ export component App inherits Window {
     // Panneau rouvert : sans remise à zéro, il garderait
     // l'ancien défilement (les menus gèrent la leur dans
     // MenuPanel).
-    changed panel => { if (root.panel != 0) { panel-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } else { root.sidebar-dragging = false; } }
+    changed panel => {
+        // Panneau changé en plein glisser (raccourci) : le
+        // geste playlist meurt sans dépôt, l'indicateur et
+        // le fantôme disparaissent avec lui.
+        root.playlist-dragging = false;
+        root.playlist-drag-cancelled = false;
+        root.playlist-drag-suppress-click = false;
+        root.playlist-drag-outside = false;
+        root.playlist-drag-from = -1;
+        root.playlist-drag-target = -1;
+        if (root.panel != 0) { panel-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } else { root.sidebar-dragging = false; }
+    }
     changed menu-open => {
         if (root.menu-open) {
             root.menu-shown = true;
@@ -495,6 +530,15 @@ export component App inherits Window {
     property <int> prev-panel-tab: 0;
     property <length> tab-slide: 0px;
     changed panel-tab => {
+        // Onglet changé en plein glisser : même mort sans
+        // dépôt que pour le panneau, les lignes changent
+        // de sens sous le pointeur.
+        root.playlist-dragging = false;
+        root.playlist-drag-cancelled = false;
+        root.playlist-drag-suppress-click = false;
+        root.playlist-drag-outside = false;
+        root.playlist-drag-from = -1;
+        root.playlist-drag-target = -1;
         if (root.panel != 0 && root.animations-enabled && root.panel-tab != root.prev-panel-tab) {
             root.tab-slide = root.panel-tab > root.prev-panel-tab ? 24px : -24px;
             tab-slide-timer.running = true;
@@ -504,6 +548,50 @@ export component App inherits Window {
     tab-slide-timer := Timer {
         interval: 1ms; running: false;
         triggered => { self.running = false; root.tab-slide = 0px; }
+    }
+    // Auto-défilement du glisser playlist façon IINA :
+    // pointeur maintenu dans les 36 px du bord haut/bas
+    // de la liste, elle défile par pas de 10 px toutes
+    // les 50 ms et la cible est recalculée en
+    // coordonnées du contenu (pointeur - viewport), donc
+    // elle avance même pointeur immobile. Sans lui, une
+    // cible hors écran n'était atteignable qu'à
+    // l'aveugle en glissant loin au-delà du bord.
+    // Pointeur sorti de la colonne : pas de défilement,
+    // le dépôt serait annulé de toute façon.
+    playlist-autoscroll-timer := Timer {
+        interval: 50ms;
+        running: root.playlist-dragging
+            && !root.playlist-drag-cancelled
+            && !root.playlist-drag-outside
+            && root.playlist-mode;
+        triggered => {
+            if (root.playlist-drag-pointer-y
+                    < panel-flick.absolute-position.y + 36px
+                    && panel-flick.content-y < 0px) {
+                panel-flick.content-y =
+                    min(0px, panel-flick.content-y + 10px);
+            } else if (root.playlist-drag-pointer-y
+                    > panel-flick.absolute-position.y
+                        + panel-flick.height - 36px
+                    && panel-flick.content-y
+                        > panel-flick.height
+                            - panel-flick.content-height) {
+                panel-flick.content-y = max(
+                    panel-flick.height
+                        - panel-flick.content-height,
+                    panel-flick.content-y - 10px);
+            }
+            root.playlist-drag-target = max(0,
+                min(root.panel-items.length - 1,
+                    root.playlist-drag-from + round(
+                        (root.playlist-drag-pointer-y
+                            - panel-flick.absolute-position.y
+                            - panel-flick.content-y
+                            - (root.playlist-drag-from * 36px
+                                + root.playlist-drag-press-offset-y))
+                        / 36px)));
+        }
     }
     // Re-focus du premier champ des modales rognage/delogo
     // une frame après l'ouverture (visible vient de
@@ -603,6 +691,13 @@ export component App inherits Window {
     // ligne, "shuffle"/"clear" + 0. Décodée et validée
     // côté Rust (playlist_ops::PlaylistAction).
     callback playlist-action(string, int);
+    // Dépôt du glisser playlist : indice de départ et
+    // indice final d'arrivée. Deux indices, donc callback
+    // propre plutôt qu'un encodage dans playlist-action ;
+    // Rust le décode en PlaylistAction::MoveTo et passe
+    // par la même synchronisation libmpv que monter/
+    // descendre. Jamais une suppression de fichier.
+    callback playlist-move-to(int, int);
     // Historique : retirer l'entrée i (jamais le fichier),
     // et « Tout effacer » (premier clic arme, second
     // efface ; logique et délai côté Rust, history.rs).
@@ -676,6 +771,28 @@ export component App inherits Window {
         width: parent.width; height: parent.height;
         init => { self.focus(); }
         key-pressed(event) => {
+            if (root.playlist-drag-from >= 0 && event.text == Key.Escape) {
+                // Échap pendant l'appui/glisser playlist :
+                // le geste est annulé, indicateur et fantôme
+                // disparaissent, le relâchement ne déplacera
+                // ni ne lira rien. Avant les modales : aucune
+                // ne peut être ouverte bouton enfoncé sur une
+                // ligne. from reste posé jusqu'au
+                // relâchement pour que le moved ne réactive
+                // pas le glisser.
+                root.playlist-dragging = false;
+                root.playlist-drag-cancelled = true;
+                root.playlist-drag-suppress-click = true;
+                return accept;
+            }
+            if (root.playlist-dragging) {
+                // Glisser réel en cours : les raccourcis sont
+                // avalés, sinon un changement de piste ou de
+                // panneau recréerait les lignes sous le
+                // pointeur et coincerait le geste. Échap
+                // ci-dessus reste la sortie.
+                return accept;
+            }
             if (root.delogo-open) {
                 // Modale delogo, filet seulement : la modale
                 // est hors de ce FocusScope, Échap/Tab sont
@@ -1620,36 +1737,180 @@ export component App inherits Window {
                 animate x { duration: root.tabs-dur; easing: ease-in-out; }
                 width: parent.width; height: parent.height;
                 interactive: root.panel != 0;
+                // Playlist : le glisser souris appartient au
+                // réordonnancement des lignes, pas au
+                // défilement (sinon le Flickable capture le
+                // geste dès 8 px et annule l'appui ligne).
+                // La molette/trackpad défile toujours, les
+                // autres panneaux gardent le glisser-défiler.
+                // Tactile : Slint garde le pan tactile, le
+                // réordonnancement au doigt n'est pas promis.
+                mouse-drag-pan-enabled: !root.playlist-mode;
                 content-height: root.panel != 0 ? root.panel-items.length * 36px : 0px;
                 VerticalLayout { alignment: start; spacing: 2px;
                     for item[i] in root.panel-items: Rectangle {
                         height: 34px; border-radius: 8px;
                         // Ligne en cours teintée bleu Pandia,
-                        // comme la sélection des menus.
-                        background: root.playlist-mode && i == root.panel-current-index ? #3b9bff33
+                        // comme la sélection des menus. Ligne
+                        // en cours de glisser : emplacement
+                        // d'origine en creux bleu, le fantôme
+                        // qui suit le pointeur porte le titre.
+                        background: root.playlist-dragging && i == root.playlist-drag-from ? #3b9bff26
+                            : root.playlist-mode && i == root.panel-current-index ? #3b9bff33
                             : pi-touch.has-hover ? #ffffff1f : #ffffff0d;
+                        border-width: root.playlist-dragging && i == root.playlist-drag-from ? 1px : 0px;
+                        border-color: #3b9bff66;
                         Text { x: 10px;
                                width: parent.width - (root.playlist-mode ? 104px : root.history-mode ? 44px : 20px);
                                text: item;
-                               font-size: 12px; color: white;
+                               font-size: 12px;
+                               color: root.playlist-dragging && i == root.playlist-drag-from ? #ffffff66 : white;
                                vertical-alignment: center; overflow: elide; }
                         pi-touch := TouchArea { enabled: root.panel != 0;
+                            // Playlist : la ligne se saisit
+                            // (grab, grabbing pendant le
+                            // glisser) ; ailleurs curseur normal.
+                            mouse-cursor: root.playlist-dragging ? grabbing
+                                : root.playlist-mode && root.panel-items.length > 1 ? grab : default;
                             // Clic droit playlist/historique :
                             // menu de ligne ancré au clic. Les
                             // autres panneaux (chapitres,
                             // réglages) n'en ont pas : rien ne
                             // se passe, le clic gauche garde
-                            // son sens.
+                            // son sens. Jamais pendant un
+                            // glisser gauche en cours, ni
+                            // bouton gauche déjà enfoncé
+                            // (candidat glisser avant seuil :
+                            // le relâchement lirait la ligne
+                            // par-dessus le menu).
                             pointer-event(event) => {
                                 if (event.kind == PointerEventKind.down
                                     && event.button == PointerEventButton.right
+                                    && root.playlist-dragging
+                                    && root.playlist-drag-from == i) {
+                                    // Clic droit pendant le
+                                    // glisser : annulation comme
+                                    // Échap, filet si le focus
+                                    // clavier n'est pas là.
+                                    root.playlist-dragging = false;
+                                    root.playlist-drag-cancelled = true;
+                                } else if (event.kind == PointerEventKind.down
+                                    && event.button == PointerEventButton.right
+                                    && !root.playlist-dragging
+                                    && !self.pressed
                                     && (root.playlist-mode || root.history-mode)) {
                                     root.row-context-menu(i,
                                         (self.mouse-x + self.absolute-position.x) / 1px,
                                         (self.mouse-y + self.absolute-position.y) / 1px);
+                                } else if (event.kind == PointerEventKind.down
+                                    && event.button == PointerEventButton.left) {
+                                    // Nouvel appui : un
+                                    // suppress-click resté d'un
+                                    // glisser relâché hors ligne
+                                    // ne doit pas manger ce clic.
+                                    root.playlist-drag-suppress-click = false;
+                                    if (root.playlist-mode
+                                            && root.panel-items.length > 1) {
+                                        root.playlist-drag-from = i;
+                                        root.playlist-drag-target = i;
+                                        root.playlist-dragging = false;
+                                        root.playlist-drag-cancelled = false;
+                                        root.playlist-drag-outside = false;
+                                        root.playlist-drag-pointer-y =
+                                            self.mouse-y + self.absolute-position.y;
+                                        root.playlist-drag-press-offset-y =
+                                            self.pressed-y;
+                                    }
+                                } else if (event.kind == PointerEventKind.up
+                                    && event.button == PointerEventButton.left
+                                    && root.playlist-drag-from == i) {
+                                    // Dépôt : seulement glisser
+                                    // réel, non annulé, cible
+                                    // différente et pointeur
+                                    // revenu dans la colonne.
+                                    // clicked est déjà passé
+                                    // (avant ce up) et a été
+                                    // supprimé si besoin.
+                                    if (root.playlist-mode
+                                            && root.playlist-dragging
+                                            && !root.playlist-drag-cancelled
+                                            && root.playlist-drag-target != i
+                                            && self.mouse-x >= 0px
+                                            && self.mouse-x <= self.width) {
+                                        root.playlist-move-to(i,
+                                            root.playlist-drag-target);
+                                    }
+                                    root.playlist-dragging = false;
+                                    root.playlist-drag-cancelled = false;
+                                    root.playlist-drag-outside = false;
+                                    root.playlist-drag-from = -1;
+                                    root.playlist-drag-target = -1;
+                                } else if (event.kind == PointerEventKind.cancel
+                                    && root.playlist-drag-from == i) {
+                                    // Annulation système (perte
+                                    // de capture, panneau fermé) :
+                                    // geste mort, aucun dépôt.
+                                    root.playlist-dragging = false;
+                                    root.playlist-drag-cancelled = false;
+                                    root.playlist-drag-outside = false;
+                                    root.playlist-drag-from = -1;
+                                    root.playlist-drag-target = -1;
                                 }
                             }
-                            clicked => { root.panel-item(i); } }
+                            moved => {
+                                if (root.playlist-mode
+                                        && root.playlist-drag-from == i
+                                        && !root.playlist-drag-cancelled
+                                        && self.pressed) {
+                                    root.pointer-activity();
+                                    root.playlist-drag-pointer-y =
+                                        self.mouse-y + self.absolute-position.y;
+                                    root.playlist-drag-outside =
+                                        self.mouse-x < 0px
+                                        || self.mouse-x > self.width;
+                                    // Seuil 6 px verticaux
+                                    // (playlist_ops
+                                    // DRAG_THRESHOLD_PX) : avant,
+                                    // encore un clic ; après,
+                                    // glisser verrouillé et
+                                    // relâchement sans lecture,
+                                    // même revenu à l'origine.
+                                    if (!root.playlist-dragging
+                                            && (self.mouse-y - self.pressed-y >= 6px
+                                                || self.mouse-y - self.pressed-y <= -6px)) {
+                                        root.playlist-dragging = true;
+                                        root.playlist-drag-suppress-click = true;
+                                    }
+                                    if (root.playlist-dragging) {
+                                        // Cible : un rang par pas
+                                        // de 36 px (34 + 2),
+                                        // arrondi, borné à la
+                                        // liste. Miroir de
+                                        // playlist_ops
+                                        // drag_target_index.
+                                        root.playlist-drag-target = max(0,
+                                            min(root.panel-items.length - 1,
+                                                i + round((self.mouse-y - self.pressed-y) / 36px)));
+                                    }
+                                }
+                            }
+                            clicked => {
+                                if (root.playlist-drag-suppress-click) {
+                                    root.playlist-drag-suppress-click = false;
+                                } else {
+                                    // Clic simple : candidat
+                                    // effacé avant panel-item,
+                                    // dont le refresh recrée les
+                                    // lignes — le up qui suit
+                                    // pourrait ne jamais arriver
+                                    // ici et laisser un geste
+                                    // fantôme qui mangerait le
+                                    // prochain Échap.
+                                    root.playlist-drag-from = -1;
+                                    root.playlist-drag-target = -1;
+                                    root.panel-item(i);
+                                }
+                            } }
                         // Actions playlist au survol de la
                         // ligne, au-dessus du clic de lecture :
                         // monter, descendre, retirer de la
@@ -1663,16 +1924,17 @@ export component App inherits Window {
                             alignment: center;
                             Rectangle { width: 28px; height: 28px; border-radius: 7px;
                                 y: (parent.height - self.height) / 2;
-                                opacity: pi-touch.has-hover || up-touch.has-hover ? 1 : 0;
+                                opacity: !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover) ? 1 : 0;
                                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                                 background: up-touch.has-hover && i > 0 ? #ffffff2e : transparent;
                                 Text { text: "↑"; font-size: 13px;
                                        color: i > 0 ? white : #ffffff40;
                                        horizontal-alignment: center; vertical-alignment: center; }
-                                up-touch := TouchArea { enabled: root.panel != 0 && i > 0;
+                                up-touch := TouchArea { enabled: root.panel != 0 && i > 0 && !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover);
                                     pointer-event(event) => {
                                         if (event.kind == PointerEventKind.down
-                                            && event.button == PointerEventButton.right) {
+                                            && event.button == PointerEventButton.right
+                                            && !self.pressed) {
                                             root.row-context-menu(i,
                                                 (self.mouse-x + self.absolute-position.x) / 1px,
                                                 (self.mouse-y + self.absolute-position.y) / 1px);
@@ -1681,16 +1943,17 @@ export component App inherits Window {
                                     clicked => { root.playlist-action("up", i); } } }
                             Rectangle { width: 28px; height: 28px; border-radius: 7px;
                                 y: (parent.height - self.height) / 2;
-                                opacity: pi-touch.has-hover || down-touch.has-hover ? 1 : 0;
+                                opacity: !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover) ? 1 : 0;
                                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                                 background: down-touch.has-hover && i + 1 < root.panel-items.length ? #ffffff2e : transparent;
                                 Text { text: "↓"; font-size: 13px;
                                        color: i + 1 < root.panel-items.length ? white : #ffffff40;
                                        horizontal-alignment: center; vertical-alignment: center; }
-                                down-touch := TouchArea { enabled: root.panel != 0 && i + 1 < root.panel-items.length;
+                                down-touch := TouchArea { enabled: root.panel != 0 && i + 1 < root.panel-items.length && !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover);
                                     pointer-event(event) => {
                                         if (event.kind == PointerEventKind.down
-                                            && event.button == PointerEventButton.right) {
+                                            && event.button == PointerEventButton.right
+                                            && !self.pressed) {
                                             root.row-context-menu(i,
                                                 (self.mouse-x + self.absolute-position.x) / 1px,
                                                 (self.mouse-y + self.absolute-position.y) / 1px);
@@ -1699,15 +1962,16 @@ export component App inherits Window {
                                     clicked => { root.playlist-action("down", i); } } }
                             Rectangle { width: 28px; height: 28px; border-radius: 7px;
                                 y: (parent.height - self.height) / 2;
-                                opacity: pi-touch.has-hover || rm-touch.has-hover ? 1 : 0;
+                                opacity: !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover) ? 1 : 0;
                                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                                 background: rm-touch.has-hover ? #ff5a7633 : transparent;
                                 Text { text: "✕"; font-size: 12px; color: white;
                                        horizontal-alignment: center; vertical-alignment: center; }
-                                rm-touch := TouchArea { enabled: root.panel != 0;
+                                rm-touch := TouchArea { enabled: root.panel != 0 && !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover);
                                     pointer-event(event) => {
                                         if (event.kind == PointerEventKind.down
-                                            && event.button == PointerEventButton.right) {
+                                            && event.button == PointerEventButton.right
+                                            && !self.pressed) {
                                             root.row-context-menu(i,
                                                 (self.mouse-x + self.absolute-position.x) / 1px,
                                                 (self.mouse-y + self.absolute-position.y) / 1px);
@@ -1730,10 +1994,11 @@ export component App inherits Window {
                             background: hist-rm-touch.has-hover ? #ff5a7633 : transparent;
                             Text { text: "✕"; font-size: 12px; color: white;
                                    horizontal-alignment: center; vertical-alignment: center; }
-                            hist-rm-touch := TouchArea { enabled: root.panel == 3 && root.history-mode;
+                            hist-rm-touch := TouchArea { enabled: root.panel == 3 && root.history-mode && (pi-touch.has-hover || hist-rm-touch.has-hover);
                                 pointer-event(event) => {
                                     if (event.kind == PointerEventKind.down
-                                        && event.button == PointerEventButton.right) {
+                                        && event.button == PointerEventButton.right
+                                        && !self.pressed) {
                                         root.row-context-menu(i,
                                             (self.mouse-x + self.absolute-position.x) / 1px,
                                             (self.mouse-y + self.absolute-position.y) / 1px);
@@ -1742,6 +2007,27 @@ export component App inherits Window {
                                 clicked => { root.history-remove(i); } }
                         }
                     }
+                }
+                // Indicateur de dépôt du glisser playlist :
+                // filet bleu Pandia dans l'interligne où la
+                // ligne atterrira (au-dessus de la cible en
+                // remontant, en dessous en descendant), dans
+                // les coordonnées du contenu donc défilé
+                // avec lui et clippé par le Flickable. Cible
+                // = origine : pas de filet, rien ne bougera.
+                // Pointeur sorti de la colonne : filet en
+                // retrait, le dépôt serait annulé. Aucune
+                // TouchArea : il ne vole aucun clic.
+                if root.playlist-dragging
+                        && root.playlist-drag-target >= 0
+                        && root.playlist-drag-target != root.playlist-drag-from: Rectangle {
+                    x: 2px; width: parent.width - 4px;
+                    height: 3px; border-radius: 1.5px;
+                    y: root.playlist-drag-target > root.playlist-drag-from
+                        ? root.playlist-drag-target * 36px + 33.5px
+                        : root.playlist-drag-target * 36px - 2.5px;
+                    background: #3b9bff;
+                    opacity: root.playlist-drag-outside ? 0.25 : 1;
                 }
                 }
             }
@@ -1811,6 +2097,31 @@ export component App inherits Window {
                 text: "Rien ici pour l’instant."; font-size: 12px; color: #93a3b8;
                 horizontal-alignment: center; vertical-alignment: center;
             }
+        }
+        // Fantôme de la ligne playlist en cours de glisser :
+        // suit le pointeur verticalement en gardant le point
+        // de prise, borné dans la sidebar, bordure bleu
+        // Pandia. Instancié seulement pendant le glisser et
+        // sans TouchArea : aucun clic volé, la capture reste
+        // à la ligne d'origine. Pointeur sorti de la
+        // colonne : fantôme en retrait, dépôt annulé si on
+        // relâche là.
+        if root.playlist-dragging
+                && root.playlist-drag-from >= 0
+                && root.playlist-drag-from < root.panel-items.length: Rectangle {
+            x: 16px; width: parent.width - 32px; height: 34px;
+            y: max(0px, min(parent.height - 34px,
+                root.playlist-drag-pointer-y
+                    - parent.absolute-position.y
+                    - root.playlist-drag-press-offset-y));
+            border-radius: 8px;
+            background: #1b2740f2;
+            border-width: 1px; border-color: #3b9bff;
+            opacity: root.playlist-drag-outside ? 0.45 : 0.96;
+            Text { x: 10px; width: parent.width - 20px;
+                   text: root.panel-items[root.playlist-drag-from];
+                   font-size: 12px; color: white;
+                   vertical-alignment: center; overflow: elide; }
         }
         // Prise de redimensionnement façon IINA : bande de
         // 12 px sur le bord gauche, à l'intérieur du panneau

@@ -3941,24 +3941,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         // Actions sidebar playlist façon IINA : monter,
-        // descendre, retirer, mélanger/restaurer, vider
-        // sauf en cours. Le modèle est modifié sur copie,
-        // libmpv est synchronisée puis relue, et la copie
-        // n'est validée que si l'ordre réel confirme la
-        // cible (playlist_ops) : jamais de liste affichée
-        // qui mente sur ce que le lecteur jouera ensuite.
+        // descendre, déplacer au glisser (MoveTo), retirer,
+        // mélanger/restaurer, vider sauf en cours. Le
+        // modèle est modifié sur copie, libmpv est
+        // synchronisée puis relue, et la copie n'est
+        // validée que si l'ordre réel confirme la cible
+        // (playlist_ops) : jamais de liste affichée qui
+        // mente sur ce que le lecteur jouera ensuite. Un
+        // seul gestionnaire pour les deux callbacks
+        // (playlist-action et playlist-move-to) : le
+        // glisser réutilise exactement la même
+        // synchronisation, pas une seconde implémentation.
+        use pandia_neuf::playlist_ops::PlaylistAction;
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
         let playlist = playlist.clone(); let player = player.clone();
         let state = state.clone(); let current_path = current_path.clone();
         let music_playlist = music_mode.clone();
         let always_on_top_playlist = always_on_top.clone();
         let aspect_lock_playlist = aspect_lock.clone();
-        app.on_playlist_action(move |action, index| {
-            use pandia_neuf::playlist_ops::PlaylistAction;
+        let handle_playlist_action: Rc<dyn Fn(PlaylistAction)> =
+            Rc::new(move |action| {
             let Some(app) = weak.upgrade() else { return };
-            let Some(action) = PlaylistAction::parse(action.as_str(), index) else {
-                return;
-            };
             // Callback périmé après changement d'onglet :
             // aucune action playlist hors de sa sidebar.
             if app.get_panel() != 1 || app.get_panel_tab() != 0 {
@@ -3989,6 +3992,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return;
                     }
                     after_model.move_item(i, i + 1);
+                    sync_playlist_reorder(
+                        &player, &before, &playlist_paths(&after_model),
+                        ExpectedCurrent::for_state(has_media, current),
+                        ExpectedCurrent::for_state(
+                            has_media, after_model.current_index()))
+                }
+                PlaylistAction::MoveTo { from, to } => {
+                    // Glisser déposé : identité ou indices
+                    // hors liste (liste changée pendant le
+                    // geste) = rien, ni modèle ni libmpv.
+                    if pandia_neuf::playlist_ops::move_to_target(
+                        from, to, after_model.len()).is_none() {
+                        return;
+                    }
+                    after_model.move_item(from, to);
                     sync_playlist_reorder(
                         &player, &before, &playlist_paths(&after_model),
                         ExpectedCurrent::for_state(has_media, current),
@@ -4143,6 +4161,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             refresh();
+            });
+        {
+            let handle = handle_playlist_action.clone();
+            app.on_playlist_action(move |action, index| {
+                if let Some(action) =
+                    PlaylistAction::parse(action.as_str(), index) {
+                    handle(action);
+                }
+            });
+        }
+        app.on_playlist_move_to(move |from, to| {
+            if let Some(action) = PlaylistAction::parse_move_to(from, to) {
+                handle_playlist_action(action);
+            }
         });
     }
     {

@@ -2105,3 +2105,67 @@ Ressemblance globale ≈ 74 % inchangée à l'arrondi
 (calcul dans `RESSEMBLANCE_IINA.md`, non prouvé PC compté
 à moitié). Ancien Pandia intact, bleu et panda détouré
 inchangés, aucun asset Apple/IINA.
+
+## Glisser-déposer de réordonnancement playlist (18 déc. 2026 soir)
+
+Glisser vertical d'une ligne de la sidebar playlist façon
+IINA : appui sur une ligne, seuil de 6 px avant que le
+geste devienne un déplacement (en dessous, c'est encore
+un clic qui lit), un rang par pas de ligne de 36 px
+(34 px + 2 px d'espacement), cible bornée à la liste,
+indicateur d'insertion bleu Pandia `#3b9bff` et fantôme
+de la ligne qui suit le pointeur (sans TouchArea propre,
+il ne vole aucun clic), curseur grab/grabbing en playlist
+seulement, boutons de survol ↑/↓/✕ masqués et inertes
+pendant le glisser (invisibles, ils n'avalent plus
+l'appui qui démarre le geste, tactile sans survol
+compris ; même garde sur le ✕ historique). Relâchement
+sur une autre cible : dépôt via le nouveau callback
+`playlist-move-to(from, to)`, décodé en
+`PlaylistAction::MoveTo` et traité par le même
+gestionnaire partagé que monter/descendre — modèle
+modifié sur copie, synchronisation libmpv par
+`plan_reorder`, relecture de l'ordre réel, copie validée
+seulement si l'ordre confirme la cible ; identité ou
+indices hors liste (liste changée pendant le geste) =
+rien, ni modèle ni libmpv. Le relâchement après glisser
+ne lit jamais rien (clic supprimé). Échap ou clic droit
+pendant le geste : annulation sans dépôt ni lecture,
+raccourcis avalés pendant le glisser ; pointeur sorti de
+la colonne : indicateur atténué, dépôt annulé.
+Auto-défilement aux bords (pointeur maintenu dans les
+36 px du haut/bas, pas de 10 px toutes les 50 ms, cible
+recalculée en coordonnées du contenu) pour atteindre une
+cible hors écran. Pan souris du Flickable coupé en mode
+playlist seulement (molette et autres panneaux intacts).
+Changement de panneau ou d'onglet en plein geste : reset
+complet du glisser. Déplacement par position, jamais par
+valeur : deux occurrences du même fichier (casse
+différente comprise) restent distinctes, et l'élément en
+cours est suivi par position dans `Playlist::move_item`,
+plus jamais retrouvé par chemin. Logique pure dans
+`src/playlist_ops.rs` (seuil, cible, `apply_move_to`,
+`move_to_target`, parse du callback), miroir exact de la
+formule d'indicateur Slint gardé par test.
+
+Limites honnêtes : pas de sélection multiple (IINA l'a) ;
+glisser vertical seulement, pas de glisser vers une
+autre fenêtre ni d'export ; le menu de ligne et les
+boutons ↑/↓ restent le chemin pas à pas.
+
+414 tests verts (397 bibliothèque + 17 binaire ; 6
+nouveaux : seuil et cible du glisser bornée, move_to
+bornes/identité/doublons, plan de synchronisation
+libmpv du dépôt, parse du callback, garde UI glisser
+complète, courant suivi par position avec doublons),
+0 warning, `cargo check --target
+x86_64-pc-windows-gnu --all-targets` OK. Non prouvé sur
+le PC de Redouane : glisser une ligne de playlist vers
+le haut/bas et relâcher (ordre changé, lecture pas
+interrompue, pas de lecture au relâchement), Échap en
+plein glisser, auto-défilement sur longue liste, clic
+simple qui lit toujours. Ressemblance globale ≈ 74 %
+inchangée à l'arrondi prudent (calcul dans
+`RESSEMBLANCE_IINA.md`, non prouvé PC compté à moitié).
+Ancien Pandia intact, bleu et panda détouré inchangés,
+aucun asset Apple/IINA.

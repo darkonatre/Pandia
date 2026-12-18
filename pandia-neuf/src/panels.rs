@@ -279,8 +279,10 @@ impl Playlist {
     }
 
     /// Déplace un élément de `from` vers `to` (indices dans la liste
-    /// actuelle). L'élément courant reste le même élément, où qu'il aille.
-    /// `false` si un index est hors limites.
+    /// actuelle). L'élément courant reste le même élément, où qu'il aille :
+    /// son indice est recalculé par position, jamais retrouvé par chemin,
+    /// donc deux occurrences du même fichier (casse différente) ne sont
+    /// pas confondues. `false` si un index est hors limites.
     pub fn move_item(&mut self, from: usize, to: usize) -> bool {
         if from >= self.items.len() || to >= self.items.len() {
             return false;
@@ -288,12 +290,19 @@ impl Playlist {
         if from == to {
             return true;
         }
-        let current_path = self.current_item().map(|i| i.path.clone());
         let item = self.items.remove(from);
         self.items.insert(to, item);
-        if let Some(path) = current_path {
-            self.current = self.items.iter().position(|i| i.path == path);
-        }
+        self.current = self.current.map(|cur| {
+            if cur == from {
+                to
+            } else if from < cur && cur <= to {
+                cur - 1
+            } else if to <= cur && cur < from {
+                cur + 1
+            } else {
+                cur
+            }
+        });
         true
     }
 
@@ -2246,6 +2255,35 @@ mod tests {
         assert!(!p.move_item(0, 4));
         assert!(!p.move_item(9, 0));
         assert_eq!(titles(&p), ["d", "b", "c", "a"], "échecs sans effet");
+        // Courant traversé par le déplacement : il reste le
+        // même élément, indice décalé d'un rang.
+        p.set_current(1); // b
+        assert!(p.move_item(3, 0));
+        assert_eq!(titles(&p), ["a", "d", "b", "c"]);
+        assert_eq!(p.current_index(), Some(2));
+        assert!(p.move_item(0, 3));
+        assert_eq!(titles(&p), ["d", "b", "c", "a"]);
+        assert_eq!(p.current_index(), Some(1));
+    }
+
+    #[test]
+    fn deplacement_doublons_courant_par_position() {
+        // Même fichier en deux casses : le courant est la
+        // seconde occurrence, un déplacement ne doit pas le
+        // rattacher à la première (recherche par chemin).
+        let mut p = Playlist::from_items([
+            PlaylistItem::new(r"D:\Films\A.mkv", "A1", None),
+            PlaylistItem::new(r"D:\Films\B.mkv", "B", None),
+            PlaylistItem::new(r"d:\films\a.MKV", "A2", None),
+        ]);
+        p.set_current(2); // A2
+        assert!(p.move_item(0, 2));
+        assert_eq!(titles(&p), ["B", "A2", "A1"]);
+        assert_eq!(p.current_index(), Some(1));
+        assert_eq!(p.current_item().unwrap().title, "A2");
+        assert!(p.move_item(1, 0));
+        assert_eq!(titles(&p), ["A2", "B", "A1"]);
+        assert_eq!(p.current_item().unwrap().title, "A2");
     }
 
     #[test]

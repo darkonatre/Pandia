@@ -134,6 +134,74 @@ pub fn plan_reorder(current: &[String], target: &[String]) -> Option<Vec<(usize,
     Some(plan)
 }
 
+/// Hauteur d'une ligne playlist dans la sidebar
+/// (`ui/app.slint`, lignes de 34 px).
+pub const ROW_HEIGHT_PX: f32 = 34.0;
+/// Espacement vertical entre deux lignes playlist
+/// (`ui/app.slint`, `spacing: 2px`).
+pub const ROW_SPACING_PX: f32 = 2.0;
+/// Pas vertical d'une ligne à la suivante : c'est lui
+/// qui convertit un glisser en nombre de rangs.
+pub const ROW_PITCH_PX: f32 = ROW_HEIGHT_PX + ROW_SPACING_PX;
+/// Seuil de déclenchement du glisser playlist, en px
+/// logiques verticaux : en dessous, c'est encore un clic
+/// (lecture), au-dessus le geste devient un déplacement
+/// et le relâchement ne lit plus rien.
+pub const DRAG_THRESHOLD_PX: f32 = 6.0;
+
+/// Le déplacement vertical a-t-il franchi le seuil qui
+/// transforme un appui en glisser ? Valeur non finie :
+/// jamais, un geste illisible ne déplace rien.
+pub fn drag_threshold_crossed(delta_y: f32) -> bool {
+    delta_y.is_finite() && delta_y.abs() >= DRAG_THRESHOLD_PX
+}
+
+/// Indice final visé par un glisser vertical parti de
+/// `from` : un rang par pas de ligne parcouru, arrondi au
+/// plus proche (demi-pas franchi = rang suivant), borné
+/// à la liste. `None` si la liste est vide, `from` hors
+/// limites ou déplacement non fini : aucun geste deviné.
+/// Miroir exact de la formule d'indicateur dans
+/// `ui/app.slint` (garde UI dans les tests ci-dessous).
+pub fn drag_target_index(from: usize, delta_y: f32, len: usize) -> Option<usize> {
+    if len == 0 || from >= len || !delta_y.is_finite() {
+        return None;
+    }
+    let steps = (delta_y / ROW_PITCH_PX).round();
+    let steps = steps.clamp(-(from as f32), (len - 1 - from) as f32);
+    Some((from as i64 + steps as i64) as usize)
+}
+
+/// Déplace l'élément `from` à l'indice final `to`, par
+/// position et jamais par valeur : deux fois le même
+/// fichier restent deux éléments distincts. Identité
+/// acceptée sans effet (comme `Playlist::move_item`) ;
+/// indice hors limites : `false`, liste inchangée.
+pub fn apply_move_to<T>(items: &mut Vec<T>, from: usize, to: usize) -> bool {
+    if from >= items.len() || to >= items.len() {
+        return false;
+    }
+    if from != to {
+        let item = items.remove(from);
+        items.insert(to, item);
+    }
+    true
+}
+
+/// Cible d'un déplacement `from` -> `to` dans une liste
+/// de `len` éléments, si elle vaut la peine d'être
+/// synchronisée avec libmpv : `Some(to)` seulement si les
+/// deux indices existent et diffèrent. Identité et hors
+/// limites donnent `None` : rien à appliquer, rien à
+/// confirmer côté lecteur.
+pub fn move_to_target(from: usize, to: usize, len: usize) -> Option<usize> {
+    if from < len && to < len && from != to {
+        Some(to)
+    } else {
+        None
+    }
+}
+
 /// Action demandée depuis la sidebar playlist.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaylistAction {
@@ -141,6 +209,11 @@ pub enum PlaylistAction {
     MoveUp(usize),
     /// Descendre l'élément d'un rang.
     MoveDown(usize),
+    /// Déplacer l'élément `from` à l'indice final `to`
+    /// (glisser vertical façon IINA). Même synchronisation
+    /// libmpv que monter/descendre, jamais de suppression
+    /// de fichier.
+    MoveTo { from: usize, to: usize },
     /// Retirer l'élément de la liste (le fichier reste
     /// sur le disque, ce n'est pas la corbeille).
     Remove(usize),
@@ -164,8 +237,23 @@ impl PlaylistAction {
             // arbitraire signale une interface mal câblée.
             "shuffle" if index == 0 => Some(Self::ToggleShuffle),
             "clear" if index == 0 => Some(Self::ClearExceptCurrent),
+            // "move-to" n'a pas sa place ici : un seul
+            // indice ne peut pas porter from et to, et on
+            // ne devine jamais la moitié manquante. Le
+            // glisser passe par parse_move_to.
             _ => None,
         }
+    }
+
+    /// Décode le callback glisser (`from`, `to`). Indice
+    /// négatif d'un côté ou de l'autre : `None`. Bornes
+    /// et identité sont jugées ensuite, liste en main
+    /// ([`move_to_target`]).
+    pub fn parse_move_to(from: i32, to: i32) -> Option<Self> {
+        Some(Self::MoveTo {
+            from: usize::try_from(from).ok()?,
+            to: usize::try_from(to).ok()?,
+        })
     }
 }
 
@@ -287,6 +375,208 @@ mod tests {
         // comportement réel plutôt que le supposer.
         let url = vec!["https://exemple.test/Film.mkv".to_string()];
         assert!(same_order(&url, &url.clone()));
+    }
+
+    #[test]
+    fn glisser_seuil_et_cible() {
+        // Seuil : en dessous encore un clic, au seuil et
+        // au-delà un glisser, dans les deux sens.
+        assert!(!drag_threshold_crossed(0.0));
+        assert!(!drag_threshold_crossed(DRAG_THRESHOLD_PX - 0.1));
+        assert!(drag_threshold_crossed(DRAG_THRESHOLD_PX));
+        assert!(drag_threshold_crossed(-DRAG_THRESHOLD_PX));
+        assert!(!drag_threshold_crossed(f32::NAN));
+        assert!(!drag_threshold_crossed(f32::INFINITY));
+        // Cible : un rang par pas de 36 px, demi-pas
+        // franchi = rang suivant, bornée aux extrémités.
+        assert_eq!(drag_target_index(2, 0.0, 5), Some(2));
+        assert_eq!(drag_target_index(2, 17.0, 5), Some(2));
+        assert_eq!(drag_target_index(2, 18.0, 5), Some(3));
+        assert_eq!(drag_target_index(2, -18.0, 5), Some(1));
+        assert_eq!(drag_target_index(2, 36.0, 5), Some(3));
+        assert_eq!(drag_target_index(2, 54.0, 5), Some(4));
+        assert_eq!(drag_target_index(2, 10_000.0, 5), Some(4), "borné en bas");
+        assert_eq!(drag_target_index(2, -10_000.0, 5), Some(0), "borné en haut");
+        assert_eq!(drag_target_index(0, 36.0, 1), Some(0), "un seul élément");
+        // Gestes illisibles : aucune cible devinée.
+        assert_eq!(drag_target_index(0, 36.0, 0), None);
+        assert_eq!(drag_target_index(5, 36.0, 5), None);
+        assert_eq!(drag_target_index(2, f32::NAN, 5), None);
+        assert_eq!(drag_target_index(2, f32::INFINITY, 5), None);
+        // Le pas est bien hauteur + espacement des lignes.
+        assert_eq!(ROW_PITCH_PX, 36.0);
+    }
+
+    #[test]
+    fn move_to_bornes_identite_doublons() {
+        // Par position, jamais par valeur : la seconde
+        // occurrence déplacée reste la seconde occurrence.
+        let mut items = vec!["A1", "B", "A2", "C"];
+        assert!(apply_move_to(&mut items, 2, 0));
+        assert_eq!(items, ["A2", "A1", "B", "C"]);
+        assert!(apply_move_to(&mut items, 0, 3));
+        assert_eq!(items, ["A1", "B", "C", "A2"]);
+        // Identité acceptée sans effet.
+        assert!(apply_move_to(&mut items, 1, 1));
+        assert_eq!(items, ["A1", "B", "C", "A2"]);
+        // Bornes : refus sans effet, liste vide comprise.
+        assert!(!apply_move_to(&mut items, 0, 4));
+        assert!(!apply_move_to(&mut items, 4, 0));
+        assert_eq!(items, ["A1", "B", "C", "A2"]);
+        let mut vide: Vec<&str> = Vec::new();
+        assert!(!apply_move_to(&mut vide, 0, 0));
+        // move_to_target : seule une vraie cible vaut
+        // synchronisation libmpv.
+        assert_eq!(move_to_target(0, 3, 4), Some(3));
+        assert_eq!(move_to_target(3, 0, 4), Some(0));
+        assert_eq!(move_to_target(2, 2, 4), None, "identité");
+        assert_eq!(move_to_target(0, 4, 4), None, "to hors limites");
+        assert_eq!(move_to_target(4, 0, 4), None, "from hors limites");
+        assert_eq!(move_to_target(0, 0, 0), None, "liste vide");
+    }
+
+    #[test]
+    fn move_to_synchronisable_plan_reorder() {
+        // Le dépôt du glisser produit un ordre cible que
+        // plan_reorder sait appliquer à libmpv, doublons
+        // de chemin compris (appariement par occurrence).
+        let current = vec![
+            "D:\\Films\\A.mkv".to_string(),
+            "D:\\Films\\B.mkv".to_string(),
+            "d:/films/a.MKV".to_string(),
+            "D:\\Films\\C.mkv".to_string(),
+        ];
+        for (from, to) in [(0, 3), (3, 0), (2, 1), (1, 2)] {
+            let mut target = current.clone();
+            assert!(apply_move_to(&mut target, from, to));
+            let plan = plan_reorder(&current, &target)
+                .expect("même ensemble, plan possible");
+            assert!(plan.iter().all(|(f, t)| f > t));
+            let mut work = current.clone();
+            for (f, t) in plan {
+                assert!(apply_mpv_move(&mut work, f, t));
+            }
+            assert!(same_order(&work, &target), "glisser {from} -> {to}");
+        }
+    }
+
+    #[test]
+    fn parse_move_to_glisser() {
+        assert_eq!(
+            PlaylistAction::parse_move_to(1, 4),
+            Some(PlaylistAction::MoveTo { from: 1, to: 4 })
+        );
+        assert_eq!(
+            PlaylistAction::parse_move_to(0, 0),
+            Some(PlaylistAction::MoveTo { from: 0, to: 0 }),
+            "identité décodée, jugée ensuite liste en main"
+        );
+        assert_eq!(PlaylistAction::parse_move_to(-1, 2), None);
+        assert_eq!(PlaylistAction::parse_move_to(2, -1), None);
+        // Le callback à un seul indice ne peut pas porter
+        // un déplacement : jamais deviné.
+        assert_eq!(PlaylistAction::parse("move-to", 1), None);
+    }
+
+    #[test]
+    fn garde_ui_glisser_playlist() {
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        // Constantes pures et interface disent la même
+        // chose : seuil, pas de ligne, hauteur/espacement.
+        assert!(ui.contains(&format!(">= {}px", DRAG_THRESHOLD_PX as i32)));
+        assert!(ui.contains(&format!("<= -{}px", DRAG_THRESHOLD_PX as i32)));
+        assert!(ui.contains(&format!("/ {}px", ROW_PITCH_PX as i32)));
+        assert!(ui.contains(&format!("height: {}px; border-radius: 8px;",
+            ROW_HEIGHT_PX as i32)));
+        assert!(ui.contains("content-height: root.panel != 0 ? root.panel-items.length * 36px : 0px;"));
+        for requis in [
+            "callback playlist-move-to(int, int);",
+            // Flickable : pan souris coupé en playlist
+            // seulement, molette et autres panneaux intacts.
+            "mouse-drag-pan-enabled: !root.playlist-mode;",
+            // Seuil franchi = glisser verrouillé + clic
+            // supprimé ; clicked consomme le verrou au lieu
+            // de lire, nouvel appui le remet à zéro.
+            "root.playlist-dragging = true;\n                                        root.playlist-drag-suppress-click = true;",
+            "if (root.playlist-drag-suppress-click) {",
+            "root.playlist-drag-suppress-click = false;\n                                    if (root.playlist-mode",
+            // Cible bornée, dépôt seulement si cible
+            // différente, non annulé, pointeur dans la
+            // colonne.
+            "root.playlist-drag-target = max(0,",
+            "&& root.playlist-drag-target != i",
+            "&& !root.playlist-drag-cancelled",
+            "root.playlist-move-to(i,",
+            // Échap annule le geste sans dépôt ni lecture,
+            // les raccourcis sont avalés pendant le glisser,
+            // le clic droit annule aussi.
+            "if (root.playlist-drag-from >= 0 && event.text == Key.Escape) {",
+            "root.playlist-drag-cancelled = true;",
+            "if (root.playlist-dragging) {",
+            "&& root.playlist-dragging\n                                    && root.playlist-drag-from == i) {",
+            // Clic simple : candidat effacé avant le
+            // refresh de panel-item, pas de geste fantôme.
+            "root.playlist-drag-from = -1;\n                                    root.playlist-drag-target = -1;\n                                    root.panel-item(i);",
+            // Indicateur bleu Pandia et fantôme, sans
+            // TouchArea propre.
+            "root.playlist-drag-target != root.playlist-drag-from: Rectangle {",
+            "background: #3b9bff;\n                    opacity: root.playlist-drag-outside ? 0.25 : 1;",
+            "text: root.panel-items[root.playlist-drag-from];",
+            "border-width: 1px; border-color: #3b9bff;",
+            // Curseur de saisie en playlist seulement.
+            "root.playlist-mode && root.panel-items.length > 1 ? grab : default;",
+            // Boutons de survol masqués pendant le glisser.
+            "opacity: !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover) ? 1 : 0;",
+            // Boutons actifs seulement visibles (survol) et
+            // hors glisser : invisibles, leur TouchArea ne
+            // doit pas avaler l'appui qui démarre le
+            // glisser (tactile sans survol compris).
+            "up-touch := TouchArea { enabled: root.panel != 0 && i > 0 && !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover);",
+            "down-touch := TouchArea { enabled: root.panel != 0 && i + 1 < root.panel-items.length && !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover);",
+            "rm-touch := TouchArea { enabled: root.panel != 0 && !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover);",
+            // Menu de ligne au clic droit seulement bouton
+            // gauche relâché : candidat glisser avant seuil
+            // + clic droit ne doit pas ouvrir le menu que
+            // le relâchement gauche lirait par-dessus.
+            "&& !root.playlist-dragging\n                                    && !self.pressed\n                                    && (root.playlist-mode || root.history-mode)) {",
+            // Auto-défilement aux bords pendant le glisser,
+            // cible recalculée en coordonnées du contenu.
+            "playlist-autoscroll-timer := Timer {",
+            "running: root.playlist-dragging\n            && !root.playlist-drag-cancelled\n            && !root.playlist-drag-outside\n            && root.playlist-mode;",
+            "panel-flick.content-y =\n                    min(0px, panel-flick.content-y + 10px);",
+            "- panel-flick.content-y",
+        ] {
+            assert!(ui.contains(requis), "garde UI glisser absente : {requis}");
+        }
+        // Le fantôme ne vole aucun clic : pas de TouchArea
+        // dans son bloc.
+        let debut = ui.find("Fantôme de la ligne playlist").expect("fantôme");
+        let bloc = &ui[debut..(debut + 1400).min(ui.len())];
+        assert!(!bloc.contains("TouchArea {"), "fantôme qui avale les clics");
+        // Câblage Rust : MoveTo décodé, jugé liste en main,
+        // synchronisé par le même chemin que monter/
+        // descendre (sync_playlist_reorder + plan_reorder).
+        for requis in [
+            "app.on_playlist_move_to(move |from, to| {",
+            "PlaylistAction::parse_move_to(from, to)",
+            "PlaylistAction::MoveTo { from, to } => {",
+            "pandia_neuf::playlist_ops::move_to_target(",
+            "after_model.move_item(from, to);",
+        ] {
+            assert!(main.contains(requis), "câblage glisser absent : {requis}");
+        }
+        // Panneau/onglet changé en plein geste : reset
+        // complet, suppress-click et outside compris.
+        assert_eq!(
+            ui.matches("root.playlist-drag-suppress-click = false;\n        root.playlist-drag-outside = false;").count(),
+            2,
+            "reset complet du glisser sur panneau et onglet"
+        );
+        // Un seul gestionnaire partagé : pas de seconde
+        // implémentation des actions pour le glisser.
+        assert_eq!(main.matches("handle_playlist_action").count(), 3,
+            "gestionnaire playlist partagé entre les deux callbacks");
     }
 
     #[test]

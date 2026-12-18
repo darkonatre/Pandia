@@ -519,3 +519,32 @@ lecture :
   (la moitié restante des contextuels et celles des
   morceaux précédents attendent les tests chez Redouane ;
   rien d'autre n'est regonflé).
+- 18 déc. 2026 soir, glisser-déposer de réordonnancement
+  playlist local (glisser vertical d'une ligne façon
+  IINA, seuil 6 px clic/glisser, un rang par pas de
+  36 px cible bornée, indicateur bleu Pandia + fantôme
+  sans TouchArea, curseur grab/grabbing, boutons de
+  survol inertes pendant le geste, dépôt synchronisé
+  libmpv par le même plan_reorder que monter/descendre
+  avec relecture, relâchement sans lecture, Échap/clic
+  droit annulent, sortie de colonne annule le dépôt,
+  auto-défilement aux bords, doublons et élément en
+  cours suivis par position jamais par chemin) :
+  **≈ 74 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler, à partir des catégories précédentes (visuel
+  63, menus 87, fonctions 92, animations 82,
+  sidebars/réglages 68, musique/mini 52, lancement 56 ;
+  total ≈ 73,8) : glisser playlist, gain plein estimé
+  sidebars/réglages +2 (68 → 70, le glisser de
+  réordonnancement IINA qui manquait à la sidebar
+  playlist déjà gérable ; sélection multiple toujours
+  absente), non prouvé PC compté à moitié, soit
+  sidebars/réglages +1 (68 → 69, +0,15 au total).
+  Catégories : visuel 63, menus 87, fonctions 92,
+  animations 82, sidebars/réglages 69, musique/mini 52,
+  lancement 56. Détail pondéré : 63×25 + 87×15 + 92×20
+  + 82×10 + 69×15 + 52×5 + 56×10 = 7 395/100 ≈ 73,95,
+  annoncé **≈ 74 %** par prudence (la moitié restante du
+  glisser et celles des morceaux précédents attendent
+  les tests chez Redouane ; rien d'autre n'est
+  regonflé).

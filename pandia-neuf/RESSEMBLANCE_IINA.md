@@ -465,3 +465,30 @@ lecture :
   par prudence (moitiés PC des morceaux précédents toujours
   en attente). Audit conseil et push par le parent ;
   rien d'autre n'est regonflé.
+- 18 déc. 2026 soir, menu contextuel clic droit sur la
+  vidéo local (ancré au point du clic borné dans la
+  fenêtre, titre Pandia bleu + panda détouré, actions
+  reprises par id des menus existants — pause, épisode
+  suivant/précédent, plein écran, PiP, mode musique,
+  pistes audio/sous-titres en cascade, muet, format,
+  rognage, capture, inspecteur, préférences — zéro action
+  morte, navigation clavier/souris partagée, Échap et
+  clic extérieur sans pause, clic droit extérieur qui
+  déplace le menu, garde modales/accueil, panneaux fermés
+  inertes visible retardé + enabled gaté) : **≈ 74 %**.
+  Recalcul sans gonfler, à partir des catégories
+  précédentes (visuel 63, menus 85, fonctions 92,
+  animations 82, sidebars/réglages 68, musique/mini 52,
+  lancement 56 ; total ≈ 73,5) : menu contextuel vidéo,
+  gain plein estimé menus +2 (85 → 87, le menu contextuel
+  qui manquait aux menus déjà complets ; fonctions
+  inchangées, aucune action nouvelle, et les contextuels
+  playlist/historique IINA restent absents), non prouvé PC
+  compté à moitié, soit menus +1 (85 → 86, +0,15 au
+  total). Catégories : visuel 63, menus 86, fonctions 92,
+  animations 82, sidebars/réglages 68, musique/mini 52,
+  lancement 56. Détail pondéré : 63×25 + 86×15 + 92×20 +
+  82×10 + 68×15 + 52×5 + 56×10 = 7 365/100 ≈ 73,65,
+  annoncé **≈ 74 %** (la moitié restante du contextuel et
+  celles des morceaux précédents attendent les tests chez
+  Redouane ; rien d'autre n'est regonflé).

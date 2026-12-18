@@ -1967,3 +1967,77 @@ aucun bloquant. Ressemblance globale
 ≈ 73 % inchangée à l'arrondi prudent (calcul dans
 `RESSEMBLANCE_IINA.md`). Push groupé automatisé autorisé si note au moins 9/10, ancien
 Pandia intact, bleu et panda détouré inchangés.
+
+## Menu contextuel clic droit sur la vidéo (18 déc. 2026 soir, local)
+
+Clic droit sur la vidéo (zone vidéo, titre fin, emplacement
+de l'OSC masquée) : menu contextuel façon IINA ancré au
+point du clic, borné dans la fenêtre (décalé vers
+l'intérieur près des bords, jamais coupé ni hors écran,
+cascade retournée à gauche si besoin). Titre « Pandia » en
+bleu `#3b9bff` avec le petit panda détouré, sélection bleu
+Pandia, fondu 200 ms coupé par le réglage Animations,
+position sans glissement depuis l'ancien panneau. Le menu
+ne fait surgir ni la barre de menus ni l'OSC masqués.
+
+Aucune action nouvelle : le module pur `context_menu.rs`
+reprend par `id` des éléments déjà construits par
+`menus::build_menus` dans le même instantané libmpv que la
+barre (coches, grisés, libellés de pistes réels), donc déjà
+classés au registre `actions.rs` et déjà dispatchés par
+`main.rs` — zéro action morte, prouvé par test dans cinq
+contextes. Contenu : Lire/Mettre en pause, Fichier
+suivant/précédent ; Plein écran, PiP, Mode musique ; Piste
+audio (cascade), Couper le son, Sous-titres (cascade) ;
+Format d'image et Rognage (cascades) ; Capture d'écran,
+Inspecteur, Préférences. Un id absent de l'instantané est
+omis plutôt qu'affiché mort.
+
+Navigation partagée avec les menus de famille
+(`menu_nav.rs`, menu autonome) : survol et clic, flèches
+sautant grisés et séparateurs, cascade au survol et à
+droite, première lettre, Échap referme d'abord la cascade
+puis le menu, sans jamais mettre en pause. Gauche/droite
+sur une feuille ne changent pas de famille ; survoler la
+barre de menus visible bascule sur la famille visée.
+Clic gauche extérieur : ferme sans pause. Clic droit
+extérieur : le menu se rouvre au nouveau point, sans
+pause. Clic droit dans le panneau ou sur la barre :
+bloqué, rien ne se rouvre sous le curseur. Garde
+d'ouverture pure : média en cours et aucune modale ouverte
+(rognage, delogo, corbeille, édition, adresse, inspecteur,
+à propos), sinon rien ne se passe ; à l'accueil, pas de
+menu contextuel. Panneaux fermés totalement inertes :
+`enabled` gaté dès la fermeture et `visible` retardé après
+le fondu de sortie, jamais opacity 0 seule (leçon clics du
+18 déc.) ; l'overlay de fermeture n'existe que menu
+ouvert. Rafraîchissement périphériques audio menu ouvert :
+le contextuel suit comme une famille, ancre et sélection
+préservées. Au passage, la largeur de panneau utilisée
+pour borner la cascade est alignée sur celle de
+l'interface en fenêtre étroite (avant, la cascade du carré
+musique pouvait dépasser le bord droit).
+
+Limites honnêtes : clic droit sur l'OSC visible, la
+sidebar ou l'accueil = pas de menu contextuel (vidéo
+seulement) ; pas de menu contextuel playlist/historique
+façon IINA, ce morceau-ci est celui de la vidéo ; contenu
+composé depuis les actions Pandia existantes, le cahier
+design ne documente pas de menu vidéo IINA à recopier.
+
+403 tests verts (386 bibliothèque + 17 binaire ; 8
+nouveaux : 6 module contextuel — composition par ids,
+zéro action morte en cinq contextes, id absent omis,
+garde d'ouverture, position bornée aux extrêmes, garde UI
+clic droit/overlay inerte/panda/bleu — et 2 navigation
+contextuelle autonome/Échap/cascade/refresh/bascule
+famille ; garde panda passée de 4 à 5 usages, même image
+détourée), 0 warning, `cargo check --target
+x86_64-pc-windows-gnu --all-targets` OK. Non prouvé sur le
+PC de Redouane : clic droit en lecture et en plein écran,
+ancrage près des bords, cascades pistes/format, Échap et
+clics extérieurs sans pause, clics vivants après
+fermeture. Ressemblance globale ≈ 74 % (calcul dans
+`RESSEMBLANCE_IINA.md`, non prouvé PC compté à moitié).
+Non poussé par ce morceau ; ancien Pandia intact, bleu et
+panda détouré inchangés, aucun asset Apple/IINA.

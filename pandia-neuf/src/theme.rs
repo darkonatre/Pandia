@@ -186,10 +186,11 @@ mod tests {
         // Régression vécue chez Redouane 18 déc. : ../assets/panda.png
         // existait en local Muse, jamais poussé, compilation cassée
         // chez lui. Le panda détouré vit dans rust/assets du dépôt.
-        // Quatre usages : accueil, audio/musique, inspecteur,
-        // carte À propos — tous la même image détourée.
+        // Cinq usages : accueil, audio/musique, inspecteur,
+        // carte À propos, titre du menu contextuel — tous la
+        // même image détourée.
         assert!(!UI.contains("../assets/panda.png"));
-        assert_eq!(UI.matches("../../rust/assets/panda_transparent.png").count(), 4);
+        assert_eq!(UI.matches("../../rust/assets/panda_transparent.png").count(), 5);
     }
 
     #[test]
@@ -222,9 +223,10 @@ mod tests {
         }
         assert_eq!(named.len(), 6, "durées UI : {named:?}");
         // Aucun `animate` en durée littérale : tous passent par
-        // une propriété *-dur coupable. Seule exception, l'OSD
-        // asymétrique relevé (entrée immédiate 0 ms, sortie
-        // 500 ms via osd-out-dur).
+        // une propriété *-dur coupable. Exceptions 0 ms : l'OSD
+        // asymétrique relevé (entrée immédiate, sortie 500 ms
+        // via osd-out-dur) et la position du menu contextuel,
+        // qui naît au point du clic sans glisser.
         let mut animates = 0;
         for line in UI.lines() {
             let line = line.trim();
@@ -236,7 +238,8 @@ mod tests {
                 );
                 if line.contains("ms") {
                     assert!(
-                        line.contains("? 0ms : root.osd-out-dur"),
+                        line.contains("? 0ms : root.osd-out-dur")
+                            || line.contains("? root.controls-dur : 0ms"),
                         "animate en durée littérale : {line}"
                     );
                 }
@@ -423,8 +426,11 @@ mod tests {
         // consomment leurs clics (sinon pause vidéo / bouton
         // d'accueil déclenché à travers le fondu).
         assert!(ui.contains("enabled: root.panel != 0;\n            changed mouse-x"));
-        // Fond bloquant des panneaux de menu (MenuPanel).
-        assert!(ui.contains("enabled: root.open;\n        changed mouse-x"));
+        // Fond bloquant des panneaux de menu (MenuPanel) :
+        // clic droit bloqué dans le panneau, survol = réveil.
+        assert!(ui.contains(
+            "enabled: root.open;\n        pointer-event(event) => { }\n        changed mouse-x"
+        ));
         assert_eq!(ui.matches("TouchArea { enabled:").count() >= 3, true, "fonds modaux");
         // Modales toujours présentes : fondu de sortie 200 ms,
         // clics coupés dès la fermeture.
@@ -463,8 +469,12 @@ mod tests {
             assert!(!zone.contains("animate background"), "ligne animée : {ligne}");
         }
         // Popover menu : hauteur animée au changement de
-        // famille, collé à la barre (accueil sans média aussi).
-        assert!(ui.contains("y: root.has-media ? 68px * root.k : 28px * root.k;"));
+        // famille, position publiée par Rust (collé à la
+        // barre pour une famille, 68/28 × k dans publish_menu ;
+        // au point du clic droit borné pour le contextuel).
+        assert!(ui.contains("x: root.menu-x; y: root.menu-y;"));
+        assert!(main.contains("68.0 * k") && main.contains("28.0 * k"));
+        assert!(main.contains("clamp_context_position"));
         assert!(ui.contains("animate height { duration: root.controls-dur; easing: ease-in-out; }"));
         // Push du contenu d'onglet 300 ms directionnel, coupé
         // avec le réglage ; courbes non écrites chez IINA =

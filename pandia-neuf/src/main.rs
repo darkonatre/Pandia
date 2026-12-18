@@ -191,6 +191,11 @@ struct MenuView {
     title: String,
     rows: Vec<MenuRow>,
     selected: i32,
+    /// Menu contextuel du clic droit : aucune famille
+    /// surlignée, panda dans le titre, panneau ancré au
+    /// point du clic.
+    context: bool,
+    anchor: Option<(f32, f32)>,
     /// Titre, lignes, sélection et ligne du parent (pour
     /// aligner la cascade dessus).
     sub: Option<(String, Vec<MenuRow>, i32, usize)>,
@@ -206,10 +211,12 @@ fn menu_view(nav: &pandia_neuf::menu_nav::MenuNav) -> MenuView {
         left.selected.unwrap_or(0),
     ));
     MenuView {
-        family: nav.family() as i32,
+        family: if nav.is_context() { -1 } else { nav.family() as i32 },
         title: left.title.clone(),
         rows: menu_rows(&left.items),
         selected: left.selected.map(|i| i as i32).unwrap_or(-1),
+        context: nav.is_context(),
+        anchor: nav.anchor(),
         sub,
     }
 }
@@ -244,11 +251,43 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
         app.set_menu_open(false);
         return;
     };
-    app.set_osc_visible(true);
+    // Un menu de famille réveille l'OSC (sa barre doit être
+    // là) ; le menu contextuel, lui, naît sur la vidéo sans
+    // faire surgir barre ni OSC masqués.
+    if !view.context {
+        app.set_osc_visible(true);
+    }
     app.set_menu_family_index(view.family);
+    app.set_menu_context(view.context);
     if app.get_menu_title().as_str() != view.title {
         app.set_menu_title(view.title.into());
     }
+    // Géométrie des panneaux, même largeur que l'interface :
+    // resserrée sur fenêtre étroite pour que la cascade
+    // tienne à côté du menu au lieu de le recouvrir.
+    let k = app.get_k();
+    let size = app.window().size();
+    let scale = app.window().scale_factor().max(0.1);
+    let (win_w, win_h) = (size.width as f32 / scale, size.height as f32 / scale);
+    let panel_w = if win_w < 560.0 {
+        (win_w - 24.0).max(120.0)
+    } else {
+        (340.0 * k).min(((win_w - 28.0) / 2.0).max(120.0))
+    };
+    let root_len = view.rows.len();
+    let root_h = (42.0 + root_len as f32 * 30.0 * k)
+        .min((win_h - 16.0).max(42.0));
+    // Famille : sous la barre. Contextuel : au point du clic
+    // droit, borné dans la fenêtre (context_menu.rs).
+    let (root_x, root_y) = match (view.context, view.anchor) {
+        (true, Some((click_x, click_y))) => {
+            pandia_neuf::context_menu::clamp_context_position(
+                win_w, win_h, click_x, click_y, panel_w, root_h, 8.0)
+        }
+        _ => (12.0 * k, if app.get_has_media() { 68.0 * k } else { 28.0 * k }),
+    };
+    app.set_menu_x(root_x);
+    app.set_menu_y(root_y);
     set_menu_rows(app.get_menu_items(), view.rows,
                   |rows| app.set_menu_items(rows));
     app.set_menu_selected(view.selected);
@@ -264,20 +303,13 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
             // Géométrie pure testée (menu_nav::cascade_position) :
             // à droite du parent, retournée à gauche si la
             // fenêtre est étroite, bornée dans la fenêtre.
-            let k = app.get_k();
-            let size = app.window().size();
-            let scale = app.window().scale_factor().max(0.1);
-            let (win_w, win_h) = (size.width as f32 / scale, size.height as f32 / scale);
-            let root_y = if app.get_has_media() { 68.0 * k } else { 28.0 * k };
+            // Le parent est le panneau publié ci-dessus :
+            // barre de menus ou point du clic droit.
             let panel_h = (42.0 + sub_len as f32 * 30.0 * k)
-                .min((win_h - root_y - 8.0).max(42.0));
+                .min((win_h - 16.0).max(42.0));
             let desired_y = root_y + parent_row as f32 * 30.0 * k - scroll_root;
-            // Même largeur que l'interface : resserrée sur
-            // fenêtre étroite pour que la cascade tienne à
-            // côté du menu au lieu de le recouvrir.
-            let panel_w = (340.0 * k).min(((win_w - 28.0) / 2.0).max(120.0));
             let (x, y) = pandia_neuf::menu_nav::cascade_position(
-                win_w, win_h, 12.0 * k, panel_w, desired_y,
+                win_w, win_h, root_x, panel_w, desired_y,
                 panel_w, panel_h, 8.0);
             app.set_menu_sub_x(x);
             app.set_menu_sub_y(y);
@@ -2240,6 +2272,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let menu_nav: Rc<RefCell<Option<pandia_neuf::menu_nav::MenuNav>>> =
         Rc::new(RefCell::new(None));
     let menu_scroll = Rc::new(std::cell::Cell::new(0.0f32));
+    // Point du dernier clic droit sur la vidéo, consommé par
+    // l'ouverture du menu contextuel (sentinelle
+    // context_menu::OPEN_CONTEXT_SENTINEL).
+    let context_anchor: Rc<std::cell::Cell<Option<(f32, f32)>>> =
+        Rc::new(std::cell::Cell::new(None));
     // Dernière navigation clavier : le survol est ignoré
     // 300 ms après, le temps que le défilement de révélation
     // se pose sans voler la sélection au clavier.
@@ -2633,7 +2670,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     } else {
                         ctx.audio_devices = devices;
                         ctx.audio_device_selection = selection;
-                        let menus = pandia_neuf::menus::build_menus(&ctx);
+                        let mut menus = pandia_neuf::menus::build_menus(&ctx);
+                        // Le menu contextuel ouvert se
+                        // rafraîchit comme une famille : même
+                        // instantané, ancre et sélection
+                        // préservées par refresh_menus.
+                        menus.push(
+                            pandia_neuf::context_menu::context_menu_from_menus(&menus));
                         drop(ctx);
                         let mut slot = menu_nav_timer.borrow_mut();
                         match slot.as_mut() {
@@ -4382,6 +4425,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    {
+        // Clic droit sur la vidéo : menu contextuel façon
+        // IINA, ancré au point du clic. Garde pure
+        // (context_menu::should_open_context) : média en
+        // cours et aucune modale ouverte, sinon rien ne se
+        // passe — jamais une pause, jamais un empilement sur
+        // rognage/delogo/corbeille/édition/adresse/
+        // inspecteur/à propos. L'ouverture réutilise le
+        // gestionnaire de familles (même contexte libmpv,
+        // même dispatch) via la sentinelle.
+        let weak = app.as_weak();
+        let context_anchor = context_anchor.clone();
+        app.on_video_context_menu(move |x, y| {
+            let Some(app) = weak.upgrade() else { return };
+            let modal_open = app.get_crop_open()
+                || app.get_delogo_open()
+                || app.get_delete_open()
+                || app.get_text_edit_open()
+                || app.get_url_open()
+                || app.get_inspector_open()
+                || app.get_about_open();
+            if !pandia_neuf::context_menu::should_open_context(
+                app.get_has_media(), modal_open)
+            {
+                return;
+            }
+            context_anchor.set(Some((x, y)));
+            app.invoke_menu_family(
+                pandia_neuf::context_menu::OPEN_CONTEXT_SENTINEL.into());
+        });
+    }
     // Menus : famille -> panneau + cascade (menu_nav.rs)
     {
         let weak = app.as_weak(); let state = state.clone(); let history = history.clone();
@@ -4394,16 +4468,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
         let current_path_menu = current_path.clone();
         let saved_filters_menu = saved_filters_store.clone();
+        let context_anchor_menu = context_anchor.clone();
         app.on_menu_family(move |fam| {
             let Some(app) = weak.upgrade() else { return };
             // Menu déjà ouvert : recliquer la famille ouverte
             // ferme ; survoler/cliquer une autre famille
             // bascule sur le même instantané de menus (coches
-            // cohérentes, pas de reconstruction libmpv).
-            let switched = {
+            // cohérentes, pas de reconstruction libmpv). Deux
+            // exceptions : la sentinelle du clic droit
+            // reconstruit toujours un menu contextuel frais au
+            // nouveau point (déplacement du menu), et depuis
+            // le menu contextuel, survoler une famille bascule
+            // dessus sans jamais fermer (son titre « Pandia »
+            // n'est pas la famille Pandia).
+            let open_context =
+                fam.as_str() == pandia_neuf::context_menu::OPEN_CONTEXT_SENTINEL;
+            let switched = if open_context {
+                None
+            } else {
                 let mut slot = menu_nav.borrow_mut();
                 match slot.as_mut() {
-                    Some(nav) if nav.family_label() == fam.as_str() => {
+                    Some(nav) if !nav.is_context()
+                        && nav.family_label() == fam.as_str() => {
                         *slot = None;
                         Some(None)
                     }
@@ -4654,8 +4740,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             // Bornes des ids dynamiques au moment du dispatch.
             *menu_context.borrow_mut() = ctx.clone();
-            let menus = pandia_neuf::menus::build_menus(&ctx);
-            if let Some(family) = menus.iter().position(|m| m.label == fam.as_str()) {
+            let mut menus = pandia_neuf::menus::build_menus(&ctx);
+            if open_context {
+                // Menu contextuel composé depuis ce même
+                // instantané (coches/grisés/pistes réels),
+                // ancré au point du clic droit consommé ici ;
+                // sans ancre (appel incohérent), centre de la
+                // fenêtre plutôt qu'un panneau perdu.
+                menus.push(
+                    pandia_neuf::context_menu::context_menu_from_menus(&menus));
+                let anchor = context_anchor_menu.take().unwrap_or_else(|| {
+                    let size = app.window().size();
+                    let scale = app.window().scale_factor().max(0.1);
+                    (size.width as f32 / scale / 2.0,
+                     size.height as f32 / scale / 2.0)
+                });
+                let view = {
+                    let nav = pandia_neuf::menu_nav::MenuNav::open_context(
+                        menus, anchor);
+                    let view = nav.as_ref().map(menu_view);
+                    *menu_nav.borrow_mut() = nav;
+                    view
+                };
+                menu_scroll.set(0.0);
+                publish_menu(&app, view, 0.0);
+            } else if let Some(family) =
+                menus.iter().position(|m| m.label == fam.as_str())
+            {
                 let view = {
                     let nav = pandia_neuf::menu_nav::MenuNav::open(menus, family);
                     let view = nav.as_ref().map(menu_view);

@@ -28,6 +28,19 @@ component MenuPanel inherits Rectangle {
     in property <[MenuRow]> items;
     in property <int> selected: -1;
     in property <bool> open: false;
+    // Visibilité retardée : vraie dès l'ouverture, repassée
+    // à faux après le fondu de sortie (minuterie côté App).
+    // Fermé, le panneau ne dessine rien et ses zones sont
+    // coupées par enabled: root.open — jamais opacity 0
+    // seule qui avalerait les clics (leçon du 18 déc.).
+    in property <bool> shown: false;
+    visible: root.shown;
+    // Menu contextuel du clic droit : petit panda détouré
+    // devant le titre bleu Pandia, comme l'accueil.
+    in property <bool> show-panda: false;
+    // Le menu contextuel naît au point du clic, sans glisser
+    // depuis l'ancienne position du panneau.
+    in property <bool> animate-position: true;
     in property <float> k: 1.0;
     in property <duration> controls-dur: 200ms;
     in property <length> panel-max-height: 600px;
@@ -43,8 +56,8 @@ component MenuPanel inherits Rectangle {
     border-color: #ffffff2e;
     opacity: root.open ? 1 : 0;
     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-    animate x { duration: root.controls-dur; easing: ease-in-out; }
-    animate y { duration: root.controls-dur; easing: ease-in-out; }
+    animate x { duration: root.animate-position ? root.controls-dur : 0ms; easing: ease-in-out; }
+    animate y { duration: root.animate-position ? root.controls-dur : 0ms; easing: ease-in-out; }
     animate height { duration: root.controls-dur; easing: ease-in-out; }
     // Réouverture ou nouveau contenu (autre famille, autre
     // parent) : défilement remis en haut. Le survol ne
@@ -68,14 +81,26 @@ component MenuPanel inherits Rectangle {
     }
     // Fond bloquant + réveil : un clic dans le vide du menu
     // ne met pas la vidéo en pause, le survol garde l'OSC.
+    // pointer-event vide : un clic droit dans le panneau ne
+    // traverse pas vers l'overlay qui rouvrirait le menu
+    // contextuel sous le curseur.
     TouchArea {
         enabled: root.open;
+        pointer-event(event) => { }
         changed mouse-x => { root.activity(); }
         changed mouse-y => { root.activity(); }
     }
     VerticalLayout {
         x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px; spacing: 2px;
-        Text { text: root.title; font-size: 13px; font-weight: 700; color: #3b9bff; height: 24px; }
+        HorizontalLayout {
+            height: 24px; spacing: 6px; alignment: start;
+            if root.show-panda: Image {
+                source: @image-url("../../rust/assets/panda_transparent.png");
+                width: 22px; height: 22px;
+                image-fit: contain;
+            }
+            Text { text: root.title; font-size: 13px; font-weight: 700; color: #3b9bff; vertical-alignment: center; }
+        }
         flick := Flickable {
             vertical-stretch: 1;
             interactive: root.open;
@@ -101,6 +126,9 @@ component MenuPanel inherits Rectangle {
                     }
                     mi-touch := TouchArea {
                         enabled: root.open;
+                        // Clic droit sur une ligne : bloqué ici,
+                        // jamais rouvert sous le curseur.
+                        pointer-event(event) => { }
                         clicked => { root.clicked-item(i); }
                         // Survol au mouvement réel du pointeur,
                         // pas au changement de ligne sous un
@@ -184,6 +212,18 @@ export component App inherits Window {
     in-out property <string> menu-title: "";
     in-out property <[MenuRow]> menu-items: [];
     in-out property <int> menu-selected: -1;
+    // Position du panneau de menu, calculée côté Rust :
+    // sous la barre pour une famille, au point du clic droit
+    // borné dans la fenêtre pour le menu contextuel
+    // (context_menu.rs). menu-context affiche le panda
+    // détouré dans le titre et aucune famille surlignée.
+    in-out property <length> menu-x: 12px;
+    in-out property <length> menu-y: 68px;
+    in-out property <bool> menu-context: false;
+    // Visibilité retardée des panneaux de menu, comme les
+    // modales : fondu de sortie sans jamais avaler un clic
+    // une fois fermé (enabled déjà coupé, visible ensuite).
+    property <bool> menu-shown: false;
     // Cascade : second panneau à côté du premier, position
     // calculée côté Rust (retourné à gauche si la fenêtre
     // est étroite), même fondu 200 ms que le menu.
@@ -352,6 +392,13 @@ export component App inherits Window {
     // l'ancien défilement (les menus gèrent la leur dans
     // MenuPanel).
     changed panel => { if (root.panel != 0) { panel-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } else { root.sidebar-dragging = false; } }
+    changed menu-open => {
+        if (root.menu-open) {
+            root.menu-shown = true;
+        } else {
+            menu-hide-timer.running = true;
+        }
+    }
     changed url-open => { if (root.url-open) { if (root.has-media) { url-input2.focus(); } else { url-input.focus(); } } }
     changed text-edit-open => {
         if (root.text-edit-open) {
@@ -519,6 +566,14 @@ export component App inherits Window {
             if (!root.about-open) { root.about-shown = false; }
         }
     }
+    menu-hide-timer := Timer {
+        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (!root.menu-open) { root.menu-shown = false; }
+        }
+    }
 
     callback open-file();
     callback toggle-pause();
@@ -602,6 +657,10 @@ export component App inherits Window {
     callback video-click();
     callback video-double-click();
     callback video-scroll(float);
+    // Clic droit sur la vidéo : point du clic en coordonnées
+    // fenêtre (px logiques), le menu contextuel s'y ancre
+    // côté Rust, borné dans la fenêtre. Jamais une pause.
+    callback video-context-menu(float, float);
 
     fs := FocusScope {
         width: parent.width; height: parent.height;
@@ -944,13 +1003,24 @@ export component App inherits Window {
         }
     }
 
-    // Clic vidéo = pause, survol = OSC visible
+    // Clic vidéo = pause, survol = OSC visible, clic droit
+    // = menu contextuel au point du clic (jamais une pause :
+    // clicked ne part qu'au bouton gauche).
     if root.has-media: TouchArea {
         mouse-cursor: root.hide-cursor && !root.osc-visible ? none : default;
         x: 0;
         y: 40px * root.k;
         width: parent.width;
         height: parent.height - 40px * root.k;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down
+                && event.button == PointerEventButton.right) {
+                fs.focus();
+                root.video-context-menu(
+                    (self.mouse-x + self.absolute-position.x) / 1px,
+                    (self.mouse-y + self.absolute-position.y) / 1px);
+            }
+        }
         clicked => { fs.focus(); root.video-click(); }
         double-clicked => { root.video-double-click(); }
         scroll-event(event) => { root.video-scroll(event.delta-y / 1px); return accept; }
@@ -970,9 +1040,18 @@ export component App inherits Window {
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         // Zone titre active : mouvement = réveil OSC (le bord
         // haut ne doit pas être une zone morte), clic/double-clic/
-        // molette comme la vidéo.
+        // molette/clic droit comme la vidéo.
         TouchArea {
             enabled: root.has-media;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down
+                    && event.button == PointerEventButton.right) {
+                    fs.focus();
+                    root.video-context-menu(
+                        (self.mouse-x + self.absolute-position.x) / 1px,
+                        (self.mouse-y + self.absolute-position.y) / 1px);
+                }
+            }
             clicked => { fs.focus(); root.video-click(); }
             double-clicked => { root.video-double-click(); }
             scroll-event(event) => { root.video-scroll(event.delta-y / 1px); return accept; }
@@ -1440,6 +1519,15 @@ export component App inherits Window {
         y: parent.height * 0.9 - 67px * root.k;
         width: min(460px * root.k, parent.width - 32px);
         height: 67px * root.k;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down
+                && event.button == PointerEventButton.right) {
+                fs.focus();
+                root.video-context-menu(
+                    (self.mouse-x + self.absolute-position.x) / 1px,
+                    (self.mouse-y + self.absolute-position.y) / 1px);
+            }
+        }
         clicked => { fs.focus(); root.toggle-pause(); }
         double-clicked => { root.video-double-click(); }
         scroll-event(event) => { root.video-scroll(event.delta-y / 1px); return accept; }
@@ -1724,9 +1812,20 @@ export component App inherits Window {
 
     // Clic hors menu : ferme le menu sans toucher à la
     // vidéo (avant, le clic mettait en pause et le menu
-    // restait ouvert). Sous la barre et les panneaux de
-    // menu, au-dessus de tout le reste sauf les modales.
+    // restait ouvert). Clic droit hors menu : le menu
+    // contextuel se rouvre au nouveau point, sans pause.
+    // Sous la barre et les panneaux de menu, au-dessus de
+    // tout le reste sauf les modales ; instancié seulement
+    // menu ouvert, donc inerte fermé.
     if root.menu-open: TouchArea {
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down
+                && event.button == PointerEventButton.right) {
+                root.video-context-menu(
+                    (self.mouse-x + self.absolute-position.x) / 1px,
+                    (self.mouse-y + self.absolute-position.y) / 1px);
+            }
+        }
         clicked => { root.menu-close(); }
         changed mouse-x => { root.pointer-activity(); }
         changed mouse-y => { root.pointer-activity(); }
@@ -1767,6 +1866,9 @@ export component App inherits Window {
                        overflow: elide; }
                 fam-touch := TouchArea {
                     enabled: root.osc-visible || !root.has-media || root.osc-position == 2;
+                    // Clic droit sur la barre : bloqué, le menu
+                    // contextuel ne se rouvre pas sur la barre.
+                    pointer-event(event) => { }
                     clicked => { root.menu-family(fam); }
                     changed has-hover => {
                         if (self.has-hover && root.menu-open && i != root.menu-family-index) {
@@ -1781,7 +1883,9 @@ export component App inherits Window {
     // Menu + cascade côte à côte, fondu 200 ms existant
     // (coupé = instantané par le réglage Animations).
     MenuPanel {
-        x: 12px * root.k; y: root.has-media ? 68px * root.k : 28px * root.k;
+        // Famille : sous la barre ; contextuel : au point du
+        // clic droit borné (position calculée côté Rust).
+        x: root.menu-x; y: root.menu-y;
         // Fenêtre étroite (musique 300) : panneau presque
         // pleine largeur, cascade par-dessus ; sinon moitié
         // de fenêtre pour la cascade à côté.
@@ -1792,6 +1896,9 @@ export component App inherits Window {
         items: root.menu-items;
         selected: root.menu-selected;
         open: root.menu-open;
+        shown: root.menu-shown;
+        show-panda: root.menu-context;
+        animate-position: !root.menu-context;
         k: root.k;
         controls-dur: root.controls-dur;
         hovered(i) => { root.menu-hover(0, i); }
@@ -1808,6 +1915,7 @@ export component App inherits Window {
         items: root.menu-sub-items;
         selected: root.menu-sub-selected;
         open: root.menu-open && root.menu-sub-open;
+        shown: root.menu-shown;
         k: root.k;
         controls-dur: root.controls-dur;
         hovered(i) => { root.menu-hover(1, i); }

@@ -80,11 +80,22 @@ pub struct MenuLevel {
 /// État complet d'un menu ouvert : toutes les familles (pour
 /// changer de famille au clavier sans reconstruire le
 /// contexte, coches cohérentes) et la pile des niveaux.
+///
+/// Le menu contextuel du clic droit (context_menu.rs) vit
+/// dans la même liste, en dernier, mais il est autonome :
+/// gauche/droite sur une feuille ne changent pas de famille,
+/// Échap referme d'abord la cascade puis le menu, et son
+/// ancre (point du clic) suit l'état pour que le panneau
+/// reste au curseur après un rafraîchissement. Survoler la
+/// barre de menus bascule sur la famille visée et rend la
+/// navigation normale.
 #[derive(Clone, Debug)]
 pub struct MenuNav {
     menus: Vec<Menu>,
     family: usize,
     levels: Vec<MenuLevel>,
+    context: bool,
+    anchor: Option<(f32, f32)>,
 }
 
 fn selectable(item: &MenuItem) -> bool {
@@ -152,7 +163,49 @@ impl MenuNav {
             selected: None,
             parent_id: None,
         };
-        Some(Self { menus, family, levels: vec![level] })
+        Some(Self {
+            menus,
+            family,
+            levels: vec![level],
+            context: false,
+            anchor: None,
+        })
+    }
+
+    /// Ouvre le menu contextuel du clic droit : il est
+    /// cherché par id dans la liste (familles + contextuel),
+    /// sans sélection (ouverture à la souris), ancré au point
+    /// du clic. `None` si le menu contextuel est absent de
+    /// l'instantané.
+    pub fn open_context(menus: Vec<Menu>, anchor: (f32, f32)) -> Option<Self> {
+        let family = menus
+            .iter()
+            .position(|menu| menu.id == crate::context_menu::CONTEXT_MENU_ID)?;
+        let menu = &menus[family];
+        let level = MenuLevel {
+            title: menu.label.clone(),
+            items: menu.items.clone(),
+            selected: None,
+            parent_id: None,
+        };
+        Some(Self {
+            menus,
+            family,
+            levels: vec![level],
+            context: true,
+            anchor: Some(anchor),
+        })
+    }
+
+    /// Menu contextuel du clic droit actuellement affiché ?
+    pub fn is_context(&self) -> bool {
+        self.context
+    }
+
+    /// Point du clic droit qui a ouvert le menu contextuel
+    /// (coordonnées fenêtre), `None` pour un menu de famille.
+    pub fn anchor(&self) -> Option<(f32, f32)> {
+        self.anchor
     }
 
     /// Sélectionne le premier élément actif du niveau courant
@@ -200,6 +253,13 @@ impl MenuNav {
     /// sélection (survol de la barre de menus).
     pub fn switch_to_family(&mut self, family: usize, select_first: bool) -> bool {
         let Some(menu) = self.menus.get(family) else { return false };
+        // Basculer sur une famille depuis le menu contextuel
+        // (survol de la barre) rend la navigation normale et
+        // oublie l'ancre du clic droit.
+        if menu.id != crate::context_menu::CONTEXT_MENU_ID {
+            self.context = false;
+            self.anchor = None;
+        }
         self.family = family;
         self.levels = vec![MenuLevel {
             title: menu.label.clone(),
@@ -311,12 +371,25 @@ impl MenuNav {
     }
 
     fn switch_family_by(&mut self, delta: isize) {
-        if self.menus.is_empty() {
+        // Le cycle clavier ne visite que les familles de la
+        // barre : le menu contextuel, présent dans la liste
+        // après un rafraîchissement, n'est jamais une famille
+        // suivante/précédente.
+        let families: Vec<usize> = self
+            .menus
+            .iter()
+            .enumerate()
+            .filter(|(_, menu)| menu.id != crate::context_menu::CONTEXT_MENU_ID)
+            .map(|(index, _)| index)
+            .collect();
+        if families.is_empty() {
             return;
         }
-        let count = self.menus.len() as isize;
-        let next = (self.family as isize + delta).rem_euclid(count) as usize;
-        self.switch_to_family(next, true);
+        let Some(current) = families.iter().position(|&i| i == self.family) else {
+            return;
+        };
+        let next = (current as isize + delta).rem_euclid(families.len() as isize) as usize;
+        self.switch_to_family(families[next], true);
     }
 
     /// Ouvre le sous-menu de l'élément sélectionné du niveau
@@ -429,16 +502,21 @@ impl MenuNav {
             MenuKey::PageDown => self.move_page(10),
             MenuKey::PageUp => self.move_page(-10),
             MenuKey::Right => {
-                if !self.open_selected_submenu(true) && self.levels.len() == 1 {
+                if !self.open_selected_submenu(true)
+                    && self.levels.len() == 1
+                    && !self.context
+                {
                     // Feuille (ou rien) au premier niveau :
                     // famille suivante, comme la barre macOS.
+                    // Menu contextuel : autonome, rien ne se
+                    // passe (pas de famille à changer).
                     self.switch_family_by(1);
                 }
             }
             MenuKey::Left => {
                 if self.levels.len() > 1 {
                     self.levels.pop();
-                } else {
+                } else if !self.context {
                     self.switch_family_by(-1);
                 }
             }
@@ -1109,5 +1187,78 @@ mod tests {
         assert!(!nav.refresh_menus(autre));
         assert_eq!(nav.family_label(), "Audio");
         assert_eq!(nav.depth(), 1);
+    }
+
+    fn context_menus() -> Vec<Menu> {
+        let ctx = MenuContext {
+            has_media: true,
+            playlist_count: 2,
+            audio_track_count: 1,
+            subtitle_track_count: 1,
+            ..MenuContext::default()
+        };
+        let mut menus = build_menus(&ctx);
+        menus.push(crate::context_menu::context_menu_from_menus(&menus));
+        menus
+    }
+
+    #[test]
+    fn contextuel_autonome_echap_et_cascade() {
+        let mut nav =
+            MenuNav::open_context(context_menus(), (640.0, 360.0)).expect("contextuel");
+        assert!(nav.is_context());
+        assert_eq!(nav.anchor(), Some((640.0, 360.0)));
+        assert_eq!(nav.family_label(), "Pandia");
+        assert_eq!(selected(&nav), None, "ouverture souris sans sélection");
+        // Bas sélectionne la première action (pause), droite
+        // et gauche sur une feuille ne changent pas de
+        // famille et ne réinitialisent rien.
+        nav.handle_key(MenuKey::Down);
+        assert_eq!(selected(&nav), Some(0));
+        assert_eq!(nav.handle_key(MenuKey::Right), MenuOutcome::None);
+        assert!(nav.is_context());
+        assert_eq!(selected(&nav), Some(0));
+        assert_eq!(nav.handle_key(MenuKey::Left), MenuOutcome::None);
+        assert!(nav.is_context());
+        assert_eq!(selected(&nav), Some(0));
+        // Cascade piste audio : droite l'ouvre, Échap la
+        // referme d'abord, Échap ensuite ferme le menu.
+        let audio = nav
+            .level(0)
+            .unwrap()
+            .items
+            .iter()
+            .position(|item| item.id == "audio.piste")
+            .expect("piste audio");
+        nav.hover_visible(0, audio);
+        assert_eq!(nav.depth(), 2);
+        assert_eq!(nav.handle_key(MenuKey::Escape), MenuOutcome::None);
+        assert_eq!(nav.depth(), 1);
+        assert_eq!(nav.handle_key(MenuKey::Escape), MenuOutcome::Close);
+        // Sans menu contextuel dans l'instantané : refus.
+        assert!(MenuNav::open_context(menus(), (0.0, 0.0)).is_none());
+    }
+
+    #[test]
+    fn contextuel_refresh_ancre_et_bascule_famille() {
+        let mut nav =
+            MenuNav::open_context(context_menus(), (100.0, 200.0)).expect("contextuel");
+        nav.handle_key(MenuKey::Down);
+        // Rafraîchissement (périphérique audio) : même menu,
+        // même ancre, sélection gardée.
+        assert!(nav.refresh_menus(context_menus()));
+        assert!(nav.is_context());
+        assert_eq!(nav.anchor(), Some((100.0, 200.0)));
+        assert_eq!(selected(&nav), Some(0));
+        // Survol de la barre : bascule famille normale, ancre
+        // oubliée, cycle clavier sans jamais visiter le
+        // contextuel (Aide -> droite -> Pandia).
+        assert!(nav.switch_to_label("Aide", true));
+        assert!(!nav.is_context());
+        assert_eq!(nav.anchor(), None);
+        nav.handle_key(MenuKey::Right);
+        assert_eq!(nav.family_label(), "Pandia");
+        nav.handle_key(MenuKey::Left);
+        assert_eq!(nav.family_label(), "Aide");
     }
 }

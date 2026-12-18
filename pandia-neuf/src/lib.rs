@@ -4,6 +4,7 @@
 pub mod about;
 pub mod actions;
 pub mod aspect_lock;
+pub mod context_menu;
 pub mod custom_crop;
 pub mod delogo;
 pub mod audio_devices;

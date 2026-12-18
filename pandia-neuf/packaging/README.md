@@ -4,8 +4,10 @@ Lancement, installation et mise à jour façon IINA, adaptés Windows.
 La logique testable vit dans `../src/install.rs` (plans en données,
 machine à états de mise à jour, géométries mini/musique/PiP) ; les
 scripts PowerShell de ce dossier sont les seuls à toucher au disque
-et au registre. **Rien ici n'a été exécuté sur Windows** : scripts
-relus et logique testée côté Rust uniquement.
+et au registre. Installation et désinstallation réelles prouvées
+chez Redouane en profil isolé le 18 déc. 2026 (cycle complet,
+raccourcis et clés HKCU vérifiés puis retirés) ; assemblage du
+paquet et installation depuis le paquet restent à prouver.
 
 ## Principes
 
@@ -98,12 +100,11 @@ pas configurée explicitement à la distribution.
 
 ## Instance unique
 
-Une seule instance par session (`Local\PandiaNeuf.SingleInstance`,
-canal `\\.\pipe\PandiaNeuf.Open`) : une seconde invocation
-transmet ses fichiers à la fenêtre déjà ouverte puis se termine,
-façon IINA. Protocole d'ouverture versionné et décision de
-lancement testés dans `src/install.rs` ; le branchement
-mutex/canal côté Windows reste à câbler dans `main.rs`.
+Une seule instance par session : une seconde invocation transmet
+ses fichiers à la fenêtre déjà ouverte puis se termine, façon
+IINA (canal Windows sécurisé : mutex de session, pipe rejetant
+les clients distants, identité du même exécutable vérifiée).
+Branchée et testée automatiquement ; preuve à l'écran en attente.
 
 ## Assembler un paquet distribuable
 
@@ -118,3 +119,9 @@ l'executable et la DLL.
 ```powershell
 .\package.ps1 -Apply -Zip -ExePath ..\target\release\pandia-neuf.exe -DllPath .\libmpv-2.dll -Version 0.1.0
 ```
+
+À l'installation depuis ce paquet, `install.ps1` vérifie chaque
+fichier contre `SHA256SUMS.txt` avant toute modification (dry-run
+compris) et refuse une copie corrompue ou incomplète. Honnête :
+c'est une protection contre la corruption, pas une signature —
+la signature de l'exécutable reste à faire.

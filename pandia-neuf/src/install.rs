@@ -1966,4 +1966,24 @@ mod tests {
         assert!(package.contains("refus d'ecraser"),
                 "package.ps1 refuse d'écraser");
     }
+    #[test]
+    fn installation_verifie_integrite_du_paquet() {
+        // Garde distribuable : install.ps1 vérifie SHA256SUMS.txt
+        // avant toute modification (dry-run compris), refuse une
+        // empreinte différente, un fichier listé absent, un nom
+        // hors liste blanche et un doublon ; honnête sur la limite
+        // (intégrité contre corruption, pas une signature).
+        let install = include_str!("../packaging/install.ps1");
+        for attendu in ["SHA256SUMS.txt", "Get-FileHash",
+                        "Integrite refusee", "Paquet incomplet",
+                        "hors liste blanche", "doublon refuse",
+                        "pas une signature"] {
+            assert!(install.contains(attendu),
+                    "install.ps1 sans {attendu}");
+        }
+        // La vérification précède le plan et l'application.
+        let verif = install.find("Integrite refusee").unwrap();
+        let plan = install.find("Plan affiche").unwrap();
+        assert!(verif < plan, "vérification avant le plan");
+    }
 }

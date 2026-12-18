@@ -153,6 +153,63 @@ $pandaSource = Find-SourceFile @($PandaPngName) (@($exeDir) + $searchDirs)
 $licencesSource = Find-SourceFile @($LicencesName) (@($exeDir) + $searchDirs)
 $uninstallSource = Join-Path $PSScriptRoot 'uninstall.ps1'
 
+# Integrite du paquet : si SHA256SUMS.txt est present a cote de
+# l'executable (paquet assemble par package.ps1), chaque fichier
+# liste est verifie AVANT toute modification, dry-run compris.
+# Empreinte differente, fichier liste absent, ligne malformee,
+# nom hors liste blanche ou doublon = refus franc, rien modifie.
+# Honnete : cela detecte une copie corrompue ou incomplete, ce
+# n'est pas une signature (qui peut modifier un fichier peut
+# aussi modifier SHA256SUMS.txt) ; la signature reste a faire.
+$sumsPath = Join-Path $exeDir 'SHA256SUMS.txt'
+$integrityChecked = 0
+if (Test-Path -LiteralPath $sumsPath -PathType Leaf) {
+    $allowedNames = @('PandiaNeuf.exe', 'libmpv-2.dll', 'install.ps1',
+        'uninstall.ps1', 'LICENCES.txt', 'panda.ico.b64.txt',
+        'README.md', 'VERSION.txt')
+    $seenNames = @{}
+    foreach ($rawLine in (Get-Content -LiteralPath $sumsPath)) {
+        # Tolere CRLF/LF et espaces de fin (fichier passe par un
+        # autre systeme) sans relacher le format utile.
+        $line = $rawLine.Trim()
+        if ($line -eq '') { continue }
+        if ($line -notmatch '^([0-9a-fA-F]{64})  ([A-Za-z0-9._-]+)$') {
+            throw "SHA256SUMS.txt malforme, ligne refusee : $line"
+        }
+        $expectedHash = $Matches[1].ToLowerInvariant()
+        $name = $Matches[2]
+        if ($allowedNames -notcontains $name) {
+            throw "SHA256SUMS.txt : nom hors liste blanche refuse : $name"
+        }
+        if ($seenNames.ContainsKey($name)) {
+            throw "SHA256SUMS.txt : doublon refuse : $name"
+        }
+        $seenNames[$name] = $true
+        $target = if ($name -eq $ExeName) { $exeSource }
+                  else { Join-Path $exeDir $name }
+        if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+            throw "Paquet incomplet : $name liste dans SHA256SUMS.txt mais absent. Rien modifie."
+        }
+        if ((Get-Item -LiteralPath $target -Force).Attributes -band
+            [System.IO.FileAttributes]::ReparsePoint) {
+            throw "Lien refuse dans le paquet : $name. Rien modifie."
+        }
+        try {
+            $actualHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+        } catch {
+            throw "Empreinte illisible pour $name : $($_.Exception.Message) Rien modifie."
+        }
+        if ($actualHash -ne $expectedHash) {
+            throw "Integrite refusee : $name ne correspond pas a SHA256SUMS.txt (copie corrompue ou modifiee). Rien modifie."
+        }
+        $integrityChecked++
+    }
+    if (-not $seenNames.ContainsKey($ExeName) -or
+        -not $seenNames.ContainsKey($LibMpvName)) {
+        throw 'SHA256SUMS.txt incomplet : executable et libmpv-2.dll doivent y figurer. Rien modifie.'
+    }
+}
+
 # Liste blanche : source -> destination, destination toujours dans
 # le dossier PandiaNeuf (verifie une a une plus bas).
 $copies = @(
@@ -200,6 +257,11 @@ if ($running) {
 
 Write-Host "Installation $AppName (par utilisateur, sans administrateur)"
 Write-Host "  Dossier : $InstallDir"
+if ($integrityChecked -gt 0) {
+    Write-Host "  Integrite : $integrityChecked fichier(s) verifies contre SHA256SUMS.txt (copie corrompue detectee, pas une signature)."
+} else {
+    Write-Warning 'SHA256SUMS.txt absent a cote de l''executable : integrite du paquet non verifiee.'
+}
 foreach ($copy in $copies) {
     Write-Step "Copier $($copy.Source) -> $(Join-Path $InstallDir $copy.Dest)"
 }

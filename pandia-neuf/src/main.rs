@@ -538,6 +538,200 @@ fn set_af_chain(player: &Rc<RefCell<Option<Mpv>>>, value: &str) -> bool {
     }
 }
 
+/// Collecte l'instantané de l'inspecteur fichier
+/// (inspector.rs) : propriétés libmpv réelles du média en
+/// cours, lues ponctuellement à l'ouverture puis une fois
+/// par seconde panneau ouvert — jamais en polling fermé.
+/// Chaque propriété illisible reste `None` (« — » ou ligne
+/// omise côté composition), aucun chiffre inventé. Bornes
+/// anti-gel identiques aux menus (512 pistes, 1 000
+/// chapitres) ; le nettoyage des textes du fichier et les
+/// plafonds d'affichage vivent dans inspector.rs.
+fn collect_inspector(
+    m: &Mpv,
+    current_path: &str,
+) -> pandia_neuf::inspector::InspectorSnapshot {
+    use pandia_neuf::inspector::{InspectorSnapshot, InspectorTrack};
+    let text = |name: &str| {
+        m.get_string(name).filter(|v| !v.trim().is_empty())
+    };
+    let number = |name: &str| {
+        text(name).and_then(|v| v.trim().parse::<f64>().ok())
+    };
+    let path = text("path").or_else(|| {
+        if current_path.trim().is_empty() {
+            None
+        } else {
+            Some(current_path.to_string())
+        }
+    });
+    let file_name = text("filename").or_else(|| {
+        path.as_deref().and_then(|p| {
+            std::path::Path::new(p)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+        })
+    });
+    // Dimensions source : paramètres décodés d'abord (avant
+    // rognage), comme source_dims ; affichées à part.
+    let (video_width, video_height) =
+        match (m.get_i64("video-params/w"), m.get_i64("video-params/h")) {
+            (Some(w), Some(h)) => (Some(w), Some(h)),
+            _ => (m.get_i64("width"), m.get_i64("height")),
+        };
+    let n = m.get_i64("track-list/count").unwrap_or(0).clamp(0, 512);
+    let mut tracks = Vec::new();
+    for i in 0..n {
+        let kind = text(&format!("track-list/{i}/type")).unwrap_or_default();
+        if !matches!(kind.as_str(), "video" | "audio" | "sub") {
+            continue;
+        }
+        let yes = |name: &str| {
+            m.get_string(&format!("track-list/{i}/{name}")).as_deref()
+                == Some("yes")
+        };
+        tracks.push(InspectorTrack {
+            kind,
+            id: m.get_i64(&format!("track-list/{i}/id")).unwrap_or(0),
+            lang: text(&format!("track-list/{i}/lang")),
+            title: text(&format!("track-list/{i}/title"))
+                .or_else(|| text(&format!("track-list/{i}/external-filename"))
+                    .and_then(|f| pandia_neuf::menus::file_menu_label(&f))),
+            codec: text(&format!("track-list/{i}/codec")),
+            selected: yes("selected"),
+            external: yes("external"),
+            forced: yes("forced"),
+            is_default: yes("default"),
+            width: m.get_i64(&format!("track-list/{i}/demux-w")),
+            height: m.get_i64(&format!("track-list/{i}/demux-h")),
+            fps: number(&format!("track-list/{i}/demux-fps")),
+            channels: m.get_i64(&format!("track-list/{i}/demux-channel-count")),
+            sample_rate: m.get_i64(&format!("track-list/{i}/demux-samplerate")),
+            bitrate_bps: m.get_i64(&format!("track-list/{i}/demux-bitrate")),
+        });
+    }
+    let chapter_count =
+        m.get_i64("chapter-list/count").unwrap_or(0).clamp(0, 1000);
+    let chapters = (0..chapter_count)
+        .map(|i| {
+            (
+                text(&format!("chapter-list/{i}/title"))
+                    .unwrap_or_else(|| format!("Chapitre {}", i + 1)),
+                number(&format!("chapter-list/{i}/time")).unwrap_or(0.0),
+            )
+        })
+        .collect();
+    InspectorSnapshot {
+        file_name,
+        path,
+        format: text("file-format"),
+        file_size_bytes: m.get_i64("file-size"),
+        duration_s: number("duration"),
+        position_s: number("time-pos"),
+        paused: m.get_string("pause").as_deref() == Some("yes"),
+        speed: number("speed"),
+        video_codec: text("video-codec"),
+        video_width,
+        video_height,
+        display_width: m.get_i64("dwidth"),
+        display_height: m.get_i64("dheight"),
+        fps: number("container-fps")
+            .filter(|v| *v > 0.0)
+            .or_else(|| number("estimated-vf-fps")),
+        fps_estimated: number("container-fps")
+            .filter(|v| *v > 0.0)
+            .is_none(),
+        video_bitrate_bps: m.get_i64("video-bitrate"),
+        pixel_format: text("video-params/pixelformat"),
+        hwdec_current: text("hwdec-current"),
+        audio_codec: text("audio-codec"),
+        audio_channels: m.get_i64("audio-params/channel-count"),
+        audio_channel_layout: text("audio-params/channels"),
+        audio_sample_rate: m.get_i64("audio-params/samplerate"),
+        audio_bitrate_bps: m.get_i64("audio-bitrate"),
+        audio_format: text("audio-params/format"),
+        tracks,
+        chapters,
+        current_chapter: m
+            .get_i64("chapter")
+            .and_then(|c| usize::try_from(c).ok()),
+    }
+}
+
+/// Publie les lignes de l'inspecteur seulement si elles ont
+/// changé : le rafraîchissement par seconde (position,
+/// chapitre courant) ne réinitialise pas le défilement de
+/// la carte quand rien n'a bougé, comme les menus.
+fn publish_inspector(
+    app: &App,
+    snapshot: &pandia_neuf::inspector::InspectorSnapshot,
+) {
+    use slint::Model as _;
+    let rows: Vec<InspectorRow> = pandia_neuf::inspector::inspector_rows(snapshot)
+        .into_iter()
+        .map(|row| InspectorRow {
+            label: row.label.into(),
+            value: row.value.into(),
+            header: row.header,
+        })
+        .collect();
+    let current = app.get_inspector_rows();
+    let unchanged = current.row_count() == rows.len()
+        && rows.iter().enumerate().all(|(i, row)| {
+            current.row_data(i).is_some_and(|old| {
+                old.label == row.label
+                    && old.value == row.value
+                    && old.header == row.header
+            })
+        });
+    if !unchanged {
+        app.set_inspector_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+    }
+}
+
+/// Fenêtre > Inspecteur / Ctrl+I : bascule façon IINA
+/// (ouvert = referme). Revérifié à l'appel (menu ou
+/// raccourci peuvent être périmés) : média en cours et
+/// libmpv présents, jamais par-dessus une autre modale.
+/// L'instantané est collecté avant l'ouverture, aucun
+/// emprunt ne traverse les appels interface.
+fn toggle_inspector(
+    app: &App,
+    player: &Rc<RefCell<Option<Mpv>>>,
+    current_path: &Rc<RefCell<String>>,
+    has_media: bool,
+) {
+    if app.get_inspector_open() {
+        app.set_inspector_open(false);
+        return;
+    }
+    if app.get_crop_open()
+        || app.get_delogo_open()
+        || app.get_delete_open()
+        || app.get_text_edit_open()
+        || app.get_url_open()
+    {
+        // Déjà une modale ouverte : rien à ouvrir par-dessus.
+        return;
+    }
+    if !has_media {
+        app.set_notice("Inspecteur : ouvre d'abord un média".into());
+        return;
+    }
+    let snapshot = {
+        let player = player.borrow();
+        match player.as_ref() {
+            Some(m) => collect_inspector(m, &current_path.borrow().clone()),
+            None => {
+                app.set_notice("libmpv indisponible".into());
+                return;
+            }
+        }
+    };
+    publish_inspector(app, &snapshot);
+    app.set_inspector_open(true);
+}
+
 /// Demande une taille à la fenêtre en la signalant au
 /// verrou d'aspect comme nôtre : son observation ne sera
 /// pas prise pour un tirage de l'utilisateur.
@@ -1261,6 +1455,7 @@ fn open_save_saved_filter(
         || app.get_crop_open()
         || app.get_delogo_open()
         || app.get_delete_open()
+        || app.get_inspector_open()
     {
         // Déjà une modale ouverte : rien à rouvrir par-dessus.
         return;
@@ -1882,6 +2077,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // rognage (grâce anti-vacillation au changement de fichier).
         let mut crop_absent_ticks = 0u32;
         let mut delogo_absent_ticks = 0u32;
+        // Inspecteur : grâce anti-vacillation comme les
+        // éditeurs, et rafraîchissement une fois par seconde
+        // (10 cycles) tant qu'il est ouvert.
+        let mut inspector_absent_ticks = 0u32;
+        let mut inspector_refresh_ticks = 0u32;
+        // Dernier instantané inspecteur + chemin associé :
+        // le rafraîchissement par seconde ne met à jour que
+        // position/état/chapitre courant (aucune relecture
+        // des pistes), la collecte complète n'a lieu qu'au
+        // changement de fichier pendant l'ouverture.
+        let mut inspector_full_ticks = 0u32;
+        let mut inspector_cache: Option<(
+            String,
+            pandia_neuf::inspector::InspectorSnapshot,
+        )> = None;
         let mut aspect_refresh_tries = 0u32;
         // Minuterie d'interface 100 ms : elle ne lit que le
         // canal d'événements (aucun polling libmpv) et met à
@@ -2300,6 +2510,79 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_delogo_open(false);
                 }
             }
+            // Inspecteur ouvert : média disparu durablement
+            // (fin de playlist, retour accueil, erreur) =
+            // fermeture propre après la même grâce de 5
+            // cycles que les éditeurs ; sinon instantané
+            // rafraîchi une fois par seconde pour une
+            // position et un chapitre courant vivants
+            // (publication seulement si les lignes changent,
+            // défilement préservé). Fermé : aucune lecture
+            // libmpv, aucun polling.
+            if app.get_inspector_open() && !has_media {
+                inspector_absent_ticks += 1;
+            } else {
+                inspector_absent_ticks = 0;
+            }
+            if app.get_inspector_open() && inspector_absent_ticks >= 5 {
+                inspector_absent_ticks = 0;
+                app.set_inspector_open(false);
+            } else if app.get_inspector_open() && has_media {
+                inspector_refresh_ticks += 1;
+                if inspector_refresh_ticks >= 10 {
+                    inspector_refresh_ticks = 0;
+                    // Clé de cache : chemin + titre (un flux
+                    // sans chemin local se distingue par son
+                    // titre, un épisode par son chemin).
+                    let path = format!(
+                        "{}\n{}", current_timer.borrow().clone(), title);
+                    // Collecte complète aussi toutes les 5 s :
+                    // pistes/métadonnées arrivées après
+                    // l'ouverture (démuxer lent, sous-titre
+                    // externe, hwdec) ne restent pas périmées.
+                    inspector_full_ticks += 1;
+                    let cached = inspector_full_ticks < 5
+                        && inspector_cache.as_ref()
+                            .is_some_and(|(cached_path, _)| *cached_path == path);
+                    if !cached {
+                        inspector_full_ticks = 0;
+                    }
+                    if cached {
+                        // Même fichier : position/état depuis
+                        // l'état déjà suivi, chapitre courant
+                        // relu seul (une propriété), pistes et
+                        // chapitres de l'instantané inchangés.
+                        let chapter = player_timer.borrow().as_ref()
+                            .and_then(|m| m.get_i64("chapter"))
+                            .and_then(|c| usize::try_from(c).ok());
+                        if let Some((_, snapshot)) = inspector_cache.as_mut() {
+                            snapshot.position_s = Some(pos_s);
+                            // Durée redevenue inconnue (flux) :
+                            // « — » honnête, pas l'ancien chiffre.
+                            snapshot.duration_s =
+                                (dur_s > 0.0).then_some(dur_s);
+                            snapshot.paused = paused;
+                            snapshot.speed = Some(speed);
+                            snapshot.current_chapter = chapter;
+                            publish_inspector(&app, snapshot);
+                        }
+                    } else if let Some(snapshot) =
+                        player_timer.borrow().as_ref()
+                            .map(|m| collect_inspector(m, &current_timer.borrow().clone()))
+                    {
+                        // Fichier changé panneau ouvert (épisode
+                        // suivant) : collecte complète, jamais
+                        // les infos de l'ancien film.
+                        publish_inspector(&app, &snapshot);
+                        inspector_cache = Some((path, snapshot));
+                    }
+                }
+            } else {
+                inspector_refresh_ticks = 0;
+                if !app.get_inspector_open() {
+                    inspector_cache = None;
+                }
+            }
             app.set_media_title(title.into());
             app.set_progress(progress);
             app.set_pos_label(pandia_neuf::fmt_time(pos_s).into());
@@ -2405,7 +2688,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && !app.get_menu_open() && app.get_panel() == 0
                 && !app.get_url_open() && !app.get_text_edit_open()
                 && !app.get_delete_open() && !app.get_crop_open()
-                && !app.get_delogo_open()
+                && !app.get_delogo_open() && !app.get_inspector_open()
                 && Instant::now() > deadline {
                 app.set_osc_visible(false);
             } else if has_media {
@@ -3112,6 +3395,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         current_path.borrow_mut().clear();
                         app.set_has_media(false);
                         app.set_audio_only(false);
+                        app.set_inspector_open(false);
                         app.set_panel(0);
                         app.window().set_size(slint::LogicalSize::new(
                             pandia_neuf::layout::WELCOME_W,
@@ -3153,6 +3437,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 current_path.borrow_mut().clear();
                                 app.set_has_media(false);
                                 app.set_audio_only(false);
+                                app.set_inspector_open(false);
                                 app.set_panel(0);
                                 app.window().set_size(slint::LogicalSize::new(
                                     pandia_neuf::layout::WELCOME_W,
@@ -4139,6 +4424,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         current_path.borrow_mut().clear();
                         app.set_has_media(false);
                         app.set_audio_only(false);
+                        app.set_inspector_open(false);
                         app.set_panel(0);
                         app.window().set_size(slint::LogicalSize::new(
                             pandia_neuf::layout::WELCOME_W,
@@ -4154,6 +4440,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         current_path.borrow_mut().clear();
                         app.set_has_media(false);
                         app.set_audio_only(false);
+                        app.set_inspector_open(false);
                         app.set_panel(0);
                         app.window().set_size(slint::LogicalSize::new(
                             pandia_neuf::layout::WELCOME_W,
@@ -4366,7 +4653,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // l'ouverture : l'image ne saute pas,
                         // les champs partent du rognage
                         // courant (ratio converti en marges).
-                        if app.get_crop_open() || app.get_delogo_open() {
+                        if app.get_crop_open() || app.get_delogo_open() || app.get_inspector_open() {
                             // Déjà un éditeur ouvert : rien à rouvrir.
                         } else if !state.borrow().has_media || app.get_audio_only() {
                             app.set_notice(
@@ -4417,7 +4704,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // l'image ne saute pas, les champs
                         // partent du delogo courant ou de la
                         // zone par défaut haut-droite.
-                        if app.get_delogo_open() || app.get_crop_open() {
+                        if app.get_delogo_open() || app.get_crop_open() || app.get_inspector_open() {
                             // Déjà un éditeur ouvert : rien à rouvrir.
                         } else if !state.borrow().has_media || app.get_audio_only() {
                             app.set_notice(
@@ -4621,7 +4908,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.window().set_maximized(!maximized);
                     }
                     "fenetre.mini" => app.invoke_tool_clicked("pip".into()),
-                    "fenetre.inspecteur" => app.set_notice(app.get_metrics_line()),
+                    "fenetre.inspecteur" => toggle_inspector(
+                        &app, &player, &current_path,
+                        state.borrow().has_media),
                     "fenetre.journaux" => open_log(&app),
                     "fenetre.premier_plan" => focus_window(&app),
                     // Aide
@@ -4648,6 +4937,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
     };
 
+    // Inspecteur fermé depuis l'interface (Échap, Ctrl+I,
+    // clic hors carte, Fermer) : rien à restaurer, l'état
+    // vit dans la propriété inspector-open déjà repassée à
+    // faux côté interface ; le rafraîchissement par seconde
+    // de la minuterie s'arrête de lui-même.
+    app.on_inspector_closed(|| {});
     // Confirmation corbeille : annulation sans aucun effet
     // (le candidat figé est simplement oublié, la lecture
     // n'a jamais été touchée).
@@ -5266,6 +5561,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     app.set_has_media(false);
                     app.set_audio_only(false);
+                    app.set_inspector_open(false);
                     app.set_panel(0);
                     app.window().set_fullscreen(false);
                     app.window().set_size(slint::LogicalSize::new(
@@ -5569,7 +5865,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
         app.on_key_action(move |name| {
             let Some(app) = weak.upgrade() else { return };
-            if !app.get_has_media() && !matches!(name.as_str(), "fullscreen"|"open"|"open-new-window"|"settings"|"history"|"playlist"|"escape"|"quit"|"close"|"help"|"logs"|"minimize"|"video-filters"|"audio-filters") {
+            if !app.get_has_media() && !matches!(name.as_str(), "fullscreen"|"open"|"open-new-window"|"settings"|"history"|"playlist"|"escape"|"quit"|"close"|"help"|"logs"|"minimize"|"video-filters"|"audio-filters"|"inspector") {
                 return;
             }
             match name.as_str() {
@@ -5583,6 +5879,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     current_path.borrow_mut().clear();
                     app.set_has_media(false);
                     app.set_audio_only(false);
+                    app.set_inspector_open(false);
                     app.set_panel(0);
                     app.window().set_size(slint::LogicalSize::new(
                         pandia_neuf::layout::WELCOME_W, pandia_neuf::layout::WELCOME_H));
@@ -5597,7 +5894,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "video-filters" => { app.set_panel(2); app.set_panel_tab(1); refresh(); }
                 "audio-filters" => { app.set_panel(2); app.set_panel_tab(2); refresh(); }
                 "minimize" => app.window().set_minimized(true),
-                "inspector" => app.set_notice(app.get_metrics_line()),
+                "inspector" => toggle_inspector(
+                    &app, &player, &current_path,
+                    state.borrow().has_media),
                 "logs" => open_log(&app),
                 "help" => app.set_notice(
                     "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus, flèches + Entrée, Échap retour".into()),
@@ -5855,6 +6154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     || app.get_crop_open()
                     || app.get_delogo_open()
                     || app.get_delete_open()
+                    || app.get_inspector_open()
                     || app.get_url_open()
                 {
                     return;
@@ -6318,5 +6618,73 @@ mod tests {
         assert!(zone.contains("root.seek-hover("), "bulle seek non alimentée");
         assert!(zone.contains("root.seek-fraction("), "drag seek perdu");
         assert!(zone.contains("changed has-hover"), "fermeture bulle perdue");
+    }
+
+    #[test]
+    fn inspecteur_fichier_reel_et_modale_inerte_fermee() {
+        // Fenêtre > Inspecteur / Ctrl+I : vrai panneau
+        // libmpv (avant : simple notice de mesures), même
+        // garde modale que rognage/delogo (leçon clics du
+        // 18 déc.) — FocusScope ancêtre capturant Échap/
+        // Ctrl+I, visible retardé après fondu, enabled gaté
+        // partout, jamais opacity 0 seule ; clic hors carte
+        // ferme, clic dans la carte bloqué.
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        let debut = ui.find("inspector-fs := FocusScope")
+            .expect("capture inspecteur");
+        let zone = &ui[debut..];
+        for requis in [
+            "visible: root.inspector-shown;",
+            "enabled: root.inspector-open;",
+            "capture-key-pressed(event)",
+            "if (!root.inspector-open) { return reject; }",
+            "event.text == Key.Escape",
+            "root.inspector-closed();",
+            "interactive: root.inspector-open;",
+            "color: #3b9bff;",
+            "animate opacity { duration: root.controls-dur;",
+        ] {
+            assert!(zone.contains(requis),
+                    "inspecteur non inerte/capture incomplète : {requis}");
+        }
+        // Toutes les zones tactiles de la carte sont gatées :
+        // fond, carte, bouton Fermer (3 zones, aucune libre).
+        assert_eq!(zone.matches("TouchArea { enabled: root.inspector-open;")
+            .count()
+            + zone.matches("enabled: root.inspector-open;\n                                clicked")
+            .count(), 3, "zone inspecteur non gatée");
+        for requis in [
+            "inspector-hide-timer",
+            "if (!root.inspector-open) { root.inspector-shown = false; }",
+            "callback inspector-closed();",
+            "if (root.inspector-open) {",
+        ] {
+            assert!(ui.contains(requis), "garde inspecteur absente : {requis}");
+        }
+        // Dispatch réel des deux entrées, collecte libmpv
+        // complète, rafraîchissement panneau ouvert, et plus
+        // aucun stub notice de mesures sur l'inspecteur.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for requis in [
+            "\"fenetre.inspecteur\" => toggle_inspector(",
+            "\"inspector\" => toggle_inspector(",
+            "fn collect_inspector(",
+            "\"video-codec\"",
+            "\"audio-params/channel-count\"",
+            "\"track-list/{i}/demux-bitrate\"",
+            "\"chapter-list/{i}/title\"",
+            "inspector_refresh_ticks >= 10",
+            "app.on_inspector_closed(",
+            "&& !app.get_inspector_open()",
+        ] {
+            assert!(main.contains(requis),
+                    "branchement inspecteur absent : {requis}");
+        }
+        assert!(!main.contains(
+            "\"fenetre.inspecteur\" => app.set_notice"),
+            "stub notice inspecteur revenu");
+        assert!(!main.contains(
+            "\"inspector\" => app.set_notice"),
+            "stub notice Ctrl+I revenu");
     }
 }

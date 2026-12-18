@@ -14,6 +14,15 @@ export struct MenuRow {
     separator: bool,
 }
 
+// Une ligne de l'inspecteur fichier (inspector.rs) :
+// en-tête de section bleu Pandia ou paire libellé/valeur
+// composée côté Rust depuis les vraies propriétés libmpv.
+export struct InspectorRow {
+    label: string,
+    value: string,
+    header: bool,
+}
+
 component MenuPanel inherits Rectangle {
     in property <string> title;
     in property <[MenuRow]> items;
@@ -217,6 +226,14 @@ export component App inherits Window {
     in-out property <string> delogo-info: "";
     in-out property <string> delogo-error: "";
     in-out property <int> delogo-focus: 0;
+    // Inspecteur fichier façon IINA (inspector.rs) : carte
+    // centrée défilante, sections Fichier/Vidéo/Audio/
+    // Sous-titres/Chapitres lues dans libmpv, rafraîchie
+    // côté Rust tant qu'elle est ouverte. Échap, Ctrl+I ou
+    // clic hors carte ferment ; fermée, totalement inerte
+    // (visible retardé + enabled gaté, leçon clics).
+    in-out property <bool> inspector-open: false;
+    in-out property <[InspectorRow]> inspector-rows: [];
     // Visibilité retardée des modales rognage/delogo : vraie
     // dès l'ouverture, repassée à faux seulement après le
     // fondu de sortie (minuteries ci-dessous). Pendant le
@@ -227,6 +244,9 @@ export component App inherits Window {
     // texte (nom de filtre enregistré, Aller à, raccourcis) :
     // fermée, elle ne doit ni dessiner ni avaler les clics.
     property <bool> text-edit-shown: false;
+    // Même visibilité retardée pour l'inspecteur : fondu de
+    // sortie sans jamais avaler un clic une fois fermé.
+    property <bool> inspector-shown: false;
     in-out property <bool> light-theme: false;
     in-out property <bool> show-title: true;
     in-out property <int> osc-position: 0;
@@ -344,6 +364,19 @@ export component App inherits Window {
             delogo-hide-timer.running = true;
         }
     }
+    changed inspector-open => {
+        if (root.inspector-open) {
+            root.inspector-shown = true;
+            inspector-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant);
+            inspector-fs.focus();
+            // Re-focus différé d'une frame, comme les autres
+            // modales : visible vient de basculer.
+            modal-focus-timer.running = true;
+        } else {
+            fs.focus();
+            inspector-hide-timer.running = true;
+        }
+    }
     changed delogo-focus => {
         if (root.delogo-open) {
             if (root.delogo-focus == 0) { delogo-x-input.focus(); }
@@ -383,6 +416,8 @@ export component App inherits Window {
             } else if (root.text-edit-open) {
                 edit-input.focus();
                 edit-input.select-all();
+            } else if (root.inspector-open) {
+                inspector-fs.focus();
             }
         }
     }
@@ -411,6 +446,14 @@ export component App inherits Window {
         triggered => {
             self.running = false;
             if (!root.text-edit-open) { root.text-edit-shown = false; }
+        }
+    }
+    inspector-hide-timer := Timer {
+        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (!root.inspector-open) { root.inspector-shown = false; }
         }
     }
 
@@ -472,6 +515,10 @@ export component App inherits Window {
     callback delogo-reset();
     callback delogo-unit(bool, string, string, string, string);
     callback delogo-tab(bool);
+    // Inspecteur fermé depuis l'interface (Échap, Ctrl+I,
+    // clic hors carte, bouton Fermer) : Rust n'a rien à
+    // restaurer, l'état vit dans inspector-open.
+    callback inspector-closed();
     callback video-click();
     callback video-double-click();
     callback video-scroll(float);
@@ -517,6 +564,21 @@ export component App inherits Window {
                 } else if (event.text == Key.Return) {
                     root.crop-apply(crop-left-input.text, crop-right-input.text,
                         crop-top-input.text, crop-bottom-input.text);
+                }
+                return accept;
+            }
+            if (root.inspector-open) {
+                // Inspecteur, filet seulement : la capture de
+                // sa propre modale gère Échap/Ctrl+I et le
+                // défilement clavier. Focus hors carte, même
+                // sens : Échap/Ctrl+I ferment, tout le reste
+                // est avalé, aucun raccourci lecteur ne
+                // traverse la modale.
+                if (event.text == Key.Escape
+                        || (event.modifiers.control
+                            && (event.text == "i" || event.text == "I"))) {
+                    root.inspector-open = false;
+                    root.inspector-closed();
                 }
                 return accept;
             }
@@ -2101,6 +2163,150 @@ export component App inherits Window {
                     Text {
                         height: 14px;
                         text: "Aperçu en direct · Tab : champ suivant · Entrée : appliquer · Échap : annuler";
+                        font-size: 11px; color: #93a3b8;
+                        horizontal-alignment: center; vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+    // Inspecteur fichier façon IINA : au-dessus de tout,
+    // carte centrée défilante sur fond translucide (le film
+    // reste visible autour), fondu 200 ms coupé par le
+    // réglage Animations. Même garde que rognage/delogo
+    // (leçon clics du 18 déc.) : FocusScope ancêtre
+    // capturant le clavier, visible retardé après le fondu,
+    // enabled gaté sur l'ouverture, jamais opacity 0 seule.
+    // Clic hors carte ou bouton Fermer ferment ; clic dans
+    // la carte bloqué sans fermer ; molette et flèches/
+    // PageUp/PageDown/Début/Fin défilent.
+    inspector-fs := FocusScope {
+        width: parent.width; height: parent.height;
+        visible: root.inspector-shown;
+        enabled: root.inspector-open;
+        capture-key-pressed(event) => {
+            if (!root.inspector-open) { return reject; }
+            if (event.text == Key.Escape
+                    || (event.modifiers.control
+                        && (event.text == "i" || event.text == "I"))) {
+                root.inspector-open = false;
+                root.inspector-closed();
+                fs.focus();
+            } else if (event.text == Key.DownArrow) {
+                inspector-flick.scroll-to({ x: 0px, y: max(0px,
+                    min(inspector-flick.content-height - inspector-flick.height,
+                        -inspector-flick.content-y + 78px)) },
+                    ScrollBehavior.instant);
+            } else if (event.text == Key.UpArrow) {
+                inspector-flick.scroll-to({ x: 0px, y: max(0px,
+                    -inspector-flick.content-y - 78px) },
+                    ScrollBehavior.instant);
+            } else if (event.text == Key.PageDown) {
+                inspector-flick.scroll-to({ x: 0px, y: max(0px,
+                    min(inspector-flick.content-height - inspector-flick.height,
+                        -inspector-flick.content-y + inspector-flick.height)) },
+                    ScrollBehavior.instant);
+            } else if (event.text == Key.PageUp) {
+                inspector-flick.scroll-to({ x: 0px, y: max(0px,
+                    -inspector-flick.content-y - inspector-flick.height) },
+                    ScrollBehavior.instant);
+            } else if (event.text == Key.Home) {
+                inspector-flick.scroll-to({ x: 0px, y: 0px },
+                    ScrollBehavior.instant);
+            } else if (event.text == Key.End) {
+                inspector-flick.scroll-to({ x: 0px, y: max(0px,
+                    inspector-flick.content-height - inspector-flick.height) },
+                    ScrollBehavior.instant);
+            }
+            // Tout le reste est avalé : aucun raccourci
+            // lecteur (espace, flèches de seek…) ne traverse.
+            return accept;
+        }
+        Rectangle {
+            opacity: root.inspector-open ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            background: #10141c99;
+            // Clic hors carte : ferme, sans mettre en pause.
+            TouchArea { enabled: root.inspector-open;
+                clicked => {
+                    root.inspector-open = false;
+                    root.inspector-closed();
+                    fs.focus();
+                } }
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: min(580px * root.k, parent.width - 32px);
+                height: min(620px * root.k, parent.height - 64px);
+                border-radius: 12px;
+                background: #171d28f2;
+                border-width: 1px;
+                border-color: #ffffff2e;
+                // Clic dans la carte : bloqué, ne ferme pas,
+                // ne met pas la vidéo en pause.
+                TouchArea { enabled: root.inspector-open; }
+                VerticalLayout {
+                    x: 18px; y: 14px;
+                    width: parent.width - 36px;
+                    height: parent.height - 28px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        height: 32px; spacing: 10px;
+                        Image {
+                            source: @image-url("../assets/panda.png");
+                            width: 32px; height: 32px;
+                            image-fit: contain;
+                        }
+                        Text { text: "Inspecteur"; font-size: 16px;
+                               font-weight: 700; color: #3b9bff;
+                               vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Rectangle { width: 96px; height: 32px; border-radius: 8px;
+                            background: inspector-close-touch.pressed ? #2f86e0 : #3b9bff;
+                            animate background { duration: root.controls-dur; easing: ease-in-out; }
+                            Text { text: "Fermer"; color: white; font-size: 13px;
+                                   font-weight: 600; horizontal-alignment: center;
+                                   vertical-alignment: center; }
+                            inspector-close-touch := TouchArea {
+                                enabled: root.inspector-open;
+                                clicked => {
+                                    root.inspector-open = false;
+                                    root.inspector-closed();
+                                    fs.focus();
+                                } } }
+                    }
+                    inspector-flick := Flickable {
+                        vertical-stretch: 1;
+                        interactive: root.inspector-open;
+                        content-height: root.inspector-rows.length * 26px;
+                        VerticalLayout {
+                            alignment: start;
+                            for row in root.inspector-rows: Rectangle {
+                                height: 26px;
+                                if row.header: Text {
+                                    text: row.label; font-size: 13px;
+                                    font-weight: 700; color: #3b9bff;
+                                    vertical-alignment: bottom;
+                                }
+                                if !row.header: HorizontalLayout {
+                                    spacing: 12px;
+                                    Text { text: row.label; width: 150px;
+                                           font-size: 12px; color: #93a3b8;
+                                           vertical-alignment: center;
+                                           overflow: elide; }
+                                    Text { text: row.value; font-size: 12px;
+                                           color: white;
+                                           vertical-alignment: center;
+                                           overflow: elide;
+                                           horizontal-stretch: 1; }
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        height: 14px;
+                        text: "Échap ou Ctrl+I : fermer · flèches : défiler";
                         font-size: 11px; color: #93a3b8;
                         horizontal-alignment: center; vertical-alignment: center;
                         overflow: elide;

@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — Inspecteur fichier 9,0/10, 18 décembre 2026 soir
+
+- **Note du morceau : 9,0/10** (conseil 2 tours, correctifs réels : collecte complète 5 s anti-instantané périmé, durée inconnue « — », cadence estimée dite, chapitre courant hors plafond coché). **Ressemblance globale IINA : environ 72 %** (fonctions 91→92 compté à moitié, total ≈72,5).
+- Fenêtre > Inspecteur (Ctrl+I) : carte modale défilante façon IINA, sections Fichier/Vidéo/Audio/Sous-titres/Chapitres, valeurs réelles libmpv, absentes = « — », jamais inventées. Échap/Ctrl+I/clic hors carte/Fermer, flèches/molette, garde modale inerte fermée, exclusion mutuelle, rafraîchissement 1 s léger / 5 s complet panneau ouvert seulement.
+- 363 tests verts en local, compilation Windows OK, ancien intact. Non prouvé PC : carte à l'écran, Échap/Ctrl+I, défilement, valeurs vrai MKV.
+- Push automatisé autorisé (note ≥9/10, règle Redouane 18 déc. 17 h 53).
+
 ## Lecteur neuf — OSC dockée façon IINA 9,0/10, 18 décembre 2026 soir
 
 - **Note du morceau : 9,0/10** (conseil 2 tours, correctifs réels : titre/menus permanents en dockée haute, sidebar resserre la dockée, bulle seek x/y recalculée). **Ressemblance globale IINA : environ 72 %** (visuel 60→62 compté à moitié, total ≈72,1 arrondi).

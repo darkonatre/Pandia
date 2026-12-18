@@ -8,6 +8,7 @@ pub mod delogo;
 pub mod audio_devices;
 pub mod events;
 pub mod history;
+pub mod inspector;
 pub mod install;
 pub mod launch;
 pub mod menu_nav;

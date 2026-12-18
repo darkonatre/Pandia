@@ -373,3 +373,24 @@ lecture :
   l'instance unique, de l'OSC dockée et de sa rangée
   unique attendent les tests chez Redouane ; rien
   d'autre n'est regonflé.
+- 18 déc. 2026, Inspecteur fichier local (Fenêtre >
+  Inspecteur / Ctrl+I : carte modale défilante Fichier/
+  Vidéo/Audio/Sous-titres/Chapitres, vraies propriétés
+  libmpv, rafraîchissement 1×/s et collecte complète 5 s
+  panneau ouvert, Échap/Ctrl+I/clic hors carte, modale
+  inerte fermée) : **≈ 72 %**, arrondi prudent inchangé.
+  Recalcul sans gonfler, à partir des catégories
+  précédentes (visuel 63, menus 85, fonctions 91,
+  animations 82, sidebars/réglages 66, musique/mini 40,
+  lancement 55 ; total ≈ 72,3) : inspecteur, gain plein
+  estimé fonctions +2 (91 → 93, une fenêtre IINA entière
+  qui n'était qu'une notice de mesures), non prouvé PC
+  compté à moitié, soit fonctions +1 (91 → 92, +0,2 au
+  total). Catégories : visuel 63, menus 85, fonctions 92,
+  animations 82, sidebars/réglages 66, musique/mini 40,
+  lancement 55. Détail pondéré : 63×25 + 85×15 + 92×20 +
+  82×10 + 66×15 + 40×5 + 55×10 = 7 250/100 ≈ 72,5,
+  annoncé **≈ 72 %** par prudence (moitié PC de
+  l'inspecteur et des morceaux précédents toujours en
+  attente des tests chez Redouane) ; rien d'autre n'est
+  regonflé.

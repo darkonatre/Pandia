@@ -1722,3 +1722,71 @@ Groq 9 · Cohere aucun défaut restant (Gemini timeout,
 rôles transférés). Note du morceau : **9,0/10** arbitrée,
 aucun bloquant. Ressemblance globale ≈ 72 % inchangée à
 l'arrondi (calcul dans `RESSEMBLANCE_IINA.md`).
+
+## Morceau Inspecteur fichier (18 déc. 2026, local)
+
+Fenêtre > Inspecteur / Ctrl+I façon IINA : fini la simple
+notice de mesures, vraie carte modale centrée défilante
+(580 × k max, panda détouré et bleu `#3b9bff` en en-tête,
+fondu 200 ms coupé par le réglage Animations). Sections
+Fichier (nom, chemin, format conteneur — liste lavf
+« mov,mp4,… » réduite au nom de l'extension —, taille,
+durée, position + %, état, vitesse si ≠ 1), Vidéo (codec,
+résolution source et affichée si différentes, cadence —
+« estimée » dite quand elle vient de `estimated-vf-fps` —,
+débit, format de pixel, décodage matériel/logiciel),
+Audio (codec, canaux + disposition, échantillonnage,
+débit, format), Sous-titres et Chapitres (temps + titre,
+courant coché même au-delà du plafond d'affichage).
+Pistes numérotées par famille comme les menus, sélectionnée
+cochée, langue en français, codec et détail `demux-*`
+réels, externe/forcée/par défaut dits. Module pur
+`inspector.rs` : valeurs absentes ou aberrantes = « — » ou
+ligne omise, jamais un chiffre inventé ; textes du fichier
+nettoyés (contrôles/bidi, 80 caractères avec ellipse) ;
+plafonds 64 pistes/famille et 200 chapitres avec résumé
+« et N autres » ; formats français (8,59 Go, 23,976 im/s,
+640 kb/s, 44,1 kHz).
+
+Collecte libmpv ponctuelle à l'ouverture, rafraîchissement
+léger 1×/s panneau ouvert (position/état/vitesse/chapitre
+courant), collecte complète toutes les 5 s et au changement
+de fichier (pistes tardives et coches jamais périmées),
+aucun polling panneau fermé ; publication des lignes
+seulement si changées, défilement préservé. Fermeture :
+Échap, Ctrl+I (bascule), clic hors carte sans pause, bouton
+Fermer ; flèches/PageUp/PageDown/Début/Fin et molette
+défilent, aucun raccourci lecteur ne traverse. Même garde
+modale que rognage/delogo : FocusScope ancêtre capturant,
+visible retardé après fondu, `enabled` gaté partout, jamais
+opacity 0 seule ; exclusion mutuelle avec les autres
+modales, fermeture si le média disparaît (grâce 500 ms) et
+sur Fermer/Arrêter, auto-masquage OSC suspendu panneau
+ouvert. Sans média : entrée grisée au menu, Ctrl+I dit
+pourquoi.
+
+363 tests verts (348 bibliothèque + 15 binaire ; 10 nouveaux
+dont 9 module pur inspecteur : film complet, MP3 sans vidéo, instantané vide,
+valeurs aberrantes, formats français dont zéro significatif,
+textes hostiles et plafonds, anamorphique, format lavf,
+cadence estimée et chapitre courant hors plafond ; 1 garde
+source modale inerte/dispatch/collecte), 0 warning,
+`cargo check --target x86_64-pc-windows-gnu --all-targets`
+OK. Non prouvé sur le PC de Redouane : carte à l'écran,
+Échap/Ctrl+I réels, clic hors carte, défilement, valeurs
+libmpv d'un vrai MKV (codec, débit, canaux, chapitres).
+Aucun push, ancien Pandia intact, bleu `#3b9bff` et panda
+détouré inchangés. Audit conseil 18 déc. : tour 1 défauts
+inventés écartés après envoi des extraits réels
+(Groq/Cohere/Manus, propriétés libmpv et garde modale
+vérifiées dans le code), défaut réel commun corrigé —
+instantané périmé si pistes/métadonnées arrivent après
+l'ouverture (collecte complète 5 s), durée inconnue
+redevenue « — », cadence estimée dite, chapitre courant
+hors plafond coché —, re-notation Groq 7 sur des limites
+assumées seules (plafonds résumés, animations coupées =
+réglage respecté), Cohere 10 et Manus Lite 9,5 plafonnés
+à 9. Note du morceau :
+**9,0/10** arbitrée, aucun bloquant. Ressemblance globale
+≈ 72 % inchangée à l'arrondi prudent (calcul dans
+`RESSEMBLANCE_IINA.md`).

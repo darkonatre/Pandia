@@ -30,6 +30,13 @@ pub struct PlayerState {
     pub history_open: bool,
     pub fullscreen: bool,
     pub has_media: bool,
+    /// Le média en cours est un fichier audio (MP3…) : pas
+    /// d'image vidéo à montrer, pochette/panda à la place.
+    /// Distinct de la présentation musique carrée
+    /// (`music_mode.rs`) : quitter le carré pendant un MP3
+    /// garde la pochette en grande fenêtre, et le carré sur
+    /// un film masque l'image sans changer le fichier.
+    pub audio_only: bool,
     pub paused: bool,
     pub title: String,
     pub position_s: f64,
@@ -49,6 +56,7 @@ impl PlayerState {
     pub fn open_media(&mut self, title: impl Into<String>, audio_only: bool) {
         self.generation += 1;
         self.has_media = true;
+        self.audio_only = audio_only;
         self.paused = false;
         self.title = title.into();
         self.position_s = 0.0;
@@ -59,6 +67,7 @@ impl PlayerState {
     pub fn close_media(&mut self) {
         self.generation += 1;
         self.has_media = false;
+        self.audio_only = false;
         self.paused = true;
         self.mode = MainMode::Welcome;
         self.fullscreen = false;

@@ -833,12 +833,19 @@ mod menu_registry_tests {
                 "filtres_sans_media",
                 MenuContext { has_media: false, ..p.clone() },
             ),
-            // Vidéo hors mode musique : seul contexte où le
-            // verrou d'aspect est activable (le contexte
-            // plein est en mode musique, entrée grisée).
+            // Vidéo hors mode musique/mini : seul contexte où
+            // le verrou d'aspect, les tailles, le plein écran
+            // et le zoom sont activables (le contexte plein
+            // est en musique+mini, entrées grisées).
             (
                 "video_verrou_aspect",
-                MenuContext { music_mode: false, lock_aspect: true, ..p },
+                MenuContext {
+                    music_mode: false,
+                    mini: false,
+                    pip: false,
+                    lock_aspect: true,
+                    ..p
+                },
             ),
         ]
     }

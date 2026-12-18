@@ -1234,22 +1234,40 @@ fn menu_video(ctx: &MenuContext, media: bool) -> Menu {
                     &ctx.video_track_labels,
                 )),
             MenuItem::separator("video.sep.2"),
-            MenuItem::new("video.taille_moitie", "Taille moitiée").enabled(media),
-            MenuItem::new("video.taille_normale", "Taille normale").enabled(media),
-            MenuItem::new("video.taille_double", "Taille double").enabled(media),
-            MenuItem::new("video.ajuster_ecran", "Ajuster à l’écran").enabled(media),
+            // Géométrie verrouillée en musique (carré 300)
+            // et en mini : tailles, ajustement et zoom sont
+            // grisés plutôt que morts, le dispatch revérifie.
+            MenuItem::new("video.taille_moitie", "Taille moitiée")
+                .enabled(media && !ctx.music_mode && !ctx.mini),
+            MenuItem::new("video.taille_normale", "Taille normale")
+                .enabled(media && !ctx.music_mode && !ctx.mini),
+            MenuItem::new("video.taille_double", "Taille double")
+                .enabled(media && !ctx.music_mode && !ctx.mini),
+            MenuItem::new("video.ajuster_ecran", "Ajuster à l’écran")
+                .enabled(media && !ctx.music_mode && !ctx.mini),
             MenuItem::separator("video.sep.3"),
-            MenuItem::new("video.taille_augmenter", "Augmenter la taille").enabled(media),
-            MenuItem::new("video.taille_diminuer", "Diminuer la taille").enabled(media),
+            MenuItem::new("video.taille_augmenter", "Augmenter la taille")
+                .enabled(media && !ctx.music_mode && !ctx.mini),
+            MenuItem::new("video.taille_diminuer", "Diminuer la taille")
+                .enabled(media && !ctx.music_mode && !ctx.mini),
             MenuItem::separator("video.sep.4"),
+            // PiP = mini suspendu depuis la musique aussi :
+            // toujours activable en lecture, coché en mini.
             MenuItem::new("video.pip", "Activer le mode Incrustation (PiP)")
                 .enabled(media)
-                .checked(ctx.pip),
+                .checked(ctx.pip || ctx.mini),
+            // Pas de plein écran depuis le carré musique ;
+            // en mini il reste possible (sortie du mini par
+            // la géométrie restaurée ensuite).
             MenuItem::new("video.plein_ecran", "Plein écran")
-                .enabled(media)
+                .enabled(media && !ctx.music_mode)
                 .checked(ctx.fullscreen),
+            // Musique/mini flottent déjà toujours : le
+            // réglage utilisateur est grisé sous la
+            // présentation, coché effectif.
             MenuItem::new("video.flotter", "Flotter au-dessus")
-                .checked(ctx.always_on_top),
+                .enabled(!ctx.music_mode && !ctx.mini)
+                .checked(ctx.always_on_top || ctx.music_mode || ctx.mini),
             // Verrou d'aspect (aspect_lock.rs) : seulement
             // avec une vraie piste vidéo hors mode musique,
             // coché quand le verrou de session est actif
@@ -1645,7 +1663,8 @@ fn menu_fenetre(ctx: &MenuContext) -> Menu {
         "Fenêtre",
         vec![
             MenuItem::new("fenetre.reduire", "Réduire la fenêtre").shortcut("Ctrl+M"),
-            MenuItem::new("fenetre.agrandir", "Réduire/agrandir (Zoom)"),
+            MenuItem::new("fenetre.agrandir", "Réduire/agrandir (Zoom)")
+                .enabled(!ctx.music_mode && !ctx.mini),
             MenuItem::new("fenetre.mini", "Mini-lecteur").checked(ctx.mini),
             MenuItem::separator("fenetre.sep.1"),
             MenuItem::new("fenetre.inspecteur", "Inspecteur")
@@ -2045,6 +2064,48 @@ mod tests {
         assert!(!item(&menus, "video.delogo").enabled);
     }
 
+
+    #[test]
+    fn musique_grise_geometrie_et_coche_reelle() {
+        // Film normal : tailles/plein écran/flotter actifs,
+        // mode musique décoché.
+        let menus = build_menus(&media_ctx());
+        for id in [
+            "video.taille_moitie", "video.taille_normale",
+            "video.taille_double", "video.ajuster_ecran",
+            "video.taille_augmenter", "video.taille_diminuer",
+            "video.pip", "video.plein_ecran", "video.flotter",
+            "fenetre.agrandir", "video.mode_musique",
+        ] {
+            assert!(item(&menus, id).enabled, "{id} devrait être actif");
+        }
+        assert_eq!(item(&menus, "video.mode_musique").checked, Some(false));
+        // Musique : géométrie et plein écran grisés, PiP
+        // (mini suspendu) et sortie musique actifs, flotter
+        // coché effectif mais grisé.
+        let mut ctx = media_ctx();
+        ctx.music_mode = true;
+        let menus = build_menus(&ctx);
+        for id in [
+            "video.taille_moitie", "video.taille_normale",
+            "video.taille_double", "video.ajuster_ecran",
+            "video.taille_augmenter", "video.taille_diminuer",
+            "video.plein_ecran", "video.flotter", "fenetre.agrandir",
+        ] {
+            assert!(!item(&menus, id).enabled, "{id} devrait être grisé");
+        }
+        assert!(item(&menus, "video.pip").enabled);
+        assert!(item(&menus, "video.mode_musique").enabled);
+        assert_eq!(item(&menus, "video.mode_musique").checked, Some(true));
+        assert_eq!(item(&menus, "video.flotter").checked, Some(true));
+        // Mini suspendu : PiP coché, géométrie grisée,
+        // plein écran grisé aussi (musique toujours active).
+        ctx.mini = true;
+        let menus = build_menus(&ctx);
+        assert_eq!(item(&menus, "video.pip").checked, Some(true));
+        assert_eq!(item(&menus, "fenetre.mini").checked, Some(true));
+        assert!(!item(&menus, "video.plein_ecran").enabled);
+    }
 
     #[test]
     fn filtres_enregistres_reels_coche_exacte_et_grises() {

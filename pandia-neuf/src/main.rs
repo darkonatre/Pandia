@@ -19,7 +19,6 @@ use std::time::Instant;
 slint::include_modules!();
 
 static REDRAW_PENDING: AtomicBool = AtomicBool::new(false);
-static PRE_MINI_SIZE: std::sync::Mutex<(f32,f32)> = std::sync::Mutex::new((1280.0,720.0));
 
 extern "C" fn on_mpv_frame(userdata: *mut std::ffi::c_void) {
     // Appelé par libmpv depuis son thread : on demande juste
@@ -37,8 +36,16 @@ extern "C" fn on_mpv_frame(userdata: *mut std::ffi::c_void) {
 }
 
 fn is_audio(path: &std::path::Path) -> bool {
+    // Adresse réseau : la requête (?token…) ne fait pas
+    // partie de l'extension, un .mp3 en ligne reste audio.
+    let text = path.to_string_lossy();
+    let clean = text.split(['?', '#']).next().unwrap_or(&text);
     matches!(
-        path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(),
+        std::path::Path::new(clean)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .as_deref(),
         Some("mp3" | "flac" | "ogg" | "m4a" | "wav" | "opus" | "aac")
     )
 }
@@ -75,12 +82,9 @@ static RENDER_INIT_PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Verrou tolérant au poison : un panic passé ne doit pas
 /// transformer chaque accès suivant en nouveau panic.
+#[cfg(test)]
 fn lock_tolerant<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn pre_mini_size() -> std::sync::MutexGuard<'static, (f32, f32)> {
-    lock_tolerant(&PRE_MINI_SIZE)
 }
 
 /// Ligne de journal de crash (pure, testable).
@@ -745,6 +749,266 @@ fn apply_window_size(
     lock.set(state);
     app.window()
         .set_size(slint::LogicalSize::new(size.w, size.h));
+}
+
+
+/// Rectangle fenêtre courant pour le mode musique
+/// (music_mode.rs) : position extérieure et taille
+/// intérieure en pixels logiques. Restaurer ce couple rend
+/// la fenêtre exactement où et comme elle était, bordures
+/// constantes du système comprises.
+fn window_rect(app: &App) -> pandia_neuf::music_mode::WindowRect {
+    use slint::winit_030::WinitWindowAccessor;
+    let scale = app.window().scale_factor().max(0.1);
+    let size = app.window().size();
+    let position = app
+        .window()
+        .with_winit_window(|w| w.outer_position().ok())
+        .flatten();
+    let (x, y) = match position {
+        Some(pos) => (pos.x as f32 / scale, pos.y as f32 / scale),
+        None => (0.0, 0.0),
+    };
+    pandia_neuf::music_mode::WindowRect::new(
+        x,
+        y,
+        size.width as f32 / scale,
+        size.height as f32 / scale,
+    )
+}
+
+/// Zone de travail de l'écran de la fenêtre (sans barre
+/// des tâches) en pixels logiques. Sous Windows :
+/// `MonitorFromPoint` au centre de la fenêtre puis
+/// `GetMonitorInfoW` (`rcWork`) — le moniteur réel de la
+/// fenêtre, pas seulement le principal
+/// (`SPI_GETWORKAREA` ne connaît que lui : un film sur le
+/// second écran verrait le carré musique sauter sur le
+/// premier). Replis : moniteur winit courant, puis
+/// 1920×1080 (le modèle pur borne ensuite, jamais de
+/// fenêtre perdue).
+fn work_rect(app: &App) -> pandia_neuf::music_mode::WindowRect {
+    use pandia_neuf::music_mode::WindowRect;
+    use slint::winit_030::WinitWindowAccessor;
+    let scale = app.window().scale_factor().max(0.1);
+    #[cfg(target_os = "windows")]
+    {
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct WinRect {
+            left: i32,
+            top: i32,
+            right: i32,
+            bottom: i32,
+        }
+        #[repr(C)]
+        struct MonitorInfo {
+            cb_size: u32,
+            rc_monitor: WinRect,
+            rc_work: WinRect,
+            dw_flags: u32,
+        }
+        #[repr(C)]
+        struct WinPoint {
+            x: i32,
+            y: i32,
+        }
+        #[link(name = "user32")]
+        extern "system" {
+            fn MonitorFromPoint(
+                point: WinPoint,
+                flags: u32,
+            ) -> *mut std::ffi::c_void;
+            fn GetMonitorInfoW(
+                monitor: *mut std::ffi::c_void,
+                info: *mut MonitorInfo,
+            ) -> i32;
+        }
+        let current = window_rect(app);
+        // Centre physique de la fenêtre ; réduit, la position
+        // système est fausse mais le moniteur le plus proche
+        // (DEFAULTTONEAREST = 2) reste un repli honnête, la
+        // capture différée recalculera à la restauration.
+        let point = WinPoint {
+            x: ((current.x + current.w / 2.0) * scale) as i32,
+            y: ((current.y + current.h / 2.0) * scale) as i32,
+        };
+        let monitor = unsafe { MonitorFromPoint(point, 2) };
+        if !monitor.is_null() {
+            let mut info = MonitorInfo {
+                cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+                rc_monitor: WinRect { left: 0, top: 0, right: 0, bottom: 0 },
+                rc_work: WinRect { left: 0, top: 0, right: 0, bottom: 0 },
+                dw_flags: 0,
+            };
+            let ok = unsafe { GetMonitorInfoW(monitor, &mut info) };
+            let work = info.rc_work;
+            if ok != 0 && work.right > work.left && work.bottom > work.top {
+                return WindowRect::new(
+                    work.left as f32 / scale,
+                    work.top as f32 / scale,
+                    (work.right - work.left) as f32 / scale,
+                    (work.bottom - work.top) as f32 / scale,
+                );
+            }
+        }
+    }
+    if let Some(Some(monitor)) = app
+        .window()
+        .with_winit_window(|w| w.current_monitor())
+    {
+        let pos = monitor.position();
+        let size = monitor.size();
+        if size.width > 0 && size.height > 0 {
+            return WindowRect::new(
+                pos.x as f32 / scale,
+                pos.y as f32 / scale,
+                size.width as f32 / scale,
+                size.height as f32 / scale,
+            );
+        }
+    }
+    WindowRect::new(0.0, 0.0, 1920.0, 1080.0)
+}
+
+/// Contexte fenêtre complet pour une décision musique/mini.
+fn window_context(app: &App) -> pandia_neuf::music_mode::WindowContext {
+    pandia_neuf::music_mode::WindowContext {
+        current: window_rect(app),
+        work: work_rect(app),
+        fullscreen: app.window().is_fullscreen(),
+        maximized: app.window().is_maximized(),
+        minimized: app.window().is_minimized(),
+    }
+}
+
+/// Applique une transition musique/mini décidée par le
+/// modèle pur : géométrie d'abord (contraintes relâchées le
+/// temps du déplacement, sinon le système refuse), puis
+/// contraintes et premier plan de la présentation obtenue,
+/// propriétés d'interface et notice. Le verrou d'aspect est
+/// prévenu de chaque taille posée par nous.
+fn apply_music_transition(
+    app: &App,
+    music: &Rc<RefCell<pandia_neuf::music_mode::MusicMode>>,
+    transition: pandia_neuf::music_mode::Transition,
+    user_always_on_top: bool,
+    lock: &Rc<std::cell::Cell<pandia_neuf::aspect_lock::AspectLock>>,
+) {
+    use pandia_neuf::music_mode::WindowAction;
+    use slint::winit_030::{winit, WinitWindowAccessor};
+    let set_constraints = |resizable: bool, min: Option<(f32, f32)>, max: Option<(f32, f32)>| {
+        app.window().with_winit_window(|w| {
+            w.set_resizable(resizable);
+            w.set_min_inner_size(min.map(|(w, h)| winit::dpi::LogicalSize::new(w, h)));
+            w.set_max_inner_size(max.map(|(w, h)| winit::dpi::LogicalSize::new(w, h)));
+        });
+    };
+    let place = |rect: pandia_neuf::music_mode::WindowRect, maximized: bool| {
+        set_constraints(true, None, None);
+        if app.window().is_maximized() {
+            app.window().set_maximized(false);
+        }
+        app.window().with_winit_window(|w| {
+            w.set_outer_position(winit::dpi::LogicalPosition::new(rect.x, rect.y));
+        });
+        apply_window_size(
+            app,
+            lock,
+            pandia_neuf::aspect_lock::WindowSize::new(rect.w, rect.h),
+        );
+        if maximized {
+            app.window().set_maximized(true);
+        }
+    };
+    match transition.action {
+        WindowAction::None => {}
+        WindowAction::MusicSquare(rect) | WindowAction::Mini(rect) => {
+            place(rect, false)
+        }
+        WindowAction::Restore { rect, maximized } => place(rect, maximized),
+        WindowAction::Welcome => {
+            // Accueil recadré dans la zone de travail : un
+            // carré musique ancré bas-droite ne doit pas
+            // rouvrir l'accueil à moitié hors écran.
+            let work = work_rect(app);
+            let current = window_rect(app);
+            let rect = pandia_neuf::music_mode::WindowRect::new(
+                current
+                    .x
+                    .clamp(work.x, (work.x + work.w - pandia_neuf::layout::WELCOME_W).max(work.x)),
+                current
+                    .y
+                    .clamp(work.y, (work.y + work.h - pandia_neuf::layout::WELCOME_H).max(work.y)),
+                pandia_neuf::layout::WELCOME_W,
+                pandia_neuf::layout::WELCOME_H,
+            );
+            if app.window().is_fullscreen() {
+                app.window().set_fullscreen(false);
+            }
+            place(rect, false);
+        }
+        WindowAction::LeaveFullscreen => app.window().set_fullscreen(false),
+        WindowAction::LeaveMaximized => app.window().set_maximized(false),
+    }
+    let (active, mini, spec, always_on_top) = {
+        let music = music.borrow();
+        (
+            music.is_active(),
+            music.is_mini(),
+            music.window_spec(),
+            music.effective_always_on_top(user_always_on_top),
+        )
+    };
+    // Contraintes de la présentation obtenue : carré
+    // musique figé à 300 (spécification install.rs), mini
+    // libre au-dessus de son minimum, normale entièrement
+    // libre (un minimum imposé casserait le retour exact
+    // d'une petite fenêtre d'avant).
+    if active && !mini && spec.mode == pandia_neuf::install::WindowMode::Music {
+        set_constraints(
+            spec.resizable,
+            Some((spec.min_w, spec.min_h)),
+            Some((spec.min_w, spec.min_h)),
+        );
+    } else if mini {
+        set_constraints(spec.resizable, Some((spec.min_w, spec.min_h)), None);
+    } else {
+        set_constraints(true, None, None);
+    }
+    set_always_on_top(app, always_on_top);
+    app.set_music_mode(active);
+    app.set_mini_mode(mini);
+    if let Some(notice) = transition.notice {
+        app.set_notice(notice.into());
+    }
+}
+
+/// Titre/artiste/album et pochette du morceau en cours,
+/// lus dans libmpv (`metadata/by-key/…`, piste `albumart`
+/// sélectionnée) et composés par le modèle pur. Lecture
+/// ponctuelle au changement de fichier puis toutes les 5 s
+/// en présentation audio (tags tardifs), jamais en polling
+/// pendant un film.
+fn collect_music_info(
+    m: &Mpv,
+    fallback_title: &str,
+) -> (pandia_neuf::music_mode::MusicInfo, bool) {
+    let tag = |name: &str| m.get_string(&format!("metadata/by-key/{name}"));
+    let info = pandia_neuf::music_mode::music_info(
+        tag("title").as_deref(),
+        tag("artist").as_deref(),
+        tag("album_artist").as_deref(),
+        tag("album").as_deref(),
+        fallback_title,
+    );
+    let count = m.get_i64("track-list/count").unwrap_or(0).clamp(0, 512);
+    let cover = (0..count).any(|i| {
+        m.get_string(&format!("track-list/{i}/type")).as_deref() == Some("video")
+            && m.get_string(&format!("track-list/{i}/albumart")).as_deref() == Some("yes")
+            && m.get_string(&format!("track-list/{i}/selected")).as_deref() == Some("yes")
+    });
+    (info, cover)
 }
 
 /// Ouvre le journal s'il existe, sinon dit honnêtement pourquoi
@@ -1935,6 +2199,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let menu_context: Rc<RefCell<pandia_neuf::menus::MenuContext>> =
         Rc::new(RefCell::new(Default::default()));
     let always_on_top = Rc::new(std::cell::Cell::new(false));
+    // Mode musique + mini/PiP (music_mode.rs) : présentation
+    // carrée 300, retour exact, interactions mini/plein
+    // écran décidées par le modèle pur, appliquées par
+    // apply_music_transition. Session seulement, jamais
+    // persisté : un lancement repart en fenêtre normale.
+    let music_mode: Rc<RefCell<pandia_neuf::music_mode::MusicMode>> =
+        Rc::new(RefCell::new(pandia_neuf::music_mode::MusicMode::new()));
     // Verrou d'aspect de session (aspect_lock.rs, Copy en
     // Cell comme le premier plan) : coupé au lancement,
     // jamais persisté.
@@ -2051,6 +2322,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let menu_scroll_timer = menu_scroll.clone();
         let menu_hover_pending_timer = menu_hover_pending.clone();
         let aspect_lock_timer = aspect_lock.clone();
+        let music_timer = music_mode.clone();
+        let always_on_top_timer = always_on_top.clone();
         let crop_session_timer = crop_session.clone();
         let delogo_session_timer = delogo_session.clone();
         let player_aspect_timer = player.clone();
@@ -2080,6 +2353,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Inspecteur : grâce anti-vacillation comme les
         // éditeurs, et rafraîchissement une fois par seconde
         // (10 cycles) tant qu'il est ouvert.
+        // Métadonnées musique : clé du dernier morceau
+        // collecté et âge de la collecte (relecture 5 s en
+        // présentation audio pour les tags tardifs).
+        let mut music_info_key = String::new();
+        let mut music_info_ticks = 0u32;
         let mut inspector_absent_ticks = 0u32;
         let mut inspector_refresh_ticks = 0u32;
         // Dernier instantané inspecteur + chemin associé :
@@ -2115,7 +2393,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut notice: Option<String> = None;
             let mut has_media_ui: Option<bool> = None;
             let mut audio_only_ui: Option<bool> = None;
-            let mut resize_welcome = false;
+            // Transitions musique/mini décidées pendant le
+            // drain, appliquées dans l'ordre après lui
+            // (aucun emprunt ne traverse l'application).
+            let mut music_transitions: Vec<pandia_neuf::music_mode::Transition> =
+                Vec::new();
             let mut resume_seek: Option<f64> = None;
             let mut playlist_next = false;
             let mut dropped_subtitles: Vec<String> = Vec::new();
@@ -2167,7 +2449,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(it) = item {
                                 *current_timer.borrow_mut() =
                                     it.path.to_string_lossy().into_owned();
-                                state.borrow_mut().open_media(it.title.clone(), is_audio(&it.path));
+                                // Morceau/film suivant : la
+                                // présentation suit le fichier
+                                // (MP3 = carré auto, film après
+                                // MP3 auto = retour fenêtre film,
+                                // musique manuelle = inchangée).
+                                let had_media = state.borrow().has_media;
+                                let audio = is_audio(&it.path);
+                                state.borrow_mut().open_media(it.title.clone(), audio);
+                                let ctx = window_context(&app);
+                                music_transitions.push(
+                                    music_timer.borrow_mut().on_media(audio, had_media, &ctx));
                                 has_media_ui = Some(true);
                             }
                         }
@@ -2214,7 +2506,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         has_media_ui = Some(false);
                         audio_only_ui = Some(false);
                         notice = Some(e);
-                        resize_welcome = true;
+                        // Erreur : retour accueil propre,
+                        // musique/mini oubliés, premier plan
+                        // rendu au réglage utilisateur.
+                        music_transitions.push(music_timer.borrow_mut().on_close());
                     }
                     PlayerEvent::FrameDrops(d) => {
                         // Filet stabilité : qualité totale par
@@ -2417,11 +2712,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             state.borrow_mut().sanitize();
             // Instantané d'état possédé pour l'interface et la
             // sauvegarde de reprise (toutes les 5 s de lecture).
+            // Transitions musique du drain, puis observation
+            // périodique (capture différée plein écran/
+            // maximisé, suivi du carré déplacé, recadrage si
+            // le système a maximisé le carré).
+            for transition in music_transitions {
+                apply_music_transition(
+                    &app, &music_timer, transition,
+                    always_on_top_timer.get(), &aspect_lock_timer);
+            }
+            {
+                let ctx = window_context(&app);
+                let transition = music_timer.borrow_mut().poll(&ctx);
+                if transition.action != pandia_neuf::music_mode::WindowAction::None
+                    || transition.notice.is_some()
+                {
+                    apply_music_transition(
+                        &app, &music_timer, transition,
+                        always_on_top_timer.get(), &aspect_lock_timer);
+                }
+            }
+            let music_active = music_timer.borrow().is_active();
+            let music_mini = music_timer.borrow().is_mini();
+            // Miroir présentation dans l'état composé :
+            // musique = carré actif, sinon vidéo/accueil.
+            {
+                let mut s = state.borrow_mut();
+                s.mode = if !s.has_media {
+                    pandia_neuf::state::MainMode::Welcome
+                } else if music_active {
+                    pandia_neuf::state::MainMode::Music
+                } else {
+                    pandia_neuf::state::MainMode::Video
+                };
+            }
             let (has_media, paused, speed, title, progress, pos_s, dur_s, volume, music) = {
                 let s = state.borrow();
                 (s.has_media, s.paused, s.speed, s.title.clone(), s.progress(),
                  s.position_s, s.duration_s, s.volume,
-                 s.mode == pandia_neuf::state::MainMode::Music)
+                 // Pochette/panda affichés : fichier audio ou
+                 // carré musique sur un film (image masquée).
+                 s.audio_only || music_active)
             };
             if has_media && last_save.elapsed().as_secs() >= 5 {
                 last_save = Instant::now();
@@ -2440,15 +2771,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(v) = has_media_ui { app.set_has_media(v); }
             if let Some(v) = audio_only_ui { app.set_audio_only(v); }
             if let Some(n) = notice { app.set_notice(n.into()); }
-            if resize_welcome {
-                app.window().set_size(slint::LogicalSize::new(
-                    pandia_neuf::layout::WELCOME_W,
-                    pandia_neuf::layout::WELCOME_H,
-                ));
-            }
             app.set_paused(paused);
             app.set_speed(speed as f32);
             app.set_audio_only(music);
+            app.set_music_mode(music_active);
+            app.set_mini_mode(music_mini);
+            // Titre/artiste/pochette du morceau : collecte au
+            // changement de fichier puis toutes les 5 s en
+            // présentation audio (tags/piste albumart
+            // tardifs), publication seulement si ça change.
+            // Pendant un film hors musique : aucune lecture.
+            if has_media && music {
+                music_info_ticks += 1;
+                let key = format!("{}\n{}", current_timer.borrow().clone(), title);
+                if key != music_info_key || music_info_ticks >= 50 {
+                    music_info_key = key;
+                    music_info_ticks = 0;
+                    if let Some((info, cover)) = player_timer.borrow().as_ref()
+                        .map(|m| collect_music_info(m, &title))
+                    {
+                        if app.get_music_title().as_str() != info.title {
+                            app.set_music_title(info.title.into());
+                        }
+                        if app.get_music_subtitle().as_str() != info.subtitle {
+                            app.set_music_subtitle(info.subtitle.into());
+                        }
+                        if app.get_music_cover() != cover {
+                            app.set_music_cover(cover);
+                        }
+                    }
+                }
+            } else {
+                music_info_key.clear();
+                music_info_ticks = 0;
+                if app.get_music_cover() {
+                    app.set_music_cover(false);
+                }
+            }
             // Éditeur de rognage ouvert mais vidéo disparue
             // (erreur, retour accueil) ou passée en audio
             // seul/musique (épisode suivant, dépôt) : annuler
@@ -2793,6 +3152,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let playlist_open = playlist.clone();
         let prefs_open = prefs.clone();
         let aspect_lock_open = aspect_lock.clone();
+        let music_open = music_mode.clone();
+        let always_on_top_open = always_on_top.clone();
         move |path: std::path::PathBuf| {
             let title = path.file_name().map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
@@ -2823,7 +3184,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 pl.set_current(i);
                 (i, existed.is_none(), pl.len())
             };
-            state.borrow_mut().open_media(title, is_audio(&path));
+            // Présentation selon le fichier : MP3 = carré
+            // musique automatique, film après MP3 automatique
+            // = retour fenêtre film, musique manuelle =
+            // inchangée (music_mode.rs). Décidée maintenant,
+            // appliquée seulement si libmpv accepte.
+            let had_media = state.borrow().has_media;
+            let audio = is_audio(&path);
+            state.borrow_mut().open_media(title, audio);
+            let music_transition = weak.upgrade().map(|app| {
+                let ctx = window_context(&app);
+                music_open.borrow_mut().on_media(audio, had_media, &ctx)
+            });
             let mut rc = 0;
             if let Some(m) = player.borrow().as_ref() {
                 // Playlist mpv synchronisée : append si nouveau,
@@ -2838,16 +3210,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 m.set_flag("pause", false);
             }
             if let Some(app) = weak.upgrade() {
+                // Transition appliquée même si libmpv refuse :
+                // le contrôleur a déjà décidé, l'événement
+                // d'erreur refermera proprement en accueil —
+                // jamais un état musique actif sur une fenêtre
+                // restée grande.
+                let transitioned = music_transition.is_some_and(|t| {
+                    let acted = t.action
+                        != pandia_neuf::music_mode::WindowAction::None;
+                    apply_music_transition(
+                        &app, &music_open, t,
+                        always_on_top_open.get(), &aspect_lock_open);
+                    acted
+                });
                 if rc < 0 {
                     app.set_notice(format!("Ouverture impossible (code {rc})").into());
                 } else {
                     app.set_has_media(true);
                     // Fenêtre de lecture séparée façon IINA :
-                    // on quitte le 560x440 de l'accueil.
-                    if !app.window().is_fullscreen() {
-                        // Taille d'ouverture signalée au
-                        // verrou : le ratio du nouveau film
-                        // sera recapturé à son chargement.
+                    // on quitte le 560x440 de l'accueil pour un
+                    // film. En musique/mini ou déjà en lecture,
+                    // la géométrie en cours fait foi (retour
+                    // exact ensuite), jamais un 1280 imposé.
+                    if !had_media && !transitioned
+                        && !music_open.borrow().is_active()
+                        && !music_open.borrow().is_mini()
+                        && !app.window().is_fullscreen() {
                         apply_window_size(&app, &aspect_lock_open,
                             pandia_neuf::aspect_lock::WindowSize::new(1280.0, 720.0));
                     }
@@ -2958,6 +3346,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let playlist_url = playlist.clone();
         let url_new_window = url_new_window.clone();
         let aspect_lock_url = aspect_lock.clone();
+        let music_url = music_mode.clone();
+        let always_on_top_url = always_on_top.clone();
         let weak_url = app.as_weak();
         app.on_open_url(move |url| {
             let url = url.trim().to_string();
@@ -2968,7 +3358,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 return;
             }
-            state.borrow_mut().open_media(url.clone(), false);
+            // Adresse audio (.mp3…) : même carré automatique
+            // qu'un fichier local ; flux vidéo : film.
+            let had_media = state.borrow().has_media;
+            let audio = is_audio(std::path::Path::new(&url));
+            state.borrow_mut().open_media(url.clone(), audio);
+            let music_transition = weak.upgrade().map(|app| {
+                let ctx = window_context(&app);
+                music_url.borrow_mut().on_media(audio, had_media, &ctx)
+            });
             let (idx,total)={let mut pl=playlist_url.borrow_mut();
                 pl.add(PlaylistItem::new(std::path::PathBuf::from(url.clone()), url.clone(), None));
                 let i=pl.items().iter().position(|it| it.path.to_string_lossy()==url).unwrap_or(0);
@@ -2980,12 +3378,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 m.set_flag("pause", false);
             }
             if let Some(app) = weak.upgrade() {
+                let transitioned = music_transition.is_some_and(|t| {
+                    let acted = t.action
+                        != pandia_neuf::music_mode::WindowAction::None;
+                    apply_music_transition(
+                        &app, &music_url, t,
+                        always_on_top_url.get(), &aspect_lock_url);
+                    acted
+                });
                 if rc < 0 {
                     app.set_notice(format!("Adresse impossible (code {rc})").into());
                 } else {
                     app.set_has_media(true);
-                    apply_window_size(&app, &aspect_lock_url,
-                        pandia_neuf::aspect_lock::WindowSize::new(1280.0, 720.0));
+                    if !had_media && !transitioned
+                        && !music_url.borrow().is_active()
+                        && !music_url.borrow().is_mini()
+                        && !app.window().is_fullscreen() {
+                        apply_window_size(&app, &aspect_lock_url,
+                            pandia_neuf::aspect_lock::WindowSize::new(1280.0, 720.0));
+                    }
                 }
             }
         });
@@ -3094,8 +3505,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let weak = app.as_weak();
+        let music_fs = music_mode.clone();
         app.on_toggle_fullscreen(move || {
             if let Some(app) = weak.upgrade() {
+                // Carré musique : pas de plein écran (la
+                // pochette plein écran n'est pas le mode
+                // musique IINA), refus dit. Sortie d'un plein
+                // écran forcé de l'extérieur : toujours
+                // permise, la minuterie recadre en carré.
+                if music_fs.borrow().is_active() && !app.window().is_fullscreen() {
+                    app.set_notice(
+                        "Plein écran indisponible en mode musique".into());
+                    return;
+                }
                 let fs = !app.window().is_fullscreen();
                 app.window().set_fullscreen(fs);
             }
@@ -3219,28 +3641,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
+        let music_tool = music_mode.clone();
+        let always_on_top_tool = always_on_top.clone();
+        let aspect_lock_tool = aspect_lock.clone();
         app.on_tool_clicked(move |name| {
             let Some(app) = weak.upgrade() else { return };
             match name.as_str() {
                 "playlist" => { app.set_panel(if app.get_panel()==1 {0} else {1}); app.set_panel_tab(0); }
                 "quick" => { app.set_panel(if app.get_panel()==2 {0} else {2}); app.set_panel_tab(1); }
+                // Mini/PiP (music_mode.rs) : depuis la musique,
+                // suspension 300×200 au même endroit et retour
+                // au carré exact ; depuis un film, retour
+                // exact taille et position, premier plan rendu
+                // au réglage utilisateur.
                 "pip" => {
-                    let mini = !app.get_mini_mode(); app.set_mini_mode(mini);
-                    {
-                        use slint::winit_030::{winit, WinitWindowAccessor};
-                        app.window().with_winit_window(|w| {
-                            w.set_window_level(if mini { winit::window::WindowLevel::AlwaysOnTop } else { winit::window::WindowLevel::Normal });
-                        });
-                    }
-                    if mini { let sz=app.window().size(); let sf=app.window().scale_factor().max(0.1);
-                        *pre_mini_size()=(sz.width as f32/sf, sz.height as f32/sf);
-                        app.window().set_size(slint::LogicalSize::new(300.0, 200.0)); app.set_notice("Mini / PiP 300 — premier plan".into()); }
-                    else { let (w,h)=*pre_mini_size();
-                        // Valeurs assainies : un verrou empoisonné
-                        // ne doit pas restaurer une taille absurde.
-                        let w=if w.is_finite() { w.clamp(320.0,3840.0) } else { 1280.0 };
-                        let h=if h.is_finite() { h.clamp(200.0,2160.0) } else { 720.0 };
-                        app.window().set_size(slint::LogicalSize::new(w,h)); }
+                    let ctx = window_context(&app);
+                    let transition = music_tool.borrow_mut().toggle_mini(&ctx);
+                    apply_music_transition(
+                        &app, &music_tool, transition,
+                        always_on_top_tool.get(), &aspect_lock_tool);
                 }
                 _ => {}
             }
@@ -3266,6 +3685,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
         let playlist = playlist.clone(); let player = player.clone();
         let state = state.clone(); let current_path = current_path.clone();
+        let music_playlist = music_mode.clone();
+        let always_on_top_playlist = always_on_top.clone();
+        let aspect_lock_playlist = aspect_lock.clone();
         app.on_playlist_action(move |action, index| {
             use pandia_neuf::playlist_ops::PlaylistAction;
             let Some(app) = weak.upgrade() else { return };
@@ -3397,9 +3819,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.set_audio_only(false);
                         app.set_inspector_open(false);
                         app.set_panel(0);
-                        app.window().set_size(slint::LogicalSize::new(
-                            pandia_neuf::layout::WELCOME_W,
-                            pandia_neuf::layout::WELCOME_H));
+                        let transition = music_playlist.borrow_mut().on_close();
+                        apply_music_transition(
+                            &app, &music_playlist, transition,
+                            always_on_top_playlist.get(), &aspect_lock_playlist);
                     } else if has_media {
                         if let Some(path) = new_current {
                             *current_path.borrow_mut() = path;
@@ -3439,9 +3862,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 app.set_audio_only(false);
                                 app.set_inspector_open(false);
                                 app.set_panel(0);
-                                app.window().set_size(slint::LogicalSize::new(
-                                    pandia_neuf::layout::WELCOME_W,
-                                    pandia_neuf::layout::WELCOME_H));
+                                let transition = music_playlist.borrow_mut().on_close();
+                                apply_music_transition(
+                                    &app, &music_playlist, transition,
+                                    always_on_top_playlist.get(), &aspect_lock_playlist);
                             }
                             _ => {}
                         }
@@ -3836,6 +4260,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let player = player.clone(); let menu_context = menu_context.clone();
         let prefs = prefs.clone();
         let always_on_top = always_on_top.clone();
+        let music_menu = music_mode.clone();
         let aspect_lock_menu = aspect_lock.clone();
         let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
         let current_path_menu = current_path.clone();
@@ -4033,8 +4458,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             let ctx = pandia_neuf::menus::MenuContext {
                 has_media: s_has_media, paused: s_paused, fullscreen: app.window().is_fullscreen(),
-                speed: s_speed, volume: s_volume, mini: app.get_mini_mode(),
-                music_mode: app.get_audio_only(), muted, loop_file, loop_playlist,
+                speed: s_speed, volume: s_volume,
+                mini: music_menu.borrow().is_mini(),
+                pip: music_menu.borrow().is_mini(),
+                music_mode: music_menu.borrow().is_active(),
+                muted, loop_file, loop_playlist,
                 deinterlace, delogo, hide_subtitles: hide_subs,
                 audio_delay_s: audio_delay, subtitle_delay_s: sub_delay,
                 sidebar: match (app.get_panel(), app.get_panel_tab()) {
@@ -4125,6 +4553,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let editing_field = editing_field.clone(); let menu_context = menu_context.clone();
         let track_store = track_store.clone();
         let always_on_top = always_on_top.clone(); let url_new_window = url_new_window.clone();
+        let music_dispatch = music_mode.clone();
         let aspect_lock_dispatch = aspect_lock.clone();
         let pending_delete = pending_delete.clone();
         let delete_confirm = delete_confirm.clone();
@@ -4426,9 +4855,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.set_audio_only(false);
                         app.set_inspector_open(false);
                         app.set_panel(0);
-                        app.window().set_size(slint::LogicalSize::new(
-                            pandia_neuf::layout::WELCOME_W,
-                            pandia_neuf::layout::WELCOME_H));
+                        let transition = music_dispatch.borrow_mut().on_close();
+                        apply_music_transition(
+                            &app, &music_dispatch, transition,
+                            always_on_top.get(), &aspect_lock_dispatch);
                     }
                     // Lecture
                     "lecture.pause" => { cmd(&["cycle", "pause"]); }
@@ -4442,9 +4872,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.set_audio_only(false);
                         app.set_inspector_open(false);
                         app.set_panel(0);
-                        app.window().set_size(slint::LogicalSize::new(
-                            pandia_neuf::layout::WELCOME_W,
-                            pandia_neuf::layout::WELCOME_H));
+                        let transition = music_dispatch.borrow_mut().on_close();
+                        apply_music_transition(
+                            &app, &music_dispatch, transition,
+                            always_on_top.get(), &aspect_lock_dispatch);
                         app.set_notice("Lecture arrêtée, liste effacée".into());
                     }
                     "lecture.avancer_5s" => { cmd(&["seek", "5", "relative"]); }
@@ -4511,6 +4942,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "video.boucler_pistes" => { cmd(&["cycle", "video"]); }
                     "video.taille_moitie" | "video.taille_normale"
                     | "video.taille_double" => {
+                        if music_dispatch.borrow().is_active()
+                            || music_dispatch.borrow().is_mini() {
+                            app.set_notice(
+                                "Taille verrouillée en mode musique/mini".into());
+                        } else {
                         let width = match id.as_str() {
                             "video.taille_moitie" => 640.0,
                             "video.taille_double" => 1920.0,
@@ -4533,9 +4969,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 width, width * 9.0 / 16.0)
                         });
                         apply_window_size(&app, &aspect_lock_dispatch, size);
+                        }
                     }
-                    "video.ajuster_ecran" => app.window().set_maximized(true),
+                    "video.ajuster_ecran" => {
+                        if music_dispatch.borrow().is_active()
+                            || music_dispatch.borrow().is_mini() {
+                            app.set_notice(
+                                "Taille verrouillée en mode musique/mini".into());
+                        } else {
+                            app.window().set_maximized(true);
+                        }
+                    }
                     "video.taille_augmenter" | "video.taille_diminuer" => {
+                        if music_dispatch.borrow().is_active()
+                            || music_dispatch.borrow().is_mini() {
+                            app.set_notice(
+                                "Taille verrouillée en mode musique/mini".into());
+                        } else {
                         let factor = if id == "video.taille_augmenter" { 1.1 } else { 1.0 / 1.1 };
                         let size = app.window().size();
                         let sf = app.window().scale_factor().max(0.1);
@@ -4558,10 +5008,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             )
                         });
                         apply_window_size(&app, &aspect_lock_dispatch, target);
+                        }
                     }
                     "video.pip" => app.invoke_tool_clicked("pip".into()),
                     "video.plein_ecran" => app.invoke_toggle_fullscreen(),
                     "video.flotter" => {
+                        // Musique/mini flottent déjà toujours :
+                        // le réglage utilisateur ne change pas
+                        // sous la présentation, il reprendra à
+                        // la sortie.
+                        if music_dispatch.borrow().is_active()
+                            || music_dispatch.borrow().is_mini() {
+                            app.set_notice(
+                                "Premier plan permanent en mode musique/mini".into());
+                        } else {
                         let on = !always_on_top.get();
                         always_on_top.set(on);
                         set_always_on_top(&app, on);
@@ -4570,6 +5030,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } else {
                             "Premier plan permanent coupé".into()
                         });
+                        }
                     }
                     "video.verrouiller_aspect" => {
                         let mut lock = aspect_lock_dispatch.get();
@@ -4625,21 +5086,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     "video.mode_musique" => {
-                        use pandia_neuf::state::MainMode;
-                        let mut s = state.borrow_mut();
-                        s.mode = if s.mode == MainMode::Music {
-                            MainMode::Video
-                        } else {
-                            MainMode::Music
+                        // Bascule complète (music_mode.rs) :
+                        // carré 300 premier plan, pochette/
+                        // panda + titre/artiste, barre
+                        // compacte ; retour exact taille et
+                        // position. Pendant un MP3, la sortie
+                        // garde la pochette en grande fenêtre
+                        // et respecte le refus ensuite.
+                        let (has_media, audio) = {
+                            let s = state.borrow();
+                            (s.has_media, s.audio_only)
                         };
-                        let music = s.mode == MainMode::Music;
-                        drop(s);
-                        app.set_audio_only(music);
-                        app.set_notice(if music {
-                            "Mode musique".into()
-                        } else {
-                            "Mode vidéo".into()
-                        });
+                        let ctx = window_context(&app);
+                        let transition = music_dispatch.borrow_mut()
+                            .toggle_manual(has_media, audio, &ctx);
+                        apply_music_transition(
+                            &app, &music_dispatch, transition,
+                            always_on_top.get(), &aspect_lock_dispatch);
+                        app.set_audio_only(
+                            audio || music_dispatch.borrow().is_active());
                     }
                     "video.pivoter.horizontal" => { cmd(&["vf", "toggle", "hflip"]); }
                     "video.pivoter.vertical" => { cmd(&["vf", "toggle", "vflip"]); }
@@ -4904,8 +5369,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // Fenêtre
                     "fenetre.reduire" => app.window().set_minimized(true),
                     "fenetre.agrandir" => {
-                        let maximized = app.window().is_maximized();
-                        app.window().set_maximized(!maximized);
+                        if music_dispatch.borrow().is_active()
+                            || music_dispatch.borrow().is_mini() {
+                            app.set_notice(
+                                "Taille verrouillée en mode musique/mini".into());
+                        } else {
+                            let maximized = app.window().is_maximized();
+                            app.window().set_maximized(!maximized);
+                        }
                     }
                     "fenetre.mini" => app.invoke_tool_clicked("pip".into()),
                     "fenetre.inspecteur" => toggle_inspector(
@@ -5350,6 +5821,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let pending_resume = pending_resume.clone();
         let pending_notice = pending_notice.clone();
         let pending_drop_subtitles = pending_drop_subtitles.clone();
+        let music_trash = music_mode.clone();
+        let always_on_top_trash = always_on_top.clone();
+        let aspect_lock_trash = aspect_lock.clone();
         app.on_delete_confirmed(move || {
             let Some(app) = weak.upgrade() else { return };
             let Some((candidate, identity)) =
@@ -5544,13 +6018,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let title = playlist.borrow().current_item()
                         .map(|it| it.title.clone())
                         .unwrap_or_else(|| pandia_neuf::launch::queue_title(next));
+                    let audio = is_audio(std::path::Path::new(next));
                     {
                         let mut s = state.borrow_mut();
-                        s.open_media(title, is_audio(std::path::Path::new(next)));
+                        s.open_media(title, audio);
                         s.paused = was_paused;
                     }
                     app.set_has_media(true);
-                    app.set_audio_only(is_audio(std::path::Path::new(next)));
+                    // Élément suivant après corbeille : la
+                    // présentation suit son type (MP3 carré,
+                    // film retour fenêtre film).
+                    let ctx = window_context(&app);
+                    let transition = music_trash.borrow_mut()
+                        .on_media(audio, true, &ctx);
+                    apply_music_transition(
+                        &app, &music_trash, transition,
+                        always_on_top_trash.get(), &aspect_lock_trash);
+                    app.set_audio_only(
+                        audio || music_trash.borrow().is_active());
                 }
                 None => {
                     current_path.borrow_mut().clear();
@@ -5563,10 +6048,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_audio_only(false);
                     app.set_inspector_open(false);
                     app.set_panel(0);
-                    app.window().set_fullscreen(false);
-                    app.window().set_size(slint::LogicalSize::new(
-                        pandia_neuf::layout::WELCOME_W,
-                        pandia_neuf::layout::WELCOME_H));
+                    let transition = music_trash.borrow_mut().on_close();
+                    apply_music_transition(
+                        &app, &music_trash, transition,
+                        always_on_top_trash.get(), &aspect_lock_trash);
                 }
             }
             refresh();
@@ -5749,6 +6234,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let menu_hover_timer_key = menu_hover_timer.clone();
         let menu_nav_action = menu_nav.clone();
         let dispatch_menu_key = dispatch_menu.clone();
+        let music_key = music_mode.clone();
+        let always_on_top_key = always_on_top.clone();
+        let aspect_lock_key = aspect_lock.clone();
         app.on_key_event(move |key, ctrl, shift, alt, meta| {
             let Some(app) = weak_key.upgrade() else { return false };
             if meta {
@@ -5881,8 +6369,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_audio_only(false);
                     app.set_inspector_open(false);
                     app.set_panel(0);
-                    app.window().set_size(slint::LogicalSize::new(
-                        pandia_neuf::layout::WELCOME_W, pandia_neuf::layout::WELCOME_H));
+                    let transition = music_key.borrow_mut().on_close();
+                    apply_music_transition(
+                        &app, &music_key, transition,
+                        always_on_top_key.get(), &aspect_lock_key);
                 }
                 "goto" => {
                     *editing_field.borrow_mut() = "lecture.aller_a".to_string();
@@ -5922,8 +6412,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     m.command(&["add", "volume", "-5"]);
                 },
                 "fullscreen" => {
-                    let fs = !app.window().is_fullscreen();
-                    app.window().set_fullscreen(fs);
+                    // Même garde que le bouton/menu : pas de
+                    // plein écran depuis le carré musique.
+                    if music_key.borrow().is_active()
+                        && !app.window().is_fullscreen() {
+                        app.set_notice(
+                            "Plein écran indisponible en mode musique".into());
+                    } else {
+                        let fs = !app.window().is_fullscreen();
+                        app.window().set_fullscreen(fs);
+                    }
                 }
                 "mini" => app.invoke_tool_clicked("pip".into()),
                 "history" => { app.set_panel(3); refresh(); }
@@ -6686,5 +7184,43 @@ mod tests {
         assert!(!main.contains(
             "\"inspector\" => app.set_notice"),
             "stub notice Ctrl+I revenu");
+    }
+
+    #[test]
+    fn mode_musique_cable_carre_metadonnees_et_retour_exact() {
+        // Morceau mode musique : le dispatch ne doit plus
+        // être la bascule audio_only+notice d'avant, les
+        // ouvertures MP3/film passent par le modèle pur, les
+        // métadonnées viennent de libmpv et l'ancienne taille
+        // mini sans position a disparu.
+        let main = include_str!("main.rs");
+        for requis in [
+            ".toggle_manual(has_media, audio, &ctx)",
+            ".on_media(audio, had_media, &ctx)",
+            ".toggle_mini(&ctx)",
+            "fn apply_music_transition(",
+            "fn collect_music_info(",
+            "metadata/by-key/{name}",
+            "track-list/{i}/albumart",
+            "GetMonitorInfoW",
+            "Plein écran indisponible en mode musique",
+        ] {
+            assert!(main.contains(requis),
+                    "branchement musique absent : {requis}");
+        }
+        assert!(!main.contains(concat!("pre_mini", "_size")),
+                "ancienne taille mini sans position revenue");
+        let ui = include_str!("../ui/app.slint");
+        for requis in [
+            "in-out property <bool> music-mode: false;",
+            "in-out property <string> music-title:",
+            "in-out property <string> music-subtitle:",
+            "in-out property <bool> music-cover: false;",
+            "root.music-cover ? transparent : #10141c",
+            "!root.music-mode && (!root.osc-docked",
+        ] {
+            assert!(ui.contains(requis),
+                    "interface musique absente : {requis}");
+        }
     }
 }

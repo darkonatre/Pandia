@@ -2443,3 +2443,6 @@ Audit conseil après push instance unique `fd6b2ae` : écriture tardive bloquée
 
 ## 18 décembre 2026 soir — OSC dockée rangée unique
 Note du morceau 9,0/10 au conseil, ressemblance environ 72 %, 353 tests verts, compilation Windows OK. Dockée bas/haut une seule rangée 44×k façon IINA, mêmes contrôles, dégradation étroite par seuils. Push groupé automatisé autorisé par Redouane si note au moins 9/10. Ancien intact. Preuve PC en attente.
+
+## 18 décembre 2026 soir — mode musique façon IINA
+Note du morceau 9,0/10 au conseil, ressemblance environ 73 %, 385 tests verts, compilation Windows OK. Carré 300×300 bas-droite zone de travail moniteur réel, premier plan, pochette libmpv sinon panda détouré, titre/artiste métadonnées, barre compacte, retour exact taille/position, MP3 auto, mini suspendu, plein écran refusé/différé. Push groupé automatisé autorisé par Redouane si note au moins 9/10. Ancien intact. Preuve PC en attente.

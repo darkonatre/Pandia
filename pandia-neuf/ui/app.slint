@@ -141,6 +141,18 @@ export component App inherits Window {
     in-out property <bool> animations-enabled: true;
     in-out property <float> speed: 1.0;
     in-out property <bool> audio-only: false;
+    // Mode musique façon IINA (music_mode.rs) : fenêtre
+    // carrée 300, pochette/panda centre, titre/artiste des
+    // métadonnées, barre compacte. Distinct d'audio-only :
+    // un MP3 en grande fenêtre garde la pochette sans le
+    // carré, un film en musique masque l'image.
+    in-out property <bool> music-mode: false;
+    in-out property <string> music-title: "";
+    in-out property <string> music-subtitle: "";
+    // Pochette intégrée détectée (piste albumart libmpv) :
+    // elle est rendue par libmpv sous l'interface, le fond
+    // devient transparent et le panda se retire.
+    in-out property <bool> music-cover: false;
     in-out property <bool> drop-hover: false;
     in-out property <[string]> recent-titles: [];
     in-out property <string> resume-label: "";
@@ -267,8 +279,12 @@ export component App inherits Window {
     // zones coupées, jamais invisibles actifs) pour laisser
     // une timeline utilisable ; menus et clavier gardent
     // l'accès à ces fonctions. En flottante, toujours là.
-    property <bool> osc-volume-shown: !root.osc-docked || root.osc-w >= 700px * root.k;
-    property <bool> osc-tools-shown: !root.osc-docked || root.osc-w >= 560px * root.k;
+    // Barre compacte musique (carré 300) : volume et outils
+    // se retirent comme en dockée étroite, transport et
+    // timeline gardent toute la place ; menus et clavier
+    // gardent l'accès (playlist, mini, volume).
+    property <bool> osc-volume-shown: !root.music-mode && (!root.osc-docked || root.osc-w >= 700px * root.k);
+    property <bool> osc-tools-shown: !root.music-mode && (!root.osc-docked || root.osc-w >= 560px * root.k);
     // Encore plus étroite (petite fenêtre + sidebar) : les
     // étiquettes temps/durée se retirent aussi, sinon la
     // durée recouvre le temps sous 244 × k et la piste
@@ -796,18 +812,58 @@ export component App inherits Window {
         }
     }
 
-    // Audio seul : pochette/panda au centre (lecteur unique).
+    // Audio seul / mode musique : pochette intégrée rendue
+    // par libmpv sous l'interface quand il y en a une,
+    // sinon panda détouré au centre sur fond Pandia. En
+    // carré musique le panda tient entre menus (68 × k) et
+    // bloc titre/barre du bas ; en grande fenêtre il grandit
+    // avec elle, borné pour ne jamais toucher les bords.
+    // Titre/artiste des métadonnées au-dessus de la barre,
+    // toujours lisibles (fond translucide), jamais de texte
+    // inventé : sous-titre vide = ligne retirée.
     Rectangle {
         opacity: root.has-media && root.audio-only ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
-        background: #10141c;
-        VerticalLayout {
-            alignment: center; spacing: 16px;
-            HorizontalLayout { alignment: center;
-                Image { source: @image-url("../assets/panda.png");
-                        width: 260px; height: 260px; image-fit: contain; } }
-            Text { text: root.media-title; font-size: 14px; font-weight: 700; color: white;
-                   horizontal-alignment: center; overflow: elide; }
+        background: root.music-cover ? transparent : #10141c;
+        Image {
+            opacity: root.music-cover ? 0 : 1;
+            animate opacity { duration: root.fade-dur; easing: ease-in-out; }
+            source: @image-url("../assets/panda.png");
+            width: root.music-mode ? 148px : min(360px, parent.width * 0.42, parent.height * 0.5);
+            height: self.width;
+            x: (parent.width - self.width) / 2;
+            y: root.music-mode ? 76px * root.k
+                : (parent.height - self.height) / 2 - 40px * root.k;
+            image-fit: contain;
+        }
+        Rectangle {
+            x: 16px;
+            width: parent.width - 32px;
+            y: root.osc-position == 1 ? parent.height - 44px * root.k - self.height - 10px
+                : root.osc-position == 2 ? parent.height - self.height - 16px
+                : parent.height * 0.9 - 67px * root.k - self.height - 10px;
+            height: root.music-subtitle == "" ? 26px : 46px;
+            animate height { duration: root.controls-dur; easing: ease-in-out; }
+            border-radius: 10px;
+            background: #10141ca6;
+            Text {
+                x: 10px; width: parent.width - 20px;
+                y: 4px; height: 20px;
+                text: root.music-title != "" ? root.music-title : root.media-title;
+                font-size: 14px; font-weight: 700; color: white;
+                horizontal-alignment: center; vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                x: 10px; width: parent.width - 20px;
+                y: 24px; height: root.music-subtitle == "" ? 0px : 18px;
+                opacity: root.music-subtitle == "" ? 0 : 1;
+                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                text: root.music-subtitle;
+                font-size: 12px; color: #c7d2e0;
+                horizontal-alignment: center; vertical-alignment: center;
+                overflow: elide;
+            }
         }
     }
 
@@ -908,7 +964,9 @@ export component App inherits Window {
             // Flottante : position historique exacte (les
             // respirations flexibles centraient sur 108, pas
             // sur 120, volume 108 contre outils 96).
-            x: root.osc-docked ? 12px * root.k : (parent.width - 108px * root.k) / 2;
+            x: root.osc-docked ? 12px * root.k
+                : root.music-mode ? (parent.width - 120px * root.k) / 2
+                : (parent.width - 108px * root.k) / 2;
             y: root.osc-docked ? 7px * root.k : 8px * root.k;
             width: 120px * root.k;
             height: 30px * root.k;
@@ -1554,14 +1612,28 @@ export component App inherits Window {
         x: 0; y: root.has-media ? 40px * root.k : 0px; width: parent.width; height: 28px * root.k;
         background: #10141c99;
         HorizontalLayout {
-            x: 12px * root.k; spacing: 4px * root.k; alignment: start;
+            x: root.music-mode ? 4px : 12px * root.k;
+            spacing: root.music-mode ? 0px : 4px * root.k; alignment: start;
             for fam[i] in ["Pandia", "Fichier", "Édition", "Lecture", "Vidéo", "Audio", "Sous-titres", "Plugin", "Fenêtre", "Aide"]: Rectangle {
-                width: 76px * root.k; height: parent.height; border-radius: 6px;
+                // Carré 300 : les 10 familles tiennent en
+                // se resserrant (libellés élidés, clic et
+                // clavier inchangés) plutôt que déborder.
+                width: root.music-mode ? (root.width - 8px) / 10 : 76px * root.k;
+                height: parent.height; border-radius: 6px;
                 background: root.menu-open && i == root.menu-family-index ? #3b9bff
                     : fam-touch.has-hover ? #ffffff26 : transparent;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                Text { text: fam; font-size: 12px * root.k; color: white;
-                       horizontal-alignment: center; vertical-alignment: center; }
+                // Carré musique : libellés courts lisibles
+                // plutôt que familles élidées au hasard ; le
+                // clic envoie toujours le nom complet.
+                Text { text: root.music-mode
+                           ? ["Pan", "Fich", "Édit", "Lect", "Vid",
+                              "Aud", "S.-t", "Plug", "Fen", "Aide"][i]
+                           : fam;
+                       width: parent.width;
+                       font-size: root.music-mode ? 10px : 12px * root.k; color: white;
+                       horizontal-alignment: center; vertical-alignment: center;
+                       overflow: elide; }
                 fam-touch := TouchArea {
                     enabled: root.osc-visible || !root.has-media || root.osc-position == 2;
                     clicked => { root.menu-family(fam); }
@@ -1579,7 +1651,11 @@ export component App inherits Window {
     // (coupé = instantané par le réglage Animations).
     MenuPanel {
         x: 12px * root.k; y: root.has-media ? 68px * root.k : 28px * root.k;
-        width: min(340px * root.k, max(120px, (parent.width - 28px) / 2));
+        // Fenêtre étroite (musique 300) : panneau presque
+        // pleine largeur, cascade par-dessus ; sinon moitié
+        // de fenêtre pour la cascade à côté.
+        width: parent.width < 560px ? parent.width - 24px
+            : min(340px * root.k, max(120px, (parent.width - 28px) / 2));
         panel-max-height: parent.height - self.y - 8px;
         title: root.menu-title;
         items: root.menu-items;
@@ -1594,7 +1670,8 @@ export component App inherits Window {
     }
     MenuPanel {
         x: root.menu-sub-x; y: root.menu-sub-y;
-        width: min(340px * root.k, max(120px, (parent.width - 28px) / 2));
+        width: parent.width < 560px ? parent.width - 24px
+            : min(340px * root.k, max(120px, (parent.width - 28px) / 2));
         panel-max-height: parent.height - self.y - 8px;
         title: root.menu-sub-title;
         items: root.menu-sub-items;

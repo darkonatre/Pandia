@@ -302,8 +302,8 @@ mod tests {
             // sidebar ouverte) + seuils compacts rangée
             // unique, mêmes constantes côté Rust.
             "property <length> osc-w: root.osc-docked ? root.width - (root.panel != 0 ? min(root.sidebar-w * 1px * root.k, root.width * 0.9) : 0px) : min(460px * root.k, root.width - 32px);",
-            "property <bool> osc-volume-shown: !root.osc-docked || root.osc-w >= 700px * root.k;",
-            "property <bool> osc-tools-shown: !root.osc-docked || root.osc-w >= 560px * root.k;",
+            "property <bool> osc-volume-shown: !root.music-mode && (!root.osc-docked || root.osc-w >= 700px * root.k);",
+            "property <bool> osc-tools-shown: !root.music-mode && (!root.osc-docked || root.osc-w >= 560px * root.k);",
             "property <bool> osc-labels-shown: !root.osc-docked || root.osc-w >= 360px * root.k;",
             "width: root.osc-w;",
             // Dockée rangée unique 44, flottante deux
@@ -313,7 +313,9 @@ mod tests {
             // à gauche, temps, piste 194, durée, volume,
             // outils collés à droite ; flottante aux
             // positions historiques exactes.
-            "x: root.osc-docked ? 12px * root.k : (parent.width - 108px * root.k) / 2;",
+            "x: root.osc-docked ? 12px * root.k",
+            ": root.music-mode ? (parent.width - 120px * root.k) / 2",
+            ": (parent.width - 108px * root.k) / 2;",
             "x: root.osc-docked ? 140px * root.k : 12px * root.k;",
             "x: root.osc-docked ? (root.osc-labels-shown ? 194px : 140px) * root.k : 66px * root.k;",
             "width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 480px : root.osc-tools-shown ? 364px : root.osc-labels-shown ? 260px : 152px) * root.k) : parent.width - 132px * root.k;",

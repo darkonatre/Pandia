@@ -394,3 +394,26 @@ lecture :
   l'inspecteur et des morceaux précédents toujours en
   attente des tests chez Redouane) ; rien d'autre n'est
   regonflé.
+- 18 déc. 2026, Mode musique complet local (carré 300
+  premier plan non redimensionnable ancré zone de travail
+  du moniteur réel, pochette intégrée ou panda centre,
+  titre/artiste métadonnées, barre compacte, MP3
+  automatique, retour exact taille/position, mini/PiP
+  suspendu, plein écran/maximisé différés) : **≈ 73 %**.
+  Recalcul sans gonfler, à partir des catégories
+  précédentes (visuel 63, menus 85, fonctions 92,
+  animations 82, sidebars/réglages 66, musique/mini 40,
+  lancement 55 ; total ≈ 72,5) : mode musique, gain plein
+  estimé musique/mini +25 (40 → 65, le mode musique IINA
+  entier qui n'était qu'une bascule, mini rendu exact ;
+  PiP reste le mini, pas une vraie incrustation), non
+  prouvé PC compté à moitié, soit musique/mini +12
+  (40 → 52, +0,6 au total). Catégories : visuel 63,
+  menus 85, fonctions 92, animations 82,
+  sidebars/réglages 66, musique/mini 52, lancement 55.
+  Détail pondéré : 63×25 + 85×15 + 92×20 + 82×10 +
+  66×15 + 52×5 + 55×10 = 7 310/100 ≈ 73,1, annoncé
+  **≈ 73 %**. Les moitiés restantes du mode musique, de
+  l'inspecteur, de l'historique, de l'instance unique et
+  de l'OSC dockée attendent les tests chez Redouane ;
+  rien d'autre n'est regonflé.

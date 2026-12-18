@@ -13,6 +13,7 @@ pub mod install;
 pub mod launch;
 pub mod menu_nav;
 pub mod menus;
+pub mod music_mode;
 pub mod panels;
 pub mod playlist_ops;
 pub mod saved_filters;

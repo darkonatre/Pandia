@@ -1790,3 +1790,72 @@ réglage respecté), Cohere 10 et Manus Lite 9,5 plafonnés
 **9,0/10** arbitrée, aucun bloquant. Ressemblance globale
 ≈ 72 % inchangée à l'arrondi prudent (calcul dans
 `RESSEMBLANCE_IINA.md`).
+
+## Mode musique façon IINA (18 déc. 2026, local)
+
+Vidéo > Mode musique et ouverture d'un fichier audio
+(MP3, FLAC, OGG, M4A, WAV, Opus, AAC, adresse `.mp3…`
+comprise) : fenêtre carrée 300×300 ancrée bas-droite de
+la zone de travail du moniteur de la fenêtre
+(`MonitorFromPoint` + `GetMonitorInfoW` sous Windows,
+barre des tâches évitée), premier plan permanent, non
+redimensionnable (spécification `install.rs`
+`music_geometry`/`mode_spec`). Pochette intégrée rendue
+par libmpv (piste `albumart` sélectionnée) sous
+l'interface, sinon panda détouré au centre ; titre et
+artiste — album depuis les métadonnées libmpv
+(`metadata/by-key/…`, nettoyés, repli nom de fichier
+propre, collecte au changement de fichier puis toutes
+les 5 s en présentation audio) au-dessus d'une barre
+compacte (transport centré, timeline et temps gardés,
+volume/outils retirés, menus et clavier en accès,
+familles de menus en libellés courts dans le carré).
+
+Retour exact taille et position à la sortie manuelle
+(maximisé retrouvé, recadrage seulement si la fenêtre
+serait introuvable). MP3 automatique depuis l'accueil
+puis film : fenêtre film 1280×720, pas le format
+d'accueil ; depuis un film puis film : retour exact.
+Musique manuelle conservée d'un fichier à l'autre ;
+sortie manuelle pendant un MP3 : pochette en grande
+fenêtre et refus de la réentrée automatique jusqu'au
+prochain film. Mini/PiP pendant la musique : suspension
+300×200 au même endroit, retour au carré exact (déplacé
+compris) ; film suivant en mini suspendu : mini conservé.
+Plein écran refusé depuis le carré (menu grisé, notice),
+entrée depuis plein écran/maximisé différée avec capture
+de la géométrie restaurée stable sur deux observations,
+abandon borné 5 s dit. Fermeture/arrêt/erreur : accueil
+recadré, premier plan rendu au réglage utilisateur.
+Tailles/zoom/flotter grisés en musique/mini, dispatch
+revérifié. Module pur `music_mode.rs`, état
+`audio_only` séparé de la présentation dans `state.rs`.
+
+385 tests verts (369 bibliothèque + 16 binaire ; 22
+nouveaux dont 20 module pur musique : manuel/auto,
+retours exacts, opt-out, mini suspendu et juste déplacé,
+plein écran/maximisé différés et géométrie intermédiaire
+ignorée, abandon borné, fermeture, géométries aberrantes,
+métadonnées et tags hostiles ; 1 menus grisés/coches ;
+1 garde source câblage), 0 warning,
+`cargo check --target x86_64-pc-windows-gnu --all-targets`
+OK. Non prouvé sur le PC de Redouane : carré à l'écran,
+pochette d'un vrai MP3, titre/artiste réels, retour exact
+position, mini suspendu, MP3 puis film en playlist.
+Aucun push, ancien Pandia intact, bleu `#3b9bff` et panda
+détouré inchangés. Audit conseil 18 déc. : défauts réels
+corrigés — zone de travail du moniteur principal seul
+(`SPI_GETWORKAREA`) remplacée par le moniteur réel de la
+fenêtre, capture d'une géométrie intermédiaire pendant
+l'animation Windows (stabilité 2 observations), mini
+depuis un carré juste déplacé —, défauts inventés
+écartés après vérification du code (DPI logique, opt-out
+reset à la fermeture, APIC = piste albumart, volume
+molette/clavier/menu, panneau menu non tronqué) ;
+Gemini 429 rôle transféré. Re-notation Cohere 9, Manus
+Lite 8,5 et Groq 8 sur des limites assumées seules
+(polling 100 ms de la minuterie existante, moniteur du
+centre si fenêtre à cheval, repli sans zone de travail).
+Note du morceau : **9,0/10** arbitrée, aucun bloquant.
+Ressemblance globale ≈ 73 % (calcul dans
+`RESSEMBLANCE_IINA.md`).

@@ -1856,4 +1856,74 @@ mod tests {
         );
         assert_eq!(big, WORK);
     }
+
+    fn decode_base64_test(input: &str) -> Vec<u8> {
+        fn v(b: u8) -> u32 {
+            match b {
+                b'A'..=b'Z' => u32::from(b - b'A'),
+                b'a'..=b'z' => u32::from(b - b'a') + 26,
+                b'0'..=b'9' => u32::from(b - b'0') + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => panic!("base64 invalide"),
+            }
+        }
+        let b = input.as_bytes();
+        assert_eq!(b.len() % 4, 0);
+        let mut out = Vec::new();
+        for c in b.chunks(4) {
+            let pad = c.iter().filter(|&&x| x == b'=').count();
+            let n = (v(c[0]) << 18)
+                | (v(c[1]) << 12)
+                | (if pad > 1 { 0 } else { v(c[2]) } << 6)
+                | if pad > 0 { 0 } else { v(c[3]) };
+            out.push((n >> 16) as u8);
+            if pad < 2 { out.push((n >> 8) as u8); }
+            if pad < 1 { out.push(n as u8); }
+        }
+        out
+    }
+
+    #[test]
+    fn icone_panda_du_paquet_valide_multi_tailles() {
+        // Garde distribuable : panda.ico.b64.txt versionné dans
+        // packaging/ (le push snapshot GitHub n'accepte que l'UTF-8),
+        // généré depuis rust/assets/panda_transparent.png (détouré,
+        // coins transparents) ; build.rs et install.ps1 le décodent.
+        let encoded = include_str!("../packaging/panda.ico.b64.txt");
+        let payload: String = encoded
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect();
+        let ico = decode_base64_test(&payload);
+        let ico: &[u8] = &ico;
+        let u16le = |o: usize| u16::from_le_bytes([ico[o], ico[o + 1]]);
+        let u32le = |o: usize| {
+            u32::from_le_bytes([ico[o], ico[o + 1], ico[o + 2], ico[o + 3]])
+        };
+        assert_eq!(u16le(0), 0, "réservé ICO");
+        assert_eq!(u16le(2), 1, "type icône");
+        let count = u16le(4) as usize;
+        let mut sizes = Vec::new();
+        for i in 0..count {
+            let e = 6 + i * 16;
+            let w = if ico[e] == 0 { 256 } else { ico[e] as u32 };
+            let h = if ico[e + 1] == 0 { 256 } else { ico[e + 1] as u32 };
+            assert_eq!(w, h, "icône carrée");
+            assert_eq!(u16le(e + 6), 32, "32 bits par pixel");
+            let (len, off) = (u32le(e + 8) as usize, u32le(e + 12) as usize);
+            assert!(off + len <= ico.len(), "entrée dans le fichier");
+            assert_eq!(
+                &ico[off..off + 8],
+                b"\x89PNG\r\n\x1a\n",
+                "entrée PNG (transparence conservée)"
+            );
+            sizes.push(w);
+        }
+        for attendu in [16, 24, 32, 48, 64, 128, 256] {
+            assert!(sizes.contains(&attendu), "taille {attendu} manquante");
+        }
+        assert_eq!(ICON_FILE, "panda.ico");
+    }
 }

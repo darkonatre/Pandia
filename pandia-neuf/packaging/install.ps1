@@ -54,6 +54,7 @@ $AppName = 'PandiaNeuf'
 $ExeName = 'PandiaNeuf.exe'
 $LibMpvName = 'libmpv-2.dll'
 $IconName = 'panda.ico'
+$IconB64Name = 'panda.ico.b64.txt'
 $PandaPngName = 'panda.png'
 
 # Extensions proposees, alignees sur ASSOCIATIONS dans src/install.rs.
@@ -146,6 +147,7 @@ if ($null -eq $libMpvSource) {
     throw "$LibMpvName introuvable : libmpv embarquee obligatoire a cote de l'executable. Rien modifie."
 }
 $iconSource = Find-SourceFile @($IconName) (@($exeDir) + $searchDirs)
+$iconB64Source = Find-SourceFile @($IconB64Name) (@($exeDir) + $searchDirs)
 $pandaSource = Find-SourceFile @($PandaPngName) (@($exeDir) + $searchDirs)
 $uninstallSource = Join-Path $PSScriptRoot 'uninstall.ps1'
 
@@ -196,7 +198,10 @@ Write-Host "  Dossier : $InstallDir"
 foreach ($copy in $copies) {
     Write-Step "Copier $($copy.Source) -> $(Join-Path $InstallDir $copy.Dest)"
 }
-if ($null -eq $iconSource) {
+if ($null -eq $iconSource -and $null -ne $iconB64Source) {
+    Write-Step "Decoder $iconB64Source -> $(Join-Path $InstallDir $IconName) (icone panda multi-tailles versionnee en base64 texte)"
+}
+if ($null -eq $iconSource -and $null -eq $iconB64Source) {
     Write-Warning "$IconName absent du paquet : les raccourcis utiliseront l'icone de l'executable. Fournir un panda.ico detoure multi-tailles pour l'icone panda."
 }
 foreach ($shortcut in $shortcuts) {
@@ -235,7 +240,19 @@ foreach ($copy in $copies) {
 }
 
 $exeDest = Join-Path $InstallDir $ExeName
-$iconDest = Join-Path $InstallDir $IconName
+$iconDest = Assert-InsideInstallDir (Join-Path $InstallDir $IconName) $InstallDir
+if (-not (Test-Path -LiteralPath $iconDest -PathType Leaf) -and $null -ne $iconB64Source) {
+    $payload = (Get-Content -LiteralPath $iconB64Source |
+        ForEach-Object { $_.Trim() } |
+        Where-Object { $_ -ne '' -and -not $_.StartsWith('#') }) -join ''
+    $iconBytes = [Convert]::FromBase64String($payload)
+    if ($iconBytes.Length -le 6 -or $iconBytes[0] -ne 0 -or $iconBytes[1] -ne 0 -or
+        $iconBytes[2] -ne 1 -or $iconBytes[3] -ne 0) {
+        throw "$IconB64Name ne decode pas en ICO valide. Rien d'autre modifie."
+    }
+    [System.IO.File]::WriteAllBytes($iconDest, $iconBytes)
+    Write-Host "Icone decodee : $iconDest"
+}
 $iconLocation = if (Test-Path -LiteralPath $iconDest) { "$iconDest,0" } else { "$exeDest,0" }
 if ($shortcuts.Count -gt 0) {
     $shell = New-Object -ComObject WScript.Shell
@@ -301,7 +318,9 @@ $manifestLines = @(
     "app=$AppName"
     "version=$Version"
     "install_dir=$InstallDir"
-) + ($copies | ForEach-Object { "file=$($_.Dest)" }) + @('file=install-manifest.txt')
+) + ($copies | ForEach-Object { "file=$($_.Dest)" }) +
+    $(if ($null -eq $iconSource -and $null -ne $iconB64Source) { @("file=$IconName") } else { @() }) +
+    @('file=install-manifest.txt')
 Set-Content -LiteralPath $manifestPath -Value $manifestLines -Encoding ASCII
 Write-Host "Manifeste ecrit : $manifestPath"
 Write-Host "Installation terminee : $exeDest"

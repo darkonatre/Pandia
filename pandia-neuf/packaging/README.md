@@ -32,11 +32,15 @@ relus et logique testée côté Rust uniquement.
   le choix de l'utilisateur dans les réglages Windows.
 - **libmpv embarquée** : `libmpv-2.dll` obligatoire à côté de
   l'exécutable (premier candidat cherché par `src/mpv.rs`).
-- **Icône panda** : `panda.ico` (détouré, multi-tailles) à
-  fournir dans le paquet ; à défaut, les raccourcis utilisent
-  l'icône de l'exécutable et le script le signale. `panda.png`
-  (détouré existant) est copié pour l'accueil et l'écran de
-  mise à jour.
+- **Icône panda** : `panda.ico.b64.txt` versionné ici (détouré,
+  multi-tailles 16/24/32/48/64/128/256, PNG transparents,
+  dérivé de `rust/assets/panda_transparent.png` ; base64 texte
+  car le push GitHub snapshot n'accepte que l'UTF-8).
+  `build.rs` la matérialise en `panda.ico` et l'embarque dans
+  l'exécutable Windows via `rc.exe` (MSVC, repli propre sans
+  icône embarquée si absent) ; `install.ps1` la décode dans le
+  dossier d'installation pour les raccourcis et associations.
+  `panda.png` optionnel est copié s'il est présent.
 
 ## Installer
 
@@ -50,7 +54,7 @@ relus et logique testée côté Rust uniquement.
 
 Le paquet source doit contenir `pandia-neuf.exe` (renommé
 `PandiaNeuf.exe` à l'installation) et `libmpv-2.dll` ;
-`panda.ico` / `panda.png` sont optionnels. Sans `-SourceDir`, le
+`panda.ico` est décodé depuis `panda.ico.b64.txt` du paquet ; `panda.png` est optionnel. Sans `-SourceDir`, le
 script cherche à côté de lui-même, dans le dossier parent et dans
 `target\release`. Raccourcis Bureau et Menu démarrer créés sauf
 `-NoDesktopShortcut` / `-NoStartMenuShortcut`. Un manifeste

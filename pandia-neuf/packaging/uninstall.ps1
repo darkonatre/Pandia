@@ -301,7 +301,9 @@ foreach ($name in $filesToRemove) {
 }
 
 if (Test-Path -LiteralPath $InstallDir -PathType Container) {
-    $remaining = Get-ChildItem -LiteralPath $InstallDir -Force
+    # @() : dossier vide = tableau vide, pas $null (StrictMode
+    # refuse .Count sur $null, bug prouve en bac a sable).
+    $remaining = @(Get-ChildItem -LiteralPath $InstallDir -Force)
     if ($remaining.Count -eq 0) {
         Remove-Item -LiteralPath $InstallDir -Force
         Write-Host "Dossier supprime : $InstallDir"

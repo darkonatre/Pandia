@@ -259,3 +259,24 @@ lecture :
   **≈ 69 %**. La moitié restante des filtres enregistrés
   attend l'audit conseil puis le test chez Redouane ;
   rien d'autre n'est regonflé.
+- 18 déc. 2026, filtres enregistrés prouvés chez
+  Redouane comptés à pleine valeur + sidebar playlist
+  gérable locale (survol monter/descendre/retirer,
+  mélanger/restaurer, vider sauf en cours, synchronisation
+  libmpv vérifiée par relecture) : **≈ 70 %**. Recalcul
+  sans gonfler, à partir des catégories précédentes
+  (visuel 60, menus 84, fonctions 87, animations 82,
+  sidebars/réglages 60, musique/mini 40, lancement 45 ;
+  total ≈ 68,7) : filtres prouvés, moitié restante menus
+  +1 et fonctions +1 (+0,35) ; sidebar playlist non
+  prouvée PC, gain plein estimé +4 sidebars et
+  +2 fonctions (gestion complète de la liste, pas plus)
+  compté à moitié, soit sidebars +2 et fonctions +1
+  (+0,30 +0,20 = +0,50). Catégories : visuel 60, menus
+  85, fonctions 89, animations 82, sidebars/réglages 62,
+  musique/mini 40, lancement 45. Détail pondéré :
+  60×25 + 85×15 + 89×20 + 82×10 + 62×15 + 40×5 + 45×10
+  = 6 955/100 ≈ 69,6, annoncé **≈ 70 %**. La moitié
+  restante de la sidebar playlist attend l'audit conseil
+  puis le test chez Redouane ; rien d'autre n'est
+  regonflé.

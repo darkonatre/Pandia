@@ -143,6 +143,13 @@ export component App inherits Window {
     in-out property <[string]> panel-items: [];
     in-out property <[string]> panel-tabs: [];
     in-out property <int> panel-tab: 0;
+    // Sidebar playlist (panel 1, onglet 0) : actions par
+    // ligne (monter/descendre/retirer) et pied de panneau
+    // (mélanger/restaurer, vider sauf en cours), façon
+    // IINA. L'état vient du modèle Rust, jamais deviné ici.
+    in-out property <bool> playlist-mode: false;
+    in-out property <bool> playlist-shuffled: false;
+    in-out property <int> panel-current-index: -1;
     in-out property <bool> menu-open: false;
     in-out property <int> menu-family-index: -1;
     in-out property <string> menu-title: "";
@@ -393,6 +400,10 @@ export component App inherits Window {
     callback resume-last();
     callback panel-item(int);
     callback panel-tab-clicked(int);
+    // Action playlist : "up"/"down"/"remove" + indice de
+    // ligne, "shuffle"/"clear" + 0. Décodée et validée
+    // côté Rust (playlist_ops::PlaylistAction).
+    callback playlist-action(string, int);
     callback menu-family(string);
     // Panneau visible (0 gauche, 1 cascade) + ligne.
     callback menu-item(int, int);
@@ -1250,14 +1261,94 @@ export component App inherits Window {
                 VerticalLayout { alignment: start; spacing: 2px;
                     for item[i] in root.panel-items: Rectangle {
                         height: 34px; border-radius: 8px;
-                        background: pi-touch.has-hover ? #ffffff1f : #ffffff0d;
-                        Text { x: 10px; width: parent.width - 20px; text: item;
+                        // Ligne en cours teintée bleu Pandia,
+                        // comme la sélection des menus.
+                        background: root.playlist-mode && i == root.panel-current-index ? #3b9bff33
+                            : pi-touch.has-hover ? #ffffff1f : #ffffff0d;
+                        Text { x: 10px;
+                               width: parent.width - (root.playlist-mode ? 104px : 20px);
+                               text: item;
                                font-size: 12px; color: white;
                                vertical-alignment: center; overflow: elide; }
                         pi-touch := TouchArea { enabled: root.panel != 0; clicked => { root.panel-item(i); } }
+                        // Actions playlist au survol de la
+                        // ligne, au-dessus du clic de lecture :
+                        // monter, descendre, retirer de la
+                        // liste (le fichier reste sur le
+                        // disque). Bornes grisées, jamais
+                        // mortes : le clic grisé ne fait rien
+                        // et la ligne reste lisible.
+                        if root.playlist-mode: HorizontalLayout {
+                            x: parent.width - 94px; width: 90px;
+                            height: parent.height; spacing: 2px;
+                            alignment: center;
+                            Rectangle { width: 28px; height: 28px; border-radius: 7px;
+                                y: (parent.height - self.height) / 2;
+                                opacity: pi-touch.has-hover || up-touch.has-hover ? 1 : 0;
+                                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                                background: up-touch.has-hover && i > 0 ? #ffffff2e : transparent;
+                                Text { text: "↑"; font-size: 13px;
+                                       color: i > 0 ? white : #ffffff40;
+                                       horizontal-alignment: center; vertical-alignment: center; }
+                                up-touch := TouchArea { enabled: root.panel != 0 && i > 0;
+                                    clicked => { root.playlist-action("up", i); } } }
+                            Rectangle { width: 28px; height: 28px; border-radius: 7px;
+                                y: (parent.height - self.height) / 2;
+                                opacity: pi-touch.has-hover || down-touch.has-hover ? 1 : 0;
+                                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                                background: down-touch.has-hover && i + 1 < root.panel-items.length ? #ffffff2e : transparent;
+                                Text { text: "↓"; font-size: 13px;
+                                       color: i + 1 < root.panel-items.length ? white : #ffffff40;
+                                       horizontal-alignment: center; vertical-alignment: center; }
+                                down-touch := TouchArea { enabled: root.panel != 0 && i + 1 < root.panel-items.length;
+                                    clicked => { root.playlist-action("down", i); } } }
+                            Rectangle { width: 28px; height: 28px; border-radius: 7px;
+                                y: (parent.height - self.height) / 2;
+                                opacity: pi-touch.has-hover || rm-touch.has-hover ? 1 : 0;
+                                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                                background: rm-touch.has-hover ? #ff5a7633 : transparent;
+                                Text { text: "✕"; font-size: 12px; color: white;
+                                       horizontal-alignment: center; vertical-alignment: center; }
+                                rm-touch := TouchArea { enabled: root.panel != 0;
+                                    clicked => { root.playlist-action("remove", i); } } }
+                        }
                     }
                 }
                 }
+            }
+            // Pied de sidebar playlist façon IINA :
+            // mélanger (l'élément en cours reste à sa
+            // place) ou restaurer l'ordre d'origine, et
+            // vider la liste sauf l'élément en cours.
+            HorizontalLayout {
+                height: root.playlist-mode ? 34px : 0px; spacing: 8px;
+                opacity: root.playlist-mode ? 1 : 0;
+                animate height { duration: root.controls-dur; easing: ease-in-out; }
+                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                Rectangle { horizontal-stretch: 1; height: 34px; border-radius: 9px;
+                    background: root.playlist-shuffled ? #3b9bff
+                        : shuffle-touch.has-hover && root.panel-items.length > 2 ? #ffffff26 : #ffffff14;
+                    animate background { duration: root.controls-dur; easing: ease-in-out; }
+                    Text { text: root.playlist-shuffled ? "⇄  Ordre d’origine" : "⇄  Mélanger";
+                           font-size: 12px; font-weight: 600;
+                           color: root.panel-items.length > 2 || root.playlist-shuffled ? white : #ffffff40;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    shuffle-touch := TouchArea {
+                        enabled: root.panel != 0 && root.playlist-mode
+                            && (root.panel-items.length > 2 || root.playlist-shuffled);
+                        clicked => { root.playlist-action("shuffle", 0); } } }
+                Rectangle { horizontal-stretch: 1; height: 34px; border-radius: 9px;
+                    background: clear-touch.has-hover && root.panel-items.length > 1
+                        && root.panel-current-index >= 0 ? #ffffff26 : #ffffff14;
+                    animate background { duration: root.controls-dur; easing: ease-in-out; }
+                    Text { text: "Vider sauf en cours"; font-size: 12px;
+                           color: root.panel-items.length > 1 && root.panel-current-index >= 0
+                               ? white : #ffffff40;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    clear-touch := TouchArea {
+                        enabled: root.panel != 0 && root.playlist-mode
+                            && root.panel-items.length > 1 && root.panel-current-index >= 0;
+                        clicked => { root.playlist-action("clear", 0); } } }
             }
             Text {
                 height: root.panel-items.length == 0 ? 16px : 0px;

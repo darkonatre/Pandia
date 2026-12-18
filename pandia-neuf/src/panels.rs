@@ -297,6 +297,43 @@ impl Playlist {
         true
     }
 
+    /// Retire tout sauf l'élément courant, qui devient le
+    /// seul élément à l'indice 0. L'ordre d'origine du
+    /// mélange est filtré de même : dé-mélanger ensuite ne
+    /// ressuscite aucun élément retiré. `false` sans
+    /// élément courant ou si la liste n'a qu'un élément.
+    pub fn retain_only_current(&mut self) -> bool {
+        let Some(current) = self.current_item().cloned() else {
+            return false;
+        };
+        if self.items.len() <= 1 {
+            return false;
+        }
+        if let Some(original) = &mut self.original_order {
+            original.retain(|p| p == &current.path);
+        }
+        self.items = vec![current];
+        self.current = Some(0);
+        true
+    }
+
+    /// Resynchronise sur un ordre réel extérieur (libmpv
+    /// après divergence) : éléments et courant imposés,
+    /// boucle conservée, ordre d'origine du mélange filtré
+    /// sur les éléments restants au lieu d'être perdu —
+    /// « Ordre d'origine » garde son sens après récupération.
+    pub fn resync_to(&mut self, items: Vec<PlaylistItem>, current: Option<usize>) {
+        if let Some(original) = &mut self.original_order {
+            let kept: Vec<PathBuf> = items.iter().map(|i| i.path.clone()).collect();
+            original.retain(|path| kept.contains(path));
+            if original.is_empty() {
+                self.original_order = None;
+            }
+        }
+        self.items = items;
+        self.current = current.filter(|i| *i < self.items.len());
+    }
+
     /// Vide la liste et annule le mélange. Le mode de boucle, qui est une
     /// préférence de lecture, est conservé.
     pub fn clear(&mut self) {
@@ -2299,7 +2336,37 @@ mod tests {
         assert_eq!(p.loop_mode(), LoopMode::File, "clear conserve la boucle");
     }
 
+    #[test]
+    fn vider_sauf_en_cours_garde_courant_et_melange_propre() {
+        let mut p = playlist_of(&["a", "b", "c", "d"]);
+        assert!(!p.retain_only_current(), "sans courant : refus");
+        p.set_current(2);
+        p.shuffle(7);
+        assert!(p.retain_only_current());
+        assert_eq!(titles(&p), ["c"]);
+        assert_eq!(p.current_index(), Some(0));
+        assert!(!p.retain_only_current(), "déjà seul : refus");
+        // Dé-mélanger ne ressuscite pas les retirés.
+        p.unshuffle();
+        assert_eq!(titles(&p), ["c"]);
+    }
+
     // -- Playlist : mélange ----------------------------------------------------
+
+    #[test]
+    fn resync_preserve_melange_et_boucle() {
+        let mut p = playlist_of(&["a", "b", "c", "d"]);
+        p.set_current(1);
+        p.set_loop_mode(LoopMode::Playlist);
+        p.shuffle(7);
+        let items = p.items().to_vec();
+        p.resync_to(items, Some(2));
+        assert!(p.is_shuffled(), "mélange préservé après resync");
+        assert_eq!(p.loop_mode(), LoopMode::Playlist);
+        assert_eq!(p.current_index(), Some(2));
+        p.unshuffle();
+        assert_eq!(titles(&p), ["a", "b", "c", "d"]);
+    }
 
     #[test]
     fn melange_deterministe_meme_graine_meme_ordre() {

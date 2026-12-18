@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — playlist gérable 9,0/10 poussée pour test, 18 décembre 2026 15 h 42
+
+- **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 70 %.**
+- Filtres enregistrés prouvés chez Redouane le 18 décembre vers 15 h 05 (« oui ca fonctionne go »). Node.js mis à jour chez lui en v26.15.1 le même jour (faille critique JSON.parse CVE-2026-143945 corrigée).
+- Sidebar Playlist gérable façon IINA : au survol d'une ligne monter, descendre, retirer de la liste (retirer ne touche jamais au fichier sur le disque) ; en bas du panneau Mélanger / Ordre d'origine et Vider sauf en cours ; ligne en cours teintée bleu Pandia ; bornes grisées honnêtement (premier/dernier, mélange sous 3 éléments, vider sans rien d'autre) ; clic de lecture inchangé. Modèle et libmpv synchronisés en permanence, doublons gérés, restauration/resynchronisation vérifiée, retrait de l'élément en cours enchaîné sur le suivant ou retour accueil.
+- **332 tests verts, compilation Windows OK, 0 warning. Preuve PC en attente.** Push autorisé 18 décembre 15 h 42, tête avant `40bc6b4ba02c88252a013a9c3f093089b2ec70fa` vérifiée. Ancien intact, aucune suppression. Test : ouvrir au moins 3 fichiers, panneau Playlist, cliquer Mélanger, l'ordre change, l'élément en cours reste à sa place et la lecture n'est pas interrompue.
+
 ## Lecteur neuf — filtres enregistrés 9,0/10 poussés pour test, 18 décembre 2026 14 h 57
 
 - **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 69 %.**

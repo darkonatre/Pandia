@@ -592,6 +592,376 @@ fn rebuild_mpv_playlist(
     Ok(())
 }
 
+/// Chemins affichés d'une playlist modèle, dans l'ordre.
+fn playlist_paths(pl: &Playlist) -> Vec<String> {
+    pl.items()
+        .iter()
+        .map(|it| it.path.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Chemins réels de la playlist libmpv, dans l'ordre.
+/// `None` si illisible ou aberrante (borne anti-gel) :
+/// l'appelant refuse alors de toucher à quoi que ce soit
+/// plutôt que deviner l'état du lecteur.
+/// Chemins + indice de l'élément en cours libmpv
+/// (`playlist-pos`, -1 = aucun). L'ordre seul ne suffit
+/// pas : deux listes identiques peuvent jouer un autre
+/// élément que celui affiché en bleu, et retirer
+/// « current » supprimerait le mauvais film.
+fn mpv_playlist_state(m: &Mpv) -> Option<(Vec<String>, Option<usize>)> {
+    let count = m.get_i64("playlist-count")?;
+    if !(0..=10_000).contains(&count) {
+        return None;
+    }
+    let mut paths = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        paths.push(m.get_string(&format!("playlist/{i}/filename"))?);
+    }
+    let pos = m.get_i64("playlist-pos")?;
+    let current = if pos < 0 {
+        None
+    } else if pos < count {
+        Some(pos as usize)
+    } else {
+        return None;
+    };
+    Some((paths, current))
+}
+
+/// Indice courant libmpv attendu. `Exact` pendant la
+/// lecture ; `SameOrNone` hors lecture, où libmpv peut
+/// légitimement n'avoir aucun courant (`playlist-pos`
+/// -1 après arrêt) mais jamais un autre élément que
+/// celui affiché.
+#[derive(Clone, Copy)]
+enum ExpectedCurrent {
+    Exact(Option<usize>),
+    SameOrNone(Option<usize>),
+}
+
+impl ExpectedCurrent {
+    fn matches(self, pos: Option<usize>) -> bool {
+        match self {
+            Self::Exact(expected) => expected == pos,
+            Self::SameOrNone(expected) => pos.is_none() || expected == pos,
+        }
+    }
+
+    fn for_state(has_media: bool, current: Option<usize>) -> Self {
+        if has_media {
+            Self::Exact(current)
+        } else {
+            Self::SameOrNone(current)
+        }
+    }
+}
+
+/// Issue d'une synchronisation playlist modèle -> libmpv.
+enum PlaylistSync {
+    /// libmpv relue conforme à la cible : modèle validable.
+    Applied,
+    /// Rien n'a été changé côté libmpv (refus avant ou
+    /// restauration vérifiée) : modèle inchangé.
+    Refused(String),
+    /// libmpv a un ordre réel différent, ni l'ancien ni la
+    /// cible : le modèle doit être resynchronisé dessus.
+    Diverged(Vec<String>, Option<usize>, String),
+}
+
+/// Vérifie le miroir avant mutation : la playlist libmpv
+/// doit déjà être exactement `before`, sinon on refuse
+/// (un élément ajouté en échec plus tôt a pu dégrader le
+/// miroir ; agir à l'aveugle déplacerait le mauvais film).
+fn check_playlist_mirror(
+    m: &Mpv,
+    before: &[String],
+    expected_current: ExpectedCurrent,
+) -> Result<(), PlaylistSync> {
+    use pandia_neuf::playlist_ops::same_order;
+    match mpv_playlist_state(m) {
+        None => Err(PlaylistSync::Refused(
+            "Playlist du lecteur illisible : rien n'a été changé.".into(),
+        )),
+        Some((actual, pos))
+            if same_order(&actual, before)
+                && expected_current.matches(pos) =>
+        {
+            Ok(())
+        }
+        Some(_) => Err(PlaylistSync::Refused(
+            "La liste du lecteur diffère de celle affichée : rien n'a été changé, rouvre les fichiers pour repartir proprement.".into(),
+        )),
+    }
+}
+
+/// Après mutation libmpv, relit l'ordre réel : conforme à
+/// `target` = appliqué ; sinon tentative de restauration
+/// de `before` par réordonnancement vérifié (mêmes
+/// éléments seulement), puis refus honnête ou divergence
+/// resynchronisable.
+fn verify_playlist_after(
+    m: &Mpv,
+    before: &[String],
+    target: &[String],
+    current_before: ExpectedCurrent,
+    expected_current: ExpectedCurrent,
+) -> PlaylistSync {
+    use pandia_neuf::playlist_ops::{plan_reorder, same_order};
+    let Some((actual, pos)) = mpv_playlist_state(m) else {
+        return PlaylistSync::Refused(
+            "Playlist du lecteur illisible après l'action : vérifie la liste avant de continuer.".into(),
+        );
+    };
+    if same_order(&actual, target) {
+        if expected_current.matches(pos) {
+            return PlaylistSync::Applied;
+        }
+        // Ordre appliqué mais courant déplacé entre-temps
+        // (fin de piste pendant les commandes) : accepter
+        // l'ordre et resynchroniser le curseur plutôt que
+        // défaire un réordonnancement correct.
+        return PlaylistSync::Diverged(
+            actual,
+            pos,
+            "Ordre appliqué, élément en cours resynchronisé sur le lecteur.".into(),
+        );
+    }
+    if same_order(&actual, before) {
+        return PlaylistSync::Refused(
+            "Le lecteur a refusé l'action : liste inchangée.".into(),
+        );
+    }
+    if let Some(plan) = plan_reorder(&actual, before) {
+        let mut ok = true;
+        for (from, to) in plan {
+            if m.command(&["playlist-move", &from.to_string(), &to.to_string()]) < 0 {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            if let Some((restored, restored_pos)) = mpv_playlist_state(m) {
+                if same_order(&restored, before)
+                    && current_before.matches(restored_pos)
+                {
+                    return PlaylistSync::Refused(
+                        "Le lecteur a refusé l'action : ordre d'origine restauré.".into(),
+                    );
+                }
+            }
+        }
+    }
+    match mpv_playlist_state(m) {
+        Some((actual, pos)) => PlaylistSync::Diverged(
+            actual,
+            pos,
+            "Le lecteur n'a pas suivi l'ordre demandé : liste resynchronisée sur son ordre réel.".into(),
+        ),
+        None => PlaylistSync::Refused(
+            "Playlist du lecteur illisible après l'action : vérifie la liste avant de continuer.".into(),
+        ),
+    }
+}
+
+/// Réordonne la playlist libmpv de `before` vers `target`
+/// (mélange, restauration, monter/descendre) sans
+/// interrompre la lecture : commandes `playlist-move`
+/// planifiées par `playlist_ops`, relecture de contrôle.
+fn sync_playlist_reorder(
+    player: &Rc<RefCell<Option<Mpv>>>,
+    before: &[String],
+    target: &[String],
+    current_before: ExpectedCurrent,
+    current_after: ExpectedCurrent,
+) -> PlaylistSync {
+    use pandia_neuf::playlist_ops::plan_reorder;
+    let player_ref = player.borrow();
+    let Some(m) = player_ref.as_ref() else {
+        return PlaylistSync::Applied; // Sans libmpv, le modèle fait foi.
+    };
+    if let Err(sync) = check_playlist_mirror(m, before, current_before) {
+        return sync;
+    }
+    let Some(plan) = plan_reorder(before, target) else {
+        return PlaylistSync::Refused(
+            "Ordre impossible à appliquer sans ambiguïté : liste inchangée.".into(),
+        );
+    };
+    for (from, to) in plan {
+        if m.command(&["playlist-move", &from.to_string(), &to.to_string()]) < 0 {
+            break;
+        }
+    }
+    verify_playlist_after(m, before, target, current_before, current_after)
+}
+
+/// Retire un élément de la playlist libmpv, relecture de
+/// contrôle à la clé. Cas de l'élément en cours pendant
+/// la lecture : suivant présent = `playlist-remove
+/// current` (libmpv enchaîne, pause restaurée) ; dernier
+/// élément = reconstruction jouant le précédent ; seul
+/// élément = arrêt puis retrait. Hors lecture, retrait
+/// par indice sans rien lancer.
+fn sync_playlist_removal(
+    player: &Rc<RefCell<Option<Mpv>>>,
+    before: &[String],
+    target: &[String],
+    remove_index: usize,
+    current: Option<usize>,
+    has_media: bool,
+    paused: bool,
+) -> PlaylistSync {
+    {
+        let player_ref = player.borrow();
+        let Some(m) = player_ref.as_ref() else {
+            return PlaylistSync::Applied;
+        };
+        if let Err(sync) = check_playlist_mirror(
+            m, before, ExpectedCurrent::for_state(has_media, current))
+        {
+            return sync;
+        }
+        if target.is_empty() {
+            if has_media {
+                // Retrait d'abord : `playlist-remove
+                // current` arrête la lecture et retire
+                // l'entrée. Arrêter avant risquerait de
+                // perdre le « current » et de laisser
+                // l'entrée en place, lecture coupée.
+                m.command(&["playlist-remove", "current"]);
+                m.command(&["stop"]);
+            } else {
+                m.command(&["playlist-remove", &remove_index.to_string()]);
+            }
+            return verify_playlist_after(
+                m, before, target,
+                ExpectedCurrent::for_state(has_media, current),
+                ExpectedCurrent::Exact(None));
+        }
+        if has_media && current == Some(remove_index) {
+            if remove_index + 1 < before.len() {
+                // Pause forcée pendant le retrait pour ne
+                // pas laisser partir le suivant en pleine
+                // pause demandée, puis état restauré.
+                let real_paused = match m.get_string("pause").as_deref() {
+                    Some("yes") => true,
+                    Some("no") => false,
+                    _ => paused,
+                };
+                m.set_flag("pause", true);
+                m.command(&["playlist-remove", "current"]);
+                m.set_flag("pause", real_paused);
+                return verify_playlist_after(
+                    m, before, target,
+                    ExpectedCurrent::Exact(current),
+                    ExpectedCurrent::Exact(Some(remove_index)));
+            }
+            // Dernier élément en cours : reconstruction
+            // ci-dessous, emprunt relâché avant l'appel.
+        } else {
+            m.command(&["playlist-remove", &remove_index.to_string()]);
+            let after = current.map(|cur| {
+                if remove_index < cur { cur - 1 } else { cur }
+            });
+            return verify_playlist_after(
+                m, before, target,
+                ExpectedCurrent::for_state(has_media, current),
+                ExpectedCurrent::for_state(has_media, after));
+        }
+    }
+    // Dernier élément en cours retiré, il reste des
+    // éléments avant : jouer le nouveau dernier, pause
+    // respectée, miroir reconstruit par le chemin déjà
+    // prouvé de la corbeille.
+    match rebuild_mpv_playlist(player, target, Some(target.len() - 1), paused) {
+        Ok(()) => {
+            let player_ref = player.borrow();
+            match player_ref.as_ref() {
+                Some(m) => verify_playlist_after(
+                    m, before, target,
+                    ExpectedCurrent::Exact(current),
+                    ExpectedCurrent::Exact(Some(target.len() - 1))),
+                None => PlaylistSync::Applied,
+            }
+        }
+        Err(message) => PlaylistSync::Refused(message),
+    }
+}
+
+/// Vide la playlist libmpv sauf l'élément en cours
+/// (`playlist-clear` libmpv garde exactement celui-là),
+/// relecture de contrôle à la clé.
+fn sync_playlist_clear(
+    player: &Rc<RefCell<Option<Mpv>>>,
+    before: &[String],
+    target: &[String],
+    keep_index: usize,
+    current_before: ExpectedCurrent,
+) -> PlaylistSync {
+    let player_ref = player.borrow();
+    let Some(m) = player_ref.as_ref() else {
+        return PlaylistSync::Applied;
+    };
+    if let Err(sync) = check_playlist_mirror(m, before, current_before) {
+        return sync;
+    }
+    // `playlist-clear` garde l'élément en cours libmpv ;
+    // hors lecture sans courant libmpv, il viderait tout,
+    // élément « conservé » compris. Dans ce cas, retrait
+    // explicite par indices descendants sauf le conservé.
+    let mpv_current = mpv_playlist_state(m).and_then(|(_, pos)| pos);
+    if mpv_current == Some(keep_index) {
+        m.command(&["playlist-clear"]);
+    } else {
+        for i in (0..before.len()).rev() {
+            if i != keep_index {
+                m.command(&["playlist-remove", &i.to_string()]);
+            }
+        }
+    }
+    verify_playlist_after(
+        m, before, target, current_before,
+        match current_before {
+            ExpectedCurrent::Exact(_) => ExpectedCurrent::Exact(Some(0)),
+            ExpectedCurrent::SameOrNone(_) => {
+                ExpectedCurrent::SameOrNone(Some(0))
+            }
+        })
+}
+
+/// Resynchronise le modèle affiché sur l'ordre réel
+/// libmpv après une divergence : mêmes éléments
+/// réordonnés si possible, élément en cours suivi par
+/// position réelle libmpv, mélange et boucle préservés. `false` si l'ordre réel contient
+/// un élément inconnu du modèle : on ne fabrique rien.
+fn resync_playlist_model(
+    pl: &mut Playlist,
+    actual: &[String],
+    actual_current: Option<usize>,
+) -> bool {
+    use pandia_neuf::launch::dedup_key;
+    let mut pool: Vec<Option<PlaylistItem>> =
+        pl.items().iter().cloned().map(Some).collect();
+    let mut items = Vec::with_capacity(actual.len());
+    for path in actual {
+        let key = dedup_key(path);
+        let Some(slot) = pool
+            .iter_mut()
+            .find(|s| s.as_ref().is_some_and(|it| dedup_key(&it.path.to_string_lossy()) == key))
+        else {
+            return false;
+        };
+        items.push(slot.take().expect("slot vérifié non vide"));
+    }
+    // Position réelle libmpv : avec des doublons, elle
+    // désigne la bonne occurrence ; aucun courant réel =
+    // aucun courant modèle, jamais recréé artificiellement.
+    // Mélange et boucle préservés par resync_to.
+    pl.resync_to(items, actual_current);
+    true
+}
+
 fn pref_bool(pr:&Preferences,id:&str,d:bool)->bool{pr.field(id).and_then(|f|f.as_bool()).unwrap_or(d)}
 fn pref_num(pr:&Preferences,id:&str,d:f64)->f64{pr.field(id).and_then(|f|f.as_number()).unwrap_or(d)}
 fn pref_text(pr:&Preferences,id:&str)->String{pr.field(id).and_then(|f|f.as_text()).unwrap_or("").to_string()}
@@ -2443,6 +2813,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 _ => ("", vec![], vec![]),
             };
+            // État playlist pour les actions de sidebar :
+            // seulement onglet Playlist, sinon aucune
+            // action de ligne ni pied de panneau.
+            if panel == 1 && tab == 0 {
+                let pl = playlist.borrow();
+                app.set_playlist_mode(true);
+                app.set_playlist_shuffled(pl.is_shuffled());
+                app.set_panel_current_index(
+                    pl.current_index().map(|i| i as i32).unwrap_or(-1));
+            } else {
+                app.set_playlist_mode(false);
+                app.set_playlist_shuffled(false);
+                app.set_panel_current_index(-1);
+            }
             app.set_panel_title(title.into());
             app.set_panel_tabs(slint::ModelRc::new(slint::VecModel::from(tabs.into_iter().map(slint::SharedString::from).collect::<Vec<_>>())));
             app.set_panel_items(slint::ModelRc::new(slint::VecModel::from(items.into_iter().map(slint::SharedString::from).collect::<Vec<_>>())));
@@ -2485,6 +2869,205 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
         app.on_panel_tab_clicked(move |i| { if let Some(app)=weak.upgrade() { app.set_panel_tab(i); } refresh(); });
+    }
+    {
+        // Actions sidebar playlist façon IINA : monter,
+        // descendre, retirer, mélanger/restaurer, vider
+        // sauf en cours. Le modèle est modifié sur copie,
+        // libmpv est synchronisée puis relue, et la copie
+        // n'est validée que si l'ordre réel confirme la
+        // cible (playlist_ops) : jamais de liste affichée
+        // qui mente sur ce que le lecteur jouera ensuite.
+        let weak = app.as_weak(); let refresh = refresh_panel.clone();
+        let playlist = playlist.clone(); let player = player.clone();
+        let state = state.clone(); let current_path = current_path.clone();
+        app.on_playlist_action(move |action, index| {
+            use pandia_neuf::playlist_ops::PlaylistAction;
+            let Some(app) = weak.upgrade() else { return };
+            let Some(action) = PlaylistAction::parse(action.as_str(), index) else {
+                return;
+            };
+            // Callback périmé après changement d'onglet :
+            // aucune action playlist hors de sa sidebar.
+            if app.get_panel() != 1 || app.get_panel_tab() != 0 {
+                return;
+            }
+            let before_model = playlist.borrow().clone();
+            let before = playlist_paths(&before_model);
+            let current = before_model.current_index();
+            let has_media = app.get_has_media();
+            let paused = state.borrow().paused;
+            let mut after_model = before_model.clone();
+            let mut notice: Option<String> = None;
+            let mut go_home = false;
+            let sync = match action {
+                PlaylistAction::MoveUp(i) => {
+                    if i == 0 || i >= after_model.len() {
+                        return;
+                    }
+                    after_model.move_item(i, i - 1);
+                    sync_playlist_reorder(
+                        &player, &before, &playlist_paths(&after_model),
+                        ExpectedCurrent::for_state(has_media, current),
+                        ExpectedCurrent::for_state(
+                            has_media, after_model.current_index()))
+                }
+                PlaylistAction::MoveDown(i) => {
+                    if i + 1 >= after_model.len() {
+                        return;
+                    }
+                    after_model.move_item(i, i + 1);
+                    sync_playlist_reorder(
+                        &player, &before, &playlist_paths(&after_model),
+                        ExpectedCurrent::for_state(has_media, current),
+                        ExpectedCurrent::for_state(
+                            has_media, after_model.current_index()))
+                }
+                PlaylistAction::ToggleShuffle => {
+                    if after_model.is_shuffled() {
+                        after_model.unshuffle();
+                        notice = Some("Ordre d'origine restauré".into());
+                    } else {
+                        if after_model.len() <= 2 {
+                            app.set_notice(
+                                "Il faut au moins 3 éléments pour mélanger".into());
+                            return;
+                        }
+                        let seed = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_nanos() as u64)
+                            .unwrap_or(0)
+                            ^ (std::process::id() as u64) << 32
+                            ^ after_model.len() as u64;
+                        after_model.shuffle(seed);
+                        notice = Some(
+                            "Playlist mélangée — l'élément en cours reste à sa place".into());
+                    }
+                    sync_playlist_reorder(
+                        &player, &before, &playlist_paths(&after_model),
+                        ExpectedCurrent::for_state(has_media, current),
+                        ExpectedCurrent::for_state(
+                            has_media, after_model.current_index()))
+                }
+                PlaylistAction::Remove(i) => {
+                    let Some(item) = after_model.items().get(i).cloned() else {
+                        return;
+                    };
+                    after_model.remove(i);
+                    if after_model.is_empty() {
+                        after_model.clear_current();
+                        go_home = has_media;
+                    }
+                    notice = Some(format!(
+                        "Retiré de la liste : {} (fichier conservé)", item.title));
+                    sync_playlist_removal(
+                        &player, &before, &playlist_paths(&after_model),
+                        i, current, has_media, paused)
+                }
+                PlaylistAction::ClearExceptCurrent => {
+                    if before_model.current_item().is_none() {
+                        app.set_notice(
+                            "Aucun élément en cours à conserver".into());
+                        return;
+                    }
+                    if !after_model.retain_only_current() {
+                        return;
+                    }
+                    notice = Some(
+                        "Liste vidée, élément en cours conservé".into());
+                    sync_playlist_clear(
+                        &player, &before, &playlist_paths(&after_model),
+                        current.unwrap_or(0),
+                        ExpectedCurrent::for_state(has_media, current))
+                }
+            };
+            match sync {
+                PlaylistSync::Applied => {
+                    let new_current = after_model
+                        .current_item()
+                        .map(|it| it.path.to_string_lossy().into_owned());
+                    let new_title = after_model
+                        .current_item()
+                        .map(|it| it.title.clone());
+                    // Retrait de l'élément en cours : le
+                    // film change tout de suite, l'ancien
+                    // temps ne doit pas être sauvegardé sur
+                    // le nouveau fichier avant ses
+                    // événements libmpv.
+                    let film_changed = matches!(action, PlaylistAction::Remove(i)
+                        if has_media && current == Some(i) && !go_home);
+                    *playlist.borrow_mut() = after_model;
+                    if film_changed {
+                        let mut st = state.borrow_mut();
+                        st.position_s = 0.0;
+                        st.duration_s = 0.0;
+                        if let Some(title) = new_title {
+                            st.title = title;
+                        }
+                    }
+                    if go_home {
+                        state.borrow_mut().close_media();
+                        current_path.borrow_mut().clear();
+                        app.set_has_media(false);
+                        app.set_audio_only(false);
+                        app.set_panel(0);
+                        app.window().set_size(slint::LogicalSize::new(
+                            pandia_neuf::layout::WELCOME_W,
+                            pandia_neuf::layout::WELCOME_H));
+                    } else if has_media {
+                        if let Some(path) = new_current {
+                            *current_path.borrow_mut() = path;
+                        }
+                    }
+                    if let Some(notice) = notice {
+                        app.set_notice(notice.into());
+                    }
+                }
+                PlaylistSync::Refused(message) => {
+                    app.set_notice(message.into());
+                }
+                PlaylistSync::Diverged(actual, actual_current, message) => {
+                    let mut pl = playlist.borrow_mut();
+                    if resync_playlist_model(&mut pl, &actual, actual_current) {
+                        let item = pl.current_item().cloned();
+                        drop(pl);
+                        // État lecteur resynchronisé sur le
+                        // courant réel : chemin, titre, ou
+                        // retour accueil si libmpv n'a plus
+                        // de courant pendant la lecture.
+                        match item {
+                            Some(item) if has_media => {
+                                *current_path.borrow_mut() =
+                                    item.path.to_string_lossy().into_owned();
+                                let mut st = state.borrow_mut();
+                                if st.title != item.title {
+                                    st.title = item.title;
+                                    st.position_s = 0.0;
+                                    st.duration_s = 0.0;
+                                }
+                            }
+                            None if has_media => {
+                                state.borrow_mut().close_media();
+                                current_path.borrow_mut().clear();
+                                app.set_has_media(false);
+                                app.set_audio_only(false);
+                                app.set_panel(0);
+                                app.window().set_size(slint::LogicalSize::new(
+                                    pandia_neuf::layout::WELCOME_W,
+                                    pandia_neuf::layout::WELCOME_H));
+                            }
+                            _ => {}
+                        }
+                        app.set_notice(message.into());
+                    } else {
+                        drop(pl);
+                        app.set_notice(
+                            "La liste du lecteur contient un élément inconnu : rouvre les fichiers pour repartir proprement.".into());
+                    }
+                }
+            }
+            refresh();
+        });
     }
     {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();

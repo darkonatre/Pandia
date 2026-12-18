@@ -1403,3 +1403,47 @@ Gemini 9 · OpenRouter 9 · Groq aspects 8–10, aucun
 bloquant (Cohere 404, rôles transférés).
 Note du morceau : 9,0/10. Ressemblance globale ≈ 69 %.
 Aucun push, à prouver chez Redouane.
+
+## Morceau sidebar playlist gérable (18 déc. 2026, local)
+
+La sidebar Playlist façon IINA n'est plus une liste
+cliquable seulement : survol d'une ligne = monter,
+descendre, retirer de la liste (le fichier reste sur le
+disque, ce n'est pas la corbeille) ; pied de panneau =
+Mélanger / Ordre d'origine et Vider sauf en cours ;
+ligne en cours teintée bleu Pandia. Bornes grisées
+(premier/dernier, mélange sous 3 éléments, vider sans
+en cours ou déjà seul), clic de lecture inchangé.
+
+Synchronisation modèle/libmpv vérifiée, logique pure
+`src/playlist_ops.rs` : plan de réordonnancement en
+`playlist-move` ne produisant que des déplacements
+`from > to` (sémantique libmpv piégeuse : `from < to`
+finit à `to - 1`, adjacent sans effet, vérifié doc et
+code mpv), doublons de chemin appariés par occurrence,
+garde runtime. Le modèle est modifié sur copie, le
+miroir libmpv est relu avant mutation (divergence
+préexistante = refus sans toucher), commandes
+exécutées, ordre réel relu via `playlist/N/filename`,
+copie validée seulement si conforme ; sinon restauration
+vérifiée de l'ordre d'origine ou resynchronisation du
+modèle sur l'ordre réel avec notice. Retrait de
+l'élément en cours : suivant lancé pause respectée,
+dernier = reconstruction jouant le précédent, seul
+élément = arrêt et retour accueil. Mélange : élément en
+cours épinglé à sa place, restauration exacte de
+l'ordre d'origine, vidage sauf en cours filtrant aussi
+l'ordre mémorisé.
+
+332 tests verts (318 bibliothèque + 14 binaire ;
+8 nouveaux : sémantique playlist-move, plan cible,
+ensembles refusés, doublons par occurrence, comparaison
+Windows, parse actions, vider sauf en cours), 0 warning,
+`cargo check --target x86_64-pc-windows-gnu
+--all-targets` OK. Non prouvé sur le PC de Redouane :
+survol réel des actions, enchaînement après mélange,
+retrait de l'élément en cours. Limites honnêtes : pas de
+glisser-déposer de lignes (monter/descendre pas à pas),
+pas de sélection multiple, playlist libmpv de plus de
+10 000 éléments refusée par prudence anti-gel. Aucun
+push, ancien Pandia intact.

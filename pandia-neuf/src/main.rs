@@ -79,6 +79,18 @@ static RENDER_SKIP_LOGGED: AtomicBool = AtomicBool::new(false);
 /// RenderingSetup, donc un Setup sauté doit être retenté
 /// au frame suivant, sinon pas de vidéo en silence.
 static RENDER_INIT_PENDING: AtomicBool = AtomicBool::new(false);
+/// Rendu tranché : le contexte libmpv est créé (ou son
+/// échec/backend non OpenGL est connu et annoncé). La
+/// documentation libmpv exige le contexte de rendu AVANT
+/// le démarrage de la lecture, sinon l'initialisation
+/// vidéo échoue : écran noir au lancement avec un fichier
+/// en argument, prouvé chez Redouane le 18 déc. 2026
+/// (le même fichier ouvert ensuite dans l'app marchait).
+/// Le premier média du lancement et les demandes
+/// d'instance unique attendent donc ce drapeau ; en cas
+/// d'échec de rendu on ouvre quand même (audio, notice
+/// déjà affichée), jamais un lancement bloqué en silence.
+static RENDER_SETTLED: AtomicBool = AtomicBool::new(false);
 
 /// Verrou tolérant au poison : un panic passé ne doit pas
 /// transformer chaque accès suivant en nouveau panic.
@@ -3462,10 +3474,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 log_guard_skip(&RENDER_SKIP_LOGGED, "init rendu (retentée au frame suivant)");
                             }
                             Some(err) => {
+                                RENDER_SETTLED.store(true, Ordering::Release);
                                 if let Some(e) = err { app.set_notice(e.into()); }
                             }
                         }
                     } else {
+                        RENDER_SETTLED.store(true, Ordering::Release);
                         app.set_notice(
                             "Backend non OpenGL : relancer avec SLINT_BACKEND=winit-femtovg".into(),
                         );
@@ -3480,6 +3494,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         });
                         if let Some(err) = attempt {
                             RENDER_INIT_PENDING.store(false, Ordering::Release);
+                            RENDER_SETTLED.store(true, Ordering::Release);
                             if let Some(e) = err { app.set_notice(e.into()); }
                         }
                     }
@@ -3512,6 +3527,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         m.teardown_render_gl();
                     }
                     RENDER_INIT_PENDING.store(false, Ordering::Release);
+                    RENDER_SETTLED.store(false, Ordering::Release);
                     REDRAW_PENDING.store(false, Ordering::Release);
                 }
                 _ => {}
@@ -7372,14 +7388,70 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // par la porte d'instance unique, exactement comme
     // l'ancien filtrage d'arguments (existence avant la
     // borne de 500, chemins relatifs rendus absolus).
-    if let Some((first, rest)) = pandia_neuf::launch::split_first(launch_items) {
-        if pandia_neuf::launch::is_stream_url(&first) {
-            app.invoke_open_url(first.into());
-        } else {
-            open_path(std::path::PathBuf::from(first));
-        }
-        queue_items(rest);
-    }
+    // JAMAIS avant le contexte de rendu libmpv : ouvert
+    // ici, avant app.run(), le premier film démarrait
+    // sans VO et restait noir (prouvé chez Redouane le
+    // 18 déc. 2026, deux lancements de suite ; le même
+    // fichier ouvert ensuite dans l'app marchait). On
+    // attend donc RENDER_SETTLED, posé par le notificateur
+    // de rendu dès le premier frame ; la minuterie se
+    // coupe après l'ouverture, une seule fois.
+    let _startup_launch_timer = if launch_items.is_empty() {
+        None
+    } else {
+        let pending = Rc::new(RefCell::new(Some(launch_items)));
+        let weak = app.as_weak();
+        let open_path = open_path.clone();
+        let queue_items = queue_items.clone();
+        let timer = Rc::new(slint::Timer::default());
+        let timer_stop = timer.clone();
+        let waiting_since = Instant::now();
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(25),
+            move || {
+                // Filet de sécurité : le drapeau tombe au
+                // premier frame dans tous les chemins connus
+                // (succès, erreur, non-OpenGL, retry), mais
+                // un lancement ne doit jamais rester bloqué
+                // en silence si un chemin futur l'oublie.
+                // Passé 5 s on ouvre quand même, journalisé :
+                // pire cas l'ancien écran noir, jamais un
+                // double-clic sans effet.
+                if !RENDER_SETTLED.load(Ordering::Acquire)
+                    && waiting_since.elapsed()
+                        < std::time::Duration::from_secs(5)
+                {
+                    return;
+                }
+                if !RENDER_SETTLED.load(Ordering::Acquire) {
+                    eprintln!(
+                        "[pandia-neuf] rendu non tranché après 5 s : ouverture du lancement quand même"
+                    );
+                }
+                let Some(items) = pending.borrow_mut().take() else {
+                    timer_stop.stop();
+                    return;
+                };
+                timer_stop.stop();
+                // Fenêtre déjà détruite (fermeture pendant
+                // l'attente) : ne jamais ouvrir un média
+                // après le teardown du rendu.
+                let Some(app) = weak.upgrade() else { return };
+                if let Some((first, rest)) =
+                    pandia_neuf::launch::split_first(items)
+                {
+                    if pandia_neuf::launch::is_stream_url(&first) {
+                        app.invoke_open_url(first.into());
+                    } else {
+                        open_path(std::path::PathBuf::from(first));
+                    }
+                    queue_items(rest);
+                }
+            },
+        );
+        Some(timer)
+    };
 
     // Instance unique, côté instance principale : les
     // demandes transmises par une seconde invocation sont
@@ -7416,6 +7488,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // file ; passé le délai serveur elle est
                 // retirée, la seconde invocation réessaie puis
                 // replie en fenêtre séparée si la modale dure.
+                // Rendu pas encore tranché (tout premier
+                // frame) : même raison que le lancement, un
+                // loadfile avant le contexte libmpv donne un
+                // écran noir. La demande reste en file.
+                if !RENDER_SETTLED.load(Ordering::Acquire) {
+                    return;
+                }
                 if app.get_text_edit_open()
                     || app.get_crop_open()
                     || app.get_delogo_open()
@@ -7683,6 +7762,44 @@ mod tests {
                        "install_crash_log();", "save_prefs(&prefs)", "RENDER_INIT_PENDING"] {
             assert!(src.contains(requis), "garde anti-crash disparue : {requis}");
         }
+    }
+
+    #[test]
+    fn premier_film_jamais_ouvert_avant_le_contexte_de_rendu() {
+        // Régression prouvée chez Redouane le 18 déc. 2026 :
+        // Pandia lancé avec un MKV en argument = écran noir,
+        // deux fois de suite, alors que le même fichier
+        // ouvert ensuite dans l'app marchait. Cause : le
+        // loadfile partait avant app.run(), donc avant
+        // RenderingSetup et la création du contexte de
+        // rendu libmpv, que la documentation exige avant le
+        // démarrage de la lecture (sinon l'initialisation
+        // vidéo échoue). Le lancement et l'instance unique
+        // attendent RENDER_SETTLED ; l'ouverture directe
+        // des éléments de lancement ne doit pas revenir.
+        let main = include_str!("main.rs");
+        assert!(
+            !main.contains(concat!("split_first(", "launch_items)")),
+            "ouverture directe du lancement revenue (écran noir)"
+        );
+        for requis in [
+            "static RENDER_SETTLED",
+            "RENDER_SETTLED.store(true, Ordering::Release)",
+            "if !RENDER_SETTLED.load(Ordering::Acquire)",
+            "_startup_launch_timer",
+        ] {
+            assert!(main.contains(requis), "garde rendu disparue : {requis}");
+        }
+        // Le drapeau est posé dans le notificateur de rendu,
+        // avant tout loadfile possible du lancement différé.
+        let setup = main.find("RenderingState::RenderingSetup")
+            .expect("RenderingSetup");
+        let settled = main[setup..]
+            .find("RENDER_SETTLED.store(true")
+            .expect("drapeau posé au setup") + setup;
+        let startup = main.find("_startup_launch_timer")
+            .expect("lancement différé");
+        assert!(settled < startup, "drapeau posé après le lancement différé");
     }
 
     #[test]

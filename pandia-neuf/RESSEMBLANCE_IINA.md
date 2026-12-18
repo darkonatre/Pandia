@@ -665,3 +665,12 @@ lecture :
   56,5×10 = 7 427,5/100 ≈ 74,28, annoncé **≈ 74 %** par
   prudence (la moitié restante attend le test chez
   Redouane ; rien d'autre n'est regonflé).
+- 18 déc. 2026 soir, correctif écran noir au lancement
+  (bug prouvé chez Redouane, deux lancements MKV en
+  argument = écran noir, même fichier ouvert ensuite
+  dans l'app = fluide ; cause : loadfile avant
+  app.run()/contexte de rendu libmpv, que la doc exige
+  avant la lecture ; lancement et instance unique
+  attendent RENDER_SETTLED, filet 5 s journalisé,
+  garde fenêtre vivante) : **≈ 74 %**, inchangé
+  (réparation, aucun gain de ressemblance compté).

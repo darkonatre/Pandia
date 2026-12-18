@@ -489,15 +489,19 @@ fn set_video_crop(player: &Rc<RefCell<Option<Mpv>>>, value: &str) -> bool {
 
 /// Écrit la chaîne de filtres vidéo `vf` entière (delogo.rs
 /// a déjà préservé les autres filtres, miroirs compris, et
-/// Annuler rend la chaîne d'ouverture exacte). Chaîne vide
-/// = aucun filtre : `vf clr`, jamais un `set vf ""` dont le
-/// sens serait ambigu ; ce cas n'arrive que quand la chaîne
-/// visée est réellement vide (origine sans filtre, ou
-/// delogo seul retiré).
+/// Annuler rend la chaîne d'ouverture exacte). Toujours par
+/// la commande `vf` de mpv, jamais la propriété `set vf` :
+/// la commande vérifie que la chaîne vidéo est recréée et
+/// annule l'opération si le filtre échoue (filtre absent du
+/// build, format hwdec incompatible), au lieu de laisser
+/// une chaîne cassée en silence. Chaîne vide = aucun
+/// filtre : `vf clr ""`, l'argument est requis même pour
+/// `clr` (doc mpv) ; sans lui, la restauration d'Annuler
+/// échouait systématiquement et l'aperçu restait collé.
 fn set_vf_chain(player: &Rc<RefCell<Option<Mpv>>>, value: &str) -> bool {
     match player.borrow().as_ref() {
-        Some(m) if value.trim().is_empty() => m.command(&["vf", "clr"]) >= 0,
-        Some(m) => m.command(&["set", "vf", value]) >= 0,
+        Some(m) if value.trim().is_empty() => m.command(&["vf", "clr", ""]) >= 0,
+        Some(m) => m.command(&["vf", "set", value]) >= 0,
         None => false,
     }
 }
@@ -4865,6 +4869,61 @@ mod tests {
         // Dispatch menu réel, pas un fallback.
         assert!(main.contains("\"video.delogo\""), "dispatch delogo absent");
         assert!(main.contains("has_active_delogo"), "coche delogo non lue");
+    }
+    #[test]
+    fn modales_fermees_inertes_ne_bloquent_pas_les_clics() {
+        // Régression vidéo du 18 déc. : accueil maximisé,
+        // clics menus/récents/Ouvrir sans effet, fenêtre OS
+        // vivante. Les modales rognage/delogo sont des
+        // FocusScope plein écran en derniers éléments :
+        // fermées, elles doivent être totalement inertes
+        // (visible + enabled gatés sur l'ouverture), sinon
+        // l'overlay invisible avale les clics et vole le
+        // focus. Ouvertes, le fond bloque sans action : un
+        // clic hors carte ne perd pas l'aperçu en cours.
+        let ui = include_str!("../ui/app.slint");
+        for (debut_nom, ouvert, montre) in [
+            ("crop-fs := FocusScope", "root.crop-open", "root.crop-shown"),
+            ("delogo-fs := FocusScope", "root.delogo-open", "root.delogo-shown"),
+        ] {
+            let debut = ui.find(debut_nom).expect("modale");
+            let zone = &ui[debut..debut + 1600.min(ui.len() - debut)];
+            for requis in [
+                format!("visible: {montre};"),
+                format!("enabled: {ouvert};"),
+            ] {
+                assert!(zone.contains(&requis),
+                        "modale {debut_nom} non inerte fermée : {requis}");
+            }
+        }
+        // Fondu de sortie préservé sans avaler les clics :
+        // shown retombe après le fondu, garde !open en cas
+        // de réouverture, re-focus différé d'une frame.
+        for requis in ["crop-hide-timer", "delogo-hide-timer",
+                       "if (!root.crop-open) { root.crop-shown = false; }",
+                       "if (!root.delogo-open) { root.delogo-shown = false; }",
+                       "modal-focus-timer",
+                       "if (root.crop-open) {",
+                       "} else if (root.delogo-open) {"] {
+            assert!(ui.contains(requis), "garde modale absente : {requis}");
+        }
+        // Exclusion mutuelle à l'ouverture : jamais les
+        // deux modales ouvertes en même temps.
+        let main = include_str!("main.rs");
+        assert!(main.contains("if app.get_crop_open() || app.get_delogo_open()"),
+                "exclusion rognage/delogo absente");
+        assert!(main.contains("if app.get_delogo_open() || app.get_crop_open()"),
+                "exclusion delogo/rognage absente");
+        // Écriture vf par la commande mpv (check + undo si
+        // le filtre échoue), jamais la propriété ; `clr`
+        // exige son argument vide, sinon Annuler ne
+        // restaure jamais une chaîne d'origine vide.
+        assert!(main.contains("m.command(&[\"vf\", \"clr\", \"\"])"),
+                "vf clr sans argument");
+        assert!(main.contains("m.command(&[\"vf\", \"set\", value])"),
+                "vf set absent");
+        assert!(!main.contains("m.command(&[\"set\", \"vf\""),
+                "propriété vf encore utilisée");
     }
     #[test]
     fn survol_seek_libre_passe_par_changed_mouse_x() {

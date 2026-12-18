@@ -202,6 +202,12 @@ export component App inherits Window {
     in-out property <string> delogo-info: "";
     in-out property <string> delogo-error: "";
     in-out property <int> delogo-focus: 0;
+    // Visibilité retardée des modales rognage/delogo : vraie
+    // dès l'ouverture, repassée à faux seulement après le
+    // fondu de sortie (minuteries ci-dessous). Pendant le
+    // fondu, enabled est déjà faux : aucun clic avalé.
+    property <bool> crop-shown: false;
+    property <bool> delogo-shown: false;
     in-out property <bool> light-theme: false;
     in-out property <bool> show-title: true;
     in-out property <int> osc-position: 0;
@@ -250,11 +256,17 @@ export component App inherits Window {
     changed delete-open => { if (root.delete-open) { root.delete-focus-trash = false; } }
     changed crop-open => {
         if (root.crop-open) {
+            root.crop-shown = true;
             root.crop-focus = 0;
             crop-left-input.focus();
             crop-left-input.select-all();
+            // Re-focus différé d'une frame : visible vient
+            // de basculer, le focus immédiat peut être perdu
+            // avant l'application de la visibilité.
+            modal-focus-timer.running = true;
         } else {
             fs.focus();
+            crop-hide-timer.running = true;
         }
     }
     changed crop-focus => {
@@ -267,11 +279,14 @@ export component App inherits Window {
     }
     changed delogo-open => {
         if (root.delogo-open) {
+            root.delogo-shown = true;
             root.delogo-focus = 0;
             delogo-x-input.focus();
             delogo-x-input.select-all();
+            modal-focus-timer.running = true;
         } else {
             fs.focus();
+            delogo-hide-timer.running = true;
         }
     }
     changed delogo-focus => {
@@ -296,6 +311,41 @@ export component App inherits Window {
     tab-slide-timer := Timer {
         interval: 1ms; running: false;
         triggered => { self.running = false; root.tab-slide = 0px; }
+    }
+    // Re-focus du premier champ des modales rognage/delogo
+    // une frame après l'ouverture (visible vient de
+    // basculer) ; sans effet si déjà focalisé.
+    modal-focus-timer := Timer {
+        interval: 1ms; running: false;
+        triggered => {
+            self.running = false;
+            if (root.crop-open) {
+                crop-left-input.focus();
+                crop-left-input.select-all();
+            } else if (root.delogo-open) {
+                delogo-x-input.focus();
+                delogo-x-input.select-all();
+            }
+        }
+    }
+    // Fin du fondu de sortie des modales : visible repasse
+    // à faux, overlay totalement inerte. Réouverture
+    // pendant le fondu : le garde !open préserve shown.
+    crop-hide-timer := Timer {
+        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (!root.crop-open) { root.crop-shown = false; }
+        }
+    }
+    delogo-hide-timer := Timer {
+        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (!root.delogo-open) { root.delogo-shown = false; }
+        }
     }
 
     callback open-file();
@@ -1376,6 +1426,14 @@ export component App inherits Window {
     // garde le même sens en filet.
     crop-fs := FocusScope {
         width: parent.width; height: parent.height;
+        // Fermée = totalement inerte : ni dessinée, ni
+        // click-to-focus, ni zone de clic. Sans ce double
+        // garde, ce FocusScope plein écran, dernier élément
+        // de la fenêtre, avalait les clics de l'accueil et
+        // des menus chez Redouane le 18 déc. (modale delogo
+        // jumelle, même correctif des deux côtés).
+        visible: root.crop-shown;
+        enabled: root.crop-open;
         capture-key-pressed(event) => {
             if (!root.crop-open) { return reject; }
             if (event.text == Key.Escape) {
@@ -1392,6 +1450,9 @@ export component App inherits Window {
         Rectangle {
             opacity: root.crop-open ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            // Fond bloquant sans action : un clic hors carte
+            // ne perd jamais l'aperçu en cours ; sorties
+            // explicites Annuler / Échap / Appliquer.
             TouchArea { enabled: root.crop-open; }
             Rectangle {
                 width: min(660px, parent.width - 24px);
@@ -1589,6 +1650,14 @@ export component App inherits Window {
     // garde le même sens en filet.
     delogo-fs := FocusScope {
         width: parent.width; height: parent.height;
+        // Fermée = totalement inerte : ni dessinée, ni
+        // click-to-focus, ni zone de clic. Sans ce double
+        // garde, ce FocusScope plein écran, dernier élément
+        // de la fenêtre, avalait les clics de l'accueil et
+        // des menus chez Redouane le 18 déc. (vidéo : menus,
+        // récents et Ouvrir sans effet, fenêtre OS vivante).
+        visible: root.delogo-shown;
+        enabled: root.delogo-open;
         capture-key-pressed(event) => {
             if (!root.delogo-open) { return reject; }
             if (event.text == Key.Escape) {
@@ -1605,6 +1674,9 @@ export component App inherits Window {
         Rectangle {
             opacity: root.delogo-open ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            // Fond bloquant sans action : un clic hors carte
+            // ne perd jamais l'aperçu en cours ; sorties
+            // explicites Annuler / Échap / Appliquer.
             TouchArea { enabled: root.delogo-open; }
             Rectangle {
                 width: min(660px, parent.width - 24px);

@@ -1212,6 +1212,30 @@ pas encore prouvé sur son PC : compté à moitié.
 Ressemblance globale ≈ 68 % (calcul détaillé dans
 `RESSEMBLANCE_IINA.md`).
 
+Correctif du 18 déc. après vidéo de Redouane (accueil
+maximisé, clics menus/récents/Ouvrir sans effet, fenêtre
+OS vivante) : les modales rognage et delogo, FocusScope
+plein écran en derniers éléments, sont désormais
+totalement inertes fermées (`enabled` gaté sur
+l'ouverture, `visible` retardé le temps du fondu de
+sortie puis faux : ni dessin, ni click-to-focus, ni zone
+de clic — l'overlay invisible ne peut plus avaler les
+clics ni voler le focus, fondu de sortie préservé,
+re-focus du premier champ différé d'une frame) ;
+ouvertes, le fond bloque sans action, un clic hors
+carte ne perd pas l'aperçu en cours.
+312 tests verts (1 garde anti-régression ajoutée),
+`cargo check --target x86_64-pc-windows-gnu` OK.
+Même correctif, écriture `vf` durcie : commande mpv
+`vf set` / `vf clr ""` au lieu de la propriété `set vf`
+et d'un `vf clr` sans argument (toujours refusé par
+mpv : Annuler ne restaurait jamais une chaîne d'origine
+vide, l'aperçu restait collé). La commande vérifie la
+recréation de la chaîne vidéo et annule si le filtre
+échoue, erreur visible au lieu d'une chaîne cassée.
+Non prouvé sur son PC tant qu'il n'a pas retesté :
+accueil cliquable, puis Delogo Appliquer/Échap.
+
 Limites honnêtes : non prouvé sur le PC de Redouane
 (rendu de la carte, focus/Tab réels, aperçu `vf delogo`
 sous Windows, présence du filtre delogo dans sa libmpv).

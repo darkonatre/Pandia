@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — correctif clics morts 9,0/10 poussé pour test, 18 décembre 2026 14 h 27
+
+- **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 68 %** (inchangée, réparation du morceau Delogo déjà compté).
+- Défaut réel signalé chez Redouane le 18 décembre vers 14 h 15, vidéo à l'appui : clic gauche mort partout dans le logiciel (menus, récents, Ouvrir), fenêtre OS vivante. Cause : les modales rognage/delogo fermées n'avaient que `opacity: 0`, or en Slint l'opacité 0 n'exclut pas du hit-testing : l'overlay invisible plein écran avalait tous les clics et volait le focus clavier.
+- Correctif : modales fermées totalement inertes (`enabled` gaté, `visible` retardé le temps du fondu de sortie, clics traversants pendant le fondu, réouverture pendant le fondu gardée) ; focus rendu au lecteur à la fermeture, re-focus différé d'une frame à l'ouverture ; fond bloquant sans action quand ouverte. Deuxième bug corrigé : écriture `vf` par la commande mpv `vf set` / `vf clr ""`, Annuler restaure aussi une chaîne d'origine vide, erreur visible au lieu d'une chaîne cassée. Test de garde anti-régression ajouté.
+- **312 tests verts, contrôle Windows OK. Preuve PC en attente.** Push autorisé 18 décembre 14 h 27, tête avant `a5c230c6bf00577eec9999866fc3d8d0a5f1b0af` vérifiée. Ancien intact, aucune suppression. Test : accueil, cliquer un menu du haut, un récent, Ouvrir, tout répond ; puis film, Vidéo > Delogo…, Appliquer (zone adoucie, menu coché), rouvrir, modifier X, Échap, image revenue exactement comme avant, menus toujours réactifs.
+
 ## Lecteur neuf — Delogo 9,0/10 poussé pour test, 18 décembre 2026 14 h 08
 
 - **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 68 %.**

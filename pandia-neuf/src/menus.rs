@@ -1145,12 +1145,16 @@ fn menu_video(ctx: &MenuContext, media: bool) -> Menu {
                 .checked(ctx.fullscreen),
             MenuItem::new("video.flotter", "Flotter au-dessus")
                 .checked(ctx.always_on_top),
-            // Verrou de ratio non fourni par la fenêtre actuelle.
+            // Verrou d'aspect (aspect_lock.rs) : seulement
+            // avec une vraie piste vidéo hors mode musique,
+            // coché quand le verrou de session est actif
+            // (suspendu en plein écran/mini/audio, pas coupé).
             MenuItem::new(
                 "video.verrouiller_aspect",
                 "Verrouiller l’aspect de la fenêtre",
             )
-            .enabled(false),
+            .enabled(media && ctx.video_track_count > 0 && !ctx.music_mode)
+            .checked(ctx.lock_aspect),
             // Live Text est propre à macOS : présent, grisé honnêtement.
             MenuItem::new("video.texte_temps_reel", "Texte en temps réel")
                 .enabled(false),
@@ -1817,7 +1821,6 @@ mod tests {
         for id in [
             "pandia.mises_a_jour",
             "video.delogo",
-            "video.verrouiller_aspect",
             "video.rognage.personnalise",
             "aide.github",
             "aide.site",
@@ -1840,6 +1843,37 @@ mod tests {
             item(&menus, "sous_titres.encodage.auto").checked,
             Some(false)
         );
+    }
+
+    #[test]
+    fn verrou_aspect_video_seulement_et_coche_reelle() {
+        // Vidéo en cours : activable, coche = état du verrou.
+        let mut ctx = media_ctx();
+        let menus = build_menus(&ctx);
+        let entry = item(&menus, "video.verrouiller_aspect");
+        assert!(entry.enabled);
+        assert_eq!(entry.checked, Some(false));
+        ctx.lock_aspect = true;
+        let menus = build_menus(&ctx);
+        let entry = item(&menus, "video.verrouiller_aspect");
+        assert!(entry.enabled);
+        assert_eq!(entry.checked, Some(true));
+        // Accueil : grisé, jamais activable à vide.
+        let menus = build_menus(&MenuContext::default());
+        assert!(!item(&menus, "video.verrouiller_aspect").enabled);
+        // Audio seul (aucune piste vidéo, mode musique) :
+        // grisé même avec un média en cours.
+        let mut ctx = media_ctx();
+        ctx.video_track_count = 0;
+        ctx.music_mode = true;
+        let menus = build_menus(&ctx);
+        assert!(!item(&menus, "video.verrouiller_aspect").enabled);
+        // Mode musique sur une vidéo : grisé aussi, la
+        // fenêtre ne montre pas la forme du film.
+        let mut ctx = media_ctx();
+        ctx.music_mode = true;
+        let menus = build_menus(&ctx);
+        assert!(!item(&menus, "video.verrouiller_aspect").enabled);
     }
 
     #[test]

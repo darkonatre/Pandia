@@ -447,6 +447,7 @@ pub const MENU_BRANCHEES: &[(&str, Option<&str>)] = &[
     ("video.taille_double", None),
     ("video.taille_moitie", None),
     ("video.taille_normale", None),
+    ("video.verrouiller_aspect", None),
 ];
 
 const RAISON_ENTETE: &str =
@@ -504,7 +505,6 @@ pub const MENU_GRISEES: &[(&str, &str, Option<&str>)] = &[
     ("video.piste.aucun", RAISON_VIDE, None),
     ("video.rognage.personnalise", "Pas d'éditeur de rognage personnalisé pour le moment", None),
     ("video.texte_temps_reel", RAISON_MACOS, None),
-    ("video.verrouiller_aspect", "Verrouillage du ratio de fenêtre non fourni par la fenêtre actuelle", None),
 ];
 
 /// Parents qui ouvrent un sous-menu (cascade, jamais dispatchés).
@@ -764,7 +764,14 @@ mod menu_registry_tests {
             ),
             (
                 "panneau_sous_titres",
-                MenuContext { sidebar: Sidebar::Subtitles, ..p },
+                MenuContext { sidebar: Sidebar::Subtitles, ..p.clone() },
+            ),
+            // Vidéo hors mode musique : seul contexte où le
+            // verrou d'aspect est activable (le contexte
+            // plein est en mode musique, entrée grisée).
+            (
+                "video_verrou_aspect",
+                MenuContext { music_mode: false, lock_aspect: true, ..p },
             ),
         ]
     }

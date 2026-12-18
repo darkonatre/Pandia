@@ -912,3 +912,91 @@ plafonné à 9, aucun bloquant (Gemini 503, Z.AI 429,
 OpenRouter sans note, rôles transférés).
 Note du morceau : 9,0/10. Ressemblance globale ≈ 63 %.
 Aucun push, à prouver chez Redouane sur copie jetable.
+
+## Morceau verrou d'aspect de la fenêtre (18 déc. 2026, local)
+
+Vidéo > Verrouiller l'aspect de la fenêtre, façon IINA :
+entrée activable seulement avec une vraie piste vidéo
+hors mode musique (grisée à l'accueil et en audio seul),
+cochée quand le verrou de session est actif, dispatch
+réel par le registre (`video.verrouiller_aspect` passe
+des grisées aux branchées : 139 feuilles activables,
+40 grisées raisonnées). État de session seule, comme
+« Flotter au-dessus » : rien persisté, repart coupé au
+lancement suivant. Désactivation = retour libre
+immédiat, aucune taille imposée.
+
+Modèle pur `src/aspect_lock.rs` : ratio cible =
+`dwidth`/`dheight` libmpv (affichage réel du film) à
+l'activation, repli ratio courant de la fenêtre si
+libmpv ne le donne pas encore, refus si rien de fiable ;
+ratio recapturé à chaque nouveau fichier vidéo chargé
+(épisode suivant d'un autre format), ancien gardé si
+illisible. À l'activation hors suspension, la fenêtre
+prend tout de suite la forme du film (largeur gardée,
+hauteur corrigée, bornée à l'écran courant) pour ne pas
+verrouiller les bandes de la fenêtre 16:9 d'ouverture
+sur un film 2,39:1. Pendant un redimensionnement,
+correction branchée sur la minuterie d'interface
+existante de 100 ms (aucun polling nouveau, aucune
+lecture libmpv répétée) : la dimension la plus bougée en
+relatif est suivie, l'autre est déduite ; bornes
+minimum 320×200 et écran courant (marges bordures/
+titre/barre des tâches) en réduction proportionnelle.
+Anti-boucle : la taille demandée par l'application
+(correction, menu Taille, ouverture d'un film) est
+mémorisée et son observation ne redéclenche rien ; si le
+système borne autrement, la taille observée devient la
+référence et une fenêtre immobile ne reçoit plus de
+correction. Suspension sans lutte en plein écran,
+maximisé, mini/PiP, fenêtre réduite, accueil et audio
+seul/mode musique ; à la sortie, la taille restaurée
+devient la référence sans correction rétroactive, le
+prochain tirage corrige. Le panneau latéral est un
+recouvrement qui ne change pas la géométrie vidéo : il
+ne suspend pas. Les actions Taille moitié/normale/
+double et ± respectent le ratio quand le verrou est
+actif au lieu de le casser.
+
+268 tests verts (258 bibliothèque + 10 binaire ;
+11 nouveaux : coin tiré en largeur et en hauteur, bord
+seul, déjà au ratio, bornes min/max et incompatibles,
+vertical 9:16 et très large 2,39:1, tailles/ratio
+NaN/infini/négatifs rejetés, activation qui prend la
+forme du film, système qui borne autrement sans boucle,
+suspension plein écran/maximisé/mini/réduit/audio et
+reprise, taille programmatique, nouveau film même et
+autre ratio, menu vidéo seulement et coche réelle),
+0 warning, `cargo check --target
+x86_64-pc-windows-gnu --all-targets` OK.
+
+Limites honnêtes : non prouvé sur le PC de Redouane.
+La correction passe par la minuterie de 100 ms, pas par
+le redimensionnement natif Windows (`WM_SIZING`) :
+pendant le tirage, la fenêtre peut suivre la souris
+puis se recaler à la forme du film au relâchement, et
+le comportement exact de Slint/winit pendant un tirage
+en cours reste à voir chez lui. Changer format
+d'image, rognage ou rotation pendant le verrou ne
+recapture pas le ratio (décocher/recocher pour le
+reprendre) ; le repli ratio-fenêtre, quand `dwidth`/
+`dheight` sont indisponibles, verrouille la forme
+courante et non celle du film. Bornes d'écran estimées
+(marges 1 %/6 %) et DPI mixte multi-écran non prouvés.
+Audit conseil fait le 18 déc. 2026 : correctifs réels
+appliqués (tailles finies aberrantes rejetées avant
+calcul, plafond 32 768 px logiques ; recapture du
+ratio nouveau fichier réessayée chaque tick tant que
+`dwidth`/`dheight` absents, bornée ~5 s), re-notation
+Groq 9 · Manus Lite 9 · OpenRouter 10 plafonné à 9,
+aucun bloquant (Gemini 503, Z.AI 429 après une fausse
+alerte DPI vérifiée dans le code, Cohere/Kilo timeout,
+rôles transférés). Note du morceau : 9,0/10. Aucun
+push, ancien Pandia intact, bleu `#3b9bff` et panda
+détouré inchangés.
+
+Ressemblance globale ≈ 63 % inchangée à l'arrondi
+(calcul dans `RESSEMBLANCE_IINA.md` : gain plein estimé
++2 menus et +2 fonctions compté à moitié car non prouvé
+PC, menus 75→76 et fonctions 77→78 ; total pondéré
+≈ 63,3).

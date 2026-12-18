@@ -382,6 +382,87 @@ fn focus_window(app: &App) {
     app.window().with_winit_window(|w| w.focus_window());
 }
 
+/// Taille logique courante de la fenêtre (pixels Slint,
+/// DPI déjà appliqué par Slint).
+fn logical_window_size(app: &App) -> pandia_neuf::aspect_lock::WindowSize {
+    let size = app.window().size();
+    let scale = app.window().scale_factor().max(0.1);
+    pandia_neuf::aspect_lock::WindowSize::new(
+        size.width as f32 / scale,
+        size.height as f32 / scale,
+    )
+}
+
+/// Bornes du verrou d'aspect : planchers du modèle pur,
+/// plafond à l'écran courant (marges pour bordures, barre
+/// de titre et barre des tâches), repli large si l'écran
+/// est inconnu — le système borne alors, et le modèle
+/// n'insiste pas (voir aspect_lock.rs).
+fn window_bounds(app: &App) -> pandia_neuf::aspect_lock::SizeBounds {
+    use slint::winit_030::WinitWindowAccessor;
+    let mut bounds = pandia_neuf::aspect_lock::SizeBounds::default();
+    let scale = app.window().scale_factor().max(0.1);
+    if let Some(Some(monitor)) = app
+        .window()
+        .with_winit_window(|w| w.current_monitor())
+    {
+        let size = monitor.size();
+        if size.width > 0 && size.height > 0 {
+            bounds.max_w = (size.width as f32 / scale * 0.99).max(bounds.min_w);
+            bounds.max_h = (size.height as f32 / scale * 0.94).max(bounds.min_h);
+        }
+    }
+    bounds
+}
+
+/// Suspension du verrou d'aspect dans le contexte courant.
+/// Le panneau latéral est un recouvrement qui ne change
+/// pas la géométrie vidéo : il ne suspend pas.
+fn aspect_suspension(
+    app: &App,
+    has_media: bool,
+    music: bool,
+) -> pandia_neuf::aspect_lock::Suspension {
+    pandia_neuf::aspect_lock::Suspension {
+        fullscreen: app.window().is_fullscreen(),
+        maximized: app.window().is_maximized(),
+        mini_or_pip: app.get_mini_mode(),
+        minimized: app.window().is_minimized(),
+        no_video: !has_media || music,
+    }
+}
+
+/// Taille d'affichage réelle du film (`dwidth`/`dheight`
+/// libmpv) ; `None` si libmpv absent ou taille pas encore
+/// connue. Lecture ponctuelle à l'activation et au
+/// chargement d'un fichier, jamais en polling. Le ratio
+/// en est déduit par `aspect_lock::ratio_from_display`.
+fn display_dims(
+    player: &Rc<RefCell<Option<Mpv>>>,
+) -> Option<(i64, i64)> {
+    let player = player.borrow();
+    let m = player.as_ref()?;
+    match (m.get_i64("dwidth"), m.get_i64("dheight")) {
+        (Some(w), Some(h)) if w > 0 && h > 0 => Some((w, h)),
+        _ => None,
+    }
+}
+
+/// Demande une taille à la fenêtre en la signalant au
+/// verrou d'aspect comme nôtre : son observation ne sera
+/// pas prise pour un tirage de l'utilisateur.
+fn apply_window_size(
+    app: &App,
+    lock: &Rc<std::cell::Cell<pandia_neuf::aspect_lock::AspectLock>>,
+    size: pandia_neuf::aspect_lock::WindowSize,
+) {
+    let mut state = lock.get();
+    state.note_programmatic(size);
+    lock.set(state);
+    app.window()
+        .set_size(slint::LogicalSize::new(size.w, size.h));
+}
+
 /// Ouvre le journal s'il existe, sinon dit honnêtement pourquoi
 /// il n'y en a pas.
 fn open_log(app: &App) {
@@ -913,6 +994,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let menu_context: Rc<RefCell<pandia_neuf::menus::MenuContext>> =
         Rc::new(RefCell::new(Default::default()));
     let always_on_top = Rc::new(std::cell::Cell::new(false));
+    // Verrou d'aspect de session (aspect_lock.rs, Copy en
+    // Cell comme le premier plan) : coupé au lancement,
+    // jamais persisté.
+    let aspect_lock = Rc::new(std::cell::Cell::new(
+        pandia_neuf::aspect_lock::AspectLock::new()));
     let url_new_window = Rc::new(std::cell::Cell::new(false));
     let chapters: Rc<RefCell<Chapters>> = Rc::new(RefCell::new(Chapters::new([])));
 
@@ -1000,6 +1086,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let menu_context_timer = menu_context.clone();
         let menu_scroll_timer = menu_scroll.clone();
         let menu_hover_pending_timer = menu_hover_pending.clone();
+        let aspect_lock_timer = aspect_lock.clone();
+        let player_aspect_timer = player.clone();
         // Dernier état périphériques audio notifié par
         // libmpv (propriétés observées) : liste parsée et
         // courant, `None` externe = pas encore notifié.
@@ -1015,6 +1103,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut track_applied_path = String::new();
         let mut track_applied_at: Option<Instant> = None;
         let mut last_win_size = (0.0f32, 0.0f32);
+        // Ratio du verrou à recapturer au prochain fichier
+        // vidéo chargé (événement, pas de polling libmpv).
+        let mut aspect_refresh_pending = false;
+        let mut aspect_refresh_tries = 0u32;
         // Minuterie d'interface 100 ms : elle ne lit que le
         // canal d'événements (aucun polling libmpv) et met à
         // jour la ligne de mesures du prototype.
@@ -1062,6 +1154,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         };
                         track_apply_pending = true;
                         chapters_pending = true;
+                        aspect_refresh_pending = true;
+                        aspect_refresh_tries = 0;
                         chapter_ticks_duration = 0.0;
                         has_media_ui = Some(true);
                         notice = Some(String::new());
@@ -1387,6 +1481,57 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *menu_nav_timer.borrow_mut() = None;
                 publish_menu(&app, None, 0.0);
             }
+            // Verrou d'aspect : même minuterie existante,
+            // aucun polling nouveau. Nouveau fichier :
+            // ratio recapturé d'abord (forme du nouveau
+            // film), puis observation/correction du tirage.
+            {
+                let mut lock = aspect_lock_timer.get();
+                if lock.is_enabled() {
+                    let suspension = aspect_suspension(&app, has_media, music);
+                    let bounds = window_bounds(&app);
+                    let current = pandia_neuf::aspect_lock::WindowSize::new(w, h);
+                    if aspect_refresh_pending && has_media && !music {
+                        // Sans repli fenêtre ici : un ratio
+                        // illisible garde l'ancien (voir
+                        // refresh_ratio), taille nulle = pas
+                        // de repli possible. Si libmpv n'a pas
+                        // encore décodé (dwidth/dheight absents),
+                        // on réessaie au tick suivant, borné à
+                        // ~5 s : jamais l'ancien ratio gardé
+                        // pour toujours, jamais de lecture sans fin.
+                        let dims = display_dims(&player_aspect_timer);
+                        aspect_refresh_tries += 1;
+                        if dims.is_some() || aspect_refresh_tries >= 50 {
+                            aspect_refresh_pending = false;
+                        }
+                        if let Some(snap) = lock.refresh_ratio(
+                            pandia_neuf::aspect_lock::ratio_from_display(
+                                dims.map(|d| d.0),
+                                dims.map(|d| d.1),
+                                pandia_neuf::aspect_lock::WindowSize::new(0.0, 0.0),
+                            ),
+                            current,
+                            bounds,
+                            suspension.is_suspended(),
+                        ) {
+                            aspect_lock_timer.set(lock);
+                            apply_window_size(&app, &aspect_lock_timer, snap);
+                            lock = aspect_lock_timer.get();
+                        }
+                    }
+                    if let Some(corrected) =
+                        lock.on_observed(current, suspension, bounds)
+                    {
+                        aspect_lock_timer.set(lock);
+                        apply_window_size(&app, &aspect_lock_timer, corrected);
+                    } else {
+                        aspect_lock_timer.set(lock);
+                    }
+                } else {
+                    aspect_refresh_pending = false;
+                }
+            }
             last_win_size = (w, h);
             let metrics_line = metrics.borrow().summary();
             app.set_metrics_line(metrics_line.into());
@@ -1508,6 +1653,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let pending_resume = pending_resume.clone();
         let playlist_open = playlist.clone();
         let prefs_open = prefs.clone();
+        let aspect_lock_open = aspect_lock.clone();
         move |path: std::path::PathBuf| {
             let title = path.file_name().map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
@@ -1560,7 +1706,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // Fenêtre de lecture séparée façon IINA :
                     // on quitte le 560x440 de l'accueil.
                     if !app.window().is_fullscreen() {
-                        app.window().set_size(slint::LogicalSize::new(1280.0, 720.0));
+                        // Taille d'ouverture signalée au
+                        // verrou : le ratio du nouveau film
+                        // sera recapturé à son chargement.
+                        apply_window_size(&app, &aspect_lock_open,
+                            pandia_neuf::aspect_lock::WindowSize::new(1280.0, 720.0));
                     }
                 }
                 refresh_recents(&app, &history);
@@ -1668,6 +1818,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         let playlist_url = playlist.clone();
         let url_new_window = url_new_window.clone();
+        let aspect_lock_url = aspect_lock.clone();
         let weak_url = app.as_weak();
         app.on_open_url(move |url| {
             let url = url.trim().to_string();
@@ -1694,7 +1845,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_notice(format!("Adresse impossible (code {rc})").into());
                 } else {
                     app.set_has_media(true);
-                    app.window().set_size(slint::LogicalSize::new(1280.0, 720.0));
+                    apply_window_size(&app, &aspect_lock_url,
+                        pandia_neuf::aspect_lock::WindowSize::new(1280.0, 720.0));
                 }
             }
         });
@@ -2122,6 +2274,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let player = player.clone(); let menu_context = menu_context.clone();
         let prefs = prefs.clone();
         let always_on_top = always_on_top.clone();
+        let aspect_lock_menu = aspect_lock.clone();
         let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
         let current_path_menu = current_path.clone();
         app.on_menu_family(move |fam| {
@@ -2309,6 +2462,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     _ => pandia_neuf::menus::Sidebar::None,
                 },
                 always_on_top: always_on_top.get(),
+                lock_aspect: aspect_lock_menu.get().is_enabled(),
                 loop_ab, aspect, crop, rotation,
                 flip_horizontal: flip_h, flip_vertical: flip_v,
                 hide_secondary_subtitles: hide_secondary,
@@ -2376,6 +2530,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let editing_field = editing_field.clone(); let menu_context = menu_context.clone();
         let track_store = track_store.clone();
         let always_on_top = always_on_top.clone(); let url_new_window = url_new_window.clone();
+        let aspect_lock_dispatch = aspect_lock.clone();
         let pending_delete = pending_delete.clone();
         let delete_confirm = delete_confirm.clone();
         Rc::new(move |id: String| {
@@ -2697,17 +2852,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.set_panel(2); app.set_panel_tab(1); refresh();
                     }
                     "video.boucler_pistes" => { cmd(&["cycle", "video"]); }
-                    "video.taille_moitie" => {
+                    "video.taille_moitie" | "video.taille_normale"
+                    | "video.taille_double" => {
+                        let width = match id.as_str() {
+                            "video.taille_moitie" => 640.0,
+                            "video.taille_double" => 1920.0,
+                            _ => 1280.0,
+                        };
                         app.window().set_maximized(false);
-                        app.window().set_size(slint::LogicalSize::new(640.0, 360.0));
-                    }
-                    "video.taille_normale" => {
-                        app.window().set_maximized(false);
-                        app.window().set_size(slint::LogicalSize::new(1280.0, 720.0));
-                    }
-                    "video.taille_double" => {
-                        app.window().set_maximized(false);
-                        app.window().set_size(slint::LogicalSize::new(1920.0, 1080.0));
+                        // Verrou actif : la taille demandée
+                        // prend la forme du film au lieu de
+                        // la casser (largeur demandée gardée).
+                        let lock = aspect_lock_dispatch.get();
+                        let size = match lock.ratio() {
+                            Some(ratio) if lock.is_enabled() => {
+                                pandia_neuf::aspect_lock::fit_to_ratio(
+                                    width, ratio, window_bounds(&app))
+                            }
+                            _ => None,
+                        }
+                        .unwrap_or_else(|| {
+                            pandia_neuf::aspect_lock::WindowSize::new(
+                                width, width * 9.0 / 16.0)
+                        });
+                        apply_window_size(&app, &aspect_lock_dispatch, size);
                     }
                     "video.ajuster_ecran" => app.window().set_maximized(true),
                     "video.taille_augmenter" | "video.taille_diminuer" => {
@@ -2715,10 +2883,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let size = app.window().size();
                         let sf = app.window().scale_factor().max(0.1);
                         app.window().set_maximized(false);
-                        app.window().set_size(slint::LogicalSize::new(
-                            (size.width as f32 / sf * factor).clamp(320.0, 3840.0),
-                            (size.height as f32 / sf * factor).clamp(200.0, 2160.0),
-                        ));
+                        let width =
+                            (size.width as f32 / sf * factor).clamp(320.0, 3840.0);
+                        let lock = aspect_lock_dispatch.get();
+                        let target = match lock.ratio() {
+                            Some(ratio) if lock.is_enabled() => {
+                                pandia_neuf::aspect_lock::fit_to_ratio(
+                                    width, ratio, window_bounds(&app))
+                            }
+                            _ => None,
+                        }
+                        .unwrap_or_else(|| {
+                            pandia_neuf::aspect_lock::WindowSize::new(
+                                width,
+                                (size.height as f32 / sf * factor)
+                                    .clamp(200.0, 2160.0),
+                            )
+                        });
+                        apply_window_size(&app, &aspect_lock_dispatch, target);
                     }
                     "video.pip" => app.invoke_tool_clicked("pip".into()),
                     "video.plein_ecran" => app.invoke_toggle_fullscreen(),
@@ -2731,6 +2913,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } else {
                             "Premier plan permanent coupé".into()
                         });
+                    }
+                    "video.verrouiller_aspect" => {
+                        let mut lock = aspect_lock_dispatch.get();
+                        if lock.is_enabled() {
+                            // Retour libre immédiat, aucune
+                            // taille imposée.
+                            lock.deactivate();
+                            aspect_lock_dispatch.set(lock);
+                            app.set_notice(
+                                "Verrouillage de l’aspect coupé : fenêtre libre".into());
+                        } else {
+                            // Revérifié au clic (menu peut être
+                            // périmé) : vidéo en cours seulement,
+                            // pas accueil, pas audio seul/musique.
+                            let has_media = state.borrow().has_media;
+                            let current = logical_window_size(&app);
+                            let dims = display_dims(&player);
+                            // Vidéo connue : taille d'affichage
+                            // libmpv, ou piste vidéo du contexte
+                            // de menu (repli ratio fenêtre).
+                            let known_video = dims.is_some()
+                                || menu_context.borrow().video_track_count > 0;
+                            let ratio = if has_media && !app.get_audio_only()
+                                && known_video {
+
+                                pandia_neuf::aspect_lock::ratio_from_display(
+                                    dims.map(|d| d.0),
+                                    dims.map(|d| d.1),
+                                    current,
+                                )
+                            } else {
+                                None
+                            };
+                            match ratio {
+                                Some(ratio) => {
+                                    let suspended = aspect_suspension(
+                                        &app, has_media, app.get_audio_only())
+                                        .is_suspended();
+                                    let snap = lock.activate(
+                                        ratio, current,
+                                        window_bounds(&app), suspended);
+                                    aspect_lock_dispatch.set(lock);
+                                    if let Some(snap) = snap {
+                                        apply_window_size(
+                                            &app, &aspect_lock_dispatch, snap);
+                                    }
+                                    app.set_notice(
+                                        "Aspect de la fenêtre verrouillé sur le film".into());
+                                }
+                                None => app.set_notice(
+                                    "Verrouillage de l’aspect : seulement avec une vidéo en cours".into()),
+                            }
+                        }
                     }
                     "video.mode_musique" => {
                         use pandia_neuf::state::MainMode;

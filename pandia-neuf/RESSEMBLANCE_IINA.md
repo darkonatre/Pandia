@@ -167,3 +167,21 @@ lecture :
   ≈ 63,0, annoncé **≈ 63 %**. Rien d'autre n'est
   regonflé ; la moitié restante du morceau suppression
   attend le test sur copie jetable chez Redouane.
+- 18 déc. 2026, Vidéo > Verrouiller l'aspect de la
+  fenêtre local (activable vidéo seulement, coche de
+  session, ratio `dwidth`/`dheight` libmpv recapturé à
+  chaque fichier, forme du film prise à l'activation,
+  correction au tirage sur la minuterie existante,
+  suspension plein écran/maximisé/mini/accueil/audio,
+  anti-boucle sur nos propres tailles) : **≈ 63 %
+  inchangé à l'arrondi**. Morceau non prouvé PC, gain
+  plein estimé +2 menus et +2 fonctions (une entrée et
+  une fonction, pas plus) compté à moitié, soit menus
+  75→76 et fonctions 77→78 (+0,15 +0,20 = +0,35).
+  Détail pondéré : visuel 60×25 + menus 76×15 +
+  fonctions 78×20 + animations 58×10 +
+  sidebars/réglages 60×15 + musique/mini 40×5 +
+  lancement 45×10 = 6 330/100 ≈ 63,3, annoncé
+  **≈ 63 %**. La moitié restante attend l'audit conseil
+  puis le test de tirage de coin chez Redouane ; rien
+  d'autre n'est regonflé.

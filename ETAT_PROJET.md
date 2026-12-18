@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — verrouiller l'aspect de la fenêtre 9,0/10 poussé pour test, 18 décembre 2026 13 h 00
+
+- **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 63 %.**
+- Supprimer le fichier en cours (corbeille) prouvé chez Redouane le 18 décembre vers 12 h 56 (copie jetable supprimée via le menu, deuxième lancée, copie dans la corbeille Windows restaurable).
+- Vidéo > Verrouiller l'aspect de la fenêtre façon IINA : activable avec une vraie piste vidéo hors musique, coche quand actif, ratio = taille d'affichage réelle du film, fenêtre à la forme du film tout de suite, tirage coin/bord corrigé, bornes 320x200 à l'écran, suspension plein écran/maximisé/mini/réduit/accueil/audio seul, session seule. Limite honnête : correction par minuterie, recalage possible au relâchement.
+- **268 tests verts, contrôle Windows OK. Preuve PC en attente.** Push autorisé 18 décembre 13 h 00, tête avant `6ff4cbfebbb7e249f33e6baabac33b8b1f2914a0` vérifiée. Ancien intact, aucune suppression. Test : film, menu Vidéo > Verrouiller l'aspect de la fenêtre, tirer un coin, la fenêtre garde la forme du film ; désactiver, forme libre.
+
 ## Lecteur neuf — supprimer le fichier en cours (corbeille) 9,0/10 poussé pour test, 18 décembre 2026 12 h 35
 
 - **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 63 %.**

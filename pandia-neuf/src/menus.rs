@@ -25,6 +25,7 @@
 //! et en-têtes dynamiques (vitesse, volume, délais) reflètent l'état.
 
 use crate::audio_devices::{AudioDevice, AudioDeviceSelection};
+use crate::saved_filters::{is_current, FilterKind, SavedFilter};
 
 /// Panneau latéral actuellement affiché (un seul à la fois).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -173,6 +174,18 @@ pub struct MenuContext {
     /// confirmation. Faux = entrée grisée, jamais un clic
     /// qui découvre l'impossibilité après coup.
     pub can_delete_current_file: bool,
+    /// Filtres enregistrés (saved_filters.rs) et chaînes
+    /// `vf`/`af` courantes relues de libmpv (média en cours
+    /// seulement, sinon `None` : aucune coche, rien à
+    /// enregistrer). La coche d'un filtre enregistré exige
+    /// l'égalité exacte des chaînes. `libmpv_available`
+    /// faux = appliquer/enregistrer grisés honnêtement,
+    /// supprimer reste possible (magasin local).
+    pub saved_video_filters: Vec<SavedFilter>,
+    pub saved_audio_filters: Vec<SavedFilter>,
+    pub current_vf_chain: Option<String>,
+    pub current_af_chain: Option<String>,
+    pub libmpv_available: bool,
 }
 
 impl Default for MenuContext {
@@ -226,6 +239,11 @@ impl Default for MenuContext {
             audio_devices: Vec::new(),
             audio_device_selection: AudioDeviceSelection::default(),
             can_delete_current_file: false,
+            saved_video_filters: Vec::new(),
+            saved_audio_filters: Vec::new(),
+            current_vf_chain: None,
+            current_af_chain: None,
+            libmpv_available: false,
         }
     }
 }
@@ -1071,6 +1089,88 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
     )
 }
 
+/// Sous-menu « Filtres … enregistrés » (saved_filters.rs) :
+/// filtres enregistrés cochés si la chaîne courante leur est
+/// exactement égale, séparateur, « Enregistrer les filtres
+/// actuels… » (média + libmpv + chaîne non vide seulement),
+/// et sous-cascade « Supprimer un filtre enregistré » si la
+/// liste n'est pas vide. Liste vide = placeholder grisé
+/// honnête. Appliquer exige média + libmpv ; supprimer est
+/// un geste local, possible même à l'accueil. Les ids sont
+/// positionnels (`.N`, bornés par le registre actions.rs),
+/// la clé stable suit le nom du filtre si la liste bouge
+/// menu ouvert.
+fn saved_filters_submenu(
+    ctx: &MenuContext,
+    media: bool,
+    kind: FilterKind,
+) -> Vec<MenuItem> {
+    let (prefix, filters, current) = match kind {
+        FilterKind::Video => (
+            "video.filtres_enregistres",
+            &ctx.saved_video_filters,
+            ctx.current_vf_chain.as_deref(),
+        ),
+        FilterKind::Audio => (
+            "audio.filtres_enregistres",
+            &ctx.saved_audio_filters,
+            ctx.current_af_chain.as_deref(),
+        ),
+    };
+    let can_apply = media && ctx.libmpv_available;
+    let mut items: Vec<MenuItem> = Vec::new();
+    if filters.is_empty() {
+        items.push(
+            MenuItem::new(&format!("{prefix}.aucun"), "Aucun filtre enregistré")
+                .enabled(false),
+        );
+    } else {
+        for (index, filter) in filters.iter().enumerate() {
+            let label = clean_menu_label(&filter.name)
+                .unwrap_or_else(|| format!("Filtre {}", index + 1));
+            let mut item = MenuItem::new(&format!("{prefix}.{}", index + 1), label)
+                .enabled(can_apply)
+                .checked(is_current(&filter.chain, current));
+            item.stable_key = Some(format!("{prefix}:{}", filter.name));
+            items.push(item);
+        }
+    }
+    items.push(MenuItem::separator(&format!("{prefix}.sep")));
+    let chain_nonempty = current.is_some_and(|c| !c.trim().is_empty());
+    items.push(
+        MenuItem::new(
+            &format!("{prefix}.enregistrer"),
+            "Enregistrer les filtres actuels…",
+        )
+        .enabled(can_apply && chain_nonempty),
+    );
+    if !filters.is_empty() {
+        let deletions: Vec<MenuItem> = filters
+            .iter()
+            .enumerate()
+            .map(|(index, filter)| {
+                let label = clean_menu_label(&filter.name)
+                    .unwrap_or_else(|| format!("Filtre {}", index + 1));
+                let mut item = MenuItem::new(
+                    &format!("{prefix}.supprimer.{}", index + 1),
+                    label,
+                );
+                item.stable_key =
+                    Some(format!("{prefix}.supprimer:{}", filter.name));
+                item
+            })
+            .collect();
+        items.push(
+            MenuItem::new(
+                &format!("{prefix}.supprimer"),
+                "Supprimer un filtre enregistré",
+            )
+            .submenu(deletions),
+        );
+    }
+    items
+}
+
 fn menu_video(ctx: &MenuContext, media: bool) -> Menu {
     let mut formats = vec![
         MenuItem::new("video.format.defaut", "Défaut")
@@ -1204,18 +1304,14 @@ fn menu_video(ctx: &MenuContext, media: bool) -> Menu {
             MenuItem::new("video.filtres", "Filtres vidéo…")
                 .shortcut("Maj+Ctrl+F")
                 .enabled(media),
+            // Filtres vidéos enregistrés réels
+            // (saved_filters.rs) : appliquer/enregistrer/
+            // supprimer, coche exacte sur la chaîne vf.
             MenuItem::new(
                 "video.filtres_enregistres",
                 "Filtres vidéos enregistrés",
             )
-            .enabled(false)
-            .submenu(vec![
-                MenuItem::new(
-                    "video.filtres_enregistres.aucun",
-                    "Aucun filtre enregistré",
-                )
-                .enabled(false),
-            ]),
+            .submenu(saved_filters_submenu(ctx, media, FilterKind::Video)),
         ],
     )
 }
@@ -1345,18 +1441,15 @@ fn menu_audio(ctx: &MenuContext, media: bool) -> Menu {
             MenuItem::new("audio.filtres", "Filtres audio…")
                 .shortcut("Maj+Ctrl+G")
                 .enabled(media),
+            // Filtres audio enregistrés réels
+            // (saved_filters.rs) : appliquer remplace la
+            // chaîne af entière, égaliseur/normalisation
+            // compris, dit dans la notice.
             MenuItem::new(
                 "audio.filtres_enregistres",
                 "Filtres audio enregistrés",
             )
-            .enabled(false)
-            .submenu(vec![
-                MenuItem::new(
-                    "audio.filtres_enregistres.aucun",
-                    "Aucun filtre enregistré",
-                )
-                .enabled(false),
-            ]),
+            .submenu(saved_filters_submenu(ctx, media, FilterKind::Audio)),
         ],
     )
 }
@@ -1950,6 +2043,85 @@ mod tests {
         ctx.music_mode = true;
         let menus = build_menus(&ctx);
         assert!(!item(&menus, "video.delogo").enabled);
+    }
+
+
+    #[test]
+    fn filtres_enregistres_reels_coche_exacte_et_grises() {
+        // Liste vide : placeholder grisé, enregistrer grisé
+        // sans chaîne, pas de sous-cascade suppression.
+        let menus = build_menus(&media_ctx());
+        assert!(item(&menus, "video.filtres_enregistres").enabled);
+        assert!(!item(&menus, "video.filtres_enregistres.aucun").enabled);
+        assert!(!item(&menus, "video.filtres_enregistres.enregistrer").enabled);
+        assert!(find_item(&menus, "video.filtres_enregistres.supprimer").is_none());
+
+        // Média + libmpv + chaînes courantes : appliquer
+        // activable, coche sur l'égalité exacte seulement,
+        // enregistrer activable, suppression en sous-cascade.
+        let mut ctx = media_ctx();
+        ctx.libmpv_available = true;
+        ctx.saved_video_filters = vec![
+            SavedFilter { name: "Miroir".into(), chain: "hflip".into() },
+            SavedFilter { name: "Double".into(), chain: "hflip,vflip".into() },
+        ];
+        ctx.saved_audio_filters = vec![SavedFilter {
+            name: "Nuit".into(),
+            chain: "dynaudnorm".into(),
+        }];
+        ctx.current_vf_chain = Some("hflip".into());
+        ctx.current_af_chain = Some("@pandia-normalize:dynaudnorm".into());
+        let menus = build_menus(&ctx);
+        let miroir = item(&menus, "video.filtres_enregistres.1");
+        assert!(miroir.enabled);
+        assert_eq!(miroir.label, "Miroir");
+        assert_eq!(miroir.checked, Some(true));
+        assert_eq!(
+            item(&menus, "video.filtres_enregistres.2").checked,
+            Some(false),
+            "chaîne différente : pas de coche approchée"
+        );
+        assert_eq!(
+            item(&menus, "audio.filtres_enregistres.1").checked,
+            Some(false),
+            "normalisation gérée != filtre enregistré dynaudnorm seul"
+        );
+        assert!(item(&menus, "video.filtres_enregistres.enregistrer").enabled);
+        assert!(item(&menus, "audio.filtres_enregistres.enregistrer").enabled);
+        let supprimer = item(&menus, "video.filtres_enregistres.supprimer");
+        assert!(supprimer.enabled);
+        assert_eq!(supprimer.submenu.len(), 2);
+        assert!(item(&menus, "video.filtres_enregistres.supprimer.2").enabled);
+        assert_eq!(
+            item(&menus, "video.filtres_enregistres.supprimer.2").label,
+            "Double"
+        );
+
+        // Chaîne courante vide : enregistrer grisé, appliquer
+        // reste activable (c'est lui qui pose une chaîne).
+        ctx.current_vf_chain = Some(String::new());
+        let menus = build_menus(&ctx);
+        assert!(!item(&menus, "video.filtres_enregistres.enregistrer").enabled);
+        assert!(item(&menus, "video.filtres_enregistres.1").enabled);
+        assert_eq!(
+            item(&menus, "video.filtres_enregistres.1").checked,
+            Some(false)
+        );
+
+        // Sans média ou sans libmpv : appliquer/enregistrer
+        // grisés honnêtement, supprimer (local) reste actif.
+        ctx.current_vf_chain = Some("hflip".into());
+        ctx.has_media = false;
+        let menus = build_menus(&ctx);
+        assert!(!item(&menus, "video.filtres_enregistres.1").enabled);
+        assert!(!item(&menus, "video.filtres_enregistres.enregistrer").enabled);
+        assert!(item(&menus, "video.filtres_enregistres.supprimer.1").enabled);
+        ctx.has_media = true;
+        ctx.libmpv_available = false;
+        let menus = build_menus(&ctx);
+        assert!(!item(&menus, "audio.filtres_enregistres.1").enabled);
+        assert!(!item(&menus, "audio.filtres_enregistres.enregistrer").enabled);
+        assert!(item(&menus, "audio.filtres_enregistres.supprimer.1").enabled);
     }
 
     #[test]

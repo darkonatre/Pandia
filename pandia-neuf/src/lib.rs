@@ -13,6 +13,7 @@ pub mod launch;
 pub mod menu_nav;
 pub mod menus;
 pub mod panels;
+pub mod saved_filters;
 pub mod seek_preview;
 pub mod shortcuts;
 pub mod layout;

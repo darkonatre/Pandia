@@ -506,6 +506,21 @@ fn set_vf_chain(player: &Rc<RefCell<Option<Mpv>>>, value: &str) -> bool {
     }
 }
 
+/// Même écriture pour la chaîne audio `af` (filtres audio
+/// enregistrés, saved_filters.rs) : commande `af set` /
+/// `af clr ""`, jamais la propriété — la commande vérifie
+/// la recréation de la chaîne audio et annule si le filtre
+/// échoue, au lieu de laisser un son cassé en silence.
+/// Remplace la chaîne entière, égaliseur/normalisation
+/// gérés compris : l'appelant le dit dans sa notice.
+fn set_af_chain(player: &Rc<RefCell<Option<Mpv>>>, value: &str) -> bool {
+    match player.borrow().as_ref() {
+        Some(m) if value.trim().is_empty() => m.command(&["af", "clr", ""]) >= 0,
+        Some(m) => m.command(&["af", "set", value]) >= 0,
+        None => false,
+    }
+}
+
 /// Demande une taille à la fenêtre en la signalant au
 /// verrou d'aspect comme nôtre : son observation ne sera
 /// pas prise pour un tirage de l'utilisateur.
@@ -686,6 +701,235 @@ fn apply_audio_device(
         }
     }
 }
+
+// --- Filtres enregistrés (saved_filters.rs) ---
+// Appliquer remplace la chaîne vf/af entière, façon IINA ;
+// supprimer est local et ne touche pas la chaîne en cours ;
+// enregistrer capture la chaîne libmpv au clic, puis demande
+// le nom par la modale d'édition texte existante.
+use pandia_neuf::saved_filters::{
+    apply_chain, contains_managed_audio, validate_chain, ChainApplyOutcome,
+    FilterKind, SavedFilter, SavedFilters,
+};
+
+/// Applique un filtre enregistré affiché dans le menu
+/// (`snapshot` = entrée du contexte de menu, revérifiée
+/// exacte dans le magasin : liste changée entre l'ouverture
+/// et le clic = rien appliqué). Chaîne revalidée avant
+/// envoi (donnée non fiable), précédente relue pour le
+/// retour arrière vérifié, notices honnêtes dans tous les
+/// cas — jamais de faux succès sans média ni libmpv.
+fn apply_saved_filter(
+    app: &App,
+    player: &Rc<RefCell<Option<Mpv>>>,
+    store: &Rc<RefCell<SavedFilters>>,
+    kind: FilterKind,
+    snapshot: &SavedFilter,
+    has_media: bool,
+) {
+    if !store.borrow().contains_exact(kind, snapshot) {
+        app.set_notice(
+            "Liste des filtres enregistrés changée : rouvre le menu".into(),
+        );
+        return;
+    }
+    if !has_media {
+        app.set_notice(
+            "Ouvre d'abord un média pour appliquer un filtre enregistré".into(),
+        );
+        return;
+    }
+    if player.borrow().is_none() {
+        app.set_notice("libmpv indisponible".into());
+        return;
+    }
+    let chain = match validate_chain(&snapshot.chain) {
+        Ok(chain) => chain,
+        Err(message) => {
+            app.set_notice(message.into());
+            return;
+        }
+    };
+    let previous = player
+        .borrow()
+        .as_ref()
+        .and_then(|m| m.get_string(kind.mpv_chain()));
+    let Some(previous) = previous else {
+        app.set_notice(format!(
+            "Filtres {} actuels illisibles : rien n'a été changé",
+            kind.label_fr()
+        ).into());
+        return;
+    };
+    let replaced_managed =
+        kind == FilterKind::Audio && contains_managed_audio(&previous);
+    let player_set = player.clone();
+    let player_get = player.clone();
+    let outcome = apply_chain(
+        &previous,
+        &chain,
+        move |value| {
+            // La cible est déjà validée ; le retour arrière,
+            // lui, ne réenvoie jamais une chaîne précédente
+            // dangereuse (posée par exemple via les options
+            // mpv libres) : la commande mpv a déjà annulé
+            // l'échec, la relecture vérifiera l'état.
+            if !value.trim().is_empty() && validate_chain(value).is_err() {
+                return false;
+            }
+            match kind {
+                FilterKind::Video => set_vf_chain(&player_set, value),
+                FilterKind::Audio => set_af_chain(&player_set, value),
+            }
+        },
+        move || {
+            player_get
+                .borrow()
+                .as_ref()
+                .and_then(|m| m.get_string(kind.mpv_chain()))
+        },
+    );
+    let name = &snapshot.name;
+    app.set_notice(match outcome {
+        ChainApplyOutcome::AlreadyActive => {
+            format!("Filtre {} déjà actif : {name}", kind.label_fr())
+        }
+        ChainApplyOutcome::Applied { .. } if replaced_managed => format!(
+            "Filtre audio appliqué : {name} \
+             (remplace les filtres audio actuels, égaliseur/normalisation compris)"
+        ),
+        ChainApplyOutcome::Applied { .. } => format!(
+            "Filtre {} appliqué : {name} (remplace les filtres {} actuels)",
+            kind.label_fr(),
+            kind.label_fr()
+        ),
+        ChainApplyOutcome::RefusedRolledBack => format!(
+            "Filtre refusé par libmpv : {name}. \
+             Filtres précédents restaurés, rien d'autre n'a changé."
+        ),
+        ChainApplyOutcome::RefusedRollbackFailed { .. } => format!(
+            "Filtre refusé par libmpv : {name}. \
+             Retour aux filtres précédents non vérifié : \
+             vérifie les filtres {} actuels.",
+            kind.label_fr()
+        ),
+    }.into());
+}
+
+/// Supprime un filtre enregistré affiché dans le menu
+/// (revérifié exact, comme l'application), persiste en
+/// atomique, et ne touche pas la chaîne en cours. Échec de
+/// sauvegarde = magasin restauré, notice claire.
+fn delete_saved_filter(
+    app: &App,
+    store: &Rc<RefCell<SavedFilters>>,
+    kind: FilterKind,
+    snapshot: &SavedFilter,
+) {
+    let backup = store.borrow().clone();
+    let removed = store.borrow_mut().remove_exact(kind, snapshot);
+    let Some(removed) = removed else {
+        app.set_notice(
+            "Liste des filtres enregistrés changée : rouvre le menu".into(),
+        );
+        return;
+    };
+    let snapshot_store = store.borrow().clone();
+    match snapshot_store.save_to(&SavedFilters::file()) {
+        Ok(()) => app.set_notice(format!(
+            "Filtre {} enregistré supprimé : {} \
+             (les filtres en cours ne changent pas)",
+            kind.label_fr(),
+            removed.name
+        ).into()),
+        Err(e) => {
+            eprintln!("[pandia-neuf] filtres enregistrés non sauvegardés : {e}");
+            *store.borrow_mut() = backup;
+            app.set_notice(
+                "Suppression non sauvegardée : le filtre enregistré est gardé"
+                    .into(),
+            );
+        }
+    }
+}
+
+/// Ouvre la saisie du nom pour enregistrer les filtres
+/// actuels : chaîne capturée depuis libmpv au clic (celle
+/// que l'utilisateur voit), validée avant la modale
+/// (vide/dangereuse/trop longue = notice, pas de modale
+/// pour rien), plafond vérifié aussi. La validation du nom
+/// et la persistance vivent dans `on_text_edit_accepted`.
+#[allow(clippy::too_many_arguments)]
+fn open_save_saved_filter(
+    app: &App,
+    player: &Rc<RefCell<Option<Mpv>>>,
+    store: &Rc<RefCell<SavedFilters>>,
+    pending: &Rc<RefCell<Option<(FilterKind, String)>>>,
+    editing_field: &Rc<RefCell<String>>,
+    kind: FilterKind,
+    id: &str,
+    has_media: bool,
+) {
+    if app.get_text_edit_open()
+        || app.get_crop_open()
+        || app.get_delogo_open()
+        || app.get_delete_open()
+    {
+        // Déjà une modale ouverte : rien à rouvrir par-dessus.
+        return;
+    }
+    if !has_media {
+        app.set_notice(
+            "Ouvre d'abord un média pour enregistrer ses filtres".into(),
+        );
+        return;
+    }
+    if player.borrow().is_none() {
+        app.set_notice("libmpv indisponible".into());
+        return;
+    }
+    if store.borrow().is_full(kind) {
+        app.set_notice(
+            "Trop de filtres enregistrés : supprimes-en un d'abord".into(),
+        );
+        return;
+    }
+    let current = player
+        .borrow()
+        .as_ref()
+        .and_then(|m| m.get_string(kind.mpv_chain()));
+    let Some(current) = current else {
+        app.set_notice(format!(
+            "Filtres {} actuels illisibles : rien à enregistrer",
+            kind.label_fr()
+        ).into());
+        return;
+    };
+    let chain = match validate_chain(&current) {
+        Ok(chain) => chain,
+        Err(message) => {
+            // Chaîne vide : message dédié, plus clair que le
+            // message générique de validation.
+            app.set_notice(if current.trim().is_empty() {
+                format!(
+                    "Aucun filtre {} actuel à enregistrer",
+                    kind.label_fr()
+                )
+            } else {
+                message.to_string()
+            }.into());
+            return;
+        }
+    };
+    *pending.borrow_mut() = Some((kind, chain));
+    *editing_field.borrow_mut() = id.to_string();
+    app.set_text_edit_label(
+        format!("Nom du filtre {} enregistré", kind.label_fr()).into(),
+    );
+    app.set_text_edit_value("".into());
+    app.set_text_edit_open(true);
+}
+
 // --- Choix de pistes par fichier (façon IINA) ---
 // Choix explicite mémorisé dans track-choices.txt, réappliqué
 // après chargement ; il gagne sur alang/slang. Sans choix
@@ -973,6 +1217,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let history = Rc::new(RefCell::new(History::load_from(&history_path)));
     let track_store = Rc::new(RefCell::new(
         TrackChoices::load_from(&TrackChoices::file())));
+    // Filtres enregistrés relus au lancement (saved-filters.txt,
+    // lignes corrompues/dangereuses rejetées à la relecture).
+    // Les rejets ne sont pas silencieux : la notice de
+    // relecture est affichée une fois au lancement (accueil
+    // ou OSD si un média démarre), sans bloquer le démarrage.
+    let saved_filters_load =
+        SavedFilters::load_from_report(&SavedFilters::file());
+    let saved_filters_notice = saved_filters_load.notice;
+    let saved_filters_store = Rc::new(RefCell::new(saved_filters_load.store));
+    // Enregistrement en attente de nom : (type, chaîne capturée
+    // au clic « Enregistrer les filtres actuels… »). Annuler la
+    // modale l'oublie (on_text_edit_cancelled).
+    let pending_saved_filter: Rc<RefCell<Option<(FilterKind, String)>>> =
+        Rc::new(RefCell::new(None));
     let current_path: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     let pending_resume: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
     // Suppression en attente de confirmation (candidat et
@@ -1103,6 +1361,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.set_volume(settings.volume as f32);
     apply_preferences(&app,&prefs,&player,&osc_delay_ms,&shortcuts);
+    // Notice de relecture des filtres enregistrés (lignes
+    // rejetées, en-tête inconnu…) : affichée une fois,
+    // après l'éventuelle notice libmpv qu'elle complète au
+    // lieu de l'écraser. La minuterie l'efface comme les
+    // autres notices.
+    if let Some(notice) = saved_filters_notice {
+        let existing = app.get_notice().to_string();
+        if existing.is_empty() {
+            app.set_notice(notice.into());
+        } else {
+            app.set_notice(format!("{existing} · {notice}").into());
+        }
+    }
     { // Utilitaires au démarrage + vérification bibliothèque.
         // Valeurs extraites puis emprunt relâché avant toute
         // E/S et tout appel interface (anti-réentrance).
@@ -2306,9 +2577,76 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak=app.as_weak(); let prefs=prefs.clone(); let editing_field=editing_field.clone();
         let player=player.clone(); let osc_delay_ms=osc_delay_ms.clone(); let refresh=refresh_panel.clone();
         let shortcuts=shortcuts.clone();
+        let saved_filters_store=saved_filters_store.clone();
+        let pending_saved_filter=pending_saved_filter.clone();
         app.on_text_edit_accepted(move |text| {
             let id=editing_field.borrow().clone();
             if id.is_empty() { return; }
+            if id=="video.filtres_enregistres.enregistrer"
+                || id=="audio.filtres_enregistres.enregistrer" {
+                // Nom du filtre enregistré : la chaîne a été
+                // capturée au clic (pending), le nom est validé
+                // par le module pur (vide/borné/doublon refusés
+                // sans remplacement silencieux). Nom refusé =
+                // modale rouverte avec la saisie gardée, pour
+                // corriger sans tout retaper ; chaîne/plafond/
+                // sauvegarde refusés = notice, rien enregistré.
+                let Some(app)=weak.upgrade() else { return };
+                let kind=if id.starts_with("video.") {
+                    FilterKind::Video
+                } else {
+                    FilterKind::Audio
+                };
+                let pending=pending_saved_filter.borrow().clone();
+                let Some((pending_kind, chain))=pending else {
+                    app.set_notice("Rien à enregistrer : rouvre le menu".into());
+                    return;
+                };
+                if pending_kind!=kind {
+                    *pending_saved_filter.borrow_mut()=None;
+                    app.set_notice("Rien à enregistrer : rouvre le menu".into());
+                    return;
+                }
+                let backup=saved_filters_store.borrow().clone();
+                let added=saved_filters_store.borrow_mut()
+                    .add(kind, &text, &chain);
+                match added {
+                    Ok(filter)=>{
+                        let snapshot=saved_filters_store.borrow().clone();
+                        match snapshot.save_to(&SavedFilters::file()) {
+                            Ok(())=>{
+                                *pending_saved_filter.borrow_mut()=None;
+                                app.set_notice(format!(
+                                    "Filtre {} enregistré : {}",
+                                    kind.label_fr(), filter.name).into());
+                            }
+                            Err(e)=>{
+                                eprintln!("[pandia-neuf] filtres enregistrés non sauvegardés : {e}");
+                                *saved_filters_store.borrow_mut()=backup;
+                                *pending_saved_filter.borrow_mut()=None;
+                                app.set_notice(
+                                    "Filtre non sauvegardé : rien n'a été enregistré".into());
+                            }
+                        }
+                    }
+                    Err(message)=>{
+                        // Nom à corriger (vide, trop long, doublon) :
+                        // rouvrir avec la saisie ; sinon (chaîne,
+                        // plafond) le nom n'y est pour rien.
+                        let name_issue=message.starts_with("Nom de filtre")
+                            || message.starts_with("Un filtre porte déjà");
+                        if name_issue {
+                            app.set_text_edit_label(message.into());
+                            app.set_text_edit_value(text.clone());
+                            app.set_text_edit_open(true);
+                        } else {
+                            *pending_saved_filter.borrow_mut()=None;
+                            app.set_notice(message.into());
+                        }
+                    }
+                }
+                return;
+            }
             if id=="lecture.aller_a" {
                 // « Aller à… » : secondes ou mm:ss, validé par le
                 // registre pur avant tout seek.
@@ -2377,6 +2715,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
+        // Annuler/Échap de la modale d'édition : un
+        // enregistrement de filtre en attente de nom est
+        // oublié, rien n'est enregistré en douce plus tard.
+        let editing_field=editing_field.clone();
+        let pending_saved_filter=pending_saved_filter.clone();
+        app.on_text_edit_cancelled(move || {
+            let id=editing_field.borrow().clone();
+            if id=="video.filtres_enregistres.enregistrer"
+                || id=="audio.filtres_enregistres.enregistrer" {
+                *pending_saved_filter.borrow_mut()=None;
+            }
+        });
+    }
+    {
         let player=player.clone(); let prefs=prefs.clone(); let weak=app.as_weak();
         let act=move |which:&str, app:&App| {
             let choice=pref_choice(&prefs.borrow(),which);
@@ -2415,6 +2767,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let aspect_lock_menu = aspect_lock.clone();
         let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
         let current_path_menu = current_path.clone();
+        let saved_filters_menu = saved_filters_store.clone();
         app.on_menu_family(move |fam| {
             let Some(app) = weak.upgrade() else { return };
             // Menu déjà ouvert : recliquer la famille ouverte
@@ -2461,6 +2814,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let (mut flip_h, mut flip_v, mut loop_ab, mut hide_secondary) =
                 (false, false, false, false);
             let mut delogo = false;
+            // Chaînes vf/af courantes (coches + enregistrer des
+            // filtres enregistrés) et présence libmpv.
+            let mut current_vf_chain: Option<String> = None;
+            let mut current_af_chain: Option<String> = None;
+            let libmpv_available = player.borrow().is_some();
             let mut secondary_idx = None;
             let mut sub_ids: Vec<i64> = Vec::new();
             let mut encoding = pandia_neuf::menus::SubtitleEncoding::Auto;
@@ -2561,7 +2919,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Some(270) => Rotation::Deg270,
                     _ => Rotation::Deg0,
                 };
+                current_af_chain = m.get_string("af");
                 if let Some(vf) = m.get_string("vf") {
+                    current_vf_chain = Some(vf.clone());
                     flip_h = vf.contains("hflip");
                     flip_v = vf.contains("vflip");
                     // Coche Delogo réelle : filtre delogo
@@ -2650,6 +3010,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             | Err(pandia_neuf::trash::DeleteRefusal::PathTooLong)
                     )
                 },
+                // Filtres enregistrés : listes du magasin,
+                // chaînes courantes seulement avec un média
+                // (à l'accueil, une chaîne de session traînante
+                // ne coche rien et ne s'enregistre pas).
+                saved_video_filters: saved_filters_menu.borrow()
+                    .list(FilterKind::Video).to_vec(),
+                saved_audio_filters: saved_filters_menu.borrow()
+                    .list(FilterKind::Audio).to_vec(),
+                current_vf_chain: if s_has_media { current_vf_chain } else { None },
+                current_af_chain: if s_has_media { current_af_chain } else { None },
+                libmpv_available,
                 ..Default::default()
             };
             // Bornes des ids dynamiques au moment du dispatch.
@@ -2687,6 +3058,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let delete_confirm = delete_confirm.clone();
         let crop_session = crop_session.clone();
         let delogo_session = delogo_session.clone();
+        let saved_filters_store = saved_filters_store.clone();
+        let pending_saved_filter = pending_saved_filter.clone();
         Rc::new(move |id: String| {
             let Some(app) = weak.upgrade() else { return };
             use pandia_neuf::actions::{
@@ -2778,6 +3151,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             (DynamicMenuKind::Rotation, DynamicParam::Slug(slug)) => {
                                 if let Some(v) = dynamic_mpv_value(kind, slug) {
                                     cmd(&["set", "video-rotate", v]);
+                                }
+                            }
+                            // Filtres enregistrés : l'entrée du
+                            // contexte de menu est revérifiée
+                            // exacte dans le magasin avant tout
+                            // effet (apply/delete_saved_filter).
+                            (DynamicMenuKind::FiltreVideoEnregistre, DynamicParam::Index(n))
+                            | (DynamicMenuKind::FiltreAudioEnregistre, DynamicParam::Index(n)) => {
+                                let filter_kind = if kind
+                                    == DynamicMenuKind::FiltreVideoEnregistre {
+                                    FilterKind::Video
+                                } else {
+                                    FilterKind::Audio
+                                };
+                                let snapshot = {
+                                    let ctx = menu_context.borrow();
+                                    let list = match filter_kind {
+                                        FilterKind::Video => &ctx.saved_video_filters,
+                                        FilterKind::Audio => &ctx.saved_audio_filters,
+                                    };
+                                    list.get(n - 1).cloned()
+                                };
+                                match snapshot {
+                                    Some(snapshot) => apply_saved_filter(
+                                        &app, &player, &saved_filters_store,
+                                        filter_kind, &snapshot,
+                                        state.borrow().has_media),
+                                    None => app.set_notice(
+                                        "Entrée hors de la liste actuelle".into()),
+                                }
+                            }
+                            (DynamicMenuKind::FiltreVideoSupprimer, DynamicParam::Index(n))
+                            | (DynamicMenuKind::FiltreAudioSupprimer, DynamicParam::Index(n)) => {
+                                let filter_kind = if kind
+                                    == DynamicMenuKind::FiltreVideoSupprimer {
+                                    FilterKind::Video
+                                } else {
+                                    FilterKind::Audio
+                                };
+                                let snapshot = {
+                                    let ctx = menu_context.borrow();
+                                    let list = match filter_kind {
+                                        FilterKind::Video => &ctx.saved_video_filters,
+                                        FilterKind::Audio => &ctx.saved_audio_filters,
+                                    };
+                                    list.get(n - 1).cloned()
+                                };
+                                match snapshot {
+                                    Some(snapshot) => delete_saved_filter(
+                                        &app, &saved_filters_store,
+                                        filter_kind, &snapshot),
+                                    None => app.set_notice(
+                                        "Entrée hors de la liste actuelle".into()),
                                 }
                             }
                             _ => app.set_notice("Entrée de menu invalide".into()),
@@ -3246,6 +3672,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "video.filtres" => {
                         app.set_panel(2); app.set_panel_tab(1); refresh();
                     }
+                    "video.filtres_enregistres.enregistrer" => {
+                        open_save_saved_filter(
+                            &app, &player, &saved_filters_store,
+                            &pending_saved_filter, &editing_field,
+                            FilterKind::Video,
+                            "video.filtres_enregistres.enregistrer",
+                            state.borrow().has_media);
+                    }
                     // Audio
                     "audio.panneau" => {
                         app.set_panel(2); app.set_panel_tab(2); refresh();
@@ -3300,6 +3734,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "audio.filtres" => {
                         app.set_panel(2); app.set_panel_tab(2); refresh();
+                    }
+                    "audio.filtres_enregistres.enregistrer" => {
+                        open_save_saved_filter(
+                            &app, &player, &saved_filters_store,
+                            &pending_saved_filter, &editing_field,
+                            FilterKind::Audio,
+                            "audio.filtres_enregistres.enregistrer",
+                            state.borrow().has_media);
                     }
                     // Sous-titres
                     "sous_titres.panneau" => {
@@ -4925,6 +5367,62 @@ mod tests {
         assert!(!main.contains("m.command(&[\"set\", \"vf\""),
                 "propriété vf encore utilisée");
     }
+
+    #[test]
+    fn filtres_enregistres_branches_et_modale_nom_inerte() {
+        // Filtres enregistrés : dispatch réel des quatre
+        // familles dynamiques et des deux « Enregistrer »,
+        // écriture af par commande comme vf, magasin relu
+        // au lancement, chaîne capturée au clic.
+        let main = include_str!("main.rs");
+        for requis in [
+            "DynamicMenuKind::FiltreVideoEnregistre",
+            "DynamicMenuKind::FiltreAudioEnregistre",
+            "DynamicMenuKind::FiltreVideoSupprimer",
+            "DynamicMenuKind::FiltreAudioSupprimer",
+            "\"video.filtres_enregistres.enregistrer\"",
+            "\"audio.filtres_enregistres.enregistrer\"",
+            "SavedFilters::load_from_report(&SavedFilters::file())",
+            "saved_filters_notice",
+            "m.command(&[\"af\", \"clr\", \"\"])",
+            "m.command(&[\"af\", \"set\", value])",
+            "apply_saved_filter(",
+            "delete_saved_filter(",
+            "open_save_saved_filter(",
+            "on_text_edit_cancelled",
+        ] {
+            assert!(main.contains(requis), "branchement filtre absent : {requis}");
+        }
+        assert!(!main.contains("m.command(&[\"set\", \"af\""),
+                "propriété af encore utilisée");
+        // Modale de saisie du nom = modale d'édition texte :
+        // même garde que rognage/delogo (leçon clics/Échap du
+        // 18 déc.) : FocusScope ancêtre capturant Échap/Tab,
+        // visible retardé après fondu, enabled gaté, jamais
+        // opacity 0 seule ; Annuler/Échap préviennent Rust
+        // pour oublier l'enregistrement en attente.
+        let ui = include_str!("../ui/app.slint");
+        let debut = ui.find("text-edit-fs := FocusScope").expect("capture édition");
+        let zone = &ui[debut..debut + 1200.min(ui.len() - debut)];
+        for requis in ["capture-key-pressed(event)",
+                       "if (!root.text-edit-open) { return reject; }",
+                       "visible: root.text-edit-shown;",
+                       "enabled: root.text-edit-open;",
+                       "event.text == Key.Escape",
+                       "root.text-edit-cancelled();",
+                       "return reject;"] {
+            assert!(zone.contains(requis),
+                    "modale édition non inerte/capture incomplète : {requis}");
+        }
+        let champ = ui.find("edit-input :=").expect("champ édition");
+        assert!(champ > debut, "champ édition hors capture");
+        for requis in ["text-edit-hide-timer",
+                       "if (!root.text-edit-open) { root.text-edit-shown = false; }",
+                       "callback text-edit-cancelled();"] {
+            assert!(ui.contains(requis), "garde édition absente : {requis}");
+        }
+    }
+
     #[test]
     fn survol_seek_libre_passe_par_changed_mouse_x() {
         // Régression vidéo du 17 déc. : bulle invisible au

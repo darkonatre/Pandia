@@ -208,6 +208,10 @@ export component App inherits Window {
     // fondu, enabled est déjà faux : aucun clic avalé.
     property <bool> crop-shown: false;
     property <bool> delogo-shown: false;
+    // Même visibilité retardée pour la modale d'édition
+    // texte (nom de filtre enregistré, Aller à, raccourcis) :
+    // fermée, elle ne doit ni dessiner ni avaler les clics.
+    property <bool> text-edit-shown: false;
     in-out property <bool> light-theme: false;
     in-out property <bool> show-title: true;
     in-out property <int> osc-position: 0;
@@ -249,7 +253,18 @@ export component App inherits Window {
     // MenuPanel).
     changed panel => { if (root.panel != 0) { panel-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } }
     changed url-open => { if (root.url-open) { if (root.has-media) { url-input2.focus(); } else { url-input.focus(); } } }
-    changed text-edit-open => { if (root.text-edit-open) { edit-input.focus(); edit-input.select-all(); } }
+    changed text-edit-open => {
+        if (root.text-edit-open) {
+            root.text-edit-shown = true;
+            edit-input.focus();
+            edit-input.select-all();
+            // Re-focus différé d'une frame, comme rognage/delogo :
+            // visible vient de basculer.
+            modal-focus-timer.running = true;
+        } else {
+            text-edit-hide-timer.running = true;
+        }
+    }
     // Confirmation corbeille rouverte : focus revenu sur
     // Annuler, jamais celui laissé par la fois précédente
     // (main.rs remet aussi son état pur à zéro).
@@ -325,6 +340,9 @@ export component App inherits Window {
             } else if (root.delogo-open) {
                 delogo-x-input.focus();
                 delogo-x-input.select-all();
+            } else if (root.text-edit-open) {
+                edit-input.focus();
+                edit-input.select-all();
             }
         }
     }
@@ -345,6 +363,14 @@ export component App inherits Window {
         triggered => {
             self.running = false;
             if (!root.delogo-open) { root.delogo-shown = false; }
+        }
+    }
+    text-edit-hide-timer := Timer {
+        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (!root.text-edit-open) { root.text-edit-shown = false; }
         }
     }
 
@@ -375,6 +401,7 @@ export component App inherits Window {
     callback menu-scrolled(int, float);
     callback close-panel();
     callback text-edit-accepted(string);
+    callback text-edit-cancelled();
     callback delete-confirmed();
     callback delete-cancelled();
     // Touche normalisée + Maj + Ctrl/Alt/Meta -> 0 rester
@@ -474,6 +501,7 @@ export component App inherits Window {
             }
             if (root.text-edit-open || root.url-open) {
                 if (event.text == Key.Escape) {
+                    if (root.text-edit-open) { root.text-edit-cancelled(); }
                     root.text-edit-open = false; root.url-open = false;
                     fs.focus(); return accept;
                 }
@@ -1345,6 +1373,30 @@ export component App inherits Window {
                     TouchArea { enabled: root.has-media && root.url-open; clicked => { root.url-open = false; root.open-url(url-input2.text); fs.focus(); } } } }
         }
     }
+    // Modale d'édition texte : même garde que rognage/delogo
+    // (leçon clics du 18 déc.) — FocusScope ancêtre du champ,
+    // capture Échap/Tab avant le champ focalisé, fermée =
+    // visible faux après le fondu + enabled faux, jamais
+    // opacity 0 seule. Tab reste dans le champ unique,
+    // aucun raccourci lecteur ne traverse la modale.
+    text-edit-fs := FocusScope {
+        width: parent.width; height: parent.height;
+        visible: root.text-edit-shown;
+        enabled: root.text-edit-open;
+        capture-key-pressed(event) => {
+            if (!root.text-edit-open) { return reject; }
+            if (event.text == Key.Escape) {
+                root.text-edit-open = false;
+                root.text-edit-cancelled();
+                fs.focus();
+                return accept;
+            }
+            if (event.text == Key.Tab || event.text == Key.Backtab) {
+                edit-input.focus();
+                return accept;
+            }
+            return reject;
+        }
     Rectangle {
         opacity: root.text-edit-open ? 1 : 0;
         animate opacity { duration: root.controls-dur; easing: ease-in-out; }
@@ -1358,20 +1410,21 @@ export component App inherits Window {
                         // Hors fs : Échap sur le champ (voir rognage).
                         key-pressed(event) => {
                             if (event.text == Key.Escape) {
-                                root.text-edit-open = false; fs.focus();
+                                root.text-edit-open = false; root.text-edit-cancelled(); fs.focus();
                                 return accept;
                             }
                             return reject;
                         }
-                        accepted => { root.text-edit-open = false; root.text-edit-accepted(self.text); fs.focus(); } } } }
+                        accepted => { root.text-edit-open = false; root.text-edit-accepted(self.text); if (!root.text-edit-open) { fs.focus(); } } } } }
             HorizontalLayout { alignment: center; spacing: 10px;
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #ffffff14;
                     Text { text: "Annuler"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
-                    TouchArea { enabled: root.text-edit-open; clicked => { root.text-edit-open = false; fs.focus(); } } }
+                    TouchArea { enabled: root.text-edit-open; clicked => { root.text-edit-open = false; root.text-edit-cancelled(); fs.focus(); } } }
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #3b9bff;
                     Text { text: "Valider"; color: white; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-                    TouchArea { enabled: root.text-edit-open; clicked => { root.text-edit-open = false; root.text-edit-accepted(edit-input.text); fs.focus(); } } } }
+                    TouchArea { enabled: root.text-edit-open; clicked => { root.text-edit-open = false; root.text-edit-accepted(edit-input.text); if (!root.text-edit-open) { fs.focus(); } } } } }
         }
+    }
     }
     // Confirmation corbeille : au-dessus de tout, fond
     // bloquant, fondu 200 ms comme les autres modales

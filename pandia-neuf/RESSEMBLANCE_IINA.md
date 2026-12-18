@@ -232,3 +232,30 @@ lecture :
   = 6 800/100 ≈ 68,0, annoncé **≈ 68 %**. La moitié
   restante du delogo attend l'audit conseil puis le test
   chez Redouane ; rien d'autre n'est regonflé.
+- 18 déc. 2026, correctif clics overlay invisible +
+  delogo prouvés chez Redouane comptés à pleine valeur +
+  Vidéo/Audio > Filtres enregistrés locaux (enregistrer
+  la chaîne `vf`/`af` courante sous un nom, appliquer en
+  remplacement de chaîne entière vérifié avec retour
+  arrière, supprimer en sous-cascade, persistance
+  atomique `saved-filters.txt`, filtres sources dangereux
+  refusés à la relecture/enregistrement/application) :
+  **≈ 69 %**. Recalcul sans gonfler, à partir des
+  catégories précédentes (visuel 60, menus 82,
+  fonctions 85, animations 82, sidebars/réglages 60,
+  musique/mini 40, lancement 45 ; total ≈ 68,0) :
+  delogo prouvé, moitié restante menus +1 et fonctions
+  +1 (+0,35) ; correctif clics prouvé, robustesse sans
+  point en attente (le compter en plus doublerait le
+  delogo) ; filtres enregistrés non prouvés PC, gain
+  plein estimé +2 menus et +2 fonctions (deux
+  sous-menus, enregistrer/appliquer/supprimer, pas plus)
+  compté à moitié, soit menus +1 et fonctions +1
+  (+0,35). Catégories : visuel 60, menus 82+1+1 = 84,
+  fonctions 85+1+1 = 87, animations 82,
+  sidebars/réglages 60, musique/mini 40, lancement 45.
+  Détail pondéré : 60×25 + 84×15 + 87×20 + 82×10 +
+  60×15 + 40×5 + 45×10 = 6 870/100 ≈ 68,7, annoncé
+  **≈ 69 %**. La moitié restante des filtres enregistrés
+  attend l'audit conseil puis le test chez Redouane ;
+  rien d'autre n'est regonflé.

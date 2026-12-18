@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — filtres enregistrés 9,0/10 poussés pour test, 18 décembre 2026 14 h 57
+
+- **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 69 %.**
+- Correctif clics + Delogo prouvés chez Redouane le 18 décembre vers 14 h 37–14 h 40 (clic gauche revenu, Delogo Appliquer OK, « ok c'est bon on passe à la suite »).
+- Vidéo/Audio > Filtres enregistrés façon IINA : enregistrer les filtres actuels sous un nom, les réappliquer en un clic depuis le menu (coché quand c'est celui en cours), les supprimer ; choix gardé après fermeture ; Échap pendant la saisie du nom annule sans rien enregistrer, clics vivants après (leçon du bug delogo). Défauts corrigés : retour arrière seulement annoncé si prouvé par relecture, filtres chargeant un fichier externe refusés même déguisés, relecture du fichier de filtres jamais silencieuse.
+- **324 tests verts, contrôle Windows OK. Preuve PC en attente.** Push autorisé 18 décembre 14 h 57, tête avant `6be1ebcfd7904e6e0c62637ebd63b7efcaaf912b` vérifiée. Ancien intact, aucune suppression. Test : vidéo, Vidéo > Pivoter > Horizontalement, puis Vidéo > Filtres vidéos enregistrés > Enregistrer les filtres actuels…, taper « Miroir test », Valider ; décocher le miroir, rouvrir le sous-menu, cliquer « Miroir test », image inversée et coche au retour dans le menu.
+
 ## Lecteur neuf — correctif clics morts 9,0/10 poussé pour test, 18 décembre 2026 14 h 27
 
 - **Note du morceau : 9,0/10** (conseil après corrections réelles, aucun bloquant). **Ressemblance globale IINA : environ 68 %** (inchangée, réparation du morceau Delogo déjà compté).

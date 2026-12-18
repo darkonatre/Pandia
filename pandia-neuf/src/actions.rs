@@ -152,6 +152,10 @@ pub enum DynamicMenuKind {
     FormatImage,
     Rognage,
     Rotation,
+    FiltreVideoEnregistre,
+    FiltreAudioEnregistre,
+    FiltreVideoSupprimer,
+    FiltreAudioSupprimer,
 }
 
 impl DynamicMenuKind {
@@ -167,6 +171,13 @@ impl DynamicMenuKind {
         DynamicMenuKind::FormatImage,
         DynamicMenuKind::Rognage,
         DynamicMenuKind::Rotation,
+        // Suppression avant application : son préfixe
+        // prolonge celui d'application
+        // (`…filtres_enregistres.supprimer.N`).
+        DynamicMenuKind::FiltreVideoSupprimer,
+        DynamicMenuKind::FiltreAudioSupprimer,
+        DynamicMenuKind::FiltreVideoEnregistre,
+        DynamicMenuKind::FiltreAudioEnregistre,
     ];
 
     /// Préfixe d'id, point final compris (`audio.piste.` + `2`).
@@ -183,6 +194,14 @@ impl DynamicMenuKind {
             DynamicMenuKind::FormatImage => "video.format.",
             DynamicMenuKind::Rognage => "video.rognage.",
             DynamicMenuKind::Rotation => "video.rotation.",
+            DynamicMenuKind::FiltreVideoEnregistre => "video.filtres_enregistres.",
+            DynamicMenuKind::FiltreAudioEnregistre => "audio.filtres_enregistres.",
+            DynamicMenuKind::FiltreVideoSupprimer => {
+                "video.filtres_enregistres.supprimer."
+            }
+            DynamicMenuKind::FiltreAudioSupprimer => {
+                "audio.filtres_enregistres.supprimer."
+            }
         }
     }
 
@@ -208,6 +227,8 @@ pub struct MenuCounts {
     pub pistes_audio: usize,
     pub peripheriques_audio: usize,
     pub pistes_sous_titres: usize,
+    pub filtres_video_enregistres: usize,
+    pub filtres_audio_enregistres: usize,
 }
 
 impl MenuCounts {
@@ -220,6 +241,8 @@ impl MenuCounts {
             pistes_audio: ctx.audio_track_count,
             peripheriques_audio: ctx.audio_devices.len(),
             pistes_sous_titres: ctx.subtitle_track_count,
+            filtres_video_enregistres: ctx.saved_video_filters.len(),
+            filtres_audio_enregistres: ctx.saved_audio_filters.len(),
         }
     }
 
@@ -233,6 +256,14 @@ impl MenuCounts {
             DynamicMenuKind::PeripheriqueAudio => self.peripheriques_audio,
             DynamicMenuKind::PisteSousTitres | DynamicMenuKind::PisteSecondaire => {
                 self.pistes_sous_titres
+            }
+            DynamicMenuKind::FiltreVideoEnregistre
+            | DynamicMenuKind::FiltreVideoSupprimer => {
+                self.filtres_video_enregistres
+            }
+            DynamicMenuKind::FiltreAudioEnregistre
+            | DynamicMenuKind::FiltreAudioSupprimer => {
+                self.filtres_audio_enregistres
             }
             DynamicMenuKind::FormatImage
             | DynamicMenuKind::Rognage
@@ -316,15 +347,23 @@ pub fn parse_dynamic(id: &str) -> Option<(DynamicMenuKind, DynamicParam)> {
                 || !param.bytes().all(|b| b.is_ascii_digit())
                 || (param.len() > 1 && param.starts_with('0'))
             {
-                return None;
+                // Pas un indice : peut-être un id statique
+                // (`…filtres_enregistres.enregistrer`) ou un
+                // préfixe plus long (`…supprimer.N`) — on
+                // continue au lieu de conclure inconnu.
+                continue;
             }
-            let index: usize = param.parse().ok()?;
+            let Ok(index) = param.parse::<usize>() else {
+                continue;
+            };
             if index == 0 {
-                return None;
+                continue;
             }
             return Some((*kind, DynamicParam::Index(index)));
         }
-        let slug = slug_set(*kind).iter().find(|s| **s == param)?;
+        let Some(slug) = slug_set(*kind).iter().find(|s| **s == param) else {
+            continue;
+        };
         return Some((*kind, DynamicParam::Slug(slug)));
     }
     None
@@ -360,6 +399,7 @@ pub const MENU_BRANCHEES: &[(&str, Option<&str>)] = &[
     ("audio.delai_plus_0_5", None),
     ("audio.delai_reinitialiser", None),
     ("audio.filtres", Some("Maj+Ctrl+G")),
+    ("audio.filtres_enregistres.enregistrer", None),
     ("audio.muet", None),
     ("audio.panneau", None),
     ("audio.peripherique.defaut", None),
@@ -436,6 +476,7 @@ pub const MENU_BRANCHEES: &[(&str, Option<&str>)] = &[
     ("video.delogo", None),
     ("video.desentrelacer", None),
     ("video.filtres", Some("Maj+Ctrl+F")),
+    ("video.filtres_enregistres.enregistrer", None),
     ("video.flotter", None),
     ("video.mode_musique", None),
     ("video.panneau", None),
@@ -462,7 +503,7 @@ const RAISON_MACOS: &str = "Fonction propre à macOS, sans équivalent Windows i
 const RAISON_EN_LIGNE: &str =
     "Sous-titres en ligne hors périmètre par défaut : seulement sur demande explicite";
 const RAISON_FILTRES_ENREGISTRES: &str =
-    "Aucun filtre enregistré et pas de gestion de filtres enregistrés pour le moment";
+    "Aucun filtre enregistré pour le moment : enregistre les filtres actuels d'abord";
 
 /// Feuilles grisées honnêtement, jamais activables :
 /// (id, raison, raccourci affiché attendu).
@@ -509,6 +550,8 @@ pub const MENU_GRISEES: &[(&str, &str, Option<&str>)] = &[
 
 /// Parents qui ouvrent un sous-menu (cascade, jamais dispatchés).
 pub const MENU_PARENTS_CASCADE: &[&str] = &[
+    "audio.filtres_enregistres",
+    "audio.filtres_enregistres.supprimer",
     "audio.peripherique",
     "audio.piste",
     "fichier.recent",
@@ -517,6 +560,8 @@ pub const MENU_PARENTS_CASCADE: &[&str] = &[
     "sous_titres.encodage",
     "sous_titres.piste",
     "sous_titres.secondaire",
+    "video.filtres_enregistres",
+    "video.filtres_enregistres.supprimer",
     "video.format",
     "video.piste",
     "video.pivoter",
@@ -527,13 +572,11 @@ pub const MENU_PARENTS_CASCADE: &[&str] = &[
 /// Parents grisés honnêtement : (id, raison). Leur sous-menu ne
 /// contient que des feuilles grisées.
 pub const MENU_PARENTS_GRISES: &[(&str, &str)] = &[
-    ("audio.filtres_enregistres", RAISON_FILTRES_ENREGISTRES),
     ("edition.parole", RAISON_EDITION),
     ("edition.transformations", RAISON_EDITION),
     ("pandia.services", RAISON_MACOS),
     ("plugin.outil_developpeur", RAISON_PLUGIN),
     ("sous_titres.chercher_en_ligne_sur", RAISON_EN_LIGNE),
-    ("video.filtres_enregistres", RAISON_FILTRES_ENREGISTRES),
 ];
 
 /// Classe un id de menu. `None` = id inconnu du registre (ne doit
@@ -686,6 +729,23 @@ mod menu_registry_tests {
             audio_device_selection:
                 crate::audio_devices::AudioDeviceSelection::Device(1),
             can_delete_current_file: true,
+            saved_video_filters: vec![
+                crate::saved_filters::SavedFilter {
+                    name: "Miroir".into(),
+                    chain: "hflip".into(),
+                },
+                crate::saved_filters::SavedFilter {
+                    name: "Double".into(),
+                    chain: "hflip,vflip".into(),
+                },
+            ],
+            saved_audio_filters: vec![crate::saved_filters::SavedFilter {
+                name: "Nuit".into(),
+                chain: "dynaudnorm".into(),
+            }],
+            current_vf_chain: Some("hflip".into()),
+            current_af_chain: Some("dynaudnorm".into()),
+            libmpv_available: true,
         }
     }
 
@@ -765,6 +825,13 @@ mod menu_registry_tests {
             (
                 "panneau_sous_titres",
                 MenuContext { sidebar: Sidebar::Subtitles, ..p.clone() },
+            ),
+            // Filtres enregistrés sans média : appliquer et
+            // enregistrer grisés, supprimer (local) actif,
+            // parents cascade ouverts sur la liste réelle.
+            (
+                "filtres_sans_media",
+                MenuContext { has_media: false, ..p.clone() },
             ),
             // Vidéo hors mode musique : seul contexte où le
             // verrou d'aspect est activable (le contexte
@@ -898,6 +965,8 @@ mod menu_registry_tests {
             pistes_audio: 2,
             peripheriques_audio: 2,
             pistes_sous_titres: 2,
+            filtres_video_enregistres: 2,
+            filtres_audio_enregistres: 1,
         };
         // Bornes incluses acceptées.
         for id in [
@@ -915,6 +984,10 @@ mod menu_registry_tests {
             "video.rognage.aucun",
             "video.rognage.16_9",
             "video.rotation.270",
+            "video.filtres_enregistres.2",
+            "audio.filtres_enregistres.1",
+            "video.filtres_enregistres.supprimer.2",
+            "audio.filtres_enregistres.supprimer.1",
         ] {
             assert!(validate_dynamic(id, &counts).is_ok(), "devrait valider : {id}");
         }
@@ -928,6 +1001,10 @@ mod menu_registry_tests {
             "audio.peripherique.3",
             "sous_titres.piste.3",
             "sous_titres.secondaire.3",
+            "video.filtres_enregistres.3",
+            "audio.filtres_enregistres.2",
+            "video.filtres_enregistres.supprimer.3",
+            "audio.filtres_enregistres.supprimer.2",
         ] {
             assert!(validate_dynamic(id, &counts).is_err(), "hors bornes accepté : {id}");
             // Classé dynamique, mais jamais dispatché sans validation.
@@ -966,9 +1043,31 @@ mod menu_registry_tests {
             "sous_titres.piste.aucune",
             "sous_titres.secondaire.aucune",
             "video.rognage.personnalise",
+            "video.filtres_enregistres.aucun",
+            "video.filtres_enregistres.enregistrer",
+            "audio.filtres_enregistres.aucun",
+            "audio.filtres_enregistres.enregistrer",
+            "video.filtres_enregistres.supprimer",
+            "audio.filtres_enregistres.supprimer",
         ] {
             assert_eq!(parse_dynamic(id), None, "{id}");
         }
+        // Le préfixe long de suppression gagne sur celui
+        // d'application, jamais l'inverse.
+        assert_eq!(
+            parse_dynamic("video.filtres_enregistres.supprimer.1"),
+            Some((
+                DynamicMenuKind::FiltreVideoSupprimer,
+                DynamicParam::Index(1)
+            ))
+        );
+        assert_eq!(
+            parse_dynamic("audio.filtres_enregistres.1"),
+            Some((
+                DynamicMenuKind::FiltreAudioEnregistre,
+                DynamicParam::Index(1)
+            ))
+        );
         // Valeurs mpv des slugs.
         assert_eq!(
             dynamic_mpv_value(DynamicMenuKind::FormatImage, "16_9"),

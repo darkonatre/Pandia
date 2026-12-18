@@ -1252,3 +1252,154 @@ libmpv (les % de l'éditeur, eux, se réinterprètent à la
 réouverture). Coordonnées dans l'image source codée :
 combinaisons anamorphique/rotation/miroir/rognage non
 prouvées.
+
+## Morceau filtres enregistrés (18 déc. 2026, local)
+
+Vidéo > Filtres vidéos enregistrés et Audio > Filtres
+audio enregistrés réels, façon IINA (avant : parents
+grisés « aucun filtre ») : liste des filtres enregistrés
+cochée seulement si la chaîne `vf`/`af` courante relue de
+libmpv est exactement la chaîne enregistrée, séparateur,
+« Enregistrer les filtres actuels… » (activable seulement
+avec un média, libmpv et une chaîne non vide), et
+sous-cascade « Supprimer un filtre enregistré » quand la
+liste n'est pas vide. Liste vide = placeholder grisé
+honnête. Sans média ou sans libmpv, appliquer/enregistrer
+sont grisés ; supprimer, geste local, reste possible même
+à l'accueil. Registre actions.rs à jour (ids dynamiques
+`.N` appliquer/supprimer bornés par les compteurs réels
+du contexte, parents cascade, inventaire zéro action
+morte) ; bleu Pandia `#3b9bff` et panda détouré inchangés,
+aucun push, ancien Pandia intact.
+
+Enregistrer capture la chaîne libmpv au clic, puis demande
+le nom par la modale d'édition texte existante, durcie
+selon la leçon clics/Échap du 18 déc. (FocusScope ancêtre
+capturant Échap/Tab avant le champ, `visible` retardé
+après le fondu de sortie + `enabled` gaté, jamais opacity
+0 seule ; Annuler/Échap oublient l'enregistrement en
+attente). Nom validé : non vide, 64 caractères maximum,
+sans caractères de contrôle ni marques de direction.
+Doublon de nom (insensible à la casse, par type) = refus
+clair avec modale rouverte saisie gardée, jamais de
+remplacement silencieux : supprimer l'ancien ou choisir
+un autre nom. Persistance atomique séparée
+(`saved-filters.txt`, temp + fsync + rename comme
+`track-choices.txt`), relue au lancement, lignes
+corrompues rejetées une à une sans crash, plafonds
+64 filtres par type et chaîne de 2 048 caractères.
+
+Sécurité : le fichier est une donnée non fiable, chaque
+chaîne est revalidée à la relecture, à l'enregistrement
+et à l'application. Les filtres sources qui chargent un
+fichier ou un flux arbitraire sont refusés partout
+(`movie=`, `amovie=`, `lavfi=[movie=…]`, `subtitles=`,
+`textfile=`/`fontfile=`, paramètres `file=`/`filename=`…,
+URL `://`, normalisation casse/blancs/échappements) :
+une chaîne enregistrée ne devient jamais un vecteur de
+lecture de fichier. Liste de refus, pas un bac à sable,
+même prudence que les options mpv libres (panels.rs) ;
+un texte légitime contenant « movie= » est refusé aussi,
+prix assumé. Le retour arrière ne réenvoie jamais une
+chaîne précédente dangereuse.
+
+Appliquer remplace la chaîne entière, façon IINA, par la
+commande mpv `vf set`/`vf clr ""` ou `af set`/`af clr ""`
+(jamais la propriété) : miroirs/delogo côté vidéo,
+égaliseur/normalisation gérés (`@pandia-eq`/
+`@pandia-normalize`) côté audio sont remplacés aussi, et
+la notice le dit, jamais en silence. Entrée du menu
+revérifiée exacte dans le magasin avant effet (liste
+changée = rien appliqué), chaîne précédente relue,
+application vérifiée par relecture, refus libmpv =
+retour arrière vérifié ou échec dit explicitement.
+Supprimer retire du magasin, persiste, prévient, et ne
+change pas la chaîne en cours ; échec de sauvegarde =
+magasin restauré, notice claire, dans les deux sens.
+
+322 tests verts (308 bibliothèque + 14 binaire ;
+10 nouveaux : 8 sur le module pur `src/saved_filters.rs`
+— noms, bornes, chaînes dangereuses, doublons/plafond,
+suppression exacte, aller-retour fichier et corruption,
+coche exacte, application/retour arrière simulés —,
+1 sur les menus, 1 garde branchement + modale inerte
+dans le binaire), 0 warning, `cargo check --target
+x86_64-pc-windows-gnu --all-targets` OK.
+
+Depuis le morceau précédent, prouvés chez Redouane et
+donc comptés à pleine valeur dans la grille : correctif
+clics overlay invisible (robustesse, aucun point en
+attente dessus : le compter en plus doublerait le delogo)
+et delogo (moitié restante menus +1, fonctions +1). Ce
+morceau filtres enregistrés, lui, n'est pas encore prouvé
+sur son PC : gain plein estimé +2 menus et +2 fonctions
+(deux sous-menus, enregistrer/appliquer/supprimer)
+compté à moitié, soit menus +1 et fonctions +1.
+Ressemblance globale ≈ 69 % (calcul détaillé dans
+`RESSEMBLANCE_IINA.md`).
+
+Limites honnêtes : non prouvé sur le PC de Redouane
+(cascade à trois niveaux, modale de nom, application
+`vf`/`af` sous Windows). La coche exige l'égalité exacte :
+si libmpv normalise une chaîne relue différemment de la
+forme enregistrée, pas de coche, même si le filtre est
+équivalent. Appliquer un filtre audio enregistré remplace
+l'égaliseur/normalisation en cours, mais changer ensuite
+un Réglage réécrira la chaîne `af` gérée (panels.rs), et
+les réglages rapides peuvent réécrire `vf`/`af` : le
+filtre enregistré reste dans la liste, réapplicable en un
+clic. Pas de renommage ni de réordonnancement, pas
+d'export/import ; nom refusé = modale rouverte, mais
+chaîne/plafond/sauvegarde refusés ferment la saisie avec
+notice. Un filtre vidéo reste applicable en audio seul
+(libmpv juge, refus = retour arrière + notice).
+
+Corrections audit du morceau filtres enregistrés
+(18 déc. 2026, local, aucun push) : (1) Retour arrière
+strict — `apply_chain` n'annonce `RefusedRolledBack` que
+si la commande de retour est acceptée ET la relecture
+redonne exactement la précédente ; retour refusé avec
+relecture conforme = `RefusedRollbackFailed` (état non
+prouvé, notice claire). Cible vide acceptée + relecture
+vide = effacement `Applied`, plus un faux refus suivi
+d'un retour arrière. (2) `lavfi` refusé comme segment
+entier, même graphe innocent (`lavfi=[scale=…]` n'est
+plus enregistrable : son langage peut embarquer
+`movie=`), y compris `@libellé:lavfi`, `!lavfi` et
+imbriqué en paramètre ; protocoles sans `://` refusés
+dans la forme normalisée (`file:`, `pipe:`, `concat:`,
+`data:`, `fd:`, `crypto:`). Faux positifs assumés et
+documentés : un paramètre légitime contenant un de ces
+motifs (texte affiché…) est refusé par prudence.
+Homoglyphes/`%XX` non couverts : libmpv ne les décode
+pas en noms de filtres ni en protocoles. (3) Fichier
+temporaire de sauvegarde unique : pid + compteur
+atomique + nanosecondes système (avant : pid seul, deux
+instances pouvaient se marcher dessus). (4) Relecture
+plus jamais silencieuse : lignes rejetées comptées
+(corrompues, doublons, plafond, dangereuses), en-tête
+inconnu, fichier trop gros ou illisible remontent en
+notice affichée une fois au lancement (accueil ou OSD,
+complétant une éventuelle notice libmpv sans l'écraser)
+en plus du journal ; fichier absent/vide = aucune
+notice, démarrage jamais bloqué, filtres valides gardés.
+324 tests verts (310 bibliothèque + 14 binaire ;
+2 nouveaux : notice de relecture, nom temporaire
+unique ; cas ajoutés aux tests existants : retour
+refusé, cible vide, `lavfi`, protocoles, rejets comptés),
+0 warning, `cargo check --target
+x86_64-pc-windows-gnu --all-targets` OK. Aucune note
+revendiquée pour ces corrections. Limites restantes :
+liste de refus, pas un bac à sable ; `lavfi` innocent
+perdu ; notice de lancement effacée après ~3 s comme
+les autres (journal en trace durable) ; toujours non
+prouvé sur le PC de Redouane.
+
+Audit conseil morceau filtres enregistrés (18 déc. 2026) :
+tours sous le seuil corrigés réellement (retour arrière
+strict, lavfi/protocoles refusés, temporaire unique,
+relecture signalée), re-notation sur code complet
+Gemini 9 · OpenRouter 9 · Groq aspects 8–10, aucun
+bloquant (Cohere 404, rôles transférés).
+Note du morceau : 9,0/10. Ressemblance globale ≈ 69 %.
+Aucun push, à prouver chez Redouane.

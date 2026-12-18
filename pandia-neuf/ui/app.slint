@@ -230,6 +230,13 @@ export component App inherits Window {
     in-out property <bool> light-theme: false;
     in-out property <bool> show-title: true;
     in-out property <int> osc-position: 0;
+    // Positions OSC façon IINA : 0 flottante (auto-masquée),
+    // 1 dockée bas et 2 dockée haut (pleine largeur, toujours
+    // visibles dès qu'un média est là, cahier §2). Toute
+    // autre valeur retombe en flottante, jamais en barre
+    // invisible aux zones actives.
+    property <bool> osc-docked: root.osc-position == 1 || root.osc-position == 2;
+    property <bool> osc-shown: root.osc-visible || root.osc-docked;
     in-out property <bool> hide-cursor: true;
     in-out property <bool> lang-en: false;
     // Aperçu de seek façon IINA : heure + chapitre au survol.
@@ -589,7 +596,7 @@ export component App inherits Window {
                 height: 68px;
                 spacing: 14px;
                 Image {
-                    source: @image-url("../../rust/assets/panda_transparent.png");
+                    source: @image-url("../assets/panda.png");
                     width: 68px; height: 68px;
                     image-fit: contain;
                 }
@@ -717,7 +724,7 @@ export component App inherits Window {
         VerticalLayout {
             alignment: center; spacing: 16px;
             HorizontalLayout { alignment: center;
-                Image { source: @image-url("../../rust/assets/panda_transparent.png");
+                Image { source: @image-url("../assets/panda.png");
                         width: 260px; height: 260px; image-fit: contain; } }
             Text { text: root.media-title; font-size: 14px; font-weight: 700; color: white;
                    horizontal-alignment: center; overflow: elide; }
@@ -746,7 +753,7 @@ export component App inherits Window {
         width: parent.width;
         height: 40px * root.k;
         background: #10141c99;
-        opacity: root.has-media && root.show-title && root.osc-visible ? 1 : 0;
+        opacity: root.has-media && root.show-title && (root.osc-visible || root.osc-position == 2) ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         // Zone titre active : mouvement = réveil OSC (le bord
         // haut ne doit pas être une zone morte), clic/double-clic/
@@ -781,20 +788,31 @@ export component App inherits Window {
         }
     }
 
-    // Barre OSC flottante : cible 460 × k, rayon 12, bas 10 %.
+    // Barre OSC : flottante cible 460 × k, rayon 12, bas
+    // 10 %, auto-masquée ; dockée bas/haut pleine largeur
+    // de la zone vidéo, rayon 0, fond plus opaque, toujours
+    // visible (haut : collée sous le titre fin 40 × k et
+    // la barre de menus Pandia 28 × k qui le suit, sinon
+    // les menus recouvriraient la rangée transport ; titre
+    // et menus alors permanents, sinon trou de 68 × k
+    // au-dessus de la barre quand ils s'auto-masquent).
+    // Sidebar ouverte : la dockée se resserre à la zone
+    // vidéo restante, la sidebar ne la recouvre pas
+    // (cahier §5). Les deux rangées sont conservées en
+    // docké (rangée unique IINA = écart assumé, README).
     Rectangle {
-        width: min(460px * root.k, parent.width - 32px);
+        width: root.osc-docked ? parent.width - (root.panel != 0 ? min(root.sidebar-w * 1px * root.k, parent.width * 0.9) : 0px) : min(460px * root.k, parent.width - 32px);
         height: 67px * root.k;
-        x: (parent.width - self.width) / 2;
-        y: root.osc-position == 2 ? 76px * root.k : root.osc-position == 1 ? parent.height - self.height - 12px * root.k : parent.height * 0.9 - self.height;
-        border-radius: 12px * root.k;
-        background: #10141cc7;
+        x: root.osc-docked ? 0px : (parent.width - self.width) / 2;
+        y: root.osc-position == 2 ? 68px * root.k : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;
+        border-radius: root.osc-docked ? 0px : 12px * root.k;
+        background: root.osc-docked ? #10141cf2 : #10141cc7;
         border-width: 1px;
         border-color: #ffffff2e;
-        opacity: root.has-media && root.osc-visible ? 1 : 0;
+        opacity: root.has-media && root.osc-shown ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         TouchArea {
-            enabled: root.has-media && root.osc-visible;
+            enabled: root.has-media && root.osc-shown;
             moved => { root.pointer-activity(); }
             changed mouse-x => { root.pointer-activity(); }
             changed mouse-y => { root.pointer-activity(); }
@@ -847,7 +865,7 @@ export component App inherits Window {
                         background: white;
                     }
                     vol-touch := TouchArea {
-                        enabled: root.has-media && root.osc-visible;
+                        enabled: root.has-media && root.osc-shown;
                         clicked => {
                             root.set-volume(max(0, min(130, self.mouse-x / self.width * 100)));
                         }
@@ -881,7 +899,7 @@ export component App inherits Window {
                         commands: "M 3 1 L 6 1 L 6 13 L 3 13 Z M 20 1 L 8 7 L 20 13 Z";
                     }
                     back-touch := TouchArea {
-                        enabled: root.has-media && root.osc-visible; clicked => { root.key-action("prev"); } }
+                        enabled: root.has-media && root.osc-shown; clicked => { root.key-action("prev"); } }
                 }
                 Rectangle {
                     width: 24px * root.k;
@@ -912,7 +930,7 @@ export component App inherits Window {
                         border-radius: 1px; background: white;
                     }
                     play-touch := TouchArea {
-                        enabled: root.has-media && root.osc-visible; clicked => { fs.focus(); root.toggle-pause(); } }
+                        enabled: root.has-media && root.osc-shown; clicked => { fs.focus(); root.toggle-pause(); } }
                 }
                 Rectangle {
                     width: 24px * root.k;
@@ -927,7 +945,7 @@ export component App inherits Window {
                         commands: "M 2 1 L 14 7 L 2 13 Z M 16 1 L 19 1 L 19 13 L 16 13 Z";
                     }
                     fwd-touch := TouchArea {
-                        enabled: root.has-media && root.osc-visible; clicked => { root.key-action("next"); } }
+                        enabled: root.has-media && root.osc-shown; clicked => { root.key-action("next"); } }
                 }
             }
 
@@ -958,7 +976,7 @@ export component App inherits Window {
                         }
                     }
                     pip-touch := TouchArea {
-                        enabled: root.has-media && root.osc-visible; clicked => { root.tool-clicked("pip"); } }
+                        enabled: root.has-media && root.osc-shown; clicked => { root.tool-clicked("pip"); } }
                 }
                 Rectangle {
                     width: 24px * root.k; height: parent.height;
@@ -973,7 +991,7 @@ export component App inherits Window {
                         commands: "M 1 2 L 15 2 M 1 7 L 15 7 M 1 12 L 9 12";
                     }
                     list-touch := TouchArea {
-                        enabled: root.has-media && root.osc-visible; clicked => { root.tool-clicked("playlist"); } }
+                        enabled: root.has-media && root.osc-shown; clicked => { root.tool-clicked("playlist"); } }
                 }
                 Rectangle {
                     width: 24px * root.k; height: parent.height;
@@ -995,7 +1013,7 @@ export component App inherits Window {
                         border-radius: 3.5px * root.k;
                     }
                     gear-touch := TouchArea {
-                        enabled: root.has-media && root.osc-visible; clicked => { root.tool-clicked("quick"); } }
+                        enabled: root.has-media && root.osc-shown; clicked => { root.tool-clicked("quick"); } }
                 }
                 Rectangle {
                     width: 24px * root.k; height: parent.height;
@@ -1010,7 +1028,7 @@ export component App inherits Window {
                         commands: "M 1 6 L 1 1 L 6 1 M 10 1 L 15 1 L 15 6 M 15 10 L 15 15 L 10 15 M 6 15 L 1 15 L 1 10";
                     }
                     fs-touch := TouchArea {
-                        enabled: root.has-media && root.osc-visible; clicked => { root.toggle-fullscreen(); } }
+                        enabled: root.has-media && root.osc-shown; clicked => { root.toggle-fullscreen(); } }
                 }
             }
         }
@@ -1074,7 +1092,7 @@ export component App inherits Window {
                     background: white;
                 }
                 seek-touch := TouchArea {
-                    enabled: root.has-media && root.osc-visible;
+                    enabled: root.has-media && root.osc-shown;
                     // Zone de survol élargie : la piste fait 3 px,
                     // la cible réelle doit être facile à viser.
                     x: 0;
@@ -1140,17 +1158,17 @@ export component App inherits Window {
         }
     }
 
-    // Bulle d'aperçu au-dessus de la barre, centrée sur le
-    // curseur et bornée dans la fenêtre.
+    // Bulle d'aperçu contre la barre (dessous en dockée
+    // haute, dessus sinon), centrée sur le curseur.
     Rectangle {
-        opacity: root.has-media && root.osc-visible && root.seek-hover-visible && root.seek-hover-time != "" ? 1 : 0;
+        opacity: root.has-media && root.osc-shown && root.seek-hover-visible && root.seek-hover-time != "" ? 1 : 0;
         animate opacity { duration: root.controls-dur; easing: ease-in-out; }
         animate height { duration: root.controls-dur; easing: ease-in-out; }
         width: root.seek-hover-width;
         height: (root.seek-hover-chapter == "" ? 34px : 50px) * root.k;
         x: root.seek-hover-x;
-        y: root.osc-position == 2 ? 76px * root.k + 67px * root.k + 10px * root.k
-            : (root.osc-position == 1 ? parent.height - 67px * root.k - 12px * root.k : parent.height * 0.9 - 67px * root.k) - self.height - 10px * root.k;
+        y: root.osc-position == 2 ? 68px * root.k + 67px * root.k + 10px * root.k
+            : (root.osc-position == 1 ? parent.height - 67px * root.k : parent.height * 0.9 - 67px * root.k) - self.height - 10px * root.k;
         border-radius: 10px * root.k;
         background: #10141ce6;
         border-width: 1px;
@@ -1183,11 +1201,13 @@ export component App inherits Window {
         }
     }
 
-    // OSC masqué : ses zones invisibles ne doivent pas voler
-    // les clics vidéo.
-    if root.has-media && !root.osc-visible: TouchArea {
+    // OSC flottante masquée : ses zones invisibles ne
+    // doivent pas voler les clics vidéo. En docké la barre
+    // est toujours visible et ses vraies zones répondent,
+    // donc aucun overlay ici (leçon overlay invisible).
+    if root.has-media && !root.osc-visible && !root.osc-docked: TouchArea {
         x: (parent.width - min(460px * root.k, parent.width - 32px)) / 2;
-        y: root.osc-position == 2 ? 76px * root.k : root.osc-position == 1 ? parent.height - 67px * root.k - 12px * root.k : parent.height * 0.9 - 67px * root.k;
+        y: parent.height * 0.9 - 67px * root.k;
         width: min(460px * root.k, parent.width - 32px);
         height: 67px * root.k;
         clicked => { fs.focus(); root.toggle-pause(); }
@@ -1204,7 +1224,9 @@ export component App inherits Window {
         opacity: root.has-media && root.notice != "" ? 1 : 0;
         animate opacity { duration: root.notice != "" ? 0ms : root.osd-out-dur; easing: ease-in-out; }
         x: (parent.width - self.width) / 2;
-        y: 48px * root.k;
+        // Dockée haute : sous la barre permanente, pas sur
+        // le titre/menus/transport.
+        y: root.osc-position == 2 ? 145px * root.k : 48px * root.k;
         width: min(parent.width - 64px, 560px * root.k);
         height: 44px * root.k;
         border-radius: 16px * root.k;
@@ -1432,7 +1454,7 @@ export component App inherits Window {
     // famille menu ouvert bascule dessus, comme les barres
     // de menus natives ; recliquer la famille ouverte ferme.
     Rectangle {
-        opacity: root.osc-visible || !root.has-media ? 1 : 0;
+        opacity: root.osc-visible || !root.has-media || root.osc-position == 2 ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         x: 0; y: root.has-media ? 40px * root.k : 0px; width: parent.width; height: 28px * root.k;
         background: #10141c99;
@@ -1446,7 +1468,7 @@ export component App inherits Window {
                 Text { text: fam; font-size: 12px * root.k; color: white;
                        horizontal-alignment: center; vertical-alignment: center; }
                 fam-touch := TouchArea {
-                    enabled: root.osc-visible || !root.has-media;
+                    enabled: root.osc-visible || !root.has-media || root.osc-position == 2;
                     clicked => { root.menu-family(fam); }
                     changed has-hover => {
                         if (self.has-hover && root.menu-open && i != root.menu-family-index) {

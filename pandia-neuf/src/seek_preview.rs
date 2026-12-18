@@ -11,17 +11,40 @@ pub const BUBBLE_WIDTH_PT: f32 = 240.0;
 /// Marge minimale de la bulle aux bords de la fenêtre.
 pub const BUBBLE_EDGE_MARGIN: f32 = 8.0;
 /// Géométrie OSC partagée avec `ui/app.slint` : barre
-/// 460 × k, piste décalée de 66 × k (12 marge + 46 temps +
-/// 8 écart), piste = barre − 132 × k.
+/// flottante 460 × k ou dockée pleine largeur, piste
+/// décalée de 66 × k (12 marge + 46 temps + 8 écart),
+/// piste = barre − 132 × k dans les deux modes.
 pub const OSC_WIDTH_PT: f32 = 460.0;
 pub const TRACK_OFFSET_PT: f32 = 66.0;
 pub const TRACK_INSET_PT: f32 = 132.0;
 
+/// Largeur de la zone OSC : fenêtre entière, sauf dockée
+/// avec sidebar ouverte où la barre se resserre à la zone
+/// vidéo restante (même formule que `ui/app.slint` :
+/// sidebar `min(sidebar_w × k, 90 % fenêtre)`). Entrées
+/// invalides ramenées à des valeurs sûres, jamais négatif.
+pub fn osc_area_width(
+    window_w: f32,
+    sidebar_w: f32,
+    k: f32,
+    docked: bool,
+    panel_open: bool,
+) -> f32 {
+    let window_w = if window_w.is_finite() { window_w.max(0.0) } else { 0.0 };
+    if !docked || !panel_open {
+        return window_w;
+    }
+    let sidebar_w = if sidebar_w.is_finite() { sidebar_w.max(0.0) } else { 0.0 };
+    let k = if k.is_finite() && k > 0.0 { k } else { 1.0 };
+    (window_w - (sidebar_w * k).min(window_w * 0.9)).max(0.0)
+}
+
 /// Position et largeur de la bulle, centrée sur le curseur
-/// et bornée dans la fenêtre, y compris fenêtre très
+/// et bornée dans la zone OSC (`window_w` = largeur de
+/// cette zone, voir `osc_area_width`), y compris fenêtre très
 /// étroite. Entrées invalides ramenées à des valeurs sûres :
 /// jamais de largeur négative, jamais hors fenêtre.
-pub fn bubble_geometry(window_w: f32, k: f32, fraction: f32) -> (f32, f32) {
+pub fn bubble_geometry(window_w: f32, k: f32, fraction: f32, docked: bool) -> (f32, f32) {
     let window_w = if window_w.is_finite() { window_w.max(0.0) } else { 0.0 };
     let k = if k.is_finite() && k > 0.0 { k } else { 1.0 };
     let fraction = if fraction.is_finite() {
@@ -29,7 +52,11 @@ pub fn bubble_geometry(window_w: f32, k: f32, fraction: f32) -> (f32, f32) {
     } else {
         0.0
     };
-    let osc_w = (OSC_WIDTH_PT * k).min((window_w - 32.0).max(0.0));
+    let osc_w = if docked {
+        window_w
+    } else {
+        (OSC_WIDTH_PT * k).min((window_w - 32.0).max(0.0))
+    };
     let track_x = (window_w - osc_w) / 2.0 + TRACK_OFFSET_PT * k;
     let track_w = (osc_w - TRACK_INSET_PT * k).max(0.0);
     let bubble_w = (BUBBLE_WIDTH_PT * k)
@@ -180,27 +207,63 @@ mod tests {
     #[test]
     fn bulle_centree_et_bornee_aux_bords() {
         // Fenêtre de Redouane : 1920, k = 1,27.
-        let (x, w) = bubble_geometry(1920.0, 1.27, 0.5);
+        let (x, w) = bubble_geometry(1920.0, 1.27, 0.5, false);
         assert!((w - 240.0 * 1.27).abs() < 0.01);
         // Centre de piste = centre fenêtre.
         assert!(((x + w / 2.0) - 960.0).abs() < 0.01);
         for fraction in [0.0, 1.0] {
-            let (x, w) = bubble_geometry(1920.0, 1.27, fraction);
+            let (x, w) = bubble_geometry(1920.0, 1.27, fraction, false);
             assert!(x >= BUBBLE_EDGE_MARGIN);
             assert!(x + w <= 1920.0 - BUBBLE_EDGE_MARGIN + 0.01);
         }
     }
 
     #[test]
+    fn bulle_dockee_suit_la_piste_pleine_largeur() {
+        // Dockée : piste de 66 × k à fenêtre − 66 × k, la
+        // bulle vise le vrai curseur, pas l'ancienne piste
+        // flottante de 460 × k centrée.
+        let k = 1.27;
+        let (x, w) = bubble_geometry(1920.0, k, 0.5, true);
+        assert!(((x + w / 2.0) - 960.0).abs() < 0.01);
+        let (x, w) = bubble_geometry(1920.0, k, 0.25, true);
+        let centre = TRACK_OFFSET_PT * k + 0.25 * (1920.0 - TRACK_INSET_PT * k);
+        assert!(((x + w / 2.0) - centre).abs() < 0.01);
+        // Aux extrêmes, bornée dans la fenêtre comme en
+        // flottante, et fenêtre étroite sans largeur négative.
+        for fraction in [0.0, 1.0] {
+            let (x, w) = bubble_geometry(1920.0, k, fraction, true);
+            assert!(x >= BUBBLE_EDGE_MARGIN);
+            assert!(x + w <= 1920.0 - BUBBLE_EDGE_MARGIN + 0.01);
+        }
+        let (x, w) = bubble_geometry(320.0, k, 0.5, true);
+        assert!(w >= 0.0 && x >= BUBBLE_EDGE_MARGIN);
+        assert!(x + w <= 320.0 - BUBBLE_EDGE_MARGIN + 0.01);
+    }
+
+    #[test]
+    fn zone_osc_resserree_sidebar_ouverte_en_dockee() {
+        // Fenêtre de Redouane 1920, k 1,27, sidebar 360 :
+        // zone = 1920 − 457,2 ; flottante ou panneau fermé
+        // = fenêtre entière ; sidebar énorme bornée à 90 %.
+        assert!((osc_area_width(1920.0, 360.0, 1.27, true, true) - 1462.8).abs() < 0.01);
+        assert_eq!(osc_area_width(1920.0, 360.0, 1.27, false, true), 1920.0);
+        assert_eq!(osc_area_width(1920.0, 360.0, 1.27, true, false), 1920.0);
+        assert!((osc_area_width(400.0, 360.0, 1.27, true, true) - 40.0).abs() < 0.01);
+        assert_eq!(osc_area_width(f32::NAN, f32::NAN, f32::NAN, true, true), 0.0);
+        assert!(osc_area_width(1920.0, f32::NAN, f32::NAN, true, true) >= 0.0);
+    }
+
+    #[test]
     fn bulle_fenetre_etroite_et_invalides() {
         for window_w in [320.0, 200.0, 100.0, 0.0] {
-            let (x, w) = bubble_geometry(window_w, 1.27, 0.5);
+            let (x, w) = bubble_geometry(window_w, 1.27, 0.5, false);
             assert!(w >= 0.0 && w <= (window_w - 16.0).max(0.0) + 0.01);
             assert!(x >= BUBBLE_EDGE_MARGIN);
         }
-        let (x, w) = bubble_geometry(f32::NAN, f32::NAN, f32::NAN);
+        let (x, w) = bubble_geometry(f32::NAN, f32::NAN, f32::NAN, false);
         assert!(x.is_finite() && w.is_finite() && w >= 0.0);
-        let (x, w) = bubble_geometry(1920.0, 1.27, 5.0);
+        let (x, w) = bubble_geometry(1920.0, 1.27, 5.0, false);
         assert!(x + w <= 1920.0 - BUBBLE_EDGE_MARGIN + 0.01);
     }
 

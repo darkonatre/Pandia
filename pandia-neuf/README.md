@@ -1609,3 +1609,68 @@ bloquant, défauts Groq vérifiés faux), aucun bloquant.
 Ressemblance globale ≈ 72 % (calcul dans
 `RESSEMBLANCE_IINA.md` : instance unique locale comptée à
 moitié, historique toujours à moitié).
+
+## Morceau OSC dockée bas/haut (18 déc. 2026, local)
+
+Façon IINA 1.5.2 (cahier `fenetres-ecrans.md` §2) :
+« Position des contrôles » devient Flottante / Dockée en
+bas / Dockée en haut (valeurs 0/1/2 inchangées,
+préférences existantes compatibles). Flottante inchangée :
+460 × k centrée, rayon 12 × k, bas 10 %, auto-masquée.
+Dockée bas : pleine largeur de la zone vidéo, collée au
+bord bas, hauteur 67 × k, rayon 0, fond plus opaque
+(`#10141cf2` contre `#10141cc7`), toujours visible dès
+qu'un média est là, zones tactiles actives en permanence.
+Dockée haut : même barre collée sous le titre fin
+(40 × k) et la barre de menus Pandia (28 × k) qui le suit
+— à 40 × k les menus recouvraient la rangée transport —
+titre et menus alors permanents, sinon trou de 68 × k
+au-dessus de la barre quand ils s'auto-masquent. En
+flottante et dockée bas, titre et menus restent
+auto-masqués comme avant ; en dockée, l'auto-masquage ne
+pilote plus que le curseur (et le titre/menus hors dockée
+haute), la barre demeure (`osc-shown` côté UI, même
+définition dockée côté Rust `matches!(position, 1 | 2)`,
+valeur hors 0..2 = repli flottant cohérent).
+
+Sidebar ouverte : la dockée se resserre à la zone vidéo
+restante (largeur moins sidebar, cahier §5 : les sidebars
+ne recouvrent pas les OSC haut/bas), resserrement
+instantané pendant le glissement de la sidebar (pas
+d'animation de largeur, pour ne pas retarder le
+redimensionnement de fenêtre). Bulle d'aperçu seek
+recalculée dans les deux axes : y sous la dockée haute,
+au-dessus de la dockée bas ; x centrée sur la piste
+pleine largeur (ou resserrée sidebar ouverte, fonction
+pure `osc_area_width` testée), plus sur l'ancienne piste
+flottante de 460 × k. Overlay « OSC masquée » (clic =
+pause) réservé à la flottante : en docké les vraies zones
+répondent, aucune zone invisible active (leçon overlay).
+
+Limites honnêtes : deux rangées conservées en docké,
+IINA docké n'en a qu'une (transport/temps/timeline/
+volume/icônes alignés) ; pas de glisser-déposer de la
+barre ni d'aimantation (flottante IINA) dans ce morceau.
+352 tests verts (338 bibliothèque + 14 binaire ;
+3 nouveaux : garde source OSC dockée motifs normalisés
+CRLF — géométrie, 10 zones `osc-shown`, overlay flottante
+seulement, titre/menus permanents en dockée haute —,
+bulle dockée pleine largeur, zone resserrée sidebar),
+0 warning, `cargo check --target x86_64-pc-windows-gnu
+--all-targets` OK. Non prouvé sur le PC de Redouane :
+dockée bas/haut à l'écran, changement de position à
+chaud, sidebar ouverte en dockée, bulle seek en dockée.
+Aucun push (groupé avec l'instance unique par le parent),
+ancien Pandia intact, bleu `#3b9bff` et panda détouré
+inchangés. Audit conseil 18 déc. après correctifs réels
+(sidebar ne recouvrant plus la dockée + bulle sur zone
+resserrée, titre/menus permanents en dockée haute sans
+trou de 68 × k, OSD sous la barre dockée haute) :
+**9,0/10** arbitré (Cohere 10 logique d'état, OpenRouter
+8 mineurs seuls sur le tour 1, Groq 6 → 8 après
+correctifs avec restes vérifiés faux — overlay flottante
+seulement, largeur dockée jamais négative —, Gemini 7
+sur le trou dockée haute corrigé puis 503 au tour 2,
+rôle transféré, Z.AI/NVIDIA timeouts, Cohere tour 2 7
+sur un OSD « clics traversants » qui est le comportement
+voulu et gardé par test), aucun bloquant.

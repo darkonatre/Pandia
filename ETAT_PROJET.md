@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — OSC dockée façon IINA 9,0/10, 18 décembre 2026 soir
+
+- **Note du morceau : 9,0/10** (conseil 2 tours, correctifs réels : titre/menus permanents en dockée haute, sidebar resserre la dockée, bulle seek x/y recalculée). **Ressemblance globale IINA : environ 72 %** (visuel 60→62 compté à moitié, total ≈72,1 arrondi).
+- Positions des contrôles : Flottante (460×k, auto-masquée, inchangée) / Dockée en bas (pleine largeur zone vidéo, toujours visible, rayon 0, fond plus opaque) / Dockée en haut (sous titre fin + menus, toujours visible). Sidebar ouverte : dockée resserrée à la zone vidéo restante. Overlay OSC masquée réservé à la flottante, aucune zone invisible active en docké.
+- 352 tests verts en local, compilation Windows OK, ancien Pandia intact. Non prouvé PC : dockée bas/haut à l'écran, changement à chaud, sidebar et bulle en dockée. Limite honnête : deux rangées conservées en docké (IINA une rangée).
+- Push groupé autorisé (note ≥9/10, règle Redouane 18 déc. 17 h 53).
+
 ## Lecteur neuf — instance unique 9,0/10 poussée pour test, 18 décembre 2026 soir
 
 - **Note du morceau : 9,0/10** (conseil, aucun bloquant). **Ressemblance globale IINA : environ 72 %** (instance unique non prouvée PC comptée à moitié, historique toujours à moitié).

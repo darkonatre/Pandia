@@ -1346,7 +1346,7 @@ impl Preferences {
                     bool_field("interface.show_title_bar", "Afficher la barre de titre", true),
                 ]),
                 section("Contrôles à l'écran", vec![
-                    choice_field("interface.osc_position", "Position des contrôles", &["Flottante", "En bas", "En haut"], 0),
+                    choice_field("interface.osc_position", "Position des contrôles", &["Flottante", "Dockée en bas", "Dockée en haut"], 0),
                     number_field("interface.osc_hide_delay", "Masquer les contrôles après", 3.0, 0.5, 10.0, 0.5, "s"),
                     bool_field("interface.hide_cursor", "Masquer le curseur en plein écran", true),
                 ]),

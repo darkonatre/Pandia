@@ -2388,8 +2388,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let notice = app.get_notice().to_string();
             if notice != notice_seen { notice_seen = notice.clone(); notice_since = Instant::now(); }
             else if !notice.is_empty() && notice_since.elapsed().as_secs() >= 3 { app.set_notice("".into()); }
-            // Auto-masquage OSC façon IINA : visible en pause,
+            // Auto-masquage façon IINA : visible en pause,
             // fondu 250 ms après 2,5 s sans pointeur en lecture.
+            // En docké (positions 1/2), `osc_visible` ne pilote
+            // plus que titre fin, barre de menus et curseur
+            // (et en dockée haute titre/menus restent affichés
+            // côté UI, sinon trou au-dessus de la barre) : la
+            // barre elle-même reste toujours visible côté UI
+            // (`osc-shown`), zones actives comprises.
             // Jamais pendant un menu, un panneau ou une modale :
             // la barre de menus s'éteignait sous un menu ouvert
             // (familles invisibles et désactivées), et l'OSC
@@ -2748,11 +2754,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     let window_w = app.window().size().width as f32
                         / app.window().scale_factor().max(0.1);
+                    // Dockée + sidebar ouverte : la barre se
+                    // resserre à la zone vidéo restante, la
+                    // bulle vise cette piste-là (x depuis le
+                    // bord gauche, inchangé).
+                    let osc_area_w = pandia_neuf::seek_preview::osc_area_width(
+                        window_w,
+                        app.get_sidebar_w(),
+                        app.get_k(),
+                        matches!(app.get_osc_position(), 1 | 2),
+                        app.get_panel() != 0,
+                    );
                     let (bubble_x, bubble_w) =
                         pandia_neuf::seek_preview::bubble_geometry(
-                            window_w,
+                            osc_area_w,
                             app.get_k(),
                             p.fraction,
+                            // Même définition que l'UI :
+                            // 1/2 dockées, le reste flottant.
+                            matches!(app.get_osc_position(), 1 | 2),
                         );
                     app.set_seek_hover_x(bubble_x);
                     app.set_seek_hover_width(bubble_w);

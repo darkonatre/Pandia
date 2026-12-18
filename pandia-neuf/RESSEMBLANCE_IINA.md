@@ -330,3 +330,24 @@ lecture :
   l'historique et de l'instance unique attendent l'audit
   conseil puis les tests chez Redouane ; rien d'autre
   n'est regonflé.
+- 18 déc. 2026, OSC dockée bas/haut locale (pleine
+  largeur zone vidéo, toujours visible, rayon 0, fond
+  plus opaque ; haute collée sous titre fin + menus
+  permanents ; sidebar ouverte = barre resserrée à la
+  zone restante ; bulle seek recalculée x/y ; overlay
+  masqué réservé à la flottante) : **≈ 72 %**, arrondi
+  inchangé. Recalcul sans gonfler, à partir des
+  catégories précédentes (visuel 60, menus 85, fonctions
+  91, animations 82, sidebars/réglages 66, musique/mini
+  40, lancement 55 ; total ≈ 71,6) : OSC dockée, gain
+  plein estimé visuel +4 (60 → 64, le mode docké du
+  cahier §2 hors rangée unique IINA non faite), non
+  prouvée PC comptée à moitié, soit visuel +2
+  (60 → 62, +0,5 au total). Catégories : visuel 62,
+  menus 85, fonctions 91, animations 82,
+  sidebars/réglages 66, musique/mini 40, lancement 55.
+  Détail pondéré : 62×25 + 85×15 + 91×20 + 82×10 +
+  66×15 + 40×5 + 55×10 = 7 205/100 ≈ 72,1, annoncé
+  **≈ 72 %**. Les moitiés restantes de l'historique, de
+  l'instance unique et de l'OSC dockée attendent les
+  tests chez Redouane ; rien d'autre n'est regonflé.

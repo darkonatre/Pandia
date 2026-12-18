@@ -175,7 +175,7 @@ mod tests {
     fn gardes_source_insensibles_crlf_windows() {
         // Régression vécue chez Redouane : Git Windows convertit
         // en CRLF, les motifs multi-lignes LF échouaient.
-        let crlf = UI.replace('\n', "\r\n");
+        let crlf = UI.replace("\r\n", "\n").replace('\n', "\r\n");
         assert!(!crlf.contains("enabled: root.panel != 0;\n            changed mouse-x"));
         let normalise = crlf.replace("\r\n", "\n");
         assert!(normalise.contains("enabled: root.panel != 0;\n            changed mouse-x"));
@@ -236,7 +236,7 @@ mod tests {
         // listes non interactives et non défilables à la
         // molette (content-height 0) quand fermées.
         for requis in [
-            "enabled: root.has-media && root.osc-visible",
+            "enabled: root.has-media && root.osc-shown",
             "enabled: !root.has-media",
             "enabled: root.osc-visible || !root.has-media",
             // Panneaux de menu (composant MenuPanel, menu et
@@ -286,6 +286,60 @@ mod tests {
         let bulle = &UI[debut..debut + 900.min(UI.len() - debut)];
         assert!(bulle.contains("animate opacity { duration: root.controls-dur"));
         assert!(!bulle.contains("animate x"), "bulle seek retardée en x");
+    }
+
+    #[test]
+    fn app_slint_osc_docke_pleine_largeur_toujours_visible() {
+        // Cahier §2 : positions 1/2 dockées pleine largeur,
+        // toujours visibles ; 0 flottante inchangée. Motifs
+        // normalisés CRLF comme les autres gardes (Git
+        // Windows chez Redouane).
+        let ui = UI.replace("\r\n", "\n");
+        for requis in [
+            "property <bool> osc-docked: root.osc-position == 1 || root.osc-position == 2;",
+            "property <bool> osc-shown: root.osc-visible || root.osc-docked;",
+            "width: root.osc-docked ? parent.width - (root.panel != 0 ? min(root.sidebar-w * 1px * root.k, parent.width * 0.9) : 0px) : min(460px * root.k, parent.width - 32px);",
+            "x: root.osc-docked ? 0px : (parent.width - self.width) / 2;",
+            // Haut docké sous titre fin 40 + menus 28 = 68 :
+            // à 40 les menus recouvraient le transport.
+            "y: root.osc-position == 2 ? 68px * root.k : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;",
+            "border-radius: root.osc-docked ? 0px : 12px * root.k;",
+            "background: root.osc-docked ? #10141cf2 : #10141cc7;",
+            "opacity: root.has-media && root.osc-shown ? 1 : 0;",
+            // Bulle seek : sous la barre dockée haute,
+            // au-dessus de la dockée basse/flottante.
+            "opacity: root.has-media && root.osc-shown && root.seek-hover-visible",
+            "y: root.osc-position == 2 ? 68px * root.k + 67px * root.k + 10px * root.k",
+            ": (root.osc-position == 1 ? parent.height - 67px * root.k : parent.height * 0.9 - 67px * root.k) - self.height - 10px * root.k;",
+            // Overlay OSC masqué : flottante seulement, en
+            // docké les vraies zones répondent (aucune zone
+            // invisible active, leçon overlay).
+            "if root.has-media && !root.osc-visible && !root.osc-docked: TouchArea {",
+            // Titre fin et barre de menus auto-masqués en
+            // flottante/dockée bas ; permanents en dockée
+            // haute (sinon trou de 68 × k au-dessus d'elle).
+            "opacity: root.has-media && root.show-title && (root.osc-visible || root.osc-position == 2) ? 1 : 0;",
+            "opacity: root.osc-visible || !root.has-media || root.osc-position == 2 ? 1 : 0;",
+            "enabled: root.osc-visible || !root.has-media || root.osc-position == 2;",
+            // OSD sous la dockée haute permanente.
+            "y: root.osc-position == 2 ? 145px * root.k : 48px * root.k;",
+        ] {
+            assert!(ui.contains(requis), "garde OSC docké absente : {requis}");
+        }
+        // Les 10 zones de la barre (fond, volume, transport
+        // ×3, outils ×4, seek) suivent osc-shown : actives
+        // en docké même auto-masquage écoulé, coupées en
+        // flottante masquée. Aucune ne doit rester branchée
+        // sur osc-visible seul (barre dockée morte).
+        assert_eq!(ui.matches("enabled: root.has-media && root.osc-shown;").count(), 10);
+        assert!(!ui.contains("enabled: root.has-media && root.osc-visible"));
+        // Bulle seek x : même définition dockée côté Rust,
+        // piste pleine largeur dans seek_preview.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        assert!(main.contains("matches!(app.get_osc_position(), 1 | 2)"));
+        assert!(main.contains("pandia_neuf::seek_preview::osc_area_width("));
+        let seek = include_str!("seek_preview.rs").replace("\r\n", "\n");
+        assert!(seek.contains("let osc_w = if docked {"));
     }
 
     #[test]

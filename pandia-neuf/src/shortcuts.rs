@@ -342,7 +342,9 @@ pub fn resolve(event: &KeyEvent, custom: &CustomShortcuts) -> Option<&'static st
     // les raccourcis personnalisés).
     Some(match key {
         Key::Space => "pause",
-        Key::Char('o') => "open",
+        // O façon IINA : heure actuelle en OSD
+        // (Ctrl+O reste « ouvrir », comme Cmd+O).
+        Key::Char('o') => "show-time",
         Key::Char('f') => "fullscreen",
         Key::Left => "back",
         Key::Right => "forward",
@@ -466,7 +468,8 @@ mod tests {
     fn integres_historiques() {
         let c = defaults();
         for (key, action) in [
-            ("o", "open"), ("Up", "vol-up"), ("Down", "vol-down"),
+            ("o", "show-time"), ("O", "show-time"),
+            ("Up", "vol-up"), ("Down", "vol-down"),
             ("[", "speed-down"), ("]", "speed-up"), ("=", "speed-reset"),
             ("p", "mini"), ("h", "history"), (",", "settings"),
             ("l", "playlist"),

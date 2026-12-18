@@ -801,6 +801,21 @@ fn toggle_inspector(
     app.set_inspector_open(true);
 }
 
+/// OSD heure actuelle façon IINA (touche O, menu Lecture,
+/// menu contextuel vidéo : un seul chemin). Position/durée
+/// depuis l'état suivi (événements libmpv), heure locale
+/// système ; sans média, l'heure seule.
+fn show_time_notice(app: &App, state: &RefCell<PlayerState>) {
+    let media = {
+        let s = state.borrow();
+        s.has_media.then_some((s.position_s, s.duration_s))
+    };
+    app.set_notice(
+        pandia_neuf::osd_time::osd_message(
+            pandia_neuf::osd_time::local_clock(), media)
+            .into());
+}
+
 /// Pandia > À propos de Pandia : vraie carte façon IINA
 /// (about.rs), plus la simple notice. Revérifié à l'appel :
 /// déjà ouverte = rien (le menu est de toute façon bloqué
@@ -3145,7 +3160,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_media_title(title.into());
             app.set_progress(progress);
             app.set_pos_label(pandia_neuf::fmt_time(pos_s).into());
-            app.set_dur_label(pandia_neuf::fmt_time(dur_s).into());
+            // Étiquette durée totale/restant : préférence
+            // unique, basculée au clic sur l'étiquette ou
+            // dans Réglages > Interface.
+            app.set_dur_label(pandia_neuf::osd_time::duration_label(
+                pos_s, dur_s,
+                pref_bool(&prefs_timer.borrow(),
+                    "interface.show_remaining_time", false)).into());
             app.set_volume(volume as f32);
             let win = app.window().size();
             let scale = app.window().scale_factor().max(0.1);
@@ -5372,6 +5393,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.set_text_edit_value(pandia_neuf::fmt_time(pos).into());
                         app.set_text_edit_open(true);
                     }
+                    "lecture.afficher_heure" => show_time_notice(&app, &state),
                     "lecture.vitesse_x2" => { cmd(&["multiply", "speed", "2"]); }
                     "lecture.vitesse_x1_1" => { cmd(&["multiply", "speed", "1.1"]); }
                     "lecture.vitesse_0_5" => { cmd(&["multiply", "speed", "0.5"]); }
@@ -6959,7 +6981,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     state.borrow().has_media),
                 "logs" => open_log(&app),
                 "help" => app.set_notice(
-                    "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus, flèches + Entrée, Échap retour".into()),
+                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus, flèches + Entrée, Échap retour".into()),
+                "show-time" => show_time_notice(&app, &state),
+                // Clic sur l'étiquette de durée : bascule
+                // totale/restant dans la préférence unique
+                // (persistée, même réglage que Réglages >
+                // Interface), la minuterie réaffiche.
+                "toggle-remaining" => {
+                    {
+                        let mut pr = prefs_key.borrow_mut();
+                        let current = pref_bool(
+                            &pr, "interface.show_remaining_time", false);
+                        if let Some(f) = pr.field_mut(
+                            "interface.show_remaining_time") {
+                            f.set_bool(!current);
+                        }
+                    }
+                    save_prefs(&prefs_key);
+                }
                 "pause" => if let Some(m) = player.borrow().as_ref() {
                     m.command(&["cycle", "pause"]);
                 },

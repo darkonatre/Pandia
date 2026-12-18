@@ -995,6 +995,9 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
             MenuItem::new("lecture.aller_a", "Aller à…")
                 .shortcut("Ctrl+J")
                 .enabled(media),
+            MenuItem::new("lecture.afficher_heure", "Afficher l'heure")
+                .shortcut("O")
+                .enabled(media),
             MenuItem::separator("lecture.sep.2"),
             MenuItem::new(
                 "lecture.vitesse",

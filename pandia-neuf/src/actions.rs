@@ -424,6 +424,7 @@ pub const MENU_BRANCHEES: &[(&str, Option<&str>)] = &[
     ("fichier.recent.vider", None),
     ("fichier.sauvegarder_playlist", None),
     ("fichier.supprimer", None),
+    ("lecture.afficher_heure", Some("O")),
     ("lecture.aller_a", Some("Ctrl+J")),
     ("lecture.arreter", None),
     ("lecture.avancer_5s", None),

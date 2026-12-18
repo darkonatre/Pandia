@@ -1358,6 +1358,7 @@ impl Preferences {
                     choice_field("interface.osc_position", "Position des contrôles", &["Flottante", "Dockée en bas", "Dockée en haut"], 0),
                     number_field("interface.osc_hide_delay", "Masquer les contrôles après", 3.0, 0.5, 10.0, 0.5, "s"),
                     bool_field("interface.hide_cursor", "Masquer le curseur en plein écran", true),
+                    bool_field("interface.show_remaining_time", "Afficher le temps restant (ou clic sur la durée)", false),
                 ]),
                 section("Panneau latéral", vec![
                     number_field("interface.sidebar_width", "Largeur du panneau", 360.0, 300.0, 500.0, 10.0, "px"),

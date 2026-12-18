@@ -548,3 +548,25 @@ lecture :
   glisser et celles des morceaux précédents attendent
   les tests chez Redouane ; rien d'autre n'est
   regonflé).
+- 18 déc. 2026 soir, OSD heure actuelle touche O +
+  étiquette durée cliquable totale/restant persistée
+  (menu Lecture et contextuel vidéo « Afficher l'heure »,
+  heure locale système jamais UTC déguisé, flux sans
+  durée honnête, zone durée gatée barre visible) :
+  **≈ 74 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler, à partir des catégories précédentes (visuel
+  63, menus 87, fonctions 92, animations 82,
+  sidebars/réglages 69, musique/mini 52, lancement 56 ;
+  total ≈ 73,95) : gain plein estimé fonctions +1
+  (92 → 93, heure OSD et restant cliquable IINA qui
+  manquaient ; OSD panneau séparé et heure+batterie
+  plein écran toujours absents), non prouvé PC compté à
+  moitié, soit fonctions +0,5 (92 → 92,5, +0,10 au
+  total). Catégories : visuel 63, menus 87, fonctions
+  92,5, animations 82, sidebars/réglages 69,
+  musique/mini 52, lancement 56. Détail pondéré :
+  63×25 + 87×15 + 92,5×20 + 82×10 + 69×15 + 52×5 +
+  56×10 = 7 405/100 ≈ 74,05, annoncé **≈ 74 %** par
+  prudence (la moitié restante de ce morceau et celles
+  des morceaux précédents attendent les tests chez
+  Redouane ; rien d'autre n'est regonflé).

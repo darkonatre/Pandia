@@ -1439,18 +1439,31 @@ export component App inherits Window {
             }
         }
 
-        Text {
+        // Étiquette de durée cliquable façon IINA : bascule
+        // durée totale / temps restant. Zone active
+        // seulement barre et étiquettes visibles, sinon
+        // aucun clic volé à la vidéo (leçon overlay).
+        Rectangle {
             x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 278px : root.osc-tools-shown ? 162px : 58px) * root.k : parent.width - 58px * root.k;
             y: root.osc-docked ? 14px * root.k : parent.height - 24px * root.k;
             width: 46px * root.k;
             height: 16px * root.k;
             opacity: root.osc-labels-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            text: root.dur-label;
-            font-size: 11px * root.k;
-            font-family: "Consolas, DejaVu Sans Mono, monospace";
-            color: #93a3b8;
-            vertical-alignment: center;
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: root.dur-label;
+                font-size: 11px * root.k;
+                font-family: "Consolas, DejaVu Sans Mono, monospace";
+                color: dur-touch.has-hover ? white : #93a3b8;
+                vertical-alignment: center;
+            }
+            dur-touch := TouchArea {
+                enabled: root.has-media && root.osc-shown && root.osc-labels-shown;
+                mouse-cursor: pointer;
+                clicked => { fs.focus(); root.key-action("toggle-remaining"); }
+            }
         }
 
         // Volume : pastille + piste 70 × k

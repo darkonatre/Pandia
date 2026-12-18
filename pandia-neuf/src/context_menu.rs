@@ -281,6 +281,7 @@ const GROUPS: &[&[&str]] = &[
         "lecture.pause",
         "lecture.fichier_suivant",
         "lecture.fichier_precedent",
+        "lecture.afficher_heure",
     ],
     &["video.plein_ecran", "video.pip", "video.mode_musique"],
     &["audio.piste", "audio.muet", "sous_titres.piste"],
@@ -437,6 +438,7 @@ mod tests {
                 "lecture.pause",
                 "lecture.fichier_suivant",
                 "lecture.fichier_precedent",
+                "lecture.afficher_heure",
                 "video.plein_ecran",
                 "video.pip",
                 "video.mode_musique",
@@ -550,6 +552,7 @@ mod tests {
                 "lecture.pause",
                 "lecture.fichier_suivant",
                 "lecture.fichier_precedent",
+                "lecture.afficher_heure",
                 "contexte.sep.1",
                 "lecture.capture",
             ]

@@ -17,6 +17,12 @@ slint = { version = "1.9", default-features = false, features = [
 libloading = "0.8"
 rfd = "0.15"
 
+# Heure locale Unix (localtime_r) : définitions C officielles
+# plutôt qu'un struct tm recopié, dont la forme varie selon
+# la libc. Windows passe par GetLocalTime, sans dépendance.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [build-dependencies]
 slint-build = "1.9"
 

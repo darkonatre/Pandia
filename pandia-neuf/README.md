@@ -2169,3 +2169,56 @@ inchangée à l'arrondi prudent (calcul dans
 `RESSEMBLANCE_IINA.md`, non prouvé PC compté à moitié).
 Ancien Pandia intact, bleu et panda détouré inchangés,
 aucun asset Apple/IINA.
+
+## OSD heure actuelle et temps restant (18 déc. 2026 soir)
+
+Touche O façon IINA (cahier design : « raccourci O =
+heure courante ») : OSD « Heure : 21:47:05 · 1:02:03 /
+1:45:00 · reste 42:57 · 59 % » dans la notice existante
+(3 s, fondu de sortie 500 ms, aucune TouchArea, les clics
+traversent vers la vidéo). Même action au menu Lecture >
+Afficher l'heure (raccourci O affiché, grisée sans média)
+et au menu contextuel vidéo, un seul helper de dispatch,
+zéro action morte au registre. O seul n'ouvre plus un
+fichier : Ctrl+O reste « ouvrir » comme Cmd+O chez IINA,
+un raccourci personnalisé peut toujours prendre O
+(priorité avant la touche intégrée), O sans média est
+inerte. Heure locale système réelle (GetLocalTime sous
+Windows, localtime_r via le crate libc sous Unix,
+définitions C officielles plutôt qu'un struct tm recopié),
+jamais de repli UTC déguisé : illisible = dit. Flux sans
+durée : « position 12:34 · durée inconnue », position
+bornée à la durée, pourcentage 0–100, valeurs NaN/
+négatives assainies. Logique pure dans `src/osd_time.rs`.
+
+Étiquette de durée de l'OSC cliquable façon IINA :
+bascule durée totale / temps restant « -42:57 » (jamais
+« -0:00 », fin = « 0:00 » ; durée inconnue = pas de faux
+restant). Source unique persistée
+`interface.show_remaining_time` (défaut totale, visible
+dans Réglages > Interface, clic et réglage basculent le
+même champ, minuterie existante relit). Zone active
+seulement média + barre + étiquettes visibles, curseur
+main, survol blanc, boîte fixe monospace (aucun
+sautillement des voisins).
+
+Limites honnêtes : OSD dans la notice existante (pas un
+panneau OSD séparé façon IINA), heure en 24 h avec
+secondes, pas d'heure+batterie plein écran.
+
+422 tests verts (405 bibliothèque + 17 binaire ; 8
+nouveaux : horloge validée/seconde intercalaire, message
+début/fin/dépassement/flux/NaN/sans horloge, étiquette
+restant/fin/inconnue, horloge système, préférence
+persistée aller-retour, garde UI OSD sans TouchArea +
+zone durée gatée), 0 warning, `cargo check --target
+x86_64-pc-windows-gnu --all-targets` OK. Audit conseil :
+défauts réels corrigés (struct tm recopié → libc,
+« -0:00 », restant non persisté), note 9,0/10. Non prouvé
+sur le PC de Redouane : touche O pendant un film (heure
+juste à l'écran), menu Lecture > Afficher l'heure, clic
+sur la durée totale/restant et persistance après
+relance. Ressemblance globale ≈ 74 % inchangée à
+l'arrondi prudent (calcul dans `RESSEMBLANCE_IINA.md`,
+non prouvé PC compté à moitié). Ancien Pandia intact,
+bleu et panda détouré inchangés, aucun asset Apple/IINA.

@@ -56,7 +56,8 @@ $ExeName = 'PandiaNeuf.exe'
 # Tout autre fichier present bloque le retrait du dossier (il est
 # laisse en place), jamais supprime en silence.
 $KnownFiles = @($ExeName, 'libmpv-2.dll', 'panda.ico', 'panda.png',
-    'uninstall.ps1', 'install-manifest.txt', 'LICENCES.txt')
+    'uninstall.ps1', 'update.ps1', 'install-manifest.txt',
+    'LICENCES.txt')
 
 if ($WhatIfPreference) { $Apply = $false }
 $DryRun = -not $Apply
@@ -140,7 +141,7 @@ if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
 $updateDirs = @()
 if (Test-Path -LiteralPath $InstallDir -PathType Container) {
     $updateDirs = Get-ChildItem -LiteralPath $InstallDir -Directory -Force |
-        Where-Object { $_.Name -match '^\.update-(staging-.+|backup)$' } |
+        Where-Object { $_.Name -match '^\.update-(staging-.+|backup(-.+)?)$' } |
         ForEach-Object { $_.FullName }
 }
 
@@ -186,7 +187,7 @@ if (-not $KeepAssociations) {
 
 $running = Get-Process -Name 'PandiaNeuf', 'pandia-neuf' -ErrorAction SilentlyContinue |
     Where-Object {
-        try { $_.Path -and $_.Path.StartsWith($InstallDir, [System.StringComparison]::OrdinalIgnoreCase) }
+        try { $_.Path -and $_.Path.StartsWith($InstallDir.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase) }
         catch { $false }
     }
 if ($running) {

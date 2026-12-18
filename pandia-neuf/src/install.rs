@@ -1956,7 +1956,7 @@ mod tests {
         // d'écrasement ni de suppression, empreintes SHA-256.
         let package = include_str!("../packaging/package.ps1");
         for attendu in ["PandiaNeuf.exe", "libmpv-2.dll", "install.ps1",
-                        "uninstall.ps1", "LICENCES.txt",
+                        "uninstall.ps1", "update.ps1", "LICENCES.txt",
                         "panda.ico.b64.txt", "SHA256SUMS.txt",
                         "VERSION.txt", "Get-FileHash", "Dry-run"] {
             assert!(package.contains(attendu), "package.ps1 sans {attendu}");
@@ -1985,5 +1985,36 @@ mod tests {
         let verif = install.find("Integrite refusee").unwrap();
         let plan = install.find("Plan affiche").unwrap();
         assert!(verif < plan, "vérification avant le plan");
+    }
+    #[test]
+    fn mise_a_jour_locale_sauvegarde_et_rollback() {
+        // Garde distribuable : update.ps1 applique un paquet local
+        // vérifié SHA256, version strictement supérieure, sauvegarde
+        // jamais écrasée, staging revérifié, rollback automatique
+        // sur échec et rollback manuel ; aucun réseau, aucune URL.
+        let update = include_str!("../packaging/update.ps1");
+        for attendu in ["SHA256SUMS.txt", "Get-FileHash",
+                        ".update-backup-", ".update-staging-",
+                        "Rollback automatique", "-Rollback",
+                        "aucun downgrade", "pas une signature",
+                        "Dry-run", "Compare-Version"] {
+            assert!(update.contains(attendu),
+                    "update.ps1 sans {attendu}");
+        }
+        for interdit in ["Invoke-WebRequest", "Invoke-RestMethod",
+                         "http://", "https://"] {
+            assert!(!update.contains(interdit),
+                    "update.ps1 sans réseau : {interdit}");
+        }
+        // La vérification du paquet précède l'application.
+        let verif = update.find("Integrite refusee").unwrap();
+        let apply = update.find("Application, rollback").unwrap();
+        assert!(verif < apply, "vérification avant application");
+        // Désinstallation : update.ps1 et sauvegardes connus.
+        let uninstall = include_str!("../packaging/uninstall.ps1");
+        assert!(uninstall.contains("'update.ps1'"),
+                "uninstall retire update.ps1");
+        assert!(uninstall.contains("backup(-.+)?"),
+                "uninstall retire les sauvegardes de mise à jour");
     }
 }

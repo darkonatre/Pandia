@@ -123,6 +123,28 @@ if ($Version -ne '' -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$')
     throw "Version invalide '$Version' (semver attendu, ex. 0.9.0)."
 }
 
+# Version de verite : VERSION.txt du paquet quand il existe.
+# -Version explicite doit concorder, sinon refus ; installation
+# depuis un paquet sans version = refus (update.ps1 en depend).
+$versionFile = $null
+foreach ($dir in @($SourceDir, $PSScriptRoot)) {
+    if ($dir -and (Test-Path -LiteralPath (Join-Path $dir 'VERSION.txt') -PathType Leaf)) {
+        $versionFile = Join-Path $dir 'VERSION.txt'
+        break
+    }
+}
+if ($versionFile) {
+    $versionRaw = Get-Content -LiteralPath $versionFile -TotalCount 1
+    if (-not $versionRaw -or
+            $versionRaw.Trim() -notmatch '^PandiaNeuf (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
+        throw "VERSION.txt illisible : $versionFile. Rien modifie."
+    }
+    $packageVersion = $Matches[1]
+    if ($Version -ne '' -and $Version -ne $packageVersion) {
+        throw "Refus : -Version $Version ne concorde pas avec VERSION.txt ($packageVersion). Rien modifie."
+    }
+    $Version = $packageVersion
+}
 $parentDir = Split-Path -Parent $PSScriptRoot
 $searchDirs = @($SourceDir, $PSScriptRoot, $parentDir,
     (Join-Path $parentDir 'target\release'),
@@ -151,7 +173,20 @@ $iconSource = Find-SourceFile @($IconName) (@($exeDir) + $searchDirs)
 $iconB64Source = Find-SourceFile @($IconB64Name) (@($exeDir) + $searchDirs)
 $pandaSource = Find-SourceFile @($PandaPngName) (@($exeDir) + $searchDirs)
 $licencesSource = Find-SourceFile @($LicencesName) (@($exeDir) + $searchDirs)
+# Mode paquet : les fichiers optionnels ne viennent que du paquet
+# lui-meme, jamais d'un dossier voisin non verifie par les sommes.
+if ($versionFile) {
+    foreach ($var in @('iconSource', 'iconB64Source', 'pandaSource',
+            'licencesSource')) {
+        $value = Get-Variable -Name $var -ValueOnly
+        if ($null -ne $value -and
+                (Split-Path -Parent $value) -ine $exeDir) {
+            Set-Variable -Name $var -Value $null
+        }
+    }
+}
 $uninstallSource = Join-Path $PSScriptRoot 'uninstall.ps1'
+$updateSource = Join-Path $PSScriptRoot 'update.ps1'
 
 # Integrite du paquet : si SHA256SUMS.txt est present a cote de
 # l'executable (paquet assemble par package.ps1), chaque fichier
@@ -165,7 +200,8 @@ $sumsPath = Join-Path $exeDir 'SHA256SUMS.txt'
 $integrityChecked = 0
 if (Test-Path -LiteralPath $sumsPath -PathType Leaf) {
     $allowedNames = @('PandiaNeuf.exe', 'libmpv-2.dll', 'install.ps1',
-        'uninstall.ps1', 'LICENCES.txt', 'panda.ico.b64.txt',
+        'uninstall.ps1', 'update.ps1', 'LICENCES.txt',
+        'panda.ico.b64.txt', 'panda.ico', 'panda.png',
         'README.md', 'VERSION.txt')
     $seenNames = @{}
     foreach ($rawLine in (Get-Content -LiteralPath $sumsPath)) {
@@ -228,7 +264,65 @@ if ($null -ne $licencesSource) {
 if (Test-Path -LiteralPath $uninstallSource -PathType Leaf) {
     $copies += @{ Source = $uninstallSource; Dest = 'uninstall.ps1'; Required = $false }
 }
+if (Test-Path -LiteralPath $updateSource -PathType Leaf) {
+    $copies += @{ Source = $updateSource; Dest = 'update.ps1'; Required = $false }
+}
 
+# Mode paquet (VERSION.txt present) : sommes obligatoires et
+# chaque source reellement copiee/decodee doit y figurer avec
+# l'empreinte de la source copiee, pas d'un homonyme ailleurs.
+if ($versionFile) {
+    if ($integrityChecked -eq 0) {
+        throw 'Paquet sans SHA256SUMS.txt verifie : installation refusee. Rien modifie.'
+    }
+    $sumsByName = @{}
+    foreach ($rawLine in Get-Content -LiteralPath $sumsPath) {
+        $line = $rawLine.Trim()
+        if ($line -match '^([0-9a-fA-F]{64})  ([A-Za-z0-9._-]+)$') {
+            $sumsByName[$Matches[2]] = $Matches[1].ToLowerInvariant()
+        }
+    }
+    foreach ($copy in $copies) {
+        if (-not $sumsByName.ContainsKey($copy.Dest)) {
+            throw "Integrite refusee : $($copy.Dest) copie mais absent de SHA256SUMS.txt. Rien modifie."
+        }
+        $actual = (Get-FileHash -LiteralPath $copy.Source -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne $sumsByName[$copy.Dest]) {
+            throw "Integrite refusee : la source copiee pour $($copy.Dest) ne correspond pas a SHA256SUMS.txt. Rien modifie."
+        }
+    }
+    if ($null -eq $iconSource -and $null -ne $iconB64Source) {
+        if (-not $sumsByName.ContainsKey($IconB64Name)) {
+            throw "Integrite refusee : $IconB64Name decode mais absent de SHA256SUMS.txt. Rien modifie."
+        }
+        $actual = (Get-FileHash -LiteralPath $iconB64Source -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne $sumsByName[$IconB64Name]) {
+            throw "Integrite refusee : la source decodee $IconB64Name ne correspond pas a SHA256SUMS.txt. Rien modifie."
+        }
+    }
+}
+if ($Apply -and [string]::IsNullOrWhiteSpace($Version)) {
+    throw 'Version inconnue : fournir -Version ou un paquet avec VERSION.txt. Rien modifie.'
+}
+# Destinations : aucun lien preexistant suivi.
+foreach ($copy in $copies) {
+    $destPath = Join-Path $InstallDir $copy.Dest
+    if (Test-Path -LiteralPath $destPath) {
+        $item = Get-Item -LiteralPath $destPath -Force
+        if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw "Refus : $destPath est un lien (reparse point). Rien modifie."
+        }
+    }
+}
+foreach ($extra in @($IconName, 'install-manifest.txt')) {
+    $destPath = Join-Path $InstallDir $extra
+    if (Test-Path -LiteralPath $destPath) {
+        $item = Get-Item -LiteralPath $destPath -Force
+        if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw "Refus : $destPath est un lien (reparse point). Rien modifie."
+        }
+    }
+}
 $desktopDir = [System.Environment]::GetFolderPath('Desktop')
 $programsDir = [System.Environment]::GetFolderPath('Programs')
 $shortcuts = @()
@@ -243,7 +337,7 @@ if (-not $NoStartMenuShortcut -and $programsDir) {
 # on demande de fermer (les fichiers seraient verrouilles).
 $running = Get-Process -Name 'PandiaNeuf', 'pandia-neuf' -ErrorAction SilentlyContinue |
     Where-Object {
-        try { $_.Path -and $_.Path.StartsWith($InstallDir, [System.StringComparison]::OrdinalIgnoreCase) }
+        try { $_.Path -and $_.Path.StartsWith($InstallDir.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase) }
         catch { $false }
     }
 if ($running) {

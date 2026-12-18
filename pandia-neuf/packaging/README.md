@@ -98,6 +98,18 @@ préversions, bêta les accepte), écran de progression panda bleu
 la vérification reste désactivée tant qu'une adresse HTTPS n'est
 pas configurée explicitement à la distribution.
 
+En attendant le canal de téléchargement, `update.ps1` applique un
+paquet local assemblé par `package.ps1` : intégrité SHA256
+vérifiée avant toute modification, version strictement supérieure
+exigée (aucun downgrade silencieux), sauvegarde
+`.update-backup-<ancienne version>` jamais écrasée, staging
+revérifié, rollback automatique si le remplacement échoue,
+`-Rollback` pour restaurer la sauvegarde la plus récente,
+`-Relaunch` pour relancer après succès. Dry-run par défaut,
+aucun accès réseau, aucun processus arrêté. Lancer la copie du
+paquet, pas celle installée (le script refuse de se remplacer
+lui-même).
+
 ## Instance unique
 
 Une seule instance par session : une seconde invocation transmet
@@ -110,7 +122,8 @@ Branchée et testée automatiquement ; preuve à l'écran en attente.
 
 `package.ps1` assemble le dossier a distribuer (et son ZIP avec
 `-Zip`) : `PandiaNeuf.exe`, `libmpv-2.dll`, `install.ps1`,
-`uninstall.ps1`, `LICENCES.txt`, `panda.ico.b64.txt`, `README.md`,
+`uninstall.ps1`, `update.ps1`, `LICENCES.txt`, `panda.ico.b64.txt`,
+`README.md`,
 plus `VERSION.txt` et `SHA256SUMS.txt` generes. Dry-run par
 defaut, liste blanche fermee, refus d'ecraser un dossier non vide
 ou un ZIP existant, aucune suppression, en-tete MZ verifie sur

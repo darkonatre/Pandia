@@ -8,7 +8,8 @@
     - AVEC -Apply : copie une liste blanche fermee dans un dossier de
       sortie NOUVEAU ou vide (jamais d'ecrasement, jamais de
       suppression) : PandiaNeuf.exe, libmpv-2.dll, install.ps1,
-      uninstall.ps1, LICENCES.txt, panda.ico.b64.txt, README.md.
+      uninstall.ps1, update.ps1, LICENCES.txt, panda.ico.b64.txt,
+      README.md.
     - Ecrit VERSION.txt et SHA256SUMS.txt (empreintes de chaque
       fichier du paquet, sauf SHA256SUMS.txt lui-meme).
     - Avec -Zip : cree aussi <OutDir>.zip a cote du dossier, refuse
@@ -56,6 +57,7 @@ $Files = @(
     @{ Source = $DllPath;                              Dest = 'libmpv-2.dll' },
     @{ Source = (Join-Path $ScriptDir 'install.ps1');   Dest = 'install.ps1' },
     @{ Source = (Join-Path $ScriptDir 'uninstall.ps1'); Dest = 'uninstall.ps1' },
+    @{ Source = (Join-Path $ScriptDir 'update.ps1');    Dest = 'update.ps1' },
     @{ Source = (Join-Path $ScriptDir 'LICENCES.txt');  Dest = 'LICENCES.txt' },
     @{ Source = (Join-Path $ScriptDir 'panda.ico.b64.txt'); Dest = 'panda.ico.b64.txt' },
     @{ Source = (Join-Path $ScriptDir 'README.md');     Dest = 'README.md' }
@@ -140,4 +142,4 @@ if ($Zip) {
     Write-Host "ZIP cree : $ZipPath"
 }
 Write-Host "Paquet pret : $OutFull"
-Write-Host 'Installer ensuite : .\install.ps1 -Apply -RegisterAssociations -SourceDir <dossier du paquet>'
+Write-Host 'Installer ensuite : .\install.ps1 -Apply -RegisterAssociations -SourceDir <dossier du paquet> -Version <version du paquet> ; mettre a jour : .\update.ps1 -Apply -SourceDir <dossier du paquet>'

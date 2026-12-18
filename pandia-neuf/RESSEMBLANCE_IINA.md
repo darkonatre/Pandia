@@ -616,3 +616,28 @@ lecture :
   prudence (la moitié restante de ce morceau et celles
   des morceaux précédents attendent les tests chez
   Redouane ; rien d'autre n'est regonflé).
+- 18 déc. 2026 soir, touches média Windows façon IINA
+  (lecture/pause, suivant, précédent, stop via
+  RegisterHotKey thread dédié MOD_NOREPEAT, seulement
+  média ouvert donc aucun vol sans média/fermé,
+  redispatch des actions existantes, stop = fermer
+  playlist conservée, modales d'édition protégées,
+  touche prise partielle + notice + retry, thread mort
+  annoncé ; arbitrage SMTC absent, limite documentée) :
+  **≈ 74 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler, à partir des catégories précédentes (visuel
+  63, menus 87, fonctions 92,75, animations 82,
+  sidebars/réglages 69, musique/mini 52, lancement
+  56,5 ; total ≈ 74,15) : gain plein estimé fonctions
+  +0,5 (92,75 → 93,25, touches média IINA qui
+  manquaient ; arbitrage Now Playing/SMTC toujours
+  absent), non prouvé PC compté à moitié, soit
+  fonctions +0,25 (92,75 → 93, +0,05 au total).
+  Catégories : visuel 63, menus 87, fonctions 93,
+  animations 82, sidebars/réglages 69, musique/mini
+  52, lancement 56,5. Détail pondéré : 63×25 + 87×15 +
+  93×20 + 82×10 + 69×15 + 52×5 + 56,5×10 =
+  7 420/100 ≈ 74,20, annoncé **≈ 74 %** par prudence
+  (la moitié restante de ce morceau et celles des
+  morceaux précédents attendent les tests chez
+  Redouane ; rien d'autre n'est regonflé).

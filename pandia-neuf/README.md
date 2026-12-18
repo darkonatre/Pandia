@@ -2317,3 +2317,68 @@ inchangée à l'arrondi prudent (calcul dans
 `RESSEMBLANCE_IINA.md`, non prouvé PC compté à
 moitié). Ancien Pandia intact, bleu et panda détouré
 inchangés, aucun asset Apple/IINA.
+
+## Touches média Windows (18 déc. 2026 soir)
+
+Façon IINA : les touches média du clavier ou du casque
+(lecture/pause, suivant, précédent, stop) pilotent
+Pandia même fenêtre en arrière-plan, via
+`RegisterHotKey` sur un thread dédié avec
+`MOD_NOREPEAT` (touche maintenue = une seule action,
+pas de pause en rafale), logique pure dans
+`src/media_keys.rs`, aucune dépendance ajoutée.
+Chaque touche redispatch l'action de menu existante :
+`lecture.pause`, `lecture.fichier_suivant`,
+`lecture.fichier_precedent`, et stop =
+`fichier.fermer` (lecture arrêtée, retour accueil,
+playlist conservée — jamais `lecture.arreter`, qui
+efface la playlist : une touche globale ne détruit
+pas la liste). Zéro action nouvelle, prouvé au
+registre des menus.
+
+Les touches ne sont enregistrées que pendant qu'un
+média est ouvert : sans média, à l'accueil ou Pandia
+fermé, elles restent libres pour les autres
+programmes. Désinscription à la fermeture du média
+et à la sortie, avant les sauvegardes ; garde
+anti-panic du thread avec désinscription finale dans
+tous les cas. Modale d'édition ou de confirmation
+ouverte (rognage, delogo, suppression, saisie) :
+suivant/précédent/stop ignorés pour ne pas changer de
+fichier sous l'édition, lecture/pause permise.
+Touche déjà prise par un autre programme (ou par une
+première fenêtre Pandia) : les autres marchent,
+notice FR/EN une fois par ensemble refusé, nouvel
+essai toutes les 5 s ; demande d'enregistrement
+perdue réémise à 500 ms ; thread mort annoncé
+« indisponibles », jamais confondu avec une touche
+prise. Limites honnêtes : `RegisterHotKey` est global
+par nature — média ouvert, la touche va à Pandia même
+si un autre lecteur est au premier plan (arbitrage
+SMTC/Now Playing non branché) ; hors Windows, inerte.
+
+437 tests verts (420 bibliothèque + 17 binaire ; 9
+nouveaux : codes VK/ids documentés, actions existantes
+branchées, inerte sans média et modale protégée,
+reconcile enregistre/désinscrit/retente, touche prise
+partielle puis libérée, désinscription refusée jamais
+oubliée ni annoncée comme prise, retry borné + notice
+dédupliquée + synchronisation perdue + post
+thread-mort/file-pleine, contrôleur inerte, garde
+source), 0 warning, `cargo check --target
+x86_64-pc-windows-gnu --all-targets` OK. Audit conseil
+rôles distincts, 2 tours : défauts réels corrigés
+(panic thread sans désinscription, échecs
+enregistrement/désinscription confondus, post perdu
+sans réémission, shutdown détaché silencieux), Manus
+Lite 9, Z.AI 9, Cohere 10 plafonné à 9, Groq 8 et
+OpenRouter 7 sans bloquant vérifié (points triviaux,
+documentés ou faux), Gemini/OVH 429 rôles transférés.
+Note arbitrée 9,0/10. Non prouvé sur le PC de
+Redouane : touches physiques lecture/pause,
+suivant/précédent, stop, et liberté des touches sans
+média/Pandia fermé. Ressemblance globale ≈ 74 %
+inchangée à l'arrondi prudent (calcul dans
+`RESSEMBLANCE_IINA.md`, non prouvé PC compté à
+moitié). Ancien Pandia intact, bleu et panda détouré
+inchangés, aucun asset Apple/IINA.

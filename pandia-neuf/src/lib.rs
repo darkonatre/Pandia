@@ -14,6 +14,7 @@ pub mod history;
 pub mod inspector;
 pub mod install;
 pub mod launch;
+pub mod media_keys;
 pub mod menu_nav;
 pub mod menus;
 pub mod music_mode;

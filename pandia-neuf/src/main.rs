@@ -2196,6 +2196,98 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
         m.set_string("log-file",&log);
     }
 }
+/// Synchronise l'enregistrement des touches média avec
+/// la présence d'un média (media_keys.rs) : enregistre
+/// à l'ouverture, désinscrit à la fermeture — sans
+/// média les touches restent aux autres programmes —
+/// retente toutes les 5 s les touches prises (média
+/// ouvert) comme les désinscriptions refusées (média
+/// fermé), annonce un échec d'enregistrement une seule
+/// fois par ensemble de touches et seulement quand
+/// l'essai du thread est terminé (`seq` avancé, pas
+/// d'état périmé relu), et annonce l'indisponibilité
+/// si le thread dédié est mort.
+#[allow(clippy::too_many_arguments)]
+fn sync_media_keys(
+    app: &App,
+    media_keys: &Rc<RefCell<pandia_neuf::media_keys::MediaKeys>>,
+    desired: bool,
+    last_desired: &mut bool,
+    last_attempt: &mut Option<Instant>,
+    attempt_seq: &mut Option<u64>,
+    last_noticed: &mut Vec<pandia_neuf::media_keys::MediaKey>,
+    unavailable_noticed: &mut bool,
+) {
+    if desired != *last_desired {
+        *attempt_seq = Some(media_keys.borrow().status().seq);
+        media_keys.borrow_mut().set_enabled(desired);
+        *last_desired = desired;
+        *last_attempt = Some(Instant::now());
+        if !desired {
+            last_noticed.clear();
+            *unavailable_noticed = false;
+        }
+    } else {
+        let status = media_keys.borrow().status();
+        let to_retry = if desired {
+            status.failed.len()
+        } else {
+            status.stuck.len()
+        };
+        let since_ms = last_attempt
+            .map(|t| u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX))
+            .unwrap_or(u64::MAX);
+        // Échec connu : nouvel essai à 5 s. Synchronisation
+        // en attente sans échec connu (demande perdue en
+        // route) : réémission à 500 ms. Jamais vers un
+        // thread mort (son id pourrait être réutilisé) :
+        // l'indisponibilité est annoncée ci-dessous.
+        let pending = status.alive
+            && pandia_neuf::media_keys::sync_pending(
+                desired, status.registered, &status.failed, &status.stuck,
+            )
+            && since_ms >= pandia_neuf::media_keys::PENDING_RETRY_MS;
+        if status.alive
+            && (pandia_neuf::media_keys::should_retry(to_retry, since_ms) || pending)
+        {
+            *attempt_seq = Some(status.seq);
+            media_keys.borrow_mut().set_enabled(desired);
+            *last_attempt = Some(Instant::now());
+        }
+    }
+    if desired {
+        let (supported, status) = {
+            let keys = media_keys.borrow();
+            (keys.supported(), keys.status())
+        };
+        if supported && !status.alive {
+            if !*unavailable_noticed {
+                app.set_notice(
+                    pandia_neuf::media_keys::unavailable_notice(app.get_lang_en())
+                        .into(),
+                );
+                *unavailable_noticed = true;
+            }
+            return;
+        }
+        *unavailable_noticed = false;
+        let attempt_done = attempt_seq.map(|seq| status.seq != seq).unwrap_or(true);
+        if attempt_done
+            && pandia_neuf::media_keys::should_notice(&status.failed, last_noticed)
+        {
+            if let Some(notice) = pandia_neuf::media_keys::failure_notice(
+                &status.failed,
+                app.get_lang_en(),
+            ) {
+                app.set_notice(notice.into());
+            }
+            *last_noticed = status.failed;
+        } else if status.failed.is_empty() {
+            last_noticed.clear();
+        }
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Instance unique façon IINA, avant fenêtre, réglages et
     // historique : si Pandia tourne déjà, cette invocation lui
@@ -7357,12 +7449,97 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         timer
     });
 
+    // Touches média Windows façon IINA (media_keys.rs) :
+    // lecture/pause, suivant, précédent, stop du clavier
+    // pilotent Pandia en arrière-plan, mais seulement
+    // pendant qu'un média est ouvert — sans média elles
+    // restent aux autres programmes, Pandia fermé aussi
+    // (désinscription avant les sauvegardes de sortie).
+    // Chaque touche redispatch l'action de menu existante
+    // (décision pure media_keys::decision, modales
+    // d'édition protégées), zéro action nouvelle.
+    // Minuterie 50 ms : latence imperceptible, canal
+    // borné, état relu à chaque touche de la file (un
+    // stop rend les suivantes inertes).
+    let (media_key_tx, media_key_rx) =
+        std::sync::mpsc::sync_channel::<pandia_neuf::media_keys::MediaKey>(16);
+    let media_keys = Rc::new(RefCell::new(
+        pandia_neuf::media_keys::MediaKeys::start(media_key_tx),
+    ));
+    let _media_keys_timer = {
+        let weak = app.as_weak();
+        let state = state.clone();
+        let dispatch_menu = dispatch_menu.clone();
+        let media_keys = media_keys.clone();
+        let mut last_desired = false;
+        let mut last_attempt: Option<Instant> = None;
+        let mut attempt_seq: Option<u64> = None;
+        let mut last_noticed: Vec<pandia_neuf::media_keys::MediaKey> = Vec::new();
+        let mut unavailable_noticed = false;
+        let timer = Rc::new(slint::Timer::default());
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(50),
+            move || {
+                let Some(app) = weak.upgrade() else { return };
+                // État déjà emprunté (callback réentrant) :
+                // reporter ce cycle sans consommer le canal,
+                // aucune touche perdue ni panique.
+                let Ok(has_media) =
+                    state.try_borrow().map(|s| s.has_media)
+                else {
+                    return;
+                };
+                sync_media_keys(
+                    &app, &media_keys, has_media, &mut last_desired,
+                    &mut last_attempt, &mut attempt_seq, &mut last_noticed,
+                    &mut unavailable_noticed,
+                );
+                while let Ok(key) = media_key_rx.try_recv() {
+                    let Ok(has_media) =
+                        state.try_borrow().map(|s| s.has_media)
+                    else {
+                        return;
+                    };
+                    let modal_blocking = app.get_text_edit_open()
+                        || app.get_crop_open()
+                        || app.get_delogo_open()
+                        || app.get_delete_open()
+                        || app.get_url_open();
+                    if let Some(id) = pandia_neuf::media_keys::decision(
+                        key, has_media, modal_blocking,
+                    ) {
+                        dispatch_menu(id.to_string());
+                    }
+                }
+                // Un stop dans la file a pu fermer le média :
+                // désinscrire dès ce cycle, sans attendre le
+                // suivant, pour rendre les touches aussitôt.
+                if let Ok(has_media) =
+                    state.try_borrow().map(|s| s.has_media)
+                {
+                    sync_media_keys(
+                        &app, &media_keys, has_media, &mut last_desired,
+                        &mut last_attempt, &mut attempt_seq, &mut last_noticed,
+                    &mut unavailable_noticed,
+                    );
+                }
+            },
+        );
+        timer
+    };
+
     eprintln!(
         "[pandia-neuf] fenêtre prête en {:?} (données : {})",
         boot.elapsed(),
         settings_path.display()
     );
-    app.run()?;
+    let run_result = app.run();
+    // Touches média libérées en premier, même si la
+    // boucle a rendu une erreur : aucun vol de touche
+    // pendant les sauvegardes de fermeture.
+    media_keys.borrow_mut().shutdown();
+    run_result?;
 
     // Fermeture propre : callback coupé, réglages sauvés.
     if let Some(m) = player.borrow_mut().as_mut() {

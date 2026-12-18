@@ -11,12 +11,45 @@ pub const BUBBLE_WIDTH_PT: f32 = 240.0;
 /// Marge minimale de la bulle aux bords de la fenêtre.
 pub const BUBBLE_EDGE_MARGIN: f32 = 8.0;
 /// Géométrie OSC partagée avec `ui/app.slint` : barre
-/// flottante 460 × k ou dockée pleine largeur, piste
-/// décalée de 66 × k (12 marge + 46 temps + 8 écart),
-/// piste = barre − 132 × k dans les deux modes.
+/// flottante 460 × k, piste décalée de 66 × k (12 marge +
+/// 46 temps + 8 écart), piste = barre − 132 × k. Dockée =
+/// rangée unique façon IINA (transport 120, temps 46,
+/// timeline, durée 46, volume 108, outils 96, marges 12,
+/// écarts 8) : piste décalée de 194 × k, piste = barre −
+/// 480 × k. Dockée très étroite : le volume se retire
+/// sous 700 × k (piste = barre − 364 × k), puis les
+/// outils sous 560 × k (piste = barre − 260 × k), puis
+/// les étiquettes temps/durée sous 360 × k (piste décalée
+/// de 140 × k, barre − 152 × k ; sinon la durée recouvre
+/// le temps sous 244 × k) — mêmes seuils et constantes
+/// que l'interface, gardés par test.
 pub const OSC_WIDTH_PT: f32 = 460.0;
 pub const TRACK_OFFSET_PT: f32 = 66.0;
 pub const TRACK_INSET_PT: f32 = 132.0;
+pub const DOCKED_TRACK_OFFSET_PT: f32 = 194.0;
+pub const DOCKED_TRACK_INSET_PT: f32 = 480.0;
+pub const DOCKED_NO_VOLUME_INSET_PT: f32 = 364.0;
+pub const DOCKED_NO_TOOLS_INSET_PT: f32 = 260.0;
+pub const DOCKED_VOLUME_MIN_W_PT: f32 = 700.0;
+pub const DOCKED_TOOLS_MIN_W_PT: f32 = 560.0;
+pub const DOCKED_NO_LABELS_OFFSET_PT: f32 = 140.0;
+pub const DOCKED_NO_LABELS_INSET_PT: f32 = 152.0;
+pub const DOCKED_LABELS_MIN_W_PT: f32 = 360.0;
+
+/// Décalage et retrait total de la piste dockée selon
+/// les groupes présents à cette largeur (voir seuils
+/// ci-dessus).
+fn docked_track_geometry_pt(osc_w: f32, k: f32) -> (f32, f32) {
+    if osc_w >= DOCKED_VOLUME_MIN_W_PT * k {
+        (DOCKED_TRACK_OFFSET_PT, DOCKED_TRACK_INSET_PT)
+    } else if osc_w >= DOCKED_TOOLS_MIN_W_PT * k {
+        (DOCKED_TRACK_OFFSET_PT, DOCKED_NO_VOLUME_INSET_PT)
+    } else if osc_w >= DOCKED_LABELS_MIN_W_PT * k {
+        (DOCKED_TRACK_OFFSET_PT, DOCKED_NO_TOOLS_INSET_PT)
+    } else {
+        (DOCKED_NO_LABELS_OFFSET_PT, DOCKED_NO_LABELS_INSET_PT)
+    }
+}
 
 /// Largeur de la zone OSC : fenêtre entière, sauf dockée
 /// avec sidebar ouverte où la barre se resserre à la zone
@@ -57,8 +90,15 @@ pub fn bubble_geometry(window_w: f32, k: f32, fraction: f32, docked: bool) -> (f
     } else {
         (OSC_WIDTH_PT * k).min((window_w - 32.0).max(0.0))
     };
-    let track_x = (window_w - osc_w) / 2.0 + TRACK_OFFSET_PT * k;
-    let track_w = (osc_w - TRACK_INSET_PT * k).max(0.0);
+    let (track_x, track_w) = if docked {
+        let (offset_pt, inset_pt) = docked_track_geometry_pt(osc_w, k);
+        (offset_pt * k, (osc_w - inset_pt * k).max(0.0))
+    } else {
+        (
+            (window_w - osc_w) / 2.0 + TRACK_OFFSET_PT * k,
+            (osc_w - TRACK_INSET_PT * k).max(0.0),
+        )
+    };
     let bubble_w = (BUBBLE_WIDTH_PT * k)
         .min((window_w - 2.0 * BUBBLE_EDGE_MARGIN).max(0.0));
     let center = track_x + fraction * track_w;
@@ -220,14 +260,19 @@ mod tests {
 
     #[test]
     fn bulle_dockee_suit_la_piste_pleine_largeur() {
-        // Dockée : piste de 66 × k à fenêtre − 66 × k, la
-        // bulle vise le vrai curseur, pas l'ancienne piste
-        // flottante de 460 × k centrée.
+        // Dockée rangée unique : piste de 194 × k (transport
+        // + temps) à fenêtre − 286 × k (durée + volume +
+        // outils + marges), la bulle vise le vrai curseur,
+        // pas l'ancienne piste deux rangées ni la flottante
+        // de 460 × k centrée.
         let k = 1.27;
         let (x, w) = bubble_geometry(1920.0, k, 0.5, true);
-        assert!(((x + w / 2.0) - 960.0).abs() < 0.01);
+        let centre = DOCKED_TRACK_OFFSET_PT * k
+            + 0.5 * (1920.0 - DOCKED_TRACK_INSET_PT * k);
+        assert!(((x + w / 2.0) - centre).abs() < 0.01);
         let (x, w) = bubble_geometry(1920.0, k, 0.25, true);
-        let centre = TRACK_OFFSET_PT * k + 0.25 * (1920.0 - TRACK_INSET_PT * k);
+        let centre = DOCKED_TRACK_OFFSET_PT * k
+            + 0.25 * (1920.0 - DOCKED_TRACK_INSET_PT * k);
         assert!(((x + w / 2.0) - centre).abs() < 0.01);
         // Aux extrêmes, bornée dans la fenêtre comme en
         // flottante, et fenêtre étroite sans largeur négative.
@@ -239,6 +284,59 @@ mod tests {
         let (x, w) = bubble_geometry(320.0, k, 0.5, true);
         assert!(w >= 0.0 && x >= BUBBLE_EDGE_MARGIN);
         assert!(x + w <= 320.0 - BUBBLE_EDGE_MARGIN + 0.01);
+    }
+
+    #[test]
+    fn bulle_dockee_etroit_suit_les_groupes_retires() {
+        // Mêmes seuils que l'interface : sous 700 × k le
+        // volume se retire (piste plus longue), sous
+        // 560 × k les outils aussi. La bulle vise la piste
+        // réellement dessinée à chaque largeur, bornes
+        // incluses, et reste dans la fenêtre aux extrêmes.
+        let k = 1.0;
+        for (osc_w, offset, inset) in [
+            (700.0, DOCKED_TRACK_OFFSET_PT, DOCKED_TRACK_INSET_PT),
+            (699.0, DOCKED_TRACK_OFFSET_PT, DOCKED_NO_VOLUME_INSET_PT),
+            (560.0, DOCKED_TRACK_OFFSET_PT, DOCKED_NO_VOLUME_INSET_PT),
+            (559.0, DOCKED_TRACK_OFFSET_PT, DOCKED_NO_TOOLS_INSET_PT),
+            (360.0, DOCKED_TRACK_OFFSET_PT, DOCKED_NO_TOOLS_INSET_PT),
+            (359.0, DOCKED_NO_LABELS_OFFSET_PT, DOCKED_NO_LABELS_INSET_PT),
+            (300.0, DOCKED_NO_LABELS_OFFSET_PT, DOCKED_NO_LABELS_INSET_PT),
+            (200.0, DOCKED_NO_LABELS_OFFSET_PT, DOCKED_NO_LABELS_INSET_PT),
+        ] {
+            let (x, w) = bubble_geometry(osc_w, k, 0.5, true);
+            let centre = offset + 0.5 * (osc_w - inset).max(0.0);
+            // Bornée aux bords : le centre visé peut être
+            // ramené, jamais hors fenêtre.
+            assert!(x >= BUBBLE_EDGE_MARGIN, "osc_w {osc_w}");
+            assert!(x + w <= osc_w - BUBBLE_EDGE_MARGIN + 0.01, "osc_w {osc_w}");
+            // Centre exact seulement quand la bulle tient
+            // sans être ramenée au bord (en dessous, le
+            // bornage ci-dessus est le comportement voulu).
+            if osc_w >= 559.0 {
+                assert!(((x + w / 2.0) - centre).abs() < 0.01, "osc_w {osc_w}");
+            }
+        }
+        // Cohérence des constantes : groupes + marges +
+        // écarts = retrait plein, et chaque retrait partiel
+        // enlève exactement le groupe retiré + son écart.
+        assert_eq!(DOCKED_TRACK_OFFSET_PT, 12.0 + 120.0 + 8.0 + 46.0 + 8.0);
+        assert_eq!(
+            DOCKED_TRACK_INSET_PT - DOCKED_TRACK_OFFSET_PT,
+            8.0 + 46.0 + 8.0 + 108.0 + 8.0 + 96.0 + 12.0
+        );
+        assert_eq!(
+            DOCKED_TRACK_INSET_PT - DOCKED_NO_VOLUME_INSET_PT,
+            108.0 + 8.0
+        );
+        assert_eq!(
+            DOCKED_NO_VOLUME_INSET_PT - DOCKED_NO_TOOLS_INSET_PT,
+            96.0 + 8.0
+        );
+        // Sans étiquettes : piste après le transport
+        // (12 + 120 + 8), retrait = décalage + marge droite.
+        assert_eq!(DOCKED_NO_LABELS_OFFSET_PT, 12.0 + 120.0 + 8.0);
+        assert_eq!(DOCKED_NO_LABELS_INSET_PT, DOCKED_NO_LABELS_OFFSET_PT + 12.0);
     }
 
     #[test]

@@ -1674,3 +1674,51 @@ sur le trou dockée haute corrigé puis 503 au tour 2,
 rôle transféré, Z.AI/NVIDIA timeouts, Cohere tour 2 7
 sur un OSD « clics traversants » qui est le comportement
 voulu et gardé par test), aucun bloquant.
+
+## Morceau OSC dockée rangée unique (18 déc. 2026, local)
+
+L'écart assumé du morceau docké précédent est fermé :
+dockée bas/haut = une seule rangée façon IINA (cahier
+§2), hauteur 44 × k au lieu de 67 × k, ordre transport
+120 / temps 46 / timeline / durée 46 / volume 108 /
+outils 96, marges 12, écarts 8. Mêmes contrôles dans les
+deux modes, géométrie conditionnelle absolue, aucun
+doublon : la flottante garde ses deux rangées et ses
+positions historiques au pixel près (transport centré
+sur 108, pas 120, comme les respirations flexibles
+d'origine). Largeur de barre en propriété unique
+`osc-w` (dockée resserrée sidebar ouverte inchangée).
+Bulle seek et OSD recalés sur 44 × k (dockée haute :
+bulle sous 68 + 44, OSD à 122 × k).
+
+Dockée très étroite (mini 300, petite fenêtre + sidebar) :
+dégradation par seuils, mêmes constantes UI et Rust
+gardées par test — volume retiré sous 700 × k, outils
+sous 560 × k (opacité 0 et zones coupées, jamais
+invisibles actifs ; menus et clavier gardent l'accès),
+étiquettes temps/durée sous 360 × k (sinon la durée
+recouvre le temps sous 244 × k, défaut relevé par Manus
+à l'audit ; piste alors de 140 × k au bord moins la
+marge, retrait 152). Piste dockée : x 194 × k, retraits
+480/364/260/152 selon les groupes présents, bulle seek
+sur la piste réellement dessinée à chaque largeur.
+
+353 tests verts (339 bibliothèque + 14 binaire ;
+1 nouveau : bulle dockée étroite aux seuils 700/560/360
+bornes incluses et cohérence des constantes ; garde
+source OSC dockée étendue motifs/comptages zones 5+1+4),
+0 warning, `cargo check --target
+x86_64-pc-windows-gnu --all-targets` OK. Non prouvé sur
+le PC de Redouane : rangée unique bas/haut à l'écran,
+bascule flottante/dockée à chaud, sidebar ouverte en
+dockée, bulle seek en dockée, fenêtre étroite. Aucun
+push, ancien Pandia intact, bleu `#3b9bff` et panda
+détouré inchangés. Audit conseil 18 déc. : tour 1
+défauts inventés écartés après envoi des extraits réels
+(Groq/Cohere), Cohere 10 plafonné à 9 après levée d'un
+faux désaccord d'origine barre/fenêtre, Manus Lite 8,5
+avec défaut réel étroit corrigé ci-dessus, re-notation
+Groq 9 · Cohere aucun défaut restant (Gemini timeout,
+rôles transférés). Note du morceau : **9,0/10** arbitrée,
+aucun bloquant. Ressemblance globale ≈ 72 % inchangée à
+l'arrondi (calcul dans `RESSEMBLANCE_IINA.md`).

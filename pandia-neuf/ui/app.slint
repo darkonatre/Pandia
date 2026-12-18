@@ -237,6 +237,24 @@ export component App inherits Window {
     // invisible aux zones actives.
     property <bool> osc-docked: root.osc-position == 1 || root.osc-position == 2;
     property <bool> osc-shown: root.osc-visible || root.osc-docked;
+    // Largeur réelle de la barre (dockée resserrée sidebar
+    // ouverte, cahier §5) : source unique pour la barre et
+    // les seuils compacts ci-dessous. Mêmes seuils côté
+    // Rust (seek_preview.rs) pour la bulle seek.
+    property <length> osc-w: root.osc-docked ? root.width - (root.panel != 0 ? min(root.sidebar-w * 1px * root.k, root.width * 0.9) : 0px) : min(460px * root.k, root.width - 32px);
+    // Rangée unique dockée très étroite (mini, sidebar) :
+    // le volume puis les outils se retirent (opacité 0 et
+    // zones coupées, jamais invisibles actifs) pour laisser
+    // une timeline utilisable ; menus et clavier gardent
+    // l'accès à ces fonctions. En flottante, toujours là.
+    property <bool> osc-volume-shown: !root.osc-docked || root.osc-w >= 700px * root.k;
+    property <bool> osc-tools-shown: !root.osc-docked || root.osc-w >= 560px * root.k;
+    // Encore plus étroite (petite fenêtre + sidebar) : les
+    // étiquettes temps/durée se retirent aussi, sinon la
+    // durée recouvre le temps sous 244 × k et la piste
+    // tombe à zéro sous 260 × k. Sans elles, la piste va
+    // de 140 × k au bord droit moins la marge.
+    property <bool> osc-labels-shown: !root.osc-docked || root.osc-w >= 360px * root.k;
     in-out property <bool> hide-cursor: true;
     in-out property <bool> lang-en: false;
     // Aperçu de seek façon IINA : heure + chapitre au survol.
@@ -798,11 +816,15 @@ export component App inherits Window {
     // au-dessus de la barre quand ils s'auto-masquent).
     // Sidebar ouverte : la dockée se resserre à la zone
     // vidéo restante, la sidebar ne la recouvre pas
-    // (cahier §5). Les deux rangées sont conservées en
-    // docké (rangée unique IINA = écart assumé, README).
+    // (cahier §5). Dockée = rangée unique façon IINA
+    // (transport, temps, timeline, durée, volume, outils,
+    // hauteur 44 × k) ; flottante = deux rangées 67 × k
+    // inchangées, positions au pixel près. Mêmes contrôles
+    // dans les deux modes, seule leur géométrie change :
+    // aucun doublon, aucune zone cachée en plus.
     Rectangle {
-        width: root.osc-docked ? parent.width - (root.panel != 0 ? min(root.sidebar-w * 1px * root.k, parent.width * 0.9) : 0px) : min(460px * root.k, parent.width - 32px);
-        height: 67px * root.k;
+        width: root.osc-w;
+        height: root.osc-docked ? 44px * root.k : 67px * root.k;
         x: root.osc-docked ? 0px : (parent.width - self.width) / 2;
         y: root.osc-position == 2 ? 68px * root.k : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;
         border-radius: root.osc-docked ? 0px : 12px * root.k;
@@ -818,342 +840,353 @@ export component App inherits Window {
             changed mouse-y => { root.pointer-activity(); }
         }
 
-        // Rangée transport
+        // Centre relevé cahier : 120 × k (3 × 24, écarts 24),
+        // glyphes redessinés en formes originales.
         HorizontalLayout {
-            x: 12px * root.k;
-            y: 8px * root.k;
-            width: parent.width - 24px * root.k;
+            // Flottante : position historique exacte (les
+            // respirations flexibles centraient sur 108, pas
+            // sur 120, volume 108 contre outils 96).
+            x: root.osc-docked ? 12px * root.k : (parent.width - 108px * root.k) / 2;
+            y: root.osc-docked ? 7px * root.k : 8px * root.k;
+            width: 120px * root.k;
             height: 30px * root.k;
-            spacing: 0px;
-
-            // Volume : pastille + piste 70 × k
+            spacing: 24px * root.k;
             Rectangle {
-                width: 108px * root.k;
+                width: 24px * root.k;
                 height: parent.height;
+                border-radius: 12px * root.k;
+                background: back-touch.has-hover ? #ffffff1f : transparent;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
                 Path {
-                    x: 2px * root.k;
-                    y: (parent.height - 16px * root.k) / 2;
-                    width: 20px * root.k;
-                    height: 16px * root.k;
-                    viewbox-width: 20;
-                    viewbox-height: 16;
-                    fill: white;
-                    commands: "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11 M 14.5 3.5 Q 18 8 14.5 12.5";
-                    stroke: white;
-                    stroke-width: 1.4px;
+                    x: 1px * root.k; y: (parent.height - 14px * root.k) / 2;
+                    width: 22px * root.k; height: 14px * root.k;
+                    viewbox-width: 22; viewbox-height: 14; fill: white;
+                    commands: "M 3 1 L 6 1 L 6 13 L 3 13 Z M 20 1 L 8 7 L 20 13 Z";
+                }
+                back-touch := TouchArea {
+                    enabled: root.has-media && root.osc-shown; clicked => { root.key-action("prev"); } }
+            }
+            Rectangle {
+                width: 24px * root.k;
+                height: parent.height;
+                border-radius: 12px * root.k;
+                background: play-touch.has-hover ? #ffffff1f : transparent;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                Path {
+                    opacity: root.paused ? 1 : 0;
+                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                    x: 5px * root.k; y: (parent.height - 18px * root.k) / 2;
+                    width: 15px * root.k; height: 18px * root.k;
+                    viewbox-width: 15; viewbox-height: 18; fill: white;
+                    commands: "M 1 1 L 14 9 L 1 17 Z";
                 }
                 Rectangle {
-                    x: 30px * root.k;
-                    y: (parent.height - 4px * root.k) / 2;
-                    width: 70px * root.k;
-                    height: 4px * root.k;
-                    border-radius: 2px * root.k;
-                    background: #ffffff33;
-                    Rectangle {
-                        x: 0;
-                        width: parent.width * min(root.volume, 100) / 100;
-                        height: parent.height;
-                        border-radius: parent.border-radius;
-                        background: white;
-                    }
-                    Rectangle {
-                        x: parent.width * min(root.volume, 100) / 100 - 5px * root.k;
-                        y: (parent.height - 10px * root.k) / 2;
-                        width: 10px * root.k;
-                        height: 10px * root.k;
-                        border-radius: 5px * root.k;
-                        background: white;
-                    }
-                    vol-touch := TouchArea {
-                        enabled: root.has-media && root.osc-shown;
-                        clicked => {
-                            root.set-volume(max(0, min(130, self.mouse-x / self.width * 100)));
-                        }
-                        moved => {
-                            if (self.pressed) {
-                                root.set-volume(max(0, min(130, self.mouse-x / self.width * 100)));
-                            }
-                        }
-                    }
+                    opacity: root.paused ? 0 : 1;
+                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                    x: 5px * root.k; y: (parent.height - 18px * root.k) / 2;
+                    width: 5px * root.k; height: 18px * root.k;
+                    border-radius: 1px; background: white;
+                }
+                Rectangle {
+                    opacity: root.paused ? 0 : 1;
+                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                    x: 14px * root.k; y: (parent.height - 18px * root.k) / 2;
+                    width: 5px * root.k; height: 18px * root.k;
+                    border-radius: 1px; background: white;
+                }
+                play-touch := TouchArea {
+                    enabled: root.has-media && root.osc-shown; clicked => { fs.focus(); root.toggle-pause(); } }
+            }
+            Rectangle {
+                width: 24px * root.k;
+                height: parent.height;
+                border-radius: 12px * root.k;
+                background: fwd-touch.has-hover ? #ffffff1f : transparent;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                Path {
+                    x: 1px * root.k; y: (parent.height - 14px * root.k) / 2;
+                    width: 22px * root.k; height: 14px * root.k;
+                    viewbox-width: 22; viewbox-height: 14; fill: white;
+                    commands: "M 2 1 L 14 7 L 2 13 Z M 16 1 L 19 1 L 19 13 L 16 13 Z";
+                }
+                fwd-touch := TouchArea {
+                    enabled: root.has-media && root.osc-shown; clicked => { root.key-action("next"); } }
+            }
+        }
+
+        Text {
+            x: root.osc-docked ? 140px * root.k : 12px * root.k;
+            y: root.osc-docked ? 14px * root.k : parent.height - 24px * root.k;
+            width: 46px * root.k;
+            height: 16px * root.k;
+            opacity: root.osc-labels-shown ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            text: root.pos-label;
+            font-size: 11px * root.k;
+            font-family: "Consolas, DejaVu Sans Mono, monospace";
+            color: #93a3b8;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+
+        Rectangle {
+            // Dockée : piste de 194 × k (140 sans les
+            // étiquettes) à droite moins les groupes
+            // présents (480 plein, 364 sans volume, 260
+            // sans volume ni outils, 152 sans étiquettes) ;
+            // mêmes constantes côté Rust pour la bulle
+            // seek. Jamais négative.
+            x: root.osc-docked ? (root.osc-labels-shown ? 194px : 140px) * root.k : 66px * root.k;
+            y: root.osc-docked ? 14px * root.k : parent.height - 24px * root.k;
+            width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 480px : root.osc-tools-shown ? 364px : root.osc-labels-shown ? 260px : 152px) * root.k) : parent.width - 132px * root.k;
+            height: 16px * root.k;
+            Rectangle {
+                y: (parent.height - 3px * root.k) / 2;
+                width: parent.width;
+                height: 3px * root.k;
+                border-radius: 2px * root.k;
+                background: #ffffff33;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.progress;
+                    height: parent.height;
+                    border-radius: parent.border-radius;
+                    background: #3b9bff;
                 }
             }
-
-            Rectangle { horizontal-stretch: 1; }
-
-            // Centre relevé cahier : 120 × k (3 × 24, écarts 24),
-            // glyphes redessinés en formes originales.
-            HorizontalLayout {
-                width: 120px * root.k;
-                height: parent.height;
-                spacing: 24px * root.k;
-                Rectangle {
-                    width: 24px * root.k;
-                    height: parent.height;
-                    border-radius: 12px * root.k;
-                    background: back-touch.has-hover ? #ffffff1f : transparent;
-                    animate background { duration: root.controls-dur; easing: ease-in-out; }
-                    Path {
-                        x: 1px * root.k; y: (parent.height - 14px * root.k) / 2;
-                        width: 22px * root.k; height: 14px * root.k;
-                        viewbox-width: 22; viewbox-height: 14; fill: white;
-                        commands: "M 3 1 L 6 1 L 6 13 L 3 13 Z M 20 1 L 8 7 L 20 13 Z";
-                    }
-                    back-touch := TouchArea {
-                        enabled: root.has-media && root.osc-shown; clicked => { root.key-action("prev"); } }
-                }
-                Rectangle {
-                    width: 24px * root.k;
-                    height: parent.height;
-                    border-radius: 12px * root.k;
-                    background: play-touch.has-hover ? #ffffff1f : transparent;
-                    animate background { duration: root.controls-dur; easing: ease-in-out; }
-                    Path {
-                        opacity: root.paused ? 1 : 0;
-                        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                        x: 5px * root.k; y: (parent.height - 18px * root.k) / 2;
-                        width: 15px * root.k; height: 18px * root.k;
-                        viewbox-width: 15; viewbox-height: 18; fill: white;
-                        commands: "M 1 1 L 14 9 L 1 17 Z";
-                    }
-                    Rectangle {
-                        opacity: root.paused ? 0 : 1;
-                        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                        x: 5px * root.k; y: (parent.height - 18px * root.k) / 2;
-                        width: 5px * root.k; height: 18px * root.k;
-                        border-radius: 1px; background: white;
-                    }
-                    Rectangle {
-                        opacity: root.paused ? 0 : 1;
-                        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                        x: 14px * root.k; y: (parent.height - 18px * root.k) / 2;
-                        width: 5px * root.k; height: 18px * root.k;
-                        border-radius: 1px; background: white;
-                    }
-                    play-touch := TouchArea {
-                        enabled: root.has-media && root.osc-shown; clicked => { fs.focus(); root.toggle-pause(); } }
-                }
-                Rectangle {
-                    width: 24px * root.k;
-                    height: parent.height;
-                    border-radius: 12px * root.k;
-                    background: fwd-touch.has-hover ? #ffffff1f : transparent;
-                    animate background { duration: root.controls-dur; easing: ease-in-out; }
-                    Path {
-                        x: 1px * root.k; y: (parent.height - 14px * root.k) / 2;
-                        width: 22px * root.k; height: 14px * root.k;
-                        viewbox-width: 22; viewbox-height: 14; fill: white;
-                        commands: "M 2 1 L 14 7 L 2 13 Z M 16 1 L 19 1 L 19 13 L 16 13 Z";
-                    }
-                    fwd-touch := TouchArea {
-                        enabled: root.has-media && root.osc-shown; clicked => { root.key-action("next"); } }
-                }
+            for frac in root.chapter-fractions: Rectangle {
+                x: parent.width * frac - 1px * root.k;
+                y: (parent.height - 8px * root.k) / 2;
+                width: 2px * root.k;
+                height: 8px * root.k;
+                border-radius: 1px;
+                background: #ffffff99;
             }
-
-            Rectangle { horizontal-stretch: 1; }
-
-            // Outils relevés cahier : 96 × k (4 × 24) —
-            // PiP / playlist / réglages rapides / plein écran.
-            // Les trois premiers arrivent aux morceaux suivants
-            // (notice honnête au clic, pas de bouton factice).
-            HorizontalLayout {
-                width: 96px * root.k;
-                height: parent.height;
-                spacing: 0px;
-                Rectangle {
-                    width: 24px * root.k; height: parent.height;
-                    border-radius: 12px * root.k;
-                    background: pip-touch.has-hover ? #ffffff1f : transparent;
-                    animate background { duration: root.controls-dur; easing: ease-in-out; }
-                    Rectangle {
-                        x: 3px * root.k; y: (parent.height - 13px * root.k) / 2;
-                        width: 18px * root.k; height: 13px * root.k;
-                        border-width: 1.5px; border-color: white; border-radius: 2px;
-                        Rectangle {
-                            x: parent.width - 8px * root.k;
-                            y: parent.height - 6px * root.k;
-                            width: 6px * root.k; height: 4px * root.k;
-                            background: white; border-radius: 1px;
-                        }
-                    }
-                    pip-touch := TouchArea {
-                        enabled: root.has-media && root.osc-shown; clicked => { root.tool-clicked("pip"); } }
+            Rectangle {
+                opacity: root.seek-hover-visible ? 1 : 0;
+                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                x: parent.width * root.seek-hover-fraction - 1px * root.k;
+                y: (parent.height - 12px * root.k) / 2;
+                width: 2px * root.k;
+                height: 12px * root.k;
+                background: #3b9bff;
+            }
+            Rectangle {
+                x: parent.width * root.progress - 2px * root.k;
+                y: (parent.height - 12px * root.k) / 2;
+                width: 4px * root.k;
+                height: 12px * root.k;
+                border-radius: 2px * root.k;
+                background: white;
+            }
+            seek-touch := TouchArea {
+                enabled: root.has-media && root.osc-shown;
+                // Zone de survol élargie : la piste fait 3 px,
+                // la cible réelle doit être facile à viser.
+                x: 0;
+                y: -3px * root.k;
+                width: parent.width;
+                height: parent.height + 9px * root.k;
+                clicked => {
+                    root.seek-fraction(max(0, min(1, self.mouse-x / self.width)));
                 }
-                Rectangle {
-                    width: 24px * root.k; height: parent.height;
-                    border-radius: 12px * root.k;
-                    background: list-touch.has-hover ? #ffffff1f : transparent;
-                    animate background { duration: root.controls-dur; easing: ease-in-out; }
-                    Path {
-                        x: 4px * root.k; y: (parent.height - 14px * root.k) / 2;
-                        width: 16px * root.k; height: 14px * root.k;
-                        viewbox-width: 16; viewbox-height: 14;
-                        stroke: white; stroke-width: 1.8px;
-                        commands: "M 1 2 L 15 2 M 1 7 L 15 7 M 1 12 L 9 12";
+                // Survol libre : ni `moved` (bouton pressé
+                // seulement) ni `pointer-event` (bouton
+                // pressé/relâché seulement, doc Slint) ne
+                // partent au survol. En revanche `mouse-x`
+                // est mis à jour par la TouchArea dès que le
+                // curseur bouge dessus (réactivité Slint) :
+                // c'est `changed mouse-x` qui alimente la
+                // bulle, y compris pendant un drag.
+                // États : survol souris = bulle suit ;
+                // drag = bulle + seek (moved, même hors
+                // zone) ; sortie sans drag ou relâchement
+                // dehors = bulle fermée. Tactile : pas de
+                // survol possible, la bulle n'apparaît que
+                // pendant le drag (moved), comme IINA au
+                // trackpad où le survol est souris.
+                changed mouse-x => {
+                    if (self.has-hover && self.width > 0) {
+                        root.pointer-activity();
+                        root.seek-hover(max(0, min(1, self.mouse-x / self.width)));
                     }
-                    list-touch := TouchArea {
-                        enabled: root.has-media && root.osc-shown; clicked => { root.tool-clicked("playlist"); } }
                 }
-                Rectangle {
-                    width: 24px * root.k; height: parent.height;
-                    border-radius: 12px * root.k;
-                    background: gear-touch.has-hover ? #ffffff1f : transparent;
-                    animate background { duration: root.controls-dur; easing: ease-in-out; }
-                    Path {
-                        x: 4px * root.k; y: (parent.height - 16px * root.k) / 2;
-                        width: 16px * root.k; height: 16px * root.k;
-                        viewbox-width: 16; viewbox-height: 16;
-                        stroke: white; stroke-width: 1.6px;
-                        commands: "M 8 1 L 8 4 M 8 12 L 8 15 M 1 8 L 4 8 M 12 8 L 15 8 M 3 3 L 5 5 M 11 11 L 13 13 M 13 3 L 11 5 M 5 11 L 3 13";
+                pointer-event(event) => {
+                    // Drag sorti de la zone puis relâché dehors :
+                    // has-hover ne change plus, fermer la bulle ici.
+                    if ((event.kind == PointerEventKind.up
+                        || event.kind == PointerEventKind.cancel) && !self.has-hover) {
+                        root.seek-hover-end();
                     }
-                    Rectangle {
-                        x: (parent.width - 7px * root.k) / 2;
-                        y: (parent.height - 7px * root.k) / 2;
-                        width: 7px * root.k; height: 7px * root.k;
-                        border-width: 1.6px; border-color: white;
-                        border-radius: 3.5px * root.k;
-                    }
-                    gear-touch := TouchArea {
-                        enabled: root.has-media && root.osc-shown; clicked => { root.tool-clicked("quick"); } }
                 }
-                Rectangle {
-                    width: 24px * root.k; height: parent.height;
-                    border-radius: 12px * root.k;
-                    background: fs-touch.has-hover ? #ffffff1f : transparent;
-                    animate background { duration: root.controls-dur; easing: ease-in-out; }
-                    Path {
-                        x: 4px * root.k; y: (parent.height - 16px * root.k) / 2;
-                        width: 16px * root.k; height: 16px * root.k;
-                        viewbox-width: 16; viewbox-height: 16;
-                        stroke: white; stroke-width: 1.8px;
-                        commands: "M 1 6 L 1 1 L 6 1 M 10 1 L 15 1 L 15 6 M 15 10 L 15 15 L 10 15 M 6 15 L 1 15 L 1 10";
+                moved => {
+                    root.pointer-activity();
+                    root.seek-hover(max(0, min(1, self.mouse-x / self.width)));
+                    if (self.pressed) {
+                        root.seek-fraction(max(0, min(1, self.mouse-x / self.width)));
                     }
-                    fs-touch := TouchArea {
-                        enabled: root.has-media && root.osc-shown; clicked => { root.toggle-fullscreen(); } }
+                }
+                changed has-hover => {
+                    if (self.has-hover) {
+                        root.seek-hover(max(0, min(1, self.mouse-x / self.width)));
+                    } else if (!self.pressed) {
+                        root.seek-hover-end();
+                    }
                 }
             }
         }
 
-        // Rangée progression : temps / timeline / durée
-        HorizontalLayout {
-            x: 12px * root.k;
-            y: parent.height - 24px * root.k;
-            width: parent.width - 24px * root.k;
+        Text {
+            x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 278px : root.osc-tools-shown ? 162px : 58px) * root.k : parent.width - 58px * root.k;
+            y: root.osc-docked ? 14px * root.k : parent.height - 24px * root.k;
+            width: 46px * root.k;
             height: 16px * root.k;
-            spacing: 8px * root.k;
-            Text {
-                width: 46px * root.k;
-                text: root.pos-label;
-                font-size: 11px * root.k;
-                font-family: "Consolas, DejaVu Sans Mono, monospace";
-                color: #93a3b8;
-                vertical-alignment: center;
-                horizontal-alignment: right;
+            opacity: root.osc-labels-shown ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            text: root.dur-label;
+            font-size: 11px * root.k;
+            font-family: "Consolas, DejaVu Sans Mono, monospace";
+            color: #93a3b8;
+            vertical-alignment: center;
+        }
+
+        // Volume : pastille + piste 70 × k
+        Rectangle {
+            x: root.osc-docked ? parent.width - 224px * root.k : 12px * root.k;
+            y: root.osc-docked ? 7px * root.k : 8px * root.k;
+            width: 108px * root.k;
+            height: 30px * root.k;
+            opacity: root.osc-volume-shown ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            Path {
+                x: 2px * root.k;
+                y: (parent.height - 16px * root.k) / 2;
+                width: 20px * root.k;
+                height: 16px * root.k;
+                viewbox-width: 20;
+                viewbox-height: 16;
+                fill: white;
+                commands: "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11 M 14.5 3.5 Q 18 8 14.5 12.5";
+                stroke: white;
+                stroke-width: 1.4px;
             }
             Rectangle {
-                horizontal-stretch: 1;
-                height: parent.height;
+                x: 30px * root.k;
+                y: (parent.height - 4px * root.k) / 2;
+                width: 70px * root.k;
+                height: 4px * root.k;
+                border-radius: 2px * root.k;
+                background: #ffffff33;
                 Rectangle {
-                    y: (parent.height - 3px * root.k) / 2;
-                    width: parent.width;
-                    height: 3px * root.k;
-                    border-radius: 2px * root.k;
-                    background: #ffffff33;
-                    Rectangle {
-                        x: 0;
-                        width: parent.width * root.progress;
-                        height: parent.height;
-                        border-radius: parent.border-radius;
-                        background: #3b9bff;
-                    }
-                }
-                for frac in root.chapter-fractions: Rectangle {
-                    x: parent.width * frac - 1px * root.k;
-                    y: (parent.height - 8px * root.k) / 2;
-                    width: 2px * root.k;
-                    height: 8px * root.k;
-                    border-radius: 1px;
-                    background: #ffffff99;
-                }
-                Rectangle {
-                    opacity: root.seek-hover-visible ? 1 : 0;
-                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                    x: parent.width * root.seek-hover-fraction - 1px * root.k;
-                    y: (parent.height - 12px * root.k) / 2;
-                    width: 2px * root.k;
-                    height: 12px * root.k;
-                    background: #3b9bff;
-                }
-                Rectangle {
-                    x: parent.width * root.progress - 2px * root.k;
-                    y: (parent.height - 12px * root.k) / 2;
-                    width: 4px * root.k;
-                    height: 12px * root.k;
-                    border-radius: 2px * root.k;
+                    x: 0;
+                    width: parent.width * min(root.volume, 100) / 100;
+                    height: parent.height;
+                    border-radius: parent.border-radius;
                     background: white;
                 }
-                seek-touch := TouchArea {
-                    enabled: root.has-media && root.osc-shown;
-                    // Zone de survol élargie : la piste fait 3 px,
-                    // la cible réelle doit être facile à viser.
-                    x: 0;
-                    y: -3px * root.k;
-                    width: parent.width;
-                    height: parent.height + 9px * root.k;
+                Rectangle {
+                    x: parent.width * min(root.volume, 100) / 100 - 5px * root.k;
+                    y: (parent.height - 10px * root.k) / 2;
+                    width: 10px * root.k;
+                    height: 10px * root.k;
+                    border-radius: 5px * root.k;
+                    background: white;
+                }
+                vol-touch := TouchArea {
+                    enabled: root.has-media && root.osc-shown && root.osc-volume-shown;
                     clicked => {
-                        root.seek-fraction(max(0, min(1, self.mouse-x / self.width)));
-                    }
-                    // Survol libre : ni `moved` (bouton pressé
-                    // seulement) ni `pointer-event` (bouton
-                    // pressé/relâché seulement, doc Slint) ne
-                    // partent au survol. En revanche `mouse-x`
-                    // est mis à jour par la TouchArea dès que le
-                    // curseur bouge dessus (réactivité Slint) :
-                    // c'est `changed mouse-x` qui alimente la
-                    // bulle, y compris pendant un drag.
-                    // États : survol souris = bulle suit ;
-                    // drag = bulle + seek (moved, même hors
-                    // zone) ; sortie sans drag ou relâchement
-                    // dehors = bulle fermée. Tactile : pas de
-                    // survol possible, la bulle n'apparaît que
-                    // pendant le drag (moved), comme IINA au
-                    // trackpad où le survol est souris.
-                    changed mouse-x => {
-                        if (self.has-hover && self.width > 0) {
-                            root.pointer-activity();
-                            root.seek-hover(max(0, min(1, self.mouse-x / self.width)));
-                        }
-                    }
-                    pointer-event(event) => {
-                        // Drag sorti de la zone puis relâché dehors :
-                        // has-hover ne change plus, fermer la bulle ici.
-                        if ((event.kind == PointerEventKind.up
-                            || event.kind == PointerEventKind.cancel) && !self.has-hover) {
-                            root.seek-hover-end();
-                        }
+                        root.set-volume(max(0, min(130, self.mouse-x / self.width * 100)));
                     }
                     moved => {
-                        root.pointer-activity();
-                        root.seek-hover(max(0, min(1, self.mouse-x / self.width)));
                         if (self.pressed) {
-                            root.seek-fraction(max(0, min(1, self.mouse-x / self.width)));
-                        }
-                    }
-                    changed has-hover => {
-                        if (self.has-hover) {
-                            root.seek-hover(max(0, min(1, self.mouse-x / self.width)));
-                        } else if (!self.pressed) {
-                            root.seek-hover-end();
+                            root.set-volume(max(0, min(130, self.mouse-x / self.width * 100)));
                         }
                     }
                 }
             }
-            Text {
-                width: 46px * root.k;
-                text: root.dur-label;
-                font-size: 11px * root.k;
-                font-family: "Consolas, DejaVu Sans Mono, monospace";
-                color: #93a3b8;
-                vertical-alignment: center;
+        }
+
+        // Outils relevés cahier : 96 × k (4 × 24) —
+        // PiP / playlist / réglages rapides / plein écran.
+        // Même x dans les deux modes : collés à droite.
+        HorizontalLayout {
+            x: parent.width - 108px * root.k;
+            y: root.osc-docked ? 7px * root.k : 8px * root.k;
+            width: 96px * root.k;
+            height: 30px * root.k;
+            opacity: root.osc-tools-shown ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            spacing: 0px;
+            Rectangle {
+                width: 24px * root.k; height: parent.height;
+                border-radius: 12px * root.k;
+                background: pip-touch.has-hover ? #ffffff1f : transparent;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                Rectangle {
+                    x: 3px * root.k; y: (parent.height - 13px * root.k) / 2;
+                    width: 18px * root.k; height: 13px * root.k;
+                    border-width: 1.5px; border-color: white; border-radius: 2px;
+                    Rectangle {
+                        x: parent.width - 8px * root.k;
+                        y: parent.height - 6px * root.k;
+                        width: 6px * root.k; height: 4px * root.k;
+                        background: white; border-radius: 1px;
+                    }
+                }
+                pip-touch := TouchArea {
+                    enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.tool-clicked("pip"); } }
+            }
+            Rectangle {
+                width: 24px * root.k; height: parent.height;
+                border-radius: 12px * root.k;
+                background: list-touch.has-hover ? #ffffff1f : transparent;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                Path {
+                    x: 4px * root.k; y: (parent.height - 14px * root.k) / 2;
+                    width: 16px * root.k; height: 14px * root.k;
+                    viewbox-width: 16; viewbox-height: 14;
+                    stroke: white; stroke-width: 1.8px;
+                    commands: "M 1 2 L 15 2 M 1 7 L 15 7 M 1 12 L 9 12";
+                }
+                list-touch := TouchArea {
+                    enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.tool-clicked("playlist"); } }
+            }
+            Rectangle {
+                width: 24px * root.k; height: parent.height;
+                border-radius: 12px * root.k;
+                background: gear-touch.has-hover ? #ffffff1f : transparent;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                Path {
+                    x: 4px * root.k; y: (parent.height - 16px * root.k) / 2;
+                    width: 16px * root.k; height: 16px * root.k;
+                    viewbox-width: 16; viewbox-height: 16;
+                    stroke: white; stroke-width: 1.6px;
+                    commands: "M 8 1 L 8 4 M 8 12 L 8 15 M 1 8 L 4 8 M 12 8 L 15 8 M 3 3 L 5 5 M 11 11 L 13 13 M 13 3 L 11 5 M 5 11 L 3 13";
+                }
+                Rectangle {
+                    x: (parent.width - 7px * root.k) / 2;
+                    y: (parent.height - 7px * root.k) / 2;
+                    width: 7px * root.k; height: 7px * root.k;
+                    border-width: 1.6px; border-color: white;
+                    border-radius: 3.5px * root.k;
+                }
+                gear-touch := TouchArea {
+                    enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.tool-clicked("quick"); } }
+            }
+            Rectangle {
+                width: 24px * root.k; height: parent.height;
+                border-radius: 12px * root.k;
+                background: fs-touch.has-hover ? #ffffff1f : transparent;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                Path {
+                    x: 4px * root.k; y: (parent.height - 16px * root.k) / 2;
+                    width: 16px * root.k; height: 16px * root.k;
+                    viewbox-width: 16; viewbox-height: 16;
+                    stroke: white; stroke-width: 1.8px;
+                    commands: "M 1 6 L 1 1 L 6 1 M 10 1 L 15 1 L 15 6 M 15 10 L 15 15 L 10 15 M 6 15 L 1 15 L 1 10";
+                }
+                fs-touch := TouchArea {
+                    enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.toggle-fullscreen(); } }
             }
         }
     }
@@ -1167,8 +1200,8 @@ export component App inherits Window {
         width: root.seek-hover-width;
         height: (root.seek-hover-chapter == "" ? 34px : 50px) * root.k;
         x: root.seek-hover-x;
-        y: root.osc-position == 2 ? 68px * root.k + 67px * root.k + 10px * root.k
-            : (root.osc-position == 1 ? parent.height - 67px * root.k : parent.height * 0.9 - 67px * root.k) - self.height - 10px * root.k;
+        y: root.osc-position == 2 ? 68px * root.k + 44px * root.k + 10px * root.k
+            : (root.osc-position == 1 ? parent.height - 44px * root.k : parent.height * 0.9 - 67px * root.k) - self.height - 10px * root.k;
         border-radius: 10px * root.k;
         background: #10141ce6;
         border-width: 1px;
@@ -1226,7 +1259,7 @@ export component App inherits Window {
         x: (parent.width - self.width) / 2;
         // Dockée haute : sous la barre permanente, pas sur
         // le titre/menus/transport.
-        y: root.osc-position == 2 ? 145px * root.k : 48px * root.k;
+        y: root.osc-position == 2 ? 122px * root.k : 48px * root.k;
         width: min(parent.width - 64px, 560px * root.k);
         height: 44px * root.k;
         border-radius: 16px * root.k;

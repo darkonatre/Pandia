@@ -2433,3 +2433,6 @@ fichiers. Chaque ensemble : capture + test chez lui + validation
 ## 18 déc. 2026 soir — correctifs instance unique
 
 Audit conseil après push instance unique `fd6b2ae` : écriture tardive bloquée (marge 2,5 s), SD mutex/canal obligatoire avec notice, fermeture sans accusé, dédup marquée à l'accusé seul, interface disparue = réessaie. Note arbitrée 9,0/10 (Manus 9,2 plafonné, Gemini 9, Cohere 8 sans bloquant), 349 tests verts, ressemblance ≈ 72 %. À prouver chez Redouane : double-clic second fichier, premier plan, nouvelle fenêtre menus.
+
+## 18 décembre 2026 soir — OSC dockée rangée unique
+Note du morceau 9,0/10 au conseil, ressemblance environ 72 %, 353 tests verts, compilation Windows OK. Dockée bas/haut une seule rangée 44×k façon IINA, mêmes contrôles, dégradation étroite par seuils. Push groupé automatisé autorisé par Redouane si note au moins 9/10. Ancien intact. Preuve PC en attente.

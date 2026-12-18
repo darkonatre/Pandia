@@ -351,3 +351,25 @@ lecture :
   **≈ 72 %**. Les moitiés restantes de l'historique, de
   l'instance unique et de l'OSC dockée attendent les
   tests chez Redouane ; rien d'autre n'est regonflé.
+- 18 déc. 2026, OSC dockée rangée unique locale
+  (hauteur 44 × k, ordre transport/temps/timeline/durée/
+  volume/outils façon IINA, flottante deux rangées
+  inchangée au pixel près, dégradation étroite par
+  seuils 700/560/360 volume/outils/étiquettes, bulle
+  seek et OSD recalés) : **≈ 72 %**, arrondi inchangé.
+  Recalcul sans gonfler, à partir des catégories
+  précédentes (visuel 62, menus 85, fonctions 91,
+  animations 82, sidebars/réglages 66, musique/mini 40,
+  lancement 55 ; total ≈ 72,1) : rangée unique, gain
+  plein estimé visuel +2 (62 → 64, la forme dockée du
+  cahier §2 complétée, pas un mode nouveau), non
+  prouvée PC comptée à moitié, soit visuel +1
+  (62 → 63, +0,25 au total). Catégories : visuel 63,
+  menus 85, fonctions 91, animations 82,
+  sidebars/réglages 66, musique/mini 40, lancement 55.
+  Détail pondéré : 63×25 + 85×15 + 91×20 + 82×10 +
+  66×15 + 40×5 + 55×10 = 7 230/100 ≈ 72,3, annoncé
+  **≈ 72 %**. Les moitiés restantes de l'historique, de
+  l'instance unique, de l'OSC dockée et de sa rangée
+  unique attendent les tests chez Redouane ; rien
+  d'autre n'est regonflé.

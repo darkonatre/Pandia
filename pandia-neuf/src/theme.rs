@@ -298,7 +298,31 @@ mod tests {
         for requis in [
             "property <bool> osc-docked: root.osc-position == 1 || root.osc-position == 2;",
             "property <bool> osc-shown: root.osc-visible || root.osc-docked;",
-            "width: root.osc-docked ? parent.width - (root.panel != 0 ? min(root.sidebar-w * 1px * root.k, parent.width * 0.9) : 0px) : min(460px * root.k, parent.width - 32px);",
+            // Largeur réelle unique (dockée resserrée
+            // sidebar ouverte) + seuils compacts rangée
+            // unique, mêmes constantes côté Rust.
+            "property <length> osc-w: root.osc-docked ? root.width - (root.panel != 0 ? min(root.sidebar-w * 1px * root.k, root.width * 0.9) : 0px) : min(460px * root.k, root.width - 32px);",
+            "property <bool> osc-volume-shown: !root.osc-docked || root.osc-w >= 700px * root.k;",
+            "property <bool> osc-tools-shown: !root.osc-docked || root.osc-w >= 560px * root.k;",
+            "property <bool> osc-labels-shown: !root.osc-docked || root.osc-w >= 360px * root.k;",
+            "width: root.osc-w;",
+            // Dockée rangée unique 44, flottante deux
+            // rangées 67 inchangées.
+            "height: root.osc-docked ? 44px * root.k : 67px * root.k;",
+            // Rangée unique dockée, ordre IINA : transport
+            // à gauche, temps, piste 194, durée, volume,
+            // outils collés à droite ; flottante aux
+            // positions historiques exactes.
+            "x: root.osc-docked ? 12px * root.k : (parent.width - 108px * root.k) / 2;",
+            "x: root.osc-docked ? 140px * root.k : 12px * root.k;",
+            "x: root.osc-docked ? (root.osc-labels-shown ? 194px : 140px) * root.k : 66px * root.k;",
+            "width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 480px : root.osc-tools-shown ? 364px : root.osc-labels-shown ? 260px : 152px) * root.k) : parent.width - 132px * root.k;",
+            "x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 278px : root.osc-tools-shown ? 162px : 58px) * root.k : parent.width - 58px * root.k;",
+            "x: root.osc-docked ? parent.width - 224px * root.k : 12px * root.k;",
+            "x: parent.width - 108px * root.k;",
+            "opacity: root.osc-volume-shown ? 1 : 0;",
+            "opacity: root.osc-tools-shown ? 1 : 0;",
+            "opacity: root.osc-labels-shown ? 1 : 0;",
             "x: root.osc-docked ? 0px : (parent.width - self.width) / 2;",
             // Haut docké sous titre fin 40 + menus 28 = 68 :
             // à 40 les menus recouvraient le transport.
@@ -309,8 +333,8 @@ mod tests {
             // Bulle seek : sous la barre dockée haute,
             // au-dessus de la dockée basse/flottante.
             "opacity: root.has-media && root.osc-shown && root.seek-hover-visible",
-            "y: root.osc-position == 2 ? 68px * root.k + 67px * root.k + 10px * root.k",
-            ": (root.osc-position == 1 ? parent.height - 67px * root.k : parent.height * 0.9 - 67px * root.k) - self.height - 10px * root.k;",
+            "y: root.osc-position == 2 ? 68px * root.k + 44px * root.k + 10px * root.k",
+            ": (root.osc-position == 1 ? parent.height - 44px * root.k : parent.height * 0.9 - 67px * root.k) - self.height - 10px * root.k;",
             // Overlay OSC masqué : flottante seulement, en
             // docké les vraies zones répondent (aucune zone
             // invisible active, leçon overlay).
@@ -322,16 +346,26 @@ mod tests {
             "opacity: root.osc-visible || !root.has-media || root.osc-position == 2 ? 1 : 0;",
             "enabled: root.osc-visible || !root.has-media || root.osc-position == 2;",
             // OSD sous la dockée haute permanente.
-            "y: root.osc-position == 2 ? 145px * root.k : 48px * root.k;",
+            "y: root.osc-position == 2 ? 122px * root.k : 48px * root.k;",
         ] {
             assert!(ui.contains(requis), "garde OSC docké absente : {requis}");
         }
-        // Les 10 zones de la barre (fond, volume, transport
-        // ×3, outils ×4, seek) suivent osc-shown : actives
-        // en docké même auto-masquage écoulé, coupées en
-        // flottante masquée. Aucune ne doit rester branchée
-        // sur osc-visible seul (barre dockée morte).
-        assert_eq!(ui.matches("enabled: root.has-media && root.osc-shown;").count(), 10);
+        // Les 10 zones de la barre (fond, transport ×3,
+        // seek, volume, outils ×4) suivent osc-shown :
+        // actives en docké même auto-masquage écoulé,
+        // coupées en flottante masquée. Volume et outils
+        // retirés en dockée étroite ont en plus leur zone
+        // coupée : jamais invisibles actifs. Aucune ne
+        // doit rester branchée sur osc-visible seul.
+        assert_eq!(ui.matches("enabled: root.has-media && root.osc-shown;").count(), 5);
+        assert_eq!(
+            ui.matches("enabled: root.has-media && root.osc-shown && root.osc-volume-shown;").count(),
+            1
+        );
+        assert_eq!(
+            ui.matches("enabled: root.has-media && root.osc-shown && root.osc-tools-shown;").count(),
+            4
+        );
         assert!(!ui.contains("enabled: root.has-media && root.osc-visible"));
         // Bulle seek x : même définition dockée côté Rust,
         // piste pleine largeur dans seek_preview.
@@ -340,6 +374,20 @@ mod tests {
         assert!(main.contains("pandia_neuf::seek_preview::osc_area_width("));
         let seek = include_str!("seek_preview.rs").replace("\r\n", "\n");
         assert!(seek.contains("let osc_w = if docked {"));
+        // Constantes piste dockée identiques des deux côtés.
+        for constante in [
+            "DOCKED_TRACK_OFFSET_PT: f32 = 194.0",
+            "DOCKED_TRACK_INSET_PT: f32 = 480.0",
+            "DOCKED_NO_VOLUME_INSET_PT: f32 = 364.0",
+            "DOCKED_NO_TOOLS_INSET_PT: f32 = 260.0",
+            "DOCKED_VOLUME_MIN_W_PT: f32 = 700.0",
+            "DOCKED_TOOLS_MIN_W_PT: f32 = 560.0",
+            "DOCKED_NO_LABELS_OFFSET_PT: f32 = 140.0",
+            "DOCKED_NO_LABELS_INSET_PT: f32 = 152.0",
+            "DOCKED_LABELS_MIN_W_PT: f32 = 360.0",
+        ] {
+            assert!(seek.contains(constante), "constante bulle absente : {constante}");
+        }
     }
 
     #[test]

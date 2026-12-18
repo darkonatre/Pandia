@@ -527,3 +527,56 @@ Maj+Ctrl+G réservé), mais **aucune note /10 revendiquée**
 tant que le conseil n'a pas noté : prompt d'audit prêt
 dans la session de préparation, à lancer depuis le chat
 principal avant présentation comme morceau prêt.
+
+## Morceau menus cascade + clavier (18 déc. 2026, local)
+
+Choisi indépendant du test animations en cours chez
+Redouane. Avant : un sous-menu remplaçait la liste dans le
+même panneau, pas de retour, aucune navigation au clavier,
+grisés en blanc comme les actifs, clic extérieur = pause
+vidéo menu toujours ouvert. Maintenant état pur
+`src/menu_nav.rs` (pile menu + cascade, sélection unique
+partagée souris/clavier) et deux panneaux côte à côte
+(composant `MenuPanel`, fondu 200 ms existant, Animations
+coupé = instantané) : flèches haut/bas sautant grisés et
+séparateurs en bouclant, droite ouvre le sous-menu, gauche
+le referme (au premier niveau sur une feuille : famille
+suivante/précédente), Entrée valide (parent = ouvre),
+Échap referme d'abord le sous-menu puis le menu,
+début/fin/tabulation/page/première lettre (accents
+ignorés), F10 ouvre la barre au clavier, modificateur seul
+inerte (Maj avant Maj+Tab ne ferme plus), Ctrl/Alt ferment
+puis laissent le raccourci agir. Souris cohérente : survol
+parent = cascade ouverte, feuille/grisé = cascade refermée
+après délai d'intention 300 ms (viser en diagonale),
+famille surlignée en bleu Pandia et bascule au survol de la
+barre, recliquer la famille ouverte ferme, clic extérieur
+ferme sans pause, sélection bleue, grisés atténués,
+séparateurs en trait, coches/libellés dynamiques/
+raccourcis affichés préservés, dispatch par id partagé
+clic/Entrée (zéro action morte inchangé). Cascade alignée
+sur la ligne du parent même menu défilé (défilement suivi),
+retournée à gauche ou panneaux resserrés si fenêtre étroite
+(accueil 560), sélection clavier toujours visible
+(défilement minimal), survol ignoré 300 ms après le clavier
+(le défilement de révélation ne vole pas la sélection),
+menu fermé si la fenêtre est redimensionnée. 198 tests
+verts (14 nouveaux), 0 warning,
+`cargo check --target x86_64-pc-windows-gnu --all-targets`
+OK. Non prouvé sur le PC de Redouane, aucun push.
+Ressemblance globale ≈ 61 % (menus 56→64 compté à moitié
+car non prouvé PC, valeur pleine ≈ 72).
+Audit conseil scopé morceau (18 déc. 2026, prompts par
+rôle `~/workspace/proactivity/menu-cascade-audit/`) :
+tour 1 Cohere 7 (séparateurs interactifs, F10), Groq
+défauts sans note complète ; corrections réelles ensuite
+(clic grisé garde menu+cascade ouverts, survol séparateur
+inerte, tests ajoutés ; F10 menu ouvert = referme,
+convention Windows documentée). Re-notation : Groq 9 ·
+Cohere 9 · Manus Lite 9, aucun bloquant (Gemini 503,
+Z.AI 429, OpenRouter timeout, rôles transférés).
+Note du morceau : 9,0/10. Ressemblance globale ≈ 61 %.
+Limites honnêtes : délai d'intention et alignement
+cascade à ressentir chez Redouane, pas de mnémoniques
+Alt+lettre (initiales en double), clic droit extérieur
+sans effet. Aucun push.

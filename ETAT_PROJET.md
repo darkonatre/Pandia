@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — menus cascade + clavier 9,0/10 poussés pour test, 18 décembre 2026 10 h 55
+
+- **Note du morceau : 9,0/10** (conseil, aucun bloquant). **Ressemblance globale IINA : environ 61 %.**
+- Animations + raccourcis prouvés chez Redouane le 18 décembre vers 10 h 37–10 h 41 (barre en fondu souris immobile, panneau qui glisse, Maj+Droite/Gauche épisode).
+- Menus cascade façon IINA : sous-menus à côté du menu alignés sur la ligne parent, navigation clavier complète (flèches sautant grisés/séparateurs, droite ouvre, gauche referme, Entrée valide, Échap referme d'abord le sous-menu puis le menu, première lettre, F10), souris cohérente (survol ouvre, délai diagonal, clic extérieur ferme sans pause).
+- **198 tests verts, contrôle Windows OK. Preuve PC en attente.** Push autorisé 18 décembre 10 h 55, tête avant `5b51a7048c2d72478d040ef969e9ea5f500d0d6e` vérifiée. Ancien intact, aucune suppression. Test : ouvrir un menu, sous-menu pistes aux flèches, Échap deux fois.
+
 ## Lecteur neuf — animations IINA + raccourcis épisode/chapitre 9,0/10 poussés pour test, 18 décembre 2026 10 h 15
 
 - **Note du morceau : 9,0/10** (conseil, aucun bloquant). **Ressemblance globale IINA : environ 59 %.**

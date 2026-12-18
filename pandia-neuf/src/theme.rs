@@ -229,12 +229,14 @@ mod tests {
             "enabled: root.has-media && root.osc-visible",
             "enabled: !root.has-media",
             "enabled: root.osc-visible || !root.has-media",
-            "enabled: root.menu-open",
+            // Panneaux de menu (composant MenuPanel, menu et
+            // cascade) : zones et liste coupées quand fermés.
+            "enabled: root.open",
             "enabled: root.panel != 0",
             "interactive: !root.has-media",
-            "interactive: root.menu-open",
+            "interactive: root.open",
             "interactive: root.panel != 0",
-            "content-height: root.menu-open ?",
+            "content-height: root.open ?",
             "content-height: root.panel != 0 ?",
             "content-height: root.has-media ? 0px :",
         ] {
@@ -252,7 +254,7 @@ mod tests {
         assert!(main.contains("if panel == 0 { return; }"));
         // Défilement remis à zéro à l'ouverture (listes
         // toujours présentes pour les fondus).
-        assert!(UI.contains("menu-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant);"));
+        assert!(UI.contains("changed open => { if (root.open) { flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } }"));
         assert!(UI.contains("panel-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant);"));
         // Réveil OSC au survol libre : `moved` ne part que
         // bouton pressé, changed mouse-x/y voit le mouvement
@@ -291,7 +293,8 @@ mod tests {
         // consomment leurs clics (sinon pause vidéo / bouton
         // d'accueil déclenché à travers le fondu).
         assert!(UI.contains("enabled: root.panel != 0;\n            changed mouse-x"));
-        assert!(UI.contains("enabled: root.menu-open;\n            changed mouse-x"));
+        // Fond bloquant des panneaux de menu (MenuPanel).
+        assert!(UI.contains("enabled: root.open;\n        changed mouse-x"));
         assert_eq!(UI.matches("TouchArea { enabled:").count() >= 3, true, "fonds modaux");
         // Modales toujours présentes : fondu de sortie 200 ms,
         // clics coupés dès la fermeture.
@@ -322,7 +325,9 @@ mod tests {
         // aucune animation par ligne sur grandes playlists) :
         // les trois lignes n'ont plus d'animate background,
         // les boutons gardent le leur.
-        for ligne in ["row-touch.has-hover", "mi-touch.has-hover", "pi-touch.has-hover"] {
+        // Ligne de menu : surbrillance de sélection partagée
+        // souris/clavier, instantanée elle aussi.
+        for ligne in ["row-touch.has-hover", "i == root.selected ? #3b9bff", "pi-touch.has-hover"] {
             let debut = UI.find(ligne).expect(ligne);
             let zone = &UI[debut..debut + 220.min(UI.len() - debut)];
             assert!(!zone.contains("animate background"), "ligne animée : {ligne}");

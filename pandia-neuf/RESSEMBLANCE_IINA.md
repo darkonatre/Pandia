@@ -108,3 +108,13 @@ lecture :
   (fonctions 72→74 compté à moitié car non prouvé PC,
   valeur pleine ≈ 76 ; menus +1 compté à moitié ; total
   pondéré ≈ 59,4, inchangé à l'arrondi). Audit conseil 18 déc. : 9,0/10 (Groq 9, Cohere 9, Gemini 9 et Manus 9 après corrections AltGr/doublons).
+- 18 déc. 2026, menus cascade + navigation clavier locaux
+  (sous-menus côte à côte alignés sur le parent, flèches/
+  Entrée/Échap par niveau, grisés sautés et atténués,
+  famille surlignée et bascule au survol, F10, clic
+  extérieur qui ferme) : **≈ 61 %** (menus 56→64 compté à
+  moitié car non prouvé PC, valeur pleine ≈ 72 ; total
+  pondéré ≈ 60,6). Audit conseil 18 déc. : 9,0/10
+  (Groq 9, Cohere 9, Manus Lite 9 après corrections
+  clic grisé/séparateur ; Gemini 503, Z.AI 429,
+  OpenRouter timeout, rôles transférés).

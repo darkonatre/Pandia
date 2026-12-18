@@ -1,0 +1,818 @@
+//! Navigation des menus façon IINA : état pur et testable.
+//!
+//! Avant ce module, un sous-menu remplaçait la liste du menu
+//! dans le même panneau : pas de cascade visible, pas de
+//! retour, aucune navigation au clavier. Ici, une pile de
+//! niveaux (menu, sous-menu, sous-sous-menu…) porte la
+//! sélection de chaque niveau ; la souris (survol/clic) et le
+//! clavier (flèches, Entrée, Échap, début/fin, tabulation,
+//! première lettre) agissent sur le même état, donc restent
+//! cohérents. L'interface ne fait qu'afficher les deux
+//! derniers niveaux côte à côte et renvoyer les gestes.
+//!
+//! Règles, comme les menus natifs macOS/Windows :
+//! - haut/bas sautent séparateurs et éléments grisés, et
+//!   bouclent aux extrémités ;
+//! - droite ouvre le sous-menu de l'élément sélectionné
+//!   (premier élément actif sélectionné), gauche le referme
+//!   en gardant la sélection du parent ; au premier niveau,
+//!   gauche/droite sur une feuille changent de famille de
+//!   menu (Pandia, Fichier, Lecture…) ;
+//! - Entrée ouvre un parent ou valide une feuille ;
+//! - Échap referme d'abord le sous-menu, puis le menu ;
+//! - survoler un parent ouvre sa cascade sans y sélectionner
+//!   d'élément, survoler une feuille ou un grisé referme la
+//!   cascade ; cliquer un grisé le signale sans fermer.
+
+use crate::menus::{Menu, MenuItem};
+
+/// Touche de navigation, déjà normalisée par l'interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuKey {
+    Up,
+    Down,
+    Left,
+    Right,
+    Enter,
+    Escape,
+    Home,
+    End,
+    /// Tabulation (Maj+Tab = sens inverse).
+    Tab { shift: bool },
+    /// Saut de page (10 éléments actifs, borné sans boucle).
+    PageUp,
+    PageDown,
+    /// Première lettre tapée : saut à l'élément suivant qui
+    /// commence par cette lettre, comme les menus natifs.
+    Char(char),
+}
+
+/// Ce que l'appelant doit faire après un geste.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuOutcome {
+    /// État mis à jour, rien d'autre (réafficher).
+    None,
+    /// Fermer tout le menu.
+    Close,
+    /// Valider cette feuille (id du registre `actions.rs`),
+    /// menu à fermer avant le dispatch.
+    Activate(String),
+    /// Élément grisé cliqué : afficher sa raison, menu ouvert.
+    Disabled(String),
+}
+
+/// Un niveau ouvert : le menu de famille ou un sous-menu.
+#[derive(Clone, Debug)]
+pub struct MenuLevel {
+    pub title: String,
+    pub items: Vec<MenuItem>,
+    /// Élément sélectionné, toujours actif et non séparateur,
+    /// ou `None` (menu fraîchement ouvert à la souris).
+    pub selected: Option<usize>,
+}
+
+/// État complet d'un menu ouvert : toutes les familles (pour
+/// changer de famille au clavier sans reconstruire le
+/// contexte, coches cohérentes) et la pile des niveaux.
+#[derive(Clone, Debug)]
+pub struct MenuNav {
+    menus: Vec<Menu>,
+    family: usize,
+    levels: Vec<MenuLevel>,
+}
+
+fn selectable(item: &MenuItem) -> bool {
+    item.enabled && !item.separator
+}
+
+fn first_selectable(items: &[MenuItem]) -> Option<usize> {
+    items.iter().position(selectable)
+}
+
+fn last_selectable(items: &[MenuItem]) -> Option<usize> {
+    items.iter().rposition(selectable)
+}
+
+impl MenuNav {
+    /// Ouvre la famille `family` sans sélection (ouverture à
+    /// la souris : la première flèche bas sélectionne le
+    /// premier élément actif). `None` si la famille n'existe
+    /// pas ou s'il n'y a aucun menu.
+    pub fn open(menus: Vec<Menu>, family: usize) -> Option<Self> {
+        let menu = menus.get(family)?;
+        let level = MenuLevel {
+            title: menu.label.clone(),
+            items: menu.items.clone(),
+            selected: None,
+        };
+        Some(Self { menus, family, levels: vec![level] })
+    }
+
+    /// Sélectionne le premier élément actif du niveau courant
+    /// (ouverture au clavier, ex. F10).
+    pub fn select_first(&mut self) {
+        if let Some(level) = self.levels.last_mut() {
+            level.selected = first_selectable(&level.items);
+        }
+    }
+
+    pub fn family(&self) -> usize {
+        self.family
+    }
+
+    pub fn family_label(&self) -> &str {
+        &self.menus[self.family].label
+    }
+
+    pub fn depth(&self) -> usize {
+        self.levels.len()
+    }
+
+    pub fn level(&self, index: usize) -> Option<&MenuLevel> {
+        self.levels.get(index)
+    }
+
+    /// Premier niveau affiché : l'interface montre au plus
+    /// deux panneaux côte à côte (parent + cascade), les
+    /// niveaux plus profonds font glisser la fenêtre.
+    pub fn visible_start(&self) -> usize {
+        self.levels.len().saturating_sub(2)
+    }
+
+    fn current(&self) -> &MenuLevel {
+        self.levels.last().expect("un menu ouvert a un niveau")
+    }
+
+    fn selected_item(&self) -> Option<&MenuItem> {
+        let level = self.current();
+        level.selected.and_then(|i| level.items.get(i))
+    }
+
+    /// Change de famille en gardant le même instantané de
+    /// menus. `select_first` pour le clavier, sinon aucune
+    /// sélection (survol de la barre de menus).
+    pub fn switch_to_family(&mut self, family: usize, select_first: bool) -> bool {
+        let Some(menu) = self.menus.get(family) else { return false };
+        self.family = family;
+        self.levels = vec![MenuLevel {
+            title: menu.label.clone(),
+            items: menu.items.clone(),
+            selected: if select_first { first_selectable(&menu.items) } else { None },
+        }];
+        true
+    }
+
+    pub fn switch_to_label(&mut self, label: &str, select_first: bool) -> bool {
+        match self.menus.iter().position(|m| m.label == label) {
+            Some(family) => self.switch_to_family(family, select_first),
+            None => false,
+        }
+    }
+
+    fn switch_family_by(&mut self, delta: isize) {
+        if self.menus.is_empty() {
+            return;
+        }
+        let count = self.menus.len() as isize;
+        let next = (self.family as isize + delta).rem_euclid(count) as usize;
+        self.switch_to_family(next, true);
+    }
+
+    /// Ouvre le sous-menu de l'élément sélectionné du niveau
+    /// courant. `select_first` au clavier, pas à la souris.
+    fn open_selected_submenu(&mut self, select_first: bool) -> bool {
+        let Some(item) = self.selected_item() else { return false };
+        if !selectable(item) || item.submenu.is_empty() {
+            return false;
+        }
+        let level = MenuLevel {
+            title: item.label.clone(),
+            selected: if select_first {
+                first_selectable(&item.submenu)
+            } else {
+                None
+            },
+            items: item.submenu.clone(),
+        };
+        self.levels.push(level);
+        true
+    }
+
+    fn move_selection(&mut self, delta: isize) {
+        let level = self.levels.last_mut().expect("un menu ouvert a un niveau");
+        let count = level.items.len();
+        if count == 0 {
+            level.selected = None;
+            return;
+        }
+        let start = match level.selected {
+            Some(i) => i as isize,
+            // Aucune sélection : bas part du premier, haut du
+            // dernier, comme les menus natifs.
+            None if delta > 0 => -1,
+            None => count as isize,
+        };
+        for step in 1..=count as isize {
+            let index = (start + delta * step).rem_euclid(count as isize) as usize;
+            if selectable(&level.items[index]) {
+                level.selected = Some(index);
+                return;
+            }
+        }
+        level.selected = None;
+    }
+
+    fn move_page(&mut self, delta: isize) {
+        let level = self.levels.last_mut().expect("un menu ouvert a un niveau");
+        let actives: Vec<usize> = level
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| selectable(item))
+            .map(|(i, _)| i)
+            .collect();
+        if actives.is_empty() {
+            level.selected = None;
+            return;
+        }
+        let current = level
+            .selected
+            .and_then(|sel| actives.iter().position(|&i| i == sel))
+            .map(|pos| pos as isize)
+            .unwrap_or(if delta > 0 { -1 } else { actives.len() as isize });
+        let next = (current + delta).clamp(0, actives.len() as isize - 1) as usize;
+        level.selected = Some(actives[next]);
+    }
+
+    fn type_ahead(&mut self, typed: char) {
+        let wanted = fold_char(typed);
+        let level = self.levels.last_mut().expect("un menu ouvert a un niveau");
+        let count = level.items.len();
+        if count == 0 {
+            return;
+        }
+        let start = level.selected.map(|i| i as isize).unwrap_or(-1);
+        for step in 1..=count as isize {
+            let index = (start + step).rem_euclid(count as isize) as usize;
+            let item = &level.items[index];
+            if selectable(item)
+                && item
+                    .label
+                    .chars()
+                    .find(|c| c.is_alphanumeric())
+                    .is_some_and(|c| fold_char(c) == wanted)
+            {
+                level.selected = Some(index);
+                return;
+            }
+        }
+    }
+
+    /// Une touche de navigation. Le menu reste ouvert sauf
+    /// `Close` (Échap au premier niveau) et `Activate`.
+    pub fn handle_key(&mut self, key: MenuKey) -> MenuOutcome {
+        match key {
+            MenuKey::Down => self.move_selection(1),
+            MenuKey::Up => self.move_selection(-1),
+            MenuKey::Tab { shift } => self.move_selection(if shift { -1 } else { 1 }),
+            MenuKey::Home => {
+                let level = self.levels.last_mut().expect("niveau");
+                level.selected = first_selectable(&level.items);
+            }
+            MenuKey::End => {
+                let level = self.levels.last_mut().expect("niveau");
+                level.selected = last_selectable(&level.items);
+            }
+            MenuKey::Char(c) => self.type_ahead(c),
+            MenuKey::PageDown => self.move_page(10),
+            MenuKey::PageUp => self.move_page(-10),
+            MenuKey::Right => {
+                if !self.open_selected_submenu(true) && self.levels.len() == 1 {
+                    // Feuille (ou rien) au premier niveau :
+                    // famille suivante, comme la barre macOS.
+                    self.switch_family_by(1);
+                }
+            }
+            MenuKey::Left => {
+                if self.levels.len() > 1 {
+                    self.levels.pop();
+                } else {
+                    self.switch_family_by(-1);
+                }
+            }
+            MenuKey::Escape => {
+                if self.levels.len() > 1 {
+                    self.levels.pop();
+                } else {
+                    return MenuOutcome::Close;
+                }
+            }
+            MenuKey::Enter => {
+                if self.open_selected_submenu(true) {
+                    // Parent validé : sa cascade s'ouvre.
+                } else if let Some(item) = self.selected_item() {
+                    if selectable(item) {
+                        return MenuOutcome::Activate(item.id.clone());
+                    }
+                }
+            }
+        }
+        MenuOutcome::None
+    }
+
+    /// Survol d'un élément d'un panneau visible (`panel` 0 =
+    /// panneau de gauche, 1 = cascade). Le survol pilote la
+    /// même sélection que le clavier : parent survolé =
+    /// cascade ouverte, feuille ou grisé survolé = cascade
+    /// refermée.
+    pub fn hover_visible(&mut self, panel: usize, index: usize) {
+        let level_index = self.visible_start() + panel;
+        let Some(level) = self.levels.get(level_index) else { return };
+        let Some(item) = level.items.get(index) else { return };
+        let (enabled, separator, has_submenu) =
+            (item.enabled, item.separator, !item.submenu.is_empty());
+        if separator {
+            // Séparateur survolé : inerte, sélection et
+            // cascade inchangées (menus natifs).
+            return;
+        }
+        if !enabled {
+            self.levels.truncate(level_index + 1);
+            self.levels[level_index].selected = None;
+            return;
+        }
+        self.levels.truncate(level_index + 1);
+        self.levels[level_index].selected = Some(index);
+        if has_submenu {
+            // Cascade (r)ouverte sans sélection dedans : le
+            // pointeur est sur le parent, pas encore dedans.
+            self.open_selected_submenu(false);
+        }
+    }
+
+    /// Ce survol refermerait-il une cascade ouverte ? Sert au
+    /// délai d'intention côté interface : viser la cascade en
+    /// diagonale traverse les lignes voisines du parent, la
+    /// fermeture attend 300 ms comme les menus natifs.
+    pub fn hover_would_close(&self, panel: usize, index: usize) -> bool {
+        let level_index = self.visible_start() + panel;
+        if self.levels.len() <= level_index + 1 {
+            return false;
+        }
+        match self.levels.get(level_index).and_then(|l| l.items.get(index)) {
+            Some(item) => !(selectable(item) && !item.submenu.is_empty()),
+            None => false,
+        }
+    }
+
+    /// Clic sur un élément d'un panneau visible.
+    pub fn click_visible(&mut self, panel: usize, index: usize) -> MenuOutcome {
+        let level_index = self.visible_start() + panel;
+        let Some(item) = self
+            .levels
+            .get(level_index)
+            .and_then(|level| level.items.get(index))
+        else {
+            return MenuOutcome::None;
+        };
+        // Valeurs possédées extraites avant de muter la pile.
+        let (id, enabled, separator, has_submenu) = (
+            item.id.clone(),
+            item.enabled,
+            item.separator,
+            !item.submenu.is_empty(),
+        );
+        if separator {
+            return MenuOutcome::None;
+        }
+        if !enabled {
+            // Grisé cliqué : signalé, menu et cascade
+            // restent ouverts tels quels.
+            self.levels[level_index].selected = None;
+            return MenuOutcome::Disabled(id);
+        }
+        self.levels.truncate(level_index + 1);
+        self.levels[level_index].selected = Some(index);
+        if has_submenu {
+            self.open_selected_submenu(false);
+            MenuOutcome::None
+        } else {
+            MenuOutcome::Activate(id)
+        }
+    }
+}
+
+/// Minuscule sans accent, pour la recherche par première
+/// lettre (« É » tapé trouve « Édition », « e » aussi).
+fn fold_char(c: char) -> char {
+    match c.to_lowercase().next().unwrap_or(c) {
+        'à' | 'â' | 'ä' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'î' | 'ï' => 'i',
+        'ô' | 'ö' | 'œ' => 'o',
+        'ù' | 'û' | 'ü' => 'u',
+        'ç' => 'c',
+        'ÿ' => 'y',
+        'æ' => 'a',
+        other => other,
+    }
+}
+
+/// Position de la cascade : à droite du panneau parent si la
+/// fenêtre le permet, sinon à sa gauche, sinon plaquée dans
+/// la fenêtre (chevauchement assumé plutôt que hors écran).
+/// `desired_y` aligne la cascade sur la ligne du parent ;
+/// le résultat est borné dans la fenêtre. Toute valeur non
+/// finie retombe sur la marge : jamais de panneau perdu.
+pub fn cascade_position(
+    window_w: f32,
+    window_h: f32,
+    parent_x: f32,
+    parent_w: f32,
+    desired_y: f32,
+    panel_w: f32,
+    panel_h: f32,
+    margin: f32,
+) -> (f32, f32) {
+    let sane = |v: f32, fallback: f32| if v.is_finite() { v } else { fallback };
+    let margin = sane(margin, 8.0).max(0.0);
+    let window_w = sane(window_w, panel_w + 2.0 * margin).max(0.0);
+    let window_h = sane(window_h, panel_h + 2.0 * margin).max(0.0);
+    let parent_x = sane(parent_x, margin);
+    let parent_w = sane(parent_w, 0.0).max(0.0);
+    let panel_w = sane(panel_w, 0.0).max(0.0);
+    let panel_h = sane(panel_h, 0.0).max(0.0);
+    let gap = 4.0;
+    let right = parent_x + parent_w + gap;
+    let left = parent_x - gap - panel_w;
+    let x = if right + panel_w <= window_w - margin {
+        right
+    } else if left >= margin {
+        left
+    } else {
+        (window_w - margin - panel_w).clamp(margin, (window_w - margin).max(margin))
+    };
+    let max_y = (window_h - margin - panel_h).max(margin);
+    let y = sane(desired_y, margin).clamp(margin, max_y);
+    (x, y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::menus::{build_menus, MenuContext};
+
+    fn item(id: &str, label: &str) -> MenuItem {
+        MenuItem {
+            id: id.into(),
+            label: label.into(),
+            shortcut: None,
+            enabled: true,
+            checked: None,
+            submenu: Vec::new(),
+            separator: false,
+        }
+    }
+    fn disabled(id: &str, label: &str) -> MenuItem {
+        MenuItem { enabled: false, ..item(id, label) }
+    }
+    fn separator(id: &str) -> MenuItem {
+        MenuItem { enabled: false, separator: true, label: String::new(), ..item(id, "") }
+    }
+    fn parent(id: &str, label: &str, submenu: Vec<MenuItem>) -> MenuItem {
+        MenuItem { submenu, ..item(id, label) }
+    }
+    fn menus() -> Vec<Menu> {
+        vec![
+            Menu {
+                id: "lecture".into(),
+                label: "Lecture".into(),
+                items: vec![
+                    item("lecture.pause", "Mettre en pause"),
+                    separator("lecture.sep"),
+                    disabled("lecture.grise", "Grisé"),
+                    parent("lecture.playlist", "Liste de lecture", vec![
+                        disabled("lecture.playlist.aucun", "Aucun élément"),
+                        item("lecture.playlist.1", "Épisode 1"),
+                        item("lecture.playlist.2", "Épisode 2"),
+                    ]),
+                    item("lecture.capture", "Capture"),
+                ],
+            },
+            Menu {
+                id: "video".into(),
+                label: "Vidéo".into(),
+                items: vec![item("video.plein_ecran", "Plein écran")],
+            },
+        ]
+    }
+    fn open() -> MenuNav {
+        MenuNav::open(menus(), 0).expect("famille 0")
+    }
+    fn selected(nav: &MenuNav) -> Option<usize> {
+        nav.level(nav.depth() - 1).and_then(|l| l.selected)
+    }
+
+    #[test]
+    fn fleches_sautent_grises_et_separateurs() {
+        let mut nav = open();
+        assert_eq!(selected(&nav), None);
+        nav.handle_key(MenuKey::Down);
+        assert_eq!(selected(&nav), Some(0), "bas depuis rien = premier actif");
+        nav.handle_key(MenuKey::Down);
+        assert_eq!(selected(&nav), Some(3), "séparateur et grisé sautés");
+        nav.handle_key(MenuKey::Down);
+        assert_eq!(selected(&nav), Some(4));
+        nav.handle_key(MenuKey::Down);
+        assert_eq!(selected(&nav), Some(0), "boucle en bas");
+        nav.handle_key(MenuKey::Up);
+        assert_eq!(selected(&nav), Some(4), "boucle en haut");
+        // Haut depuis aucune sélection = dernier actif.
+        let mut nav = open();
+        nav.handle_key(MenuKey::Up);
+        assert_eq!(selected(&nav), Some(4));
+        nav.handle_key(MenuKey::Home);
+        assert_eq!(selected(&nav), Some(0));
+        nav.handle_key(MenuKey::End);
+        assert_eq!(selected(&nav), Some(4));
+        nav.handle_key(MenuKey::Tab { shift: true });
+        assert_eq!(selected(&nav), Some(3));
+    }
+
+    #[test]
+    fn droite_ouvre_gauche_referme_echap_par_niveau() {
+        let mut nav = open();
+        nav.handle_key(MenuKey::Down);
+        nav.handle_key(MenuKey::Down); // parent playlist
+        nav.handle_key(MenuKey::Right);
+        assert_eq!(nav.depth(), 2);
+        assert_eq!(selected(&nav), Some(1), "premier actif du sous-menu, grisé sauté");
+        nav.handle_key(MenuKey::Down);
+        assert_eq!(selected(&nav), Some(2));
+        // Échap referme d'abord le sous-menu, sélection parent gardée.
+        assert_eq!(nav.handle_key(MenuKey::Escape), MenuOutcome::None);
+        assert_eq!(nav.depth(), 1);
+        assert_eq!(selected(&nav), Some(3));
+        // Rouvrir puis gauche : même retour.
+        nav.handle_key(MenuKey::Right);
+        assert_eq!(nav.depth(), 2);
+        nav.handle_key(MenuKey::Left);
+        assert_eq!(nav.depth(), 1);
+        assert_eq!(selected(&nav), Some(3));
+        // Échap au premier niveau ferme tout.
+        assert_eq!(nav.handle_key(MenuKey::Escape), MenuOutcome::Close);
+    }
+
+    #[test]
+    fn entree_parent_ouvre_feuille_valide() {
+        let mut nav = open();
+        assert_eq!(nav.handle_key(MenuKey::Enter), MenuOutcome::None, "rien de sélectionné");
+        nav.handle_key(MenuKey::Down);
+        assert_eq!(
+            nav.handle_key(MenuKey::Enter),
+            MenuOutcome::Activate("lecture.pause".into())
+        );
+        let mut nav = open();
+        nav.handle_key(MenuKey::End);
+        nav.handle_key(MenuKey::Up); // parent
+        assert_eq!(nav.handle_key(MenuKey::Enter), MenuOutcome::None);
+        assert_eq!(nav.depth(), 2, "Entrée sur un parent ouvre sa cascade");
+        nav.handle_key(MenuKey::Down);
+        assert_eq!(
+            nav.handle_key(MenuKey::Enter),
+            MenuOutcome::Activate("lecture.playlist.2".into())
+        );
+    }
+
+    #[test]
+    fn gauche_droite_feuille_change_de_famille() {
+        let mut nav = open();
+        nav.handle_key(MenuKey::Down); // feuille pause
+        nav.handle_key(MenuKey::Right);
+        assert_eq!(nav.family_label(), "Vidéo");
+        assert_eq!(selected(&nav), Some(0), "premier actif sélectionné au clavier");
+        nav.handle_key(MenuKey::Right);
+        assert_eq!(nav.family_label(), "Lecture", "boucle des familles");
+        nav.handle_key(MenuKey::Left);
+        assert_eq!(nav.family_label(), "Vidéo");
+        // Dans un sous-menu, droite sur une feuille ne change rien.
+        let mut nav = open();
+        nav.handle_key(MenuKey::Down);
+        nav.handle_key(MenuKey::Down);
+        nav.handle_key(MenuKey::Right);
+        nav.handle_key(MenuKey::Right);
+        assert_eq!(nav.depth(), 2);
+        assert_eq!(nav.family_label(), "Lecture");
+    }
+
+    #[test]
+    fn survol_coherent_avec_clavier() {
+        let mut nav = open();
+        // Survol du parent : cascade ouverte, rien sélectionné dedans.
+        nav.hover_visible(0, 3);
+        assert_eq!(nav.depth(), 2);
+        assert_eq!(selected(&nav), None);
+        // Le clavier prend le relais dans la cascade.
+        nav.handle_key(MenuKey::Down);
+        assert_eq!(selected(&nav), Some(1));
+        // Survol d'une feuille du panneau parent : cascade fermée.
+        nav.hover_visible(0, 4);
+        assert_eq!(nav.depth(), 1);
+        assert_eq!(selected(&nav), Some(4));
+        // Survol d'un grisé : cascade fermée, sélection effacée.
+        nav.hover_visible(0, 3);
+        assert_eq!(nav.depth(), 2);
+        nav.hover_visible(0, 2);
+        assert_eq!(nav.depth(), 1);
+        assert_eq!(selected(&nav), None);
+        // Survol dans la cascade puis Entrée : même id qu'au clic.
+        nav.hover_visible(0, 3);
+        nav.hover_visible(1, 2);
+        assert_eq!(selected(&nav), Some(2));
+        assert_eq!(
+            nav.handle_key(MenuKey::Enter),
+            MenuOutcome::Activate("lecture.playlist.2".into())
+        );
+        // Index hors bornes : ignoré, aucun panic.
+        nav.hover_visible(9, 9);
+        nav.hover_visible(0, 99);
+    }
+
+    #[test]
+    fn clic_parent_feuille_grise_separateur() {
+        let mut nav = open();
+        assert_eq!(nav.click_visible(0, 3), MenuOutcome::None);
+        assert_eq!(nav.depth(), 2, "clic parent = cascade ouverte, menu ouvert");
+        assert_eq!(
+            nav.click_visible(1, 1),
+            MenuOutcome::Activate("lecture.playlist.1".into())
+        );
+        let mut nav = open();
+        assert_eq!(
+            nav.click_visible(0, 2),
+            MenuOutcome::Disabled("lecture.grise".into()),
+            "grisé cliqué signalé, pas validé"
+        );
+        assert_eq!(nav.click_visible(0, 1), MenuOutcome::None, "séparateur inerte");
+        assert_eq!(nav.click_visible(0, 99), MenuOutcome::None);
+        // Cascade ouverte : clic grisé du parent et survol
+        // séparateur la laissent ouverte.
+        let mut nav = open();
+        nav.hover_visible(0, 3);
+        assert_eq!(nav.depth(), 2);
+        assert_eq!(
+            nav.click_visible(0, 2),
+            MenuOutcome::Disabled("lecture.grise".into())
+        );
+        assert_eq!(nav.depth(), 2, "grisé cliqué : cascade gardée");
+        nav.hover_visible(0, 1);
+        assert_eq!(nav.depth(), 2, "séparateur survolé : cascade gardée");
+    }
+
+    #[test]
+    fn premiere_lettre_cycle_et_accents() {
+        let mut nav = open();
+        nav.handle_key(MenuKey::Char('l'));
+        assert_eq!(selected(&nav), Some(3), "Liste de lecture");
+        nav.handle_key(MenuKey::Char('c'));
+        assert_eq!(selected(&nav), Some(4), "Capture");
+        nav.handle_key(MenuKey::Char('m'));
+        assert_eq!(selected(&nav), Some(0), "boucle jusqu'à Mettre en pause");
+        // Lettre sans correspondance : sélection inchangée.
+        nav.handle_key(MenuKey::Char('z'));
+        assert_eq!(selected(&nav), Some(0));
+        // Dans le sous-menu, « e » trouve « Épisode » et cycle.
+        nav.hover_visible(0, 3);
+        nav.handle_key(MenuKey::Char('e'));
+        assert_eq!(selected(&nav), Some(1));
+        nav.handle_key(MenuKey::Char('é'));
+        assert_eq!(selected(&nav), Some(2));
+    }
+
+    #[test]
+    fn pages_bornees_sans_boucle() {
+        let mut nav = open();
+        nav.handle_key(MenuKey::PageDown);
+        assert_eq!(selected(&nav), Some(4), "page depuis rien = dernier actif (menu court)");
+        nav.handle_key(MenuKey::PageDown);
+        assert_eq!(selected(&nav), Some(4), "borné en bas, pas de boucle");
+        nav.handle_key(MenuKey::PageUp);
+        assert_eq!(selected(&nav), Some(0));
+        nav.handle_key(MenuKey::PageUp);
+        assert_eq!(selected(&nav), Some(0), "borné en haut");
+    }
+
+    #[test]
+    fn survol_qui_refermerait_la_cascade() {
+        let mut nav = open();
+        assert!(!nav.hover_would_close(0, 4), "pas de cascade ouverte");
+        nav.hover_visible(0, 3);
+        assert!(nav.hover_would_close(0, 4), "feuille voisine : fermeture à différer");
+        assert!(nav.hover_would_close(0, 2), "grisé voisin : idem");
+        assert!(!nav.hover_would_close(0, 3), "le parent lui-même ne ferme pas");
+        assert!(!nav.hover_would_close(1, 1), "dans la cascade : ne ferme pas");
+        assert!(!nav.hover_would_close(0, 99), "hors bornes : inerte");
+    }
+
+    #[test]
+    fn menu_sans_element_actif() {
+        let edition = vec![Menu {
+            id: "edition".into(),
+            label: "Édition".into(),
+            items: vec![disabled("edition.annuler", "Annuler"), separator("edition.sep")],
+        }];
+        let mut nav = MenuNav::open(edition, 0).expect("famille");
+        nav.handle_key(MenuKey::Down);
+        assert_eq!(selected(&nav), None);
+        assert_eq!(nav.handle_key(MenuKey::Enter), MenuOutcome::None);
+        assert_eq!(nav.handle_key(MenuKey::Escape), MenuOutcome::Close);
+        assert!(MenuNav::open(Vec::new(), 0).is_none());
+        assert!(MenuNav::open(menus(), 99).is_none());
+    }
+
+    #[test]
+    fn trois_niveaux_fenetre_visible_glisse() {
+        let trois = vec![Menu {
+            id: "a".into(),
+            label: "A".into(),
+            items: vec![parent("a.b", "B", vec![
+                parent("a.b.c", "C", vec![item("a.b.c.d", "D")]),
+            ])],
+        }];
+        let mut nav = MenuNav::open(trois, 0).expect("famille");
+        nav.select_first();
+        nav.handle_key(MenuKey::Right);
+        nav.handle_key(MenuKey::Right);
+        assert_eq!(nav.depth(), 3);
+        assert_eq!(nav.visible_start(), 1, "panneaux B + C affichés");
+        assert_eq!(nav.handle_key(MenuKey::Escape), MenuOutcome::None);
+        assert_eq!(nav.depth(), 2);
+        assert_eq!(nav.visible_start(), 0);
+    }
+
+    #[test]
+    fn geometrie_cascade() {
+        // Fenêtre large : à droite du parent, alignée sur sa ligne.
+        let (x, y) = cascade_position(1920.0, 1080.0, 12.0, 340.0, 200.0, 340.0, 300.0, 8.0);
+        assert_eq!((x, y), (356.0, 200.0));
+        // Parent à droite : cascade retournée à gauche.
+        let (x, _) = cascade_position(1000.0, 800.0, 640.0, 340.0, 100.0, 340.0, 300.0, 8.0);
+        assert_eq!(x, 296.0);
+        // Fenêtre étroite (accueil 560) : plaquée dans la fenêtre.
+        let (x, y) = cascade_position(560.0, 440.0, 12.0, 340.0, 400.0, 340.0, 300.0, 8.0);
+        assert_eq!(x, 212.0);
+        assert_eq!(y, 132.0, "bornée en bas");
+        // Valeurs aberrantes : jamais hors écran ni NaN.
+        let (x, y) = cascade_position(f32::NAN, f32::INFINITY, f32::NAN, -5.0, f32::NAN, 340.0, 300.0, 8.0);
+        assert!(x.is_finite() && y.is_finite());
+        let (x, y) = cascade_position(0.0, 0.0, 12.0, 340.0, 50.0, 340.0, 300.0, 8.0);
+        assert!(x.is_finite() && y.is_finite());
+    }
+
+    #[test]
+    fn menus_reels_toutes_familles_navigables() {
+        // Contexte média complet : chaque famille s'ouvre, la
+        // flèche bas ne tombe jamais sur un grisé/séparateur,
+        // chaque parent actif ouvre une cascade non vide et
+        // Échap revient au niveau parent.
+        let ctx = MenuContext {
+            has_media: true,
+            playlist_count: 3,
+            chapter_count: 2,
+            recent_count: 2,
+            video_track_count: 1,
+            audio_track_count: 2,
+            subtitle_track_count: 2,
+            ..Default::default()
+        };
+        let all = build_menus(&ctx);
+        for family in 0..all.len() {
+            let mut nav = MenuNav::open(all.clone(), family).expect("famille réelle");
+            for _ in 0..60 {
+                nav.handle_key(MenuKey::Down);
+                if let Some(i) = selected(&nav) {
+                    let level = nav.level(0).expect("niveau");
+                    assert!(selectable(&level.items[i]), "{} : sélection inactive", nav.family_label());
+                }
+            }
+            // Ouvrir chaque parent actif de la famille.
+            let parents: Vec<usize> = nav
+                .level(0)
+                .expect("niveau")
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, it)| selectable(it) && !it.submenu.is_empty())
+                .map(|(i, _)| i)
+                .collect();
+            for parent_index in parents {
+                nav.hover_visible(0, parent_index);
+                assert_eq!(nav.depth(), 2, "{} parent {parent_index}", nav.family_label());
+                assert!(!nav.level(1).expect("cascade").items.is_empty());
+                assert_eq!(nav.handle_key(MenuKey::Escape), MenuOutcome::None);
+                assert_eq!(nav.depth(), 1);
+            }
+            assert_eq!(nav.handle_key(MenuKey::Escape), MenuOutcome::Close);
+        }
+    }
+}

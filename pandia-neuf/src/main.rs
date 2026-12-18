@@ -149,25 +149,128 @@ fn recent_path(history: &History, index: Option<usize>) -> Option<String> {
     }
 }
 
-fn menu_labels(items: &[pandia_neuf::menus::MenuItem]) -> (Vec<String>, Vec<bool>, Vec<String>) {
-    let mut ids=Vec::new(); let mut en=Vec::new(); let mut labels=Vec::new();
-    for it in items {
-        ids.push(it.id.clone()); en.push(it.enabled && !it.separator);
-        labels.push(if it.separator { "────────".into() } else {
-            format!("{}{}{}{}", if it.checked==Some(true){"✓ "}else{"   "}, it.label,
-                if it.submenu.is_empty(){""}else{"  ▸"},
-                it.shortcut.as_ref().map(|sc| format!("   {sc}")).unwrap_or_default()) });
-    }
-    (ids, en, labels)
+/// Lignes affichables d'un niveau de menu : coche, libellé
+/// dynamique, chevron de cascade et raccourci affiché sont
+/// composés ici ; grisés et séparateurs partent en champs
+/// pour le rendu (texte atténué, trait de séparation).
+fn menu_rows(items: &[pandia_neuf::menus::MenuItem]) -> Vec<MenuRow> {
+    items.iter().map(|it| MenuRow {
+        label: if it.separator { String::new() } else {
+            format!("{}{}{}{}", if it.checked == Some(true) { "\u{2713} " } else { "   " },
+                it.label,
+                if it.submenu.is_empty() { "" } else { "  \u{25b8}" },
+                it.shortcut.as_ref().map(|sc| format!("   {sc}")).unwrap_or_default())
+        }.into(),
+        enabled: it.enabled && !it.separator,
+        separator: it.separator,
+    }).collect()
 }
-fn show_menu(app: &App, title: &str, items: &[pandia_neuf::menus::MenuItem],
-             ids: &Rc<RefCell<Vec<String>>>, en: &Rc<RefCell<Vec<bool>>>) {
-    let (i,e,labels)=menu_labels(items);
-    *ids.borrow_mut()=i; *en.borrow_mut()=e;
-    app.set_menu_title(title.into());
-    app.set_menu_items(slint::ModelRc::new(slint::VecModel::from(labels.into_iter().map(slint::SharedString::from).collect::<Vec<_>>())));
+
+/// Vue possédée des deux panneaux visibles (menu + cascade),
+/// extraite de l'état de navigation avant tout appel
+/// interface : aucun emprunt ne traverse un `set_*`.
+struct MenuView {
+    family: i32,
+    title: String,
+    rows: Vec<MenuRow>,
+    selected: i32,
+    /// Titre, lignes, sélection et ligne du parent (pour
+    /// aligner la cascade dessus).
+    sub: Option<(String, Vec<MenuRow>, i32, usize)>,
+}
+
+fn menu_view(nav: &pandia_neuf::menu_nav::MenuNav) -> MenuView {
+    let start = nav.visible_start();
+    let left = nav.level(start).expect("niveau visible");
+    let sub = nav.level(start + 1).map(|level| (
+        level.title.clone(),
+        menu_rows(&level.items),
+        level.selected.map(|i| i as i32).unwrap_or(-1),
+        left.selected.unwrap_or(0),
+    ));
+    MenuView {
+        family: nav.family() as i32,
+        title: left.title.clone(),
+        rows: menu_rows(&left.items),
+        selected: left.selected.map(|i| i as i32).unwrap_or(-1),
+        sub,
+    }
+}
+
+/// Ne republie un modèle de lignes que s'il a changé : le
+/// survol traverse les lignes sans réinitialiser le
+/// défilement du panneau (le `changed items` de l'interface
+/// ne part que sur un vrai changement de contenu).
+fn set_menu_rows(current: slint::ModelRc<MenuRow>, rows: Vec<MenuRow>,
+                 set: impl FnOnce(slint::ModelRc<MenuRow>)) {
+    use slint::Model as _;
+    let unchanged = current.row_count() == rows.len()
+        && rows.iter().enumerate().all(|(i, row)| {
+            current.row_data(i).is_some_and(|old| {
+                old.label == row.label && old.enabled == row.enabled
+                    && old.separator == row.separator
+            })
+        });
+    if !unchanged {
+        set(slint::ModelRc::new(slint::VecModel::from(rows)));
+    }
+}
+
+/// Publie l'état du menu (ou sa fermeture, lignes conservées
+/// pour le fondu de sortie). `scroll_root` est le défilement
+/// du panneau de gauche, pour aligner la cascade sur la
+/// ligne du parent même quand le menu est défilé.
+fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
+    let Some(view) = view else {
+        app.set_menu_sub_open(false);
+        app.set_menu_family_index(-1);
+        app.set_menu_open(false);
+        return;
+    };
+    app.set_osc_visible(true);
+    app.set_menu_family_index(view.family);
+    if app.get_menu_title().as_str() != view.title {
+        app.set_menu_title(view.title.into());
+    }
+    set_menu_rows(app.get_menu_items(), view.rows,
+                  |rows| app.set_menu_items(rows));
+    app.set_menu_selected(view.selected);
+    match view.sub {
+        Some((title, rows, selected, parent_row)) => {
+            if app.get_menu_sub_title().as_str() != title {
+                app.set_menu_sub_title(title.into());
+            }
+            let sub_len = rows.len();
+            set_menu_rows(app.get_menu_sub_items(), rows,
+                          |rows| app.set_menu_sub_items(rows));
+            app.set_menu_sub_selected(selected);
+            // Géométrie pure testée (menu_nav::cascade_position) :
+            // à droite du parent, retournée à gauche si la
+            // fenêtre est étroite, bornée dans la fenêtre.
+            let k = app.get_k();
+            let size = app.window().size();
+            let scale = app.window().scale_factor().max(0.1);
+            let (win_w, win_h) = (size.width as f32 / scale, size.height as f32 / scale);
+            let root_y = if app.get_has_media() { 68.0 * k } else { 28.0 * k };
+            let panel_h = (42.0 + sub_len as f32 * 30.0 * k)
+                .min((win_h - root_y - 8.0).max(42.0));
+            let desired_y = root_y + parent_row as f32 * 30.0 * k - scroll_root;
+            // Même largeur que l'interface : resserrée sur
+            // fenêtre étroite pour que la cascade tienne à
+            // côté du menu au lieu de le recouvrir.
+            let panel_w = (340.0 * k).min(((win_w - 28.0) / 2.0).max(120.0));
+            let (x, y) = pandia_neuf::menu_nav::cascade_position(
+                win_w, win_h, 12.0 * k, panel_w, desired_y,
+                panel_w, panel_h, 8.0);
+            app.set_menu_sub_x(x);
+            app.set_menu_sub_y(y);
+            app.set_menu_sub_open(true);
+        }
+        None => app.set_menu_sub_open(false),
+    }
     app.set_menu_open(true);
 }
+
 /// Ouvre un dossier (ou révèle un fichier) dans l'Explorateur /
 /// Finder / gestionnaire de fichiers du système.
 fn open_in_explorer(path: &std::path::Path, reveal: bool) -> Result<(), String> {
@@ -624,9 +727,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Ok(t) = std::fs::read_to_string(Settings::data_dir().join("preferences.txt")) { pr.deserialize(&t); }
         pr
     }));
-    let menu_ids: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
-    let menu_enabled: Rc<RefCell<Vec<bool>>> = Rc::new(RefCell::new(Vec::new()));
-    let menu_current: Rc<RefCell<Vec<pandia_neuf::menus::MenuItem>>> = Rc::new(RefCell::new(Vec::new()));
+    // État de navigation des menus (menu_nav.rs) : pile
+    // menu + cascade, sélection partagée souris/clavier.
+    // Défilement du panneau de gauche, pour aligner la
+    // cascade sur la ligne du parent.
+    let menu_nav: Rc<RefCell<Option<pandia_neuf::menu_nav::MenuNav>>> =
+        Rc::new(RefCell::new(None));
+    let menu_scroll = Rc::new(std::cell::Cell::new(0.0f32));
+    // Dernière navigation clavier : le survol est ignoré
+    // 300 ms après, le temps que le défilement de révélation
+    // se pose sans voler la sélection au clavier.
+    let menu_keyboard_at: Rc<std::cell::Cell<Option<Instant>>> =
+        Rc::new(std::cell::Cell::new(None));
+    // Survol différé : viser la cascade en diagonale traverse
+    // les lignes voisines du parent ; leur fermeture attend
+    // 300 ms (délai d'intention des menus natifs), annulée si
+    // le pointeur entre dans la cascade ou sur un parent.
+    let menu_hover_pending: Rc<std::cell::Cell<Option<(usize, usize)>>> =
+        Rc::new(std::cell::Cell::new(None));
+    let menu_hover_timer = Rc::new(slint::Timer::default());
     let editing_field: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     // Dernier contexte de menu construit (bornes des ids dynamiques),
     // premier-plan permanent, et cible de la saisie d'adresse.
@@ -715,6 +834,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let track_store_timer = track_store.clone();
         let chapters_timer = chapters.clone();
         let drop_subtitles_timer = pending_drop_subtitles.clone();
+        let menu_nav_timer = menu_nav.clone();
         let mut last_save = Instant::now();
         let mut interpolation_applied = false;
         let mut notice_seen = String::new(); let mut notice_since = Instant::now();
@@ -723,6 +843,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut chapter_ticks_duration = 0.0f64;
         let mut track_applied_path = String::new();
         let mut track_applied_at: Option<Instant> = None;
+        let mut last_win_size = (0.0f32, 0.0f32);
         // Minuterie d'interface 100 ms : elle ne lit que le
         // canal d'événements (aucun polling libmpv) et met à
         // jour la ligne de mesures du prototype.
@@ -996,9 +1117,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_pos_label(pandia_neuf::fmt_time(pos_s).into());
             app.set_dur_label(pandia_neuf::fmt_time(dur_s).into());
             app.set_volume(volume as f32);
-            let w = app.window().size().width as f32
-                / app.window().scale_factor().max(0.1);
+            let win = app.window().size();
+            let scale = app.window().scale_factor().max(0.1);
+            let (w, h) = (win.width as f32 / scale, win.height as f32 / scale);
             app.set_k(pandia_neuf::layout::proportion_k(w));
+            // Fenêtre redimensionnée menu ouvert : la cascade
+            // serait mal placée, on ferme comme les menus
+            // natifs plutôt que de la laisser flotter.
+            if app.get_menu_open() && last_win_size.0 > 0.0
+                && ((w - last_win_size.0).abs() > 1.0
+                    || (h - last_win_size.1).abs() > 1.0) {
+                *menu_nav_timer.borrow_mut() = None;
+                publish_menu(&app, None, 0.0);
+            }
+            last_win_size = (w, h);
             let metrics_line = metrics.borrow().summary();
             app.set_metrics_line(metrics_line.into());
             // OSD : sortie après 3 s, fondu de sortie 500 ms côté UI (IINA)
@@ -1725,14 +1857,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    // Menus : famille -> liste plate (sous-menu = nouvelle liste)
+    // Menus : famille -> panneau + cascade (menu_nav.rs)
     {
         let weak = app.as_weak(); let state = state.clone(); let history = history.clone();
-        let playlist = playlist.clone(); let menu_ids = menu_ids.clone(); let menu_enabled = menu_enabled.clone(); let menu_current = menu_current.clone();
+        let playlist = playlist.clone();
         let player = player.clone(); let menu_context = menu_context.clone();
         let always_on_top = always_on_top.clone();
+        let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
         app.on_menu_family(move |fam| {
             let Some(app) = weak.upgrade() else { return };
+            // Menu déjà ouvert : recliquer la famille ouverte
+            // ferme ; survoler/cliquer une autre famille
+            // bascule sur le même instantané de menus (coches
+            // cohérentes, pas de reconstruction libmpv).
+            let switched = {
+                let mut slot = menu_nav.borrow_mut();
+                match slot.as_mut() {
+                    Some(nav) if nav.family_label() == fam.as_str() => {
+                        *slot = None;
+                        Some(None)
+                    }
+                    Some(nav) => {
+                        nav.switch_to_label(&fam, false);
+                        Some(Some(menu_view(nav)))
+                    }
+                    None => None,
+                }
+            };
+            if let Some(view) = switched {
+                publish_menu(&app, view, menu_scroll.get());
+                return;
+            }
             // Instantané d'état, emprunt relâché avant libmpv.
             let (s_has_media, s_paused, s_speed, s_volume) = {
                 let s = state.borrow();
@@ -1899,20 +2054,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Bornes des ids dynamiques au moment du dispatch.
             *menu_context.borrow_mut() = ctx.clone();
             let menus = pandia_neuf::menus::build_menus(&ctx);
-if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
-                *menu_current.borrow_mut() = menu.items.clone();
-                show_menu(&app, &menu.label, &menu.items, &menu_ids, &menu_enabled);
+            if let Some(family) = menus.iter().position(|m| m.label == fam.as_str()) {
+                let view = {
+                    let nav = pandia_neuf::menu_nav::MenuNav::open(menus, family);
+                    let view = nav.as_ref().map(menu_view);
+                    *menu_nav.borrow_mut() = nav;
+                    view
+                };
+                menu_scroll.set(0.0);
+                publish_menu(&app, view, 0.0);
             }
         });
     }
-    {
-        // Dispatch des menus par le registre pur (actions.rs) :
-        // zéro action morte. Une feuille activable est branchée
-        // ci-dessous ou dynamique validée ; une entrée grisée
-        // affiche sa raison ; un id inconnu est une erreur dite,
-        // jamais un fallback mort.
-        let weak = app.as_weak(); let menu_ids = menu_ids.clone();
-        let menu_enabled = menu_enabled.clone(); let menu_current = menu_current.clone();
+    // Dispatch des menus par le registre pur (actions.rs) :
+    // zéro action morte. Une feuille activable est branchée
+    // ci-dessous ou dynamique validée ; une entrée grisée
+    // affiche sa raison ; un id inconnu est une erreur dite,
+    // jamais un fallback mort. Partagé entre clic et Entrée
+    // au clavier : les deux valident le même id.
+    let dispatch_menu: Rc<dyn Fn(String)> = {
+        let weak = app.as_weak();
         let player = player.clone(); let refresh = refresh_panel.clone();
         let history = history.clone(); let open_path = open_path.clone();
         let playlist = playlist.clone(); let current_path = current_path.clone();
@@ -1920,32 +2081,8 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
         let editing_field = editing_field.clone(); let menu_context = menu_context.clone();
         let track_store = track_store.clone();
         let always_on_top = always_on_top.clone(); let url_new_window = url_new_window.clone();
-        app.on_menu_item(move |i| {
+        Rc::new(move |id: String| {
             let Some(app) = weak.upgrade() else { return };
-            let idx = i.max(0) as usize;
-            let id = menu_ids.borrow().get(idx).cloned().unwrap_or_default();
-            if !menu_enabled.borrow().get(idx).copied().unwrap_or(false) {
-                // Entrée grisée : raison du registre si elle y est,
-                // sinon indisponible dans cet état (sans média…).
-                match pandia_neuf::actions::classify_menu_id(&id) {
-                    Some(pandia_neuf::actions::MenuActionClass::Grisee(raison)) => {
-                        app.set_notice(raison.into());
-                    }
-                    _ => app.set_notice("Entrée indisponible dans cet état".into()),
-                }
-                return;
-            }
-            // Sous-menu : on remplace la liste par son contenu
-            // (cascade), au lieu de fermer sans rien faire.
-            let current = menu_current.borrow().get(idx).cloned();
-            if let Some(it) = current {
-                if !it.submenu.is_empty() {
-                    *menu_current.borrow_mut() = it.submenu.clone();
-                    show_menu(&app, &it.label, &it.submenu, &menu_ids, &menu_enabled);
-                    return;
-                }
-            }
-            app.set_menu_open(false);
             use pandia_neuf::actions::{
                 classify_menu_id, dynamic_mpv_value, validate_dynamic, DynamicMenuKind,
                 DynamicParam, MenuActionClass, MenuCounts,
@@ -2383,7 +2520,7 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                     "fenetre.premier_plan" => focus_window(&app),
                     // Aide
                     "aide.aide" => app.set_notice(
-                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · Échap retour".into()),
+                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus, flèches + Entrée, Échap retour".into()),
                     "aide.diagnostic" => {
                         let diagnostic = format!(
                             "Pandia neuf 0.1.0 ({})\n{}",
@@ -2402,6 +2539,157 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                         format!("Action branchée sans dispatch : {id}").into()),
                 },
             }
+        })
+    };
+
+    // Gestes des panneaux de menu (survol, clic, clic
+    // extérieur, défilement) : ils pilotent le même état
+    // menu_nav que le clavier, puis republient la vue.
+    // Aucun emprunt ne traverse un appel interface/dispatch :
+    // résultat et vue possédés sont extraits d'abord.
+    {
+        use pandia_neuf::menu_nav::MenuOutcome;
+        let weak = app.as_weak();
+        let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
+        let dispatch_menu = dispatch_menu.clone();
+        let menu_hover_pending = menu_hover_pending.clone();
+        let menu_hover_timer = menu_hover_timer.clone();
+        app.on_menu_item(move |panel, index| {
+            menu_hover_pending.set(None);
+            menu_hover_timer.stop();
+            let Some(app) = weak.upgrade() else { return };
+            let (outcome, view) = {
+                let mut slot = menu_nav.borrow_mut();
+                match slot.as_mut() {
+                    Some(nav) => {
+                        let outcome = nav.click_visible(
+                            panel.max(0) as usize, index.max(0) as usize);
+                        let view = if matches!(outcome, MenuOutcome::Activate(_)) {
+                            *slot = None;
+                            None
+                        } else {
+                            Some(menu_view(nav))
+                        };
+                        (outcome, view)
+                    }
+                    None => (MenuOutcome::None, None),
+                }
+            };
+            match outcome {
+                MenuOutcome::Activate(id) => {
+                    publish_menu(&app, None, menu_scroll.get());
+                    dispatch_menu(id);
+                }
+                MenuOutcome::Disabled(id) => {
+                    publish_menu(&app, view, menu_scroll.get());
+                    // Entrée grisée : raison du registre si elle
+                    // y est, sinon indisponible dans cet état.
+                    match pandia_neuf::actions::classify_menu_id(&id) {
+                        Some(pandia_neuf::actions::MenuActionClass::Grisee(raison)) => {
+                            app.set_notice(raison.into());
+                        }
+                        _ => app.set_notice("Entrée indisponible dans cet état".into()),
+                    }
+                }
+                _ => publish_menu(&app, view, menu_scroll.get()),
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
+        let menu_keyboard_at = menu_keyboard_at.clone();
+        let menu_hover_pending = menu_hover_pending.clone();
+        let menu_hover_timer = menu_hover_timer.clone();
+        app.on_menu_hover(move |panel, index| {
+            if menu_keyboard_at.get()
+                .is_some_and(|at| at.elapsed().as_millis() < 300) {
+                return;
+            }
+            let Some(app) = weak.upgrade() else { return };
+            let (panel, index) = (panel.max(0) as usize, index.max(0) as usize);
+            let would_close = {
+                let slot = menu_nav.borrow();
+                slot.as_ref().is_some_and(|nav| nav.hover_would_close(panel, index))
+            };
+            if would_close {
+                // Délai d'intention : laisser le pointeur
+                // atteindre la cascade en diagonale.
+                menu_hover_pending.set(Some((panel, index)));
+                let weak = weak.clone();
+                let menu_nav = menu_nav.clone();
+                let menu_scroll = menu_scroll.clone();
+                let menu_keyboard_at = menu_keyboard_at.clone();
+                let menu_hover_pending = menu_hover_pending.clone();
+                menu_hover_timer.start(
+                    slint::TimerMode::SingleShot,
+                    std::time::Duration::from_millis(300),
+                    move || {
+                        if menu_hover_pending.get() != Some((panel, index)) {
+                            return;
+                        }
+                        menu_hover_pending.set(None);
+                        if menu_keyboard_at.get()
+                            .is_some_and(|at| at.elapsed().as_millis() < 300) {
+                            return;
+                        }
+                        let Some(app) = weak.upgrade() else { return };
+                        let view = {
+                            let mut slot = menu_nav.borrow_mut();
+                            slot.as_mut().map(|nav| {
+                                nav.hover_visible(panel, index);
+                                menu_view(nav)
+                            })
+                        };
+                        if view.is_some() {
+                            publish_menu(&app, view, menu_scroll.get());
+                        }
+                    },
+                );
+                return;
+            }
+            menu_hover_pending.set(None);
+            menu_hover_timer.stop();
+            let view = {
+                let mut slot = menu_nav.borrow_mut();
+                slot.as_mut().map(|nav| {
+                    nav.hover_visible(panel, index);
+                    menu_view(nav)
+                })
+            };
+            if view.is_some() {
+                publish_menu(&app, view, menu_scroll.get());
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
+        app.on_menu_close(move || {
+            let Some(app) = weak.upgrade() else { return };
+            *menu_nav.borrow_mut() = None;
+            publish_menu(&app, None, menu_scroll.get());
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
+        app.on_menu_scrolled(move |panel, offset| {
+            if panel != 0 || !offset.is_finite() {
+                return;
+            }
+            menu_scroll.set(offset.max(0.0));
+            // Cascade ouverte : elle suit la ligne du parent
+            // quand le panneau de gauche défile à la molette.
+            let Some(app) = weak.upgrade() else { return };
+            let view = {
+                let slot = menu_nav.borrow();
+                slot.as_ref().map(menu_view)
+                    .filter(|view| view.sub.is_some())
+            };
+            if view.is_some() {
+                publish_menu(&app, view, menu_scroll.get());
+            }
         });
     }
 
@@ -2411,15 +2699,121 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
         let editing_field = editing_field.clone(); let state = state.clone();
         let current_path = current_path.clone();
         let shortcuts_key = shortcuts.clone(); let weak_key = app.as_weak();
+        let menu_nav_key = menu_nav.clone(); let menu_scroll_key = menu_scroll.clone();
+        let menu_keyboard_at_key = menu_keyboard_at.clone();
+        let menu_hover_pending_key = menu_hover_pending.clone();
+        let menu_hover_timer_key = menu_hover_timer.clone();
+        let menu_nav_action = menu_nav.clone();
+        let dispatch_menu_key = dispatch_menu.clone();
         app.on_key_event(move |key, ctrl, shift, alt, meta| {
+            let Some(app) = weak_key.upgrade() else { return false };
+            if meta {
+                return false;
+            }
+            use pandia_neuf::menu_nav::{MenuKey, MenuOutcome};
+            if app.get_menu_open()
+                && matches!(key.as_str(),
+                    "Shift" | "Control" | "Alt" | "Meta" | "CapsLock") {
+                // Modificateur seul (Maj avant Maj+Tab, Ctrl
+                // avant Ctrl+O) : ne ferme pas le menu.
+                return true;
+            }
+            if app.get_menu_open() {
+                // Menu ouvert : navigation modale façon menus
+                // natifs. Flèches/Entrée/Échap/début/fin/
+                // tabulation/première lettre pilotent menu_nav
+                // (Maj ignorée sauf Maj+Tab) ; F10 referme ;
+                // Ctrl/Alt/F1… ferment puis laissent le
+                // raccourci agir (Ctrl+O, aide…).
+                let nav_key = if ctrl || alt {
+                    None
+                } else {
+                    match key.as_str() {
+                        "Up" => Some(MenuKey::Up),
+                        "Down" => Some(MenuKey::Down),
+                        "Left" => Some(MenuKey::Left),
+                        "Right" => Some(MenuKey::Right),
+                        "Escape" => Some(MenuKey::Escape),
+                        "Return" | " " => Some(MenuKey::Enter),
+                        "Home" => Some(MenuKey::Home),
+                        "End" => Some(MenuKey::End),
+                        "Tab" => Some(MenuKey::Tab { shift }),
+                        "PageDown" => Some(MenuKey::PageDown),
+                        "PageUp" => Some(MenuKey::PageUp),
+                        _ => {
+                            let mut chars = key.chars();
+                            match (chars.next(), chars.next()) {
+                                (Some(c), None) if c.is_alphabetic() => {
+                                    Some(MenuKey::Char(c))
+                                }
+                                _ => None,
+                            }
+                        }
+                    }
+                };
+                if let Some(nav_key) = nav_key {
+                    menu_keyboard_at_key.set(Some(Instant::now()));
+                    menu_hover_pending_key.set(None);
+                    menu_hover_timer_key.stop();
+                    let (outcome, view) = {
+                        let mut slot = menu_nav_key.borrow_mut();
+                        match slot.as_mut() {
+                            Some(nav) => {
+                                let outcome = nav.handle_key(nav_key);
+                                let view = if matches!(
+                                    outcome,
+                                    MenuOutcome::Close | MenuOutcome::Activate(_)
+                                ) {
+                                    *slot = None;
+                                    None
+                                } else {
+                                    Some(menu_view(nav))
+                                };
+                                (outcome, view)
+                            }
+                            None => (MenuOutcome::Close, None),
+                        }
+                    };
+                    match outcome {
+                        MenuOutcome::Activate(id) => {
+                            publish_menu(&app, None, menu_scroll_key.get());
+                            dispatch_menu_key(id);
+                        }
+                        MenuOutcome::Close => {
+                            publish_menu(&app, None, menu_scroll_key.get());
+                        }
+                        _ => publish_menu(&app, view, menu_scroll_key.get()),
+                    }
+                    return true;
+                }
+                // Touche hors navigation : fermer, puis laisser
+                // la résolution des raccourcis décider.
+                *menu_nav_key.borrow_mut() = None;
+                publish_menu(&app, None, menu_scroll_key.get());
+                if key.as_str() == "F10" && !ctrl && !alt {
+                    return true;
+                }
+            } else if key.as_str() == "F10" && !ctrl && !alt {
+                // F10 ouvre la barre de menus au clavier
+                // (convention Windows), premier élément actif
+                // sélectionné ; flèches ensuite.
+                app.invoke_menu_family("Pandia".into());
+                let view = {
+                    let mut slot = menu_nav_key.borrow_mut();
+                    slot.as_mut().map(|nav| {
+                        nav.select_first();
+                        menu_view(nav)
+                    })
+                };
+                publish_menu(&app, view, menu_scroll_key.get());
+                return true;
+            }
             // Résolution pure (shortcuts.rs) ; l'action part
             // dans le même dispatch que les menus.
             let event = KeyEvent { key: &key, ctrl, shift, alt, meta };
             match pandia_neuf::shortcuts::resolve(&event, &shortcuts_key.get()) {
                 Some(action) => {
-                    if let Some(app) = weak_key.upgrade() {
-                        app.invoke_key_action(action.into());
-                    }
+                    app.invoke_key_action(action.into());
                     true
                 }
                 None => false,
@@ -2458,7 +2852,7 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                 "inspector" => app.set_notice(app.get_metrics_line()),
                 "logs" => open_log(&app),
                 "help" => app.set_notice(
-                    "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · Échap retour".into()),
+                    "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus, flèches + Entrée, Échap retour".into()),
                 "pause" => if let Some(m) = player.borrow().as_ref() {
                     m.command(&["cycle", "pause"]);
                 },
@@ -2490,7 +2884,10 @@ if let Some(menu) = menus.iter().find(|m| m.label == fam.as_str()) {
                 "playlist" => { app.set_panel(1); app.set_panel_tab(0); refresh(); }
                 "screenshot" => if let Some(m) = player.borrow().as_ref() { m.command(&["screenshot"]); },
                 "escape" => {
-                    if app.get_menu_open() { app.set_menu_open(false); }
+                    if app.get_menu_open() {
+                        *menu_nav_action.borrow_mut() = None;
+                        publish_menu(&app, None, 0.0);
+                    }
                     else if app.get_panel() != 0 { app.set_panel(0); }
                     else if app.window().is_fullscreen() {
                         app.window().set_fullscreen(false);
@@ -2836,6 +3233,43 @@ mod tests {
         let main = include_str!("main.rs");
         assert!(main.contains("shortcuts::resolve"), "résolution Rust non branchée");
         assert!(main.contains("\"chapter-next\""), "chapitre suivant non dispatché");
+    }
+
+    #[test]
+    fn menus_cascade_et_clavier_cables() {
+        // Morceau menus façon IINA : cascade côte à côte
+        // (avant, le sous-menu remplaçait la liste), navigation
+        // clavier complète dans menu_nav.rs, survol au
+        // mouvement réel, clic extérieur qui ferme sans pause.
+        let ui = include_str!("../ui/app.slint");
+        for requis in [
+            "component MenuPanel",
+            "menu-sub-open",
+            "root.menu-hover(0, i)",
+            "root.menu-hover(1, i)",
+            "root.menu-item(1, i)",
+            "clicked => { root.menu-close(); }",
+            "i == root.selected ? #3b9bff",
+            "color: item.enabled ? white : #8b98ab;",
+            "Key.Return ? \"Return\"",
+        ] {
+            assert!(ui.contains(requis), "cascade menu absente : {requis}");
+        }
+        // Le survol ne part pas d'un changement de ligne sous
+        // pointeur immobile (défilement clavier).
+        assert!(!ui.contains("changed has-hover => { if (self.has-hover) { root.hovered(i); } }"));
+        let main = include_str!("main.rs");
+        for requis in [
+            "menu_nav::MenuNav::open",
+            "nav.handle_key(nav_key)",
+            "nav.hover_visible",
+            "nav.click_visible",
+            "cascade_position",
+            "\"F10\"",
+            "menu_keyboard_at",
+        ] {
+            assert!(main.contains(requis), "navigation menu non câblée : {requis}");
+        }
     }
 
     #[test]

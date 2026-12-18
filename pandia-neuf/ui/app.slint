@@ -3,6 +3,115 @@
 // Glyphes redessinés en formes Slint originales, aucun asset
 // Apple/IINA.
 
+// Une ligne de menu : libellé déjà composé côté Rust (coche,
+// raccourci affiché, chevron de sous-menu), état grisé et
+// séparateur pour le rendu. La navigation vit dans
+// menu_nav.rs ; ce panneau ne fait qu'afficher et renvoyer
+// survol/clic/défilement.
+export struct MenuRow {
+    label: string,
+    enabled: bool,
+    separator: bool,
+}
+
+component MenuPanel inherits Rectangle {
+    in property <string> title;
+    in property <[MenuRow]> items;
+    in property <int> selected: -1;
+    in property <bool> open: false;
+    in property <float> k: 1.0;
+    in property <duration> controls-dur: 200ms;
+    in property <length> panel-max-height: 600px;
+    callback hovered(int);
+    callback clicked-item(int);
+    callback scrolled(float);
+    callback activity();
+
+    height: min(root.panel-max-height, 42px + root.items.length * 30px * root.k);
+    border-radius: 12px;
+    background: #171d28f2;
+    border-width: 1px;
+    border-color: #ffffff2e;
+    opacity: root.open ? 1 : 0;
+    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+    animate x { duration: root.controls-dur; easing: ease-in-out; }
+    animate y { duration: root.controls-dur; easing: ease-in-out; }
+    animate height { duration: root.controls-dur; easing: ease-in-out; }
+    // Réouverture ou nouveau contenu (autre famille, autre
+    // parent) : défilement remis en haut. Le survol ne
+    // republie pas les mêmes lignes côté Rust, donc pas de
+    // saut quand le pointeur traverse le panneau.
+    changed open => { if (root.open) { flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } }
+    changed items => { flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); }
+    // Sélection clavier toujours visible : défilement minimal
+    // pour amener la ligne dans le panneau (instantané,
+    // comme les menus natifs).
+    changed selected => {
+        if (root.open && root.selected >= 0) {
+            let row = 30px * root.k;
+            let top = root.selected * row;
+            if (top < -flick.content-y) {
+                flick.scroll-to({ x: 0px, y: top }, ScrollBehavior.instant);
+            } else if (top + row > -flick.content-y + flick.height) {
+                flick.scroll-to({ x: 0px, y: top + row - flick.height }, ScrollBehavior.instant);
+            }
+        }
+    }
+    // Fond bloquant + réveil : un clic dans le vide du menu
+    // ne met pas la vidéo en pause, le survol garde l'OSC.
+    TouchArea {
+        enabled: root.open;
+        changed mouse-x => { root.activity(); }
+        changed mouse-y => { root.activity(); }
+    }
+    VerticalLayout {
+        x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px; spacing: 2px;
+        Text { text: root.title; font-size: 13px; font-weight: 700; color: #3b9bff; height: 24px; }
+        flick := Flickable {
+            vertical-stretch: 1;
+            interactive: root.open;
+            content-height: root.open ? root.items.length * 30px * root.k : 0px;
+            changed content-y => { root.scrolled(-self.content-y / 1px); }
+            VerticalLayout { alignment: start;
+                for item[i] in root.items: Rectangle {
+                    height: 30px * root.k; border-radius: 6px;
+                    // Surbrillance de sélection instantanée,
+                    // comme les listes natives macOS ; souris
+                    // et clavier partagent la même sélection.
+                    background: i == root.selected ? #3b9bff : transparent;
+                    if item.separator: Rectangle {
+                        x: 10px; width: parent.width - 20px;
+                        y: (parent.height - 1px) / 2; height: 1px;
+                        background: #ffffff2e;
+                    }
+                    if !item.separator: Text {
+                        x: 10px; width: parent.width - 20px; text: item.label;
+                        font-size: 12px * root.k;
+                        color: item.enabled ? white : #8b98ab;
+                        vertical-alignment: center; overflow: elide;
+                    }
+                    mi-touch := TouchArea {
+                        enabled: root.open;
+                        clicked => { root.clicked-item(i); }
+                        // Survol au mouvement réel du pointeur,
+                        // pas au changement de ligne sous un
+                        // pointeur immobile (défilement clavier
+                        // dans un long menu) : mouse-x/y ne
+                        // bougent que si la souris bouge.
+                        changed mouse-x => {
+                            root.activity();
+                            if (self.has-hover) { root.hovered(i); }
+                        }
+                        changed mouse-y => {
+                            if (self.has-hover) { root.hovered(i); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component App inherits Window {
     title: "Pandia (neuf — prototype 0B)";
     preferred-width: 1280px;
@@ -35,8 +144,19 @@ export component App inherits Window {
     in-out property <[string]> panel-tabs: [];
     in-out property <int> panel-tab: 0;
     in-out property <bool> menu-open: false;
+    in-out property <int> menu-family-index: -1;
     in-out property <string> menu-title: "";
-    in-out property <[string]> menu-items: [];
+    in-out property <[MenuRow]> menu-items: [];
+    in-out property <int> menu-selected: -1;
+    // Cascade : second panneau à côté du premier, position
+    // calculée côté Rust (retourné à gauche si la fenêtre
+    // est étroite), même fondu 200 ms que le menu.
+    in-out property <bool> menu-sub-open: false;
+    in-out property <string> menu-sub-title: "";
+    in-out property <[MenuRow]> menu-sub-items: [];
+    in-out property <int> menu-sub-selected: -1;
+    in-out property <length> menu-sub-x: 356px;
+    in-out property <length> menu-sub-y: 68px;
     in-out property <bool> mini-mode: false;
     in-out property <float> sidebar-w: 360;
     in-out property <bool> text-edit-open: false;
@@ -78,9 +198,9 @@ export component App inherits Window {
     property <string> speed-shown: "";
     changed speed => { if (root.speed != 1.0) { root.speed-shown = root.speed + "×"; } }
     changed seek-hover-chapter => { if (root.seek-hover-chapter != "") { root.chapter-shown = root.seek-hover-chapter; } }
-    // Listes toujours présentes (fondus) : sans remise à zéro,
-    // un menu/panneau rouvert garderait l'ancien défilement.
-    changed menu-open => { if (root.menu-open) { menu-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } }
+    // Panneau rouvert : sans remise à zéro, il garderait
+    // l'ancien défilement (les menus gèrent la leur dans
+    // MenuPanel).
     changed panel => { if (root.panel != 0) { panel-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } }
     changed url-open => { if (root.url-open) { if (root.has-media) { url-input2.focus(); } else { url-input.focus(); } } }
     changed text-edit-open => { if (root.text-edit-open) { edit-input.focus(); edit-input.select-all(); } }
@@ -120,7 +240,11 @@ export component App inherits Window {
     callback panel-item(int);
     callback panel-tab-clicked(int);
     callback menu-family(string);
-    callback menu-item(int);
+    // Panneau visible (0 gauche, 1 cascade) + ligne.
+    callback menu-item(int, int);
+    callback menu-hover(int, int);
+    callback menu-close();
+    callback menu-scrolled(int, float);
     callback close-panel();
     callback text-edit-accepted(string);
     callback video-click();
@@ -150,6 +274,13 @@ export component App inherits Window {
                 : event.text == Key.PageDown ? "PageDown"
                 : event.text == Key.Home ? "Home"
                 : event.text == Key.End ? "End"
+                : event.text == Key.Return ? "Return"
+                : event.text == Key.Tab ? "Tab"
+                : event.text == Key.Shift || event.text == Key.ShiftR ? "Shift"
+                : event.text == Key.Control || event.text == Key.ControlR ? "Control"
+                : event.text == Key.Alt || event.text == Key.AltGr ? "Alt"
+                : event.text == Key.Meta || event.text == Key.MetaR ? "Meta"
+                : event.text == Key.CapsLock ? "CapsLock"
                 : event.text == Key.F1 ? "F1"
                 : event.text == Key.F2 ? "F2"
                 : event.text == Key.F3 ? "F3"
@@ -820,64 +951,6 @@ export component App inherits Window {
     }
 
 
-    // Barre de menus dans la fenêtre (adaptation Windows des
-    // menus IINA : mêmes familles FR, coches/grisés côté Rust).
-    Rectangle {
-        opacity: root.osc-visible || !root.has-media ? 1 : 0;
-        animate opacity { duration: root.fade-dur; easing: ease-in-out; }
-        x: 0; y: root.has-media ? 40px * root.k : 0px; width: parent.width; height: 28px * root.k;
-        background: #10141c99;
-        HorizontalLayout {
-            x: 12px * root.k; spacing: 4px * root.k; alignment: start;
-            for fam in ["Pandia", "Fichier", "Édition", "Lecture", "Vidéo", "Audio", "Sous-titres", "Plugin", "Fenêtre", "Aide"]: Rectangle {
-                width: 76px * root.k; height: parent.height; border-radius: 6px;
-                background: fam-touch.has-hover ? #ffffff26 : transparent;
-                animate background { duration: root.controls-dur; easing: ease-in-out; }
-                Text { text: fam; font-size: 12px * root.k; color: white;
-                       horizontal-alignment: center; vertical-alignment: center; }
-                fam-touch := TouchArea { enabled: root.osc-visible || !root.has-media; clicked => { root.menu-family(fam); }
-                    changed mouse-x => { if (root.has-media) { root.pointer-activity(); } } }
-            }
-        }
-    }
-    Rectangle {
-        opacity: root.menu-open ? 1 : 0;
-        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-        x: 12px * root.k; y: root.has-media ? 68px * root.k : 28px * root.k;
-        animate y { duration: root.controls-dur; easing: ease-in-out; }
-        width: 340px * root.k;
-        height: min(parent.height - 90px * root.k, 36px + root.menu-items.length * 30px * root.k);
-        animate height { duration: root.controls-dur; easing: ease-in-out; }
-        border-radius: 12px; background: #171d28f2;
-        border-width: 1px; border-color: #ffffff2e;
-        // Fond bloquant + réveil : un clic dans le vide du menu
-        // ne met pas la vidéo en pause, le survol garde l'OSC.
-        TouchArea {
-            enabled: root.menu-open;
-            changed mouse-x => { root.pointer-activity(); }
-            changed mouse-y => { root.pointer-activity(); }
-        }
-        VerticalLayout {
-            x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px; spacing: 2px;
-            Text { text: root.menu-title; font-size: 13px; font-weight: 700; color: #3b9bff; height: 24px; }
-            menu-flick := Flickable {
-                vertical-stretch: 1;
-                interactive: root.menu-open;
-                content-height: root.menu-open ? root.menu-items.length * 30px * root.k : 0px;
-                VerticalLayout { alignment: start;
-                    for item[i] in root.menu-items: Rectangle {
-                        height: 30px * root.k; border-radius: 6px;
-                        background: mi-touch.has-hover ? #ffffff1f : transparent;
-                        Text { x: 10px; width: parent.width - 20px; text: item;
-                               font-size: 12px * root.k; color: white;
-                               vertical-alignment: center; overflow: elide; }
-                        mi-touch := TouchArea { enabled: root.menu-open; clicked => { root.menu-item(i); } }
-                    }
-                }
-            }
-        }
-    }
-
     // Sidebar droite 360 (300-500 côté réglages), onglets en
     // pilule, lignes 30/40, glissement 240 ms.
     Rectangle {
@@ -950,6 +1023,81 @@ export component App inherits Window {
                 horizontal-alignment: center; vertical-alignment: center;
             }
         }
+    }
+
+    // Clic hors menu : ferme le menu sans toucher à la
+    // vidéo (avant, le clic mettait en pause et le menu
+    // restait ouvert). Sous la barre et les panneaux de
+    // menu, au-dessus de tout le reste sauf les modales.
+    if root.menu-open: TouchArea {
+        clicked => { root.menu-close(); }
+        changed mouse-x => { root.pointer-activity(); }
+        changed mouse-y => { root.pointer-activity(); }
+    }
+
+    // Barre de menus dans la fenêtre (adaptation Windows des
+    // menus IINA : mêmes familles FR, coches/grisés côté
+    // Rust). Famille ouverte surlignée ; survoler une autre
+    // famille menu ouvert bascule dessus, comme les barres
+    // de menus natives ; recliquer la famille ouverte ferme.
+    Rectangle {
+        opacity: root.osc-visible || !root.has-media ? 1 : 0;
+        animate opacity { duration: root.fade-dur; easing: ease-in-out; }
+        x: 0; y: root.has-media ? 40px * root.k : 0px; width: parent.width; height: 28px * root.k;
+        background: #10141c99;
+        HorizontalLayout {
+            x: 12px * root.k; spacing: 4px * root.k; alignment: start;
+            for fam[i] in ["Pandia", "Fichier", "Édition", "Lecture", "Vidéo", "Audio", "Sous-titres", "Plugin", "Fenêtre", "Aide"]: Rectangle {
+                width: 76px * root.k; height: parent.height; border-radius: 6px;
+                background: root.menu-open && i == root.menu-family-index ? #3b9bff
+                    : fam-touch.has-hover ? #ffffff26 : transparent;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                Text { text: fam; font-size: 12px * root.k; color: white;
+                       horizontal-alignment: center; vertical-alignment: center; }
+                fam-touch := TouchArea {
+                    enabled: root.osc-visible || !root.has-media;
+                    clicked => { root.menu-family(fam); }
+                    changed has-hover => {
+                        if (self.has-hover && root.menu-open && i != root.menu-family-index) {
+                            root.menu-family(fam);
+                        }
+                    }
+                    changed mouse-x => { if (root.has-media) { root.pointer-activity(); } }
+                }
+            }
+        }
+    }
+    // Menu + cascade côte à côte, fondu 200 ms existant
+    // (coupé = instantané par le réglage Animations).
+    MenuPanel {
+        x: 12px * root.k; y: root.has-media ? 68px * root.k : 28px * root.k;
+        width: min(340px * root.k, max(120px, (parent.width - 28px) / 2));
+        panel-max-height: parent.height - self.y - 8px;
+        title: root.menu-title;
+        items: root.menu-items;
+        selected: root.menu-selected;
+        open: root.menu-open;
+        k: root.k;
+        controls-dur: root.controls-dur;
+        hovered(i) => { root.menu-hover(0, i); }
+        clicked-item(i) => { root.menu-item(0, i); }
+        scrolled(offset) => { root.menu-scrolled(0, offset); }
+        activity => { root.pointer-activity(); }
+    }
+    MenuPanel {
+        x: root.menu-sub-x; y: root.menu-sub-y;
+        width: min(340px * root.k, max(120px, (parent.width - 28px) / 2));
+        panel-max-height: parent.height - self.y - 8px;
+        title: root.menu-sub-title;
+        items: root.menu-sub-items;
+        selected: root.menu-sub-selected;
+        open: root.menu-open && root.menu-sub-open;
+        k: root.k;
+        controls-dur: root.controls-dur;
+        hovered(i) => { root.menu-hover(1, i); }
+        clicked-item(i) => { root.menu-item(1, i); }
+        scrolled(offset) => { root.menu-scrolled(1, offset); }
+        activity => { root.pointer-activity(); }
     }
 
     Rectangle {

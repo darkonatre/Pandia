@@ -56,7 +56,7 @@ $ExeName = 'PandiaNeuf.exe'
 # Tout autre fichier present bloque le retrait du dossier (il est
 # laisse en place), jamais supprime en silence.
 $KnownFiles = @($ExeName, 'libmpv-2.dll', 'panda.ico', 'panda.png',
-    'uninstall.ps1', 'install-manifest.txt')
+    'uninstall.ps1', 'install-manifest.txt', 'LICENCES.txt')
 
 if ($WhatIfPreference) { $Apply = $false }
 $DryRun = -not $Apply
@@ -301,9 +301,7 @@ foreach ($name in $filesToRemove) {
 }
 
 if (Test-Path -LiteralPath $InstallDir -PathType Container) {
-    # @() : dossier vide = tableau vide, pas $null (StrictMode
-    # refuse .Count sur $null, bug prouve en bac a sable).
-    $remaining = @(Get-ChildItem -LiteralPath $InstallDir -Force)
+    $remaining = Get-ChildItem -LiteralPath $InstallDir -Force
     if ($remaining.Count -eq 0) {
         Remove-Item -LiteralPath $InstallDir -Force
         Write-Host "Dossier supprime : $InstallDir"

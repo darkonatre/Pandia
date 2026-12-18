@@ -1,0 +1,50 @@
+Pandia — licences et composants
+================================
+
+État au 18 décembre 2026 : prototype privé, non distribué.
+Ce fichier inventorie honnêtement ce qui fait tourner Pandia
+et ce qui reste à trancher avant toute distribution publique.
+Il ne vaut pas avis juridique.
+
+Pandia lui-même
+---------------
+Aucune licence n'a encore été choisie pour le code de Pandia.
+Tant qu'elle ne l'est pas, le logiciel n'est pas redistribuable.
+Le design s'inspire d'IINA 1.5.2 (réimplémentation indépendante :
+aucun code ni asset Apple/IINA repris, glyphes redessinés, seuls
+la couleur bleue Pandia et le panda détouré sont gardés).
+
+Composants directs (vérifiés dans le code et Cargo.lock)
+---------------------------------------------------------
+- Slint 1.19.1 (interface) : GPL-3.0-only OU licence
+  « royalty-free » Slint OU licence commerciale Slint
+  (triple licence au choix, textes dans le paquet Slint).
+  Le choix de la voie Slint conditionne la licence de Pandia.
+- libloading 0.8.9 (chargement de libmpv-2.dll) : ISC.
+- rfd 0.15.4 (dialogues de fichiers) : MIT.
+- libc 0.2.191 (Unix seulement) : MIT ou Apache-2.0.
+- slint-build 1.19.1 : compilation seulement, non livré
+  dans l'exécutable, même triple licence que Slint.
+- Rust (langage et bibliothèque standard) : MIT ou Apache-2.0.
+Les dépendances transitives de ces crates portent chacune leur
+licence (majoritairement MIT/Apache-2.0) ; la liste complète et
+à jour s'obtient par « cargo metadata » sur le dépôt.
+
+Moteur multimédia
+-----------------
+- libmpv (mpv) : chargé dynamiquement depuis libmpv-2.dll,
+  jamais lié statiquement. mpv est sous LGPL-2.1-or-later, ou
+  GPL-2.0-or-later selon les options de compilation du binaire.
+- FFmpeg : embarqué dans la DLL libmpv utilisée ; LGPL ou GPL
+  selon les options de compilation de cette DLL précise.
+POINT BLOQUANT AVANT DISTRIBUTION : la provenance exacte de la
+libmpv-2.dll livrée (qui l'a compilée, avec quelles options)
+doit être documentée, car elle décide des obligations
+(mention, offre des sources correspondantes, etc.).
+
+À trancher avant de distribuer
+------------------------------
+1. Licence de Pandia (compatible avec la voie Slint choisie).
+2. Provenance et options de compilation de libmpv-2.dll/FFmpeg.
+3. Textes de licence complets des composants à joindre au paquet.
+4. Signature de l'exécutable (éviter les alertes Windows).

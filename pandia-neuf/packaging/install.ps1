@@ -56,6 +56,7 @@ $LibMpvName = 'libmpv-2.dll'
 $IconName = 'panda.ico'
 $IconB64Name = 'panda.ico.b64.txt'
 $PandaPngName = 'panda.png'
+$LicencesName = 'LICENCES.txt'
 
 # Extensions proposees, alignees sur ASSOCIATIONS dans src/install.rs.
 $VideoExts = @('.mkv', '.mp4', '.m4v', '.avi', '.mov', '.webm', '.wmv',
@@ -149,6 +150,7 @@ if ($null -eq $libMpvSource) {
 $iconSource = Find-SourceFile @($IconName) (@($exeDir) + $searchDirs)
 $iconB64Source = Find-SourceFile @($IconB64Name) (@($exeDir) + $searchDirs)
 $pandaSource = Find-SourceFile @($PandaPngName) (@($exeDir) + $searchDirs)
+$licencesSource = Find-SourceFile @($LicencesName) (@($exeDir) + $searchDirs)
 $uninstallSource = Join-Path $PSScriptRoot 'uninstall.ps1'
 
 # Liste blanche : source -> destination, destination toujours dans
@@ -162,6 +164,9 @@ if ($null -ne $iconSource) {
 }
 if ($null -ne $pandaSource) {
     $copies += @{ Source = $pandaSource; Dest = $PandaPngName; Required = $false }
+}
+if ($null -ne $licencesSource) {
+    $copies += @{ Source = $licencesSource; Dest = $LicencesName; Required = $false }
 }
 if (Test-Path -LiteralPath $uninstallSource -PathType Leaf) {
     $copies += @{ Source = $uninstallSource; Dest = 'uninstall.ps1'; Required = $false }
@@ -203,6 +208,9 @@ if ($null -eq $iconSource -and $null -ne $iconB64Source) {
 }
 if ($null -eq $iconSource -and $null -eq $iconB64Source) {
     Write-Warning "$IconName absent du paquet : les raccourcis utiliseront l'icone de l'executable. Fournir un panda.ico detoure multi-tailles pour l'icone panda."
+}
+if ($null -eq $licencesSource) {
+    Write-Warning "$LicencesName absent du paquet : les licences des composants ne seront pas installees."
 }
 foreach ($shortcut in $shortcuts) {
     Write-Step "Raccourci $shortcut -> $(Join-Path $InstallDir $ExeName)"
@@ -256,7 +264,10 @@ if (-not (Test-Path -LiteralPath $iconDest -PathType Leaf) -and $null -ne $iconB
 $iconLocation = if (Test-Path -LiteralPath $iconDest) { "$iconDest,0" } else { "$exeDest,0" }
 if ($shortcuts.Count -gt 0) {
     $shell = New-Object -ComObject WScript.Shell
-    foreach ($shortcut in $shortcuts) {
+    if ($null -eq $licencesSource) {
+    Write-Warning "$LicencesName absent du paquet : les licences des composants ne seront pas installees."
+}
+foreach ($shortcut in $shortcuts) {
         if ((Split-Path -Leaf $shortcut) -ine 'PandiaNeuf.lnk') {
             throw "Refus : raccourci inattendu '$shortcut'."
         }

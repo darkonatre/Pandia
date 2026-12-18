@@ -1926,4 +1926,27 @@ mod tests {
         }
         assert_eq!(ICON_FILE, "panda.ico");
     }
+    #[test]
+    fn licences_du_paquet_honnetes_et_installees() {
+        // Garde distribuable : LICENCES.txt versionné, inventaire
+        // honnête (licence Pandia non choisie dite, provenance DLL
+        // bloquante dite), copié par install.ps1 et retiré par
+        // uninstall.ps1 (liste blanche).
+        let licences = include_str!("../packaging/LICENCES.txt");
+        for attendu in ["Slint", "GPL-3.0", "libmpv", "FFmpeg",
+                        "Aucune licence", "POINT BLOQUANT"] {
+            assert!(licences.contains(attendu), "LICENCES.txt sans {attendu}");
+        }
+        let install = include_str!("../packaging/install.ps1");
+        assert!(install.contains("LICENCES.txt"), "install.ps1 copie les licences");
+        let uninstall = include_str!("../packaging/uninstall.ps1");
+        assert!(uninstall.contains("'LICENCES.txt'"),
+                "uninstall.ps1 retire les licences (liste blanche)");
+        // Métadonnées exe : VERSIONINFO généré depuis la version
+        // réelle du Cargo dans build.rs, jamais recopiée.
+        let build = include_str!("../build.rs");
+        assert!(build.contains("VERSIONINFO"), "VERSIONINFO Windows");
+        assert!(build.contains("CARGO_PKG_VERSION"), "version source unique");
+        assert!(build.contains("ProductName"), "nom produit Pandia");
+    }
 }

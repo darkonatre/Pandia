@@ -54,6 +54,7 @@ fn materialize_icon() -> Vec<u8> {
 /// uniquement ; ailleurs, sans icône embarquée.
 fn embed_windows_icon(ico: &[u8]) {
     println!("cargo:rerun-if-env-changed=PATH");
+    println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
     println!("cargo:rerun-if-env-changed=ProgramFiles(x86)");
     println!("cargo:rerun-if-env-changed=ProgramFiles");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
@@ -62,16 +63,29 @@ fn embed_windows_icon(ico: &[u8]) {
     }
     let out_dir = std::env::var_os("OUT_DIR").expect("OUT_DIR fourni par Cargo");
     let out_dir = std::path::Path::new(&out_dir);
-    if let Err(e) = std::fs::write(out_dir.join("pandia.ico"), ico) {
-        println!("cargo:warning=Icône Pandia ignorée : écriture ICO impossible ({e})");
-        return;
-    }
-    if let Err(e) = std::fs::write(out_dir.join("pandia.rc"), "1 ICON \"pandia.ico\"\r\n") {
-        println!("cargo:warning=Icône Pandia ignorée : écriture .rc impossible ({e})");
+    // Icône si possible, métadonnées VERSIONINFO dans tous les cas :
+    // l'explorateur Windows affiche nom, description et version
+    // réelle (CARGO_PKG_VERSION, source unique) au lieu d'un exe
+    // anonyme « pandia-neuf ».
+    let icon_line = match std::fs::write(out_dir.join("pandia.ico"), ico) {
+        Ok(()) => "1 ICON \"pandia.ico\"\r\n".to_string(),
+        Err(e) => {
+            println!("cargo:warning=Icône Pandia ignorée : écriture ICO impossible ({e})");
+            String::new()
+        }
+    };
+    let rc = format!("{icon_line}{}", version_info_rc());
+    if let Err(e) = std::fs::write(out_dir.join("pandia.rc"), rc) {
+        println!("cargo:warning=Ressources Pandia ignorées : écriture .rc impossible ({e})");
         return;
     }
     let Some(rc_exe) = find_rc_exe() else {
-        println!("cargo:warning=Icône Pandia ignorée : rc.exe introuvable ; compilation sans icône embarquée");
+        // Release Windows sans rc.exe = exe distribuable sans icône
+        // ni métadonnées : échec franc. Debug tolère (warning).
+        if std::env::var("PROFILE").as_deref() == Ok("release") {
+            panic!("rc.exe introuvable : release Windows sans icône ni métadonnées refusée (installer le Windows SDK)");
+        }
+        println!("cargo:warning=Ressources Pandia ignorées : rc.exe introuvable ; compilation sans icône ni métadonnées embarquées");
         return;
     };
     let res_path = out_dir.join("pandia.res");
@@ -80,9 +94,66 @@ fn embed_windows_icon(ico: &[u8]) {
         Ok(o) if o.status.success() && res_path.is_file() => {
             println!("cargo:rustc-link-arg-bins={}", res_path.display());
         }
-        Ok(o) => println!("cargo:warning=Icône Pandia ignorée : rc.exe a échoué ({}) ; compilation sans icône embarquée", o.status),
-        Err(e) => println!("cargo:warning=Icône Pandia ignorée : lancement rc.exe impossible ({e})"),
+        // rc.exe présent mais en échec = vrai défaut (syntaxe .rc,
+        // icône) : échec franc plutôt qu'exe de release silencieusement
+        // sans icône ni métadonnées. Seule l'absence de rc.exe replie.
+        Ok(o) => panic!(
+            "rc.exe a échoué ({}) : {}",
+            o.status,
+            String::from_utf8_lossy(&o.stderr)
+        ),
+        Err(e) => println!("cargo:warning=Ressources Pandia ignorées : lancement rc.exe impossible ({e})"),
     }
+}
+
+
+/// Bloc VERSIONINFO Windows : nom, description et version
+/// réelle du Cargo (jamais recopiée). Aucune société ni
+/// copyright inventés : « Pandia » seul, prototype privé dit
+/// honnêtement tant que la licence n'est pas choisie.
+fn version_info_rc() -> String {
+    let version = std::env::var("CARGO_PKG_VERSION")
+        .unwrap_or_else(|_| "0.0.0".into());
+    let mut parts = [0u64; 4];
+    for (slot, component) in parts.iter_mut()
+        .zip(version.split(['.', '-']).take(3)) {
+        let value: u64 = component.parse().unwrap_or_else(|_| {
+            panic!("version Cargo non numérique : {version}")
+        });
+        assert!(value <= 65_535,
+            "composante de version > 65535 non représentable en VERSIONINFO : {version}");
+        *slot = value;
+    }
+    let quad = format!("{},{},{},{}", parts[0], parts[1], parts[2], parts[3]);
+    format!(
+        "1 VERSIONINFO\r\n\
+         FILEVERSION {quad}\r\n\
+         PRODUCTVERSION {quad}\r\n\
+         FILEFLAGSMASK 0x3fL\r\n\
+         FILEFLAGS 0x0L\r\n\
+         FILEOS 0x40004L\r\n\
+         FILETYPE 0x1L\r\n\
+         FILESUBTYPE 0x0L\r\n\
+         BEGIN\r\n\
+         BLOCK \"StringFileInfo\"\r\n\
+         BEGIN\r\n\
+         BLOCK \"040c04b0\"\r\n\
+         BEGIN\r\n\
+         VALUE \"CompanyName\", \"Pandia\"\r\n\
+         VALUE \"FileDescription\", \"Pandia - lecteur multimedia Windows\"\r\n\
+         VALUE \"FileVersion\", \"{version}\"\r\n\
+         VALUE \"InternalName\", \"PandiaNeuf\"\r\n\
+         VALUE \"OriginalFilename\", \"PandiaNeuf.exe\"\r\n\
+         VALUE \"ProductName\", \"Pandia\"\r\n\
+         VALUE \"ProductVersion\", \"{version}\"\r\n\
+         END\r\n\
+         END\r\n\
+         BLOCK \"VarFileInfo\"\r\n\
+         BEGIN\r\n\
+         VALUE \"Translation\", 0x40c, 1200\r\n\
+         END\r\n\
+         END\r\n"
+    )
 }
 
 /// Cherche `rc.exe` d'abord dans `PATH`, puis dans les versions

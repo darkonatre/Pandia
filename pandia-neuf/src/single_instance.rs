@@ -232,7 +232,14 @@ pub enum ForwardFailureFallback {
 /// propre fenêtre, et l'instance principale réveillée
 /// ouvrirait le même fichier en double.
 pub fn should_start_attempt(first: bool, remaining_ms: u64) -> bool {
-    first || remaining_ms > UI_ACK_WAIT_MS + 500
+    first || remaining_ms > UI_ACK_WAIT_MS + 2_500
+}
+
+/// Même garde juste avant l'écriture : une connexion obtenue
+/// tard (canal occupé par un client lent) ne doit pas partir
+/// s'il ne reste pas de quoi recevoir accusé ou retrait.
+pub fn should_write_before_deadline(remaining_ms: u64) -> bool {
+    remaining_ms > UI_ACK_WAIT_MS + 2_500
 }
 
 pub fn fallback_after_forward_failure(items_empty: bool) -> ForwardFailureFallback {
@@ -263,10 +270,18 @@ struct PendingInner {
 pub struct PendingRequest {
     pub items: Vec<String>,
     ack_tx: SyncSender<()>,
+    queue: std::sync::Weak<SharedQueue>,
+    client_pid: u32,
+    fingerprint: u64,
 }
 
 impl PendingRequest {
     pub fn acknowledge(self) {
+        // Déduplication marquée seulement à l'accusé réel,
+        // après ouverture/focus, jamais à la prise en file.
+        if let Some(queue) = self.queue.upgrade() {
+            queue.mark_accepted(self.client_pid, self.fingerprint, Instant::now());
+        }
         let _ = self.ack_tx.send(());
     }
 }
@@ -343,26 +358,31 @@ impl SharedQueue {
     }
 
     /// Retire toutes les demandes en attente, dans l'ordre
-    /// d'arrivée, et les marque acceptées pour la
-    /// déduplication. Appelé par la minuterie de l'interface.
-    pub fn take_all(&self, now: Instant) -> Vec<PendingRequest> {
-        let mut inner = self.lock();
-        let taken: Vec<PendingInner> = inner.pending.drain(..).collect();
-        for req in &taken {
-            inner
-                .accepted
-                .push_back((req.client_pid, req.fingerprint, now));
-        }
-        while inner.accepted.len() > MAX_DEDUP_ENTRIES {
-            inner.accepted.pop_front();
-        }
+    /// d'arrivée. Acceptées pour déduplication seulement
+    /// à l'accusé. Appelé par la minuterie de l'interface.
+    pub fn take_all(self: &Arc<Self>, _now: Instant) -> Vec<PendingRequest> {
+        let taken: Vec<PendingInner> = {
+            let mut inner = self.lock();
+            inner.pending.drain(..).collect()
+        };
         taken
             .into_iter()
             .map(|req| PendingRequest {
                 items: req.items,
                 ack_tx: req.ack_tx,
+                queue: Arc::downgrade(self),
+                client_pid: req.client_pid,
+                fingerprint: req.fingerprint,
             })
             .collect()
+    }
+
+    fn mark_accepted(&self, client_pid: u32, fingerprint: u64, now: Instant) {
+        let mut inner = self.lock();
+        inner.accepted.push_back((client_pid, fingerprint, now));
+        while inner.accepted.len() > MAX_DEDUP_ENTRIES {
+            inner.accepted.pop_front();
+        }
     }
 
     /// Retire une demande encore en file (délai d'interface
@@ -1119,6 +1139,11 @@ mod windows {
                 pipe.get(), &read_mode, std::ptr::null(), std::ptr::null(),
             )
         };
+        if !should_write_before_deadline(remaining_ms(deadline)) {
+            return ForwardAttempt::Retry(
+                "connexion trop tardive, rien envoyé pour éviter un doublon",
+            );
+        }
         if !write_message(
             kernel,
             pipe.get(),
@@ -1265,7 +1290,13 @@ mod windows {
             EnqueueOutcome::Queued { id, ack_rx } => {
                 match ack_rx.recv_timeout(Duration::from_millis(UI_ACK_WAIT_MS)) {
                     Ok(()) => ForwardAck::Accepted,
-                    Err(_) => {
+                    // Interface fermée/plantée après prise en
+                    // file sans accusé : jamais Accepted, le
+                    // client réessaie puis replie sans perte.
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        ForwardAck::Retry
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                         // Interface pas prête : retirer avant
                         // de répondre, pour que le repli de la
                         // seconde invocation ne double pas
@@ -1323,7 +1354,11 @@ mod windows {
         let advapi_lib = load_library("advapi32.dll").ok();
         let advapi = advapi_lib.as_ref().and_then(load_advapi);
         let sd = advapi.and_then(|a| build_security_descriptor(&kernel, &a));
-        let sa = sd.map(|sd| SecurityAttributes {
+        let Some(sd) = sd else {
+            eprintln!("[pandia-neuf] instance unique : sécurité du mutex indisponible, fenêtre indépendante");
+            return GateOutcome::run(items, None, Some("Sécurité de l'instance unique indisponible : ouverture dans une fenêtre séparée.".into()));
+        };
+        let sa = Some(sd).map(|sd| SecurityAttributes {
             length: std::mem::size_of::<SecurityAttributes>() as u32,
             security_descriptor: sd,
             inherit_handle: 0,
@@ -1339,9 +1374,7 @@ mod windows {
         // Erreur lue immédiatement : ALREADY_EXISTS dit si un
         // principal (ou un reste) tient déjà l'objet.
         let create_err = unsafe { (kernel.get_last_error)() };
-        if let Some(sd) = sd {
-            unsafe { (kernel.local_free)(sd) };
-        }
+        unsafe { (kernel.local_free)(sd) };
         let Some(mutex) = OwnedHandle::new(handle, kernel.close_handle) else {
             // Refus d'accès typique : instance principale
             // élevée (administrateur) ou objet squatté par un
@@ -1596,19 +1629,22 @@ mod tests {
         // l'interface, l'échéance totale laisse réessayer.
         assert!(UI_ACK_WAIT_MS < FORWARD_DEADLINE_MS);
         assert!(FORWARD_DEADLINE_MS <= 30_000);
-        // Deux cycles accusé/retrait tiennent dans
+        // Un cycle accusé/retrait + marge écriture tient dans
         // l'échéance, et aucune tentative tardive ne laisse
         // une demande en file pendant le repli.
-        assert!(FORWARD_DEADLINE_MS > 2 * UI_ACK_WAIT_MS + 500);
+        assert!(FORWARD_DEADLINE_MS > UI_ACK_WAIT_MS + 2_500);
         assert!(should_start_attempt(true, 0));
-        assert!(should_start_attempt(false, UI_ACK_WAIT_MS + 501));
-        assert!(!should_start_attempt(false, UI_ACK_WAIT_MS + 500));
+        assert!(should_start_attempt(false, UI_ACK_WAIT_MS + 2_501));
+        assert!(!should_start_attempt(false, UI_ACK_WAIT_MS + 2_500));
         assert!(!should_start_attempt(false, 0));
+        assert!(should_write_before_deadline(UI_ACK_WAIT_MS + 2_501));
+        assert!(!should_write_before_deadline(UI_ACK_WAIT_MS + 2_500));
+        assert!(!should_write_before_deadline(0));
     }
 
     #[test]
     fn file_prise_en_charge_accuse_et_dedup() {
-        let queue = SharedQueue::new();
+        let queue = Arc::new(SharedQueue::new());
         let now = Instant::now();
         let EnqueueOutcome::Queued { id, ack_rx } =
             queue.enqueue(42, 7, v(&[r"D:\a.mkv"]), now)
@@ -1645,7 +1681,7 @@ mod tests {
 
     #[test]
     fn file_retrait_avant_repli_et_borne() {
-        let queue = SharedQueue::new();
+        let queue = Arc::new(SharedQueue::new());
         let now = Instant::now();
         let EnqueueOutcome::Queued { id, .. } =
             queue.enqueue(1, 1, v(&[r"D:\a.mkv"]), now)

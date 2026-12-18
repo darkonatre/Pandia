@@ -1550,8 +1550,8 @@ Accusé après prise en charge par l'interface (minuterie
 150 ms, différée pendant une modale rognage/delogo/
 suppression/texte/adresse) : interface pas prête dans les
 6 s = demande retirée de la file avant réponse
-« réessaie », seconde invocation réessayant jusqu'à 14 s (deux
-cycles accusé/retrait, aucune tentative tardive qui
+« réessaie », seconde invocation réessayant jusqu'à 14 s (marge
+écriture 2,5 s, aucune tentative tardive qui
 laisserait une demande en file pendant le repli),
 puis repli sans perte — fenêtre séparée avec notice si des
 fichiers attendaient, sortie silencieuse si c'était un
@@ -1586,7 +1586,7 @@ rôle : tous rejoignent la playlist, le dernier joue
 (l'ouverture multiple en une demande reste celle des
 menus/glisser-déposer).
 349 tests verts (335 bibliothèque + 14 binaire ; 10
-nouveaux : argument nouvelle fenêtre première position,
+nouveaux, garde écriture tardive incluse : argument nouvelle fenêtre première position,
 validation/absolutisation, message borné jamais tronqué,
 accusé aller-retour/rejets, même exécutable, repli,
 file/accusé/déduplication, retrait avant repli et borne,
@@ -1600,6 +1600,12 @@ chez lui (pull fait, test Maj+Ctrl+H non confirmé ;
 correctif CRLF `2c33709` poussé, pull/test SSH attendus) :
 compté à moitié, pas à pleine valeur. Aucun push, ancien
 Pandia intact, bleu `#3b9bff` et panda détouré inchangés.
+Audit conseil 18 déc. après correctifs réels (écriture
+tardive bloquée marge 2,5 s, SD mutex/canal obligatoire,
+fermeture sans accusé, dédup à l'accusé seul, interface
+disparue = réessaie jamais accepté) : **9,0/10** arbitré
+(Manus Lite 9,2 plafonné 9, Gemini 9, Cohere 8 sans
+bloquant, défauts Groq vérifiés faux), aucun bloquant.
 Ressemblance globale ≈ 72 % (calcul dans
 `RESSEMBLANCE_IINA.md` : instance unique locale comptée à
 moitié, historique toujours à moitié).

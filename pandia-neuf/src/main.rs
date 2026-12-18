@@ -5819,13 +5819,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::time::Duration::from_millis(150),
             move || {
                 let Some(app) = weak.upgrade() else {
-                    // Fermeture en cours : accuser quand même
-                    // pour libérer la seconde invocation.
-                    for request in
-                        queue.take_all(std::time::Instant::now())
-                    {
-                        request.acknowledge();
-                    }
+                    // Fermeture en cours : ne jamais accuser
+                    // sans ouvrir. La demande reste en file,
+                    // le serveur la retire et la seconde
+                    // invocation réessaie ou replie sans perte.
                     return;
                 };
                 // Modale ouverte (rognage, delogo, suppression,

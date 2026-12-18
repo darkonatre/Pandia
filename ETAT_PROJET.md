@@ -2421,3 +2421,8 @@ menus/états ; 3) ensemble 5 écran mise à jour/états système ;
 épisode suivant et RAM du second mpv/miniatures sur vrais
 fichiers. Chaque ensemble : capture + test chez lui + validation
 + accord explicite avant push, directement sur `main`.
+
+
+## 18 déc. 2026 soir — correctifs instance unique
+
+Audit conseil après push instance unique `fd6b2ae` : écriture tardive bloquée (marge 2,5 s), SD mutex/canal obligatoire avec notice, fermeture sans accusé, dédup marquée à l'accusé seul, interface disparue = réessaie. Note arbitrée 9,0/10 (Manus 9,2 plafonné, Gemini 9, Cohere 8 sans bloquant), 349 tests verts, ressemblance ≈ 72 %. À prouver chez Redouane : double-clic second fichier, premier plan, nouvelle fenêtre menus.

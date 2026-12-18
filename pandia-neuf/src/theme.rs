@@ -197,9 +197,13 @@ mod tests {
         for line in UI.lines() {
             let line = line.trim();
             if line.starts_with("property <duration>") {
+                // sidebar-x-dur dérive de sidebar-dur (déjà
+                // coupable) et tombe à 0 pendant le glisser du
+                // bord : coupable par chaîne, pas littérale.
                 assert!(
-                    line.contains("root.animations-enabled ?")
-                        && line.contains(": 0ms;"),
+                    (line.contains("root.animations-enabled ?")
+                        && line.contains(": 0ms;"))
+                        || line == "property <duration> sidebar-x-dur: root.sidebar-dragging ? 0ms : root.sidebar-dur;",
                     "durée non coupable : {line}"
                 );
                 named.push(line.to_string());
@@ -214,7 +218,7 @@ mod tests {
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 5, "durées UI : {named:?}");
+        assert_eq!(named.len(), 6, "durées UI : {named:?}");
         // Aucun `animate` en durée littérale : tous passent par
         // une propriété *-dur coupable. Seule exception, l'OSD
         // asymétrique relevé (entrée immédiate 0 ms, sortie
@@ -266,7 +270,7 @@ mod tests {
         assert!(UI.contains(
             "x: root.panel != 0 ? parent.width - self.width : parent.width;"
         ));
-        assert!(UI.contains("animate x { duration: root.sidebar-dur; easing: ease-in; }"));
+        assert!(UI.contains("animate x { duration: root.sidebar-x-dur; easing: ease-in; }"));
         // Le contenu du panneau survit à la fermeture le temps
         // du glissement de sortie (refresh ne vide pas à 0).
         let main = include_str!("main.rs");
@@ -469,5 +473,71 @@ mod tests {
         assert!(ui.contains("root.panel != 0 && root.animations-enabled"));
         assert!(!ui.contains("ease-out"), "ease-out restant");
         assert_eq!(AnimElement::Controls.easing(), "ease-in-out");
+    }
+
+    #[test]
+    fn app_slint_sidebar_redimensionnable_au_glisser() {
+        // Prise 12 px bord gauche, curseur ew-resize, filet
+        // bleu Pandia, delta en coordonnées fenêtre, glisser
+        // sans retard d'animation, double-clic reset.
+        let ui = UI.replace("\r\n", "\n");
+        for requis in [
+            "callback sidebar-drag-started();",
+            "callback sidebar-drag-moved(float);",
+            "callback sidebar-drag-ended(float);",
+            "callback sidebar-drag-cancelled();",
+            "callback sidebar-reset();",
+            "property <bool> sidebar-dragging: false;",
+            "property <duration> sidebar-x-dur: root.sidebar-dragging ? 0ms : root.sidebar-dur;",
+            "animate x { duration: root.sidebar-x-dur; easing: ease-in; }",
+            "x: 0; y: 0; width: 12px; height: parent.height;",
+            "background: #3b9bff;",
+            "opacity: root.panel != 0 && (sidebar-edge-touch.has-hover || root.sidebar-dragging) ? 1 : 0;",
+            "mouse-cursor: ew-resize;",
+            "event.button == PointerEventButton.left",
+            "event.kind == PointerEventKind.up\n                        && event.button == PointerEventButton.left",
+            "self.mouse-x + self.absolute-position.x",
+            "root.sidebar-drag-ended(",
+            "root.sidebar-drag-cancelled();",
+            "double-clicked => { root.sidebar-reset(); }",
+            // Fermeture en plein glisser : flag coupé, le
+            // prochain glissement d'ouverture garde ses 240 ms.
+            "else { root.sidebar-dragging = false; }",
+        ] {
+            assert!(ui.contains(requis), "garde glisser sidebar absente : {requis}");
+        }
+        // Zone inerte panneau fermé : enabled gaté, et la
+        // sidebar fermée reste hors écran à droite. Aucune
+        // zone de glisser toujours active (overlay invisible).
+        let debut = ui.find("sidebar-edge-touch := TouchArea").expect("prise sidebar");
+        let zone = &ui[debut..debut + 400.min(ui.len() - debut)];
+        assert!(zone.contains("enabled: root.panel != 0;"), "prise active panneau fermé");
+        assert!(!zone.contains("enabled: true"), "prise toujours active");
+        assert!(ui.contains(
+            "x: root.panel != 0 ? parent.width - self.width : parent.width;"
+        ));
+        // Câblage Rust : logique pure, persistance à la fin
+        // du geste seulement, restauration si annulation ou
+        // panneau fermé, réglage existant réutilisé.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for requis in [
+            "app.on_sidebar_drag_started(",
+            "app.on_sidebar_drag_moved(",
+            "app.on_sidebar_drag_ended(",
+            "app.on_sidebar_drag_cancelled(",
+            "app.on_sidebar_reset(",
+            "pandia_neuf::layout::sidebar_drag_width(",
+            "pandia_neuf::layout::sidebar_reset_width()",
+            "persist_sidebar_width(&app, &prefs_end, width);",
+            "if app.get_panel() == 0 { app.set_sidebar_w(start); return; }",
+            "format!(\"Sidebar : droite {}\", app.get_sidebar_w() as i32)",
+        ] {
+            assert!(main.contains(requis), "câblage glisser absent : {requis}");
+        }
+        // moved ne persiste pas : aucun save dans son bloc.
+        let debut = main.find("app.on_sidebar_drag_moved(").expect("moved");
+        let bloc = &main[debut..debut + 500.min(main.len() - debut)];
+        assert!(!bloc.contains("persist_sidebar_width"), "écriture disque par pixel");
+        assert!(!bloc.contains("save_prefs"), "écriture disque par pixel");
     }
 }

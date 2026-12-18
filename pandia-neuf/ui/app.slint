@@ -195,6 +195,12 @@ export component App inherits Window {
     in-out property <length> menu-sub-y: 68px;
     in-out property <bool> mini-mode: false;
     in-out property <float> sidebar-w: 360;
+    // Glisser du bord gauche de la sidebar (layout.rs
+    // sidebar_drag_width) : pendant le glisser, le
+    // glissement d'ouverture 240 ms est coupé, sinon la
+    // largeur suivrait le pointeur avec un retard animé.
+    property <bool> sidebar-dragging: false;
+    property <length> sidebar-drag-start-x: 0px;
     in-out property <bool> text-edit-open: false;
     in-out property <string> text-edit-label: "";
     in-out property <string> text-edit-value: "";
@@ -308,6 +314,9 @@ export component App inherits Window {
     // instantané partout, aucun animate en durée littérale.
     property <duration> fade-dur: root.animations-enabled ? 250ms : 0ms;
     property <duration> sidebar-dur: root.animations-enabled ? 240ms : 0ms;
+    // Pendant le glisser du bord, x suit le pointeur sans
+    // retard : durée 0, sinon glissement IINA 240 ms.
+    property <duration> sidebar-x-dur: root.sidebar-dragging ? 0ms : root.sidebar-dur;
     property <duration> tabs-dur: root.animations-enabled ? 300ms : 0ms;
     property <duration> controls-dur: root.animations-enabled ? 200ms : 0ms;
     property <duration> osd-out-dur: root.animations-enabled ? 500ms : 0ms;
@@ -327,7 +336,7 @@ export component App inherits Window {
     // Panneau rouvert : sans remise à zéro, il garderait
     // l'ancien défilement (les menus gèrent la leur dans
     // MenuPanel).
-    changed panel => { if (root.panel != 0) { panel-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } }
+    changed panel => { if (root.panel != 0) { panel-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } else { root.sidebar-dragging = false; } }
     changed url-open => { if (root.url-open) { if (root.has-media) { url-input2.focus(); } else { url-input.focus(); } } }
     changed text-edit-open => {
         if (root.text-edit-open) {
@@ -508,6 +517,19 @@ export component App inherits Window {
     callback menu-close();
     callback menu-scrolled(int, float);
     callback close-panel();
+    // Glisser du bord de la sidebar : delta horizontal du
+    // pointeur en px logiques depuis la prise (négatif =
+    // plus large). Rust capture la largeur de départ à
+    // started, met à jour l'affichage à moved sans écrire
+    // le disque, persiste le réglage à ended seulement,
+    // restaure sans persister à cancelled (annulation
+    // système ou panneau fermé en plein glisser).
+    // Double-clic : retour à 360 (sidebar-reset).
+    callback sidebar-drag-started();
+    callback sidebar-drag-moved(float);
+    callback sidebar-drag-ended(float);
+    callback sidebar-drag-cancelled();
+    callback sidebar-reset();
     callback text-edit-accepted(string);
     callback text-edit-cancelled();
     callback delete-confirmed();
@@ -1403,7 +1425,7 @@ export component App inherits Window {
         height: parent.height;
         background: #141a24f2;
         border-width: 1px; border-color: #ffffff2e;
-        animate x { duration: root.sidebar-dur; easing: ease-in; }
+        animate x { duration: root.sidebar-x-dur; easing: ease-in; }
         // Fond bloquant + réveil : un clic dans le vide du
         // panneau ne met pas la vidéo en pause, le survol
         // repousse l'auto-masquage de l'OSC.
@@ -1587,6 +1609,60 @@ export component App inherits Window {
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 text: "Rien ici pour l’instant."; font-size: 12px; color: #93a3b8;
                 horizontal-alignment: center; vertical-alignment: center;
+            }
+        }
+        // Prise de redimensionnement façon IINA : bande de
+        // 12 px sur le bord gauche, à l'intérieur du panneau
+        // (le contenu commence à 16 px, aucun clic playlist/
+        // historique/réglages volé), curseur ew-resize, filet
+        // bleu Pandia au survol et pendant le glisser.
+        // Panneau fermé : enabled gaté panel != 0, la sidebar
+        // est hors écran à droite, zone totalement inerte
+        // (leçon overlay invisible). Delta mesuré en
+        // coordonnées fenêtre (mouse-x + absolute-position) :
+        // le bord bouge pendant le glisser, mouse-x seul
+        // bouclerait sur lui-même.
+        Rectangle {
+            x: 0; y: 0; width: 12px; height: parent.height;
+            Rectangle {
+                x: 0; y: 0; width: 3px; height: parent.height;
+                background: #3b9bff;
+                opacity: root.panel != 0 && (sidebar-edge-touch.has-hover || root.sidebar-dragging) ? 1 : 0;
+                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            }
+            sidebar-edge-touch := TouchArea {
+                enabled: root.panel != 0;
+                mouse-cursor: ew-resize;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down
+                        && event.button == PointerEventButton.left) {
+                        root.sidebar-dragging = true;
+                        root.sidebar-drag-start-x = self.mouse-x + self.absolute-position.x;
+                        root.sidebar-drag-started();
+                        root.pointer-activity();
+                    } else if (event.kind == PointerEventKind.up
+                        && event.button == PointerEventButton.left
+                        && root.sidebar-dragging) {
+                        root.sidebar-dragging = false;
+                        root.sidebar-drag-ended(
+                            (self.mouse-x + self.absolute-position.x
+                                - root.sidebar-drag-start-x) / 1px);
+                    } else if (event.kind == PointerEventKind.cancel
+                        && root.sidebar-dragging) {
+                        root.sidebar-dragging = false;
+                        root.sidebar-drag-cancelled();
+                    }
+                }
+                moved => {
+                    if (root.sidebar-dragging) {
+                        root.pointer-activity();
+                        root.sidebar-drag-moved(
+                            (self.mouse-x + self.absolute-position.x
+                                - root.sidebar-drag-start-x) / 1px);
+                    }
+                }
+                double-clicked => { root.sidebar-reset(); }
+                changed mouse-x => { if (self.has-hover) { root.pointer-activity(); } }
             }
         }
     }

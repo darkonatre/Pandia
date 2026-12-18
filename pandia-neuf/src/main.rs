@@ -1449,6 +1449,25 @@ fn save_prefs(prefs: &Rc<RefCell<Preferences>>) {
     let _ = snapshot.save_to(&Settings::data_dir().join("preferences.txt"));
 }
 
+/// Largeur logique de la fenêtre (physique / DPI Slint,
+/// jamais remultipliée) pour le plafond 90 % du glisser.
+fn window_logical_w(app: &App) -> f32 {
+    app.window().size().width as f32 / app.window().scale_factor().max(0.1)
+}
+
+/// Applique et persiste une largeur de sidebar issue du
+/// glisser ou du double-clic : réglage existant
+/// `interface.sidebar_width`, affichage immédiat, écriture
+/// disque une seule fois par geste (jamais par pixel).
+fn persist_sidebar_width(app: &App, prefs: &Rc<RefCell<Preferences>>, width: f32) {
+    let width = pandia_neuf::layout::sidebar_width(width);
+    app.set_sidebar_w(width);
+    if let Some(f) = prefs.borrow_mut().field_mut("interface.sidebar_width") {
+        f.set_number(width as f64);
+    }
+    save_prefs(prefs);
+}
+
 /// Applique un choix Audio > Périphérique de sortie :
 /// libmpv d'abord (`audio-device`, effet immédiat), puis
 /// persistance dans le réglage existant
@@ -2212,6 +2231,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let aspect_lock = Rc::new(std::cell::Cell::new(
         pandia_neuf::aspect_lock::AspectLock::new()));
     let url_new_window = Rc::new(std::cell::Cell::new(false));
+    // Glisser du bord de la sidebar : largeur de réglage
+    // capturée à la prise, None hors glisser. Cell Copy,
+    // aucun emprunt ne traverse un appel interface.
+    let sidebar_drag: Rc<std::cell::Cell<Option<f32>>> =
+        Rc::new(std::cell::Cell::new(None));
     let chapters: Rc<RefCell<Chapters>> = Rc::new(RefCell::new(Chapters::new([])));
 
     // Invariant anti-crash (audit 17 déc. soir) : toutes les
@@ -3587,7 +3611,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 2 => {
                     let q = quick.borrow();
                     let items = match tab {
-                        0 => vec!["Thème : Sombre (bleu Pandia)".into(), format!("Animations : {}", if app.get_animations_enabled(){"activées"}else{"coupées"}), "Barre : flottante".into(), "Sidebar : droite 360".into()],
+                        0 => vec!["Thème : Sombre (bleu Pandia)".into(), format!("Animations : {}", if app.get_animations_enabled(){"activées"}else{"coupées"}), "Barre : flottante".into(), format!("Sidebar : droite {}", app.get_sidebar_w() as i32)],
                         1 => vec![format!("Format d'image : {}", q.aspect_ratio.label()), format!("Rotation : {}°", q.rotation.degrees()), format!("Vitesse : {}×", q.speed()), format!("Luminosité : {}", q.brightness()), format!("Contraste : {}", q.contrast()), format!("Saturation : {}", q.saturation()), format!("Gamma : {}", q.gamma()), format!("Teinte : {}", q.hue()), "Réinitialiser l'image".into()],
                         2 => vec![format!("Délai audio : {} s", q.audio_delay_secs()), "Délai audio +0,1 s".into(), "Délai audio −0,1 s".into(), format!("Volume : {} %", app.get_volume() as i32)],
                         _ => vec![format!("Taille sous-titres : {} %", (q.sub_scale()*100.0) as i32), "Taille +10 %".into(), "Taille −10 %".into(), format!("Délai sous-titres : {} s", q.sub_delay_secs()), "Délai +0,1 s".into(), "Délai −0,1 s".into()],
@@ -3669,6 +3693,70 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
         app.on_close_panel(move || { if let Some(app)=weak.upgrade() { app.set_panel(0); } refresh(); });
+    }
+    {
+        // Glisser du bord gauche de la sidebar façon IINA :
+        // logique pure layout::sidebar_drag_width (bornes
+        // 300-500, conversion k, plafond 90 % sans
+        // écrasement, carré musique inerte). Affichage en
+        // direct à moved, persistance à ended seulement,
+        // restauration sans écriture si annulation ou
+        // panneau fermé en plein glisser (Échap). Double-clic
+        // = retour 360. Réglages et réglages rapides relus
+        // par refresh après chaque geste terminé.
+        let weak = app.as_weak(); let drag = sidebar_drag.clone();
+        let prefs_start = prefs.clone();
+        app.on_sidebar_drag_started(move || {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_panel() == 0 { drag.set(None); return; }
+            let start = pandia_neuf::layout::sidebar_width(
+                pref_num(&prefs_start.borrow(), "interface.sidebar_width", 360.0) as f32);
+            drag.set(Some(start));
+        });
+        let weak = app.as_weak(); let drag = sidebar_drag.clone();
+        app.on_sidebar_drag_moved(move |delta| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(start) = drag.get() else { return };
+            if app.get_panel() == 0 { return; }
+            app.set_sidebar_w(pandia_neuf::layout::sidebar_drag_width(
+                start, delta, app.get_k(), window_logical_w(&app)));
+        });
+        let weak = app.as_weak(); let drag = sidebar_drag.clone();
+        let prefs_end = prefs.clone(); let refresh = refresh_panel.clone();
+        app.on_sidebar_drag_ended(move |delta| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(start) = drag.take() else { return };
+            if app.get_panel() == 0 { app.set_sidebar_w(start); return; }
+            let width = pandia_neuf::layout::sidebar_drag_width(
+                start, delta, app.get_k(), window_logical_w(&app));
+            if width != start {
+                persist_sidebar_width(&app, &prefs_end, width);
+                refresh();
+            } else {
+                app.set_sidebar_w(start);
+            }
+        });
+        let weak = app.as_weak(); let drag = sidebar_drag.clone();
+        app.on_sidebar_drag_cancelled(move || {
+            let Some(app) = weak.upgrade() else { return };
+            if let Some(start) = drag.take() { app.set_sidebar_w(start); }
+        });
+        let weak = app.as_weak(); let drag = sidebar_drag.clone();
+        let prefs_reset = prefs.clone(); let refresh = refresh_panel.clone();
+        app.on_sidebar_reset(move || {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_panel() == 0 { return; }
+            drag.set(None);
+            let width = pandia_neuf::layout::sidebar_reset_width();
+            let current = pref_num(&prefs_reset.borrow(),
+                "interface.sidebar_width", 360.0) as f32;
+            if current != width {
+                persist_sidebar_width(&app, &prefs_reset, width);
+                refresh();
+            } else {
+                app.set_sidebar_w(width);
+            }
+        });
     }
     {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();

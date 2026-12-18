@@ -1859,3 +1859,55 @@ centre si fenêtre à cheval, repli sans zone de travail).
 Note du morceau : **9,0/10** arbitrée, aucun bloquant.
 Ressemblance globale ≈ 73 % (calcul dans
 `RESSEMBLANCE_IINA.md`).
+
+## Sidebar redimensionnable au glisser (18 déc. 2026 soir, local)
+
+Bord gauche de la sidebar ouverte (playlist/chapitres,
+réglages rapides, historique, Réglages) : bande de prise
+12 px à l'intérieur du panneau (contenu à 16 px, aucun
+clic de ligne volé), curseur `ew-resize`, filet bleu
+Pandia `#3b9bff` au survol et pendant le glisser. La
+largeur suit le pointeur en direct, bornée 300–500 en
+unités du réglage existant `interface.sidebar_width`
+(affichage = réglage × k, plafond 90 % de la fenêtre
+inchangé). Logique pure `layout::sidebar_drag_width` :
+conversion delta/k, élargissement plafonné à ce que la
+fenêtre affiche (aucune valeur invisible persistée),
+réglage de départ jamais écrasé au plafond d'une petite
+fenêtre, glisser inerte quand même le minimum 300 est
+plafonné à l'écran (carré musique 300 : le réglage
+survit intact, comportement musique non aggravé).
+Persistance une seule fois à la fin du geste (jamais par
+pixel), relue au lancement comme avant, Réglages et
+réglages rapides (« Sidebar : droite N ») reflètent la
+valeur après le geste. Double-clic sur le bord = retour
+à 360. Annulation système ou panneau fermé en plein
+glisser (Échap) : largeur de départ restaurée, rien
+persisté. Pendant le glisser, le glissement
+d'ouverture 240 ms tombe à 0 (x suit le pointeur sans
+retard) puis revient ; sidebar fermée, zone gatée
+`panel != 0` et hors écran, totalement inerte. OSC
+dockée resserrée et bulle seek lisent `sidebar-w` en
+direct, formules inchangées.
+
+390 tests verts (374 bibliothèque + 16 binaire ; 4
+nouveaux : conversion k/bornes, plafond fenêtre sans
+écrasement + musique inerte, double-clic 360, garde UI
+prise inerte/câblage/sans écriture par pixel), 0
+warning, `cargo check --target x86_64-pc-windows-gnu
+--all-targets` OK. Non prouvé sur le PC de Redouane :
+prise au bord, curseur, suivi en direct, double-clic,
+persistance après relance. Audit conseil 18 déc. soir :
+Groq 9 (logique pure), Cohere 9 (UI Slint), Manus Lite
+9 (revue adversariale), aucun défaut bloquant ; défaut
+réel corrigé en auto-revue — relâchement bouton droit
+pendant un glisser gauche ne termine plus le geste ;
+Gemini 503, Z.AI 429 et NVIDIA timeout sans réponse, rôles transférés ; OpenRouter a
+signalé des défauts inventés (double-clic « manquant »
+alors que le gestionnaire était dans l'extrait, plafond
+« absent » alors qu'il est dans la fonction pure
+testée), écartés après vérification du code. Note du
+morceau : **9,0/10**, aucun bloquant. Ressemblance
+globale ≈ 73 % inchangée à l'arrondi (calcul dans
+`RESSEMBLANCE_IINA.md`). Aucun push par ce morceau,
+ancien Pandia intact, bleu et panda détouré inchangés.

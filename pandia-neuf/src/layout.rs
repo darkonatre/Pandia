@@ -40,6 +40,60 @@ pub fn sidebar_width(requested: f32) -> f32 {
     if requested.is_finite() { requested.clamp(SIDEBAR_MIN, SIDEBAR_MAX) } else { SIDEBAR_W }
 }
 
+/// Facteur `k` assaini pour les conversions du glisser :
+/// même domaine que `proportion_k`, jamais de division par
+/// zéro ni de facteur aberrant venu de l'interface.
+fn sidebar_k(k: f32) -> f32 {
+    if k.is_finite() { k.clamp(1.0, 1.38) } else { 1.0 }
+}
+
+/// Largeur affichée de la sidebar (px logiques) : réglage
+/// × k, plafonnée à 90 % de la fenêtre, comme dans
+/// `ui/app.slint`. Le plafond ne modifie jamais le réglage.
+pub fn sidebar_display_width(setting: f32, k: f32, window_w: f32) -> f32 {
+    if !window_w.is_finite() || window_w <= 0.0 {
+        return 0.0;
+    }
+    (sidebar_width(setting) * sidebar_k(k)).min(window_w * 0.9)
+}
+
+/// Nouvelle valeur du réglage `interface.sidebar_width`
+/// pendant/après un glisser du bord gauche, en unités de
+/// réglage (300–500, arrondie au px). `delta_px` est le
+/// déplacement horizontal du pointeur en px logiques depuis
+/// le début du glisser (négatif = vers la gauche = plus
+/// large) ; divisé par `k` car l'affichage vaut réglage × k.
+///
+/// Plafond fenêtre : on ne peut pas élargir au-delà de ce
+/// que la fenêtre affiche (90 % / k), donc aucune valeur
+/// invisible n'est persistée. Mais si le réglage de départ
+/// dépasse déjà ce plafond (petite fenêtre), il n'est pas
+/// écrasé au plafond : rétrécir suit le pointeur depuis la
+/// valeur de départ, élargir ne dépasse pas le départ.
+/// Fenêtre si étroite que même le minimum 300 est plafonné
+/// à l'écran (carré musique 300) : glisser inerte, valeur
+/// de départ rendue telle quelle, rien d'invisible persisté.
+pub fn sidebar_drag_width(start: f32, delta_px: f32, k: f32, window_w: f32) -> f32 {
+    let start = sidebar_width(start);
+    if !delta_px.is_finite() || !window_w.is_finite() || window_w <= 0.0 {
+        return start;
+    }
+    let k = sidebar_k(k);
+    let cap = (window_w * 0.9 / k).floor();
+    if cap < SIDEBAR_MIN {
+        return start;
+    }
+    let upper = cap.min(SIDEBAR_MAX).max(start);
+    (start - delta_px / k).round().clamp(SIDEBAR_MIN, upper)
+}
+
+/// Double-clic sur le bord : retour à la largeur IINA de
+/// départ, indépendamment de la fenêtre (l'affichage reste
+/// plafonné à 90 % si elle est petite, le réglage vaut 360).
+pub fn sidebar_reset_width() -> f32 {
+    SIDEBAR_W
+}
+
 /// Simulation DPI Windows : Slint convertit logique->physique
 /// avec S (1.00/1.25/1.50/2.00) ; k (proportion viewport)
 /// s'applique AVANT, en logique, jamais remultiplié par S.
@@ -102,5 +156,50 @@ mod tests {
         assert_eq!(sidebar_width(200.0), 300.0);
         assert_eq!(sidebar_width(900.0), 500.0);
         assert_eq!(sidebar_width(360.0), 360.0);
+        assert_eq!(sidebar_width(f32::NAN), 360.0);
+    }
+    #[test]
+    fn sidebar_glisser_conversion_k_et_bornes() {
+        // Chez Redouane : fenêtre 1920, k 1,27. Glisser de
+        // 127 px vers la gauche = +100 unités de réglage.
+        assert_eq!(sidebar_drag_width(360.0, -127.0, 1.27, 1920.0), 460.0);
+        assert_eq!(sidebar_drag_width(360.0, 63.5, 1.27, 1920.0), 310.0);
+        // Bornes 300-500 en unités de réglage, quel que soit k.
+        assert_eq!(sidebar_drag_width(360.0, -10_000.0, 1.27, 1920.0), 500.0);
+        assert_eq!(sidebar_drag_width(360.0, 10_000.0, 1.27, 1920.0), 300.0);
+        // Arrondi au px de réglage, départ aberrant assaini.
+        assert_eq!(sidebar_drag_width(360.0, -10.0, 1.27, 1920.0), 368.0);
+        assert_eq!(sidebar_drag_width(f32::NAN, 0.0, 1.0, 1920.0), 360.0);
+        assert_eq!(sidebar_drag_width(360.0, f32::NAN, 1.0, 1920.0), 360.0);
+        assert_eq!(sidebar_drag_width(360.0, -50.0, f32::NAN, 1920.0), 410.0);
+        assert_eq!(sidebar_drag_width(360.0, -50.0, 0.0, 1920.0), 410.0);
+    }
+    #[test]
+    fn sidebar_glisser_plafond_fenetre_sans_ecrasement() {
+        // Fenêtre 500, k 1 : plafond affichage 450. Élargir
+        // depuis 360 s'arrête à 450, jamais 500 invisible.
+        assert_eq!(sidebar_drag_width(360.0, -500.0, 1.0, 500.0), 450.0);
+        assert_eq!(sidebar_display_width(500.0, 1.0, 500.0), 450.0);
+        // Départ 460 déjà au-dessus du plafond 360 (fenêtre
+        // 400) : un micro-glisser ne persiste pas 360 écrasé,
+        // rétrécir suit le pointeur, élargir ne dépasse pas
+        // le départ invisible.
+        assert_eq!(sidebar_drag_width(460.0, 0.0, 1.0, 400.0), 460.0);
+        assert_eq!(sidebar_drag_width(460.0, 20.0, 1.0, 400.0), 440.0);
+        assert_eq!(sidebar_drag_width(460.0, -20.0, 1.0, 400.0), 460.0);
+        // Carré musique 300 : plafond 270 < minimum 300,
+        // glisser inerte, le réglage 460 survit intact.
+        assert_eq!(sidebar_drag_width(460.0, 100.0, 1.0, 300.0), 460.0);
+        assert_eq!(sidebar_drag_width(460.0, -100.0, 1.0, 300.0), 460.0);
+        assert_eq!(sidebar_display_width(460.0, 1.0, 300.0), 270.0);
+        // Fenêtre aberrante : départ inchangé.
+        assert_eq!(sidebar_drag_width(420.0, -50.0, 1.0, 0.0), 420.0);
+        assert_eq!(sidebar_drag_width(420.0, -50.0, 1.0, f32::NAN), 420.0);
+        assert_eq!(sidebar_display_width(420.0, 1.0, f32::NAN), 0.0);
+    }
+    #[test]
+    fn sidebar_double_clic_retour_360() {
+        assert_eq!(sidebar_reset_width(), 360.0);
+        assert_eq!(sidebar_reset_width(), SIDEBAR_W);
     }
 }

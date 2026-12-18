@@ -417,3 +417,26 @@ lecture :
   l'inspecteur, de l'historique, de l'instance unique et
   de l'OSC dockée attendent les tests chez Redouane ;
   rien d'autre n'est regonflé.
+- 18 déc. 2026 soir, sidebar redimensionnable au glisser
+  locale (prise 12 px bord gauche, curseur ew-resize,
+  filet bleu Pandia, bornes 300–500 du réglage existant,
+  conversion k, plafond 90 % sans écrasement en petite
+  fenêtre, inerte en carré musique 300 et panneau fermé,
+  persistance à la fin du geste, double-clic retour 360,
+  annulation/Échap restauration sans écriture) : **≈ 73 %**,
+  arrondi inchangé. Recalcul sans gonfler, à partir des
+  catégories précédentes (visuel 63, menus 85, fonctions
+  92, animations 82, sidebars/réglages 66, musique/mini
+  52, lancement 55 ; total ≈ 73,1) : glisser de sidebar,
+  gain plein estimé sidebars/réglages +4 (66 → 70, le
+  redimensionnement façon IINA qui manquait aux sidebars
+  déjà présentes, pas un panneau nouveau), non prouvé PC
+  compté à moitié, soit sidebars/réglages +2 (66 → 68,
+  +0,3 au total). Catégories : visuel 63, menus 85,
+  fonctions 92, animations 82, sidebars/réglages 68,
+  musique/mini 52, lancement 55. Détail pondéré :
+  63×25 + 85×15 + 92×20 + 82×10 + 68×15 + 52×5 + 55×10
+  = 7 340/100 ≈ 73,4, annoncé **≈ 73 %** par prudence.
+  La moitié restante du glisser et celles des morceaux
+  précédents attendent les tests chez Redouane ; rien
+  d'autre n'est regonflé.

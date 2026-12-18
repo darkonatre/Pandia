@@ -2016,5 +2016,7 @@ mod tests {
                 "uninstall retire update.ps1");
         assert!(uninstall.contains("backup(-.+)?"),
                 "uninstall retire les sauvegardes de mise à jour");
+        assert!(uninstall.contains("$remaining = @(Get-ChildItem"),
+                "uninstall dossier vide sans bug .Count StrictMode");
     }
 }

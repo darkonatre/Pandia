@@ -95,6 +95,10 @@ pub struct MenuNav {
     family: usize,
     levels: Vec<MenuLevel>,
     context: bool,
+    /// Menu de ligne playlist/historique (sous-ensemble du
+    /// contextuel) : l'interface distingue son clic droit
+    /// extérieur (sidebar = fermer, vidéo = menu vidéo).
+    row_context: bool,
     anchor: Option<(f32, f32)>,
 }
 
@@ -168,6 +172,7 @@ impl MenuNav {
             family,
             levels: vec![level],
             context: false,
+            row_context: false,
             anchor: None,
         })
     }
@@ -178,9 +183,37 @@ impl MenuNav {
     /// du clic. `None` si le menu contextuel est absent de
     /// l'instantané.
     pub fn open_context(menus: Vec<Menu>, anchor: (f32, f32)) -> Option<Self> {
-        let family = menus
-            .iter()
-            .position(|menu| menu.id == crate::context_menu::CONTEXT_MENU_ID)?;
+        Self::open_context_id(
+            menus,
+            anchor,
+            crate::context_menu::CONTEXT_MENU_ID,
+            false,
+        )
+    }
+
+    /// Ouvre le menu contextuel d'une ligne playlist ou
+    /// historique : même autonomie que le menu vidéo
+    /// (gauche/droite ne changent pas de famille, Échap
+    /// ferme, ancre au clic), cherché par son id propre.
+    pub fn open_row_context(
+        menus: Vec<Menu>,
+        anchor: (f32, f32),
+    ) -> Option<Self> {
+        Self::open_context_id(
+            menus,
+            anchor,
+            crate::context_menu::ROW_CONTEXT_MENU_ID,
+            true,
+        )
+    }
+
+    fn open_context_id(
+        menus: Vec<Menu>,
+        anchor: (f32, f32),
+        id: &str,
+        row_context: bool,
+    ) -> Option<Self> {
+        let family = menus.iter().position(|menu| menu.id == id)?;
         let menu = &menus[family];
         let level = MenuLevel {
             title: menu.label.clone(),
@@ -193,6 +226,7 @@ impl MenuNav {
             family,
             levels: vec![level],
             context: true,
+            row_context,
             anchor: Some(anchor),
         })
     }
@@ -200,6 +234,11 @@ impl MenuNav {
     /// Menu contextuel du clic droit actuellement affiché ?
     pub fn is_context(&self) -> bool {
         self.context
+    }
+
+    /// Menu de ligne playlist/historique actuellement affiché ?
+    pub fn is_row_context(&self) -> bool {
+        self.row_context
     }
 
     /// Point du clic droit qui a ouvert le menu contextuel
@@ -256,8 +295,11 @@ impl MenuNav {
         // Basculer sur une famille depuis le menu contextuel
         // (survol de la barre) rend la navigation normale et
         // oublie l'ancre du clic droit.
-        if menu.id != crate::context_menu::CONTEXT_MENU_ID {
+        if menu.id != crate::context_menu::CONTEXT_MENU_ID
+            && menu.id != crate::context_menu::ROW_CONTEXT_MENU_ID
+        {
             self.context = false;
+            self.row_context = false;
             self.anchor = None;
         }
         self.family = family;
@@ -379,7 +421,10 @@ impl MenuNav {
             .menus
             .iter()
             .enumerate()
-            .filter(|(_, menu)| menu.id != crate::context_menu::CONTEXT_MENU_ID)
+            .filter(|(_, menu)| {
+                menu.id != crate::context_menu::CONTEXT_MENU_ID
+                    && menu.id != crate::context_menu::ROW_CONTEXT_MENU_ID
+            })
             .map(|(index, _)| index)
             .collect();
         if families.is_empty() {
@@ -1260,5 +1305,68 @@ mod tests {
         assert_eq!(nav.family_label(), "Pandia");
         nav.handle_key(MenuKey::Left);
         assert_eq!(nav.family_label(), "Aide");
+    }
+
+    #[test]
+    fn contextuel_ligne_autonome_clavier() {
+        let mut liste = menus();
+        liste.push(
+            crate::context_menu::playlist_row_menu(0, 3, Some(0))
+                .unwrap(),
+        );
+        let mut nav = MenuNav::open_row_context(liste, (900.0, 200.0))
+            .expect("menu de ligne");
+        assert!(nav.is_context() && nav.is_row_context());
+        assert_eq!(nav.anchor(), Some((900.0, 200.0)));
+        // Bas saute le séparateur et le Monter grisé (tête de
+        // liste) : Lire -> Descendre -> Retirer -> boucle.
+        nav.handle_key(MenuKey::Down);
+        assert_eq!(nav.level(0).unwrap().selected, Some(0));
+        nav.handle_key(MenuKey::Down);
+        assert_eq!(nav.level(0).unwrap().selected, Some(3));
+        nav.handle_key(MenuKey::Down);
+        assert_eq!(nav.level(0).unwrap().selected, Some(5));
+        // Gauche/droite autonomes : pas de famille, sélection
+        // gardée ; Entrée valide l'action de ligne.
+        assert_eq!(nav.handle_key(MenuKey::Right), MenuOutcome::None);
+        assert_eq!(nav.handle_key(MenuKey::Left), MenuOutcome::None);
+        assert!(nav.is_row_context());
+        assert_eq!(nav.level(0).unwrap().selected, Some(5));
+        assert_eq!(
+            nav.handle_key(MenuKey::Enter),
+            MenuOutcome::Activate("contexte.ligne.retirer".into())
+        );
+        // Échap ferme ; sans menu de ligne dans l'instantané,
+        // refus net plutôt qu'un menu vidéo à la place.
+        let mut nav2 = MenuNav::open_row_context(
+            {
+                let mut m = menus();
+                m.push(
+                    crate::context_menu::history_row_menu(0, 1).unwrap(),
+                );
+                m
+            },
+            (0.0, 0.0),
+        )
+        .expect("menu historique");
+        assert_eq!(nav2.handle_key(MenuKey::Escape), MenuOutcome::Close);
+        assert!(MenuNav::open_row_context(menus(), (0.0, 0.0)).is_none());
+        // Survoler une famille bascule et rend la navigation
+        // normale (plus contextuel, plus ancre).
+        let mut nav3 = MenuNav::open_row_context(
+            {
+                let mut m = menus();
+                m.push(
+                    crate::context_menu::playlist_row_menu(1, 2, None)
+                        .unwrap(),
+                );
+                m
+            },
+            (10.0, 10.0),
+        )
+        .expect("menu de ligne");
+        assert!(nav3.switch_to_label("Lecture", false));
+        assert!(!nav3.is_context() && !nav3.is_row_context());
+        assert_eq!(nav3.anchor(), None);
     }
 }

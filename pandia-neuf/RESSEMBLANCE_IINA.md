@@ -492,3 +492,30 @@ lecture :
   annoncé **≈ 74 %** (la moitié restante du contextuel et
   celles des morceaux précédents attendent les tests chez
   Redouane ; rien d'autre n'est regonflé).
+- 18 déc. 2026 soir, menus contextuels playlist et
+  historique locaux (clic droit sur une ligne, ancré au
+  clic borné fenêtre, titre bleu Pandia + panda détouré ;
+  playlist Lire coché si en cours, Monter/Descendre grisés
+  aux bornes avec raison, Retirer de la liste ; historique
+  Ouvrir, Retirer de l'historique ; zéro action nouvelle,
+  redispatch vers panel-item/playlist-action/history-remove
+  existants, cible revérifiée par empreinte de liste, garde
+  panneau/modales sans média exigé, clavier complet,
+  overlay inerte fermé) : **≈ 74 %**, arrondi inchangé.
+  Recalcul sans gonfler, à partir des catégories
+  précédentes (visuel 63, menus 86, fonctions 92,
+  animations 82, sidebars/réglages 68, musique/mini 52,
+  lancement 56 ; total ≈ 73,65) : menus de ligne, gain
+  plein estimé menus +2 (86 → 88, les contextuels
+  playlist/historique qui restaient absents après celui de
+  la vidéo ; fonctions inchangées, aucune action nouvelle,
+  sélection multiple et glisser de réordonnancement IINA
+  toujours absents), non prouvé PC compté à moitié, soit
+  menus +1 (86 → 87, +0,15 au total). Catégories : visuel
+  63, menus 87, fonctions 92, animations 82,
+  sidebars/réglages 68, musique/mini 52, lancement 56.
+  Détail pondéré : 63×25 + 87×15 + 92×20 + 82×10 + 68×15
+  + 52×5 + 56×10 = 7 380/100 ≈ 73,8, annoncé **≈ 74 %**
+  (la moitié restante des contextuels et celles des
+  morceaux précédents attendent les tests chez Redouane ;
+  rien d'autre n'est regonflé).

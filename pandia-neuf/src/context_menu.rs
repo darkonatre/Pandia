@@ -30,6 +30,248 @@ pub const CONTEXT_MENU_TITLE: &str = "Pandia";
 /// de la barre ne porte ce nom, donc aucun conflit possible.
 pub const OPEN_CONTEXT_SENTINEL: &str = "contexte-video";
 
+/// Id du menu contextuel d'une ligne de sidebar (playlist
+/// ou historique) dans la liste des menus, à côté du menu
+/// contextuel vidéo. Même panneau, même navigation clavier
+/// (`menu_nav.rs`), ancre au point du clic droit.
+pub const ROW_CONTEXT_MENU_ID: &str = "contexte-ligne";
+
+/// Sentinelle d'ouverture du menu de ligne, même principe
+/// que [`OPEN_CONTEXT_SENTINEL`] : le gestionnaire de
+/// familles reconstruit un instantané frais (familles
+/// incluses, pour le survol de la barre) puis y ajoute le
+/// menu de la ligne visée, validée à ce moment-là.
+pub const OPEN_ROW_CONTEXT_SENTINEL: &str = "contexte-ligne-ouvrir";
+
+/// Sidebar dont vient la ligne visée par le clic droit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    Playlist,
+    History,
+}
+
+impl RowKind {
+    /// Panneau (et onglet playlist) qui affiche ces lignes :
+    /// playlist = panneau 1 onglet 0, historique = panneau 3.
+    /// Tout autre panneau/onglet (chapitres, réglages
+    /// rapides, Réglages) n'a pas de menu de ligne.
+    pub fn for_panel(panel: i32, tab: i32) -> Option<Self> {
+        match (panel, tab) {
+            (1, 0) => Some(Self::Playlist),
+            (3, _) => Some(Self::History),
+            _ => None,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Playlist => "Playlist",
+            Self::History => "Historique",
+        }
+    }
+}
+
+/// Ligne visée, capturée à l'ouverture : l'empreinte
+/// complète de la liste (chemins dans l'ordre) est
+/// revérifiée au moment de l'action, car la liste peut
+/// bouger menu ouvert (fin de fichier, historique
+/// réordonné par une nouvelle lecture). Empreinte seule
+/// par chemin insuffisante : deux occurrences du même
+/// fichier sont indiscernables, un déplacement entre
+/// doublons validerait la mauvaise ligne. Liste changée,
+/// même ailleurs = aucune action, plutôt qu'agir sur la
+/// mauvaise occurrence (audit conseil 18 déc.).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowTarget {
+    pub kind: RowKind,
+    pub index: usize,
+    pub identity: String,
+    /// Chemins de toute la liste à l'ouverture, dans
+    /// l'ordre : l'empreinte revérifiée à l'action.
+    pub snapshot: Vec<String>,
+}
+
+impl RowTarget {
+    /// La cible désigne-t-elle toujours la même ligne, dans
+    /// le même panneau, liste strictement inchangée ?
+    /// `current` est la liste des chemins actuelle, dans
+    /// l'ordre.
+    pub fn still_valid(
+        &self,
+        panel: i32,
+        tab: i32,
+        current: &[String],
+    ) -> bool {
+        RowKind::for_panel(panel, tab) == Some(self.kind)
+            && current == self.snapshot.as_slice()
+            && current.get(self.index).map(String::as_str)
+                == Some(self.identity.as_str())
+    }
+}
+
+/// Action d'un menu de ligne. Aucune action nouvelle :
+/// chacune est redispatchée par `main.rs` vers le callback
+/// déjà existant de la sidebar (`panel-item` pour lire,
+/// `playlist-action` monter/descendre/retirer,
+/// `history-remove` retirer), qui revalide panneau et
+/// bornes. Zéro action morte par construction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowAction {
+    Play,
+    MoveUp,
+    MoveDown,
+    Remove,
+}
+
+impl RowAction {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Play => "contexte.ligne.lire",
+            Self::MoveUp => "contexte.ligne.monter",
+            Self::MoveDown => "contexte.ligne.descendre",
+            Self::Remove => "contexte.ligne.retirer",
+        }
+    }
+
+    pub fn parse(id: &str) -> Option<Self> {
+        [
+            Self::Play,
+            Self::MoveUp,
+            Self::MoveDown,
+            Self::Remove,
+        ]
+        .into_iter()
+        .find(|action| action.id() == id)
+    }
+
+    /// Raison affichée quand l'entrée grisée est cliquée
+    /// (bornes de la playlist), `None` si jamais grisée.
+    pub fn disabled_reason(self) -> Option<&'static str> {
+        match self {
+            Self::MoveUp => {
+                Some("Déjà en tête de la liste : rien à monter")
+            }
+            Self::MoveDown => {
+                Some("Déjà en fin de liste : rien à descendre")
+            }
+            Self::Play | Self::Remove => None,
+        }
+    }
+}
+
+fn row_item(
+    action: RowAction,
+    label: &str,
+    enabled: bool,
+    checked: Option<bool>,
+) -> MenuItem {
+    MenuItem {
+        id: action.id().to_string(),
+        stable_key: None,
+        label: label.to_string(),
+        shortcut: None,
+        enabled,
+        checked,
+        submenu: Vec::new(),
+        separator: false,
+    }
+}
+
+/// Menu contextuel d'une ligne playlist : Lire (coché si
+/// c'est l'élément en cours), Monter/Descendre grisés aux
+/// bornes comme les boutons au survol, Retirer de la liste
+/// (le fichier reste sur le disque, comme le ✕ existant).
+/// `None` si la ligne n'existe pas : pas de menu mort.
+pub fn playlist_row_menu(
+    index: usize,
+    count: usize,
+    current: Option<usize>,
+) -> Option<Menu> {
+    if index >= count {
+        return None;
+    }
+    Some(Menu {
+        id: ROW_CONTEXT_MENU_ID.to_string(),
+        label: RowKind::Playlist.title().to_string(),
+        items: vec![
+            row_item(
+                RowAction::Play,
+                "Lire",
+                true,
+                Some(current == Some(index)),
+            ),
+            separator(1),
+            row_item(RowAction::MoveUp, "Monter", index > 0, None),
+            row_item(
+                RowAction::MoveDown,
+                "Descendre",
+                index + 1 < count,
+                None,
+            ),
+            separator(2),
+            row_item(
+                RowAction::Remove,
+                "Retirer de la liste",
+                true,
+                None,
+            ),
+        ],
+    })
+}
+
+/// Menu contextuel d'une ligne d'historique : Ouvrir,
+/// Retirer de l'historique (l'entrée seulement, jamais le
+/// fichier, comme le ✕ existant). `None` si la ligne
+/// n'existe pas.
+pub fn history_row_menu(index: usize, count: usize) -> Option<Menu> {
+    if index >= count {
+        return None;
+    }
+    Some(Menu {
+        id: ROW_CONTEXT_MENU_ID.to_string(),
+        label: RowKind::History.title().to_string(),
+        items: vec![
+            row_item(RowAction::Play, "Ouvrir", true, None),
+            separator(1),
+            row_item(
+                RowAction::Remove,
+                "Retirer de l’historique",
+                true,
+                None,
+            ),
+        ],
+    })
+}
+
+/// Menu de ligne selon la sidebar d'origine.
+pub fn row_menu(
+    kind: RowKind,
+    index: usize,
+    count: usize,
+    current: Option<usize>,
+) -> Option<Menu> {
+    match kind {
+        RowKind::Playlist => playlist_row_menu(index, count, current),
+        RowKind::History => history_row_menu(index, count),
+    }
+}
+
+/// Le clic droit sur une ligne doit-il ouvrir son menu ?
+/// Seulement playlist/historique et aucune modale ouverte :
+/// contrairement à la vidéo, aucun média n'est exigé
+/// (l'historique s'ouvre depuis l'accueil), et le clic ne
+/// met jamais en pause.
+pub fn should_open_row_context(
+    panel: i32,
+    tab: i32,
+    modal_open: bool,
+) -> Option<RowKind> {
+    if modal_open {
+        return None;
+    }
+    RowKind::for_panel(panel, tab)
+}
+
 /// Groupes d'ids repris des menus existants, dans l'ordre
 /// d'un menu contextuel de lecteur : lecture, fenêtre,
 /// pistes, image, puis capture/inspecteur/préférences. Un
@@ -410,5 +652,204 @@ mod tests {
         let zone = &main[debut..(debut + 1400).min(main.len())];
         assert!(!zone.contains("cycle"), "clic droit qui met en pause");
         assert!(!zone.contains("video_click"), "clic droit qui simule un clic gauche");
+    }
+
+    #[test]
+    fn menu_ligne_playlist_bornes_et_coche() {
+        // Ligne du milieu, en cours : tout actif, Lire coché.
+        let menu = playlist_row_menu(1, 3, Some(1)).unwrap();
+        assert_eq!(menu.id, ROW_CONTEXT_MENU_ID);
+        assert_eq!(menu.label, "Playlist");
+        let rows: Vec<(&str, bool)> = menu
+            .items
+            .iter()
+            .filter(|i| !i.separator)
+            .map(|i| (i.id.as_str(), i.enabled))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("contexte.ligne.lire", true),
+                ("contexte.ligne.monter", true),
+                ("contexte.ligne.descendre", true),
+                ("contexte.ligne.retirer", true),
+            ]
+        );
+        assert_eq!(menu.items[0].checked, Some(true));
+        // Séparateurs entre groupes, ids uniques.
+        assert!(!menu.items.first().unwrap().separator);
+        assert!(!menu.items.last().unwrap().separator);
+        let mut ids: Vec<&str> =
+            menu.items.iter().map(|i| i.id.as_str()).collect();
+        let total = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), total);
+        // Bornes : monter grisé en tête, descendre en queue,
+        // Lire non coché si ce n'est pas l'élément en cours.
+        let tete = playlist_row_menu(0, 3, Some(2)).unwrap();
+        assert_eq!(tete.items[0].checked, Some(false));
+        assert!(!tete.items[2].enabled && tete.items[3].enabled);
+        let queue = playlist_row_menu(2, 3, None).unwrap();
+        assert!(queue.items[2].enabled && !queue.items[3].enabled);
+        // Élément unique : les deux bornes grisées, Lire et
+        // Retirer restent réels (retirer le dernier ramène à
+        // l'accueil, déjà géré par playlist-action).
+        let seul = playlist_row_menu(0, 1, Some(0)).unwrap();
+        assert!(seul.items[0].enabled && seul.items[5].enabled);
+        assert!(!seul.items[2].enabled && !seul.items[3].enabled);
+        // Ligne inexistante : pas de menu.
+        assert!(playlist_row_menu(3, 3, None).is_none());
+        assert!(playlist_row_menu(0, 0, None).is_none());
+    }
+
+    #[test]
+    fn menu_ligne_historique_et_actions_parsees() {
+        let menu = history_row_menu(0, 2).unwrap();
+        assert_eq!(menu.label, "Historique");
+        let labels: Vec<&str> = menu
+            .items
+            .iter()
+            .filter(|i| !i.separator)
+            .map(|i| i.label.as_str())
+            .collect();
+        assert_eq!(labels, ["Ouvrir", "Retirer de l’historique"]);
+        assert!(menu.items.iter().all(|i| i.separator || i.enabled));
+        assert!(history_row_menu(2, 2).is_none());
+        assert!(history_row_menu(0, 0).is_none());
+        // Chaque feuille des deux menus se parse en action de
+        // ligne redispatchée vers un callback existant :
+        // zéro action morte, aucun id étranger.
+        for menu in [
+            playlist_row_menu(1, 3, None).unwrap(),
+            history_row_menu(1, 3).unwrap(),
+        ] {
+            for item in menu.items.iter().filter(|i| !i.separator) {
+                let action = RowAction::parse(&item.id)
+                    .unwrap_or_else(|| panic!("id mort {}", item.id));
+                assert_eq!(action.id(), item.id);
+                assert!(item.submenu.is_empty());
+                if !item.enabled {
+                    assert!(
+                        action.disabled_reason().is_some(),
+                        "grisé sans raison {}",
+                        item.id
+                    );
+                }
+            }
+        }
+        assert!(RowAction::parse("lecture.pause").is_none());
+        assert!(RowAction::parse("contexte.ligne.inconnu").is_none());
+        assert!(RowAction::parse("").is_none());
+    }
+
+    #[test]
+    fn garde_ouverture_ligne_et_cible_stale() {
+        assert_eq!(
+            should_open_row_context(1, 0, false),
+            Some(RowKind::Playlist)
+        );
+        assert_eq!(
+            should_open_row_context(3, 0, false),
+            Some(RowKind::History)
+        );
+        // Chapitres, réglages rapides, Réglages, fermé : rien.
+        for (panel, tab) in [(1, 1), (2, 0), (4, 0), (0, 0)] {
+            assert_eq!(should_open_row_context(panel, tab, false), None);
+        }
+        // Modale ouverte : le clic droit ne traverse pas.
+        assert_eq!(should_open_row_context(1, 0, true), None);
+        assert_eq!(should_open_row_context(3, 0, true), None);
+        // Cible revérifiée à l'action : même panneau, même
+        // identité à l'indice, sinon refus (liste bougée
+        // menu ouvert, panneau changé, indice sorti).
+        let liste = vec![
+            "D:/a.mkv".to_string(),
+            "D:/film.mkv".to_string(),
+            "D:/b.mkv".to_string(),
+        ];
+        let cible = RowTarget {
+            kind: RowKind::Playlist,
+            index: 1,
+            identity: "D:/film.mkv".into(),
+            snapshot: liste.clone(),
+        };
+        assert!(cible.still_valid(1, 0, &liste));
+        // Liste bougée, même ailleurs : refus.
+        let mut bougee = liste.clone();
+        bougee.swap(0, 2);
+        assert!(!cible.still_valid(1, 0, &bougee));
+        assert!(!cible.still_valid(1, 0, &liste[..2]));
+        assert!(!cible.still_valid(3, 0, &liste));
+        assert!(!cible.still_valid(1, 1, &liste));
+        // Doublons du même chemin : un déplacement entre
+        // occurrences change l'empreinte dès qu'un autre
+        // élément bouge, et un échange de deux occurrences
+        // identiques est indiscernable mais sans effet
+        // (même fichier, même indice visé).
+        let doublons = vec![
+            "D:/film.mkv".to_string(),
+            "D:/a.mkv".to_string(),
+            "D:/film.mkv".to_string(),
+        ];
+        let cible_doublon = RowTarget {
+            kind: RowKind::Playlist,
+            index: 2,
+            identity: "D:/film.mkv".into(),
+            snapshot: doublons.clone(),
+        };
+        assert!(cible_doublon.still_valid(1, 0, &doublons));
+        let retiree = vec!["D:/a.mkv".to_string(), "D:/film.mkv".into()];
+        assert!(!cible_doublon.still_valid(1, 0, &retiree));
+        let histo = RowTarget {
+            kind: RowKind::History,
+            index: 0,
+            identity: "D:/a.mkv".into(),
+            snapshot: liste.clone(),
+        };
+        assert!(histo.still_valid(3, 0, &liste));
+        assert!(!histo.still_valid(1, 0, &liste));
+    }
+
+    #[test]
+    fn garde_ui_clic_droit_ligne() {
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for requis in [
+            "callback row-context-menu(int, float, float);",
+            "root.row-context-menu(i,",
+            "menu-row-context",
+            // Ligne playlist/historique seulement : les autres
+            // panneaux gardent leur clic gauche seul.
+            "root.playlist-mode || root.history-mode",
+        ] {
+            assert!(ui.contains(requis), "garde UI ligne absente : {requis}");
+        }
+        for requis in [
+            "on_row_context_menu",
+            "should_open_row_context",
+            "OPEN_ROW_CONTEXT_SENTINEL",
+            "open_row_context",
+            "RowAction::parse",
+            "still_valid",
+            // Redispatch vers les callbacks existants, jamais
+            // une seconde implémentation des actions.
+            "invoke_playlist_action",
+            "invoke_history_remove",
+            "invoke_panel_item",
+        ] {
+            assert!(main.contains(requis), "câblage ligne absent : {requis}");
+        }
+        // Le gestionnaire du clic droit ligne ne met jamais
+        // en pause et ne simule pas un clic gauche de lecture.
+        let debut = main
+            .find("on_row_context_menu")
+            .expect("gestionnaire clic droit ligne");
+        let zone = &main[debut..(debut + 1600).min(main.len())];
+        assert!(!zone.contains("cycle"), "clic droit ligne qui met en pause");
+        assert!(
+            !zone.contains("invoke_panel_item"),
+            "clic droit ligne qui lit tout de suite"
+        );
     }
 }

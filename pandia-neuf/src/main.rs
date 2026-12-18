@@ -166,6 +166,32 @@ fn recent_path(history: &History, index: Option<usize>) -> Option<String> {
     }
 }
 
+/// Empreinte d'une sidebar : chemins de toutes les lignes
+/// dans l'ordre, en valeurs possédées. Capturée à
+/// l'ouverture du menu de ligne, revérifiée à l'action
+/// (context_menu::RowTarget) : liste changée, même entre
+/// doublons du même chemin, = refus plutôt que mauvaise
+/// occurrence.
+fn row_snapshot(
+    kind: pandia_neuf::context_menu::RowKind,
+    playlist: &Playlist,
+    history: &History,
+) -> Vec<String> {
+    use pandia_neuf::context_menu::RowKind;
+    match kind {
+        RowKind::Playlist => playlist
+            .items()
+            .iter()
+            .map(|item| item.path.to_string_lossy().into_owned())
+            .collect(),
+        RowKind::History => history
+            .recents
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect(),
+    }
+}
+
 /// Lignes affichables d'un niveau de menu : coche, libellé
 /// dynamique, chevron de cascade et raccourci affiché sont
 /// composés ici ; grisés et séparateurs partent en champs
@@ -195,6 +221,9 @@ struct MenuView {
     /// surlignée, panda dans le titre, panneau ancré au
     /// point du clic.
     context: bool,
+    /// Menu de ligne playlist/historique : clic droit
+    /// extérieur distingué côté interface.
+    row_context: bool,
     anchor: Option<(f32, f32)>,
     /// Titre, lignes, sélection et ligne du parent (pour
     /// aligner la cascade dessus).
@@ -216,6 +245,7 @@ fn menu_view(nav: &pandia_neuf::menu_nav::MenuNav) -> MenuView {
         rows: menu_rows(&left.items),
         selected: left.selected.map(|i| i as i32).unwrap_or(-1),
         context: nav.is_context(),
+        row_context: nav.is_row_context(),
         anchor: nav.anchor(),
         sub,
     }
@@ -248,6 +278,7 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
     let Some(view) = view else {
         app.set_menu_sub_open(false);
         app.set_menu_family_index(-1);
+        app.set_menu_row_context(false);
         app.set_menu_open(false);
         return;
     };
@@ -259,6 +290,7 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
     }
     app.set_menu_family_index(view.family);
     app.set_menu_context(view.context);
+    app.set_menu_row_context(view.row_context);
     if app.get_menu_title().as_str() != view.title {
         app.set_menu_title(view.title.into());
     }
@@ -2277,6 +2309,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // context_menu::OPEN_CONTEXT_SENTINEL).
     let context_anchor: Rc<std::cell::Cell<Option<(f32, f32)>>> =
         Rc::new(std::cell::Cell::new(None));
+    // Ligne visée par le menu contextuel playlist/historique
+    // (identité revérifiée à l'action, context_menu.rs).
+    let row_target: Rc<
+        RefCell<Option<pandia_neuf::context_menu::RowTarget>>,
+    > = Rc::new(RefCell::new(None));
     // Dernière navigation clavier : le survol est ignoré
     // 300 ms après, le temps que le défilement de révélation
     // se pose sans voler la sélection au clavier.
@@ -2429,6 +2466,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let delogo_session_timer = delogo_session.clone();
         let player_aspect_timer = player.clone();
         let history_clear_timer = history_clear_confirm.clone();
+        let row_target_timer = row_target.clone();
         // Dernier état périphériques audio notifié par
         // libmpv (propriétés observées) : liste parsée et
         // courant, `None` externe = pas encore notifié.
@@ -2674,9 +2712,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // Le menu contextuel ouvert se
                         // rafraîchit comme une famille : même
                         // instantané, ancre et sélection
-                        // préservées par refresh_menus.
-                        menus.push(
-                            pandia_neuf::context_menu::context_menu_from_menus(&menus));
+                        // préservées par refresh_menus. Menu
+                        // de ligne : reconstruit depuis la
+                        // cible revérifiée (identité, bornes
+                        // fraîches), jamais remplacé par le
+                        // menu vidéo ; cible périmée = pas de
+                        // menu de ligne, refresh échoue et le
+                        // menu se ferme proprement.
+                        let row_open = menu_nav_timer
+                            .try_borrow()
+                            .map(|slot| {
+                                slot.as_ref()
+                                    .is_some_and(|nav| nav.is_row_context())
+                            })
+                            .unwrap_or(false);
+                        if row_open {
+                            let target = row_target_timer
+                                .try_borrow()
+                                .ok()
+                                .and_then(|target| target.clone());
+                            let row = target.as_ref().and_then(|target| {
+                                let playlist =
+                                    playlist_timer.try_borrow().ok()?;
+                                let history =
+                                    history_timer.try_borrow().ok()?;
+                                let current = row_snapshot(
+                                    target.kind,
+                                    &playlist,
+                                    &history,
+                                );
+                                if !target.still_valid(
+                                    app.get_panel(),
+                                    app.get_panel_tab(),
+                                    &current,
+                                ) {
+                                    return None;
+                                }
+                                let (count, current) = match target.kind {
+                                    pandia_neuf::context_menu::RowKind::Playlist => {
+                                        (playlist.len(), playlist.current_index())
+                                    }
+                                    pandia_neuf::context_menu::RowKind::History => {
+                                        (history.recents.len(), None)
+                                    }
+                                };
+                                pandia_neuf::context_menu::row_menu(
+                                    target.kind,
+                                    target.index,
+                                    count,
+                                    current,
+                                )
+                            });
+                            if let Some(row) = row {
+                                menus.push(row);
+                            }
+                        } else {
+                            menus.push(
+                                pandia_neuf::context_menu::context_menu_from_menus(&menus));
+                        }
                         drop(ctx);
                         let mut slot = menu_nav_timer.borrow_mut();
                         match slot.as_mut() {
@@ -4456,6 +4549,62 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 pandia_neuf::context_menu::OPEN_CONTEXT_SENTINEL.into());
         });
     }
+    {
+        // Clic droit sur une ligne playlist/historique : menu
+        // de ligne façon IINA, ancré au point du clic. Garde
+        // pure (should_open_row_context) : sidebar playlist
+        // ou historique et aucune modale ouverte, aucun média
+        // exigé (historique depuis l'accueil), jamais une
+        // pause ni la lecture immédiate. L'identité de la
+        // ligne est capturée ici, revérifiée à l'action ;
+        // l'ouverture réutilise le gestionnaire de familles
+        // via la sentinelle (instantané frais, familles pour
+        // le survol de la barre).
+        let weak = app.as_weak();
+        let context_anchor = context_anchor.clone();
+        let row_target = row_target.clone();
+        let playlist = playlist.clone();
+        let history = history.clone();
+        app.on_row_context_menu(move |index, x, y| {
+            let Some(app) = weak.upgrade() else { return };
+            let modal_open = app.get_crop_open()
+                || app.get_delogo_open()
+                || app.get_delete_open()
+                || app.get_text_edit_open()
+                || app.get_url_open()
+                || app.get_inspector_open()
+                || app.get_about_open();
+            let Some(kind) =
+                pandia_neuf::context_menu::should_open_row_context(
+                    app.get_panel(),
+                    app.get_panel_tab(),
+                    modal_open,
+                )
+            else {
+                return;
+            };
+            let Ok(index) = usize::try_from(index) else { return };
+            let snapshot = row_snapshot(
+                kind,
+                &playlist.borrow(),
+                &history.borrow(),
+            );
+            let Some(identity) = snapshot.get(index).cloned() else {
+                return;
+            };
+            *row_target.borrow_mut() =
+                Some(pandia_neuf::context_menu::RowTarget {
+                    kind,
+                    index,
+                    identity,
+                    snapshot,
+                });
+            context_anchor.set(Some((x, y)));
+            app.invoke_menu_family(
+                pandia_neuf::context_menu::OPEN_ROW_CONTEXT_SENTINEL
+                    .into());
+        });
+    }
     // Menus : famille -> panneau + cascade (menu_nav.rs)
     {
         let weak = app.as_weak(); let state = state.clone(); let history = history.clone();
@@ -4469,6 +4618,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let current_path_menu = current_path.clone();
         let saved_filters_menu = saved_filters_store.clone();
         let context_anchor_menu = context_anchor.clone();
+        let row_target_menu = row_target.clone();
         app.on_menu_family(move |fam| {
             let Some(app) = weak.upgrade() else { return };
             // Menu déjà ouvert : recliquer la famille ouverte
@@ -4483,7 +4633,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // n'est pas la famille Pandia).
             let open_context =
                 fam.as_str() == pandia_neuf::context_menu::OPEN_CONTEXT_SENTINEL;
-            let switched = if open_context {
+            let open_row_context = fam.as_str()
+                == pandia_neuf::context_menu::OPEN_ROW_CONTEXT_SENTINEL;
+            let switched = if open_context || open_row_context {
                 None
             } else {
                 let mut slot = menu_nav.borrow_mut();
@@ -4741,7 +4893,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Bornes des ids dynamiques au moment du dispatch.
             *menu_context.borrow_mut() = ctx.clone();
             let mut menus = pandia_neuf::menus::build_menus(&ctx);
-            if open_context {
+            if open_row_context {
+                // Menu de ligne composé depuis la cible
+                // capturée au clic droit, revérifiée ici
+                // (panneau, identité, bornes fraîches) : cible
+                // périmée = aucun menu plutôt qu'un menu sur
+                // la mauvaise ligne. Familles fraîches
+                // incluses : survoler la barre bascule dessus.
+                let target = row_target_menu.borrow().clone();
+                let row = target.as_ref().and_then(|target| {
+                    let current = row_snapshot(
+                        target.kind,
+                        &playlist.borrow(),
+                        &history.borrow(),
+                    );
+                    if !target.still_valid(
+                        app.get_panel(),
+                        app.get_panel_tab(),
+                        &current,
+                    ) {
+                        return None;
+                    }
+                    let (count, current) = match target.kind {
+                        pandia_neuf::context_menu::RowKind::Playlist => {
+                            let pl = playlist.borrow();
+                            (pl.len(), pl.current_index())
+                        }
+                        pandia_neuf::context_menu::RowKind::History => {
+                            (history.borrow().recents.len(), None)
+                        }
+                    };
+                    pandia_neuf::context_menu::row_menu(
+                        target.kind,
+                        target.index,
+                        count,
+                        current,
+                    )
+                });
+                let Some(row) = row else {
+                    *menu_nav.borrow_mut() = None;
+                    publish_menu(&app, None, 0.0);
+                    return;
+                };
+                menus.push(row);
+                let anchor = context_anchor_menu.take().unwrap_or_else(|| {
+                    let size = app.window().size();
+                    let scale = app.window().scale_factor().max(0.1);
+                    (size.width as f32 / scale / 2.0,
+                     size.height as f32 / scale / 2.0)
+                });
+                let view = {
+                    let nav =
+                        pandia_neuf::menu_nav::MenuNav::open_row_context(
+                            menus, anchor);
+                    let view = nav.as_ref().map(menu_view);
+                    *menu_nav.borrow_mut() = nav;
+                    view
+                };
+                menu_scroll.set(0.0);
+                publish_menu(&app, view, 0.0);
+            } else if open_context {
                 // Menu contextuel composé depuis ce même
                 // instantané (coches/grisés/pistes réels),
                 // ancré au point du clic droit consommé ici ;
@@ -6316,6 +6527,74 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // Dispatch des actions de ligne (menu contextuel
+    // playlist/historique) : aucune implémentation nouvelle,
+    // chaque action repart vers le callback sidebar déjà
+    // existant, qui revalide panneau et bornes. La cible
+    // capturée à l'ouverture est revérifiée par identité :
+    // liste bougée menu ouvert = refus dit, jamais une
+    // action sur la mauvaise ligne. `true` = id de ligne
+    // consommé (le dispatch menus n'a rien à en faire).
+    let dispatch_row: Rc<dyn Fn(&str) -> bool> = {
+        let weak = app.as_weak();
+        let playlist = playlist.clone();
+        let history = history.clone();
+        let row_target = row_target.clone();
+        Rc::new(move |id: &str| {
+            use pandia_neuf::context_menu::{RowAction, RowKind};
+            let Some(action) = RowAction::parse(id) else {
+                return false;
+            };
+            let Some(app) = weak.upgrade() else { return true };
+            let target = row_target.borrow_mut().take();
+            let Some(target) = target else {
+                app.set_notice(
+                    "La liste a changé : rouvre le menu de la ligne"
+                        .into());
+                return true;
+            };
+            let current = row_snapshot(
+                target.kind,
+                &playlist.borrow(),
+                &history.borrow(),
+            );
+            if !target.still_valid(
+                app.get_panel(),
+                app.get_panel_tab(),
+                &current,
+            ) {
+                app.set_notice(
+                    "La liste a changé : rouvre le menu de la ligne"
+                        .into());
+                return true;
+            }
+            let index = target.index as i32;
+            match (target.kind, action) {
+                // Lire/Ouvrir : même geste que le clic gauche
+                // sur la ligne.
+                (_, RowAction::Play) => app.invoke_panel_item(index),
+                (RowKind::Playlist, RowAction::MoveUp) => {
+                    app.invoke_playlist_action("up".into(), index)
+                }
+                (RowKind::Playlist, RowAction::MoveDown) => {
+                    app.invoke_playlist_action("down".into(), index)
+                }
+                (RowKind::Playlist, RowAction::Remove) => {
+                    app.invoke_playlist_action("remove".into(), index)
+                }
+                (RowKind::History, RowAction::Remove) => {
+                    app.invoke_history_remove(index)
+                }
+                // Monter/Descendre n'existent pas dans
+                // l'historique : son menu ne les propose pas,
+                // un id incohérent est refusé dit.
+                (RowKind::History, _) => app.set_notice(
+                    "Action indisponible dans l’historique".into()),
+            }
+            true
+        })
+    };
+
     // Gestes des panneaux de menu (survol, clic, clic
     // extérieur, défilement) : ils pilotent le même état
     // menu_nav que le clavier, puis republient la vue.
@@ -6326,6 +6605,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
         let dispatch_menu = dispatch_menu.clone();
+        let dispatch_row = dispatch_row.clone();
         let menu_hover_pending = menu_hover_pending.clone();
         let menu_hover_timer = menu_hover_timer.clone();
         app.on_menu_item(move |panel, index| {
@@ -6352,12 +6632,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match outcome {
                 MenuOutcome::Activate(id) => {
                     publish_menu(&app, None, menu_scroll.get());
-                    dispatch_menu(id);
+                    if !dispatch_row(&id) {
+                        dispatch_menu(id);
+                    }
                 }
                 MenuOutcome::Disabled(id) => {
                     publish_menu(&app, view, menu_scroll.get());
-                    // Entrée grisée : raison du registre si elle
-                    // y est, sinon indisponible dans cet état.
+                    // Entrée grisée : raison de ligne (bornes
+                    // playlist), sinon raison du registre,
+                    // sinon indisponible dans cet état.
+                    if let Some(raison) =
+                        pandia_neuf::context_menu::RowAction::parse(&id)
+                            .and_then(|action| action.disabled_reason())
+                    {
+                        app.set_notice(raison.into());
+                        return;
+                    }
                     match pandia_neuf::actions::classify_menu_id(&id) {
                         Some(pandia_neuf::actions::MenuActionClass::Grisee(raison)) => {
                             app.set_notice(raison.into());
@@ -6479,6 +6769,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let menu_hover_timer_key = menu_hover_timer.clone();
         let menu_nav_action = menu_nav.clone();
         let dispatch_menu_key = dispatch_menu.clone();
+        let dispatch_row_key = dispatch_row.clone();
         let music_key = music_mode.clone();
         let always_on_top_key = always_on_top.clone();
         let aspect_lock_key = aspect_lock.clone();
@@ -6554,7 +6845,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     match outcome {
                         MenuOutcome::Activate(id) => {
                             publish_menu(&app, None, menu_scroll_key.get());
-                            dispatch_menu_key(id);
+                            if !dispatch_row_key(&id) {
+                                dispatch_menu_key(id);
+                            }
                         }
                         MenuOutcome::Close => {
                             publish_menu(&app, None, menu_scroll_key.get());

@@ -220,6 +220,11 @@ export component App inherits Window {
     in-out property <length> menu-x: 12px;
     in-out property <length> menu-y: 68px;
     in-out property <bool> menu-context: false;
+    // Menu de ligne playlist/historique (context_menu.rs) :
+    // clic droit extérieur dans la sidebar = fermer (le
+    // second clic droit ouvre l'autre ligne), sur la vidéo
+    // = menu vidéo si un média joue, sinon fermer.
+    in-out property <bool> menu-row-context: false;
     // Visibilité retardée des panneaux de menu, comme les
     // modales : fondu de sortie sans jamais avaler un clic
     // une fois fermé (enabled déjà coupé, visible ensuite).
@@ -661,6 +666,11 @@ export component App inherits Window {
     // fenêtre (px logiques), le menu contextuel s'y ancre
     // côté Rust, borné dans la fenêtre. Jamais une pause.
     callback video-context-menu(float, float);
+    // Clic droit sur une ligne playlist/historique : indice
+    // de ligne + point du clic en coordonnées fenêtre, le
+    // menu de ligne s'y ancre côté Rust. Jamais une pause,
+    // jamais la lecture immédiate de la ligne.
+    callback row-context-menu(int, float, float);
 
     fs := FocusScope {
         width: parent.width; height: parent.height;
@@ -1623,7 +1633,23 @@ export component App inherits Window {
                                text: item;
                                font-size: 12px; color: white;
                                vertical-alignment: center; overflow: elide; }
-                        pi-touch := TouchArea { enabled: root.panel != 0; clicked => { root.panel-item(i); } }
+                        pi-touch := TouchArea { enabled: root.panel != 0;
+                            // Clic droit playlist/historique :
+                            // menu de ligne ancré au clic. Les
+                            // autres panneaux (chapitres,
+                            // réglages) n'en ont pas : rien ne
+                            // se passe, le clic gauche garde
+                            // son sens.
+                            pointer-event(event) => {
+                                if (event.kind == PointerEventKind.down
+                                    && event.button == PointerEventButton.right
+                                    && (root.playlist-mode || root.history-mode)) {
+                                    root.row-context-menu(i,
+                                        (self.mouse-x + self.absolute-position.x) / 1px,
+                                        (self.mouse-y + self.absolute-position.y) / 1px);
+                                }
+                            }
+                            clicked => { root.panel-item(i); } }
                         // Actions playlist au survol de la
                         // ligne, au-dessus du clic de lecture :
                         // monter, descendre, retirer de la
@@ -1644,6 +1670,14 @@ export component App inherits Window {
                                        color: i > 0 ? white : #ffffff40;
                                        horizontal-alignment: center; vertical-alignment: center; }
                                 up-touch := TouchArea { enabled: root.panel != 0 && i > 0;
+                                    pointer-event(event) => {
+                                        if (event.kind == PointerEventKind.down
+                                            && event.button == PointerEventButton.right) {
+                                            root.row-context-menu(i,
+                                                (self.mouse-x + self.absolute-position.x) / 1px,
+                                                (self.mouse-y + self.absolute-position.y) / 1px);
+                                        }
+                                    }
                                     clicked => { root.playlist-action("up", i); } } }
                             Rectangle { width: 28px; height: 28px; border-radius: 7px;
                                 y: (parent.height - self.height) / 2;
@@ -1654,6 +1688,14 @@ export component App inherits Window {
                                        color: i + 1 < root.panel-items.length ? white : #ffffff40;
                                        horizontal-alignment: center; vertical-alignment: center; }
                                 down-touch := TouchArea { enabled: root.panel != 0 && i + 1 < root.panel-items.length;
+                                    pointer-event(event) => {
+                                        if (event.kind == PointerEventKind.down
+                                            && event.button == PointerEventButton.right) {
+                                            root.row-context-menu(i,
+                                                (self.mouse-x + self.absolute-position.x) / 1px,
+                                                (self.mouse-y + self.absolute-position.y) / 1px);
+                                        }
+                                    }
                                     clicked => { root.playlist-action("down", i); } } }
                             Rectangle { width: 28px; height: 28px; border-radius: 7px;
                                 y: (parent.height - self.height) / 2;
@@ -1663,6 +1705,14 @@ export component App inherits Window {
                                 Text { text: "✕"; font-size: 12px; color: white;
                                        horizontal-alignment: center; vertical-alignment: center; }
                                 rm-touch := TouchArea { enabled: root.panel != 0;
+                                    pointer-event(event) => {
+                                        if (event.kind == PointerEventKind.down
+                                            && event.button == PointerEventButton.right) {
+                                            root.row-context-menu(i,
+                                                (self.mouse-x + self.absolute-position.x) / 1px,
+                                                (self.mouse-y + self.absolute-position.y) / 1px);
+                                        }
+                                    }
                                     clicked => { root.playlist-action("remove", i); } } }
                         }
                         // Retrait d'historique au survol, même
@@ -1681,6 +1731,14 @@ export component App inherits Window {
                             Text { text: "✕"; font-size: 12px; color: white;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             hist-rm-touch := TouchArea { enabled: root.panel == 3 && root.history-mode;
+                                pointer-event(event) => {
+                                    if (event.kind == PointerEventKind.down
+                                        && event.button == PointerEventButton.right) {
+                                        root.row-context-menu(i,
+                                            (self.mouse-x + self.absolute-position.x) / 1px,
+                                            (self.mouse-y + self.absolute-position.y) / 1px);
+                                    }
+                                }
                                 clicked => { root.history-remove(i); } }
                         }
                     }
@@ -1821,9 +1879,23 @@ export component App inherits Window {
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down
                 && event.button == PointerEventButton.right) {
-                root.video-context-menu(
-                    (self.mouse-x + self.absolute-position.x) / 1px,
-                    (self.mouse-y + self.absolute-position.y) / 1px);
+                // Menu de ligne ouvert : clic droit dans la
+                // sidebar (zone droite) ou sans média =
+                // fermer seulement, le clic droit suivant
+                // ouvre la ligne visée ; sur la vidéo avec
+                // un média, le menu vidéo prend le relais.
+                if (root.menu-row-context
+                        && (!root.has-media
+                            || self.mouse-x + self.absolute-position.x
+                                > root.width
+                                    - min(root.sidebar-w * 1px * root.k,
+                                          root.width * 0.9))) {
+                    root.menu-close();
+                } else {
+                    root.video-context-menu(
+                        (self.mouse-x + self.absolute-position.x) / 1px,
+                        (self.mouse-y + self.absolute-position.y) / 1px);
+                }
             }
         }
         clicked => { root.menu-close(); }

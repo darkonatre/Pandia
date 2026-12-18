@@ -2041,3 +2041,67 @@ fermeture. Ressemblance globale ≈ 74 % (calcul dans
 `RESSEMBLANCE_IINA.md`, non prouvé PC compté à moitié).
 Non poussé par ce morceau ; ancien Pandia intact, bleu et
 panda détouré inchangés, aucun asset Apple/IINA.
+
+## Menu contextuel playlist et historique (18 déc. 2026 soir)
+
+Clic droit sur une ligne de la sidebar playlist ou
+historique : menu contextuel façon IINA ancré au point du
+clic et borné dans la fenêtre, titre Playlist/Historique
+bleu Pandia `#3b9bff` avec le panda détouré, même panneau
+et même navigation que les menus (flèches sautant
+séparateurs et grisés, Entrée, Échap, début/fin,
+tabulation, première lettre, survol souris partagé).
+Playlist : Lire (coché si c'est l'élément en cours),
+Monter/Descendre grisés aux bornes avec raison affichée
+au clic, Retirer de la liste. Historique : Ouvrir,
+Retirer de l'historique. Aucune action nouvelle : chaque
+entrée repart vers le callback sidebar déjà existant
+(`panel-item`, `playlist-action` up/down/remove,
+`history-remove`), qui revalide panneau et bornes ; le
+fichier reste toujours sur le disque. La ligne visée est
+capturée avec l'empreinte complète de la liste (chemins
+dans l'ordre) à l'ouverture et revérifiée à l'action :
+liste bougée menu ouvert (fin de fichier, historique
+réordonné, doublons du même chemin compris) ou panneau
+changé = refus dit, jamais une action sur la mauvaise
+occurrence. Garde
+d'ouverture pure : playlist (panneau 1 onglet 0) ou
+historique (panneau 3) seulement — chapitres, réglages
+rapides et Réglages n'ont pas de menu de ligne — aucune
+modale ouverte, aucun média exigé (historique depuis
+l'accueil), jamais une pause ni la lecture immédiate au
+clic droit. Clic droit sur les boutons au survol de la
+ligne (↑/↓/✕) : même menu. Menu de ligne ouvert, clic
+droit dans la sidebar = fermer (le suivant ouvre l'autre
+ligne), sur la vidéo avec un média = menu vidéo, sans
+média = fermer ; survoler une famille de la barre bascule
+dessus comme depuis le menu vidéo. Rafraîchissement
+périphériques audio menu ouvert : le menu de ligne est
+reconstruit depuis la cible revérifiée, jamais remplacé
+par le menu vidéo ; cible périmée = fermeture propre.
+Panneaux fermés totalement inertes (visible retardé +
+enabled gaté, overlay seulement menu ouvert, leçon clics
+du 18 déc.).
+
+Limites honnêtes : pas de sélection multiple ni de
+glisser-déposer de réordonnancement (IINA les a) ; pas
+d'entrées Mélanger/Vider/Tout effacer dans le menu de
+ligne, elles restent au pied de sidebar en un clic ;
+contenu composé depuis les actions Pandia existantes, le
+cahier design ne documente pas les menus de ligne IINA à
+recopier.
+
+408 tests verts (391 bibliothèque + 17 binaire ; 5
+nouveaux : menu playlist bornes/coche/unique/inexistant,
+menu historique + parse des actions zéro mort, garde
+d'ouverture et cible périmée, garde UI clic droit ligne,
+navigation ligne autonome clavier), 0 warning,
+`cargo check --target x86_64-pc-windows-gnu
+--all-targets` OK. Non prouvé sur le PC de Redouane :
+clic droit playlist/historique, ancrage près du bord
+droit, Monter/Descendre/Retirer depuis le menu, Échap et
+clics extérieurs sans pause, historique depuis l'accueil.
+Ressemblance globale ≈ 74 % inchangée à l'arrondi
+(calcul dans `RESSEMBLANCE_IINA.md`, non prouvé PC compté
+à moitié). Ancien Pandia intact, bleu et panda détouré
+inchangés, aucun asset Apple/IINA.

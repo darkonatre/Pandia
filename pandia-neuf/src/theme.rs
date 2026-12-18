@@ -172,6 +172,16 @@ mod tests {
     const UI: &str = include_str!("../ui/app.slint");
 
     #[test]
+    fn gardes_source_insensibles_crlf_windows() {
+        // Régression vécue chez Redouane : Git Windows convertit
+        // en CRLF, les motifs multi-lignes LF échouaient.
+        let crlf = UI.replace('\n', "\r\n");
+        assert!(!crlf.contains("enabled: root.panel != 0;\n            changed mouse-x"));
+        let normalise = crlf.replace("\r\n", "\n");
+        assert!(normalise.contains("enabled: root.panel != 0;\n            changed mouse-x"));
+    }
+
+    #[test]
     fn app_slint_toute_animation_respecte_le_reglage() {
         // Chaque durée nommée est coupée à 0 ms par le réglage.
         let mut named = Vec::new();
@@ -282,7 +292,8 @@ mod tests {
     fn app_slint_transitions_sans_zone_morte_ni_clic_traversant() {
         // Auto-masquage : jamais menu/panneau/modale ouverts
         // (la barre de menus s'éteignait sous un menu ouvert).
-        let main = include_str!("main.rs");
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let ui = UI.replace("\r\n", "\n");
         for garde in [
             "!app.get_menu_open() && app.get_panel() == 0",
             "!app.get_url_open() && !app.get_text_edit_open()",
@@ -292,35 +303,35 @@ mod tests {
         // Fonds bloquants : sidebar, menu et les trois modales
         // consomment leurs clics (sinon pause vidéo / bouton
         // d'accueil déclenché à travers le fondu).
-        assert!(UI.contains("enabled: root.panel != 0;\n            changed mouse-x"));
+        assert!(ui.contains("enabled: root.panel != 0;\n            changed mouse-x"));
         // Fond bloquant des panneaux de menu (MenuPanel).
-        assert!(UI.contains("enabled: root.open;\n        changed mouse-x"));
-        assert_eq!(UI.matches("TouchArea { enabled:").count() >= 3, true, "fonds modaux");
+        assert!(ui.contains("enabled: root.open;\n        changed mouse-x"));
+        assert_eq!(ui.matches("TouchArea { enabled:").count() >= 3, true, "fonds modaux");
         // Modales toujours présentes : fondu de sortie 200 ms,
         // clics coupés dès la fermeture.
         for modale in ["opacity: !root.has-media && root.url-open ? 1 : 0;",
                        "opacity: root.has-media && root.url-open ? 1 : 0;",
                        "opacity: root.text-edit-open ? 1 : 0;"] {
-            assert!(UI.contains(modale), "modale sans fondu sortie : {modale}");
+            assert!(ui.contains(modale), "modale sans fondu sortie : {modale}");
         }
-        assert!(!UI.contains("if root.url-open: Rectangle"), "modale URL créée/détruite");
-        assert!(!UI.contains("if root.text-edit-open: Rectangle"), "modale édition créée/détruite");
+        assert!(!ui.contains("if root.url-open: Rectangle"), "modale URL créée/détruite");
+        assert!(!ui.contains("if root.text-edit-open: Rectangle"), "modale édition créée/détruite");
         // Zone titre active et overlay OSC masqué aligné vidéo
         // (double-clic plein écran + molette volume).
-        assert_eq!(UI.matches("double-clicked => { root.video-double-click(); }").count(), 3);
-        assert_eq!(UI.matches("root.video-scroll(event.delta-y / 1px)").count(), 3);
+        assert_eq!(ui.matches("double-clicked => { root.video-double-click(); }").count(), 3);
+        assert_eq!(ui.matches("root.video-scroll(event.delta-y / 1px)").count(), 3);
         // Modales clavier : focus champ à l'ouverture, Échap
         // ferme et rend le focus (avant : frappe perdue, Échap
         // piégé par le rejet global des touches).
-        assert!(UI.contains("changed url-open =>"));
-        assert!(UI.contains("changed text-edit-open =>"));
+        assert!(ui.contains("changed url-open =>"));
+        assert!(ui.contains("changed text-edit-open =>"));
         // Aucun init focus de champ : les modales toujours
         // présentes voleraient le focus au démarrage.
-        assert_eq!(UI.matches("init => { self.focus(); }").count(), 1, "focus init");
-        assert!(UI.contains("root.text-edit-open = false; root.url-open = false;"));
+        assert_eq!(ui.matches("init => { self.focus(); }").count(), 1, "focus init");
+        assert!(ui.contains("root.text-edit-open = false; root.url-open = false;"));
         // Vitesse retenue pendant son fondu de sortie.
-        assert!(UI.contains("text: root.speed-shown;"));
-        assert!(UI.contains("changed speed =>"));
+        assert!(ui.contains("text: root.speed-shown;"));
+        assert!(ui.contains("changed speed =>"));
         // Survol des lignes de listes instantané (natif macOS,
         // aucune animation par ligne sur grandes playlists) :
         // les trois lignes n'ont plus d'animate background,
@@ -328,22 +339,22 @@ mod tests {
         // Ligne de menu : surbrillance de sélection partagée
         // souris/clavier, instantanée elle aussi.
         for ligne in ["row-touch.has-hover", "i == root.selected ? #3b9bff", "pi-touch.has-hover"] {
-            let debut = UI.find(ligne).expect(ligne);
-            let zone = &UI[debut..debut + 220.min(UI.len() - debut)];
+            let debut = ui.find(ligne).expect(ligne);
+            let zone = &ui[debut..debut + 220.min(ui.len() - debut)];
             assert!(!zone.contains("animate background"), "ligne animée : {ligne}");
         }
         // Popover menu : hauteur animée au changement de
         // famille, collé à la barre (accueil sans média aussi).
-        assert!(UI.contains("y: root.has-media ? 68px * root.k : 28px * root.k;"));
-        assert!(UI.contains("animate height { duration: root.controls-dur; easing: ease-in-out; }"));
+        assert!(ui.contains("y: root.has-media ? 68px * root.k : 28px * root.k;"));
+        assert!(ui.contains("animate height { duration: root.controls-dur; easing: ease-in-out; }"));
         // Push du contenu d'onglet 300 ms directionnel, coupé
         // avec le réglage ; courbes non écrites chez IINA =
         // défaut système macOS ease-in-ease-out, plus aucun
         // ease-out dans l'interface.
-        assert!(UI.contains("x: root.tab-slide;"));
-        assert!(UI.contains("animate x { duration: root.tabs-dur; easing: ease-in-out; }"));
-        assert!(UI.contains("root.panel != 0 && root.animations-enabled"));
-        assert!(!UI.contains("ease-out"), "ease-out restant");
+        assert!(ui.contains("x: root.tab-slide;"));
+        assert!(ui.contains("animate x { duration: root.tabs-dur; easing: ease-in-out; }"));
+        assert!(ui.contains("root.panel != 0 && root.animations-enabled"));
+        assert!(!ui.contains("ease-out"), "ease-out restant");
         assert_eq!(AnimElement::Controls.easing(), "ease-in-out");
     }
 }

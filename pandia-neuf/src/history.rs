@@ -530,8 +530,8 @@ mod tests {
         // historique exige panneau 3 + mode dans l'UI :
         // fermé ou autre panneau, rien d'invisible n'avale
         // les clics (leçon overlay invisible du delogo).
-        let ui = include_str!("../ui/app.slint");
-        let main = include_str!("main.rs");
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        let main = include_str!("main.rs").replace("\r\n", "\n");
         assert!(ui.contains("in-out property <bool> history-mode: false;"));
         assert!(ui.contains("in-out property <bool> history-clear-armed: false;"));
         assert!(ui.contains("callback history-remove(int);"));

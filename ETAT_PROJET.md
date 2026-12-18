@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — correctif CRLF 9,0/10 poussé pour test, 18 décembre 2026 17 h 51
+
+- **Note du morceau : 9,0/10** (conseil après correction du point soulevé, aucun bloquant). **Ressemblance globale IINA : environ 71 %** (inchangée, réparation).
+- Accès direct PC mis en place avec accord de Redouane le 18 décembre : Tailscale privé + OpenSSH Preview officiel Microsoft 10.4.0.0 (voie intégrée bloquée par le bug Windows Update 0x800f081f de décembre), compte `muse-dev` non-admin, clé seule, pare-feu limité à l'adresse Tailscale de Muse, écriture et PowerShell dans `D:\dev`, cargo accessible en lecture/exécution. Phase 1 lecture confinée prouvée, puis shell prouvé chez lui (`redoun\muse-dev`, Git propre sur `main`).
+- Défaut réel trouvé en testant chez lui via SSH : 322 tests verts, 2 échecs (`history::tests::ui_historique_gate_sans_overlay_invisible`, `theme::tests::app_slint_transitions_sans_zone_morte_ni_clic_traversant`). Cause : Git Windows convertit en CRLF, les tests cherchaient des motifs multi-lignes LF. Correctif : normalisation CRLF→LF dans les 2 tests, `.gitattributes` eol=lf, test de régression CRLF ajouté.
+- **339 tests verts en local. Preuve PC en attente** (retest via SSH après pull chez lui, attendu 339 verts). Push autorisé 18 décembre 17 h 51, tête avant `cea54faebe4c3ad17545e6390a3e636df43aa518` vérifiée. Ancien intact, aucune suppression.
+
 ## Lecteur neuf — historique gérable 9,0/10 poussé pour test, 18 décembre 2026 16 h 04
 
 - **Note du morceau : 9,0/10** (conseil après vérification des points soulevés, aucun bloquant). **Ressemblance globale IINA : environ 71 %.**

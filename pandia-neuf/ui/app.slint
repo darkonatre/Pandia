@@ -699,17 +699,37 @@ export component App inherits Window {
     // autre valeur retombe en flottante, jamais en barre
     // invisible aux zones actives.
     property <bool> osc-docked: root.osc-position == 1 || root.osc-position == 2;
+    // Barre flottante déplaçable façon IINA (cahier §2 :
+    // centre 0,5 / bas 0,1, drag + aimantation centre
+    // 5 pt) : fractions persistées (réglages
+    // interface.osc_center_x / osc_bottom_y, voie
+    // clavier/Narrator), modèle pur layout::osc_drag_position.
+    // Dockée et musique : position fixe, glisser inerte.
+    in-out property <float> osc-center-frac: 0.5;
+    in-out property <float> osc-bottom-frac: 0.9;
+    property <bool> osc-dragging: false;
+    property <length> osc-drag-start-x: 0px;
+    property <length> osc-drag-start-y: 0px;
     property <bool> volume-dragging: false;
     // Drag volume en cours (même immobile, bouton tenu) :
     // la barre reste éveillée jusqu'au relâchement.
     // En musique la zone basse 72/65 est permanente (titre au
     // repos) : seuls les contrôles dedans suivent le survol.
-    property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging || root.music-mode;
+    property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging || root.osc-dragging || root.music-mode;
     // Largeur réelle de la barre (dockée resserrée sidebar
     // ouverte, cahier §5) : source unique pour la barre et
     // les seuils compacts ci-dessous. Mêmes seuils côté
     // Rust (seek_preview.rs) pour la bulle seek.
     property <length> osc-w: root.music-mode ? root.width : root.osc-docked ? root.video-zone-w : max(0px, min(460px * root.k, root.video-zone-w - 32px));
+    // Position flottante bornée, source unique pour la
+    // barre, la bulle seek, le bloc titre audio et
+    // l'overlay masquée : barre entière dans la zone vidéo
+    // restante et dans la fenêtre, quel que soit le
+    // réglage ou le redimensionnement (mêmes bornes que
+    // layout::osc_drag_position). Défaut 0,5/0,9 =
+    // historique exact (centrée, bas à 10 %).
+    property <length> osc-float-x: root.video-zone-x + max(0px, min(root.osc-center-frac * root.video-zone-w - root.osc-w / 2, max(0px, root.video-zone-w - root.osc-w)));
+    property <length> osc-float-y: max(0px, min(root.osc-bottom-frac * root.height - root.osc-float-h, max(0px, root.height - root.osc-float-h)));
     // Rangée unique dockée très étroite (mini, sidebar) :
     // le volume puis les outils se retirent (opacité 0 et
     // zones coupées, jamais invisibles actifs) pour laisser
@@ -1226,6 +1246,20 @@ export component App inherits Window {
     callback sidebar-drag-ended(float);
     callback sidebar-drag-cancelled();
     callback sidebar-reset();
+    // Glisser du fond de la barre OSC flottante façon IINA
+    // (cahier §2) : deltas pointeur en px logiques depuis
+    // la prise, mesurés en coordonnées fenêtre (la barre
+    // bouge pendant le glisser). Rust capture les fractions
+    // de départ à started, aperçu à moved sans écrire le
+    // disque, persistance à ended seulement, restauration
+    // à cancelled. Double-clic fond : retour centre/bas
+    // IINA (osc-reset). Boutons, volume et progression
+    // gardent leurs zones : seul le fond saisit.
+    callback osc-drag-started();
+    callback osc-drag-moved(float, float);
+    callback osc-drag-ended(float, float);
+    callback osc-drag-cancelled();
+    callback osc-reset();
     // Curseur accessible du bord de sidebar : largeur
     // absolue bornée et persistée côté Rust, comme la fin
     // d'un glisser souris.
@@ -1718,7 +1752,7 @@ export component App inherits Window {
             width: parent.width - 32px;
             y: root.osc-position == 1 ? parent.height - root.osc-dock-h - self.height - 10px
                 : root.osc-position == 2 ? parent.height - self.height - 16px
-                : parent.height * 0.9 - root.osc-float-h - self.height - 10px;
+                : root.osc-float-y - self.height - 10px;
             height: root.music-subtitle == "" ? 26px : 46px;
             animate height { duration: root.controls-dur; easing: ease-in-out; }
             border-radius: 10px;
@@ -1875,17 +1909,66 @@ export component App inherits Window {
         // Musique : zone basse 72/65 pleine largeur collée au
         // bas, pochette/panda au-dessus (cahier §8).
         height: root.music-mode ? root.music-bottom-h : root.osc-docked ? root.osc-dock-h : root.osc-float-h;
-        x: root.music-mode ? 0px : root.video-zone-x + (root.video-zone-w - self.width) / 2;
-        y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;
+        x: root.music-mode ? 0px : root.osc-docked ? root.video-zone-x : root.osc-float-x;
+        y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : root.osc-float-y;
         border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;
         background: root.music-mode || root.osc-docked ? #10141cf2 : #10141cc7;
         border-width: 1px;
         border-color: #ffffff2e;
         opacity: root.has-media && root.osc-shown ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
+        // Fond de la barre : en flottante, saisissable pour
+        // déplacer la barre façon IINA (curseur move,
+        // grabbing pendant) ; les contrôles enfants gardent
+        // leurs clics, seul le fond libre saisit. Dockée et
+        // musique : simple réveil comme avant, aucun glisser.
         TouchArea {
             enabled: root.has-media && root.osc-shown;
-            moved => { root.pointer-activity(); }
+            mouse-cursor: root.osc-dragging ? grabbing
+                : !root.osc-docked && !root.music-mode ? move : default;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down
+                    && event.button == PointerEventButton.left
+                    && !root.osc-docked && !root.music-mode) {
+                    root.osc-dragging = true;
+                    root.osc-drag-start-x = self.mouse-x + self.absolute-position.x;
+                    root.osc-drag-start-y = self.mouse-y + self.absolute-position.y;
+                    root.osc-drag-started();
+                    root.pointer-activity();
+                } else if (event.kind == PointerEventKind.up
+                    && event.button == PointerEventButton.left
+                    && root.osc-dragging) {
+                    root.osc-dragging = false;
+                    // Réveil réarmé au relâchement : un
+                    // glisser tenu immobile ne masque pas la
+                    // barre dès la main levée.
+                    root.pointer-activity();
+                    root.osc-drag-ended(
+                        (self.mouse-x + self.absolute-position.x
+                            - root.osc-drag-start-x) / 1px,
+                        (self.mouse-y + self.absolute-position.y
+                            - root.osc-drag-start-y) / 1px);
+                } else if (event.kind == PointerEventKind.cancel
+                    && root.osc-dragging) {
+                    root.osc-dragging = false;
+                    root.osc-drag-cancelled();
+                }
+            }
+            moved => {
+                root.pointer-activity();
+                if (root.osc-dragging) {
+                    root.osc-drag-moved(
+                        (self.mouse-x + self.absolute-position.x
+                            - root.osc-drag-start-x) / 1px,
+                        (self.mouse-y + self.absolute-position.y
+                            - root.osc-drag-start-y) / 1px);
+                }
+            }
+            double-clicked => {
+                if (!root.osc-docked && !root.music-mode) {
+                    root.osc-reset();
+                }
+            }
             changed mouse-x => { root.pointer-activity(); }
             changed mouse-y => { root.pointer-activity(); }
         }
@@ -2605,7 +2688,7 @@ export component App inherits Window {
         x: root.seek-hover-x;
         y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - root.music-bottom-h - self.height - 10px * root.k
             : root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k
-            : (root.osc-position == 1 ? parent.height - root.osc-dock-h : parent.height * 0.9 - root.osc-float-h) - self.height - 10px * root.k;
+            : (root.osc-position == 1 ? parent.height - root.osc-dock-h : root.osc-float-y) - self.height - 10px * root.k;
         border-radius: 10px * root.k;
         background: #10141ce6;
         border-width: 1px;
@@ -2646,9 +2729,9 @@ export component App inherits Window {
     // est toujours visible et ses vraies zones répondent,
     // donc aucun overlay ici (leçon overlay invisible).
     if root.has-media && !root.osc-visible && !root.osc-docked && !root.music-mode: TouchArea {
-        x: (parent.width - min(460px * root.k, parent.width - 32px)) / 2;
-        y: parent.height * 0.9 - root.osc-float-h;
-        width: min(460px * root.k, parent.width - 32px);
+        x: root.osc-float-x;
+        y: root.osc-float-y;
+        width: root.osc-w;
         height: root.osc-float-h;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down

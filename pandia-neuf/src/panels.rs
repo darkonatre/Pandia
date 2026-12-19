@@ -2058,6 +2058,15 @@ impl Preferences {
                 ]),
                 section("Contrôles à l'écran", vec![
                     choice_field("interface.osc_position", "Position des contrôles", &["Flottante", "Dockée en bas", "Dockée en haut"], 0),
+                    // Barre flottante déplaçable façon IINA
+                    // (cahier §2, drag + aimantation centre
+                    // 5 pt) : mêmes valeurs que le glisser du
+                    // fond de la barre et son double-clic
+                    // (retour 50/90), voie clavier/Narrator.
+                    // Centre dans la zone vidéo restante,
+                    // bord bas dans la hauteur de fenêtre.
+                    number_field("interface.osc_center_x", "Centre horizontal des contrôles flottants", 50.0, 0.0, 100.0, 1.0, "%"),
+                    number_field("interface.osc_bottom_y", "Bord bas des contrôles flottants", 90.0, 0.0, 100.0, 1.0, "%"),
                     number_field("interface.osc_hide_delay", "Masquer les contrôles après", 3.0, 0.5, 10.0, 0.5, "s"),
                     bool_field("interface.hide_cursor", "Masquer le curseur en plein écran", true),
                     bool_field("interface.show_remaining_time", "Afficher le temps restant (ou clic sur la durée)", false),

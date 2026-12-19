@@ -1108,3 +1108,16 @@ lecture :
   à moitié, soit animations 85, total ≈ 78,9, annoncé
   **≈ 79 %**. Distribuable suivi séparément : environ
   69 %, inchangé (morceau ressemblance).
+- 19 déc. 2026 soir, barre OSC flottante déplaçable locale
+  (fond saisissable, aimantation centre 5 pt × k, bornée
+  zone vidéo/fenêtre, persistée en %, double-clic retour
+  50/90, bulle seek suit la barre ; saisie fond libre
+  seulement, pas d'aimant vertical, preuve écran absente) :
+  **≈ 79 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler, catégories précédentes (visuel 69,5, menus 87,5,
+  fonctions 95,375, animations 85, sidebars/réglages 75,25,
+  musique/mini 75, lancement 58 ; total ≈ 78,9) : gain plein
+  estimé visuel +3, non prouvé PC compté à moitié, soit
+  visuel 71, total ≈ 79,3, annoncé **≈ 79 %**. Distribuable
+  suivi séparément : environ 69 %, inchangé (morceau
+  ressemblance).

@@ -2746,6 +2746,85 @@ fn persist_sidebar_width(app: &App, prefs: &Rc<RefCell<Preferences>>, width: f32
     save_prefs(prefs);
 }
 
+/// Hauteur logique de la fenêtre, même conversion que
+/// `window_logical_w`.
+fn window_logical_h(app: &App) -> f32 {
+    app.window().size().height as f32 / app.window().scale_factor().max(0.1)
+}
+
+/// Position de la barre OSC flottante pour un delta de
+/// glisser, modèle pur `layout::osc_drag_position` :
+/// zone vidéo restante (sidebar ouverte comprise, liste
+/// musique dépliée pleine largeur exclue par l'appelant),
+/// largeur/hauteur affichées de la barre. Aucun emprunt ne
+/// traverse : valeurs possédées lues sur l'interface.
+fn osc_dragged_position(
+    app: &App,
+    start: (f32, f32),
+    delta_x: f32,
+    delta_y: f32,
+) -> (f32, f32) {
+    let window_w = window_logical_w(app);
+    let (_, zone_w) = pandia_neuf::layout::video_zone(
+        window_w,
+        app.get_sidebar_w(),
+        app.get_k(),
+        app.get_panel() != 0,
+        app.get_sidebar_left(),
+    );
+    let osc_w = (460.0 * app.get_k()).min((zone_w - 32.0).max(0.0)).max(0.0);
+    let osc_h = pandia_neuf::layout::chrome_density(app.get_compact_interface())
+        .osc_float_h
+        * app.get_k();
+    pandia_neuf::layout::osc_drag_position(
+        start.0,
+        start.1,
+        delta_x,
+        delta_y,
+        zone_w,
+        window_logical_h(app),
+        osc_w,
+        osc_h,
+        app.get_k(),
+    )
+}
+
+/// Applique et persiste une position de barre flottante
+/// issue du glisser ou du double-clic : réglages
+/// `interface.osc_center_x` / `osc_bottom_y` en pourcents,
+/// affichage immédiat, écriture disque une seule fois par
+/// geste et seulement si la position change.
+fn persist_osc_position(
+    app: &App,
+    prefs: &Rc<RefCell<Preferences>>,
+    position: (f32, f32),
+) {
+    let position = pandia_neuf::layout::osc_position_sanitized(position.0, position.1);
+    app.set_osc_center_frac(position.0);
+    app.set_osc_bottom_frac(position.1);
+    // Dixième de pourcent : la relecture des réglages
+    // replace la barre à ~1 px près, jamais un saut visible.
+    let center_pct = (position.0 * 1000.0).round() / 10.0;
+    let bottom_pct = (position.1 * 1000.0).round() / 10.0;
+    let current_center = pref_num(&prefs.borrow(), "interface.osc_center_x", 50.0);
+    let current_bottom = pref_num(&prefs.borrow(), "interface.osc_bottom_y", 90.0);
+    if (current_center - center_pct as f64).abs() < 0.05
+        && (current_bottom - bottom_pct as f64).abs() < 0.05
+    {
+        return;
+    }
+    {
+        let mut pr = prefs.borrow_mut();
+        if let Some(f) = pr.field_mut("interface.osc_center_x") {
+            f.set_number(center_pct as f64);
+        }
+        if let Some(f) = pr.field_mut("interface.osc_bottom_y") {
+            f.set_number(bottom_pct as f64);
+        }
+    }
+    save_prefs(prefs);
+}
+
 /// Persiste une hauteur de playlist musique issue du
 /// glisser, du double-clic ou du curseur accessible :
 /// réglage `interface.music_playlist_height`, affichage du
@@ -3366,7 +3445,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     let (animations, light, show_title, osc_pos, hide_cursor, lang_en,
          sidebar_w, sidebar_settings_left, sidebar_playlist_left,
          edge_to_edge, compact_interface,
-         osc_delay, sc_specs, props, log, osd_text_size) = {
+         osc_delay, osc_center, osc_bottom, sc_specs, props, log, osd_text_size) = {
         let pr = prefs.borrow();
         let log = if pref_bool(&pr,"advanced.logging",false) {
             Settings::data_dir().join("pandia-neuf.log").to_string_lossy().into_owned()
@@ -3385,6 +3464,8 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
          pref_bool(&pr,"interface.edge_to_edge",true),
          pref_bool(&pr,"interface.compact_interface",false),
          (pref_num(&pr,"interface.osc_hide_delay",3.0)*1000.0) as u64,
+         pref_num(&pr,"interface.osc_center_x",50.0) as f32 / 100.0,
+         pref_num(&pr,"interface.osc_bottom_y",90.0) as f32 / 100.0,
          [pref_text(&pr,"shortcuts.play_pause"),
           pref_text(&pr,"shortcuts.fullscreen"),
           pref_text(&pr,"shortcuts.next"),
@@ -3399,6 +3480,12 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     app.set_light_theme(light);
     app.set_show_title(show_title);
     app.set_osc_position(osc_pos);
+    // Barre flottante déplaçable : fractions assainies,
+    // l'affichage borne la barre entière dans la zone.
+    let (osc_center, osc_bottom) =
+        pandia_neuf::layout::osc_position_sanitized(osc_center, osc_bottom);
+    app.set_osc_center_frac(osc_center);
+    app.set_osc_bottom_frac(osc_bottom);
     app.set_hide_cursor(hide_cursor);
     app.set_lang_en(lang_en);
     app.set_home_line(pandia_neuf::about::home_line(lang_en).into());
@@ -3872,6 +3959,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // capturée à la prise, None hors glisser. Cell Copy,
     // aucun emprunt ne traverse un appel interface.
     let sidebar_drag: Rc<std::cell::Cell<Option<f32>>> =
+        Rc::new(std::cell::Cell::new(None));
+    // Glisser de la barre OSC flottante : fractions de
+    // départ capturées à la prise, None hors glisser.
+    let osc_drag: Rc<std::cell::Cell<Option<(f32, f32)>>> =
         Rc::new(std::cell::Cell::new(None));
     let chapters: Rc<RefCell<Chapters>> = Rc::new(RefCell::new(Chapters::new([])));
 
@@ -5694,24 +5785,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match preview {
                 Some(p) => {
                     let chapter = p.chapter_label.unwrap_or_default();
-                    // Anti-flood : micro-mouvements sans changement
-                    // visible ne réécrivent pas les propriétés UI.
-                    // Le libellé heure change chaque seconde, donc
-                    // la bulle suit le curseur sans retard visible.
-                    if app.get_seek_hover_visible()
-                        && (app.get_seek_hover_fraction() - p.fraction).abs() < 0.001
-                        && app.get_seek_hover_time().as_str() == p.time_label
-                        && app.get_seek_hover_chapter().as_str() == chapter
-                    {
-                        return;
-                    }
                     let window_w = app.window().size().width as f32
                         / app.window().scale_factor().max(0.1);
                     // Sidebar ouverte : la barre (dockée
-                    // pleine zone, flottante centrée dedans)
-                    // vise la zone vidéo restante, décalée
-                    // si le panneau est à gauche ; la bulle
-                    // suit la même zone (layout::video_zone).
+                    // pleine zone, flottante dans la zone,
+                    // déplacée ou centrée) vise la zone vidéo
+                    // restante, décalée si le panneau est à
+                    // gauche ; la bulle suit la même zone et
+                    // le centre réel de la barre
+                    // (layout::video_zone, bubble_geometry_osc).
                     let (zone_x, zone_w) =
                         pandia_neuf::layout::video_zone(
                             window_w,
@@ -5721,7 +5803,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             app.get_sidebar_left(),
                         );
                     let (bubble_x, bubble_w) =
-                        pandia_neuf::seek_preview::bubble_geometry_at(
+                        pandia_neuf::seek_preview::bubble_geometry_osc(
                             zone_x,
                             zone_w,
                             app.get_k(),
@@ -5729,7 +5811,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // Même définition que l'UI :
                             // 1/2 dockées, le reste flottant.
                             matches!(app.get_osc_position(), 1 | 2),
+                            app.get_osc_center_frac(),
                         );
+                    // Anti-flood : micro-mouvements sans changement
+                    // visible ne réécrivent pas les propriétés UI.
+                    // Le libellé heure change chaque seconde, donc
+                    // la bulle suit le curseur sans retard visible.
+                    // La position de la bulle fait partie du
+                    // contrôle : barre déplacée entre deux
+                    // survols, même fraction, bulle replacée.
+                    if app.get_seek_hover_visible()
+                        && (app.get_seek_hover_fraction() - p.fraction).abs() < 0.001
+                        && app.get_seek_hover_time().as_str() == p.time_label
+                        && app.get_seek_hover_chapter().as_str() == chapter
+                        && (app.get_seek_hover_x() - bubble_x).abs() < 0.5
+                        && (app.get_seek_hover_width() - bubble_w).abs() < 0.5
+                    {
+                        return;
+                    }
                     app.set_seek_hover_x(bubble_x);
                     app.set_seek_hover_width(bubble_w);
                     app.set_seek_hover_fraction(p.fraction);
@@ -6360,6 +6459,69 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 app.set_sidebar_w(width);
             }
+        });
+    }
+    {
+        // Glisser du fond de la barre OSC flottante façon
+        // IINA (cahier §2) : modèle pur
+        // layout::osc_drag_position (aimantation centre
+        // 5 pt × k, barre entière dans la zone vidéo et la
+        // fenêtre). Aperçu en direct à moved sans écrire le
+        // disque, persistance à ended seulement,
+        // restauration sans persister à cancelled ou si le
+        // mode change en plein glisser (dockée/musique).
+        // Double-clic fond = retour centre 50 % / bas 90 %.
+        let osc_floating = |app: &App| {
+            !matches!(app.get_osc_position(), 1 | 2) && !app.get_music_mode()
+        };
+        let weak = app.as_weak(); let drag = osc_drag.clone();
+        app.on_osc_drag_started(move || {
+            let Some(app) = weak.upgrade() else { return };
+            if !osc_floating(&app) { drag.set(None); return; }
+            drag.set(Some(pandia_neuf::layout::osc_position_sanitized(
+                app.get_osc_center_frac(), app.get_osc_bottom_frac())));
+        });
+        let weak = app.as_weak(); let drag = osc_drag.clone();
+        app.on_osc_drag_moved(move |dx, dy| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(start) = drag.get() else { return };
+            if !osc_floating(&app) { return; }
+            let position = osc_dragged_position(&app, start, dx, dy);
+            app.set_osc_center_frac(position.0);
+            app.set_osc_bottom_frac(position.1);
+        });
+        let weak = app.as_weak(); let drag = osc_drag.clone();
+        let prefs_end = prefs.clone(); let refresh = refresh_panel.clone();
+        app.on_osc_drag_ended(move |dx, dy| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(start) = drag.take() else { return };
+            if !osc_floating(&app) {
+                app.set_osc_center_frac(start.0);
+                app.set_osc_bottom_frac(start.1);
+                return;
+            }
+            let position = osc_dragged_position(&app, start, dx, dy);
+            persist_osc_position(&app, &prefs_end, position);
+            refresh();
+        });
+        let weak = app.as_weak(); let drag = osc_drag.clone();
+        app.on_osc_drag_cancelled(move || {
+            let Some(app) = weak.upgrade() else { return };
+            if let Some(start) = drag.take() {
+                app.set_osc_center_frac(start.0);
+                app.set_osc_bottom_frac(start.1);
+            }
+        });
+        let weak = app.as_weak(); let drag = osc_drag.clone();
+        let prefs_reset = prefs.clone(); let refresh = refresh_panel.clone();
+        app.on_osc_reset(move || {
+            let Some(app) = weak.upgrade() else { return };
+            if !osc_floating(&app) { return; }
+            drag.set(None);
+            persist_osc_position(&app, &prefs_reset, (
+                pandia_neuf::layout::OSC_DEFAULT_CENTER_FRAC,
+                pandia_neuf::layout::OSC_DEFAULT_BOTTOM_FRAC));
+            refresh();
         });
     }
     {

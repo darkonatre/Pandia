@@ -422,6 +422,96 @@ pub fn video_zone(
     }
 }
 
+/// Position de la barre OSC flottante déplaçable façon
+/// IINA (cahier §2 : position centre 0,5 / bas 0,1 de la
+/// vidéo, drag + aimantation centre 5 pt). Stockée en
+/// fractions : centre horizontal dans la zone vidéo
+/// restante (sidebar ouverte comprise, la barre ne passe
+/// jamais sous le panneau) et bord bas dans la hauteur de
+/// fenêtre. Défaut = historique exact (centrée, bord bas à
+/// 90 % de la hauteur). Dockée et musique : position fixe,
+/// jamais déplaçable.
+pub const OSC_DEFAULT_CENTER_FRAC: f32 = 0.5;
+pub const OSC_DEFAULT_BOTTOM_FRAC: f32 = 0.9;
+/// Aimantation au centre relevée au cahier : 5 pt, échelle
+/// `k` comme les autres mesures OSC (460 × k).
+pub const OSC_SNAP_CENTER_PT: f32 = 5.0;
+
+/// Fractions assainies : non finies = défaut IINA, sinon
+/// bornées 0–1. L'affichage borne en plus la barre entière
+/// dans la zone/fenêtre (voir `osc_drag_position`), donc
+/// aucune valeur persistée ne peut la perdre hors écran.
+pub fn osc_position_sanitized(center_frac: f32, bottom_frac: f32) -> (f32, f32) {
+    (
+        if center_frac.is_finite() {
+            center_frac.clamp(0.0, 1.0)
+        } else {
+            OSC_DEFAULT_CENTER_FRAC
+        },
+        if bottom_frac.is_finite() {
+            bottom_frac.clamp(0.0, 1.0)
+        } else {
+            OSC_DEFAULT_BOTTOM_FRAC
+        },
+    )
+}
+
+/// Nouvelle position pendant/après un glisser du fond de la
+/// barre flottante. `delta_x`/`delta_y` : déplacement du
+/// pointeur en px logiques depuis la prise. Le centre suit
+/// le pointeur, s'aimante exactement au centre de la zone
+/// à 5 pt × k près (cahier §2), et reste borné pour que la
+/// barre entière tienne dans la zone vidéo ; le bord bas
+/// suit le pointeur, borné pour que la barre entière tienne
+/// dans la hauteur de fenêtre (jamais sous le bord bas,
+/// jamais au-dessus du haut). Zone ou fenêtre invalide,
+/// delta aberrant : position de départ assainie rendue
+/// telle quelle, rien d'inventé.
+#[allow(clippy::too_many_arguments)]
+pub fn osc_drag_position(
+    start_center_frac: f32,
+    start_bottom_frac: f32,
+    delta_x: f32,
+    delta_y: f32,
+    zone_w: f32,
+    window_h: f32,
+    osc_w: f32,
+    osc_h: f32,
+    k: f32,
+) -> (f32, f32) {
+    let start = osc_position_sanitized(start_center_frac, start_bottom_frac);
+    if !delta_x.is_finite()
+        || !delta_y.is_finite()
+        || !zone_w.is_finite()
+        || !window_h.is_finite()
+        || !osc_w.is_finite()
+        || !osc_h.is_finite()
+        || zone_w <= 0.0
+        || window_h <= 0.0
+        || osc_w < 0.0
+        || osc_h < 0.0
+    {
+        return start;
+    }
+    // Delta aberrant mais fini (coordonnée système
+    // corrompue) : borné bien au-delà de tout écran, le
+    // clamp final décide, aucun dépassement flottant.
+    let delta_x = delta_x.clamp(-100_000.0, 100_000.0);
+    let delta_y = delta_y.clamp(-100_000.0, 100_000.0);
+    let mut center_px = start.0 * zone_w + delta_x;
+    if (center_px - zone_w / 2.0).abs() <= OSC_SNAP_CENTER_PT * sidebar_k(k) {
+        center_px = zone_w / 2.0;
+    }
+    let half = osc_w / 2.0;
+    let center_px = if half * 2.0 >= zone_w {
+        zone_w / 2.0
+    } else {
+        center_px.clamp(half, zone_w - half)
+    };
+    let bottom_px = (start.1 * window_h + delta_y).clamp(osc_h.min(window_h), window_h);
+    (center_px / zone_w, bottom_px / window_h)
+}
+
 /// Famille de sidebar au sens du panneau Layout IINA
 /// (cahier §5 : « Sidebar Position — Settings / Playlist
 /// and Chapters / Plugins », choix gauche/droite pour
@@ -732,6 +822,74 @@ mod tests {
         assert_eq!(OSC_ZONES_SUM, 348.0);
     }
     #[test]
+    fn osc_deplacable_defaut_et_aimant_centre() {
+        // Défaut IINA : centre 0,5 / bas 0,9, assaini.
+        assert_eq!(osc_position_sanitized(f32::NAN, f32::INFINITY), (0.5, 0.9));
+        assert_eq!(osc_position_sanitized(-2.0, 3.0), (0.0, 1.0));
+        // Zone 1920, fenêtre 1080, barre 584×85, k 1,27 :
+        // tirer de 100 px à droite et 50 vers le haut suit
+        // le pointeur au px près.
+        let (c, b) = osc_drag_position(0.5, 0.9, 100.0, -50.0, 1920.0, 1080.0, 584.0, 85.0, 1.27);
+        assert!((c - 1060.0 / 1920.0).abs() < 0.0001, "{c}");
+        assert!((b - 922.0 / 1080.0).abs() < 0.0001, "{b}");
+        // Aimantation centre 5 pt × k : à 6 px du centre
+        // (k 1,27, seuil 6,35) la barre se recentre exacte ;
+        // à 7 px elle reste où la main l'a mise.
+        let (c, _) = osc_drag_position(0.5, 0.9, 6.0, 0.0, 1920.0, 1080.0, 584.0, 85.0, 1.27);
+        assert_eq!(c, 0.5);
+        let (c, _) = osc_drag_position(0.5, 0.9, -6.0, 0.0, 1920.0, 1080.0, 584.0, 85.0, 1.27);
+        assert_eq!(c, 0.5);
+        let (c, _) = osc_drag_position(0.5, 0.9, 7.0, 0.0, 1920.0, 1080.0, 584.0, 85.0, 1.27);
+        assert!((c - 967.0 / 1920.0).abs() < 0.0001, "{c}");
+        // k aberrant = 1 : seuil 5 px, pas d'aimant géant.
+        let (c, _) = osc_drag_position(0.5, 0.9, 6.0, 0.0, 1920.0, 1080.0, 584.0, 85.0, f32::NAN);
+        assert!((c - 966.0 / 1920.0).abs() < 0.0001, "{c}");
+    }
+    #[test]
+    fn osc_deplacable_bornes_jamais_perdue() {
+        // Tirer très loin : barre entière dans la zone et
+        // dans la fenêtre, jamais perdue hors écran.
+        let (c, b) = osc_drag_position(0.5, 0.9, -10_000.0, -10_000.0, 1920.0, 1080.0, 584.0, 85.0, 1.27);
+        assert!((c - 292.0 / 1920.0).abs() < 0.0001, "{c}");
+        assert!((b - 85.0 / 1080.0).abs() < 0.0001, "{b}");
+        let (c, b) = osc_drag_position(0.5, 0.9, 10_000.0, 10_000.0, 1920.0, 1080.0, 584.0, 85.0, 1.27);
+        assert!((c - 1628.0 / 1920.0).abs() < 0.0001, "{c}");
+        assert_eq!(b, 1.0);
+        // Sidebar ouverte : zone resserrée 1200, le centre
+        // reste dans la zone, pas dans la fenêtre entière.
+        let (c, _) = osc_drag_position(0.5, 0.9, 10_000.0, 0.0, 1200.0, 1080.0, 460.0, 67.0, 1.0);
+        assert!((c - 970.0 / 1200.0).abs() < 0.0001, "{c}");
+        // Barre aussi large que la zone : centrée forcée.
+        let (c, _) = osc_drag_position(0.2, 0.9, 300.0, 0.0, 400.0, 600.0, 400.0, 67.0, 1.0);
+        assert_eq!(c, 0.5);
+        // Fenêtre plus basse que la barre : bord bas au bas.
+        let (_, b) = osc_drag_position(0.5, 0.9, 0.0, -500.0, 800.0, 50.0, 460.0, 67.0, 1.0);
+        assert_eq!(b, 1.0);
+        // Entrées aberrantes : départ assaini inchangé.
+        assert_eq!(
+            osc_drag_position(0.3, 0.7, f32::NAN, 0.0, 1920.0, 1080.0, 584.0, 85.0, 1.27),
+            (0.3, 0.7)
+        );
+        assert_eq!(
+            osc_drag_position(f32::NAN, f32::NAN, 100.0, 100.0, 0.0, 1080.0, 584.0, 85.0, 1.27),
+            (0.5, 0.9)
+        );
+        // Dimensions barre aberrantes : départ assaini
+        // rendu, comme les autres entrées invalides.
+        assert_eq!(
+            osc_drag_position(0.3, 0.7, 100.0, 100.0, 1920.0, 1080.0, f32::NAN, 85.0, 1.27),
+            (0.3, 0.7)
+        );
+        assert_eq!(
+            osc_drag_position(0.3, 0.7, 100.0, 100.0, 1920.0, 1080.0, 584.0, -1.0, 1.27),
+            (0.3, 0.7)
+        );
+        // Delta gigantesque mais fini : borné, fractions
+        // toujours dans 0–1, jamais NaN ni infini.
+        let (c, b) = osc_drag_position(0.5, 0.9, 3.0e38, -3.0e38, 1920.0, 1080.0, 584.0, 85.0, 1.27);
+        assert!((0.0..=1.0).contains(&c) && (0.0..=1.0).contains(&b), "{c} {b}");
+    }
+    #[test]
     fn sidebar_bornee() {
         assert_eq!(sidebar_width(200.0), 300.0);
         assert_eq!(sidebar_width(900.0), 500.0);
@@ -987,11 +1145,11 @@ mod tests {
             "property <length> osd-pill-h: (max(root.compact-interface ? 38px : 44px, root.osd-text-size * (root.compact-interface ? 2.0px : 2.4px)) + (root.osd-bar-shown ? (root.compact-interface ? 11px : 14px) : 0px)) * root.k;",
             "height: root.osd-pill-h;",
             "root.osc-position == 2 ? root.osc-top-y",
-            "parent.height * 0.9 - root.osc-float-h - self.height - 10px",
+            "root.osc-float-y - self.height - 10px",
             "parent.height - root.osc-dock-h - self.height - 10px",
             "root.osc-top-y + root.osc-dock-h + 10px * root.k",
-            "(root.osc-position == 1 ? parent.height - root.osc-dock-h : parent.height * 0.9 - root.osc-float-h)",
-            "y: parent.height * 0.9 - root.osc-float-h;",
+            "(root.osc-position == 1 ? parent.height - root.osc-dock-h : root.osc-float-y)",
+            "y: root.osc-float-y;",
             "height: root.osc-float-h;",
             "height: root.menu-bar-h;",
             // MenuPanel reçoit la densité, lignes et en-tête
@@ -1001,6 +1159,17 @@ mod tests {
             "height: min(root.panel-max-height, (root.compact ? 38px : 42px) + root.items.length * root.row-h);",
             "content-height: root.open ? root.items.length * root.row-h : 0px;",
             "compact: root.compact-interface;",
+            // Barre flottante déplaçable (cahier §2) :
+            // fractions, position bornée source unique,
+            // fond saisissable flottante seulement.
+            "in-out property <float> osc-center-frac: 0.5;",
+            "in-out property <float> osc-bottom-frac: 0.9;",
+            "property <length> osc-float-x: root.video-zone-x + max(0px, min(root.osc-center-frac * root.video-zone-w - root.osc-w / 2, max(0px, root.video-zone-w - root.osc-w)));",
+            "property <length> osc-float-y: max(0px, min(root.osc-bottom-frac * root.height - root.osc-float-h, max(0px, root.height - root.osc-float-h)));",
+            "x: root.music-mode ? 0px : root.osc-docked ? root.video-zone-x : root.osc-float-x;",
+            "callback osc-drag-started();",
+            "callback osc-reset();",
+            "mouse-cursor: root.osc-dragging ? grabbing",
         ] {
             assert!(ui.contains(requis), "garde UI chrome absente : {requis}");
         }
@@ -1021,6 +1190,12 @@ mod tests {
         // musique lisent la propriété dérivée unique.
         assert_eq!(ui.matches("height: root.osd-pill-h;").count(), 2);
         assert_eq!(ui.matches("root.music-bottom-h").count(), 3);
+        // Position flottante lue par la barre, l'overlay
+        // masquée et la bulle/bloc titre : source unique,
+        // plus aucune formule 0,9 recopiée.
+        assert!(!ui.contains("parent.height * 0.9"));
+        assert!(main.contains("osc_drag_position("));
+        assert!(main.contains("interface.osc_center_x"));
         // Câblage Rust : géométrie des menus depuis le
         // modèle pur, plus de 42/30/68 recopiés.
         for requis in [

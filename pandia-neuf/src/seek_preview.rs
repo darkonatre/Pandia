@@ -71,6 +71,23 @@ pub fn bubble_geometry_at(
     fraction: f32,
     docked: bool,
 ) -> (f32, f32) {
+    bubble_geometry_osc(area_x, window_w, k, fraction, docked, 0.5)
+}
+
+/// Même bulle, barre flottante déplacée façon IINA
+/// (layout::osc_drag_position) : `osc_center_frac` est le
+/// centre de la barre dans la zone, borné comme l'affichage
+/// Slint (barre entière dans la zone) pour que la bulle
+/// reste centrée sur le curseur réel de la piste déplacée.
+/// Dockée : centre ignoré, barre pleine zone.
+pub fn bubble_geometry_osc(
+    area_x: f32,
+    window_w: f32,
+    k: f32,
+    fraction: f32,
+    docked: bool,
+    osc_center_frac: f32,
+) -> (f32, f32) {
     let area_x = if area_x.is_finite() { area_x.max(0.0) } else { 0.0 };
     let window_w = if window_w.is_finite() { window_w.max(0.0) } else { 0.0 };
     let k = if k.is_finite() && k > 0.0 { k } else { 1.0 };
@@ -88,8 +105,15 @@ pub fn bubble_geometry_at(
         let (offset_pt, inset_pt) = docked_track_geometry_pt(osc_w, k);
         (offset_pt * k, (osc_w - inset_pt * k).max(0.0))
     } else {
+        let center_frac = if osc_center_frac.is_finite() {
+            osc_center_frac.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let osc_x = (center_frac * window_w - osc_w / 2.0)
+            .clamp(0.0, (window_w - osc_w).max(0.0));
         (
-            (window_w - osc_w) / 2.0 + TRACK_OFFSET_PT * k,
+            osc_x + TRACK_OFFSET_PT * k,
             (osc_w - TRACK_INSET_PT * k).max(0.0),
         )
     };
@@ -350,6 +374,28 @@ mod tests {
         assert_eq!(
             bubble_geometry_at(f32::NAN, 1920.0, 1.27, 0.5, false),
             bubble_geometry(1920.0, 1.27, 0.5, false));
+    }
+
+    #[test]
+    fn bulle_suit_barre_flottante_deplacee() {
+        // Barre déplacée à droite (centre 75 % de la zone) :
+        // la bulle se décale du même montant que la piste,
+        // centre 50 % = géométrie historique exacte.
+        let (x0, w0) = bubble_geometry(1920.0, 1.0, 0.5, false);
+        assert_eq!(bubble_geometry_osc(0.0, 1920.0, 1.0, 0.5, false, 0.5), (x0, w0));
+        let (x, w) = bubble_geometry_osc(0.0, 1920.0, 1.0, 0.5, false, 0.75);
+        assert!((x - (x0 + 480.0)).abs() < 0.01, "{x} vs {}", x0 + 480.0);
+        assert_eq!(w, w0);
+        // Centre aberrant ou hors zone : borné comme
+        // l'affichage, bulle toujours dans la zone.
+        for center in [f32::NAN, -3.0, 4.0] {
+            let (x, w) = bubble_geometry_osc(0.0, 1920.0, 1.0, 0.5, false, center);
+            assert!(x >= BUBBLE_EDGE_MARGIN && x + w <= 1920.0 - BUBBLE_EDGE_MARGIN + 0.01);
+        }
+        // Dockée : centre ignoré.
+        assert_eq!(
+            bubble_geometry_osc(0.0, 1920.0, 1.0, 0.5, true, 0.9),
+            bubble_geometry(1920.0, 1.0, 0.5, true));
     }
 
     #[test]

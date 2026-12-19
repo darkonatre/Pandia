@@ -324,7 +324,7 @@ mod tests {
         let ui = UI.replace("\r\n", "\n");
         for requis in [
             "property <bool> osc-docked: root.osc-position == 1 || root.osc-position == 2;",
-            "property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging || root.music-mode;",
+            "property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging || root.osc-dragging || root.music-mode;",
             // Largeur réelle unique (dockée resserrée
             // sidebar ouverte) + seuils compacts rangée
             // unique, mêmes constantes côté Rust.
@@ -352,10 +352,10 @@ mod tests {
             "opacity: root.osc-volume-shown ? 1 : 0;",
             "opacity: root.osc-tools-shown ? 1 : 0;",
             "opacity: root.osc-labels-shown ? 1 : 0;",
-            "x: root.music-mode ? 0px : root.video-zone-x + (root.video-zone-w - self.width) / 2;",
+            "x: root.music-mode ? 0px : root.osc-docked ? root.video-zone-x : root.osc-float-x;",
             // Haut docké sous titre fin 40 + menus 28 = 68 :
             // à 40 les menus recouvraient le transport.
-            "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;",
+            "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : root.osc-float-y;",
             "border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;",
             "background: root.music-mode || root.osc-docked ? #10141cf2 : #10141cc7;",
             "opacity: root.has-media && root.osc-shown ? 1 : 0;",
@@ -364,7 +364,7 @@ mod tests {
             "opacity: root.has-media && root.osc-shown && root.seek-hover-visible",
             "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - root.music-bottom-h - self.height - 10px * root.k",
             ": root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k",
-            ": (root.osc-position == 1 ? parent.height - root.osc-dock-h : parent.height * 0.9 - root.osc-float-h) - self.height - 10px * root.k;",
+            ": (root.osc-position == 1 ? parent.height - root.osc-dock-h : root.osc-float-y) - self.height - 10px * root.k;",
             // Overlay OSC masqué : flottante seulement, en
             // docké les vraies zones répondent (aucune zone
             // invisible active, leçon overlay).
@@ -414,7 +414,7 @@ mod tests {
         let main = include_str!("main.rs").replace("\r\n", "\n");
         assert!(main.contains("matches!(app.get_osc_position(), 1 | 2)"));
         assert!(main.contains("pandia_neuf::layout::video_zone("));
-        assert!(main.contains("pandia_neuf::seek_preview::bubble_geometry_at("));
+        assert!(main.contains("pandia_neuf::seek_preview::bubble_geometry_osc("));
         let seek = include_str!("seek_preview.rs").replace("\r\n", "\n");
         assert!(seek.contains("let osc_w = if docked {"));
         // Constantes piste dockée identiques des deux côtés.

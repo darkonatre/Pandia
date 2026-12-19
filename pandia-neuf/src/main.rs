@@ -6296,8 +6296,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // affiche sa raison ; un id inconnu est une erreur dite,
     // jamais un fallback mort. Partagé entre clic et Entrée
     // au clavier : les deux valident le même id.
+    // Veille inhibée pendant la lecture (power.rs) :
+    // garde du thread d'interface, synchronisée par la
+    // minuterie média plus bas, relâchée à la fermeture,
+    // lue par le diagnostic.
+    let wake = Rc::new(RefCell::new(
+        pandia_neuf::power::WakeGuard::new()));
     let dispatch_menu: Rc<dyn Fn(String)> = {
         let weak = app.as_weak();
+        let wake_dispatch = wake.clone();
         let player = player.clone(); let refresh = refresh_panel.clone();
         let history = history.clone(); let open_path = open_path.clone();
         let playlist = playlist.clone(); let current_path = current_path.clone();
@@ -7246,6 +7253,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 engine_loaded,
                                 hwdec_current,
                                 media_open: state.try_borrow().ok().map(|st| st.has_media),
+                                wake_request: wake_dispatch.try_borrow().ok()
+                                    .map(|w| w.current().code().to_string()),
                                 metrics_line: app.get_metrics_line().into(),
                             },
                             app.get_lang_en());
@@ -8777,6 +8786,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let dispatch_menu = dispatch_menu.clone();
         let media_keys = media_keys.clone();
         let smtc = smtc.clone();
+        let wake = wake.clone();
+        let prefs_wake = prefs.clone();
+        let wake_boot = Instant::now();
         let player_smtc = player.clone();
         let current_smtc = current_path.clone();
         let mut last_desired = false;
@@ -8798,14 +8810,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // État déjà emprunté (callback réentrant) :
                 // reporter ce cycle sans consommer le canal,
                 // aucune touche perdue ni panique.
-                let Ok((has_media, paused, title, audio_only, pos_s, dur_s, speed)) =
+                let Ok((has_media, paused, title, audio_only, pos_s, dur_s, speed, mode)) =
                     state.try_borrow().map(|s| {
                         (s.has_media, s.paused, s.title.clone(), s.audio_only,
-                         s.position_s, s.duration_s, s.speed)
+                         s.position_s, s.duration_s, s.speed, s.mode)
                     })
                 else {
                     return;
                 };
+                // Veille inhibée : vidéo en lecture = écran
+                // et système éveillés, audio = système seul,
+                // pause/accueil/réglage coupé = relâché.
+                // Réglage relu à chaque cycle : le couper
+                // pendant un film relâche aussitôt.
+                let prevent_sleep = prefs_wake.try_borrow()
+                    .map(|pr| pref_bool(&pr, "general.prevent_sleep", true))
+                    .unwrap_or(true);
+                wake.borrow_mut().sync(
+                    pandia_neuf::power::desired(
+                        prevent_sleep, has_media, paused, audio_only,
+                        !app.window().is_minimized()
+                            && mode != pandia_neuf::state::MainMode::Music),
+                    wake_boot.elapsed().as_millis() as u64);
                 // Tags SMTC au changement de fichier puis
                 // toutes les 5 s (100 cycles de 50 ms).
                 if has_media {
@@ -8893,9 +8919,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Un stop dans la file a pu fermer le média :
                 // désinscrire dès ce cycle, sans attendre le
                 // suivant, pour rendre les touches aussitôt.
-                if let Ok(has_media) =
-                    state.try_borrow().map(|s| s.has_media)
+                if let Ok((has_media, paused, audio_only, mode)) =
+                    state.try_borrow()
+                        .map(|s| (s.has_media, s.paused, s.audio_only, s.mode))
                 {
+                    // Stop/pause dans la file : veille relâchée
+                    // dès ce cycle, sans attendre le suivant.
+                    let prevent_sleep = prefs_wake.try_borrow()
+                        .map(|pr| pref_bool(&pr, "general.prevent_sleep", true))
+                        .unwrap_or(true);
+                    wake.borrow_mut().sync(
+                        pandia_neuf::power::desired(
+                            prevent_sleep, has_media, paused, audio_only,
+                            !app.window().is_minimized()
+                                && mode != pandia_neuf::state::MainMode::Music),
+                        wake_boot.elapsed().as_millis() as u64);
                     if !has_media {
                         // Stop/fermeture dans la file :
                         // overlay éteint dès ce cycle.
@@ -8925,6 +8963,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Touches média libérées en premier, même si la
     // boucle a rendu une erreur : aucun vol de touche
     // pendant les sauvegardes de fermeture.
+    wake.borrow_mut().shutdown();
     smtc.borrow_mut().shutdown();
     media_keys.borrow_mut().shutdown();
     run_result?;

@@ -784,3 +784,15 @@ lecture :
   (94 → 94,125, +0,025 au total ≈ 74,7).
   Distribuable suivi séparément : environ 63 %
   inchangé.
+- 19 déc. 2026 midi, veille inhibée pendant la lecture
+  (`SetThreadExecutionState` : vidéo visible écran+système,
+  audio/minimisé/carré musique système seul, pause/accueil/
+  réglage coupé/fermeture relâchent, réglage persisté relu
+  en direct, propriétaire de thread mécanique, diagnostic
+  liste blanche) : **≈ 74 %**, arrondi prudent inchangé.
+  Recalcul : fonctions 94,125, gain plein estimé +0,25
+  (piège veille du cahier traité ; écran de veille strict
+  et Modern Standby non garantis), non prouvé PC compté à
+  moitié, soit fonctions +0,125 (94,125 → 94,25, +0,025
+  au total ≈ 74,7). Distribuable suivi séparément :
+  environ 63 % → 64 %.

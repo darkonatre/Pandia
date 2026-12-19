@@ -26,6 +26,7 @@ pub mod osd_settings;
 pub mod osd_time;
 pub mod panels;
 pub mod playlist_ops;
+pub mod power;
 pub mod resume;
 pub mod saved_filters;
 pub mod seek_preview;

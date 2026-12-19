@@ -24,6 +24,9 @@ pub struct Facts {
     pub hwdec_current: Option<String>,
     /// `None` = état indéterminable au moment du clic.
     pub media_open: Option<bool>,
+    /// Code veille de `power::WakeRequest::code`
+    /// ("none"/"system"/"display", liste blanche ici).
+    pub wake_request: Option<String>,
     pub metrics_line: String,
 }
 
@@ -89,6 +92,10 @@ pub fn report(facts: &Facts, lang_en: bool) -> String {
     let arch = clean(&facts.arch).unwrap_or_else(|| "?".into());
     let hwdec = facts.hwdec_current.as_deref().and_then(clean_hwdec);
     let metrics = clean_metrics(&facts.metrics_line);
+    let wake_request = facts.wake_request.as_deref().and_then(|m| match m {
+        "none" | "system" | "display" => Some(m),
+        _ => None,
+    });
     let data_mode = facts.data_mode.as_deref().and_then(|m| match m {
         "portable" | "profile" | "override" => Some(m),
         _ => None,
@@ -102,6 +109,12 @@ pub fn report(facts: &Facts, lang_en: bool) -> String {
         let engine = match facts.engine_loaded { Some(true) => "loaded", Some(false) => "NOT loaded", None => "unknown" };
         let hwdec = hwdec.as_deref().unwrap_or("unknown");
         let media = match facts.media_open { Some(true) => "yes", Some(false) => "no", None => "unknown" };
+        let wake = match wake_request {
+            Some("display") => "display and system kept awake",
+            Some("system") => "system kept awake, display free",
+            Some("none") => "none (normal idle sleep)",
+            _ => "unknown",
+        };
         let metrics = metrics.as_deref().unwrap_or("n/a");
         let data = match data_mode {
             Some("portable") => "portable (beside the executable)",
@@ -117,6 +130,7 @@ pub fn report(facts: &Facts, lang_en: bool) -> String {
              libmpv engine: {engine}\n\
              Hardware decoding (hwdec-current): {hwdec}\n\
              Media open: {media}\n\
+             Wake request: {wake}\n\
              Rendering: {metrics}\n\
              No file path or personal data is included."
         )
@@ -129,6 +143,12 @@ pub fn report(facts: &Facts, lang_en: bool) -> String {
         let engine = match facts.engine_loaded { Some(true) => "chargé", Some(false) => "NON chargé", None => "inconnu" };
         let hwdec = hwdec.as_deref().unwrap_or("inconnu");
         let media = match facts.media_open { Some(true) => "oui", Some(false) => "non", None => "inconnu" };
+        let wake = match wake_request {
+            Some("display") => "écran et système gardés éveillés",
+            Some("system") => "système gardé éveillé, écran libre",
+            Some("none") => "aucune (veille d'inactivité normale)",
+            _ => "inconnue",
+        };
         let metrics = metrics.as_deref().unwrap_or("n/d");
         let data = match data_mode {
             Some("portable") => "portables (à côté de l'exécutable)",
@@ -144,6 +164,7 @@ pub fn report(facts: &Facts, lang_en: bool) -> String {
              Moteur libmpv : {engine}\n\
              Décodage matériel (hwdec-current) : {hwdec}\n\
              Média ouvert : {media}\n\
+             Veille inhibée : {wake}\n\
              Rendu : {metrics}\n\
              Aucun chemin de fichier ni donnée personnelle inclus."
         )
@@ -164,6 +185,7 @@ mod tests {
             engine_loaded: Some(true),
             hwdec_current: Some("d3d11va".into()),
             media_open: Some(true),
+            wake_request: Some("display".into()),
             metrics_line: "images 10 · 24.0 img/s".into(),
         }
     }
@@ -178,6 +200,7 @@ mod tests {
         assert!(r.contains("Moteur libmpv : chargé"));
         assert!(r.contains("d3d11va"));
         assert!(r.contains("Média ouvert : oui"));
+        assert!(r.contains("Veille inhibée : écran et système gardés éveillés"));
         assert!(r.contains("24.0 img/s"), "mesures présentes : {r}");
     }
 
@@ -193,6 +216,7 @@ mod tests {
         assert!(r.contains("libmpv engine: NOT loaded"));
         assert!(r.contains("hwdec-current): unknown"));
         assert!(r.contains("Media open: no"));
+        assert!(r.contains("Wake request: display and system kept awake"));
     }
 
     #[test]
@@ -217,7 +241,7 @@ mod tests {
         assert!(r.contains("Diagnostic Pandia ?"));
         assert!(r.contains("Copie : inconnu"));
         assert!(!r.contains("no\ninjecte"));
-        assert_eq!(r.lines().count(), 9);
+        assert_eq!(r.lines().count(), 10);
     }
     #[test]
     fn hwdec_hors_liste_devient_autre_sans_fuite() {

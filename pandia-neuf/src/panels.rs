@@ -1420,6 +1420,7 @@ impl Preferences {
                     bool_field("general.resume_playback", "Reprendre la lecture où elle s'était arrêtée", true),
                     bool_field("general.quit_after_playback", "Quitter après la fin de la lecture", false),
                     bool_field("general.remember_volume", "Mémoriser le volume entre les lectures", true),
+                    bool_field("general.prevent_sleep", "Empêcher la veille pendant la lecture", true),
                 ]),
                 section("Fichiers", vec![
                     bool_field("general.record_history", "Enregistrer l'historique de lecture", true),
@@ -2880,11 +2881,14 @@ mod tests {
     fn prefs_roundtrip() {
         let mut a = Preferences::new();
         a.field_mut("interface.animations").unwrap().set_bool(false);
+        a.field_mut("general.prevent_sleep").unwrap().set_bool(false);
         a.field_mut("interface.sidebar_width").unwrap().set_number(420.0);
         a.field_mut("general.screenshot_folder").unwrap().set_text("D:\\Mes captures = été\nligne2");
         let mut b = Preferences::new();
         b.deserialize(&a.serialize());
         assert_eq!(b.field("interface.animations").unwrap().as_bool(), Some(false));
+        assert_eq!(b.field("general.prevent_sleep").unwrap().as_bool(), Some(false),
+            "réglage veille persisté");
         assert_eq!(b.field("interface.sidebar_width").unwrap().as_number(), Some(420.0));
         assert_eq!(b.field("general.screenshot_folder").unwrap().as_text(), Some("D:\\Mes captures = été\nligne2"));
         let mut c = Preferences::new();

@@ -1622,7 +1622,7 @@ mod tests {
         // Double-clic sur un .m3u (association Windows) ou
         // transmission à l'instance en cours : la liste se
         // déplie à sa place, chemins relatifs résolus
-        // depuis son dossier, absent écarté.
+        // depuis son dossier, absent gardé grisé.
         let dir = std::env::temp_dir().join(format!(
             "pandia-neuf-playlist-transmise-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1641,14 +1641,19 @@ mod tests {
             items.iter().map(|i| i.path.clone()).collect();
         assert_eq!(paths, vec![
             dir.join("ep1.mkv").to_string_lossy().into_owned(),
+            dir.join("absent.mkv").to_string_lossy().into_owned(),
             dir.join("ep2.mkv").to_string_lossy().into_owned(),
         ]);
         // Titres et durées de la liste transmis avec les
-        // médias, double-clic comme réception du canal.
+        // médias, double-clic comme réception du canal ;
+        // seul l'absent est marqué grisé.
         assert_eq!(items[0].title.as_deref(), Some("Épisode un"));
         assert_eq!(items[0].duration_secs, Some(3723.0));
-        assert_eq!(items[1].title.as_deref(), Some("Épisode deux"));
-        assert_eq!(items[1].duration_secs, None);
+        assert!(!items[0].missing);
+        assert!(items[1].missing);
+        assert_eq!(items[2].title.as_deref(), Some("Épisode deux"));
+        assert_eq!(items[2].duration_secs, None);
+        assert!(!items[2].missing);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1663,6 +1668,7 @@ mod tests {
                 path: r"D:\Films\ep1.mkv".into(),
                 title: Some("Épisode un".into()),
                 duration_secs: Some(3723.0),
+                missing: false,
             },
             launch::LaunchItem::new(r"D:\Films\ep9.mkv"),
         ];

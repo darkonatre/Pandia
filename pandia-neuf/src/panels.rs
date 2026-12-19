@@ -30,6 +30,11 @@ pub struct PlaylistItem {
     pub title: String,
     /// Durée en secondes, `None` si inconnue (pas encore sondée).
     pub duration_secs: Option<f64>,
+    /// Fichier local absent (import de liste, disparition
+    /// depuis l'ajout) : entrée gardée visible grisée
+    /// façon IINA, non lisible, retirable. Une adresse
+    /// réseau n'est jamais marquée absente.
+    pub missing: bool,
 }
 
 impl PlaylistItem {
@@ -48,7 +53,7 @@ impl PlaylistItem {
             title
         };
         let duration_secs = duration_secs.filter(|d| d.is_finite() && *d >= 0.0);
-        Self { path, title, duration_secs }
+        Self { path, title, duration_secs, missing: false }
     }
 }
 
@@ -167,6 +172,29 @@ impl Playlist {
         self.current.and_then(|i| self.items.get(i))
     }
 
+    /// Drapeaux d'absence dans l'ordre, pour la logique
+    /// pure de navigation (`playlist_ops::step_order`).
+    pub fn missing_flags(&self) -> Vec<bool> {
+        self.items.iter().map(|i| i.missing).collect()
+    }
+
+    /// Nombre d'entrées absentes grisées.
+    pub fn missing_count(&self) -> usize {
+        self.items.iter().filter(|i| i.missing).count()
+    }
+
+    /// Met à jour l'état d'absence d'une entrée
+    /// (revérification d'existence). `false` hors limites.
+    pub fn set_missing(&mut self, index: usize, missing: bool) -> bool {
+        match self.items.get_mut(index) {
+            Some(item) => {
+                item.missing = missing;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Désigne l'élément courant. `false` si l'index est hors limites.
     pub fn set_current(&mut self, index: usize) -> bool {
         if index < self.items.len() {
@@ -251,6 +279,10 @@ impl Playlist {
             if existing.duration_secs.is_none() {
                 existing.duration_secs = item.duration_secs;
             }
+            // L'état d'absence le plus frais gagne :
+            // réimport après restauration dégrise,
+            // réimport après disparition grise.
+            existing.missing = item.missing;
             return (index, false);
         }
         let index = self.items.len();
@@ -3177,3 +3209,36 @@ mod tests {
         assert_eq!(pl.items()[0].title, "Titre Injecté");
     }
 }
+    #[test]
+    fn playlist_absente_grisee_et_reimport() {
+        let mut pl = Playlist::new();
+        let mut absent = PlaylistItem::new(
+            "/films/absent.mkv", "Absent mais titré", Some(60.0));
+        absent.missing = true;
+        pl.add(PlaylistItem::new("/films/ep1.mkv", "ep1", None));
+        pl.add(absent);
+        assert_eq!(pl.missing_count(), 1);
+        assert_eq!(pl.missing_flags(), vec![false, true]);
+        // Réimport après restauration : dégrisé, titre
+        // premier gardé, pas de doublon.
+        let (index, added) = pl.add_or_enrich(PlaylistItem::new(
+            "/FILMS/ABSENT.MKV", "Autre titre", None));
+        assert_eq!((index, added), (1, false));
+        assert!(!pl.items()[1].missing);
+        assert_eq!(pl.items()[1].title, "Absent mais titré");
+        // Réimport après disparition : regrisé.
+        let mut redisparu = PlaylistItem::new(
+            "/films/absent.mkv", "Absent mais titré", None);
+        redisparu.missing = true;
+        pl.add_or_enrich(redisparu);
+        assert!(pl.items()[1].missing);
+        // set_missing borné.
+        assert!(pl.set_missing(1, false));
+        assert!(!pl.items()[1].missing);
+        assert!(!pl.set_missing(9, true));
+        // Retrait de l'absente : seule l'entrée part.
+        let removed = pl.remove(1).expect("entrée présente");
+        assert_eq!(removed.title, "Absent mais titré");
+        assert_eq!(pl.len(), 1);
+    }
+

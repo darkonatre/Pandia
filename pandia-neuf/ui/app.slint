@@ -36,6 +36,11 @@ export struct PanelRow {
     checked: bool,
     header: bool,
     enabled: bool,
+    // Entrée playlist absente façon IINA : ligne grisée,
+    // non lisible, mais toujours cliquable (notice),
+    // déplaçable et retirable ; la description
+    // accessible dit l'absence à Narrator.
+    missing: bool,
 }
 
 // Une ligne de l'inspecteur fichier (inspector.rs) :
@@ -2287,7 +2292,8 @@ export component App inherits Window {
                                width: parent.width - (root.playlist-mode ? 104px : root.history-mode ? 44px : 20px);
                                text: item.label;
                                font-size: 12px;
-                               color: root.playlist-dragging && i == root.playlist-drag-from ? #ffffff66 : white;
+                               color: root.playlist-dragging && i == root.playlist-drag-from ? #ffffff66
+                                   : item.missing ? #ffffff59 : white;
                                vertical-alignment: center; overflow: elide; }
                         pi-touch := TouchArea {
                             accessible-role: list-item;

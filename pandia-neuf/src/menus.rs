@@ -148,6 +148,11 @@ pub struct MenuContext {
     /// quoi qu'ait fourni l'appelant (libmpv, historique, playlist).
     pub recent_labels: Vec<Option<String>>,
     pub playlist_labels: Vec<Option<String>>,
+    /// Entrées playlist absentes grisées façon IINA,
+    /// alignées sur `playlist_labels` : grisées dans le
+    /// sous-menu Liste de lecture, mention
+    /// « introuvable », jamais activables.
+    pub playlist_missing: Vec<bool>,
     pub chapter_labels: Vec<Option<String>>,
     pub video_track_labels: Vec<Option<String>>,
     pub audio_track_labels: Vec<Option<String>>,
@@ -225,6 +230,7 @@ impl Default for MenuContext {
             subtitle_track_count: 0,
             recent_labels: Vec::new(),
             playlist_labels: Vec::new(),
+            playlist_missing: Vec::new(),
             chapter_labels: Vec::new(),
             video_track_labels: Vec::new(),
             audio_track_labels: Vec::new(),
@@ -725,6 +731,24 @@ fn numbered(
     current: Option<usize>,
     labels: &[Option<String>],
 ) -> Vec<MenuItem> {
+    numbered_disabled(
+        id_prefix, label_prefix, empty_label, count,
+        current, labels, &[])
+}
+
+/// Même sous-menu numéroté, avec entrées grisées
+/// (absentes de la playlist) : libellé suffixé
+/// « (introuvable) », jamais activable, coche du
+/// courant conservée si c'est lui qui a disparu.
+fn numbered_disabled(
+    id_prefix: &str,
+    label_prefix: &str,
+    empty_label: &str,
+    count: usize,
+    current: Option<usize>,
+    labels: &[Option<String>],
+    disabled: &[bool],
+) -> Vec<MenuItem> {
     if count == 0 {
         return vec![MenuItem::new(&format!("{id_prefix}.aucun"), empty_label).enabled(false)];
     }
@@ -762,7 +786,14 @@ fn numbered(
             } else {
                 base.clone()
             };
+            let absent = disabled.get(index).copied().unwrap_or(false);
+            let label = if absent {
+                format!("{label} (introuvable)")
+            } else {
+                label
+            };
             MenuItem::new(&format!("{id_prefix}.{}", index + 1), label)
+                .enabled(!absent)
                 .checked(current == Some(index))
         })
         .collect()
@@ -1048,13 +1079,14 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
             .checked(ctx.loop_playlist),
             MenuItem::new("lecture.playlist", "Liste de lecture")
                 .enabled(ctx.playlist_count > 0)
-                .submenu(numbered(
+                .submenu(numbered_disabled(
                     "lecture.playlist",
                     "Élément",
                     "Aucun élément",
                     ctx.playlist_count,
                     ctx.current_playlist_index,
                     &ctx.playlist_labels,
+                    &ctx.playlist_missing,
                 )),
             MenuItem::separator("lecture.sep.6"),
             MenuItem::new("lecture.fichier_suivant", "Fichier suivant")
@@ -1872,6 +1904,29 @@ mod tests {
         }
         // Une action simple n'a pas de coche.
         assert_eq!(item(&menus, "fichier.ouvrir").checked, None);
+    }
+
+    #[test]
+    fn sous_menu_playlist_absente_grisee() {
+        let mut ctx = media_ctx();
+        ctx.playlist_labels = vec![
+            Some("Épisode 1".into()),
+            Some("Épisode 2".into()),
+            Some("Épisode 3".into()),
+        ];
+        ctx.playlist_missing = vec![false, true, false];
+        ctx.current_playlist_index = Some(0);
+        let menus = build_menus(&ctx);
+        let liste = item(&menus, "lecture.playlist");
+        assert_eq!(liste.submenu.len(), 3);
+        assert!(liste.submenu[0].enabled);
+        assert_eq!(liste.submenu[0].checked, Some(true));
+        // Absente : grisée, mention explicite, pas de coche.
+        assert!(!liste.submenu[1].enabled);
+        assert_eq!(
+            liste.submenu[1].label, "Épisode 2 (introuvable)");
+        assert_eq!(liste.submenu[1].checked, Some(false));
+        assert!(liste.submenu[2].enabled);
     }
 
     #[test]

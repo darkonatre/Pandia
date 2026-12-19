@@ -746,6 +746,7 @@ mod menu_registry_tests {
             subtitle_encoding: SubtitleEncoding::Utf8,
             recent_labels: vec![Some("Film récent".into()), None, None],
             playlist_labels: vec![Some("Épisode 1".into()), None, None],
+            playlist_missing: vec![false, true, false],
             chapter_labels: vec![Some("Ouverture".into()), None, None, None],
             video_track_labels: vec![Some("HEVC".into()), None],
             audio_track_labels: vec![Some("Français".into()), Some("Anglais".into())],

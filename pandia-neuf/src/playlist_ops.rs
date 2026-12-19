@@ -257,6 +257,90 @@ impl PlaylistAction {
     }
 }
 
+/// Ordre des candidats pour « suivant »/« précédent »
+/// en sautant les entrées absentes grisées façon IINA :
+/// depuis `current` dans le sens demandé, sans le
+/// courant lui-même, sauf rebouclage complet (`wrap`,
+/// boucle liste) où le courant revient en dernier —
+/// seul élément lisible, « suivant » le relit comme
+/// libmpv rebouclant. Sans courant : depuis le début
+/// (suivant) ou la fin (précédent). L'appelant
+/// revérifie l'existence de chaque candidat dans cet
+/// ordre et s'arrête au premier présent : le nombre
+/// d'absents sautés est le rang du gagnant.
+pub fn step_order(
+    len: usize,
+    current: Option<usize>,
+    forward: bool,
+    wrap: bool,
+) -> Vec<usize> {
+    if len == 0 {
+        return Vec::new();
+    }
+    let current = current.filter(|i| *i < len);
+    let mut order: Vec<usize> = Vec::with_capacity(len);
+    match (current, forward) {
+        (Some(cur), true) => {
+            order.extend(cur + 1..len);
+            if wrap {
+                order.extend(0..=cur);
+            }
+        }
+        (Some(cur), false) => {
+            order.extend((0..cur).rev());
+            if wrap {
+                order.extend((cur..len).rev());
+            }
+        }
+        (None, true) => order.extend(0..len),
+        (None, false) => order.extend((0..len).rev()),
+    }
+    order
+}
+
+/// Premier élément lisible (non absent), s'il existe.
+pub fn first_playable(missing: &[bool]) -> Option<usize> {
+    missing.iter().position(|m| !m)
+}
+
+/// Notice du clic sur une entrée absente grisée : le
+/// titre, le fait, et la sortie possible (retirer),
+/// jamais un silence ni un crash.
+pub fn missing_click_notice(title: &str) -> String {
+    format!(
+        "Fichier introuvable : {title} — entrée grisée, \
+         non lisible, retirable de la liste (✕)")
+}
+
+/// Notice des entrées absentes sautées pendant un
+/// suivant/précédent ou un enchaînement de fin.
+pub fn skipped_missing_notice(skipped: usize) -> String {
+    if skipped == 1 {
+        "1 entrée introuvable sautée (grisée dans la playlist)"
+            .to_string()
+    } else {
+        format!(
+            "{skipped} entrées introuvables sautées \
+             (grisées dans la playlist)")
+    }
+}
+
+/// Notice d'ouverture quand rien n'est lisible : les
+/// entrées absentes sont quand même dans la playlist,
+/// grisées et retirables, rien n'a été supprimé.
+pub fn no_playable_notice(missing: usize) -> String {
+    if missing == 1 {
+        "Aucun fichier lisible : 1 entrée introuvable \
+         grisée dans la playlist, retirable (✕)"
+            .to_string()
+    } else {
+        format!(
+            "Aucun fichier lisible : {missing} entrées \
+             introuvables grisées dans la playlist, \
+             retirables (✕)")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -577,6 +661,75 @@ mod tests {
         // implémentation des actions pour le glisser.
         assert_eq!(main.matches("handle_playlist_action").count(), 3,
             "gestionnaire playlist partagé entre les deux callbacks");
+    }
+
+    #[test]
+    fn step_order_saute_les_absents() {
+        // Suivant sans rebouclage : après le courant,
+        // jamais avant, jamais le courant.
+        assert_eq!(step_order(5, Some(1), true, false), [2, 3, 4]);
+        assert_eq!(step_order(5, Some(4), true, false), Vec::<usize>::new());
+        // Boucle liste : rebouclage complet, courant en
+        // dernier (seul lisible = relecture).
+        assert_eq!(step_order(5, Some(3), true, true), [4, 0, 1, 2, 3]);
+        assert_eq!(step_order(1, Some(0), true, true), [0]);
+        assert_eq!(step_order(1, Some(0), true, false), Vec::<usize>::new());
+        // Précédent symétrique.
+        assert_eq!(step_order(5, Some(3), false, false), [2, 1, 0]);
+        assert_eq!(step_order(5, Some(1), false, true), [0, 4, 3, 2, 1]);
+        assert_eq!(step_order(5, Some(0), false, false), Vec::<usize>::new());
+        // Sans courant : début en suivant, fin en précédent.
+        assert_eq!(step_order(3, None, true, false), [0, 1, 2]);
+        assert_eq!(step_order(3, None, false, false), [2, 1, 0]);
+        // Courant hors limites traité comme aucun courant,
+        // liste vide = aucun candidat.
+        assert_eq!(step_order(3, Some(9), true, false), [0, 1, 2]);
+        assert_eq!(step_order(0, None, true, true), Vec::<usize>::new());
+        // Premier lisible.
+        assert_eq!(first_playable(&[true, true, false]), Some(2));
+        assert_eq!(first_playable(&[true, true]), None);
+        assert_eq!(first_playable(&[]), None);
+    }
+
+    #[test]
+    fn notices_absents_claires() {
+        assert!(missing_click_notice("Épisode 2")
+            .contains("Fichier introuvable : Épisode 2"));
+        assert!(missing_click_notice("Épisode 2")
+            .contains("retirable"));
+        assert!(skipped_missing_notice(1).starts_with("1 entrée"));
+        assert!(skipped_missing_notice(3).starts_with("3 entrées"));
+        assert!(no_playable_notice(1).contains("1 entrée introuvable"));
+        assert!(no_playable_notice(2).contains("2 entrées"));
+        assert!(no_playable_notice(2).contains("grisées"));
+    }
+
+    #[test]
+    fn garde_absents_grises_cablage() {
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        // Ligne grisée, champ porté par PanelRow.
+        assert!(ui.contains("missing: bool,"));
+        assert!(ui.contains("item.missing ? #ffffff59 : white;"));
+        // Aucun envoi libmpv aveugle sur le suivant : les
+        // commandes playlist-next/prev ont disparu du
+        // code (seuls les commentaires les nomment).
+        assert!(!main.contains("\"playlist-next\""));
+        assert!(!main.contains("\"playlist-prev\""));
+        for requis in [
+            "fn find_step_target(",
+            "fn play_playlist_step(",
+            "fn recheck_missing_flags(",
+            "missing_click_notice(",
+            "skipped_missing_notice(",
+            "no_playable_notice(",
+            "row.missing = it.missing;",
+            "entry.missing = item.missing;",
+            "playlist_missing,",
+        ] {
+            assert!(main.contains(requis),
+                "câblage absents absent : {requis}");
+        }
     }
 
     #[test]

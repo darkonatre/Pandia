@@ -309,6 +309,7 @@ fn panel_row(label: String, accessible_label: String,
         description: description.into(),
         value: value.into(),
         kind, checkable, checked, header, enabled,
+        missing: false,
     }
 }
 
@@ -1469,6 +1470,140 @@ fn playlist_paths(pl: &Playlist) -> Vec<String> {
         .collect()
 }
 
+/// Revérifie les entrées déjà grisées à l'affichage :
+/// fichier restauré = dégrisé sans attendre le clic.
+/// Volontairement borné — entrées grisées seulement,
+/// 100 vérifications max, UNC sauté : revérifier 500
+/// fichiers sur un NAS muet figerait la sidebar (même
+/// prudence que la file d'attente). Une disparition
+/// depuis l'ajout est détectée au clic, au
+/// suivant/précédent et au retrait, qui revérifient
+/// toujours, UNC compris. Une adresse réseau n'est
+/// jamais absente.
+fn recheck_missing_flags(pl: &mut Playlist) {
+    let mut checked = 0usize;
+    for i in 0..pl.len() {
+        if checked >= 100 {
+            break;
+        }
+        if !pl.items()[i].missing {
+            continue;
+        }
+        let path = pl.items()[i].path.to_string_lossy().into_owned();
+        if pandia_neuf::launch::is_stream_url(&path)
+            || pandia_neuf::launch::is_unc_path(&path)
+        {
+            continue;
+        }
+        checked += 1;
+        let missing = !std::path::Path::new(&path).is_file();
+        pl.set_missing(i, missing);
+    }
+}
+
+/// Cible d'un suivant/précédent en sautant les absents :
+/// candidats dans l'ordre pur `step_order`, existence
+/// revérifiée un par un (UNC compris, geste explicite)
+/// et drapeaux mis à jour au passage — un fichier
+/// disparu depuis l'import est grisé et sauté, jamais
+/// envoyé à libmpv. Rend (cible, absents sautés) ;
+/// sans cible, les sautés comptent tous les absents
+/// rencontrés dans la direction.
+fn find_step_target(
+    pl: &mut Playlist,
+    forward: bool,
+    wrap: bool,
+) -> (Option<usize>, usize) {
+    let order = pandia_neuf::playlist_ops::step_order(
+        pl.len(), pl.current_index(), forward, wrap);
+    let mut skipped = 0usize;
+    for index in order {
+        let path = pl.items()[index]
+            .path.to_string_lossy().into_owned();
+        let missing = pandia_neuf::launch::is_local_missing(
+            &path, |p| std::path::Path::new(p).is_file());
+        pl.set_missing(index, missing);
+        if missing {
+            skipped += 1;
+        } else {
+            return (Some(index), skipped);
+        }
+    }
+    (None, skipped)
+}
+
+/// Suivant/précédent manuel (menu, raccourci, touches
+/// média) : saute les entrées absentes grisées façon
+/// IINA au lieu du `playlist-next` libmpv qui tenterait
+/// le fichier disparu et fermerait la lecture sur
+/// erreur. Rebouclage seulement en boucle liste, comme
+/// libmpv. Aucun lisible dans la direction = notice
+/// claire, lecture en cours inchangée.
+fn play_playlist_step(
+    app: &App,
+    player: &Rc<RefCell<Option<Mpv>>>,
+    playlist: &Rc<RefCell<Playlist>>,
+    forward: bool,
+) {
+    let (target, skipped, current) = {
+        let mut pl = playlist.borrow_mut();
+        let wrap = pl.loop_mode()
+            == pandia_neuf::panels::LoopMode::Playlist;
+        let current = pl.current_index();
+        let (target, skipped) =
+            find_step_target(&mut pl, forward, wrap);
+        (target, skipped, current)
+    };
+    match target {
+        Some(index) => {
+            let rc = match player.borrow().as_ref() {
+                Some(m) => {
+                    // Seul lisible en boucle liste : relire
+                    // le courant depuis le début plutôt que
+                    // dépendre d'un play-index sur lui-même.
+                    let rc = if current == Some(index) {
+                        m.command(&["seek", "0", "absolute"])
+                    } else {
+                        m.command(&[
+                            "playlist-play-index",
+                            &format!("{index}"),
+                        ])
+                    };
+                    if rc >= 0 {
+                        m.set_flag("pause", false);
+                    }
+                    rc
+                }
+                None => -1,
+            };
+            if rc < 0 {
+                app.set_notice(
+                    "Lecture de cet élément impossible".into());
+            } else {
+                playlist.borrow_mut().set_current(index);
+                if skipped > 0 {
+                    app.set_notice(
+                        pandia_neuf::playlist_ops::skipped_missing_notice(
+                            skipped).into());
+                }
+            }
+        }
+        None => {
+            app.set_notice(if skipped > 0 {
+                format!(
+                    "Aucun élément lisible {} : {}",
+                    if forward { "après" } else { "avant" },
+                    pandia_neuf::playlist_ops::skipped_missing_notice(
+                        skipped))
+            } else if forward {
+                "Fin de la liste : aucun élément après".into()
+            } else {
+                "Début de la liste : aucun élément avant".into()
+            }.into());
+        }
+    }
+}
+
 /// Chemins réels de la playlist libmpv, dans l'ordre.
 /// `None` si illisible ou aberrante (borne anti-gel) :
 /// l'appelant refuse alors de toucher à quoi que ce soit
@@ -1667,11 +1802,15 @@ fn sync_playlist_reorder(
 
 /// Retire un élément de la playlist libmpv, relecture de
 /// contrôle à la clé. Cas de l'élément en cours pendant
-/// la lecture : suivant présent = `playlist-remove
-/// current` (libmpv enchaîne, pause restaurée) ; dernier
-/// élément = reconstruction jouant le précédent ; seul
-/// élément = arrêt puis retrait. Hors lecture, retrait
-/// par indice sans rien lancer.
+/// la lecture : `play_after` est l'indice cible du
+/// prochain lisible (absents grisés sautés, calculé par
+/// l'appelant existence revérifiée) ; suivant immédiat
+/// lisible = `playlist-remove current` (libmpv
+/// enchaîne, pause restaurée) ; sinon reconstruction
+/// jouant `play_after`, ou aucun courant si plus rien
+/// n'est lisible (liste conservée grisée) ; seul élément
+/// = arrêt puis retrait. Hors lecture, retrait par
+/// indice sans rien lancer.
 fn sync_playlist_removal(
     player: &Rc<RefCell<Option<Mpv>>>,
     before: &[String],
@@ -1680,6 +1819,7 @@ fn sync_playlist_removal(
     current: Option<usize>,
     has_media: bool,
     paused: bool,
+    play_after: Option<usize>,
 ) -> PlaylistSync {
     {
         let player_ref = player.borrow();
@@ -1709,7 +1849,8 @@ fn sync_playlist_removal(
                 ExpectedCurrent::Exact(None));
         }
         if has_media && current == Some(remove_index) {
-            if remove_index + 1 < before.len() {
+            if play_after == Some(remove_index)
+                && remove_index + 1 < before.len() {
                 // Pause forcée pendant le retrait pour ne
                 // pas laisser partir le suivant en pleine
                 // pause demandée, puis état restauré.
@@ -1726,8 +1867,10 @@ fn sync_playlist_removal(
                     ExpectedCurrent::Exact(current),
                     ExpectedCurrent::Exact(Some(remove_index)));
             }
-            // Dernier élément en cours : reconstruction
-            // ci-dessous, emprunt relâché avant l'appel.
+            // Suivant absent(s) à sauter, précédent à
+            // reprendre ou plus rien de lisible :
+            // reconstruction ci-dessous, emprunt relâché
+            // avant l'appel.
         } else {
             m.command(&["playlist-remove", &remove_index.to_string()]);
             let after = current.map(|cur| {
@@ -1739,18 +1882,19 @@ fn sync_playlist_removal(
                 ExpectedCurrent::for_state(has_media, after));
         }
     }
-    // Dernier élément en cours retiré, il reste des
-    // éléments avant : jouer le nouveau dernier, pause
-    // respectée, miroir reconstruit par le chemin déjà
-    // prouvé de la corbeille.
-    match rebuild_mpv_playlist(player, target, Some(target.len() - 1), paused) {
+    // Élément en cours retiré sans enchaînement direct
+    // possible : jouer le prochain lisible calculé
+    // (ou rien), pause respectée, miroir reconstruit
+    // par le chemin déjà prouvé de la corbeille. Les
+    // absents restent dans le miroir, grisés.
+    match rebuild_mpv_playlist(player, target, play_after, paused) {
         Ok(()) => {
             let player_ref = player.borrow();
             match player_ref.as_ref() {
                 Some(m) => verify_playlist_after(
                     m, before, target,
                     ExpectedCurrent::Exact(current),
-                    ExpectedCurrent::Exact(Some(target.len() - 1))),
+                    ExpectedCurrent::Exact(play_after)),
                 None => PlaylistSync::Applied,
             }
         }
@@ -3024,7 +3168,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut music_transitions: Vec<pandia_neuf::music_mode::Transition> =
                 Vec::new();
             let mut resume_seek: Option<f64> = None;
-            let mut playlist_next = false;
+            let mut playlist_next: Option<usize> = None;
             let mut dropped_subtitles: Vec<String> = Vec::new();
             let mut audio_refresh_pending = false;
             let mut quit = false;
@@ -3118,16 +3262,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 // (loadfile replace) et effacerait
                                 // une reprise légitime. Identité +
                                 // péremption (resume.rs) tranchent.
-                                let (cur, len) = {
-                                    let pl = playlist_timer.borrow();
-                                    (pl.current_index(), pl.len())
+                                // Enchaînement en sautant les
+                                // absents grisés façon IINA :
+                                // jamais `playlist-next` libmpv
+                                // sur un fichier disparu (erreur
+                                // = retour accueil). Rebouclage
+                                // seulement en boucle liste.
+                                let (target, skipped) = {
+                                    let mut pl =
+                                        playlist_timer.borrow_mut();
+                                    let wrap = pl.loop_mode()
+                                        == pandia_neuf::panels::LoopMode::Playlist;
+                                    find_step_target(
+                                        &mut pl, true, wrap)
                                 };
-                                if cur.is_some_and(|i| i + 1 < len) {
-                                    playlist_next = true;
+                                if let Some(index) = target {
+                                    playlist_next = Some(index);
+                                    if skipped > 0 {
+                                        // Notice prioritaire du
+                                        // prochain FileLoaded,
+                                        // sinon il l'effacerait.
+                                        let mut pending =
+                                            notice_timer.borrow_mut();
+                                        if pending.is_none() {
+                                            *pending = Some(
+                                                pandia_neuf::playlist_ops::skipped_missing_notice(
+                                                    skipped));
+                                        }
+                                    }
                                 } else if pref_bool(&prefs_timer.borrow(),
                                         "general.quit_after_playback", false) {
                                     quit = true;
-                                } else { state.borrow_mut().paused = true; }
+                                } else {
+                                    state.borrow_mut().paused = true;
+                                    if skipped > 0 {
+                                        notice = Some(format!(
+                                            "Fin de la liste : {}",
+                                            pandia_neuf::playlist_ops::skipped_missing_notice(
+                                                skipped)));
+                                    }
+                                }
                             }
                             EndFileReason::Redirect => {}
                             _ => { state.borrow_mut().paused = true; }
@@ -3248,12 +3422,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 ) {
                                     return None;
                                 }
-                                let (count, current) = match target.kind {
+                                let (count, current, missing) =
+                                    match target.kind {
                                     pandia_neuf::context_menu::RowKind::Playlist => {
-                                        (playlist.len(), playlist.current_index())
+                                        (playlist.len(),
+                                         playlist.current_index(),
+                                         playlist.items()
+                                             .get(target.index)
+                                             .is_some_and(|i| i.missing))
                                     }
                                     pandia_neuf::context_menu::RowKind::History => {
-                                        (history.recents.len(), None)
+                                        (history.recents.len(), None, false)
                                     }
                                 };
                                 pandia_neuf::context_menu::row_menu(
@@ -3261,6 +3440,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     target.index,
                                     count,
                                     current,
+                                    missing,
                                 )
                             });
                             if let Some(row) = row {
@@ -3415,11 +3595,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     m.command(&["seek", &format!("{at}"), "absolute"]);
                 }
             }
-            if playlist_next {
+            if let Some(index) = playlist_next {
+                // Seul lisible en boucle liste : relecture
+                // depuis le début (seek), pas play-index
+                // sur l'élément déjà courant en fin.
+                let restart = playlist_timer.borrow()
+                    .current_index() == Some(index);
                 if let Some(m) = player_timer.borrow().as_ref() {
-                    m.command(&["playlist-next"]);
+                    if restart {
+                        m.command(&["seek", "0", "absolute"]);
+                    } else {
+                        m.command(&[
+                            "playlist-play-index",
+                            &format!("{index}"),
+                        ]);
+                    }
                     m.set_flag("pause", false);
                 }
+                playlist_timer.borrow_mut().set_current(index);
             }
             let interpolation_cut = state.borrow().interpolation_cut;
             if interpolation_cut && !interpolation_applied {
@@ -3950,6 +4143,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Rc::new(move |item: pandia_neuf::launch::LaunchItem| {
             let path = std::path::PathBuf::from(&item.path);
             let title = item.display_title();
+            // Fichier local absent (historique, récents,
+            // disparition depuis la sélection) : notice
+            // claire, rien d'autre ne bouge — ni lecture
+            // en cours, ni historique, ni élément courant.
+            // Les entrées absentes d'une liste passent par
+            // la file grisée, jamais par ici.
+            if pandia_neuf::launch::is_local_missing(
+                &item.path,
+                |p| std::path::Path::new(p).is_file())
+            {
+                if let Some(app) = weak.upgrade() {
+                    app.set_notice(
+                        pandia_neuf::playlist_ops::missing_click_notice(
+                            &title).into());
+                }
+                return;
+            }
             let key = path.to_string_lossy().into_owned();
             let (resume_enabled, record) = {
                 let pr = prefs_open.borrow();
@@ -4052,26 +4262,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // File d'attente façon IINA (ouverture multiple) : les
     // éléments suivants rejoignent la playlist et la playlist
-    // mpv en `append`, sans voler la lecture en cours. Doublons
-    // déjà en liste et fichiers locaux absents écartés.
+    // mpv en `append`, sans voler la lecture en cours.
+    // Doublons déjà en liste enrichis ; absents d'une liste
+    // gardés grisés, jamais écartés en silence.
     let queue_items: Rc<dyn Fn(Vec<pandia_neuf::launch::LaunchItem>)> = {
         let player = player.clone();
         let playlist_q = playlist.clone();
         let weak = app.as_weak();
         Rc::new(move |items: Vec<pandia_neuf::launch::LaunchItem>| {
             let mut queued = 0usize;
+            let mut queued_missing = 0usize;
             for item in items {
                 // Pas de vérification d'existence ici (thread
-                // interface, disque lent) : les appelants ont
-                // filtré, et mpv refuse proprement un append
-                // impossible, sans entrée fantôme affichée.
+                // interface, disque lent) : l'import a déjà
+                // marqué les absents (`missing`), et libmpv
+                // accepte un absent en playlist sans l'ouvrir
+                // — le miroir modèle/libmpv reste exact, la
+                // navigation saute les grisés avant tout
+                // envoi au lecteur.
                 let path = std::path::PathBuf::from(&item.path);
                 // Déjà en liste : pas de doublon mpv, mais le
                 // titre/durée annoncés enrichissent l'entrée
-                // si elle n'avait que le repli nom de fichier.
+                // si elle n'avait que le repli nom de fichier,
+                // et l'état d'absence le plus frais gagne.
                 if playlist_q.borrow().items().iter().any(|it| pandia_neuf::launch::dedup_key(&it.path.to_string_lossy()) == pandia_neuf::launch::dedup_key(&item.path)) {
-                    playlist_q.borrow_mut().add_or_enrich(PlaylistItem::new(
-                        path, item.display_title(), item.duration_secs));
+                    let mut entry = PlaylistItem::new(
+                        path, item.display_title(), item.duration_secs);
+                    entry.missing = item.missing;
+                    playlist_q.borrow_mut().add_or_enrich(entry);
                     continue;
                 }
                 // Sans lecteur, rien n'est mis en file ni compté.
@@ -4086,18 +4304,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if rc < 0 {
                     continue;
                 }
-                playlist_q.borrow_mut().add(PlaylistItem::new(
+                let mut entry = PlaylistItem::new(
                     path,
                     item.display_title(),
                     item.duration_secs,
-                ));
-                queued += 1;
+                );
+                entry.missing = item.missing;
+                if playlist_q.borrow_mut().add(entry) {
+                    queued += 1;
+                    if item.missing {
+                        queued_missing += 1;
+                    }
+                }
             }
             if queued > 0 {
                 if let Some(app) = weak.upgrade() {
-                    app.set_notice(
-                        format!("{queued} fichier(s) en file dans la playlist").into(),
-                    );
+                    app.set_notice(if queued_missing > 0 {
+                        format!(
+                            "{queued} fichier(s) en file dans la                              playlist, dont {queued_missing}                              introuvable(s) grisé(s)")
+                    } else {
+                        format!(
+                            "{queued} fichier(s) en file dans la playlist")
+                    }.into());
                 }
             }
         })
@@ -4192,12 +4420,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Point d'entrée unique d'une sélection portée
     // (dialogue, dépôt, lancement, instance unique) : le
-    // premier joue, les autres attendent en file, titres
-    // et durées annoncés suivent partout. Une adresse en
-    // tête passe par l'ouverture d'adresse, sauf si une
-    // saisie « nouvelle fenêtre » est en attente : jamais
-    // de fenêtre surprise pour un fichier déposé ou
-    // transmis (même garde que l'instance unique avant).
+    // premier lisible joue, les autres attendent en file
+    // dans l'ordre, titres et durées annoncés suivent
+    // partout. Les entrées absentes d'une liste façon
+    // IINA sont mises en file grisées à leur place,
+    // avant comme après le premier lisible, jamais
+    // jouées ni écartées. Existence revérifiée ici : un
+    // fichier disparu depuis l'import devient grisé, un
+    // restauré redevient lisible. Une adresse en tête
+    // des lisibles passe par l'ouverture d'adresse, sauf
+    // si une saisie « nouvelle fenêtre » est en attente :
+    // jamais de fenêtre surprise pour un fichier déposé
+    // ou transmis (même garde que l'instance unique).
     let open_launch_items: Rc<
         dyn Fn(Vec<pandia_neuf::launch::LaunchItem>),
     > = {
@@ -4205,19 +4439,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let open_url_item = open_url_item.clone();
         let queue_items = queue_items.clone();
         let url_new_window = url_new_window.clone();
+        let weak = app.as_weak();
         Rc::new(move |items: Vec<pandia_neuf::launch::LaunchItem>| {
-            if let Some((first, rest)) =
-                pandia_neuf::launch::split_first(items)
-            {
-                if pandia_neuf::launch::is_stream_url(&first.path)
-                    && !url_new_window.get()
-                {
-                    open_url_item(first);
-                } else {
-                    open_item(first);
-                }
-                queue_items(rest);
+            let mut items = items;
+            for item in &mut items {
+                item.missing =
+                    pandia_neuf::launch::is_local_missing(
+                        &item.path,
+                        |p| std::path::Path::new(p).is_file());
             }
+            let Some(first_playable) =
+                items.iter().position(|item| !item.missing)
+            else {
+                // Rien de lisible : tout part en file grisé,
+                // lecture en cours inchangée, notice claire.
+                let missing = items.len();
+                if missing > 0 {
+                    queue_items(items);
+                    if let Some(app) = weak.upgrade() {
+                        app.set_notice(
+                            pandia_neuf::playlist_ops::no_playable_notice(
+                                missing).into());
+                    }
+                }
+                return;
+            };
+            let rest = items.split_off(first_playable + 1);
+            let mut head = items;
+            let first = head.pop().expect("premier lisible présent");
+            // Absents avant le premier lisible : en file
+            // d'abord, l'ordre affiché reste celui de la
+            // liste d'origine.
+            if !head.is_empty() {
+                queue_items(head);
+            }
+            if pandia_neuf::launch::is_stream_url(&first.path)
+                && !url_new_window.get()
+            {
+                open_url_item(first);
+            } else {
+                open_item(first);
+            }
+            queue_items(rest);
         })
     };
 
@@ -4457,6 +4720,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                  format!("Début à {at}"), at)
                          }).collect())
                     } else {
+                        // Entrées grisées revérifiées à
+                        // l'affichage : restauré = dégrisé
+                        // (borné, voir recheck_missing_flags).
+                        recheck_missing_flags(
+                            &mut playlist.borrow_mut());
                         let pl = playlist.borrow();
                         ("Playlist et chapitres", vec!["Playlist".into(), "Chapitres".into()],
                          pl.items().iter().enumerate().map(|(i,it)| {
@@ -4468,7 +4736,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                              let duration = it.duration_secs
                                  .filter(|d| *d > 0.0)
                                  .map(pandia_neuf::fmt_time);
-                             panel_action(
+                             let mut row = panel_action(
                                  match &duration {
                                      Some(d) => format!(
                                          "{}{}. {} · {d}",
@@ -4480,20 +4748,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                          i+1, it.title),
                                  },
                                  it.title.clone(),
-                                 match (current, &duration) {
-                                     (true, Some(d)) => format!(
+                                 // Absent : Narrator entend
+                                 // l'absence et la sortie,
+                                 // jamais un titre muet.
+                                 match (it.missing, current, &duration) {
+                                     (true, _, Some(d)) => format!(
+                                         "Fichier introuvable, \
+                                          non lisible, retirable \
+                                          de la liste, durée \
+                                          annoncée {d}"),
+                                     (true, _, None) =>
+                                         "Fichier introuvable, \
+                                          non lisible, retirable \
+                                          de la liste"
+                                             .into(),
+                                     (false, true, Some(d)) => format!(
                                          "En cours de lecture, durée {d}"),
-                                     (true, None) =>
+                                     (false, true, None) =>
                                          "En cours de lecture".into(),
-                                     (false, Some(d)) =>
+                                     (false, false, Some(d)) =>
                                          format!("Durée {d}"),
-                                     (false, None) => String::new(),
+                                     (false, false, None) =>
+                                         String::new(),
                                  },
                                  match &duration {
+                                     _ if it.missing =>
+                                         "Introuvable".into(),
                                      Some(d) => d.clone(),
                                      None if current => "En cours".into(),
                                      None => String::new(),
-                                 })
+                                 });
+                             row.missing = it.missing;
+                             row
                          }).collect())
                     }
                 }
@@ -4825,6 +5111,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut after_model = before_model.clone();
             let mut notice: Option<String> = None;
             let mut go_home = false;
+            // Plus rien de lisible après retrait du
+            // courant : accueil, mais sidebar conservée
+            // ouverte sur les entrées grisées restantes.
+            let mut go_home_keep_panel = false;
             let sync = match action {
                 PlaylistAction::MoveUp(i) => {
                     if i == 0 || i >= after_model.len() {
@@ -4898,11 +5188,65 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         after_model.clear_current();
                         go_home = has_media;
                     }
-                    notice = Some(format!(
-                        "Retiré de la liste : {} (fichier conservé)", item.title));
+                    // Retrait du courant en lecture : prochain
+                    // lisible en sautant les absents grisés
+                    // (existence revérifiée), sinon précédent
+                    // lisible, sinon accueil sidebar ouverte.
+                    // Jamais libmpv envoyé sur un absent.
+                    let mut play_after = None;
+                    if has_media && current == Some(i)
+                        && !after_model.is_empty()
+                    {
+                        let order: Vec<usize> =
+                            (i..after_model.len())
+                                .chain((0..i.min(after_model.len()))
+                                    .rev())
+                                .collect();
+                        for index in order {
+                            let path = after_model.items()[index]
+                                .path.to_string_lossy().into_owned();
+                            let missing =
+                                pandia_neuf::launch::is_local_missing(
+                                    &path,
+                                    |p| std::path::Path::new(p)
+                                        .is_file());
+                            after_model.set_missing(index, missing);
+                            if !missing {
+                                play_after = Some(index);
+                                break;
+                            }
+                        }
+                        match play_after {
+                            Some(index) => {
+                                after_model.set_current(index);
+                            }
+                            None => {
+                                after_model.clear_current();
+                                go_home_keep_panel = true;
+                            }
+                        }
+                    } else if !has_media
+                        && after_model.current_item()
+                            .is_some_and(|it| it.missing)
+                    {
+                        // Hors lecture, le courant ne doit pas
+                        // désigner une entrée grisée.
+                        after_model.clear_current();
+                    }
+                    notice = Some(if go_home_keep_panel {
+                        format!(
+                            "Retiré de la liste : {} (fichier \
+                             conservé) · aucun élément lisible \
+                             restant, entrées grisées conservées",
+                            item.title)
+                    } else {
+                        format!(
+                            "Retiré de la liste : {} (fichier conservé)",
+                            item.title)
+                    });
                     sync_playlist_removal(
                         &player, &before, &playlist_paths(&after_model),
-                        i, current, has_media, paused)
+                        i, current, has_media, paused, play_after)
                 }
                 PlaylistAction::ClearExceptCurrent => {
                     if before_model.current_item().is_none() {
@@ -4935,7 +5279,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // le nouveau fichier avant ses
                     // événements libmpv.
                     let film_changed = matches!(action, PlaylistAction::Remove(i)
-                        if has_media && current == Some(i) && !go_home);
+                        if has_media && current == Some(i)
+                            && !go_home && !go_home_keep_panel);
                     *playlist.borrow_mut() = after_model;
                     if film_changed {
                         let mut st = state.borrow_mut();
@@ -4945,13 +5290,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             st.title = title;
                         }
                     }
-                    if go_home {
+                    if go_home || go_home_keep_panel {
                         state.borrow_mut().close_media();
                         current_path.borrow_mut().clear();
                         app.set_has_media(false);
                         app.set_audio_only(false);
                         app.set_inspector_open(false);
-                        app.set_panel(0);
+                        if go_home {
+                            app.set_panel(0);
+                        }
                         let transition = music_playlist.borrow_mut().on_close();
                         apply_music_transition(
                             &app, &music_playlist, transition,
@@ -5136,8 +5483,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(app) = weak.upgrade() else { return };
             let (panel, tab, idx) = (app.get_panel(), app.get_panel_tab(), i.max(0) as usize);
             match (panel, tab) {
-                (1, 0) => { let path = { let mut pl=playlist.borrow_mut(); pl.set_current(idx); pl.items().get(idx).map(|it| it.path.clone()) };
-                            if let Some(p)=path { open_path(p); } }
+                (1, 0) => {
+                    // Entrée absente grisée façon IINA :
+                    // existence revérifiée au clic (restauré
+                    // = lecture normale), absent = notice
+                    // claire, courant et lecture inchangés,
+                    // jamais d'envoi à libmpv.
+                    let clicked = {
+                        let mut pl = playlist.borrow_mut();
+                        let item = pl.items().get(idx).cloned();
+                        if let Some(it) = &item {
+                            let missing =
+                                pandia_neuf::launch::is_local_missing(
+                                    &it.path.to_string_lossy(),
+                                    |p| std::path::Path::new(p)
+                                        .is_file());
+                            pl.set_missing(idx, missing);
+                        }
+                        item.map(|it| {
+                            let missing = pl.items()
+                                .get(idx).is_some_and(|i| i.missing);
+                            (it, missing)
+                        })
+                    };
+                    if let Some((it, missing)) = clicked {
+                        if missing {
+                            app.set_notice(
+                                pandia_neuf::playlist_ops::missing_click_notice(
+                                    &it.title).into());
+                        } else {
+                            playlist.borrow_mut().set_current(idx);
+                            open_path(it.path);
+                        }
+                    }
+                }
                 (1, _) => { let chapter=chapters.borrow().chapters().get(idx).cloned(); if let Some(c)=chapter {
                                 if let Some(m)=player.borrow().as_ref() { m.command(&["seek", &format!("{}", c.start_secs), "absolute"]); } } }
                 (2, 0) => { if idx==1 { let v=!app.get_animations_enabled(); app.set_animations_enabled(v);
@@ -5701,13 +6080,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let recent_labels: Vec<Option<String>> = history.borrow().recents.iter()
                 .map(|r| pandia_neuf::menus::media_menu_label(&r.path, Some(&r.title)))
                 .collect();
-            let (playlist_labels, playlist_count, current_playlist_index) = {
+            let (playlist_labels, playlist_missing,
+                 playlist_count, current_playlist_index) = {
+                // Entrées grisées revérifiées avant le
+                // menu : sous-menu Liste de lecture à jour.
+                recheck_missing_flags(&mut playlist.borrow_mut());
                 let pl = playlist.borrow();
                 let labels: Vec<Option<String>> = pl.items().iter()
                     .map(|it| pandia_neuf::menus::media_menu_label(
                         &it.path.to_string_lossy(), Some(&it.title)))
                     .collect();
-                (labels, pl.len(), pl.current_index())
+                (labels, pl.missing_flags(), pl.len(),
+                 pl.current_index())
             };
             let ctx = pandia_neuf::menus::MenuContext {
                 has_media: s_has_media, paused: s_paused, fullscreen: app.window().is_fullscreen(),
@@ -5737,7 +6121,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 playlist_count,
                 chapter_count: chapter_labels.len(),
                 video_track_count: vt, audio_track_count: at, subtitle_track_count: st,
-                recent_labels, playlist_labels, chapter_labels,
+                recent_labels, playlist_labels, playlist_missing,
+                chapter_labels,
                 video_track_labels: video_labels,
                 audio_track_labels: audio_labels,
                 subtitle_track_labels: sub_labels,
@@ -5800,13 +6185,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ) {
                         return None;
                     }
-                    let (count, current) = match target.kind {
+                    let (count, current, missing) = match target.kind {
                         pandia_neuf::context_menu::RowKind::Playlist => {
                             let pl = playlist.borrow();
-                            (pl.len(), pl.current_index())
+                            (pl.len(), pl.current_index(),
+                             pl.items().get(target.index)
+                                 .is_some_and(|i| i.missing))
                         }
                         pandia_neuf::context_menu::RowKind::History => {
-                            (history.borrow().recents.len(), None)
+                            (history.borrow().recents.len(), None, false)
                         }
                     };
                     pandia_neuf::context_menu::row_menu(
@@ -5814,6 +6201,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         target.index,
                         count,
                         current,
+                        missing,
                     )
                 });
                 let Some(row) = row else {
@@ -5933,13 +6321,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                             }
                             (DynamicMenuKind::Playlist, DynamicParam::Index(n)) => {
-                                playlist.borrow_mut().set_current(n - 1);
-                                let rc = cmd(&["playlist-play-index",
-                                               &format!("{}", n - 1)]);
-                                if rc < 0 {
-                                    app.set_notice("Lecture de cet élément impossible".into());
-                                } else if let Some(m) = player.borrow().as_ref() {
-                                    m.set_flag("pause", false);
+                                // Entrée absente grisée dans le
+                                // sous-menu, revérifiée au clic
+                                // (instantané périmé possible) :
+                                // notice, courant inchangé.
+                                let clicked = {
+                                    let mut pl = playlist.borrow_mut();
+                                    let item = pl.items()
+                                        .get(n - 1).cloned();
+                                    if let Some(it) = &item {
+                                        let missing =
+                                            pandia_neuf::launch::is_local_missing(
+                                                &it.path.to_string_lossy(),
+                                                |p| std::path::Path::new(p)
+                                                    .is_file());
+                                        pl.set_missing(n - 1, missing);
+                                    }
+                                    item.map(|it| {
+                                        let missing = pl.items()
+                                            .get(n - 1)
+                                            .is_some_and(|i| i.missing);
+                                        (it, missing)
+                                    })
+                                };
+                                match clicked {
+                                    Some((it, true)) => {
+                                        app.set_notice(
+                                            pandia_neuf::playlist_ops::missing_click_notice(
+                                                &it.title).into());
+                                    }
+                                    Some(_) => {
+                                        playlist.borrow_mut()
+                                            .set_current(n - 1);
+                                        let rc = cmd(&[
+                                            "playlist-play-index",
+                                            &format!("{}", n - 1)]);
+                                        if rc < 0 {
+                                            app.set_notice("Lecture de cet élément impossible".into());
+                                        } else if let Some(m) =
+                                            player.borrow().as_ref()
+                                        {
+                                            m.set_flag("pause", false);
+                                        }
+                                    }
+                                    None => app.set_notice(
+                                        "Entrée hors de la liste actuelle"
+                                            .into()),
                                 }
                             }
                             (DynamicMenuKind::Chapitre, DynamicParam::Index(n)) => {
@@ -6293,8 +6720,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "lecture.panneau_chapitres" => {
                         app.set_panel(1); app.set_panel_tab(1); refresh();
                     }
-                    "lecture.fichier_suivant" => { cmd(&["playlist-next"]); }
-                    "lecture.fichier_precedent" => { cmd(&["playlist-prev"]); }
+                    // Suivant/précédent sautent les absents
+                    // grisés, jamais playlist-next libmpv
+                    // sur un fichier disparu.
+                    "lecture.fichier_suivant" => {
+                        play_playlist_step(&app, &player, &playlist, true);
+                    }
+                    "lecture.fichier_precedent" => {
+                        play_playlist_step(&app, &player, &playlist, false);
+                    }
                     "lecture.chapitre_suivant" => { cmd(&["add", "chapter", "1"]); }
                     "lecture.chapitre_precedent" => { cmd(&["add", "chapter", "-1"]); }
                     // Vidéo
@@ -7395,7 +7829,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             // Succès vérifié : le fichier est prouvé absent du
             // disque. Nettoyage complet puis élément suivant
-            // ou accueil propre.
+            // lisible (absents grisés sautés, existence
+            // revérifiée) ou accueil propre.
+            let mut plan = plan;
+            if let Some(start) = plan.next_index {
+                let playable = (start..plan.remaining.len())
+                    .find(|&i| {
+                        !pandia_neuf::launch::is_local_missing(
+                            &plan.remaining[i],
+                            |p| std::path::Path::new(p).is_file())
+                    });
+                plan.next_index = playable;
+                plan.next_path =
+                    playable.map(|i| plan.remaining[i].clone());
+            }
             *pending_resume.borrow_mut() = None;
             *pending_drop_subtitles.borrow_mut() = (Vec::new(), None);
             let rebuild = rebuild_mpv_playlist(
@@ -7732,6 +8179,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let music_key = music_mode.clone();
         let always_on_top_key = always_on_top.clone();
         let aspect_lock_key = aspect_lock.clone();
+        let playlist_key = playlist.clone();
         app.on_key_event(move |key, ctrl, shift, alt, meta| {
             let Some(app) = weak_key.upgrade() else { return false };
             if meta {
@@ -7955,18 +8403,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "mute" => if let Some(m) = player.borrow().as_ref() {
                     m.command(&["cycle", "mute"]);
                 },
-                "prev" => if let Some(m) = player.borrow().as_ref() {
-                    m.command(&["playlist-prev"]);
-                },
+                "prev" => play_playlist_step(
+                    &app, &player, &playlist_key, false),
                 "chapter-next" => if let Some(m) = player.borrow().as_ref() {
                     m.command(&["add", "chapter", "1"]);
                 },
                 "chapter-prev" => if let Some(m) = player.borrow().as_ref() {
                     m.command(&["add", "chapter", "-1"]);
                 },
-                "next" => if let Some(m) = player.borrow().as_ref() {
-                    m.command(&["playlist-next"]);
-                },
+                "next" => play_playlist_step(
+                    &app, &player, &playlist_key, true),
                 "speed-up" | "speed-down" | "speed-reset" => {
                     if let Some(m) = player.borrow().as_ref() {
                         let cur = m.speed();

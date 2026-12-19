@@ -154,7 +154,11 @@ impl RowAction {
             Self::MoveDown => {
                 Some("Déjà en fin de liste : rien à descendre")
             }
-            Self::Play | Self::Remove => None,
+            // Lire n'est grisé que pour une entrée
+            // absente grisée façon IINA.
+            Self::Play => Some(
+                "Fichier introuvable : entrée grisée,                  non lisible, retirable de la liste"),
+            Self::Remove => None,
         }
     }
 }
@@ -178,14 +182,17 @@ fn row_item(
 }
 
 /// Menu contextuel d'une ligne playlist : Lire (coché si
-/// c'est l'élément en cours), Monter/Descendre grisés aux
-/// bornes comme les boutons au survol, Retirer de la liste
-/// (le fichier reste sur le disque, comme le ✕ existant).
+/// c'est l'élément en cours, grisé « introuvable » si le
+/// fichier est absent façon IINA), Monter/Descendre
+/// grisés aux bornes comme les boutons au survol, Retirer
+/// de la liste (le fichier reste sur le disque, comme le
+/// ✕ existant ; toujours actif, absent compris).
 /// `None` si la ligne n'existe pas : pas de menu mort.
 pub fn playlist_row_menu(
     index: usize,
     count: usize,
     current: Option<usize>,
+    missing: bool,
 ) -> Option<Menu> {
     if index >= count {
         return None;
@@ -196,8 +203,8 @@ pub fn playlist_row_menu(
         items: vec![
             row_item(
                 RowAction::Play,
-                "Lire",
-                true,
+                if missing { "Lire — introuvable" } else { "Lire" },
+                !missing,
                 Some(current == Some(index)),
             ),
             separator(1),
@@ -249,9 +256,12 @@ pub fn row_menu(
     index: usize,
     count: usize,
     current: Option<usize>,
+    missing: bool,
 ) -> Option<Menu> {
     match kind {
-        RowKind::Playlist => playlist_row_menu(index, count, current),
+        RowKind::Playlist => {
+            playlist_row_menu(index, count, current, missing)
+        }
         RowKind::History => history_row_menu(index, count),
     }
 }
@@ -660,7 +670,7 @@ mod tests {
     #[test]
     fn menu_ligne_playlist_bornes_et_coche() {
         // Ligne du milieu, en cours : tout actif, Lire coché.
-        let menu = playlist_row_menu(1, 3, Some(1)).unwrap();
+        let menu = playlist_row_menu(1, 3, Some(1), false).unwrap();
         assert_eq!(menu.id, ROW_CONTEXT_MENU_ID);
         assert_eq!(menu.label, "Playlist");
         let rows: Vec<(&str, bool)> = menu
@@ -690,20 +700,37 @@ mod tests {
         assert_eq!(ids.len(), total);
         // Bornes : monter grisé en tête, descendre en queue,
         // Lire non coché si ce n'est pas l'élément en cours.
-        let tete = playlist_row_menu(0, 3, Some(2)).unwrap();
+        let tete = playlist_row_menu(0, 3, Some(2), false).unwrap();
         assert_eq!(tete.items[0].checked, Some(false));
         assert!(!tete.items[2].enabled && tete.items[3].enabled);
-        let queue = playlist_row_menu(2, 3, None).unwrap();
+        let queue = playlist_row_menu(2, 3, None, false).unwrap();
         assert!(queue.items[2].enabled && !queue.items[3].enabled);
         // Élément unique : les deux bornes grisées, Lire et
         // Retirer restent réels (retirer le dernier ramène à
         // l'accueil, déjà géré par playlist-action).
-        let seul = playlist_row_menu(0, 1, Some(0)).unwrap();
+        let seul = playlist_row_menu(0, 1, Some(0), false).unwrap();
         assert!(seul.items[0].enabled && seul.items[5].enabled);
         assert!(!seul.items[2].enabled && !seul.items[3].enabled);
         // Ligne inexistante : pas de menu.
-        assert!(playlist_row_menu(3, 3, None).is_none());
-        assert!(playlist_row_menu(0, 0, None).is_none());
+        assert!(playlist_row_menu(3, 3, None, false).is_none());
+        assert!(playlist_row_menu(0, 0, None, false).is_none());
+    }
+
+    #[test]
+    fn menu_ligne_playlist_absente_grisee() {
+        // Entrée absente façon IINA : Lire grisé avec
+        // raison, monter/descendre/retirer toujours réels.
+        let menu = playlist_row_menu(1, 3, Some(0), true).unwrap();
+        let lire = &menu.items[0];
+        assert_eq!(lire.label, "Lire — introuvable");
+        assert!(!lire.enabled);
+        assert_eq!(lire.checked, Some(false));
+        assert!(RowAction::Play.disabled_reason()
+            .is_some_and(|r| r.contains("introuvable")));
+        assert!(menu.items[2].enabled, "monter actif");
+        assert!(menu.items[3].enabled, "descendre actif");
+        assert!(menu.items[5].enabled, "retirer toujours actif");
+        assert!(RowAction::Remove.disabled_reason().is_none());
     }
 
     #[test]
@@ -724,7 +751,7 @@ mod tests {
         // ligne redispatchée vers un callback existant :
         // zéro action morte, aucun id étranger.
         for menu in [
-            playlist_row_menu(1, 3, None).unwrap(),
+            playlist_row_menu(1, 3, None, false).unwrap(),
             history_row_menu(1, 3).unwrap(),
         ] {
             for item in menu.items.iter().filter(|i| !i.separator) {

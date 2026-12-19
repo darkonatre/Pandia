@@ -23,11 +23,24 @@ pub struct LaunchItem {
     pub path: String,
     pub title: Option<String>,
     pub duration_secs: Option<f64>,
+    /// Entrée de liste dont le fichier local est absent
+    /// au moment de l'import, façon IINA : elle reste
+    /// visible grisée dans la playlist, non lisible,
+    /// retirable, jamais comptée ignorée en silence.
+    /// `false` = présent vérifié ou pas encore vérifié
+    /// (sélection directe) ; une adresse réseau n'est
+    /// jamais « absente » ici, libmpv tranchera.
+    pub missing: bool,
 }
 
 impl LaunchItem {
     pub fn new(path: impl Into<String>) -> Self {
-        Self { path: path.into(), title: None, duration_secs: None }
+        Self {
+            path: path.into(),
+            title: None,
+            duration_secs: None,
+            missing: false,
+        }
     }
 
     /// Titre à afficher : celui de la liste, sinon le
@@ -116,6 +129,27 @@ pub fn is_stream_url(s: &str) -> bool {
         .any(|p| lower.starts_with(p) && lower.len() > p.len())
 }
 
+/// Ce chemin désigne-t-il un fichier local absent ?
+/// Une adresse réseau n'est jamais « absente » sans
+/// l'avoir essayée : seul libmpv tranche. `exists` est
+/// injecté comme dans le dépliage des listes.
+pub fn is_local_missing(
+    path: &str,
+    exists: impl Fn(&str) -> bool,
+) -> bool {
+    !is_stream_url(path) && !exists(path)
+}
+
+/// Chemin réseau UNC (`\\serveur\partage\…` ou forme
+/// `//serveur/…`) : revérifier son existence peut
+/// bloquer longtemps si le serveur ne répond pas, donc
+/// les revérifications en masse (rafraîchissement de la
+/// sidebar) le sautent ; l'import et le clic, eux,
+/// vérifient toujours.
+pub fn is_unc_path(path: &str) -> bool {
+    path.starts_with("\\\\") || path.starts_with("//")
+}
+
 /// Un chemin local semble être un média (extension connue).
 /// Sans extension ou extension inconnue : écarté, pour ne pas
 /// mettre un .txt ou un dossier dans la playlist par accident.
@@ -182,6 +216,7 @@ pub fn parse_playlist_entries(content: &str, is_pls: bool) -> Vec<LaunchItem> {
         let (title, duration_secs) = pending.take().unwrap_or((None, None));
         entries.push(LaunchItem {
             path: line.to_string(), title, duration_secs,
+            missing: false,
         });
     }
     entries
@@ -260,6 +295,7 @@ fn parse_pls_entries(content: &str) -> Vec<LaunchItem> {
     files.into_iter().map(|(number, _, path)| LaunchItem {
         title: titles.get(&number).cloned(),
         duration_secs: lengths.get(&number).copied(),
+        missing: false,
         path,
     }).collect()
 }
@@ -460,10 +496,11 @@ fn resolve_playlist_entry(entry: &str, base_dir: &std::path::Path) -> Option<Str
 /// dans l'ordre ; les autres éléments passent tels quels
 /// (leur filtrage reste celui de l'appelant et de
 /// `launch_items`, comme avant ce dépliage).
-/// Entrées écartées — fichier absent, non-média, schéma
-/// refusé, liste illisible/trop grosse, cycle ou
-/// imbrication trop profonde, surplus — comptées dans le
-/// second élément, jamais silencieuses. `exists` est
+/// Entrées écartées — non-média, schéma refusé, liste
+/// illisible/trop grosse, cycle ou imbrication trop
+/// profonde, surplus — comptées dans le second élément,
+/// jamais silencieuses. Un média local absent n'est pas
+/// écarté : il sort marqué `missing`, grisé façon IINA. `exists` est
 /// injecté comme dans la validation de lancement. Le tri
 /// final (doublons, borne 500) reste `launch_items`.
 pub fn expand_playlist_items(
@@ -534,11 +571,16 @@ fn expand_playlist_file(
         } else if is_playlist_path(std::path::Path::new(&resolved)) {
             expand_playlist_file(
                 &resolved, depth + 1, exists, visited, out, ignored);
-        } else if is_media_path(std::path::Path::new(&resolved))
-            && exists(&resolved)
-        {
+        } else if is_media_path(std::path::Path::new(&resolved)) {
+            // Média absent façon IINA : l'entrée reste
+            // dans la liste, marquée absente (grisée,
+            // non lisible, retirable), titre et durée
+            // annoncés gardés. Seuls les non-médias et
+            // schémas refusés restent comptés ignorés.
+            let missing = !exists(&resolved);
             push_collected(
-                LaunchItem { path: resolved, ..entry }, out, ignored);
+                LaunchItem { path: resolved, missing, ..entry },
+                out, ignored);
         } else {
             *ignored += 1;
         }
@@ -798,7 +840,7 @@ pub fn expand_dropped_path(
             return (Vec::new(), 1);
         }
         // Liste déposée directement : dépliée en ses médias
-        // (entrées absentes/non-médias comptées ignorées).
+        // (absents gardés grisés, non-médias comptés ignorés).
         // Une liste dans un dossier déposé reste ignorée :
         // les médias du dossier sont déjà collectés, la
         // déplier doublerait la file.
@@ -1173,7 +1215,7 @@ mod tests {
     }
 
     #[test]
-    fn liste_depliee_cycle_et_absents_comptes() {
+    fn liste_depliee_cycle_et_absents_grises() {
         let dir = std::env::temp_dir().join(format!(
             "pandia-neuf-playlist-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1182,8 +1224,9 @@ mod tests {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
         // Liste imbriquée + auto-référence (cycle) + absent
-        // + non-média + flux : seuls les vrais médias et le
-        // flux sortent, dans l'ordre, le reste est compté.
+        // + non-média + flux : médias et flux sortent dans
+        // l'ordre, l'absent sort marqué grisé à sa place,
+        // non-média et cycle comptés ignorés.
         std::fs::write(dir.join("sous/suite.m3u"),
             "#EXTM3U\nep3.mkv\n../liste.m3u\n").unwrap();
         std::fs::write(dir.join("liste.m3u"), concat!(
@@ -1198,15 +1241,21 @@ mod tests {
         let names: Vec<String> = items.iter()
             .map(|p| queue_title(&p.path)).collect();
         assert_eq!(names, vs(&[
-            "ep1.mkv", "ep3.mkv", "https://exemple.test/flux", "ep2.mp4"]));
-        // absent + notes.txt + cycle vers liste.m3u.
-        assert_eq!(ignored, 3);
+            "ep1.mkv", "absent.mkv", "ep3.mkv",
+            "https://exemple.test/flux", "ep2.mp4"]));
+        // Seul l'absent est marqué, à sa place d'origine.
+        assert_eq!(
+            items.iter().map(|i| i.missing).collect::<Vec<_>>(),
+            vec![false, true, false, false, false]);
+        // notes.txt + cycle vers liste.m3u.
+        assert_eq!(ignored, 2);
         // Dépôt direct de la même liste : même dépliage.
         let mut budget = 5000;
         let (dropped, dropped_ignored) =
             expand_dropped_path(&dir.join("liste.m3u"), &mut budget);
-        assert_eq!(dropped.len(), 4);
-        assert_eq!(dropped_ignored, 3);
+        assert_eq!(dropped.len(), 5);
+        assert_eq!(dropped_ignored, 2);
+        assert!(dropped[1].missing);
         // Adresse .m3u8 : flux HLS, jamais dépliée.
         let (items, ignored) = expand_playlist_items(
             v(&["https://exemple.test/direct.m3u8"]), |_| true);
@@ -1404,6 +1453,40 @@ mod tests {
     }
 
     #[test]
+    fn pls_absent_grise_et_helpers_absence() {
+        let dir = std::env::temp_dir().join(format!(
+            "pandia-neuf-playlist-pls-absent-{}",
+            std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ep1.mkv"), b"x").unwrap();
+        std::fs::write(dir.join("liste.pls"), concat!(
+            "[playlist]\nNumberOfEntries=2\n",
+            "File1=absent.mkv\nTitle1=Absent PLS\nLength1=120\n",
+            "File2=ep1.mkv\nTitle2=Présent\n")).unwrap();
+        let (items, ignored) = expand_playlist_items(
+            vec![LaunchItem::new(dir.join("liste.pls")
+                .to_string_lossy().into_owned())],
+            |item| std::path::Path::new(item).is_file(),
+        );
+        assert_eq!(ignored, 0);
+        assert_eq!(items.len(), 2);
+        assert!(items[0].missing);
+        assert_eq!(items[0].display_title(), "Absent PLS");
+        assert_eq!(items[0].duration_secs, Some(120.0));
+        assert!(!items[1].missing);
+        // Helpers : flux jamais absent, UNC reconnu.
+        assert!(!is_local_missing(
+            "https://exemple.test/flux", |_| false));
+        assert!(is_local_missing("D:\\Films\\absent.mkv", |_| false));
+        assert!(!is_local_missing("D:\\Films\\ep1.mkv", |_| true));
+        assert!(is_unc_path("\\\\serveur\\partage\\ep1.mkv"));
+        assert!(is_unc_path("//serveur/partage/ep1.mkv"));
+        assert!(!is_unc_path("D:\\Films\\ep1.mkv"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn liste_depliee_titres_et_durees_propages() {
         let dir = std::env::temp_dir().join(format!(
             "pandia-neuf-playlist-titres-{}", std::process::id()));
@@ -1424,19 +1507,27 @@ mod tests {
                 .to_string_lossy().into_owned())],
             |item| std::path::Path::new(item).is_file(),
         );
-        // L'absent reste compté ignoré, jamais affiché.
-        assert_eq!(ignored, 1);
-        assert_eq!(items.len(), 2);
+        // L'absent reste affiché grisé, titre gardé,
+        // jamais compté ignoré en silence.
+        assert_eq!(ignored, 0);
+        assert_eq!(items.len(), 3);
         assert_eq!(items[0].display_title(), "Épisode un");
         assert_eq!(items[0].duration_secs, Some(3723.0));
-        assert_eq!(items[1].display_title(), "Flux direct");
-        // Dépôt direct de la liste : mêmes titres.
+        assert!(!items[0].missing);
+        assert_eq!(items[1].display_title(), "Absent mais titré");
+        assert!(items[1].missing);
+        assert_eq!(items[2].display_title(), "Flux direct");
+        assert!(!items[2].missing, "un flux n'est jamais absent");
+        // Dépôt direct de la liste : mêmes titres, absent
+        // gardé dans le plan de dépôt.
         let mut budget = 5000;
         let (dropped, _) =
             expand_dropped_path(&dir.join("liste.m3u"), &mut budget);
         let plan = classify_dropped(dropped);
-        assert_eq!(plan.media.len(), 2);
+        assert_eq!(plan.media.len(), 3);
         assert_eq!(plan.media[0].display_title(), "Épisode un");
+        assert!(plan.media[1].missing);
+        assert_eq!(plan.ignored, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

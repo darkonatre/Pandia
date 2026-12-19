@@ -121,6 +121,8 @@ pub enum RowAction {
     MoveUp,
     MoveDown,
     Remove,
+    SelectAll,
+    RemoveSelected,
 }
 
 impl RowAction {
@@ -130,6 +132,8 @@ impl RowAction {
             Self::MoveUp => "contexte.ligne.monter",
             Self::MoveDown => "contexte.ligne.descendre",
             Self::Remove => "contexte.ligne.retirer",
+            Self::SelectAll => "contexte.ligne.tout-selectionner",
+            Self::RemoveSelected => "contexte.ligne.retirer-selection",
         }
     }
 
@@ -139,6 +143,8 @@ impl RowAction {
             Self::MoveUp,
             Self::MoveDown,
             Self::Remove,
+            Self::SelectAll,
+            Self::RemoveSelected,
         ]
         .into_iter()
         .find(|action| action.id() == id)
@@ -159,6 +165,10 @@ impl RowAction {
             Self::Play => Some(
                 "Entrée introuvable ou liste non dépliée : grisée, non lisible, retirable de la liste"),
             Self::Remove => None,
+            Self::SelectAll => Some(
+                "Toute la liste est déjà sélectionnée"),
+            Self::RemoveSelected => Some(
+                "Sélectionnez d’abord des éléments (Ctrl+clic)"),
         }
     }
 }
@@ -193,6 +203,7 @@ pub fn playlist_row_menu(
     count: usize,
     current: Option<usize>,
     missing: bool,
+    selected_count: usize,
 ) -> Option<Menu> {
     if index >= count {
         return None;
@@ -220,6 +231,20 @@ pub fn playlist_row_menu(
                 RowAction::Remove,
                 "Retirer de la liste",
                 true,
+                None,
+            ),
+            row_item(
+                RowAction::RemoveSelected,
+                &format!(
+                    "Retirer les {selected_count} éléments sélectionnés"),
+                selected_count > 1,
+                None,
+            ),
+            separator(3),
+            row_item(
+                RowAction::SelectAll,
+                "Tout sélectionner",
+                selected_count < count,
                 None,
             ),
         ],
@@ -257,10 +282,12 @@ pub fn row_menu(
     count: usize,
     current: Option<usize>,
     missing: bool,
+    selected_count: usize,
 ) -> Option<Menu> {
     match kind {
         RowKind::Playlist => {
-            playlist_row_menu(index, count, current, missing)
+            playlist_row_menu(
+                index, count, current, missing, selected_count)
         }
         RowKind::History => history_row_menu(index, count),
     }
@@ -670,7 +697,7 @@ mod tests {
     #[test]
     fn menu_ligne_playlist_bornes_et_coche() {
         // Ligne du milieu, en cours : tout actif, Lire coché.
-        let menu = playlist_row_menu(1, 3, Some(1), false).unwrap();
+        let menu = playlist_row_menu(1, 3, Some(1), false, 2).unwrap();
         assert_eq!(menu.id, ROW_CONTEXT_MENU_ID);
         assert_eq!(menu.label, "Playlist");
         let rows: Vec<(&str, bool)> = menu
@@ -686,6 +713,8 @@ mod tests {
                 ("contexte.ligne.monter", true),
                 ("contexte.ligne.descendre", true),
                 ("contexte.ligne.retirer", true),
+                ("contexte.ligne.retirer-selection", true),
+                ("contexte.ligne.tout-selectionner", true),
             ]
         );
         assert_eq!(menu.items[0].checked, Some(true));
@@ -700,27 +729,28 @@ mod tests {
         assert_eq!(ids.len(), total);
         // Bornes : monter grisé en tête, descendre en queue,
         // Lire non coché si ce n'est pas l'élément en cours.
-        let tete = playlist_row_menu(0, 3, Some(2), false).unwrap();
+        let tete = playlist_row_menu(0, 3, Some(2), false, 1).unwrap();
         assert_eq!(tete.items[0].checked, Some(false));
         assert!(!tete.items[2].enabled && tete.items[3].enabled);
-        let queue = playlist_row_menu(2, 3, None, false).unwrap();
+        let queue = playlist_row_menu(2, 3, None, false, 1).unwrap();
         assert!(queue.items[2].enabled && !queue.items[3].enabled);
         // Élément unique : les deux bornes grisées, Lire et
         // Retirer restent réels (retirer le dernier ramène à
         // l'accueil, déjà géré par playlist-action).
-        let seul = playlist_row_menu(0, 1, Some(0), false).unwrap();
+        let seul = playlist_row_menu(0, 1, Some(0), false, 1).unwrap();
         assert!(seul.items[0].enabled && seul.items[5].enabled);
+        assert!(!seul.items[6].enabled && !seul.items[8].enabled);
         assert!(!seul.items[2].enabled && !seul.items[3].enabled);
         // Ligne inexistante : pas de menu.
-        assert!(playlist_row_menu(3, 3, None, false).is_none());
-        assert!(playlist_row_menu(0, 0, None, false).is_none());
+        assert!(playlist_row_menu(3, 3, None, false, 1).is_none());
+        assert!(playlist_row_menu(0, 0, None, false, 1).is_none());
     }
 
     #[test]
     fn menu_ligne_playlist_absente_grisee() {
         // Entrée absente façon IINA : Lire grisé avec
         // raison, monter/descendre/retirer toujours réels.
-        let menu = playlist_row_menu(1, 3, Some(0), true).unwrap();
+        let menu = playlist_row_menu(1, 3, Some(0), true, 1).unwrap();
         let lire = &menu.items[0];
         assert_eq!(lire.label, "Lire — introuvable");
         assert!(!lire.enabled);
@@ -751,7 +781,7 @@ mod tests {
         // ligne redispatchée vers un callback existant :
         // zéro action morte, aucun id étranger.
         for menu in [
-            playlist_row_menu(1, 3, None, false).unwrap(),
+            playlist_row_menu(1, 3, None, false, 1).unwrap(),
             history_row_menu(1, 3).unwrap(),
         ] {
             for item in menu.items.iter().filter(|i| !i.separator) {

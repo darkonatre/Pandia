@@ -3898,6 +3898,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     count,
                                     current,
                                     missing,
+                                    playlist.selected_count(),
                                 )
                             });
                             if let Some(row) = row {
@@ -6653,6 +6654,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let row_target = row_target.clone();
         let playlist = playlist.clone();
         let history = history.clone();
+        let refresh_panel = refresh_panel.clone();
         app.on_row_context_menu(move |index, x, y| {
             let Some(app) = weak.upgrade() else { return };
             let modal_open = app.get_crop_open()
@@ -6680,6 +6682,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(identity) = snapshot.get(index).cloned() else {
                 return;
             };
+            // Convention Windows : clic droit sur une
+            // ligne non sélectionnée la sélectionne seule
+            // avant le menu ; sur une sélectionnée, toute
+            // la sélection est conservée (Retirer les N).
+            if kind == pandia_neuf::context_menu::RowKind::Playlist
+                && !playlist.borrow().is_selected(index)
+            {
+                playlist.borrow_mut().select_click(index, false, false);
+                refresh_panel();
+            }
             *row_target.borrow_mut() =
                 Some(pandia_neuf::context_menu::RowTarget {
                     kind,
@@ -7025,6 +7037,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         count,
                         current,
                         missing,
+                        playlist.borrow().selected_count(),
                     )
                 });
                 let Some(row) = row else {
@@ -8852,6 +8865,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let playlist = playlist.clone();
         let history = history.clone();
         let row_target = row_target.clone();
+        let refresh_row = refresh_panel.clone();
         Rc::new(move |id: &str| {
             use pandia_neuf::context_menu::{RowAction, RowKind};
             let Some(action) = RowAction::parse(id) else {
@@ -8896,6 +8910,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 (RowKind::History, RowAction::Remove) => {
                     app.invoke_history_remove(index)
+                }
+                (RowKind::Playlist, RowAction::SelectAll) => {
+                    playlist.borrow_mut().select_all();
+                    refresh_row()
+                }
+                (RowKind::Playlist, RowAction::RemoveSelected) => {
+                    app.invoke_playlist_action(
+                        "remove-selected".into(), 0)
                 }
                 // Monter/Descendre n'existent pas dans
                 // l'historique : son menu ne les propose pas,
@@ -9206,6 +9228,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // pause, sans fermer le panneau ni sortir du
             // plein écran. Sans sélection, les deux touches
             // gardent leur sens habituel ci-dessous.
+            if app.get_panel() == 1 && app.get_panel_tab() == 0
+                && ctrl && !shift && !alt && !menu_was_open
+                && matches!(key.as_str(), "a" | "A")
+                && playlist_sel.borrow_mut().select_all() > 0
+            {
+                refresh_sel();
+                return true;
+            }
             if app.get_panel() == 1 && app.get_panel_tab() == 0
                 && !ctrl && !alt && !menu_was_open
             {

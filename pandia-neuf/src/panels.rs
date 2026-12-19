@@ -459,6 +459,23 @@ impl Playlist {
         true
     }
 
+    /// Tout sélectionner (Ctrl+A, menu contextuel) :
+    /// absentes grisées comprises, ancre inchangée si
+    /// elle désigne encore un élément, sinon courant
+    /// ou premier. Renvoie le nombre sélectionné.
+    pub fn select_all(&mut self) -> usize {
+        self.selected = self.items.iter().map(Self::selection_key).collect();
+        let anchor_ok = self.selection_anchor.as_ref().is_some_and(|a|
+            self.items.iter().any(|i| &Self::selection_key(i)==a));
+        if !anchor_ok {
+            self.selection_anchor = self.current_index()
+                .and_then(|i| self.items.get(i))
+                .or_else(|| self.items.first())
+                .map(Self::selection_key);
+        }
+        self.selected_count()
+    }
+
     /// Étiquette de sélection pour le pied, même honnêteté
     /// que le total : nombre sélectionné et durée, plancher
     /// « ≥ » si des durées sont inconnues, aucune durée
@@ -2762,6 +2779,22 @@ mod tests {
         assert_eq!(selected_titles(&p), ["c"]);
         assert!(p.select_click(4, false, true));
         assert_eq!(selected_titles(&p), ["c", "d", "e"]);
+    }
+
+    #[test]
+    fn tout_selectionner_absentes_et_ancre() {
+        let mut p = playlist_of(&["a", "b", "c"]);
+        let mut absent = item("absent"); absent.missing = true;
+        p.add(absent); p.set_current(1);
+        p.select_click(2, false, false);
+        assert_eq!(p.select_all(), 4);
+        assert_eq!(selected_titles(&p), ["a","b","c","absent"]);
+        // Ancre c gardée : Maj+clic repart de c.
+        p.select_click(0, false, true);
+        assert_eq!(selected_titles(&p), ["a","b","c"]);
+        let mut q = Playlist::default();
+        assert_eq!(q.select_all(), 0);
+        assert!(!q.has_selection());
     }
 
     #[test]

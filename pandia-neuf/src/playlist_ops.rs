@@ -802,6 +802,9 @@ mod tests {
             // Suppr et Échap-sélection gatés sidebar playlist.
             "app.invoke_playlist_action(",
             "playlist_sel.borrow_mut().clear_selection()",
+            "playlist_sel.borrow_mut().select_all()",
+            "RowAction::SelectAll",
+            "RowAction::RemoveSelected",
             // Description Narrator sélectionné/non.
             "\"sélectionné\"",
             "\"non sélectionné\"",

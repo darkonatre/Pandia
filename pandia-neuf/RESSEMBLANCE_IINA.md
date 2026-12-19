@@ -1196,3 +1196,17 @@ lecture :
   total ≈ 79,9, annoncé **≈ 80 %**. Distribuable
   suivi séparément : environ 69 %, inchangé
   (morceau ressemblance).
+- 19 déc. 2026 soir, barre de titre fine + épingle
+  locale (fond opaque, filet, panda 16, titre 13 gras,
+  épingle 12×16 bleue si premier plan, logique menu
+  partagée, Narrator forcé expliqué ; seconde icône
+  droite non identifiée, vitesse conservée, preuve
+  écran absente) : **≈ 80 %**, arrondi prudent inchangé.
+  Recalcul sans gonfler, catégories précédentes
+  (visuel 71, menus 87,5, fonctions 95,375,
+  animations 85, sidebars/réglages 79,25,
+  musique/mini 75, lancement 58 ; total ≈ 79,9) :
+  gain plein estimé visuel +1,5, non prouvé PC compté
+  à moitié, soit visuel 71,75, total ≈ 80,1, annoncé
+  **≈ 80 %**. Distribuable suivi séparément : environ
+  69 %, inchangé (morceau ressemblance).

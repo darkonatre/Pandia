@@ -892,6 +892,38 @@ fn set_always_on_top(app: &App, on: bool) {
     });
 }
 
+/// Bascule du premier plan permanent choisi par
+/// l’utilisateur, partagée par le menu Vidéo et
+/// l’épingle de la barre de titre fine (cahier §1) :
+/// une seule logique, aucun doublon. Musique/mini
+/// flottent déjà toujours : le réglage utilisateur ne
+/// change pas sous la présentation, il reprendra à la
+/// sortie, et l’épingle reste bleue.
+fn toggle_user_always_on_top(
+    app: &App,
+    always_on_top: &std::cell::Cell<bool>,
+    forced: bool,
+) {
+    if forced {
+        app.set_notice(if app.get_lang_en() {
+            "Always on top in music/mini mode".into()
+        } else {
+            "Premier plan permanent en mode musique/mini".into()
+        });
+        return;
+    }
+    let on = !always_on_top.get();
+    always_on_top.set(on);
+    app.set_pin_on_top(on);
+    set_always_on_top(app, on);
+    app.set_notice(match (on, app.get_lang_en()) {
+        (true, true) => "Window always on top".into(),
+        (true, false) => "Fenêtre au premier plan".into(),
+        (false, true) => "Always on top off".into(),
+        (false, false) => "Premier plan permanent coupé".into(),
+    });
+}
+
 /// Ramène la fenêtre au premier plan et lui donne le focus.
 fn focus_window(app: &App) {
     use slint::winit_030::WinitWindowAccessor;
@@ -6821,6 +6853,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &app, &music_tool, transition,
                         always_on_top_tool.get(), &aspect_lock_tool);
                 }
+                // Épingle de la barre de titre fine :
+                // même bascule que Vidéo > Flotter.
+                "pin" => {
+                    let forced = {
+                        let music = music_tool.borrow();
+                        music.is_active() || music.is_mini()
+                    };
+                    toggle_user_always_on_top(
+                        &app, &always_on_top_tool, forced);
+                }
                 // Retour fenêtre principale depuis la zone
                 // basse musique (cahier §8) : même bascule
                 // complète que le menu Vidéo > Mode musique,
@@ -9984,24 +10026,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "video.pip" => app.invoke_tool_clicked("pip".into()),
                     "video.plein_ecran" => app.invoke_toggle_fullscreen(),
                     "video.flotter" => {
-                        // Musique/mini flottent déjà toujours :
-                        // le réglage utilisateur ne change pas
-                        // sous la présentation, il reprendra à
-                        // la sortie.
-                        if music_dispatch.borrow().is_active()
-                            || music_dispatch.borrow().is_mini() {
-                            app.set_notice(
-                                "Premier plan permanent en mode musique/mini".into());
-                        } else {
-                        let on = !always_on_top.get();
-                        always_on_top.set(on);
-                        set_always_on_top(&app, on);
-                        app.set_notice(if on {
-                            "Fenêtre au premier plan".into()
-                        } else {
-                            "Premier plan permanent coupé".into()
-                        });
-                        }
+                        let forced = {
+                            let music = music_dispatch.borrow();
+                            music.is_active() || music.is_mini()
+                        };
+                        toggle_user_always_on_top(
+                            &app, &always_on_top, forced);
                     }
                     "video.verrouiller_aspect" => {
                         let mut lock = aspect_lock_dispatch.get();

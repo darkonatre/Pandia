@@ -715,6 +715,10 @@ export component App inherits Window {
     // publiés par Rust (heure locale, batterie Windows si
     // portable, heure seule sur PC fixe), jamais devinés ici.
     in-out property <bool> fullscreen: false;
+    // Épingle de la barre de titre fine (cahier §1) :
+    // premier plan permanent choisi par l’utilisateur,
+    // publié par Rust ; musique/mini l’imposent en plus.
+    in-out property <bool> pin-on-top: false;
     in-out property <string> fullscreen-status: "";
     in-out property <bool> light-theme: false;
     in-out property <bool> show-title: true;
@@ -1870,7 +1874,7 @@ export component App inherits Window {
         y: 0;
         width: parent.width;
         height: 40px * root.k;
-        background: #10141c99;
+        background: #10141c;
         opacity: root.has-media && root.show-title && root.chrome-wanted && (root.osc-visible || root.osc-position == 2) ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         // Zone titre active : mouvement = réveil OSC (le bord
@@ -1893,12 +1897,31 @@ export component App inherits Window {
             changed mouse-x => { root.pointer-activity(); }
             changed mouse-y => { root.pointer-activity(); }
         }
+        // Filet fin sous le titre, comme la barre opaque
+        // IINA séparée de la vidéo (cahier §1).
+        Rectangle {
+            accessible-role: none;
+            y: parent.height - 1px;
+            width: parent.width; height: 1px;
+            background: #ffffff2e;
+        }
+        // Icône de fichier remplacée par le panda détouré
+        // Pandia (16 × k, écarts 8 du cahier §1).
+        Image {
+            accessible-role: none;
+            source: @image-url("../../rust/assets/panda_transparent.png");
+            x: 12px * root.k;
+            y: (parent.height - 16px * root.k) / 2;
+            width: 16px * root.k; height: 16px * root.k;
+            image-fit: contain;
+        }
         Text {
             accessible-role: none;
-            x: 16px * root.k;
-            width: parent.width - 32px * root.k;
+            x: 36px * root.k;
+            width: max(0px, parent.width - (root.speed != 1.0 ? 164px : 96px) * root.k);
             text: root.media-title;
             font-size: 13px * root.k;
+            font-weight: 700;
             color: white;
             vertical-alignment: center;
             overflow: elide;
@@ -1908,13 +1931,53 @@ export component App inherits Window {
             visible: root.speed != 1.0;
             opacity: root.speed != 1.0 ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            x: parent.width - 76px * root.k;
+            x: parent.width - 108px * root.k;
             width: 60px * root.k;
             text: root.speed-shown;
             font-size: 11px * root.k;
             color: #93a3b8;
             horizontal-alignment: right;
             vertical-alignment: center;
+        }
+        // Épingle premier plan à droite (accessoire 16,
+        // glyphe 12 redessiné, jamais un asset Apple) :
+        // bleue Pandia si active, musique/mini comprise.
+        // Zone de clic 32 × k, fermée = aucun clic avalé
+        // (enabled suit exactement title-wanted).
+        Rectangle {
+            x: parent.width - 40px * root.k;
+            y: (parent.height - 32px * root.k) / 2;
+            width: 32px * root.k; height: 32px * root.k;
+            border-radius: 8px * root.k;
+            background: pin-touch.has-hover ? #ffffff1f : transparent;
+            animate background { duration: root.controls-dur; easing: ease-in-out; }
+            Path {
+                x: (parent.width - 12px * root.k) / 2;
+                y: (parent.height - 16px * root.k) / 2;
+                width: 12px * root.k; height: 16px * root.k;
+                viewbox-width: 12; viewbox-height: 16;
+                fill: root.pin-on-top || root.music-mode || root.mini-mode ? #3b9bff : white;
+                stroke: root.pin-on-top || root.music-mode || root.mini-mode ? #3b9bff : white;
+                stroke-width: 1.2px;
+                commands: "M 3 1 L 9 1 L 8 6 L 11 9 L 1 9 L 4 6 Z M 6 9 L 6 15";
+            }
+            pin-touch := TouchArea {
+                accessible-role: button;
+                accessible-label: root.lang-en ? "Always on top" : "Toujours au premier plan";
+                accessible-checkable: true;
+                accessible-checked: root.pin-on-top || root.music-mode || root.mini-mode;
+                accessible-description: root.music-mode || root.mini-mode
+                    ? (root.lang-en ? "Forced in music/mini mode" : "Imposé en mode musique/mini") : "";
+                accessible-enabled: root.title-wanted;
+                accessible-action-default => {
+                    if (root.title-wanted) { self.clicked(); }
+                }
+                enabled: root.title-wanted;
+                clicked => { root.pointer-activity(); root.tool-clicked("pin"); }
+                changed has-hover => {
+                    if (self.has-hover) { root.pointer-activity(); }
+                }
+            }
         }
     }
 

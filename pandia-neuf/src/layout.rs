@@ -1455,4 +1455,42 @@ mod tests {
             assert!(main.contains(requis), "câblage layout absent : {requis}");
         }
     }
+    #[test]
+    fn garde_ui_barre_titre_epingle() {
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        // Barre de titre fine IINA (cahier §1) : filet,
+        // panda 16, titre 13 gras, épingle 12 bleue si
+        // premier plan, zone fermée sans clic avalé.
+        for requis in [
+            "in-out property <bool> pin-on-top: false;",
+            "width: 16px * root.k; height: 16px * root.k;",
+            "font-weight: 700;",
+            "width: 12px * root.k; height: 16px * root.k;",
+            "root.pin-on-top || root.music-mode || root.mini-mode ? #3b9bff : white",
+            "accessible-checked: root.pin-on-top || root.music-mode || root.mini-mode;",
+            "enabled: root.title-wanted;",
+            "root.tool-clicked(\"pin\");",
+            "background: #10141c;",
+            "(root.speed != 1.0 ? 164px : 96px)",
+            "Imposé en mode musique/mini",
+        ] {
+            assert!(ui.contains(requis), "garde titre absente : {requis}");
+        }
+        // Une seule logique partagée menu + épingle.
+        for requis in [
+            "fn toggle_user_always_on_top(",
+            "app.set_pin_on_top(on);",
+            "\"pin\" => {",
+            "toggle_user_always_on_top(",
+            "Always on top in music/mini mode",
+        ] {
+            assert!(main.contains(requis), "câblage épingle absent : {requis}");
+        }
+        assert_eq!(
+            main.matches("Premier plan permanent en mode musique/mini").count(),
+            1,
+            "logique premier plan dupliquée"
+        );
+    }
 }

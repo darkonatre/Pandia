@@ -196,6 +196,78 @@ fn recent_path(history: &History, index: Option<usize>) -> Option<String> {
     }
 }
 
+/// Arme la confirmation corbeille partagée (fichier en
+/// cours du menu Fichier, ou entrée d'historique façon
+/// IINA cahier §4) : éligibilité fraîche, identité
+/// capturée à l'ouverture, message nommant le fichier,
+/// focus initial sur Annuler. Refus = notice dite, rien
+/// n'est supprimé, lecture intacte. `true` si la modale
+/// est ouverte.
+fn arm_delete_confirmation(
+    app: &App,
+    pending_delete: &Rc<RefCell<Option<(
+        pandia_neuf::trash::DeleteCandidate,
+        pandia_neuf::trash::FileIdentity,
+        bool,
+    )>>>,
+    delete_confirm: &Rc<std::cell::Cell<pandia_neuf::trash::DeleteConfirm>>,
+    path: &str,
+    from_history: bool,
+    has_media: bool,
+    history_window: Option<&HistoryWindow>,
+) -> bool {
+    let verdict = if from_history {
+        // Forme réseau refusée avant sonde disque.
+        pandia_neuf::trash::history_candidate(path)
+    } else {
+        pandia_neuf::trash::eligibility(
+            has_media,
+            Some(path),
+            pandia_neuf::trash::file_facts(std::path::Path::new(path)),
+        )
+    };
+    let candidate = match verdict {
+        Ok(candidate) => candidate,
+        Err(refusal) => {
+            app.set_notice(refusal.message_fr().into());
+            return false;
+        }
+    };
+    let identity = match pandia_neuf::trash::capture_identity(
+        std::path::Path::new(&candidate.path),
+    ) {
+        Ok(identity) => identity,
+        Err(e) => {
+            app.set_notice(e.message().to_string().into());
+            return false;
+        }
+    };
+    let message = pandia_neuf::trash::confirmation_message(
+        &candidate.file_name,
+        candidate.readonly,
+    );
+    *pending_delete.borrow_mut() = Some((candidate, identity, from_history));
+    let mut confirm = delete_confirm.get();
+    confirm.reset();
+    delete_confirm.set(confirm);
+    // Modale dans la fenêtre émettrice : historique
+    // séparé = sa propre confirmation, jamais un saut
+    // vers la fenêtre principale.
+    match history_window {
+        Some(window) => {
+            window.set_delete_message(message.into());
+            window.set_delete_focus_trash(false);
+            window.set_delete_open(true);
+        }
+        None => {
+            app.set_delete_message(message.into());
+            app.set_delete_focus_trash(false);
+            app.set_delete_open(true);
+        }
+    }
+    true
+}
+
 /// Empreinte d'une sidebar : chemins de toutes les lignes
 /// dans l'ordre, en valeurs possédées. Capturée à
 /// l'ouverture du menu de ligne, revérifiée à l'action
@@ -3900,6 +3972,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pending_delete: Rc<RefCell<Option<(
         pandia_neuf::trash::DeleteCandidate,
         pandia_neuf::trash::FileIdentity,
+        bool,
     )>>> = Rc::new(RefCell::new(None));
     // Focus clavier de la confirmation corbeille (état pur
     // trash.rs) : Annuler à chaque ouverture, basculé par
@@ -4582,17 +4655,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 ) {
                                     return None;
                                 }
-                                let (count, current, missing) =
+                                let (count, current, missing, trash_enabled) =
                                     match target.kind {
                                     pandia_neuf::context_menu::RowKind::Playlist => {
                                         (playlist.len(),
                                          playlist.current_index(),
                                          playlist.items()
                                              .get(target.index)
-                                             .is_some_and(|i| i.missing))
+                                             .is_some_and(|i| i.missing),
+                                         false)
                                     }
                                     pandia_neuf::context_menu::RowKind::History => {
-                                        (history.recents.len(), None, false)
+                                        let enabled = history.recents
+                                            .get(target.index)
+                                            .is_some_and(|entry| {
+                                                pandia_neuf::trash::history_trash_enabled(&entry.path)
+                                            });
+                                        (history.recents.len(), None, false, enabled)
                                     }
                                 };
                                 pandia_neuf::context_menu::row_menu(
@@ -4604,6 +4683,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     playlist.selected_count(),
                                     playlist.can_move_selection(true),
                                     playlist.can_move_selection(false),
+                                    trash_enabled,
                                 )
                             });
                             if let Some(row) = row {
@@ -8067,6 +8147,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if !history_window_open.get() {
                         return;
                     }
+                    if weak_window.upgrade()
+                        .is_some_and(|w| w.get_delete_open())
+                    {
+                        return;
+                    }
                     let Ok(row_usize) = usize::try_from(row)
                     else {
                         return;
@@ -8086,6 +8171,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     refresh();
                     if let Some(window) = weak_window.upgrade() {
+                        let trash_enabled = recent_path(
+                            &history.borrow(), Some(index))
+                            .is_some_and(|path| {
+                                pandia_neuf::trash::history_trash_enabled(&path)
+                            });
+                        window.set_context_trash_enabled(trash_enabled);
                         window.set_context_row(row);
                         window.set_context_x(x);
                         window.set_context_y(y);
@@ -8099,6 +8190,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let history = history.clone();
             let history_row_map = history_row_map.clone();
             let activate_row = activate_row.clone();
+            let pending_delete = pending_delete.clone();
+            let delete_confirm = delete_confirm.clone();
             history_window.on_context_action(move |action| {
                 let Some(app) = weak.upgrade() else { return };
                 let Some(window) = weak_window.upgrade()
@@ -8157,10 +8250,71 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     "remove" => app.invoke_history_remove(row),
+                    "trash" => {
+                        // Confirmation dans cette fenêtre
+                        // historique, historique gardé ouvert.
+                        if !arm_delete_confirmation(
+                            &app, &pending_delete, &delete_confirm,
+                            &path, true, false, Some(&window))
+                        {
+                            window.set_notice(app.get_notice());
+                        }
+                    }
                     _ => {}
                 }
             });
             }
+        }
+        {
+            // Confirmation corbeille de la fenêtre
+            // historique : même candidat partagé que la
+            // principale, notice relue dans l'historique.
+            let weak = weak.clone();
+            let weak_window = weak_window.clone();
+            history_window.on_delete_cancelled(move || {
+                if let Some(app) = weak.upgrade() {
+                    app.invoke_delete_cancelled();
+                }
+                if let Some(window) = weak_window.upgrade() {
+                    window.set_notice("Suppression annulée".into());
+                }
+            });
+        }
+        {
+            let weak = weak.clone();
+            let weak_window = weak_window.clone();
+            history_window.on_delete_confirmed(move || {
+                let Some(app) = weak.upgrade() else { return };
+                app.invoke_delete_confirmed();
+                if let Some(window) = weak_window.upgrade() {
+                    window.set_notice(app.get_notice());
+                }
+            });
+        }
+        {
+            let weak_window = weak_window.clone();
+            let delete_confirm = delete_confirm.clone();
+            history_window.on_delete_key(move |name, shift, modified| {
+                let Some(window) = weak_window.upgrade() else {
+                    return 0;
+                };
+                if !window.get_delete_open() {
+                    return 0;
+                }
+                use pandia_neuf::trash::{
+                    DeleteConfirmKey, DeleteConfirmOutcome,
+                };
+                let mut confirm = delete_confirm.get();
+                let outcome = confirm.handle_key(
+                    DeleteConfirmKey::from_name(&name, shift, modified));
+                delete_confirm.set(confirm);
+                window.set_delete_focus_trash(confirm.trash_focused());
+                match outcome {
+                    DeleteConfirmOutcome::None => 0,
+                    DeleteConfirmOutcome::Cancel => 1,
+                    DeleteConfirmOutcome::Confirm => 2,
+                }
+            });
         }
         {
             let weak = weak.clone();
@@ -8173,6 +8327,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     disarm_history_clear(&app, &clear_confirm);
                 }
                 if let Some(window) = weak_window.upgrade() {
+                    if window.get_delete_open() {
+                        window.set_delete_open(false);
+                        if let Some(app) = weak.upgrade() {
+                            app.invoke_delete_cancelled();
+                        }
+                    }
                     window.set_clear_armed(false);
                     save_history_window_size(&window);
                     let _ = window.hide();
@@ -9032,15 +9192,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ) {
                         return None;
                     }
-                    let (count, current, missing) = match target.kind {
+                    let (count, current, missing, trash_enabled) = match target.kind {
                         pandia_neuf::context_menu::RowKind::Playlist => {
                             let pl = playlist.borrow();
                             (pl.len(), pl.current_index(),
                              pl.items().get(target.index)
-                                 .is_some_and(|i| i.missing))
+                                 .is_some_and(|i| i.missing),
+                             false)
                         }
                         pandia_neuf::context_menu::RowKind::History => {
-                            (history.borrow().recents.len(), None, false)
+                            let history = history.borrow();
+                            let enabled = history.recents
+                                .get(target.index)
+                                .is_some_and(|entry| {
+                                    pandia_neuf::trash::history_trash_enabled(&entry.path)
+                                });
+                            (history.recents.len(), None, false, enabled)
                         }
                     };
                     pandia_neuf::context_menu::row_menu(
@@ -9052,6 +9219,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         playlist.borrow().selected_count(),
                         playlist.borrow().can_move_selection(true),
                         playlist.borrow().can_move_selection(false),
+                        trash_enabled,
                     )
                 });
                 let Some(row) = row else {
@@ -9407,66 +9575,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     "fichier.supprimer" => {
-                        // Confirmation d'abord, rien n'est
-                        // supprimé ici : candidat figé, message
-                        // nommant le fichier, annulation sans
-                        // effet (on_delete_cancelled).
+                        // Confirmation partagée d'abord,
+                        // rien n'est supprimé ici.
                         let cur = current_path.borrow().clone();
                         let has_media = state.borrow().has_media;
-                        match pandia_neuf::trash::eligibility(
-                            has_media,
-                            Some(&cur),
-                            pandia_neuf::trash::file_facts(std::path::Path::new(&cur)),
-                        ) {
-                            Ok(candidate) => {
-                                // Identité capturée à
-                                // l'ouverture (chemin canonique,
-                                // taille, date, volume/index) :
-                                // revérifiée juste avant la
-                                // corbeille, un fichier remplacé
-                                // ou modifié pendant la modale
-                                // ne sera pas supprimé. Identité
-                                // illisible = pas de modale, on
-                                // ne confirme pas à l'aveugle.
-                                let identity =
-                                    match pandia_neuf::trash::capture_identity(
-                                        std::path::Path::new(&candidate.path),
-                                    ) {
-                                        Ok(identity) => identity,
-                                        Err(e) => {
-                                            app.set_notice(
-                                                e.message().to_string().into(),
-                                            );
-                                            return;
-                                        }
-                                    };
-                                // Lecture seule relevée à
-                                // l'ouverture (faits de
-                                // l'éligibilité, portés par le
-                                // candidat) : signalée dans la
-                                // modale, Windows peut refuser,
-                                // rien ne sera forcé.
-                                app.set_delete_message(
-                                    pandia_neuf::trash::confirmation_message(
-                                        &candidate.file_name,
-                                        candidate.readonly,
-                                    ).into(),
-                                );
-                                *pending_delete.borrow_mut() =
-                                    Some((candidate, identity));
-                                // Focus initial sur Annuler
-                                // (sûr) : Entrée immédiate
-                                // annulera, jamais confirmer.
-                                let mut confirm = delete_confirm.get();
-                                confirm.reset();
-                                delete_confirm.set(confirm);
-                                app.set_delete_focus_trash(false);
-                                app.set_delete_open(true);
-                            }
-                            Err(refusal) => {
-                                app.set_notice(refusal.message_fr().into());
-                            }
-                        }
+                        arm_delete_confirmation(
+                            &app, &pending_delete, &delete_confirm,
+                            &cur, false, has_media, None);
                     }
                     "fichier.sauvegarder_playlist" => {
                         // Titres et durées affichés écrits en
@@ -10645,7 +10760,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let aspect_lock_trash = aspect_lock.clone();
         app.on_delete_confirmed(move || {
             let Some(app) = weak.upgrade() else { return };
-            let Some((candidate, identity)) =
+            let Some((candidate, identity, from_history)) =
                 pending_delete.borrow_mut().take() else { return };
             use pandia_neuf::trash::{
                 eligibility, file_facts, move_to_trash_verified, TrashError,
@@ -10655,12 +10770,107 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // dépôt…) — dans ce cas on annule, on ne supprime
             // jamais un autre fichier que celui nommé.
             let cur = current_path.borrow().clone();
-            if pandia_neuf::launch::dedup_key(&cur)
-                != pandia_neuf::launch::dedup_key(&candidate.path)
-            {
+            let is_current = !cur.is_empty()
+                && pandia_neuf::launch::dedup_key(&cur)
+                    == pandia_neuf::launch::dedup_key(&candidate.path);
+            if !from_history && !is_current {
                 app.set_notice(
                     "Le fichier en cours a changé : suppression annulée, rien n'a été supprimé".into(),
                 );
+                return;
+            }
+            if from_history && !is_current {
+                // Corbeille historique d'un fichier pas en
+                // cours (cahier §4) : éligibilité fraîche,
+                // un seul essai sans jamais arrêter le film
+                // actuel, nettoyage seulement après
+                // disparition prouvée. Échec = listes et
+                // lecture intactes, raison dite.
+                if let Err(refusal) =
+                    pandia_neuf::trash::history_candidate(&candidate.path)
+                {
+                    app.set_notice(refusal.message_fr().into());
+                    return;
+                }
+                let outcome = move_to_trash_verified(
+                    std::path::Path::new(&candidate.path), &identity,
+                ).and_then(|()| {
+                    pandia_neuf::trash::confirm_gone(
+                        pandia_neuf::trash::probe_existence(
+                            std::path::Path::new(&candidate.path),
+                        ),
+                    )
+                });
+                if let Err(e) = outcome {
+                    app.set_notice(
+                        format!("{} Lecture inchangée.", e.message()).into(),
+                    );
+                    return;
+                }
+                // Playlist : retraits synchronisés relus
+                // (courant épargné, lecture jamais coupée).
+                // Sync refusée/divergente = modèle gardé tel
+                // quel et dit, jamais un modèle faux.
+                let key = pandia_neuf::launch::dedup_key(&candidate.path);
+                let (before, indices, current, has_media, paused) = {
+                    let pl = playlist.borrow();
+                    let before = playlist_paths(&pl);
+                    let indices: Vec<usize> = before.iter().enumerate()
+                        .filter(|(_, path)| {
+                            pandia_neuf::launch::dedup_key(path) == key
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    let s = state.borrow();
+                    (before, indices, pl.current_index(),
+                     s.has_media, s.paused)
+                };
+                let mut sync_note = String::new();
+                if !indices.is_empty() {
+                    let target: Vec<String> = before.iter().enumerate()
+                        .filter(|(i, _)| !indices.contains(i))
+                        .map(|(_, path)| path.clone())
+                        .collect();
+                    match sync_playlist_removal_multi(
+                        &player, &before, &target, &indices,
+                        current, has_media, paused, None)
+                    {
+                        PlaylistSync::Applied => {
+                            playlist.borrow_mut().remove_matching(|it| {
+                                pandia_neuf::launch::dedup_key(
+                                    &it.path.to_string_lossy()) == key
+                            });
+                        }
+                        PlaylistSync::Refused(message)
+                        | PlaylistSync::Diverged(_, _, message) => {
+                            sync_note = format!(
+                                " · playlist du lecteur non synchronisée : {message}");
+                        }
+                    }
+                }
+                let hist_snapshot = {
+                    let mut h = history.borrow_mut();
+                    h.remove_path(&candidate.path);
+                    h.clone()
+                };
+                let hist_ok = hist_snapshot.save_to(&History::file());
+                let tracks_snapshot = {
+                    let mut store = track_store.borrow_mut();
+                    store.remove(&candidate.path);
+                    store.clone()
+                };
+                let tracks_ok = tracks_snapshot.save_to(&TrackChoices::file());
+                refresh_recents(&app, &history);
+                refresh();
+                let mut notice = format!(
+                    "« {} » mis à la corbeille", candidate.file_name);
+                notice.push_str(&sync_note);
+                if hist_ok.is_err() || tracks_ok.is_err() {
+                    eprintln!("[pandia-neuf] corbeille historique : nettoyage non sauvegardé {hist_ok:?} / {tracks_ok:?}");
+                    notice.push_str(
+                        " · nettoyage de l'historique non sauvegardé");
+                }
+                app.set_notice(notice.into());
                 return;
             }
             let has_media = state.borrow().has_media;
@@ -10920,6 +11130,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let row_target = row_target.clone();
         let refresh_row = refresh_panel.clone();
         let history_row_map = history_row_map.clone();
+        let pending_delete = pending_delete.clone();
+        let delete_confirm = delete_confirm.clone();
         Rc::new(move |id: &str| {
             use pandia_neuf::context_menu::{RowAction, RowKind};
             let Some(action) = RowAction::parse(id) else {
@@ -10990,6 +11202,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 (RowKind::History, RowAction::Remove) => {
                     app.invoke_history_remove(history_row)
                 }
+                (RowKind::History, RowAction::OpenNewWindow) => {
+                    let path = history.borrow().recents
+                        .get(target.index)
+                        .map(|entry| entry.path.clone());
+                    match path {
+                        Some(path) => {
+                            if let Err(e) = spawn_new_window(&path) {
+                                app.set_notice(e.into());
+                            }
+                        }
+                        None => app.set_notice(
+                            "La liste a changé : rouvre le menu de la ligne"
+                                .into()),
+                    }
+                }
+                (RowKind::History, RowAction::ShowExplorer) => {
+                    let path = history.borrow().recents
+                        .get(target.index)
+                        .map(|entry| entry.path.clone());
+                    match path {
+                        Some(path) if path.contains("://") => {
+                            app.set_notice(
+                                "Flux distant : rien à afficher dans l’Explorateur"
+                                    .into());
+                        }
+                        Some(path)
+                            if !std::path::Path::new(&path).exists() =>
+                        {
+                            app.set_notice(
+                                "Fichier introuvable : rien à afficher dans l’Explorateur"
+                                    .into());
+                        }
+                        Some(path) => {
+                            if let Err(e) = open_in_explorer(
+                                std::path::Path::new(&path), true)
+                            {
+                                app.set_notice(e.into());
+                            }
+                        }
+                        None => app.set_notice(
+                            "La liste a changé : rouvre le menu de la ligne"
+                                .into()),
+                    }
+                }
+                (RowKind::History, RowAction::Trash) => {
+                    let path = history.borrow().recents
+                        .get(target.index)
+                        .map(|entry| entry.path.clone());
+                    match path {
+                        Some(path) => {
+                            arm_delete_confirmation(
+                                &app, &pending_delete,
+                                &delete_confirm, &path, true, false,
+                                None);
+                        }
+                        None => app.set_notice(
+                            "La liste a changé : rouvre le menu de la ligne"
+                                .into()),
+                    }
+                }
                 (RowKind::Playlist, RowAction::SelectAll) => {
                     playlist.borrow_mut().select_all();
                     refresh_row()
@@ -11011,6 +11283,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // un id incohérent est refusé dit.
                 (RowKind::History, _) => app.set_notice(
                     "Action indisponible dans l’historique".into()),
+                (RowKind::Playlist, RowAction::Trash) => app.set_notice(
+                    "Corbeille depuis l’historique seulement : rien n'a été supprimé".into()),
+                (RowKind::Playlist, RowAction::OpenNewWindow)
+                | (RowKind::Playlist, RowAction::ShowExplorer) => {
+                    app.set_notice(
+                        "Action depuis l’historique seulement".into())
+                }
             }
             true
         })

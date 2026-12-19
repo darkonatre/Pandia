@@ -5465,6 +5465,10 @@ export component HistoryWindow inherits Window {
     in-out property <length> context-x: 0px;
     in-out property <length> context-y: 0px;
     in-out property <int> context-row: -1;
+    in-out property <bool> context-trash-enabled: false;
+    in-out property <bool> delete-open: false;
+    in-out property <string> delete-message: "";
+    in-out property <bool> delete-focus-trash: false;
     property <duration> controls-dur: root.animations-enabled ? 200ms : 0ms;
 
     callback query-changed(string);
@@ -5482,6 +5486,9 @@ export component HistoryWindow inherits Window {
     callback close-window();
     callback row-context-menu(int, length, length);
     callback context-action(string);
+    callback delete-confirmed();
+    callback delete-cancelled();
+    callback delete-key(string, bool, bool) -> int;
 
     public function focus-search() {
         history-window-search.focus();
@@ -5489,6 +5496,29 @@ export component HistoryWindow inherits Window {
 
     fs := FocusScope {
         key-pressed(event) => {
+            // Confirmation corbeille dans cette fenêtre :
+            // même logique clavier pure que la principale
+            // (Annuler focalisé d'abord, Échap annule).
+            if (root.delete-open) {
+                let name = event.text == Key.Escape ? "Escape"
+                    : event.text == Key.Tab || event.text == Key.Backtab ? "Tab"
+                    : event.text == Key.LeftArrow ? "Left"
+                    : event.text == Key.RightArrow ? "Right"
+                    : event.text == Key.Return ? "Return"
+                    : event.text;
+                let outcome = root.delete-key(name,
+                    event.modifiers.shift,
+                    event.modifiers.control || event.modifiers.alt
+                        || event.modifiers.meta);
+                if (outcome == 1) {
+                    root.delete-open = false;
+                    root.delete-cancelled();
+                } else if (outcome == 2) {
+                    root.delete-open = false;
+                    root.delete-confirmed();
+                }
+                return accept;
+            }
             if (event.text == Key.Escape) {
                 if (root.context-open) {
                     root.context-open = false;
@@ -5970,10 +6000,11 @@ export component HistoryWindow inherits Window {
                 }
             }
         }
-        // Menu contextuel d'une entrée façon IINA :
-        // Ouvrir, nouvelle fenêtre, Explorateur, retirer
-        // l'entrée. La corbeille du fichier reste un
-        // morceau séparé (confirmation + identité).
+        // Menu contextuel d'une entrée façon IINA
+        // (cahier §4) : Ouvrir, nouvelle fenêtre,
+        // Explorateur, retirer l'entrée, déplacer le
+        // fichier dans la corbeille (confirmation +
+        // identité côté Rust, grisée si impossible).
         if root.context-open: Rectangle {
             width: root.width;
             height: root.height;
@@ -5989,9 +6020,9 @@ export component HistoryWindow inherits Window {
             }
             Rectangle {
                 x: min(root.context-x, root.width - 268px);
-                y: min(root.context-y, root.height - 168px);
+                y: min(root.context-y, root.height - 204px);
                 width: 260px;
-                height: 160px;
+                height: 196px;
                 border-radius: 12px;
                 background: #171d28f2;
                 border-width: 1px;
@@ -6010,9 +6041,15 @@ export component HistoryWindow inherits Window {
                         ["remove", root.lang-en
                             ? "Remove from History"
                             : "Retirer de l’historique"],
+                        ["trash", root.lang-en
+                            ? "Move to Trash…"
+                            : "Déplacer dans la corbeille…"],
                     ]: Rectangle {
                         height: 34px;
                         border-radius: 6px;
+                        opacity: action[0] == "trash"
+                                && !root.context-trash-enabled
+                            ? 0.45 : 1;
                         background: ctx-touch.has-hover
                             ? #3b9bff : transparent;
                         Text {
@@ -6028,6 +6065,14 @@ export component HistoryWindow inherits Window {
                         ctx-touch := TouchArea {
                             accessible-role: button;
                             accessible-label: action[1];
+                            accessible-enabled: action[0] != "trash"
+                                || root.context-trash-enabled;
+                            accessible-description: action[0] == "trash"
+                                    && !root.context-trash-enabled
+                                ? (root.lang-en
+                                    ? "Unavailable for a stream, network file, missing file or link"
+                                    : "Indisponible pour un flux, un fichier réseau, absent ou un lien")
+                                : "";
                             accessible-action-default => {
                                 self.clicked();
                             }
@@ -6041,5 +6086,143 @@ export component HistoryWindow inherits Window {
             }
         }
 
+        // Confirmation corbeille dans la fenêtre émettrice
+        // (pas de saut vers la fenêtre principale) : fond
+        // bloquant, Annuler focalisé d'abord, anneau bleu.
+        if root.delete-open: Rectangle {
+            width: root.width;
+            height: root.height;
+            background: #10141ce6;
+            accessible-role: groupbox;
+            accessible-label: root.lang-en
+                ? "Move this file to the trash?"
+                : "Mettre ce fichier à la corbeille ?";
+            accessible-description: root.delete-message;
+            TouchArea { enabled: root.delete-open; }
+            VerticalLayout {
+                x: 0px; y: 0px;
+                width: parent.width; height: parent.height;
+                alignment: center; spacing: 12px;
+                HorizontalLayout {
+                    alignment: center;
+                    Text {
+                        accessible-role: none;
+                        text: root.lang-en
+                            ? "Move this file to the trash?"
+                            : "Mettre ce fichier à la corbeille ?";
+                        font-size: 14px; font-weight: 700;
+                        color: white;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    Text {
+                        accessible-role: none;
+                        text: root.delete-message;
+                        width: min(520px, parent.width - 48px);
+                        font-size: 13px; color: #d7e3f2;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center; spacing: 10px;
+                    Rectangle {
+                        width: 130px; height: 32px;
+                        Rectangle {
+                            x: -3px; y: -3px;
+                            width: parent.width + 6px;
+                            height: parent.height + 6px;
+                            border-radius: 11px; border-width: 2px;
+                            border-color: #3b9bff;
+                            background: transparent;
+                            opacity: !root.delete-focus-trash ? 1 : 0;
+                        }
+                        Rectangle {
+                            width: parent.width; height: parent.height;
+                            border-radius: 8px;
+                            background: #ffffff14;
+                            Text {
+                                accessible-role: none;
+                                text: root.lang-en ? "Cancel" : "Annuler";
+                                color: white; font-size: 13px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.lang-en
+                                    ? "Cancel" : "Annuler";
+                                accessible-description:
+                                    !root.delete-focus-trash
+                                    ? (root.lang-en
+                                        ? "Focused" : "Bouton focalisé")
+                                    : "";
+                                accessible-enabled: root.delete-open;
+                                accessible-action-default => {
+                                    if (root.delete-open) {
+                                        self.clicked();
+                                    }
+                                }
+                                enabled: root.delete-open;
+                                clicked => {
+                                    root.delete-open = false;
+                                    root.delete-cancelled();
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        width: 190px; height: 32px;
+                        Rectangle {
+                            x: -3px; y: -3px;
+                            width: parent.width + 6px;
+                            height: parent.height + 6px;
+                            border-radius: 11px; border-width: 2px;
+                            border-color: #3b9bff;
+                            background: transparent;
+                            opacity: root.delete-focus-trash ? 1 : 0;
+                        }
+                        Rectangle {
+                            width: parent.width; height: parent.height;
+                            border-radius: 8px;
+                            background: #3b9bff;
+                            Text {
+                                accessible-role: none;
+                                text: root.lang-en
+                                    ? "Move to trash"
+                                    : "Mettre à la corbeille";
+                                color: white; font-size: 13px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.lang-en
+                                    ? "Move to trash"
+                                    : "Mettre à la corbeille";
+                                accessible-description:
+                                    root.delete-focus-trash
+                                    ? (root.lang-en
+                                        ? "Focused" : "Bouton focalisé")
+                                    : "";
+                                accessible-enabled: root.delete-open;
+                                accessible-action-default => {
+                                    if (root.delete-open) {
+                                        self.clicked();
+                                    }
+                                }
+                                enabled: root.delete-open;
+                                clicked => {
+                                    root.delete-open = false;
+                                    root.delete-confirmed();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

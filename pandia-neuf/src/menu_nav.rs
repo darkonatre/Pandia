@@ -1342,7 +1342,7 @@ mod tests {
             {
                 let mut m = menus();
                 m.push(
-                    crate::context_menu::history_row_menu(0, 1).unwrap(),
+                    crate::context_menu::history_row_menu(0, 1, true).unwrap(),
                 );
                 m
             },

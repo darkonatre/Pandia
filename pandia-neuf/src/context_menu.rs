@@ -125,6 +125,9 @@ pub enum RowAction {
     RemoveSelected,
     MoveSelectedUp,
     MoveSelectedDown,
+    Trash,
+    OpenNewWindow,
+    ShowExplorer,
 }
 
 impl RowAction {
@@ -138,6 +141,9 @@ impl RowAction {
             Self::RemoveSelected => "contexte.ligne.retirer-selection",
             Self::MoveSelectedUp => "contexte.ligne.monter-selection",
             Self::MoveSelectedDown => "contexte.ligne.descendre-selection",
+            Self::Trash => "contexte.ligne.corbeille",
+            Self::OpenNewWindow => "contexte.ligne.nouvelle-fenetre",
+            Self::ShowExplorer => "contexte.ligne.explorateur",
         }
     }
 
@@ -151,6 +157,9 @@ impl RowAction {
             Self::RemoveSelected,
             Self::MoveSelectedUp,
             Self::MoveSelectedDown,
+            Self::Trash,
+            Self::OpenNewWindow,
+            Self::ShowExplorer,
         ]
         .into_iter()
         .find(|action| action.id() == id)
@@ -179,6 +188,10 @@ impl RowAction {
                 "Aucun élément sélectionné ne peut monter"),
             Self::MoveSelectedDown => Some(
                 "Aucun élément sélectionné ne peut descendre"),
+            Self::Trash => Some(
+                "Corbeille impossible pour cette entrée (flux, réseau, fichier absent ou lien) : rien n'a été supprimé"),
+            Self::OpenNewWindow => None,
+            Self::ShowExplorer => None,
         }
     }
 }
@@ -290,11 +303,19 @@ pub fn playlist_row_menu(
     })
 }
 
-/// Menu contextuel d'une ligne d'historique : Ouvrir,
-/// Retirer de l'historique (l'entrée seulement, jamais le
-/// fichier, comme le ✕ existant). `None` si la ligne
-/// n'existe pas.
-pub fn history_row_menu(index: usize, count: usize) -> Option<Menu> {
+/// Menu contextuel d'une ligne d'historique façon IINA
+/// (cahier §4) : Ouvrir, Retirer de l'historique
+/// (l'entrée seulement, comme le ✕ existant), Déplacer
+/// dans la corbeille… (le fichier, confirmation et
+/// identité obligatoires côté main.rs). Corbeille
+/// grisée avec raison quand l'entrée n'est pas un
+/// fichier local éligible. `None` si la ligne n'existe
+/// pas.
+pub fn history_row_menu(
+    index: usize,
+    count: usize,
+    trash_enabled: bool,
+) -> Option<Menu> {
     if index >= count {
         return None;
     }
@@ -303,11 +324,29 @@ pub fn history_row_menu(index: usize, count: usize) -> Option<Menu> {
         label: RowKind::History.title().to_string(),
         items: vec![
             row_item(RowAction::Play, "Ouvrir", true, None),
+            row_item(
+                RowAction::OpenNewWindow,
+                "Ouvrir dans une nouvelle fenêtre",
+                true,
+                None,
+            ),
+            row_item(
+                RowAction::ShowExplorer,
+                "Afficher dans l’Explorateur",
+                true,
+                None,
+            ),
             separator(1),
             row_item(
                 RowAction::Remove,
                 "Retirer de l’historique",
                 true,
+                None,
+            ),
+            row_item(
+                RowAction::Trash,
+                "Déplacer dans la corbeille…",
+                trash_enabled,
                 None,
             ),
         ],
@@ -324,6 +363,7 @@ pub fn row_menu(
     selected_count: usize,
     can_move_selected_up: bool,
     can_move_selected_down: bool,
+    trash_enabled: bool,
 ) -> Option<Menu> {
     match kind {
         RowKind::Playlist => {
@@ -331,7 +371,7 @@ pub fn row_menu(
                 index, count, current, missing, selected_count,
                 can_move_selected_up, can_move_selected_down)
         }
-        RowKind::History => history_row_menu(index, count),
+        RowKind::History => history_row_menu(index, count, trash_enabled),
     }
 }
 
@@ -827,7 +867,7 @@ mod tests {
 
     #[test]
     fn menu_ligne_historique_et_actions_parsees() {
-        let menu = history_row_menu(0, 2).unwrap();
+        let menu = history_row_menu(0, 2, true).unwrap();
         assert_eq!(menu.label, "Historique");
         let labels: Vec<&str> = menu
             .items
@@ -835,16 +875,25 @@ mod tests {
             .filter(|i| !i.separator)
             .map(|i| i.label.as_str())
             .collect();
-        assert_eq!(labels, ["Ouvrir", "Retirer de l’historique"]);
+        assert_eq!(labels, ["Ouvrir", "Ouvrir dans une nouvelle fenêtre", "Afficher dans l’Explorateur", "Retirer de l’historique", "Déplacer dans la corbeille…"]);
         assert!(menu.items.iter().all(|i| i.separator || i.enabled));
-        assert!(history_row_menu(2, 2).is_none());
-        assert!(history_row_menu(0, 0).is_none());
+        assert!(history_row_menu(2, 2, true).is_none());
+        assert!(history_row_menu(0, 0, true).is_none());
+        // Corbeille grisée (flux/absent) avec raison dite,
+        // jamais une entrée morte.
+        let grise = history_row_menu(0, 1, false).unwrap();
+        let trash = grise.items.last().unwrap();
+        assert!(!trash.enabled);
+        assert!(RowAction::Trash.disabled_reason().is_some());
+        assert_eq!(
+            RowAction::parse("contexte.ligne.corbeille"),
+            Some(RowAction::Trash));
         // Chaque feuille des deux menus se parse en action de
         // ligne redispatchée vers un callback existant :
         // zéro action morte, aucun id étranger.
         for menu in [
             playlist_row_menu(1, 3, None, false, 1, true, true).unwrap(),
-            history_row_menu(1, 3).unwrap(),
+            history_row_menu(1, 3, false).unwrap(),
         ] {
             for item in menu.items.iter().filter(|i| !i.separator) {
                 let action = RowAction::parse(&item.id)

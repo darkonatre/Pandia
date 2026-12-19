@@ -403,6 +403,52 @@ pub fn eligibility(
     eligibility_inner(has_media, current_path, facts, cfg!(windows))
 }
 
+/// Éligibilité d'un fichier d'historique (cahier §4 :
+/// « Déplacer dans la corbeille… » du menu contextuel),
+/// pas forcément en cours de lecture : mêmes refus que
+/// [`eligibility`] (flux, réseau/UNC, absent, lien,
+/// chemin trop long), sans exiger de média. La
+/// confirmation et l'identité restent obligatoires.
+pub fn eligibility_history(
+    path: &str,
+    facts: FileFacts,
+) -> Result<DeleteCandidate, DeleteRefusal> {
+    eligibility_inner(true, Some(path), facts, cfg!(windows))
+}
+
+/// Candidat corbeille d'historique depuis le seul chemin :
+/// flux et réseau/UNC refusés sur la forme, avant toute
+/// sonde disque (un NAS muet ne doit jamais figer
+/// l'interface à l'ouverture du menu), puis éligibilité
+/// complète avec faits réels.
+pub fn history_candidate(
+    path: &str,
+) -> Result<DeleteCandidate, DeleteRefusal> {
+    let trimmed = path.trim();
+    if (trimmed.contains("://") && verbatim_drive_rest(trimmed).is_none())
+        || trimmed == "-"
+    {
+        return Err(DeleteRefusal::RemoteStream);
+    }
+    if is_verbatim_unc(trimmed)
+        || trimmed.starts_with("\\\\")
+        || trimmed.starts_with("//")
+    {
+        return Err(DeleteRefusal::NetworkPath);
+    }
+    eligibility_history(
+        path,
+        file_facts(std::path::Path::new(path)),
+    )
+}
+
+/// L'entrée d'historique peut-elle proposer la corbeille
+/// active dans son menu ? Même verdict que
+/// [`history_candidate`], sans sonde réseau.
+pub fn history_trash_enabled(path: &str) -> bool {
+    history_candidate(path).is_ok()
+}
+
 /// `windows_shell` = la corbeille passera par l'API shell
 /// Windows (limite `MAX_PATH`) ; paramètre explicite pour
 /// que le refus chemin-trop-long soit testable hors
@@ -1537,6 +1583,30 @@ mod tests {
         assert_eq!(c.path, r"D:\Films\Mon Film 2024.mkv");
         let c = eligibility(true, Some("/films/épisode.mp4"), facts_ok()).unwrap();
         assert_eq!(c.file_name, "épisode.mp4");
+    }
+
+    #[test]
+    fn historique_sans_media_memes_refus() {
+        // Cahier §4 : corbeille depuis l'historique, fichier
+        // pas forcément en cours. Local existant éligible,
+        // flux/réseau/absent/lien refusés comme le courant.
+        let c = eligibility_history(r"D:\Films\Ancien.mkv", facts_ok())
+            .expect("éligible hors lecture");
+        assert_eq!(c.file_name, "Ancien.mkv");
+        assert_eq!(
+            eligibility_history("https://exemple.test/f.mkv", facts_ok()),
+            Err(DeleteRefusal::RemoteStream));
+        assert_eq!(
+            eligibility_history(r"\\nas\films\f.mkv", facts_ok()),
+            Err(DeleteRefusal::NetworkPath));
+        assert_eq!(
+            eligibility_history(r"D:\absent.mkv", FileFacts::default()),
+            Err(DeleteRefusal::Missing));
+        assert_eq!(
+            eligibility_history(
+                r"D:\lien.mkv",
+                FileFacts { exists: true, is_file: true, is_symlink: true, readonly: false }),
+            Err(DeleteRefusal::Symlink));
     }
 
     #[test]

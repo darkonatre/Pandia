@@ -1271,6 +1271,10 @@ mod tests {
             "callback recent-search(string);",
             "callback record-search(string);",
             "panda_transparent.png",
+            // Corbeille du fichier façon IINA §4, grisée
+            // si impossible.
+            "Déplacer dans la corbeille…",
+            "context-trash-enabled",
         ] {
             assert!(ui.contains(requis),
                     "fenêtre historique absente : {requis}");
@@ -1281,6 +1285,9 @@ mod tests {
             "CloseRequestResponse::HideWindow",
             "RecentSearches::load_from",
             "display_row(",
+            "arm_delete_confirmation(",
+            "history_trash_enabled(",
+            "RowAction::Trash",
         ] {
             assert!(main.contains(requis),
                     "branchement fenêtre historique absent : {requis}");

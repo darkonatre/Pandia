@@ -365,7 +365,7 @@ pub fn find_item<'a>(menus: &'a [Menu], id: &str) -> Option<&'a MenuItem> {
 }
 
 /// Nombre français à virgule, sans zéros inutiles (`1,5`, `0,25`).
-fn fr_number(value: f64) -> String {
+pub fn fr_number(value: f64) -> String {
     let mut text = format!("{value:.2}");
     while text.contains('.') && (text.ends_with('0') || text.ends_with('.')) {
         text.pop();

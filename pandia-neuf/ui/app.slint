@@ -225,6 +225,14 @@ export component App inherits Window {
     in-out property <string> media-title: "";
     in-out property <string> notice: "";
     in-out property <float> osd-text-size: 14;
+    // OSD enrichi IINA : -1 = texte seul, 0..1 = barre.
+    // Liée au libellé exact pour ne jamais survivre à une
+    // notice ordinaire qui remplace le message.
+    in-out property <float> osd-progress: -1;
+    in-out property <string> osd-progress-label: "";
+    in-out property <int> osd-generation: 0;
+    in-out property <float> osd-tick: -1;
+    in-out property <bool> osd-muted: false;
     in-out property <string> metrics-line: "";
     in-out property <float> progress: 0;
     // Secondes arrondies publiées par Rust pour le curseur
@@ -625,6 +633,7 @@ export component App inherits Window {
     // reprise accueil) : sans lui, le texte disparaîtrait
     // d'un coup dès la fermeture, fondu vide.
     property <string> notice-shown: "";
+    property <bool> osd-bar-shown: root.osd-progress >= 0 && root.notice-shown == root.osd-progress-label && root.notice-a11y-shown;
     property <string> resume-shown: "";
     changed notice => { if (root.notice != "") { root.notice-shown = root.notice; } }
     changed resume-label => { if (root.resume-label != "") { root.resume-shown = root.resume-label; } }
@@ -2478,7 +2487,7 @@ export component App inherits Window {
         // le titre/menus/transport.
         y: root.osc-position == 2 ? 122px * root.k : 48px * root.k;
         width: min(parent.width - 64px, 560px * root.k);
-        height: max(44px, root.osd-text-size * 2.4px) * root.k;
+        height: (max(44px, root.osd-text-size * 2.4px) + (root.osd-bar-shown ? 14px : 0px)) * root.k;
         border-radius: 16px * root.k;
         background: #10141cc7;
         Text {
@@ -2490,7 +2499,25 @@ export component App inherits Window {
             vertical-alignment: center;
             wrap: word-wrap;
         }
+        if root.osd-bar-shown: Rectangle {
+            accessible-role: none;
+            x: 16px * root.k; y: parent.height - 14px * root.k;
+            width: parent.width - 32px * root.k; height: 4px * root.k;
+            border-radius: 2px * root.k; background: #ffffff33;
+            Rectangle {
+                x: 0; y: 0; height: parent.height;
+                width: parent.width * max(0, min(1, root.osd-progress));
+                border-radius: 2px * root.k; background: root.osd-muted ? #ffffff66 : #2f7bff;
+            }
+            if root.osd-tick >= 0: Rectangle {
+                accessible-role: none;
+                x: parent.width * root.osd-tick - 1px * root.k; y: -2px * root.k;
+                width: 2px * root.k; height: 8px * root.k;
+                background: #ffffffaa;
+            }
+        }
     }
+
 
 
     // Heure + batterie plein écran façon IINA : pilule
@@ -4686,7 +4713,7 @@ export component App inherits Window {
         x: (parent.width - self.width) / 2;
         y: 48px * root.k;
         width: min(parent.width - 64px, 560px * root.k);
-        height: max(44px, root.osd-text-size * 2.4px) * root.k;
+        height: (max(44px, root.osd-text-size * 2.4px) + (root.osd-bar-shown ? 14px : 0px)) * root.k;
         border-radius: 16px * root.k;
         background: #10141ce8;
         Text {
@@ -4698,7 +4725,25 @@ export component App inherits Window {
             vertical-alignment: center;
             wrap: word-wrap;
         }
+        if root.osd-bar-shown: Rectangle {
+            accessible-role: none;
+            x: 16px * root.k; y: parent.height - 14px * root.k;
+            width: parent.width - 32px * root.k; height: 4px * root.k;
+            border-radius: 2px * root.k; background: #ffffff33;
+            Rectangle {
+                x: 0; y: 0; height: parent.height;
+                width: parent.width * max(0, min(1, root.osd-progress));
+                border-radius: 2px * root.k; background: root.osd-muted ? #ffffff66 : #2f7bff;
+            }
+            if root.osd-tick >= 0: Rectangle {
+                accessible-role: none;
+                x: parent.width * root.osd-tick - 1px * root.k; y: -2px * root.k;
+                width: 2px * root.k; height: 8px * root.k;
+                background: #ffffffaa;
+            }
+        }
     }
+
     // Mesures prototype (coin bas-gauche, discret)
     if false && root.metrics-line != "": Text {
         accessible-role: none;

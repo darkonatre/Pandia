@@ -38,10 +38,11 @@ pub struct PlayerState {
     /// un film masque l'image sans changer le fichier.
     pub audio_only: bool,
     pub paused: bool,
+    pub muted: bool,
     pub title: String,
     pub position_s: f64,
     pub duration_s: f64,
-    pub volume: f64, // 0..=130 façon IINA
+    pub volume: f64, // 0..=max_volume (50..200, défaut 130)
     pub speed: f64,
     /// Génération : tout événement d'une génération inférieure
     /// est obsolète (changement de fichier) et rejeté.
@@ -83,14 +84,14 @@ impl PlayerState {
         }
     }
     /// Assainit toute valeur venue de libmpv (NaN/infini/négatif
-    /// rejetés, bornes IINA volume 0..=130, vitesse 0.25..=16).
+    /// rejetés, bornes volume 0..=200, vitesse 0.25..=16).
     pub fn sanitize(&mut self) {
         if !self.position_s.is_finite() || self.position_s < 0.0 { self.position_s = 0.0; }
         if !self.duration_s.is_finite() || self.duration_s < 0.0 { self.duration_s = 0.0; }
         if self.duration_s > 0.0 && self.position_s > self.duration_s {
             self.position_s = self.duration_s;
         }
-        self.volume = if self.volume.is_finite() { self.volume.clamp(0.0, 130.0) } else { 100.0 };
+        self.volume = if self.volume.is_finite() { self.volume.clamp(0.0, 200.0) } else { 100.0 };
         self.speed = if self.speed.is_finite() && self.speed > 0.0 {
             self.speed.clamp(0.25, 16.0)
         } else { 1.0 };
@@ -128,7 +129,7 @@ mod tests {
         s.position_s = f64::NAN; s.duration_s = -5.0;
         s.volume = 999.0; s.speed = f64::INFINITY;
         s.sanitize();
-        assert_eq!((s.position_s, s.duration_s, s.volume, s.speed), (0.0, 0.0, 130.0, 1.0));
+        assert_eq!((s.position_s, s.duration_s, s.volume, s.speed), (0.0, 0.0, 200.0, 1.0));
         assert_eq!(s.progress(), 0.0);
     }
     #[test]

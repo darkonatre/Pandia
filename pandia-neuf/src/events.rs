@@ -26,6 +26,7 @@ pub enum PlayerEvent {
     Position(f64),
     Duration(f64),
     Paused(bool),
+    Muted(bool),
     Volume(f64),
     Speed(f64),
     Title(String),
@@ -73,7 +74,7 @@ impl PlayerEvent {
             self,
             PlayerEvent::Position(_)
                 | PlayerEvent::Volume(_)
-                | PlayerEvent::Speed(_)
+                | PlayerEvent::Speed(_) | PlayerEvent::Muted(_)
                 | PlayerEvent::PlaylistPos(_)
                 | PlayerEvent::Path(_)
                 | PlayerEvent::AudioDeviceChanged(_)

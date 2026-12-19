@@ -65,6 +65,7 @@ const OBSERVED_PROPERTIES: &[(&str, c_int)] = &[
     ("time-pos", FORMAT_DOUBLE),
     ("duration", FORMAT_DOUBLE),
     ("pause", FORMAT_FLAG),
+    ("mute", FORMAT_FLAG),
     ("volume", FORMAT_DOUBLE),
     ("media-title", FORMAT_STRING),
     ("path", FORMAT_STRING),
@@ -149,6 +150,8 @@ unsafe fn property_change_event(
                 Some(PlayerEvent::PlaylistPos(*(data as *const i64))),
             ("pause", FORMAT_FLAG) =>
                 Some(PlayerEvent::Paused(*(data as *const c_int) != 0)),
+            ("mute", FORMAT_FLAG) =>
+                Some(PlayerEvent::Muted(*(data as *const c_int) != 0)),
             ("media-title" | "path" | "audio-device", FORMAT_STRING) => {
                 let p = *(data as *const *const c_char);
                 if p.is_null() {

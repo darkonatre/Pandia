@@ -2047,6 +2047,8 @@ impl Preferences {
                     bool_field("interface.osd_enabled", "Messages courants à l'écran (erreurs et confirmations toujours affichées)", true),
                     bool_field("interface.osd_show_start", "Message de début / reprise", true),
                     bool_field("interface.osd_show_seek", "Message de saut (Aller à…)", true),
+                    bool_field("interface.osd_show_volume", "Message de volume / muet avec progression", true),
+                    bool_field("interface.osd_show_speed", "Message de vitesse avec progression", true),
                     number_field("interface.osd_hide_delay", "Masquer les messages après", 3.0, 1.0, 10.0, 0.5, "s"),
                     number_field("interface.osd_text_size", "Taille du texte des messages", 14.0, 10.0, 24.0, 1.0, "px"),
                 ]),

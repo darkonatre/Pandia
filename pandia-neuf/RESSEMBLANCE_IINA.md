@@ -973,3 +973,18 @@ lecture :
   72,75, total ≈ 76,4, annoncé **≈ 76 %** par prudence.
   Distribuable suivi séparément : environ 69 %,
   inchangé (morceau ressemblance).
+- 19 déc. 2026 soir, OSD enrichi à progression façon
+  IINA local (barre bleue enfant des deux pilules OSD,
+  volume max réel 50–200 repère 100 %, muet observé
+  niveau grisé, vitesse log2 repère 1×, saut clavier
+  temps+%+barre, catégories réglables, optimiste
+  chaîné, génération expiration, fondu aligné) :
+  **≈ 77 %**. Recalcul sans gonfler, catégories
+  précédentes (visuel 64, menus 87, fonctions 94,875,
+  animations 82, sidebars/réglages 72,75,
+  musique/mini 67, lancement 58 ; total ≈ 76,4) :
+  gain plein estimé visuel +3 (OSD progression §9 qui
+  manquait) et fonctions +0,5, non prouvé PC compté à
+  moitié, soit visuel 65,5, fonctions 95,125, total
+  ≈ 76,8, annoncé **≈ 77 %**. Distribuable suivi
+  séparément : environ 69 %, inchangé.

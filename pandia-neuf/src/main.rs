@@ -2313,8 +2313,44 @@ fn osd_settings(pr:&Preferences)->pandia_neuf::osd_settings::OsdSettings{
         pref_bool(pr,"interface.osd_enabled",true),
         pref_bool(pr,"interface.osd_show_start",true),
         pref_bool(pr,"interface.osd_show_seek",true),
+        pref_bool(pr,"interface.osd_show_volume",true),
+        pref_bool(pr,"interface.osd_show_speed",true),
         pref_num(pr,"interface.osd_hide_delay",3.0),
         pref_num(pr,"interface.osd_text_size",14.0))
+}
+
+/// OSD enrichi façon IINA : libellé + barre de progression
+/// typée, seulement si la catégorie est activée. La barre
+/// est liée au libellé exact : une notice ordinaire qui
+/// remplace le message ne garde jamais une barre périmée.
+fn show_osd_progress(app:&App,prefs:&Rc<RefCell<Preferences>>,cat:pandia_neuf::osd_settings::OsdCategory,label:String,fraction:Option<f64>)->bool{
+    if !osd_settings(&prefs.borrow()).should_show(cat) { return false; }
+    app.set_osd_tick(-1.0); app.set_osd_muted(false);
+    app.set_osd_generation(app.get_osd_generation().wrapping_add(1));
+    app.set_osd_progress_label(label.clone().into());
+    app.set_osd_progress(fraction.map(|f|f.clamp(0.0,1.0) as f32).unwrap_or(-1.0));
+    app.set_notice(label.into());
+    true
+}
+fn max_volume(prefs:&Rc<RefCell<Preferences>>)->f64{
+    let m=pref_num(&prefs.borrow(),"audio.max_volume",130.0);
+    if m.is_finite() { m.clamp(50.0,200.0) } else { 130.0 }
+}
+fn show_volume_osd(app:&App,prefs:&Rc<RefCell<Preferences>>,volume:f64,muted:bool){
+    let max=max_volume(prefs); let volume=volume.clamp(0.0,max);
+    let label=if muted { format!("Son coupé · volume {} %",volume.round() as i64) } else { format!("Volume : {} %",volume.round() as i64) };
+    if show_osd_progress(app,prefs,pandia_neuf::osd_settings::OsdCategory::Volume,label,
+        pandia_neuf::osd_settings::volume_fraction(volume,max)) {
+        app.set_osd_tick(if max>100.0 {(100.0/max) as f32} else {-1.0});
+        app.set_osd_muted(muted);
+    }
+}
+fn show_speed_osd(app:&App,prefs:&Rc<RefCell<Preferences>>,speed:f64){
+    if show_osd_progress(app,prefs,pandia_neuf::osd_settings::OsdCategory::Speed,
+        format!("Vitesse : {}×",pandia_neuf::menus::fr_number(speed)),
+        pandia_neuf::osd_settings::speed_fraction(speed)) {
+        app.set_osd_tick(1.0/3.0);
+    }
 }
 
 /// Sauvegarde des préférences sur instantané possédé :
@@ -3538,7 +3574,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut audio_current_live: Option<Option<String>> = None;
         let mut last_save = Instant::now();
         let mut interpolation_applied = false;
-        let mut notice_seen = String::new(); let mut notice_since = Instant::now();
+        let mut notice_seen = String::new(); let mut notice_gen_seen = 0i32; let mut notice_since = Instant::now();
         let mut track_apply_pending = false;
         let mut chapters_pending = false;
         let mut chapter_ticks_duration = 0.0f64;
@@ -3643,6 +3679,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     PlayerEvent::Duration(d) => state.borrow_mut().duration_s = d,
                     PlayerEvent::Paused(p) => state.borrow_mut().paused = p,
                     PlayerEvent::Volume(v) => state.borrow_mut().volume = v,
+                    PlayerEvent::Muted(v) => state.borrow_mut().muted = v,
                     PlayerEvent::Speed(v) => state.borrow_mut().speed = v,
                     PlayerEvent::Title(t) => {
                         if !t.is_empty() { state.borrow_mut().title = t; }
@@ -4519,7 +4556,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // OSD : sortie après le délai réglé (défaut 3 s),
             // fondu de sortie 500 ms côté UI (IINA)
             let notice = app.get_notice().to_string();
-            if notice != notice_seen { notice_seen = notice.clone(); notice_since = Instant::now(); }
+            if !notice.is_empty() && notice != app.get_osd_progress_label().as_str() {
+                app.set_osd_progress(-1.0);
+            }
+            let notice_gen = app.get_osd_generation();
+            if notice != notice_seen || notice_gen != notice_gen_seen { notice_seen = notice.clone(); notice_gen_seen = notice_gen; notice_since = Instant::now(); }
             else if !notice.is_empty()
                 && osd_settings(&prefs_timer.borrow())
                     .expired(notice_since.elapsed().as_secs_f64()) {
@@ -6812,7 +6853,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.on_video_double_click(move || { if let Some(app)=weak2.upgrade(){ act2("controls.double_click_action",&app);} });
     }
     {
-        let player=player.clone(); let prefs=prefs.clone();
+        let player=player.clone(); let prefs=prefs.clone(); let weak=app.as_weak(); let state=state.clone();
         app.on_video_scroll(move |delta| {
             let (gestures, sens, action) = {
                 let pr=prefs.borrow();
@@ -6822,7 +6863,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             if !gestures { return; }
             match action {
-                0=> if let Some(m)=player.borrow().as_ref(){ m.command(&["add","volume",&format!("{}",delta as f64/20.0*sens)]); },
+                0=> if let Some(m)=player.borrow().as_ref(){ let d=delta as f64/20.0*sens; m.command(&["add","volume",&format!("{d}")]);
+                    if let Some(app)=weak.upgrade(){ let (v,mu)={let mut st=state.borrow_mut();st.volume=(st.volume+d).clamp(0.0,max_volume(&prefs));(st.volume,st.muted)}; show_volume_osd(&app,&prefs,v,mu); } },
                 1=> if let Some(m)=player.borrow().as_ref(){ m.command(&["seek",&format!("{}",delta as f64/20.0*sens),"relative"]); },
                 _=>{}
             }
@@ -7748,13 +7790,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.set_text_edit_open(true);
                     }
                     "lecture.afficher_heure" => show_time_notice(&app, &state),
-                    "lecture.vitesse_x2" => { cmd(&["multiply", "speed", "2"]); }
-                    "lecture.vitesse_x1_1" => { cmd(&["multiply", "speed", "1.1"]); }
-                    "lecture.vitesse_0_5" => { cmd(&["multiply", "speed", "0.5"]); }
-                    "lecture.vitesse_x0_9" => { cmd(&["multiply", "speed", "0.9"]); }
+                    "lecture.vitesse_x2" => { if cmd(&["multiply", "speed", "2"])>=0 { show_speed_osd(&app,&prefs,{let mut st=state.borrow_mut();st.speed=(st.speed*2.0).clamp(0.25,16.0);st.speed}); } }
+                    "lecture.vitesse_x1_1" => { if cmd(&["multiply", "speed", "1.1"])>=0 { show_speed_osd(&app,&prefs,{let mut st=state.borrow_mut();st.speed=(st.speed*1.1).clamp(0.25,16.0);st.speed}); } }
+                    "lecture.vitesse_0_5" => { if cmd(&["multiply", "speed", "0.5"])>=0 { show_speed_osd(&app,&prefs,{let mut st=state.borrow_mut();st.speed=(st.speed*0.5).clamp(0.25,16.0);st.speed}); } }
+                    "lecture.vitesse_x0_9" => { if cmd(&["multiply", "speed", "0.9"])>=0 { show_speed_osd(&app,&prefs,{let mut st=state.borrow_mut();st.speed=(st.speed*0.9).clamp(0.25,16.0);st.speed}); } }
                     "lecture.vitesse_reinitialiser" => {
                         if let Some(m) = player.borrow().as_ref() {
                             m.set_double("speed", 1.0);
+                            state.borrow_mut().speed = 1.0;
+                            show_speed_osd(&app,&prefs,1.0);
                         }
                     }
                     "lecture.capture" => {
@@ -8151,11 +8195,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                     }
-                    "audio.volume_plus_5" => { cmd(&["add", "volume", "5"]); }
-                    "audio.volume_plus_1" => { cmd(&["add", "volume", "1"]); }
-                    "audio.volume_moins_5" => { cmd(&["add", "volume", "-5"]); }
-                    "audio.volume_moins_1" => { cmd(&["add", "volume", "-1"]); }
-                    "audio.muet" => { cmd(&["cycle", "mute"]); }
+                    "audio.volume_plus_5" => { if cmd(&["add", "volume", "5"])>=0 { let (v,mu)={let mut st=state.borrow_mut();st.volume=(st.volume+(5.0)).clamp(0.0,max_volume(&prefs));(st.volume,st.muted)}; show_volume_osd(&app,&prefs,v,mu); } }
+                    "audio.volume_plus_1" => { if cmd(&["add", "volume", "1"])>=0 { let (v,mu)={let mut st=state.borrow_mut();st.volume=(st.volume+(1.0)).clamp(0.0,max_volume(&prefs));(st.volume,st.muted)}; show_volume_osd(&app,&prefs,v,mu); } }
+                    "audio.volume_moins_5" => { if cmd(&["add", "volume", "-5"])>=0 { let (v,mu)={let mut st=state.borrow_mut();st.volume=(st.volume+(-5.0)).clamp(0.0,max_volume(&prefs));(st.volume,st.muted)}; show_volume_osd(&app,&prefs,v,mu); } }
+                    "audio.volume_moins_1" => { if cmd(&["add", "volume", "-1"])>=0 { let (v,mu)={let mut st=state.borrow_mut();st.volume=(st.volume+(-1.0)).clamp(0.0,max_volume(&prefs));(st.volume,st.muted)}; show_volume_osd(&app,&prefs,v,mu); } }
+                    "audio.muet" => { if cmd(&["cycle", "mute"])>=0 { let (v,mu)={let mut st=state.borrow_mut();st.muted=!st.muted;(st.volume,st.muted)}; show_volume_osd(&app,&prefs,v,mu); } }
                     "audio.delai_plus_0_5" => { cmd(&["add", "audio-delay", "0.5"]); }
                     "audio.delai_plus_0_1" => { cmd(&["add", "audio-delay", "0.1"]); }
                     "audio.delai_moins_0_5" => { cmd(&["add", "audio-delay", "-0.5"]); }
@@ -9572,23 +9616,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "pause" => if let Some(m) = player.borrow().as_ref() {
                     m.command(&["cycle", "pause"]);
                 },
-                "back" => {
-                    let step = pref_num(&prefs_key.borrow(),"controls.seek_backward",10.0);
+                "back" | "forward" => {
+                    let forward = name == "forward";
+                    let step = pref_num(&prefs_key.borrow(),
+                        if forward {"controls.seek_forward"} else {"controls.seek_backward"},10.0);
                     if let Some(m) = player.borrow().as_ref() {
-                        m.command(&["seek", &format!("-{step}"), "relative"]);
-                    }
-                },
-                "forward" => {
-                    let step = pref_num(&prefs_key.borrow(),"controls.seek_forward",10.0);
-                    if let Some(m) = player.borrow().as_ref() {
-                        m.command(&["seek", &format!("{step}"), "relative"]);
+                        let delta = if forward {step} else {-step};
+                        m.command(&["seek", &format!("{delta}"), "relative"]);
+                        let (pos,dur)={let mut st=state.borrow_mut();let dur=st.duration_s;st.position_s=(st.position_s+delta).max(0.0);if dur>0.0 {st.position_s=st.position_s.min(dur);}(st.position_s,dur)};
+                        let pct = if dur>0.0 { format!(" · {} %",(pos/dur*100.0).clamp(0.0,100.0).round() as i64) } else { String::new() };
+                        show_osd_progress(&app,&prefs_key,pandia_neuf::osd_settings::OsdCategory::Seek,
+                            format!("{}{}",pandia_neuf::fmt_time(pos),pct),
+                            pandia_neuf::osd_settings::position_fraction(pos,dur));
                     }
                 },
                 "vol-up" => if let Some(m) = player.borrow().as_ref() {
                     m.command(&["add", "volume", "5"]);
+                    let (v,mu)={let mut st=state.borrow_mut();st.volume=(st.volume+5.0).clamp(0.0,max_volume(&prefs_key));(st.volume,st.muted)};
+                    show_volume_osd(&app,&prefs_key,v,mu);
                 },
                 "vol-down" => if let Some(m) = player.borrow().as_ref() {
                     m.command(&["add", "volume", "-5"]);
+                    let (v,mu)={let mut st=state.borrow_mut();st.volume=(st.volume-5.0).clamp(0.0,max_volume(&prefs_key));(st.volume,st.muted)};
+                    show_volume_osd(&app,&prefs_key,v,mu);
                 },
                 "fullscreen" => {
                     // Même garde que le bouton/menu : pas de
@@ -9619,6 +9669,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 "mute" => if let Some(m) = player.borrow().as_ref() {
                     m.command(&["cycle", "mute"]);
+                    let (v,mu)={let mut st=state.borrow_mut();st.muted=!st.muted;(st.volume,st.muted)};
+                    show_volume_osd(&app,&prefs_key,v,mu);
                 },
                 "prev" => play_playlist_step(
                     &app, &player, &playlist_key, false),
@@ -9632,13 +9684,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &app, &player, &playlist_key, true),
                 "speed-up" | "speed-down" | "speed-reset" => {
                     if let Some(m) = player.borrow().as_ref() {
-                        let cur = m.speed();
+                        let cur = state.borrow().speed;
                         let next = match name.as_str() {
                             "speed-up" => (cur * 1.1).clamp(0.25, 16.0),
                             "speed-down" => (cur / 1.1).clamp(0.25, 16.0),
                             _ => 1.0,
                         };
                         m.set_double("speed", next);
+                        state.borrow_mut().speed = next;
+                        show_speed_osd(&app,&prefs_key,next);
                     }
                 }
                 _ => {}
@@ -10981,5 +11035,16 @@ mod tests {
             assert!(ui.contains(requis),
                     "interface musique absente : {requis}");
         }
+    }
+    #[test]
+    fn osd_progression_barre_dans_pilule() {
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        // Deux pilules (normale + modale), chacune avec sa
+        // barre enfant : le motif pilule>texte>barre doit
+        // apparaître deux fois, jamais barre sœur fenêtre.
+        assert_eq!(ui.matches("if root.osd-bar-shown: Rectangle {").count(), 2);
+        assert_eq!(ui.matches("wrap: word-wrap;\n        }\n        if root.osd-bar-shown").count(), 2,
+            "barre OSD hors pilule");
+        assert!(ui.contains("root.notice-shown == root.osd-progress-label"));
     }
 }

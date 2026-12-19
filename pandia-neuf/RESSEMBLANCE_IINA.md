@@ -749,3 +749,14 @@ lecture :
   fonctions +0,25 (93,5 → 93,75, +0,05 au total
   ≈ 74,6). Distribuable suivi séparément : environ
   62 % → 63 %.
+- 19 déc. 2026 matin, titres de playlist de bout en bout
+  (`#EXTINF`/`TitleN` repris à l'import, affichés sidebar
+  avec durée, export `.m3u` en `#EXTINF`, boucle
+  enregistrer → rouvrir fermée, titres assainis) :
+  **≈ 74 %**, arrondi prudent inchangé. Recalcul :
+  fonctions 93,75, gain plein estimé +0,25 (titres
+  EXTINF, reste du morceau playlists ; entrées absentes
+  grisées toujours absentes), non prouvé PC compté à
+  moitié, soit fonctions +0,125 (93,75 → 93,875,
+  +0,025 au total ≈ 74,6). Distribuable suivi
+  séparément : environ 63 % inchangé.

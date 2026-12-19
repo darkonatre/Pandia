@@ -208,6 +208,56 @@ impl Playlist {
         true
     }
 
+    /// Ajoute un élément, ou enrichit celui déjà présent
+    /// pour le même fichier (comparaison lancement :
+    /// casse et séparateurs Windows ignorés, adresse
+    /// exacte). Enrichir ne remplace jamais un vrai titre
+    /// déjà là — la première occurrence gagne — mais un
+    /// titre de liste remplace le repli nom de fichier
+    /// posé par une ouverture directe, et
+    /// une durée inconnue se complète. Renvoie
+    /// (index, vrai si nouvellement ajouté) : l'index est
+    /// celui de la playlist mpv miroir.
+    pub fn add_or_enrich(
+        &mut self,
+        mut item: PlaylistItem,
+    ) -> (usize, bool) {
+        // Défense en profondeur : même si un futur appelant
+        // oublie l'assainissement de lecture de liste, aucun
+        // titre stocké ne porte de contrôle ni d'identifiant
+        // d'adresse (l'export réassainit aussi).
+        if let Some(title) =
+            crate::launch::sanitize_playlist_title(&item.title)
+        {
+            item.title = title;
+        }
+        let key = crate::launch::dedup_key(&item.path.to_string_lossy());
+        if let Some(index) = self.items.iter().position(|existing| {
+            crate::launch::dedup_key(&existing.path.to_string_lossy()) == key
+        }) {
+            let existing = &mut self.items[index];
+            // Repli reconnu sur l'élément présent (son
+            // propre nom de fichier ou son adresse sans
+            // identifiants), pas sur le chemin entrant dont
+            // la casse peut différer.
+            let fallback =
+                crate::launch::queue_title(&existing.path.to_string_lossy());
+            if existing.title == fallback
+                && item.title != fallback
+                && !item.title.trim().is_empty()
+            {
+                existing.title = item.title;
+            }
+            if existing.duration_secs.is_none() {
+                existing.duration_secs = item.duration_secs;
+            }
+            return (index, false);
+        }
+        let index = self.items.len();
+        self.add(item);
+        (index, true)
+    }
+
     /// Ajoute plusieurs éléments, renvoie le nombre réellement ajouté.
     pub fn add_many(&mut self, items: impl IntoIterator<Item = PlaylistItem>) -> usize {
         items.into_iter().filter(|item| self.add(item.clone())).count()
@@ -3087,5 +3137,43 @@ mod tests {
         assert_eq!(props.last().unwrap(), &("hwdec".to_string(), "d3d11va".to_string()));
         assert_eq!(prop(&props, "hwdec"), Some("d3d11va"), "l'option libre écrase le champ géré");
         assert!(props.iter().all(|(k, _)| k != "script"));
+    }
+    #[test]
+    fn playlist_enrichit_sans_ecraser_le_premier_titre() {
+        let mut pl = Playlist::new();
+        // Ouverture directe : repli nom de fichier, pas de durée.
+        let (index, added) = pl.add_or_enrich(
+            PlaylistItem::new("/films/ep1.mkv", "ep1.mkv", None));
+        assert_eq!((index, added), (0, true));
+        // La même pièce via une liste (casse différente) :
+        // pas de doublon, titre réel et durée repris.
+        let (index, added) = pl.add_or_enrich(
+            PlaylistItem::new("/FILMS/EP1.MKV", "Épisode un", Some(3723.0)));
+        assert_eq!((index, added), (0, false));
+        assert_eq!(pl.len(), 1);
+        assert_eq!(pl.items()[0].title, "Épisode un");
+        assert_eq!(pl.items()[0].duration_secs, Some(3723.0));
+        // Un second vrai titre ne remplace pas le premier.
+        let (_, added) = pl.add_or_enrich(
+            PlaylistItem::new("/films/ep1.mkv", "Autre titre", Some(10.0)));
+        assert!(!added);
+        assert_eq!(pl.items()[0].title, "Épisode un");
+        assert_eq!(pl.items()[0].duration_secs, Some(3723.0));
+        // Adresse : comparaison exacte, enrichissement idem.
+        let (index, added) = pl.add_or_enrich(
+            PlaylistItem::new("https://exemple.test/flux",
+                "https://exemple.test/flux", None));
+        assert_eq!((index, added), (1, true));
+        let (_, added) = pl.add_or_enrich(
+            PlaylistItem::new("https://exemple.test/flux",
+                "Flux direct", Some(60.0)));
+        assert!(!added);
+        assert_eq!(pl.items()[1].title, "Flux direct");
+        // Titre piégé passé directement au modèle :
+        // assaini avant stockage, jamais de saut de ligne.
+        let mut pl = Playlist::new();
+        pl.add_or_enrich(PlaylistItem::new(
+            "/films/a.mkv", "Titre\nInjecté", None));
+        assert_eq!(pl.items()[0].title, "Titre Injecté");
     }
 }

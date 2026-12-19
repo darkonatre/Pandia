@@ -124,14 +124,30 @@ pub fn extract_new_window_bypass(args: Vec<String>) -> (bool, Vec<String>) {
 /// disque ; l'existence est vérifiée avant la borne 500,
 /// comme au lancement actuel. Une liste locale
 /// (`.m3u`/`.m3u8`/`.pls`) existante est dépliée en ses
-/// médias à sa place : double-cliquer la playlist que
-/// Pandia vient d'enregistrer doit la rouvrir, pas être
-/// écarté comme non-média.
+/// médias à sa place, titres et durées annoncés compris :
+/// double-cliquer la playlist que Pandia vient
+/// d'enregistrer doit la rouvrir avec ses titres, pas
+/// être écarté comme non-média.
 pub fn validated_launch_items(
     items: Vec<String>,
     cwd: Option<&Path>,
     exists: impl Fn(&str) -> bool,
-) -> Vec<String> {
+) -> Vec<launch::LaunchItem> {
+    validated_parts(items, cwd, exists).1
+}
+
+/// Même validation, en gardant aussi la liste d'origine
+/// retenue (avant dépliage des listes) : c'est elle qu'une
+/// seconde invocation transmet à l'instance ouverte, qui
+/// la revalide et déplie elle-même — les titres et durées
+/// `#EXTINF`/`TitleN` sont ainsi relus à la réception au
+/// lieu d'être perdus dans un dépliage côté émetteur, et
+/// le message reste petit (une liste, pas ses 500 médias).
+fn validated_parts(
+    items: Vec<String>,
+    cwd: Option<&Path>,
+    exists: impl Fn(&str) -> bool,
+) -> (Vec<String>, Vec<launch::LaunchItem>) {
     let mut kept = Vec::new();
     for item in items {
         let clean = item.trim().trim_matches('"').trim().to_string();
@@ -156,8 +172,31 @@ pub fn validated_launch_items(
             kept.push(candidate);
         }
     }
-    let (expanded, _ignored) = launch::expand_playlist_items(kept, exists);
-    launch::launch_items(expanded)
+    let (expanded, _ignored) = launch::expand_playlist_items(
+        kept.iter().map(|item| launch::LaunchItem::new(item.clone()))
+            .collect(),
+        exists,
+    );
+    (kept, launch::launch_items(expanded))
+}
+
+/// Ce qu'une seconde invocation transmet : la liste
+/// d'origine retenue quand elle tient dans la borne du
+/// canal (l'instance ouverte revalide, déplie et relit
+/// titres et durées), sinon les chemins déjà dépliés et
+/// bornés à 500 — sélection géante où les titres sont
+/// perdus, mais aucun fichier, plutôt qu'un repli en
+/// fenêtre séparée.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn forward_items(
+    kept: Vec<String>,
+    expanded: &[launch::LaunchItem],
+) -> Vec<String> {
+    if kept.len() <= launch::MAX_LAUNCH_ITEMS {
+        kept
+    } else {
+        expanded.iter().map(|item| item.path.clone()).collect()
+    }
 }
 
 /// Encode une demande bornée pour le canal. `None` si un
@@ -464,7 +503,7 @@ pub struct GateOutcome {
     pub forwarded: bool,
     /// Éléments validés à ouvrir dans cette fenêtre
     /// (premier en lecture, reste en file, comme avant).
-    pub items: Vec<String>,
+    pub items: Vec<launch::LaunchItem>,
     /// Présente si cette invocation est l'instance
     /// principale ; absente pour une fenêtre supplémentaire
     /// explicite, un repli, ou hors Windows.
@@ -474,7 +513,7 @@ pub struct GateOutcome {
 }
 
 impl GateOutcome {
-    fn run(items: Vec<String>, guard: Option<PrimaryGuard>, notice: Option<String>) -> Self {
+    fn run(items: Vec<launch::LaunchItem>, guard: Option<PrimaryGuard>, notice: Option<String>) -> Self {
         Self { forwarded: false, items, guard, notice }
     }
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -491,7 +530,7 @@ impl GateOutcome {
 pub fn gate(raw_args: Vec<String>) -> GateOutcome {
     let (new_window, args) = extract_new_window_bypass(raw_args);
     let cwd = std::env::current_dir().ok();
-    let items = validated_launch_items(args, cwd.as_deref(), |item| {
+    let (kept, items) = validated_parts(args, cwd.as_deref(), |item| {
         Path::new(item).is_file()
     });
     if new_window {
@@ -501,10 +540,12 @@ pub fn gate(raw_args: Vec<String>) -> GateOutcome {
     }
     #[cfg(windows)]
     {
-        windows::gate(items)
+        let forward = forward_items(kept, &items);
+        windows::gate(items, forward)
     }
     #[cfg(not(windows))]
     {
+        let _ = kept;
         GateOutcome::run(items, None, None)
     }
 }
@@ -1329,7 +1370,7 @@ mod windows {
     /// Devient l'instance principale : garde du mutex +
     /// thread serveur du canal.
     fn become_primary(
-        items: Vec<String>,
+        items: Vec<launch::LaunchItem>,
         mutex: OwnedHandle,
         notice: Option<String>,
     ) -> GateOutcome {
@@ -1355,7 +1396,10 @@ mod windows {
     /// Porte Windows : mutex d'abord (qui est principal ?),
     /// transmission ensuite si un principal vivant tient le
     /// mutex, repli sans perte sinon.
-    pub fn gate(items: Vec<String>) -> GateOutcome {
+    pub fn gate(
+        items: Vec<launch::LaunchItem>,
+        forward: Vec<String>,
+    ) -> GateOutcome {
         let Ok(kernel_lib) = load_library("kernel32.dll") else {
             eprintln!("[pandia-neuf] instance unique : kernel32 introuvable, fenêtre indépendante");
             return GateOutcome::run(items, None, None);
@@ -1419,7 +1463,7 @@ mod windows {
                 return GateOutcome::run(items, None, None);
             }
         }
-        let Some(message) = encode_bounded(&items) else {
+        let Some(message) = encode_bounded(&forward) else {
             eprintln!("[pandia-neuf] instance unique : demande trop grande pour le canal, fenêtre séparée");
             return GateOutcome::run(
                 items,
@@ -1561,8 +1605,10 @@ mod tests {
         );
         // Relatif rendu absolu, doublon de casse écarté,
         // non-média/absent/option écartés, flux gardé.
+        let paths: Vec<String> =
+            items.iter().map(|i| i.path.clone()).collect();
         assert_eq!(
-            items,
+            paths,
             vec![
                 cwd.join("ep1.mkv").to_string_lossy().into_owned(),
                 ep2,
@@ -1583,18 +1629,52 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("ep1.mkv"), b"x").unwrap();
         std::fs::write(dir.join("ep2.mkv"), b"x").unwrap();
-        std::fs::write(dir.join("liste.m3u"),
-            "#EXTM3U\nep1.mkv\nabsent.mkv\nep2.mkv\n").unwrap();
+        std::fs::write(dir.join("liste.m3u"), concat!(
+            "#EXTM3U\n#EXTINF:3723,Épisode un\nep1.mkv\n",
+            "absent.mkv\n#EXTINF:-1,Épisode deux\nep2.mkv\n")).unwrap();
         let items = validated_launch_items(
             vec!["liste.m3u".into()],
             Some(&dir),
             |item| Path::new(item).is_file(),
         );
-        assert_eq!(items, vec![
+        let paths: Vec<String> =
+            items.iter().map(|i| i.path.clone()).collect();
+        assert_eq!(paths, vec![
             dir.join("ep1.mkv").to_string_lossy().into_owned(),
             dir.join("ep2.mkv").to_string_lossy().into_owned(),
         ]);
+        // Titres et durées de la liste transmis avec les
+        // médias, double-clic comme réception du canal.
+        assert_eq!(items[0].title.as_deref(), Some("Épisode un"));
+        assert_eq!(items[0].duration_secs, Some(3723.0));
+        assert_eq!(items[1].title.as_deref(), Some("Épisode deux"));
+        assert_eq!(items[1].duration_secs, None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn transmission_liste_origine_titres_relus_a_la_reception() {
+        // La seconde invocation transmet la liste d'origine,
+        // pas ses médias dépliés : l'instance ouverte la
+        // revalide et relit titres et durées elle-même.
+        let kept = v(&[r"D:\Films\liste.m3u", r"D:\Films\ep9.mkv"]);
+        let expanded = vec![
+            launch::LaunchItem {
+                path: r"D:\Films\ep1.mkv".into(),
+                title: Some("Épisode un".into()),
+                duration_secs: Some(3723.0),
+            },
+            launch::LaunchItem::new(r"D:\Films\ep9.mkv"),
+        ];
+        assert_eq!(forward_items(kept.clone(), &expanded), kept);
+        // Sélection géante au-delà de la borne du canal :
+        // repli sur les chemins dépliés bornés, titres
+        // perdus mais aucun fichier, pas de fenêtre en double.
+        let huge: Vec<String> = (0..=launch::MAX_LAUNCH_ITEMS)
+            .map(|i| format!(r"D:\f{i}.mkv")).collect();
+        assert_eq!(
+            forward_items(huge, &expanded),
+            v(&[r"D:\Films\ep1.mkv", r"D:\Films\ep9.mkv"]));
     }
 
     #[test]

@@ -3930,7 +3930,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })?;
     }
 
-    let open_path = {
+    // Ouverture d'un élément porté (chemin + titre/durée
+    // annoncés par une liste) : le titre de la liste sert
+    // à la sidebar, à l'historique et au titre affiché,
+    // sinon repli nom de fichier comme avant.
+    let open_item: Rc<dyn Fn(pandia_neuf::launch::LaunchItem)> = {
         let player = player.clone();
         let state = state.clone();
         let weak = app.as_weak();
@@ -3943,9 +3947,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let aspect_lock_open = aspect_lock.clone();
         let music_open = music_mode.clone();
         let always_on_top_open = always_on_top.clone();
-        move |path: std::path::PathBuf| {
-            let title = path.file_name().map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
+        Rc::new(move |item: pandia_neuf::launch::LaunchItem| {
+            let path = std::path::PathBuf::from(&item.path);
+            let title = item.display_title();
             let key = path.to_string_lossy().into_owned();
             let (resume_enabled, record) = {
                 let pr = prefs_open.borrow();
@@ -3969,11 +3973,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             let (idx, is_new, total) = {
                 let mut pl = playlist_open.borrow_mut();
-                let existed = pl.items().iter().position(|it| it.path == path);
-                pl.add(PlaylistItem::new(path.clone(), title.clone(), None));
-                let i = pl.items().iter().position(|it| it.path == path).unwrap_or(0);
+                let (i, added) = pl.add_or_enrich(PlaylistItem::new(
+                    path.clone(), title.clone(), item.duration_secs));
                 pl.set_current(i);
-                (i, existed.is_none(), pl.len())
+                (i, added, pl.len())
             };
             // Présentation selon le fichier : MP3 = carré
             // musique automatique, film après MP3 automatique
@@ -4035,26 +4038,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_osc_visible(true);
                 app.window().request_redraw();
             }
-        }
+        })
+    };
+    // Ouverture directe d'un chemin (récents, historique,
+    // menus) : aucun titre annoncé, repli habituel.
+    let open_path: Rc<dyn Fn(std::path::PathBuf)> = {
+        let open_item = open_item.clone();
+        Rc::new(move |path: std::path::PathBuf| {
+            open_item(pandia_neuf::launch::LaunchItem::new(
+                path.to_string_lossy().into_owned()));
+        })
     };
 
     // File d'attente façon IINA (ouverture multiple) : les
     // éléments suivants rejoignent la playlist et la playlist
     // mpv en `append`, sans voler la lecture en cours. Doublons
     // déjà en liste et fichiers locaux absents écartés.
-    let queue_items: Rc<dyn Fn(Vec<String>)> = {
+    let queue_items: Rc<dyn Fn(Vec<pandia_neuf::launch::LaunchItem>)> = {
         let player = player.clone();
         let playlist_q = playlist.clone();
         let weak = app.as_weak();
-        Rc::new(move |items: Vec<String>| {
+        Rc::new(move |items: Vec<pandia_neuf::launch::LaunchItem>| {
             let mut queued = 0usize;
             for item in items {
                 // Pas de vérification d'existence ici (thread
                 // interface, disque lent) : les appelants ont
                 // filtré, et mpv refuse proprement un append
                 // impossible, sans entrée fantôme affichée.
-                let path = std::path::PathBuf::from(&item);
-                if playlist_q.borrow().items().iter().any(|it| pandia_neuf::launch::dedup_key(&it.path.to_string_lossy()) == pandia_neuf::launch::dedup_key(&item)) {
+                let path = std::path::PathBuf::from(&item.path);
+                // Déjà en liste : pas de doublon mpv, mais le
+                // titre/durée annoncés enrichissent l'entrée
+                // si elle n'avait que le repli nom de fichier.
+                if playlist_q.borrow().items().iter().any(|it| pandia_neuf::launch::dedup_key(&it.path.to_string_lossy()) == pandia_neuf::launch::dedup_key(&item.path)) {
+                    playlist_q.borrow_mut().add_or_enrich(PlaylistItem::new(
+                        path, item.display_title(), item.duration_secs));
                     continue;
                 }
                 // Sans lecteur, rien n'est mis en file ni compté.
@@ -4063,7 +4080,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // le premier loadfile n'est pas encore compté
                 // par mpv. Append ne vole pas la lecture.
                 let rc = match player.borrow().as_ref() {
-                    Some(m) => m.command(&["loadfile", &item, "append"]),
+                    Some(m) => m.command(&["loadfile", &item.path, "append"]),
                     None => continue,
                 };
                 if rc < 0 {
@@ -4071,8 +4088,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 playlist_q.borrow_mut().add(PlaylistItem::new(
                     path,
-                    pandia_neuf::launch::queue_title(&item),
-                    None,
+                    item.display_title(),
+                    item.duration_secs,
                 ));
                 queued += 1;
             }
@@ -4086,9 +4103,126 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
     };
 
+    // Ouverture d'une adresse portée : titre annoncé par
+    // une liste si présent, sinon adresse sans identifiants
+    // (jamais le userinfo affiché, comme queue_title).
+    let open_url_item: Rc<dyn Fn(pandia_neuf::launch::LaunchItem)> = {
+        let player = player.clone();
+        let state = state.clone();
+        let weak = app.as_weak();
+        let playlist_url = playlist.clone();
+        let url_new_window = url_new_window.clone();
+        let aspect_lock_url = aspect_lock.clone();
+        let music_url = music_mode.clone();
+        let always_on_top_url = always_on_top.clone();
+        let current_url = current_path.clone();
+        let resume_url = pending_resume.clone();
+        let weak_url = app.as_weak();
+        Rc::new(move |item: pandia_neuf::launch::LaunchItem| {
+            let url = item.path.trim().to_string();
+            if url.is_empty() { return; }
+            let title = item.display_title();
+            if url_new_window.replace(false) {
+                if let Err(e) = spawn_new_window(&url) {
+                    if let Some(app) = weak_url.upgrade() { app.set_notice(e.into()); }
+                }
+                return;
+            }
+            // Adresse audio (.mp3…) : même carré automatique
+            // qu'un fichier local ; flux vidéo : film.
+            // Nouvelle adresse = nouveau média : aucune
+            // reprise armée pour un autre fichier ne doit
+            // seeker ce flux, et l'identité courante suit.
+            *resume_url.borrow_mut() = None;
+            *current_url.borrow_mut() = url.clone();
+            let had_media = state.borrow().has_media;
+            let audio = is_audio(std::path::Path::new(&url));
+            state.borrow_mut().open_media(title.clone(), audio);
+            let music_transition = weak.upgrade().map(|app| {
+                let ctx = window_context(&app);
+                music_url.borrow_mut().on_media(audio, had_media, &ctx)
+            });
+            let (idx,is_new,total)={let mut pl=playlist_url.borrow_mut();
+                let (i,added)=pl.add_or_enrich(PlaylistItem::new(
+                    std::path::PathBuf::from(url.clone()), title,
+                    item.duration_secs));
+                pl.set_current(i); (i,added,pl.len())};
+            let mut rc = 0;
+            if let Some(m) = player.borrow().as_ref() {
+                if total==1 { rc=m.command(&["loadfile",&url,"replace"]); }
+                else {
+                    // Déjà en liste : aucun append mpv en
+                    // double, on saute à son index.
+                    if is_new { rc=m.command(&["loadfile",&url,"append"]); }
+                    if rc>=0 { rc=m.command(&["playlist-play-index",&format!("{idx}")]); }
+                }
+                m.set_flag("pause", false);
+            }
+            if let Some(app) = weak.upgrade() {
+                let transitioned = music_transition.is_some_and(|t| {
+                    let acted = t.action
+                        != pandia_neuf::music_mode::WindowAction::None;
+                    apply_music_transition(
+                        &app, &music_url, t,
+                        always_on_top_url.get(), &aspect_lock_url);
+                    acted
+                });
+                if rc < 0 {
+                    app.set_notice(format!("Adresse impossible (code {rc})").into());
+                } else {
+                    app.set_has_media(true);
+                    if !had_media && !transitioned
+                        && !music_url.borrow().is_active()
+                        && !music_url.borrow().is_mini()
+                        && !app.window().is_fullscreen() {
+                        apply_window_size(&app, &aspect_lock_url,
+                            pandia_neuf::aspect_lock::WindowSize::new(1280.0, 720.0));
+                    }
+                }
+            }
+        })
+    };
     {
-        let open_path = open_path.clone();
+        let open_url_item = open_url_item.clone();
+        app.on_open_url(move |url| {
+            open_url_item(pandia_neuf::launch::LaunchItem::new(
+                url.trim().to_string()));
+        });
+    }
+
+    // Point d'entrée unique d'une sélection portée
+    // (dialogue, dépôt, lancement, instance unique) : le
+    // premier joue, les autres attendent en file, titres
+    // et durées annoncés suivent partout. Une adresse en
+    // tête passe par l'ouverture d'adresse, sauf si une
+    // saisie « nouvelle fenêtre » est en attente : jamais
+    // de fenêtre surprise pour un fichier déposé ou
+    // transmis (même garde que l'instance unique avant).
+    let open_launch_items: Rc<
+        dyn Fn(Vec<pandia_neuf::launch::LaunchItem>),
+    > = {
+        let open_item = open_item.clone();
+        let open_url_item = open_url_item.clone();
         let queue_items = queue_items.clone();
+        let url_new_window = url_new_window.clone();
+        Rc::new(move |items: Vec<pandia_neuf::launch::LaunchItem>| {
+            if let Some((first, rest)) =
+                pandia_neuf::launch::split_first(items)
+            {
+                if pandia_neuf::launch::is_stream_url(&first.path)
+                    && !url_new_window.get()
+                {
+                    open_url_item(first);
+                } else {
+                    open_item(first);
+                }
+                queue_items(rest);
+            }
+        })
+    };
+
+    {
+        let open_launch_items = open_launch_items.clone();
         app.on_open_file(move || {
             // Sélection multiple façon IINA : le premier joue,
             // les autres attendent dans la playlist.
@@ -4104,14 +4238,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             {
                 let (expanded, _ignored) =
                     pandia_neuf::launch::expand_playlist_items(
-                        paths.iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+                        paths.iter().map(|p| {
+                            pandia_neuf::launch::LaunchItem::new(
+                                p.to_string_lossy().into_owned())
+                        }).collect(),
                         |item| std::path::Path::new(item).is_file(),
                     );
-                let items = pandia_neuf::launch::launch_items(expanded);
-                if let Some((first, rest)) = pandia_neuf::launch::split_first(items) {
-                    open_path(std::path::PathBuf::from(first));
-                    queue_items(rest);
-                }
+                open_launch_items(
+                    pandia_neuf::launch::launch_items(expanded));
             }
         });
     }
@@ -4136,75 +4270,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let path = recent_path(&history.borrow(), None);
             if let Some(path) = path {
                 open_path(std::path::PathBuf::from(path));
-            }
-        });
-    }
-    {
-        let player = player.clone();
-        let state = state.clone();
-        let weak = app.as_weak();
-        let playlist_url = playlist.clone();
-        let url_new_window = url_new_window.clone();
-        let aspect_lock_url = aspect_lock.clone();
-        let music_url = music_mode.clone();
-        let always_on_top_url = always_on_top.clone();
-        let current_url = current_path.clone();
-        let resume_url = pending_resume.clone();
-        let weak_url = app.as_weak();
-        app.on_open_url(move |url| {
-            let url = url.trim().to_string();
-            if url.is_empty() { return; }
-            if url_new_window.replace(false) {
-                if let Err(e) = spawn_new_window(&url) {
-                    if let Some(app) = weak_url.upgrade() { app.set_notice(e.into()); }
-                }
-                return;
-            }
-            // Adresse audio (.mp3…) : même carré automatique
-            // qu'un fichier local ; flux vidéo : film.
-            // Nouvelle adresse = nouveau média : aucune
-            // reprise armée pour un autre fichier ne doit
-            // seeker ce flux, et l'identité courante suit.
-            *resume_url.borrow_mut() = None;
-            *current_url.borrow_mut() = url.clone();
-            let had_media = state.borrow().has_media;
-            let audio = is_audio(std::path::Path::new(&url));
-            state.borrow_mut().open_media(url.clone(), audio);
-            let music_transition = weak.upgrade().map(|app| {
-                let ctx = window_context(&app);
-                music_url.borrow_mut().on_media(audio, had_media, &ctx)
-            });
-            let (idx,total)={let mut pl=playlist_url.borrow_mut();
-                pl.add(PlaylistItem::new(std::path::PathBuf::from(url.clone()), url.clone(), None));
-                let i=pl.items().iter().position(|it| it.path.to_string_lossy()==url).unwrap_or(0);
-                pl.set_current(i); (i,pl.len())};
-            let mut rc = 0;
-            if let Some(m) = player.borrow().as_ref() {
-                if total==1 { rc=m.command(&["loadfile",&url,"replace"]); }
-                else { rc=m.command(&["loadfile",&url,"append"]); if rc>=0 { rc=m.command(&["playlist-play-index",&format!("{idx}")]); } }
-                m.set_flag("pause", false);
-            }
-            if let Some(app) = weak.upgrade() {
-                let transitioned = music_transition.is_some_and(|t| {
-                    let acted = t.action
-                        != pandia_neuf::music_mode::WindowAction::None;
-                    apply_music_transition(
-                        &app, &music_url, t,
-                        always_on_top_url.get(), &aspect_lock_url);
-                    acted
-                });
-                if rc < 0 {
-                    app.set_notice(format!("Adresse impossible (code {rc})").into());
-                } else {
-                    app.set_has_media(true);
-                    if !had_media && !transitioned
-                        && !music_url.borrow().is_active()
-                        && !music_url.borrow().is_mini()
-                        && !app.window().is_fullscreen() {
-                        apply_window_size(&app, &aspect_lock_url,
-                            pandia_neuf::aspect_lock::WindowSize::new(1280.0, 720.0));
-                    }
-                }
             }
         });
     }
@@ -4396,11 +4461,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ("Playlist et chapitres", vec!["Playlist".into(), "Chapitres".into()],
                          pl.items().iter().enumerate().map(|(i,it)| {
                              let current = pl.current_index() == Some(i);
+                             // Durée annoncée par la liste
+                             // d'origine, visible à côté du
+                             // titre ; inconnue = rien, jamais
+                             // une fausse durée.
+                             let duration = it.duration_secs
+                                 .filter(|d| *d > 0.0)
+                                 .map(pandia_neuf::fmt_time);
                              panel_action(
-                                 format!("{}{}. {}", if current {"▶ "} else {"  "}, i+1, it.title),
+                                 match &duration {
+                                     Some(d) => format!(
+                                         "{}{}. {} · {d}",
+                                         if current {"▶ "} else {"  "},
+                                         i+1, it.title),
+                                     None => format!(
+                                         "{}{}. {}",
+                                         if current {"▶ "} else {"  "},
+                                         i+1, it.title),
+                                 },
                                  it.title.clone(),
-                                 if current { "En cours de lecture".into() } else { String::new() },
-                                 if current { "En cours".into() } else { String::new() })
+                                 match (current, &duration) {
+                                     (true, Some(d)) => format!(
+                                         "En cours de lecture, durée {d}"),
+                                     (true, None) =>
+                                         "En cours de lecture".into(),
+                                     (false, Some(d)) =>
+                                         format!("Durée {d}"),
+                                     (false, None) => String::new(),
+                                 },
+                                 match &duration {
+                                     Some(d) => d.clone(),
+                                     None if current => "En cours".into(),
+                                     None => String::new(),
+                                 })
                          }).collect())
                     }
                 }
@@ -6074,15 +6167,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     "fichier.sauvegarder_playlist" => {
-                        let paths: Vec<String> = playlist.borrow().items().iter()
-                            .map(|it| it.path.to_string_lossy().into_owned()).collect();
+                        // Titres et durées affichés écrits en
+                        // #EXTINF : la réouverture garde les
+                        // titres. Pour le média en cours, la
+                        // durée réelle libmpv complète celle
+                        // annoncée à l'import si elle manquait.
+                        let entries: Vec<(String, String, Option<f64>)> = {
+                            let pl = playlist.borrow();
+                            let current = pl.current_index();
+                            let live_duration = state.borrow().duration_s;
+                            pl.items().iter().enumerate().map(|(i, it)| {
+                                let duration = it.duration_secs.or_else(|| {
+                                    (Some(i) == current
+                                        && live_duration > 0.0)
+                                        .then_some(live_duration)
+                                });
+                                (it.path.to_string_lossy().into_owned(),
+                                 it.title.clone(), duration)
+                            }).collect()
+                        };
                         if let Some(dest) = rfd::FileDialog::new()
                             .add_filter("Liste de lecture", &["m3u"])
                             .set_file_name("playlist.m3u")
                             .save_file()
                         {
                             let content = pandia_neuf::actions::playlist_m3u(
-                                paths.iter().map(String::as_str));
+                                entries.iter().map(|(path, title, duration)| {
+                                    (path.as_str(), title.as_str(), *duration)
+                                }));
                             // Atomique : un crash pendant la
                             // sauvegarde ne tronque pas la
                             // playlist déjà présente à cette
@@ -7889,8 +8001,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Rc::new(RefCell::new(None));
         let flush: Rc<dyn Fn()> = {
             let batch = batch.clone();
-            let open_path = open_path.clone();
-            let queue_items = queue_items.clone();
+            let open_launch_items = open_launch_items.clone();
             let player = player.clone();
             let track_store = track_store.clone();
             let current_path = current_path.clone();
@@ -7923,7 +8034,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Scan des dossiers borné globalement pour
                 // tout le dépôt, pas par dossier.
                 let mut scan_budget = 5000usize;
-                let mut expanded: Vec<String> = Vec::new();
+                let mut expanded: Vec<pandia_neuf::launch::LaunchItem> = Vec::new();
                 let mut scan_ignored = 0usize;
                 for item in &items {
                     let (paths, ignored) =
@@ -7975,12 +8086,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     pending.0.extend(plan.subtitles.iter().cloned());
                     pending.1 = Some(Instant::now());
                 }
-                if let Some((first, rest)) =
-                    pandia_neuf::launch::split_first(plan.media)
-                {
-                    open_path(std::path::PathBuf::from(first));
-                    queue_items(rest);
-                }
+                open_launch_items(plan.media);
             })
         };
         *flush_slot.borrow_mut() = Some(Rc::downgrade(&flush));
@@ -8034,8 +8140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         let pending = Rc::new(RefCell::new(Some(launch_items)));
         let weak = app.as_weak();
-        let open_path = open_path.clone();
-        let queue_items = queue_items.clone();
+        let open_launch_items = open_launch_items.clone();
         let timer = Rc::new(slint::Timer::default());
         let timer_stop = timer.clone();
         let waiting_since = Instant::now();
@@ -8070,17 +8175,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Fenêtre déjà détruite (fermeture pendant
                 // l'attente) : ne jamais ouvrir un média
                 // après le teardown du rendu.
-                let Some(app) = weak.upgrade() else { return };
-                if let Some((first, rest)) =
-                    pandia_neuf::launch::split_first(items)
-                {
-                    if pandia_neuf::launch::is_stream_url(&first) {
-                        app.invoke_open_url(first.into());
-                    } else {
-                        open_path(std::path::PathBuf::from(first));
-                    }
-                    queue_items(rest);
-                }
+                let Some(_app) = weak.upgrade() else { return };
+                open_launch_items(items);
             },
         );
         Some(timer)
@@ -8100,9 +8196,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _single_instance_timer = primary_guard.as_ref().map(|guard| {
         let queue = guard.queue();
         let weak = app.as_weak();
-        let open_path = open_path.clone();
-        let queue_items = queue_items.clone();
-        let url_new_window = url_new_window.clone();
+        let open_launch_items = open_launch_items.clone();
         let timer = Rc::new(slint::Timer::default());
         timer.start(
             slint::TimerMode::Repeated,
@@ -8153,21 +8247,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             "Fichier transmis introuvable : rien n'a été ouvert.".into(),
                         );
                     }
-                    if let Some((first, rest)) =
-                        pandia_neuf::launch::split_first(items)
-                    {
-                        if pandia_neuf::launch::is_stream_url(&first)
-                            && !url_new_window.get()
-                        {
-                            app.invoke_open_url(first.into());
-                        } else {
-                            // Fichier, ou adresse pendant qu'une
-                            // saisie « nouvelle fenêtre » est en
-                            // attente : jamais de fenêtre surprise.
-                            open_path(std::path::PathBuf::from(first));
-                        }
-                        queue_items(rest);
-                    }
+                    open_launch_items(items);
                     request.acknowledge();
                 }
             },

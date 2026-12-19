@@ -12,6 +12,97 @@ use std::path::PathBuf;
 /// ce qu'on lui donne ; nous gardons les 500 premiers médias.
 pub const MAX_LAUNCH_ITEMS: usize = 500;
 
+/// Un élément à ouvrir : chemin ou adresse, plus le titre
+/// et la durée annoncés par la liste qui le contenait
+/// (`#EXTINF` M3U, `TitleN`/`LengthN` PLS) quand ils
+/// existent. Le titre est déjà assaini à la lecture de la
+/// liste (voir `sanitize_playlist_title`) ; absent, le
+/// repli reste `queue_title` comme avant.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LaunchItem {
+    pub path: String,
+    pub title: Option<String>,
+    pub duration_secs: Option<f64>,
+}
+
+impl LaunchItem {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self { path: path.into(), title: None, duration_secs: None }
+    }
+
+    /// Titre à afficher : celui de la liste, sinon le
+    /// repli historique (nom de fichier, adresse sans
+    /// identifiants).
+    pub fn display_title(&self) -> String {
+        match &self.title {
+            Some(title) if !title.trim().is_empty() => title.clone(),
+            _ => queue_title(&self.path),
+        }
+    }
+}
+
+/// Longueur maximale d'un titre de liste gardé : un titre
+/// d'épisode tient largement, un fichier piégé ne doit pas
+/// gonfler l'interface ni l'export.
+pub const MAX_PLAYLIST_TITLE_CHARS: usize = 300;
+
+/// Assainit un titre venu d'une liste (ou destiné à
+/// l'export) : caractères de contrôle (sauts de ligne
+/// compris, qui injecteraient de fausses entrées dans un
+/// `.m3u` réenregistré) remplacés par des espaces, espaces
+/// de bord retirés, longueur bornée, et identifiants
+/// d'adresse retirés — un titre `#EXTINF` qui recopierait
+/// `https://user:secret@hôte/…` ne doit pas réintroduire
+/// le secret que `queue_title` retire de l'adresse
+/// elle-même. Vide après nettoyage = `None` (repli).
+pub fn sanitize_playlist_title(raw: &str) -> Option<String> {
+    let cleaned: String = raw.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let scrubbed = scrub_url_userinfo(&cleaned);
+    let title: String = scrubbed.trim().chars()
+        .take(MAX_PLAYLIST_TITLE_CHARS).collect();
+    let title = title.trim_end().to_string();
+    if title.is_empty() { None } else { Some(title) }
+}
+
+/// Retire le `user:secret@` de l'autorité de chaque
+/// adresse `schéma://…` présente dans le texte. Un `@`
+/// dans le chemin, la query ou un titre ordinaire
+/// (« Rencontre @ Paris ») reste intact.
+fn scrub_url_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find("://") {
+        let (before, after) = rest.split_at(pos + 3);
+        out.push_str(before);
+        let authority_end = after.find(|c: char| {
+            c == '/' || c == '?' || c == '#' || c.is_whitespace()
+        }).unwrap_or(after.len());
+        let (authority, tail) = after.split_at(authority_end);
+        out.push_str(authority.rsplit('@').next().unwrap_or(authority));
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Durée annoncée par une liste : `-1` (inconnue, la
+/// convention EXTINF/PLS), 0, négative, non finie ou
+/// absurdement grande = inconnue, jamais affichée ni
+/// réexportée comme un fait.
+/// Borne commune import/export d'une durée annoncée
+/// (~115 jours) : l'export ne doit pas écrire une durée
+/// que la réouverture rejetterait comme inconnue.
+pub const MAX_PLAYLIST_DURATION_SECS: f64 = 10_000_000.0;
+
+fn playlist_duration(raw: &str) -> Option<f64> {
+    let value: f64 = raw.trim().parse().ok()?;
+    (value.is_finite() && value > 0.0
+        && value <= MAX_PLAYLIST_DURATION_SECS)
+        .then_some(value)
+}
+
 pub const MEDIA_EXTENSIONS: &[&str] = &[
     "mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv",
     "mp3", "flac", "ogg", "oga", "m4a", "wav", "opus", "aac", "wma",
@@ -57,31 +148,120 @@ pub const MAX_PLAYLIST_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_PLAYLIST_DEPTH: usize = 3;
 const MAX_PLAYLIST_COLLECTED: usize = 5000;
 
-/// Entrées brutes d'une liste, dans l'ordre du fichier.
-/// M3U/M3U8 : une entrée par ligne, `#…` (dont `#EXTINF`)
-/// ignoré. PLS : `FileN=…` trié par N croissant, les
-/// autres clés (`TitleN`, `LengthN`, en-tête) ignorées.
-pub fn parse_playlist_entries(content: &str, is_pls: bool) -> Vec<String> {
+/// Entrées d'une liste, dans l'ordre du fichier, titre et
+/// durée annoncés compris. M3U/M3U8 : `#EXTINF:<durée>
+/// [attributs],<titre>` s'applique à l'entrée suivante
+/// (le titre peut contenir des virgules ; une virgule
+/// entre guillemets d'attribut ne le commence pas), les
+/// autres `#…` sont ignorés sans perdre l'EXTINF en
+/// attente, un second EXTINF remplace le premier.
+/// PLS : `FileN=…` trié par N croissant, titre `TitleN`
+/// et durée `LengthN` du même N (premier gagnant si la
+/// clé est répétée), autres clés ignorées.
+pub fn parse_playlist_entries(content: &str, is_pls: bool) -> Vec<LaunchItem> {
     if is_pls {
-        let mut numbered: Vec<(u64, usize, String)> = Vec::new();
-        for (index, line) in content.lines().enumerate() {
-            let Some((key, value)) = line.split_once('=') else { continue };
-            let key = key.trim().to_ascii_lowercase();
-            let Some(number) = key.strip_prefix("file")
-                .and_then(|n| n.parse::<u64>().ok()) else { continue };
-            let value = value.trim().trim_matches('"').trim();
-            if !value.is_empty() {
-                numbered.push((number, index, value.to_string()));
+        return parse_pls_entries(content);
+    }
+    let mut entries = Vec::new();
+    let mut pending: Option<(Option<String>, Option<f64>)> = None;
+    for line in content.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        // EXTINF avant le retrait des guillemets d'entrée :
+        // un titre qui finit par un guillemet le garde.
+        if let Some(extinf) = strip_extinf(line) {
+            pending = Some(parse_extinf(extinf));
+            continue;
+        }
+        let line = line.trim_matches('"').trim();
+        if line.starts_with('#') {
+            continue;
+        }
+        let (title, duration_secs) = pending.take().unwrap_or((None, None));
+        entries.push(LaunchItem {
+            path: line.to_string(), title, duration_secs,
+        });
+    }
+    entries
+}
+
+/// Le reste d'une ligne `#EXTINF:…` (casse ignorée, la
+/// convention est en majuscules mais des outils écrivent
+/// en minuscules), `None` pour toute autre ligne.
+fn strip_extinf(line: &str) -> Option<&str> {
+    let (head, rest) = line.split_at_checked(8)?;
+    (head.eq_ignore_ascii_case("#EXTINF:")).then_some(rest)
+}
+
+/// `<durée>[ attributs],<titre>` : la durée est le premier
+/// mot, le titre commence à la première virgule hors
+/// guillemets (les attributs `tvg-id="…"` peuvent en
+/// contenir) et garde ses propres virgules.
+fn parse_extinf(rest: &str) -> (Option<String>, Option<f64>) {
+    let rest = rest.trim_start();
+    let duration_token = rest.split(|c: char| c == ',' || c.is_whitespace())
+        .next().unwrap_or("");
+    let duration = playlist_duration(duration_token);
+    let mut in_quotes = false;
+    let mut escaped = false;
+    let mut title = None;
+    for (index, c) in rest.char_indices() {
+        // Guillemet échappé dans un attribut
+        // (`tvg-name="a \"b, c\""`) : il ne ferme pas
+        // l'attribut, la virgule suivante reste dedans.
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' if in_quotes => escaped = true,
+            '"' => in_quotes = !in_quotes,
+            ',' if !in_quotes => {
+                title = sanitize_playlist_title(&rest[index + 1..]);
+                break;
+            }
+            _ => {}
+        }
+    }
+    (title, duration)
+}
+
+fn parse_pls_entries(content: &str) -> Vec<LaunchItem> {
+    use std::collections::HashMap;
+    let mut files: Vec<(u64, usize, String)> = Vec::new();
+    let mut titles: HashMap<u64, String> = HashMap::new();
+    let mut lengths: HashMap<u64, f64> = HashMap::new();
+    for (index, line) in content.lines().enumerate() {
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let key = key.trim().to_ascii_lowercase();
+        let value = value.trim().trim_matches('"').trim();
+        if value.is_empty() {
+            continue;
+        }
+        let numbered = |prefix: &str| key.strip_prefix(prefix)
+            .and_then(|n| n.parse::<u64>().ok());
+        if let Some(number) = numbered("file") {
+            files.push((number, index, value.to_string()));
+        } else if let Some(number) = numbered("title") {
+            // Premier TitleN gagnant, comme la première
+            // occurrence d'un doublon de fichier.
+            if let Some(title) = sanitize_playlist_title(value) {
+                titles.entry(number).or_insert(title);
+            }
+        } else if let Some(number) = numbered("length") {
+            if let Some(duration) = playlist_duration(value) {
+                lengths.entry(number).or_insert(duration);
             }
         }
-        numbered.sort_by_key(|(number, index, _)| (*number, *index));
-        return numbered.into_iter().map(|(_, _, value)| value).collect();
     }
-    content.lines()
-        .map(|line| line.trim().trim_matches('"').trim())
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| line.to_string())
-        .collect()
+    files.sort_by_key(|(number, index, _)| (*number, *index));
+    files.into_iter().map(|(number, _, path)| LaunchItem {
+        title: titles.get(&number).cloned(),
+        duration_secs: lengths.get(&number).copied(),
+        path,
+    }).collect()
 }
 
 /// Décode le contenu d'une liste : UTF-8 (BOM ou non),
@@ -287,16 +467,21 @@ fn resolve_playlist_entry(entry: &str, base_dir: &std::path::Path) -> Option<Str
 /// injecté comme dans la validation de lancement. Le tri
 /// final (doublons, borne 500) reste `launch_items`.
 pub fn expand_playlist_items(
-    items: Vec<String>,
+    items: Vec<LaunchItem>,
     exists: impl Fn(&str) -> bool,
-) -> (Vec<String>, usize) {
-    let mut out: Vec<String> = Vec::new();
+) -> (Vec<LaunchItem>, usize) {
+    let mut out: Vec<LaunchItem> = Vec::new();
     let mut ignored = 0usize;
     let mut visited: HashSet<String> = HashSet::new();
     for item in items {
-        if !is_stream_url(&item) && is_playlist_path(std::path::Path::new(&item)) {
+        if !is_stream_url(&item.path)
+            && is_playlist_path(std::path::Path::new(&item.path))
+        {
+            // Le titre éventuel d'une liste imbriquée ne
+            // s'applique pas à ses médias : chacun garde
+            // le sien, annoncé dans la liste elle-même.
             expand_playlist_file(
-                &item, 0, &exists, &mut visited, &mut out, &mut ignored);
+                &item.path, 0, &exists, &mut visited, &mut out, &mut ignored);
         } else if out.len() < MAX_PLAYLIST_COLLECTED {
             out.push(item);
         } else {
@@ -311,7 +496,7 @@ fn expand_playlist_file(
     depth: usize,
     exists: &impl Fn(&str) -> bool,
     visited: &mut HashSet<String>,
-    out: &mut Vec<String>,
+    out: &mut Vec<LaunchItem>,
     ignored: &mut usize,
 ) {
     // Cycle (liste qui se contient, directement ou non) :
@@ -339,26 +524,28 @@ fn expand_playlist_file(
         .is_some_and(|e| e.eq_ignore_ascii_case("pls"));
     let base_dir = file.parent().unwrap_or_else(|| std::path::Path::new(""));
     for entry in parse_playlist_entries(&decode_playlist_bytes(&content), is_pls) {
-        let Some(resolved) = resolve_playlist_entry(&entry, base_dir) else {
+        let Some(resolved) = resolve_playlist_entry(&entry.path, base_dir) else {
             *ignored += 1;
             continue;
         };
         if is_stream_url(&resolved) {
-            push_collected(resolved, out, ignored);
+            push_collected(
+                LaunchItem { path: resolved, ..entry }, out, ignored);
         } else if is_playlist_path(std::path::Path::new(&resolved)) {
             expand_playlist_file(
                 &resolved, depth + 1, exists, visited, out, ignored);
         } else if is_media_path(std::path::Path::new(&resolved))
             && exists(&resolved)
         {
-            push_collected(resolved, out, ignored);
+            push_collected(
+                LaunchItem { path: resolved, ..entry }, out, ignored);
         } else {
             *ignored += 1;
         }
     }
 }
 
-fn push_collected(item: String, out: &mut Vec<String>, ignored: &mut usize) {
+fn push_collected(item: LaunchItem, out: &mut Vec<LaunchItem>, ignored: &mut usize) {
     if out.len() < MAX_PLAYLIST_COLLECTED {
         out.push(item);
     } else {
@@ -369,17 +556,20 @@ fn push_collected(item: String, out: &mut Vec<String>, ignored: &mut usize) {
 /// Trie les arguments de lancement : garde, dans l'ordre, les
 /// médias locaux et les adresses réseau ; écarte les options
 /// (`-…`), les vides et les doublons (première occurrence
-/// gagne, comparaison insensible à la casse façon Windows).
+/// gagne, titre et durée compris, comparaison insensible
+/// à la casse façon Windows).
 /// Ne touche pas au disque : l'existence est vérifiée par
 /// l'appelant pour les chemins locaux.
-pub fn launch_items(args: impl IntoIterator<Item = String>) -> Vec<String> {
+pub fn launch_items(
+    args: impl IntoIterator<Item = LaunchItem>,
+) -> Vec<LaunchItem> {
     let mut seen: HashSet<String> = HashSet::new();
-    let mut out: Vec<String> = Vec::new();
+    let mut out: Vec<LaunchItem> = Vec::new();
     for arg in args {
         if out.len() >= MAX_LAUNCH_ITEMS {
             break;
         }
-        let item = arg.trim().trim_matches('"').trim().to_string();
+        let item = arg.path.trim().trim_matches('"').trim().to_string();
         // Option seulement si ce n'est pas un média : un
         // fichier nommé « -film.mkv » reste ouvrable.
         if item.is_empty()
@@ -396,7 +586,7 @@ pub fn launch_items(args: impl IntoIterator<Item = String>) -> Vec<String> {
         if !seen.insert(key) {
             continue;
         }
-        out.push(item);
+        out.push(LaunchItem { path: item, ..arg });
     }
     out
 }
@@ -441,7 +631,7 @@ impl ModalState {
 /// Premier élément à jouer + reste à mettre en file, ou `None`
 /// si rien d'ouvrable. Le premier gagne toujours : c'est celui
 /// que l'utilisateur a désigné en premier.
-pub fn split_first(items: Vec<String>) -> Option<(String, Vec<String>)> {
+pub fn split_first<T>(items: Vec<T>) -> Option<(T, Vec<T>)> {
     let mut iter = items.into_iter();
     let first = iter.next()?;
     Some((first, iter.collect()))
@@ -498,26 +688,26 @@ pub fn is_subtitle_path(path: &std::path::Path) -> bool {
 /// médias dédoublonnés par `launch_items`, sous-titres ici —
 /// surplus au-delà des bornes ; minimum si le budget de
 /// scan d'un dossier géant a interrompu le comptage).
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct DropPlan {
-    pub media: Vec<String>,
+    pub media: Vec<LaunchItem>,
     pub subtitles: Vec<String>,
     pub ignored: usize,
 }
 
-pub fn classify_dropped(items: Vec<String>) -> DropPlan {
+pub fn classify_dropped(items: Vec<LaunchItem>) -> DropPlan {
     let total = items.len();
     let mut subtitle_candidates: Vec<String> = Vec::new();
-    let mut media_candidates: Vec<String> = Vec::new();
+    let mut media_candidates: Vec<LaunchItem> = Vec::new();
     for item in items {
         // Guillemets puis espaces à l'intérieur des
         // guillemets : nettoyer dans les deux sens.
-        let clean = item.trim().trim_matches('"').trim()
+        let clean = item.path.trim().trim_matches('"').trim()
             .trim_matches('"').trim().to_string();
         if is_subtitle_path(std::path::Path::new(&clean)) {
             subtitle_candidates.push(clean);
         } else {
-            media_candidates.push(clean);
+            media_candidates.push(LaunchItem { path: clean, ..item });
         }
     }
     let media = launch_items(media_candidates);
@@ -597,7 +787,7 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 pub fn expand_dropped_path(
     path: &std::path::Path,
     budget: &mut usize,
-) -> (Vec<String>, usize) {
+) -> (Vec<LaunchItem>, usize) {
     if !path.is_dir() {
         // Caché déposé directement : écarté aussi, même
         // contrat que dans un dossier.
@@ -614,11 +804,11 @@ pub fn expand_dropped_path(
         // déplier doublerait la file.
         if is_playlist_path(path) {
             return expand_playlist_items(
-                vec![path.to_string_lossy().into_owned()],
+                vec![LaunchItem::new(path.to_string_lossy().into_owned())],
                 |item| std::path::Path::new(item).is_file(),
             );
         }
-        return (vec![path.to_string_lossy().into_owned()], 0);
+        return (vec![LaunchItem::new(path.to_string_lossy().into_owned())], 0);
     }
     let Ok(entries) = std::fs::read_dir(path) else {
         return (Vec::new(), 1);
@@ -649,7 +839,10 @@ pub fn expand_dropped_path(
         }
     }
     names.sort_by(|x, y| natural_cmp(&x.0, &y.0).then_with(|| x.1.cmp(&y.1)));
-    (names.into_iter().map(|(_, p)| p).collect(), ignored)
+    // Médias d'un dossier déposé : aucun titre annoncé,
+    // repli nom de fichier comme avant (une liste dans le
+    // dossier reste ignorée, voir plus haut).
+    (names.into_iter().map(|(_, p)| LaunchItem::new(p)).collect(), ignored)
 }
 
 /// Regroupement temporel d'un dépôt multi-fichiers.
@@ -714,15 +907,23 @@ impl DropBatch {
 mod tests {
     use super::*;
 
-    fn v(items: &[&str]) -> Vec<String> {
+    fn v(items: &[&str]) -> Vec<LaunchItem> {
+        items.iter().map(|s| LaunchItem::new(*s)).collect()
+    }
+
+    fn vs(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn paths(items: &[LaunchItem]) -> Vec<String> {
+        items.iter().map(|i| i.path.clone()).collect()
     }
 
     #[test]
     fn premier_joue_reste_en_file_dans_l_ordre() {
         let items = launch_items(v(&["D:/b.mkv", "D:/a.mp4", "D:/c.mp3"]));
         let (first, rest) = split_first(items).unwrap();
-        assert_eq!(first, "D:/b.mkv");
+        assert_eq!(first.path, "D:/b.mkv");
         assert_eq!(rest, v(&["D:/a.mp4", "D:/c.mp3"]));
     }
 
@@ -751,14 +952,15 @@ mod tests {
 
     #[test]
     fn borne_500() {
-        let many: Vec<String> = (0..600).map(|i| format!("D:/f{i}.mkv")).collect();
+        let many: Vec<LaunchItem> =
+            (0..600).map(|i| LaunchItem::new(format!("D:/f{i}.mkv"))).collect();
         assert_eq!(launch_items(many).len(), MAX_LAUNCH_ITEMS);
     }
 
     #[test]
     fn rien_d_ouvrable() {
         assert!(split_first(launch_items(v(&["--help", "x.txt"]))).is_none());
-        assert!(split_first(Vec::new()).is_none());
+        assert!(split_first(Vec::<LaunchItem>::new()).is_none());
     }
 
     #[test]
@@ -779,7 +981,7 @@ mod tests {
             "D:/ep2.mkv", "d:/EP1.fr.srt", "D:/ep1.mkv",
         ]));
         assert_eq!(plan.media, v(&["D:/ep1.mkv", "D:/ep2.mkv"]));
-        assert_eq!(plan.subtitles, v(&["D:/ep1.fr.SRT"]));
+        assert_eq!(plan.subtitles, vs(&["D:/ep1.fr.SRT"]));
         assert_eq!(plan.ignored, 3);
         assert!(is_subtitle_path(std::path::Path::new("x.ASS")));
         let plan = classify_dropped(v(&["\" D:/film.mkv \""]));
@@ -789,7 +991,8 @@ mod tests {
 
     #[test]
     fn depot_sous_titres_seuls_et_borne() {
-        let many: Vec<String> = (0..30).map(|i| format!("D:/s{i}.srt")).collect();
+        let many: Vec<LaunchItem> =
+            (0..30).map(|i| LaunchItem::new(format!("D:/s{i}.srt"))).collect();
         let plan = classify_dropped(many);
         assert!(plan.media.is_empty());
         assert_eq!(plan.subtitles.len(), MAX_DROP_SUBTITLES);
@@ -830,8 +1033,8 @@ mod tests {
         // notes.txt + .cache.mkv + sous-dossier écartés.
         assert_eq!(ignored, 3);
         let names: Vec<String> = expanded.iter()
-            .map(|p| queue_title(p)).collect();
-        assert_eq!(names, v(&["ep2.fr.srt", "ep2.mkv", "ep10.mkv"]));
+            .map(|p| queue_title(&p.path)).collect();
+        assert_eq!(names, vs(&["ep2.fr.srt", "ep2.mkv", "ep10.mkv"]));
         // Un fichier passe tel quel, même non-média.
         assert_eq!(expand_dropped_path(&dir.join("notes.txt"), &mut budget).0.len(), 1);
         // Budget global épuisé : rien retenu, tout compté écarté.
@@ -855,7 +1058,7 @@ mod tests {
         assert!(!batch.due(1_399));
         assert_eq!(batch.remaining_ms(1_200), 200);
         assert!(batch.due(1_400));
-        assert_eq!(batch.take(), (v(&["D:/a.mkv", "D:/b.mkv"]), 0));
+        assert_eq!(batch.take(), (vs(&["D:/a.mkv", "D:/b.mkv"]), 0));
         assert!(batch.is_empty());
         assert!(!batch.due(99_999));
     }
@@ -882,8 +1085,8 @@ mod tests {
             ep1.mkv\r\n\r\n\"D:/Films/ep 2.mp4\"\n\
             https://exemple.test/flux.m3u8\n# commentaire\n";
         assert_eq!(
-            parse_playlist_entries(content, false),
-            v(&["ep1.mkv", "D:/Films/ep 2.mp4",
+            paths(&parse_playlist_entries(content, false)),
+            vs(&["ep1.mkv", "D:/Films/ep 2.mp4",
                 "https://exemple.test/flux.m3u8"]),
         );
     }
@@ -894,8 +1097,8 @@ mod tests {
             file10=ep10.mkv\nFile1=ep1.mkv\nLength1=60\n\
             NumberOfEntries=3\nVersion=2\n";
         assert_eq!(
-            parse_playlist_entries(content, true),
-            v(&["ep1.mkv", "ep2.mkv", "ep10.mkv"]),
+            paths(&parse_playlist_entries(content, true)),
+            vs(&["ep1.mkv", "ep2.mkv", "ep10.mkv"]),
         );
     }
 
@@ -988,11 +1191,13 @@ mod tests {
             "notes.txt\nsous/suite.m3u\n",
             "https://exemple.test/flux\nep2.mp4\n")).unwrap();
         let (items, ignored) = expand_playlist_items(
-            vec![dir.join("liste.m3u").to_string_lossy().into_owned()],
+            vec![LaunchItem::new(dir.join("liste.m3u")
+                .to_string_lossy().into_owned())],
             |item| std::path::Path::new(item).is_file(),
         );
-        let names: Vec<String> = items.iter().map(|p| queue_title(p)).collect();
-        assert_eq!(names, v(&[
+        let names: Vec<String> = items.iter()
+            .map(|p| queue_title(&p.path)).collect();
+        assert_eq!(names, vs(&[
             "ep1.mkv", "ep3.mkv", "https://exemple.test/flux", "ep2.mp4"]));
         // absent + notes.txt + cycle vers liste.m3u.
         assert_eq!(ignored, 3);
@@ -1020,9 +1225,12 @@ mod tests {
             vec![b'x'; (MAX_PLAYLIST_BYTES + 1) as usize]).unwrap();
         let (items, ignored) = expand_playlist_items(
             vec![
-                dir.join("grosse.m3u").to_string_lossy().into_owned(),
-                dir.join("absente.m3u").to_string_lossy().into_owned(),
-                dir.join("ep1.mkv").to_string_lossy().into_owned(),
+                LaunchItem::new(dir.join("grosse.m3u")
+                    .to_string_lossy().into_owned()),
+                LaunchItem::new(dir.join("absente.m3u")
+                    .to_string_lossy().into_owned()),
+                LaunchItem::new(dir.join("ep1.mkv")
+                    .to_string_lossy().into_owned()),
             ],
             |_| true,
         );
@@ -1030,6 +1238,205 @@ mod tests {
         // voisin passe tel quel à sa place.
         assert_eq!(items.len(), 1);
         assert_eq!(ignored, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn extinf_titre_virgules_duree_et_attributs() {
+        let content = concat!(
+            "#EXTM3U\n",
+            "#EXTINF:3723,Épisode 1, le début, enfin\n",
+            "ep1.mkv\n",
+            "#EXTINF:-1 tvg-id=\"a,b\" group-title=\"Série, saison 1\",",
+            "Épisode 2\n",
+            "ep2.mkv\n",
+            "#extinf: 60.5 ,Minuscules et espaces acceptés\n",
+            "ep3.mkv\n",
+        );
+        let entries = parse_playlist_entries(content, false);
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].title.as_deref(),
+            Some("Épisode 1, le début, enfin"));
+        assert_eq!(entries[0].duration_secs, Some(3723.0));
+        assert_eq!(entries[1].title.as_deref(), Some("Épisode 2"));
+        // -1 = durée inconnue, jamais affichée comme un fait.
+        assert_eq!(entries[1].duration_secs, None);
+        assert_eq!(entries[2].title.as_deref(),
+            Some("Minuscules et espaces acceptés"));
+        assert_eq!(entries[2].duration_secs, Some(60.5));
+        // Guillemet échappé dans un attribut : la virgule
+        // qui suit reste dans l'attribut, pas dans le titre.
+        let entries = parse_playlist_entries(
+            concat!(r#"#EXTINF:-1 tvg-name="a \"b, c\"",Vrai titre"#, "\nep.mkv\n"), false);
+        assert_eq!(entries[0].title.as_deref(), Some("Vrai titre"));
+    }
+
+    #[test]
+    fn extinf_durees_invalides_titre_vide_et_repli() {
+        let content = concat!(
+            "#EXTINF:-42,Négative\n",
+            "a.mkv\n",
+            "#EXTINF:abc,Pas un nombre\n",
+            "b.mkv\n",
+            "#EXTINF:0,Zéro\n",
+            "c.mkv\n",
+            "#EXTINF:120,\n",
+            "d.mkv\n",
+            "#EXTINF:120\n",
+            "e.mkv\n",
+            "#EXTINF:inf,Infini\n",
+            "f.mkv\n",
+            "g.mkv\n",
+        );
+        let entries = parse_playlist_entries(content, false);
+        assert_eq!(entries.len(), 7);
+        for entry in &entries[..3] {
+            assert_eq!(entry.duration_secs, None, "{entry:?}");
+            assert!(entry.title.is_some(), "{entry:?}");
+        }
+        // Titre vide ou absent : repli nom de fichier,
+        // durée quand même reprise.
+        assert_eq!(entries[3].title, None);
+        assert_eq!(entries[3].duration_secs, Some(120.0));
+        assert_eq!(entries[3].display_title(), "d.mkv");
+        assert_eq!(entries[4].title, None);
+        assert_eq!(entries[4].duration_secs, Some(120.0));
+        assert_eq!(entries[5].duration_secs, None);
+        // Sans EXTINF : ni titre ni durée, comme avant.
+        assert_eq!(entries[6].title, None);
+        assert_eq!(entries[6].duration_secs, None);
+        assert_eq!(entries[6].display_title(), "g.mkv");
+    }
+
+    #[test]
+    fn extinf_en_attente_directives_et_double() {
+        // Une directive entre EXTINF et l'entrée ne perd pas
+        // le titre ; un second EXTINF remplace le premier.
+        let content = concat!(
+            "#EXTINF:10,Premier\n",
+            "#EXTGRP:Saison 1\n",
+            "a.mkv\n",
+            "#EXTINF:10,Écarté\n",
+            "#EXTINF:20,Gardé\n",
+            "b.mkv\n",
+        );
+        let entries = parse_playlist_entries(content, false);
+        assert_eq!(entries[0].title.as_deref(), Some("Premier"));
+        assert_eq!(entries[1].title.as_deref(), Some("Gardé"));
+        assert_eq!(entries[1].duration_secs, Some(20.0));
+    }
+
+    #[test]
+    fn pls_titres_durees_desordonnes() {
+        let content = concat!(
+            "[playlist]\n",
+            "Title2=Deuxième épisode\n",
+            "Length2=1800\n",
+            "File2=ep2.mkv\n",
+            "File1=ep1.mkv\n",
+            "Length1=-1\n",
+            "Title1=Premier, avec virgule\n",
+            "Title1=Doublon écarté\n",
+            "File3=ep3.mkv\n",
+            "Title3=\n",
+            "Length3=abc\n",
+            "NumberOfEntries=3\n",
+        );
+        let entries = parse_playlist_entries(content, true);
+        assert_eq!(paths(&entries), vs(&["ep1.mkv", "ep2.mkv", "ep3.mkv"]));
+        assert_eq!(entries[0].title.as_deref(),
+            Some("Premier, avec virgule"));
+        assert_eq!(entries[0].duration_secs, None);
+        assert_eq!(entries[1].title.as_deref(),
+            Some("Deuxième épisode"));
+        assert_eq!(entries[1].duration_secs, Some(1800.0));
+        assert_eq!(entries[2].title, None);
+        assert_eq!(entries[2].duration_secs, None);
+    }
+
+    #[test]
+    fn titres_assainis_secrets_et_longueur() {
+        // Sauts de ligne et contrôles : jamais d'injection
+        // de fausse entrée à la réexportation.
+        assert_eq!(
+            sanitize_playlist_title("Titre\n#EXTINF:1,Injecté\r\nx.mkv"),
+            Some("Titre #EXTINF:1,Injecté  x.mkv".to_string()));
+        assert_eq!(sanitize_playlist_title("  \n\t "), None);
+        assert_eq!(sanitize_playlist_title(""), None);
+        // Identifiants d'adresse retirés du titre aussi,
+        // @ ordinaire et @ de chemin intacts.
+        assert_eq!(
+            sanitize_playlist_title(
+                "Direct https://user:secret@exemple.test/flux"),
+            Some("Direct https://exemple.test/flux".to_string()));
+        assert_eq!(
+            sanitize_playlist_title("Rencontre @ Paris"),
+            Some("Rencontre @ Paris".to_string()));
+        assert_eq!(
+            sanitize_playlist_title("https://exemple.test/chemin@segment"),
+            Some("https://exemple.test/chemin@segment".to_string()));
+        // Longueur bornée en caractères, pas en octets.
+        let long = "é".repeat(400);
+        assert_eq!(
+            sanitize_playlist_title(&long).unwrap().chars().count(),
+            MAX_PLAYLIST_TITLE_CHARS);
+        // Titre EXTINF piégé lu depuis une liste.
+        let entries = parse_playlist_entries(
+            "#EXTINF:-1,https://user:secret@exemple.test/v\n\
+             https://user:secret@exemple.test/v\n", false);
+        assert_eq!(entries[0].title.as_deref(),
+            Some("https://exemple.test/v"));
+        assert_eq!(entries[0].display_title(),
+            "https://exemple.test/v");
+    }
+
+    #[test]
+    fn doublon_meme_fichier_premier_titre_gagne() {
+        let content = concat!(
+            "#EXTINF:60,Premier titre\n",
+            "D:/Films/ep1.mkv\n",
+            "#EXTINF:61,Second titre\n",
+            "d:\\films\\EP1.MKV\n",
+        );
+        let items = launch_items(parse_playlist_entries(content, false));
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title.as_deref(), Some("Premier titre"));
+        assert_eq!(items[0].duration_secs, Some(60.0));
+    }
+
+    #[test]
+    fn liste_depliee_titres_et_durees_propages() {
+        let dir = std::env::temp_dir().join(format!(
+            "pandia-neuf-playlist-titres-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ep1.mkv"), b"x").unwrap();
+        std::fs::write(dir.join("liste.m3u"), concat!(
+            "#EXTM3U\n",
+            "#EXTINF:3723,Épisode un\n",
+            "ep1.mkv\n",
+            "#EXTINF:-1,Absent mais titré\n",
+            "absent.mkv\n",
+            "#EXTINF:-1,Flux direct\n",
+            "https://exemple.test/flux\n",
+        )).unwrap();
+        let (items, ignored) = expand_playlist_items(
+            vec![LaunchItem::new(dir.join("liste.m3u")
+                .to_string_lossy().into_owned())],
+            |item| std::path::Path::new(item).is_file(),
+        );
+        // L'absent reste compté ignoré, jamais affiché.
+        assert_eq!(ignored, 1);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].display_title(), "Épisode un");
+        assert_eq!(items[0].duration_secs, Some(3723.0));
+        assert_eq!(items[1].display_title(), "Flux direct");
+        // Dépôt direct de la liste : mêmes titres.
+        let mut budget = 5000;
+        let (dropped, _) =
+            expand_dropped_path(&dir.join("liste.m3u"), &mut budget);
+        let plan = classify_dropped(dropped);
+        assert_eq!(plan.media.len(), 2);
+        assert_eq!(plan.media[0].display_title(), "Épisode un");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -157,7 +157,7 @@ impl RowAction {
             // Lire n'est grisé que pour une entrée
             // absente grisée façon IINA.
             Self::Play => Some(
-                "Fichier introuvable : entrée grisée,                  non lisible, retirable de la liste"),
+                "Entrée introuvable ou liste non dépliée : grisée, non lisible, retirable de la liste"),
             Self::Remove => None,
         }
     }

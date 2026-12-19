@@ -150,6 +150,87 @@ pub fn is_unc_path(path: &str) -> bool {
     path.starts_with("\\\\") || path.starts_with("//")
 }
 
+/// Entrée de playlist non lisible en l'état : média local
+/// absent, ou liste imbriquée absente gardée grisée comme
+/// repère (voir `expand_playlist_file`). Une liste même
+/// restaurée ne se joue jamais telle quelle — libmpv la
+/// déplierait en désynchronisant le miroir — elle reste
+/// grisée et retirable ; la réimporter la déplie pour de
+/// vrai. Une adresse réseau reste toujours lisible ici.
+pub fn is_unplayable_local(
+    path: &str,
+    exists: impl Fn(&str) -> bool,
+) -> bool {
+    if is_stream_url(path) {
+        return false;
+    }
+    is_playlist_path(std::path::Path::new(path)) || !exists(path)
+}
+
+/// Plan de revérification des entrées grisées : budgets
+/// séparés local/UNC et curseurs tournants, pour qu'une
+/// playlist de plus de 100 absents soit entièrement
+/// revérifiée en plusieurs affichages au lieu de toujours
+/// re-contrôler les 100 premiers. Les UNC partent en
+/// arrière-plan (budget petit), jamais sur le thread
+/// interface. Logique pure : `entries` = (grisée, chemin).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MissingRecheckPlan {
+    pub local: Vec<usize>,
+    pub unc: Vec<usize>,
+    pub next_local_cursor: usize,
+    pub next_unc_cursor: usize,
+}
+
+pub fn plan_missing_recheck(
+    entries: &[(bool, &str)],
+    local_cursor: usize,
+    unc_cursor: usize,
+    local_budget: usize,
+    unc_budget: usize,
+) -> MissingRecheckPlan {
+    let n = entries.len();
+    let mut plan = MissingRecheckPlan {
+        next_local_cursor: if n == 0 { 0 } else { local_cursor % n },
+        next_unc_cursor: if n == 0 { 0 } else { unc_cursor % n },
+        ..Default::default()
+    };
+    if n == 0 {
+        return plan;
+    }
+    // Balayage en anneau depuis chaque curseur : on collecte
+    // dans l'ordre de la playlist à partir du curseur, et le
+    // curseur suivant repart juste après le dernier collecté
+    // de sa catégorie — aucun absent n'est affamé.
+    for step in 0..n {
+        if plan.local.len() >= local_budget {
+            break;
+        }
+        let i = (local_cursor + step) % n;
+        let (missing, path) = entries[i];
+        if missing && !is_stream_url(path) && !is_unc_path(path)
+            && !is_playlist_path(std::path::Path::new(path))
+        {
+            plan.local.push(i);
+            plan.next_local_cursor = (i + 1) % n;
+        }
+    }
+    for step in 0..n {
+        if plan.unc.len() >= unc_budget {
+            break;
+        }
+        let i = (unc_cursor + step) % n;
+        let (missing, path) = entries[i];
+        if missing && is_unc_path(path)
+            && !is_playlist_path(std::path::Path::new(path))
+        {
+            plan.unc.push(i);
+            plan.next_unc_cursor = (i + 1) % n;
+        }
+    }
+    plan
+}
+
 /// Un chemin local semble être un média (extension connue).
 /// Sans extension ou extension inconnue : écarté, pour ne pas
 /// mettre un .txt ou un dossier dans la playlist par accident.
@@ -518,7 +599,7 @@ pub fn expand_playlist_items(
             // s'applique pas à ses médias : chacun garde
             // le sien, annoncé dans la liste elle-même.
             expand_playlist_file(
-                &item.path, 0, &exists, &mut visited, &mut out, &mut ignored);
+                item.clone(), 0, &exists, &mut visited, &mut out, &mut ignored);
         } else if out.len() < MAX_PLAYLIST_COLLECTED {
             out.push(item);
         } else {
@@ -529,7 +610,7 @@ pub fn expand_playlist_items(
 }
 
 fn expand_playlist_file(
-    path: &str,
+    item: LaunchItem,
     depth: usize,
     exists: &impl Fn(&str) -> bool,
     visited: &mut HashSet<String>,
@@ -542,6 +623,7 @@ fn expand_playlist_file(
     // désignent le même fichier malgré des chaînes
     // différentes ; repli sur la clé de doublon si le
     // fichier a disparu entre-temps.
+    let path = item.path.as_str();
     let visit_key = std::fs::canonicalize(path)
         .map(|canonical| dedup_key(&canonical.to_string_lossy()))
         .unwrap_or_else(|_| dedup_key(path));
@@ -550,11 +632,21 @@ fn expand_playlist_file(
         return;
     }
     let file = std::path::Path::new(path);
-    let content = std::fs::metadata(file).ok()
+    let meta = std::fs::metadata(file).ok();
+    let content = meta.as_ref()
         .filter(|meta| meta.is_file() && meta.len() <= MAX_PLAYLIST_BYTES)
         .and_then(|_| std::fs::read(file).ok());
     let Some(content) = content else {
-        *ignored += 1;
+        // Liste imbriquée absente : repère grisé à sa place,
+        // titre/durée annoncés gardés, retirable — jamais
+        // comptée ignorée en silence. Présente mais illisible
+        // ou trop grosse : comptée ignorée, pas « absente ».
+        if meta.is_none() {
+            push_collected(
+                LaunchItem { missing: true, ..item }, out, ignored);
+        } else {
+            *ignored += 1;
+        }
         return;
     };
     let is_pls = file.extension().and_then(|e| e.to_str())
@@ -570,7 +662,8 @@ fn expand_playlist_file(
                 LaunchItem { path: resolved, ..entry }, out, ignored);
         } else if is_playlist_path(std::path::Path::new(&resolved)) {
             expand_playlist_file(
-                &resolved, depth + 1, exists, visited, out, ignored);
+                LaunchItem { path: resolved, ..entry },
+                depth + 1, exists, visited, out, ignored);
         } else if is_media_path(std::path::Path::new(&resolved)) {
             // Média absent façon IINA : l'entrée reste
             // dans la liste, marquée absente (grisée,
@@ -621,7 +714,10 @@ pub fn launch_items(
         {
             continue;
         }
-        if !is_stream_url(&item) && !is_media_path(std::path::Path::new(&item)) {
+        if !is_stream_url(&item) && !is_media_path(std::path::Path::new(&item))
+            && !(arg.missing
+                && is_playlist_path(std::path::Path::new(&item)))
+        {
             continue;
         }
         let key = dedup_key(&item);
@@ -1451,10 +1547,13 @@ mod tests {
             ],
             |_| true,
         );
-        // Les deux listes écartées et comptées, le média
-        // voisin passe tel quel à sa place.
-        assert_eq!(items.len(), 1);
-        assert_eq!(ignored, 2);
+        // Trop grosse : comptée ignorée. Absente : repère
+        // grisé à sa place, pas comptée. Le média voisin
+        // passe tel quel.
+        assert_eq!(items.len(), 2);
+        assert!(items[0].missing);
+        assert!(items[0].path.ends_with("absente.m3u"));
+        assert_eq!(ignored, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
@@ -1698,4 +1797,80 @@ mod tests {
         assert_eq!(plan.ignored, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn liste_imbriquee_absente_grisee_titre_garde() {
+        let dir = std::env::temp_dir().join(format!(
+            "pandia-neuf-playlist-imbriquee-absente-{}",
+            std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("principale.m3u"), concat!(
+            "#EXTM3U\n#EXTINF:60,Un\nep1.mkv\n",
+            "#EXTINF:-1,Saison perdue\nperdue.m3u\n",
+            "#EXTINF:60,Deux\nep2.mkv\n")).unwrap();
+        let (items, ignored) = expand_playlist_items(
+            vec![LaunchItem::new(dir.join("principale.m3u")
+                .to_string_lossy().into_owned())],
+            |p| !p.ends_with("perdue.m3u"),
+        );
+        assert_eq!(ignored, 0);
+        assert_eq!(items.len(), 3);
+        assert!(items[1].missing);
+        assert_eq!(items[1].title.as_deref(), Some("Saison perdue"));
+        // Le repère traverse launch_items (grisé), une liste
+        // non marquée absente reste écartée comme avant.
+        let kept = launch_items(items);
+        assert_eq!(kept.len(), 3);
+        assert!(kept[1].missing);
+        assert!(launch_items(vec![LaunchItem::new(
+            dir.join("perdue.m3u").to_string_lossy().into_owned())])
+            .is_empty());
+        // Même restaurée, une liste en playlist ne se joue
+        // jamais telle quelle ; un média restauré, si.
+        assert!(is_unplayable_local("D:\\Films\\perdue.m3u", |_| true));
+        assert!(!is_unplayable_local("D:\\Films\\ep1.mkv", |_| true));
+        assert!(is_unplayable_local("D:\\Films\\ep1.mkv", |_| false));
+        assert!(!is_unplayable_local(
+            "https://exemple.test/flux.m3u8", |_| false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plan_reverification_tournant_au_dela_de_100() {
+        // 250 absents locaux + 20 UNC + présents/flux/listes
+        // qui ne doivent jamais entrer dans le plan.
+        let mut owned: Vec<(bool, String)> = (0..250)
+            .map(|i| (true, format!("D:\\Films\\ep{i}.mkv")))
+            .collect();
+        owned.extend((0..20).map(|i| {
+            (true, format!("\\\\nas\\films\\ep{i}.mkv"))
+        }));
+        owned.push((false, "D:\\Films\\present.mkv".into()));
+        owned.push((true, "https://exemple.test/flux".into()));
+        owned.push((true, "D:\\Films\\perdue.m3u".into()));
+        let refs: Vec<(bool, &str)> = owned.iter()
+            .map(|(m, p)| (*m, p.as_str())).collect();
+        let mut seen_local = std::collections::HashSet::new();
+        let mut seen_unc = std::collections::HashSet::new();
+        let (mut lc, mut uc) = (0usize, 0usize);
+        for _ in 0..4 {
+            let plan = plan_missing_recheck(&refs, lc, uc, 100, 8);
+            assert!(plan.local.len() <= 100);
+            assert!(plan.unc.len() <= 8);
+            seen_local.extend(plan.local.iter().copied());
+            seen_unc.extend(plan.unc.iter().copied());
+            lc = plan.next_local_cursor;
+            uc = plan.next_unc_cursor;
+        }
+        // Rotation complète : aucun absent affamé, présents,
+        // flux et liste-repère jamais revérifiés.
+        assert_eq!(seen_local.len(), 250);
+        assert_eq!(seen_unc.len(), 20);
+        // Budgets nuls et liste vide : plan vide, pas de panique.
+        let vide = plan_missing_recheck(&[], 5, 5, 100, 8);
+        assert!(vide.local.is_empty() && vide.unc.is_empty());
+        let zero = plan_missing_recheck(&refs, 0, 0, 0, 0);
+        assert!(zero.local.is_empty() && zero.unc.is_empty());
+    }
+
 }

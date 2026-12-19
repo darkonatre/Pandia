@@ -1472,32 +1472,89 @@ fn playlist_paths(pl: &Playlist) -> Vec<String> {
 
 /// Revérifie les entrées déjà grisées à l'affichage :
 /// fichier restauré = dégrisé sans attendre le clic.
-/// Volontairement borné — entrées grisées seulement,
-/// 100 vérifications max, UNC sauté : revérifier 500
-/// fichiers sur un NAS muet figerait la sidebar (même
-/// prudence que la file d'attente). Une disparition
-/// depuis l'ajout est détectée au clic, au
-/// suivant/précédent et au retrait, qui revérifient
-/// toujours, UNC compris. Une adresse réseau n'est
-/// jamais absente.
+/// Budgets séparés et curseurs tournants (plan pur
+/// `plan_missing_recheck`) : 100 locaux max par affichage
+/// mais en rotation, donc une playlist de 500 absents est
+/// entièrement revérifiée en quelques affichages au lieu
+/// de toujours re-contrôler les 100 premiers. Les UNC
+/// (NAS muet = blocage long) partent sur un thread
+/// d'arrière-plan borné (8 en vol max, dédoublonnés),
+/// résultats appliqués au prochain affichage par chemin —
+/// jamais d'attente sur le thread interface. Une
+/// disparition depuis l'ajout reste détectée au clic et
+/// au suivant/précédent, qui revérifient toujours. Une
+/// adresse réseau n'est jamais absente, une liste
+/// imbriquée grisée reste un repère non lisible.
 fn recheck_missing_flags(pl: &mut Playlist) {
-    let mut checked = 0usize;
-    for i in 0..pl.len() {
-        if checked >= 100 {
-            break;
+    use std::cell::RefCell;
+    use std::collections::HashSet;
+    use std::sync::mpsc::{channel, Receiver, Sender};
+    thread_local! {
+        static CURSORS: RefCell<(usize, usize)> =
+            const { RefCell::new((0, 0)) };
+        static UNC_TX: RefCell<Option<Sender<(String, bool)>>> =
+            const { RefCell::new(None) };
+        static UNC_RX: RefCell<Option<Receiver<(String, bool)>>> =
+            const { RefCell::new(None) };
+        static UNC_IN_FLIGHT: RefCell<HashSet<String>> =
+            RefCell::new(HashSet::new());
+    }
+    // Résultats UNC arrivés : appliqués par chemin (l'index
+    // a pu bouger), seulement si l'entrée est toujours là
+    // et toujours grisée — un réimport plus frais gagne.
+    UNC_RX.with(|rx| {
+        let mut rx = rx.borrow_mut();
+        if rx.is_none() {
+            let (tx, new_rx) = channel();
+            UNC_TX.with(|slot| *slot.borrow_mut() = Some(tx));
+            *rx = Some(new_rx);
         }
-        if !pl.items()[i].missing {
-            continue;
+        if let Some(receiver) = rx.as_ref() {
+            while let Ok((path, missing)) = receiver.try_recv() {
+                UNC_IN_FLIGHT.with(|set| {
+                    set.borrow_mut().remove(&path);
+                });
+                if let Some(i) = pl.items().iter().position(|it| {
+                    it.missing
+                        && it.path.to_string_lossy() == path
+                }) {
+                    pl.set_missing(i, missing);
+                }
+            }
         }
-        let path = pl.items()[i].path.to_string_lossy().into_owned();
-        if pandia_neuf::launch::is_stream_url(&path)
-            || pandia_neuf::launch::is_unc_path(&path)
-        {
-            continue;
-        }
-        checked += 1;
-        let missing = !std::path::Path::new(&path).is_file();
+    });
+    let entries: Vec<(bool, String)> = pl.items().iter()
+        .map(|it| (it.missing, it.path.to_string_lossy().into_owned()))
+        .collect();
+    let refs: Vec<(bool, &str)> = entries.iter()
+        .map(|(m, p)| (*m, p.as_str())).collect();
+    let (local_cursor, unc_cursor) = CURSORS.with(|c| *c.borrow());
+    let plan = pandia_neuf::launch::plan_missing_recheck(
+        &refs, local_cursor, unc_cursor, 100, 8);
+    CURSORS.with(|c| {
+        *c.borrow_mut() = (plan.next_local_cursor, plan.next_unc_cursor);
+    });
+    for i in plan.local {
+        let missing = !std::path::Path::new(&entries[i].1).is_file();
         pl.set_missing(i, missing);
+    }
+    for i in plan.unc {
+        let path = entries[i].1.clone();
+        let fresh = UNC_IN_FLIGHT.with(|set| {
+            let mut set = set.borrow_mut();
+            set.len() < 8 && set.insert(path.clone())
+        });
+        if !fresh {
+            continue;
+        }
+        let tx = UNC_TX.with(|slot| slot.borrow().clone());
+        if let Some(tx) = tx {
+            std::thread::spawn(move || {
+                let missing =
+                    !std::path::Path::new(&path).is_file();
+                let _ = tx.send((path, missing));
+            });
+        }
     }
 }
 
@@ -1520,7 +1577,7 @@ fn find_step_target(
     for index in order {
         let path = pl.items()[index]
             .path.to_string_lossy().into_owned();
-        let missing = pandia_neuf::launch::is_local_missing(
+        let missing = pandia_neuf::launch::is_unplayable_local(
             &path, |p| std::path::Path::new(p).is_file());
         pl.set_missing(index, missing);
         if missing {
@@ -4149,14 +4206,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // en cours, ni historique, ni élément courant.
             // Les entrées absentes d'une liste passent par
             // la file grisée, jamais par ici.
-            if pandia_neuf::launch::is_local_missing(
+            if pandia_neuf::launch::is_unplayable_local(
                 &item.path,
                 |p| std::path::Path::new(p).is_file())
             {
                 if let Some(app) = weak.upgrade() {
                     app.set_notice(
-                        pandia_neuf::playlist_ops::missing_click_notice(
-                            &title).into());
+                        pandia_neuf::playlist_ops::unplayable_click_notice(
+                            &item.path, &title,
+                            std::path::Path::new(&item.path)
+                                .is_file()).into());
                 }
                 return;
             }
@@ -4436,7 +4495,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut items = items;
             for item in &mut items {
                 item.missing =
-                    pandia_neuf::launch::is_local_missing(
+                    pandia_neuf::launch::is_unplayable_local(
                         &item.path,
                         |p| std::path::Path::new(p).is_file());
             }
@@ -5233,7 +5292,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let path = after_model.items()[index]
                                 .path.to_string_lossy().into_owned();
                             let missing =
-                                pandia_neuf::launch::is_local_missing(
+                                pandia_neuf::launch::is_unplayable_local(
                                     &path,
                                     |p| std::path::Path::new(p)
                                         .is_file());
@@ -5521,7 +5580,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let item = pl.items().get(idx).cloned();
                         if let Some(it) = &item {
                             let missing =
-                                pandia_neuf::launch::is_local_missing(
+                                pandia_neuf::launch::is_unplayable_local(
                                     &it.path.to_string_lossy(),
                                     |p| std::path::Path::new(p)
                                         .is_file());
@@ -5536,8 +5595,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Some((it, missing)) = clicked {
                         if missing {
                             app.set_notice(
-                                pandia_neuf::playlist_ops::missing_click_notice(
-                                    &it.title).into());
+                                pandia_neuf::playlist_ops::unplayable_click_notice(
+                                    &it.path.to_string_lossy(),
+                                    &it.title,
+                                    it.path.is_file()).into());
                         } else {
                             playlist.borrow_mut().set_current(idx);
                             open_path(it.path);
@@ -6365,7 +6426,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         .get(n - 1).cloned();
                                     if let Some(it) = &item {
                                         let missing =
-                                            pandia_neuf::launch::is_local_missing(
+                                            pandia_neuf::launch::is_unplayable_local(
                                                 &it.path.to_string_lossy(),
                                                 |p| std::path::Path::new(p)
                                                     .is_file());
@@ -6381,8 +6442,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 match clicked {
                                     Some((it, true)) => {
                                         app.set_notice(
-                                            pandia_neuf::playlist_ops::missing_click_notice(
-                                                &it.title).into());
+                                            pandia_neuf::playlist_ops::unplayable_click_notice(
+                                                &it.path.to_string_lossy(),
+                                                &it.title,
+                                                it.path.is_file()).into());
                                     }
                                     Some(_) => {
                                         playlist.borrow_mut()
@@ -7871,7 +7934,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(start) = plan.next_index {
                 let playable = (start..plan.remaining.len())
                     .find(|&i| {
-                        !pandia_neuf::launch::is_local_missing(
+                        !pandia_neuf::launch::is_unplayable_local(
                             &plan.remaining[i],
                             |p| std::path::Path::new(p).is_file())
                     });

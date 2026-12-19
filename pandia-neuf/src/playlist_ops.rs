@@ -312,6 +312,32 @@ pub fn missing_click_notice(title: &str) -> String {
          non lisible, retirable de la liste (✕)")
 }
 
+/// Notice du clic sur une entrée non lisible, liste
+/// imbriquée comprise : une liste-repère restaurée n'est
+/// pas « introuvable », elle attend un réimport pour se
+/// déplier — le texte dit la vraie sortie dans chaque cas.
+pub fn unplayable_click_notice(
+    path: &str,
+    title: &str,
+    exists: bool,
+) -> String {
+    if crate::launch::is_playlist_path(std::path::Path::new(path)) {
+        if exists {
+            format!(
+                "Liste retrouvée : {title} — réimportez-la \
+                 pour la déplier, ou retirez l'entrée \
+                 grisée (✕)")
+        } else {
+            format!(
+                "Liste introuvable : {title} — entrée \
+                 grisée, retirable (✕) ; réimportez-la \
+                 quand elle sera revenue")
+        }
+    } else {
+        missing_click_notice(title)
+    }
+}
+
 /// Notice des entrées absentes sautées pendant un
 /// suivant/précédent ou un enchaînement de fin.
 pub fn skipped_missing_notice(skipped: usize) -> String {
@@ -695,6 +721,15 @@ mod tests {
     fn notices_absents_claires() {
         assert!(missing_click_notice("Épisode 2")
             .contains("Fichier introuvable : Épisode 2"));
+        assert!(unplayable_click_notice(
+            "D:\\Films\\saison.m3u", "Saison", true)
+            .contains("Liste retrouvée"));
+        assert!(unplayable_click_notice(
+            "D:\\Films\\saison.m3u", "Saison", false)
+            .contains("Liste introuvable"));
+        assert!(unplayable_click_notice(
+            "D:\\Films\\ep.mkv", "Épisode", false)
+            .contains("Fichier introuvable"));
         assert!(missing_click_notice("Épisode 2")
             .contains("retirable"));
         assert!(skipped_missing_notice(1).starts_with("1 entrée"));
@@ -720,7 +755,7 @@ mod tests {
             "fn find_step_target(",
             "fn play_playlist_step(",
             "fn recheck_missing_flags(",
-            "missing_click_notice(",
+            "unplayable_click_notice(",
             "skipped_missing_notice(",
             "no_playable_notice(",
             "row.missing = it.missing;",

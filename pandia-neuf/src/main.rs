@@ -310,6 +310,7 @@ fn panel_row(label: String, accessible_label: String,
         value: value.into(),
         kind, checkable, checked, header, enabled,
         missing: false,
+        selected: false,
     }
 }
 
@@ -2123,6 +2124,101 @@ fn sync_playlist_removal(
         }
         Err(message) => PlaylistSync::Refused(message),
     }
+}
+
+/// Retire une sélection multiple de la playlist libmpv,
+/// relecture de contrôle à la clé. Toujours des
+/// `playlist-remove` en indices décroissants (chaque
+/// retrait ne décale que les indices déjà traités, les
+/// métadonnées des restants sont conservées — pas de
+/// reconstruction). Courant épargné : la lecture n'est
+/// jamais interrompue. Courant retiré pendant la
+/// lecture : bascule d'abord sur le prochain lisible
+/// (`playlist-play-index`, pause forcée puis restaurée)
+/// ou `stop` si plus rien de lisible, puis les retraits
+/// — jamais `playlist-remove current` en chaîne, qui
+/// enchaînerait sur un élément lui-même sélectionné ou
+/// absent. Cible vide en lecture : `stop` puis retraits
+/// par indices connus. Hors lecture : retraits seuls,
+/// rien n'est lancé.
+fn sync_playlist_removal_multi(
+    player: &Rc<RefCell<Option<Mpv>>>,
+    before: &[String],
+    target: &[String],
+    remove_indices: &[usize],
+    current: Option<usize>,
+    has_media: bool,
+    paused: bool,
+    play_after: Option<usize>,
+) -> PlaylistSync {
+    let player_ref = player.borrow();
+    let Some(m) = player_ref.as_ref() else {
+        return PlaylistSync::Applied;
+    };
+    if let Err(sync) = check_playlist_mirror(
+        m, before, ExpectedCurrent::for_state(has_media, current))
+    {
+        return sync;
+    }
+    let current_removed = current
+        .is_some_and(|cur| remove_indices.contains(&cur));
+    if has_media && current_removed {
+        match play_after {
+            Some(target_index) => {
+                // Indice du prochain lisible dans la liste
+                // d'avant : le target_index-ième restant.
+                let kept: Vec<usize> = (0..before.len())
+                    .filter(|i| !remove_indices.contains(i))
+                    .collect();
+                let Some(before_index) = kept.get(target_index) else {
+                    return PlaylistSync::Refused(
+                        "Élément suivant introuvable dans la liste : rien retiré.".into());
+                };
+                let real_paused = match m.get_string("pause").as_deref() {
+                    Some("yes") => true,
+                    Some("no") => false,
+                    _ => paused,
+                };
+                m.set_flag("pause", true);
+                if m.command(&["playlist-play-index",
+                               &before_index.to_string()]) < 0 {
+                    m.set_flag("pause", real_paused);
+                    return PlaylistSync::Refused(
+                        "Lecture de l'élément suivant impossible : rien retiré.".into());
+                }
+                for index in remove_indices.iter().rev() {
+                    m.command(&["playlist-remove", &index.to_string()]);
+                }
+                m.set_flag("pause", real_paused);
+                return verify_playlist_after(
+                    m, before, target,
+                    ExpectedCurrent::Exact(current),
+                    ExpectedCurrent::Exact(Some(target_index)));
+            }
+            None => {
+                // Plus rien de lisible (ou liste vide) :
+                // arrêt d'abord, retraits ensuite, aucun
+                // voisin absent ou retiré n'est ouvert.
+                m.command(&["stop"]);
+                for index in remove_indices.iter().rev() {
+                    m.command(&["playlist-remove", &index.to_string()]);
+                }
+                return verify_playlist_after(
+                    m, before, target,
+                    ExpectedCurrent::Exact(current),
+                    ExpectedCurrent::Exact(None));
+            }
+        }
+    }
+    for index in remove_indices.iter().rev() {
+        m.command(&["playlist-remove", &index.to_string()]);
+    }
+    let after = pandia_neuf::playlist_ops::current_after_removals(
+        current, remove_indices);
+    verify_playlist_after(
+        m, before, target,
+        ExpectedCurrent::for_state(has_media, current),
+        ExpectedCurrent::for_state(has_media, after))
 }
 
 /// Vide la playlist libmpv sauf l'élément en cours
@@ -5150,6 +5246,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ("Playlist et chapitres", vec!["Playlist".into(), "Chapitres".into()],
                          pl.items().iter().enumerate().map(|(i,it)| {
                              let current = pl.current_index() == Some(i);
+                             let selected = pl.is_selected(i);
                              // Durée annoncée par la liste
                              // d'origine, visible à côté du
                              // titre ; inconnue = rien, jamais
@@ -5200,6 +5297,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                      None => String::new(),
                                  });
                              row.missing = it.missing;
+                             row.selected = selected;
+                             // Narrator entend les deux états
+                             // sans confusion : en cours dans
+                             // la description ci-dessus,
+                             // sélection dite ici, toujours
+                             // (sélectionné ou non).
+                             row.description = format!(
+                                 "{}{}",
+                                 if row.description.is_empty() {
+                                     String::new()
+                                 } else {
+                                     format!("{}, ", row.description)
+                                 },
+                                 if selected {
+                                     "sélectionné"
+                                 } else {
+                                     "non sélectionné"
+                                 }).into();
                              row
                          }).collect())
                     }
@@ -5351,10 +5466,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     pandia_neuf::panels::LoopMode::File => 1,
                     pandia_neuf::panels::LoopMode::Playlist => 2,
                 });
-                app.set_playlist_total(
-                    pl.total_duration_label(app.get_lang_en()).into());
+                // Pied honnête : avec une sélection, le
+                // nombre et la durée de la sélection ;
+                // sans, le total de la liste.
+                let en = app.get_lang_en();
+                app.set_playlist_total(pl.selection_label(en)
+                    .unwrap_or_else(|| pl.total_duration_label(en))
+                    .into());
                 app.set_playlist_total_accessible(
-                    pl.total_duration_label_full(app.get_lang_en()).into());
+                    pl.selection_label_full(en)
+                        .unwrap_or_else(|| {
+                            pl.total_duration_label_full(en)
+                        })
+                        .into());
+                app.set_playlist_selection_count(
+                    pl.selected_count() as i32);
                 app.set_playlist_sort_mode(match pl.sort_mode() {
                     None => 0,
                     Some(pandia_neuf::panels::SortMode::ByName) => 1,
@@ -5368,6 +5494,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_playlist_loop_mode(0);
                 app.set_playlist_total("".into());
                 app.set_playlist_total_accessible("".into());
+                app.set_playlist_selection_count(0);
                 app.set_playlist_sort_mode(0);
                 app.set_panel_current_index(-1);
             }
@@ -5688,6 +5815,93 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &player, &before, &playlist_paths(&after_model),
                         i, current, has_media, paused, play_after)
                 }
+                PlaylistAction::RemoveSelected => {
+                    // Retrait de la sélection multiple
+                    // (bouton Retirer, Suppr) : mêmes règles
+                    // que le retrait unitaire, en lot. Les
+                    // fichiers restent sur le disque.
+                    let remove_indices = before_model.selected_indices();
+                    if remove_indices.is_empty() {
+                        return;
+                    }
+                    let current_removed = current
+                        .is_some_and(|cur| remove_indices.contains(&cur));
+                    // Point d'insertion laissé par le retrait
+                    // du courant : nombre de restants avant
+                    // lui, là où le suivant prend sa place.
+                    let insertion = current.map(|cur| {
+                        cur - remove_indices
+                            .iter()
+                            .filter(|i| **i < cur)
+                            .count()
+                    }).unwrap_or(0);
+                    let removed = after_model.remove_selected();
+                    debug_assert_eq!(removed.len(), remove_indices.len());
+                    if after_model.is_empty() {
+                        after_model.clear_current();
+                        go_home = has_media;
+                    }
+                    let mut play_after = None;
+                    if has_media && current_removed
+                        && !after_model.is_empty()
+                    {
+                        // Prochain lisible depuis le point
+                        // d'insertion, absents grisés sautés
+                        // (existence revérifiée), sinon
+                        // précédent lisible, sinon accueil
+                        // sidebar ouverte. Jamais libmpv
+                        // envoyé sur un absent ni un retiré.
+                        for index in pandia_neuf::playlist_ops::removal_play_order(
+                            after_model.len(), insertion)
+                        {
+                            let path = after_model.items()[index]
+                                .path.to_string_lossy().into_owned();
+                            let missing =
+                                pandia_neuf::launch::is_unplayable_local(
+                                    &path,
+                                    |p| std::path::Path::new(p)
+                                        .is_file());
+                            after_model.set_missing(index, missing);
+                            if !missing {
+                                play_after = Some(index);
+                                break;
+                            }
+                        }
+                        match play_after {
+                            Some(index) => {
+                                after_model.set_current(index);
+                            }
+                            None => {
+                                after_model.clear_current();
+                                go_home_keep_panel = true;
+                            }
+                        }
+                    } else if !has_media
+                        && after_model.current_item()
+                            .is_some_and(|it| it.missing)
+                    {
+                        after_model.clear_current();
+                    }
+                    let n = removed.len();
+                    notice = Some(if go_home_keep_panel {
+                        format!(
+                            "{n} élément(s) retiré(s) de la liste \
+                             (fichiers conservés) · aucun élément \
+                             lisible restant, entrées grisées conservées")
+                    } else if n == 1 {
+                        format!(
+                            "Retiré de la liste : {} (fichier conservé)",
+                            removed[0].title)
+                    } else {
+                        format!(
+                            "{n} éléments retirés de la liste \
+                             (fichiers conservés)")
+                    });
+                    sync_playlist_removal_multi(
+                        &player, &before, &playlist_paths(&after_model),
+                        &remove_indices, current, has_media, paused,
+                        play_after)
+                }
                 PlaylistAction::ClearExceptCurrent => {
                     if before_model.current_item().is_none() {
                         app.set_notice(
@@ -5800,9 +6014,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // temps ne doit pas être sauvegardé sur
                     // le nouveau fichier avant ses
                     // événements libmpv.
-                    let film_changed = matches!(action, PlaylistAction::Remove(i)
-                        if has_media && current == Some(i)
-                            && !go_home && !go_home_keep_panel);
+                    let film_changed = (matches!(action, PlaylistAction::Remove(i)
+                        if has_media && current == Some(i))
+                        || (matches!(action, PlaylistAction::RemoveSelected)
+                            && has_media
+                            && current.is_some_and(|cur| {
+                                before_model.selected_indices()
+                                    .contains(&cur)
+                            })))
+                        && !go_home && !go_home_keep_panel;
                     *playlist.borrow_mut() = after_model;
                     if film_changed {
                         let mut st = state.borrow_mut();
@@ -5947,6 +6167,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 handle_playlist_action(action);
             }
         });
+        {
+            // Ctrl+clic / Maj+clic façon IINA : sélection
+            // seule, jamais de lecture, jamais libmpv. La
+            // logique (bascule, plage depuis l'ancre) vit
+            // dans le modèle pur ; ici on gate le panneau
+            // et on rafraîchit l'affichage.
+            let weak = app.as_weak();
+            let playlist = playlist_outer.clone();
+            let refresh = refresh_panel.clone();
+            app.on_playlist_select_click(move |index, ctrl, shift| {
+                let Some(app) = weak.upgrade() else { return };
+                if app.get_panel() != 1 || app.get_panel_tab() != 0 {
+                    return;
+                }
+                let Ok(index) = usize::try_from(index) else { return };
+                if playlist.borrow_mut().select_click(index, ctrl, shift) {
+                    refresh();
+                }
+            });
+        }
     }
     {
         // Historique gérable façon IINA : retrait d'une
@@ -6081,6 +6321,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         })
                     };
                     if let Some((it, missing)) = clicked {
+                        // Clic simple façon IINA : la ligne
+                        // devient la sélection (ancre posée),
+                        // absente grisée comprise — Suppr et
+                        // Retirer peuvent alors la viser. La
+                        // lecture ci-dessous est inchangée.
+                        playlist.borrow_mut()
+                            .select_click(idx, false, false);
                         if missing {
                             app.set_notice(
                                 pandia_neuf::playlist_ops::unplayable_click_notice(
@@ -8839,12 +9086,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let always_on_top_key = always_on_top.clone();
         let aspect_lock_key = aspect_lock.clone();
         let playlist_key = playlist.clone();
+        let playlist_sel = playlist.clone();
+        let refresh_sel = refresh_panel.clone();
         app.on_key_event(move |key, ctrl, shift, alt, meta| {
             let Some(app) = weak_key.upgrade() else { return false };
             if meta {
                 return false;
             }
             use pandia_neuf::menu_nav::{MenuKey, MenuOutcome};
+            // Menu ouvert à l'entrée : Suppr/Échap-sélection
+            // ne doivent pas agir sous le menu (le bloc menu
+            // ci-dessous le ferme pour les touches hors
+            // navigation, l'état relu ensuite mentirait).
+            let menu_was_open = app.get_menu_open();
             if app.get_menu_open()
                 && matches!(key.as_str(),
                     "Shift" | "Control" | "Alt" | "Meta" | "CapsLock") {
@@ -8943,6 +9197,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 publish_menu(&app, view, menu_scroll_key.get());
                 return true;
+            }
+            // Sélection playlist façon IINA, sidebar
+            // playlist ouverte seulement : Suppr retire la
+            // sélection de la liste (jamais les fichiers,
+            // même chemin vérifié libmpv que le bouton
+            // Retirer), Échap efface la sélection sans
+            // pause, sans fermer le panneau ni sortir du
+            // plein écran. Sans sélection, les deux touches
+            // gardent leur sens habituel ci-dessous.
+            if app.get_panel() == 1 && app.get_panel_tab() == 0
+                && !ctrl && !alt && !menu_was_open
+            {
+                if key.as_str() == "Delete" && !shift
+                    && playlist_sel.borrow().has_selection()
+                {
+                    app.invoke_playlist_action(
+                        "remove-selected".into(), 0);
+                    return true;
+                }
+                if key.as_str() == "Escape"
+                    && playlist_sel.borrow_mut().clear_selection()
+                {
+                    refresh_sel();
+                    return true;
+                }
             }
             // Résolution pure (shortcuts.rs) ; l'action part
             // dans le même dispatch que les menus.

@@ -41,6 +41,11 @@ export struct PanelRow {
     // déplaçable et retirable ; la description
     // accessible dit l'absence à Narrator.
     missing: bool,
+    // Sélection multiple playlist façon IINA (Ctrl/Maj+
+    // clic) : fond blanc translucide + bordure, distinct
+    // du bleu du film en cours ; Narrator l'entend dans
+    // la description et accessible-item-selected.
+    selected: bool,
 }
 
 // Une ligne de l'inspecteur fichier (inspector.rs) :
@@ -270,6 +275,14 @@ export component App inherits Window {
     // éteint dès que l'ordre change autrement).
     in-out property <int> playlist-sort-mode: 0;
     in-out property <int> panel-current-index: -1;
+    // Sélection multiple playlist : nombre sélectionné
+    // (bouton Retirer actif si > 0, libellé accessible
+    // avec le nombre), composé côté Rust. Modificateurs
+    // capturés à l'appui gauche : clicked ne les porte
+    // pas, ils décident sélection vs lecture au relâché.
+    in-out property <int> playlist-selection-count: 0;
+    property <bool> playlist-click-ctrl: false;
+    property <bool> playlist-click-shift: false;
     // Glisser vertical d'une ligne playlist façon IINA
     // (playlist_ops.rs : seuil 6 px, pas de ligne 36 px =
     // 34 + 2). from/target : indices de départ et d'arrivée
@@ -928,6 +941,10 @@ export component App inherits Window {
     // par la même synchronisation libmpv que monter/
     // descendre. Jamais une suppression de fichier.
     callback playlist-move-to(int, int);
+    // Ctrl+clic (bascule) / Maj+clic (plage depuis
+    // l'ancre) sur une ligne playlist : sélection seule,
+    // jamais de lecture. Le clic simple garde panel-item.
+    callback playlist-select-click(int, bool, bool);
     // Historique : retirer l'entrée i (jamais le fichier),
     // et « Tout effacer » (premier clic arme, second
     // efface ; logique et délai côté Rust, history.rs).
@@ -1143,6 +1160,7 @@ export component App inherits Window {
                 : event.text == Key.UpArrow ? "Up"
                 : event.text == Key.DownArrow ? "Down"
                 : event.text == Key.Escape ? "Escape"
+                : event.text == Key.Delete ? "Delete"
                 : event.text == Key.PageUp ? "PageUp"
                 : event.text == Key.PageDown ? "PageDown"
                 : event.text == Key.Home ? "Home"
@@ -2289,9 +2307,17 @@ export component App inherits Window {
                         // qui suit le pointeur porte le titre.
                         background: root.playlist-dragging && i == root.playlist-drag-from ? #3b9bff26
                             : root.playlist-mode && i == root.panel-current-index ? #3b9bff33
+                            : root.playlist-mode && item.selected ? #ffffff2e
                             : pi-touch.has-hover ? #ffffff1f : #ffffff0d;
-                        border-width: root.playlist-dragging && i == root.playlist-drag-from ? 1px : 0px;
-                        border-color: #3b9bff66;
+                        // Bordure blanche = sélectionnée, y
+                        // compris sur le fond bleu du film en
+                        // cours : les deux états se cumulent
+                        // sans se confondre.
+                        border-width: root.playlist-dragging && i == root.playlist-drag-from ? 1px
+                            : root.playlist-mode && item.selected ? 1px : 0px;
+                        border-color: root.playlist-mode && item.selected
+                            && !(root.playlist-dragging && i == root.playlist-drag-from)
+                            ? #ffffff8c : #3b9bff66;
                         if item.header: Text {
                                accessible-role: text;
                                accessible-label: item.accessible-label;
@@ -2317,7 +2343,7 @@ export component App inherits Window {
                             accessible-checked: item.checked;
                             accessible-item-selectable: root.playlist-mode;
                             accessible-item-selected: root.playlist-mode
-                                && i == root.panel-current-index;
+                                && item.selected;
                             accessible-item-index: i;
                             accessible-item-count: root.panel-items.length;
                             accessible-action-default => {
@@ -2368,8 +2394,21 @@ export component App inherits Window {
                                     // glisser relâché hors ligne
                                     // ne doit pas manger ce clic.
                                     root.playlist-drag-suppress-click = false;
+                                    // Modificateurs de sélection
+                                    // capturés à l'appui (clicked
+                                    // ne les porte pas). Ctrl/Maj
+                                    // = sélection, jamais candidat
+                                    // glisser : le geste ne doit
+                                    // pas réordonner en sélectionnant.
+                                    root.playlist-click-ctrl =
+                                        event.modifiers.control
+                                        || event.modifiers.meta;
+                                    root.playlist-click-shift =
+                                        event.modifiers.shift;
                                     if (root.playlist-mode
-                                            && root.panel-items.length > 1) {
+                                            && root.panel-items.length > 1
+                                            && !root.playlist-click-ctrl
+                                            && !root.playlist-click-shift) {
                                         root.playlist-drag-from = i;
                                         root.playlist-drag-target = i;
                                         root.playlist-dragging = false;
@@ -2456,6 +2495,17 @@ export component App inherits Window {
                             clicked => {
                                 if (root.playlist-drag-suppress-click) {
                                     root.playlist-drag-suppress-click = false;
+                                } else if (root.playlist-mode
+                                        && (root.playlist-click-ctrl
+                                            || root.playlist-click-shift)) {
+                                    // Ctrl/Maj+clic : sélection
+                                    // seule, la lecture ne part
+                                    // pas, le courant ne bouge pas.
+                                    root.playlist-select-click(i,
+                                        root.playlist-click-ctrl,
+                                        root.playlist-click-shift);
+                                    root.playlist-click-ctrl = false;
+                                    root.playlist-click-shift = false;
                                 } else {
                                     // Clic simple : candidat
                                     // effacé avant panel-item,
@@ -2809,6 +2859,46 @@ export component App inherits Window {
                         enabled: root.panel != 0 && root.playlist-mode
                             && root.panel-items.length > 1 && root.panel-current-index >= 0;
                         clicked => { root.playlist-action("clear", 0); } } }
+                // Retirer la sélection multiple façon IINA :
+                // actif seulement si une sélection existe,
+                // grisé sinon (jamais mort en silence :
+                // Narrator entend l'état). Retire de la
+                // liste, jamais les fichiers du disque —
+                // même action que la touche Suppr.
+                Rectangle { width: 82px; height: 34px; border-radius: 9px;
+                    background: remove-sel-touch.has-hover
+                        && root.playlist-selection-count > 0 ? #ffffff26 : #ffffff14;
+                    animate background { duration: root.controls-dur; easing: ease-in-out; }
+                    Text { accessible-role: none;
+                           text: root.playlist-selection-count > 0
+                               ? (root.lang-en ? "Remove (" : "Retirer (")
+                                   + root.playlist-selection-count + ")"
+                               : (root.lang-en ? "Remove" : "Retirer");
+                           font-size: 12px; font-weight: 600;
+                           color: root.playlist-selection-count > 0
+                               ? white : #ffffff40;
+                           horizontal-alignment: center; vertical-alignment: center;
+                           overflow: elide; }
+                    remove-sel-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.playlist-selection-count > 0
+                            ? (root.lang-en
+                                ? "Remove selection (" + root.playlist-selection-count + " items) from playlist, files kept"
+                                : "Retirer la sélection (" + root.playlist-selection-count + " éléments) de la playlist, fichiers conservés")
+                            : (root.lang-en
+                                ? "Remove selection from playlist, nothing selected"
+                                : "Retirer la sélection de la playlist, rien de sélectionné");
+                        accessible-enabled: root.panel != 0 && root.playlist-mode
+                            && root.playlist-selection-count > 0;
+                        accessible-action-default => {
+                            if (root.panel != 0 && root.playlist-mode
+                                    && root.playlist-selection-count > 0) {
+                                self.clicked();
+                            }
+                        }
+                        enabled: root.panel != 0 && root.playlist-mode
+                            && root.playlist-selection-count > 0;
+                        clicked => { root.playlist-action("remove-selected", 0); } } }
             }
             // Pied de Réglages > Général (panel 4, onglet 0) :
             // bouton Applications par défaut Windows, bleu

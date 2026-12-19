@@ -859,3 +859,30 @@ lecture :
   7 492,5/100 ≈ 74,9, annoncé **≈ 75 %**. Distribuable
   suivi séparément : environ 68 %, inchangé (morceau
   ressemblance, pas distribution).
+- 19 déc. 2026 après-midi, sélection multiple playlist
+  façon IINA locale (Ctrl+clic bascule, Maj+clic plage
+  depuis ancre, Ctrl+Maj union, clic simple lit et
+  sélectionne la ligne ; sélection bordure blanche sur
+  fond blanc translucide distincte du bleu du courant ;
+  bouton Retirer (N) au pied actif si sélection, pied
+  nombre + durée de sélection honnête plancher « ≥ » ;
+  Suppr retire la sélection de la liste jamais les
+  fichiers, Échap efface la sélection sans pause ni
+  fermeture ; identité stable par clé de chemin à
+  travers tri/mélange/glisser/resync, purge des partis ;
+  retrait du courant par bascule libmpv sur le prochain
+  lisible puis retraits décroissants relus ; Narrator
+  item-selected = sélection, description sélectionné/
+  non) : **≈ 75 %**. Recalcul sans gonfler, catégories
+  précédentes (visuel 63, menus 87, fonctions 94,75,
+  animations 82, sidebars/réglages 70,5, musique/mini 52,
+  lancement 58 ; total ≈ 74,9) : gain plein estimé
+  sidebars/réglages +1,5 (70,5 → 72, la sélection/
+  retirer au pied qui manquait à la barre du bas) et
+  fonctions +0,25 (94,75 → 95), non prouvé PC compté à
+  moitié, soit sidebars/réglages +0,75 (→ 71,25) et
+  fonctions +0,125 (→ 94,875). Détail pondéré : 63×25 +
+  87×15 + 94,875×20 + 82×10 + 71,25×15 + 52×5 + 58×10 =
+  7 506,25/100 ≈ 75,1, annoncé **≈ 75 %**. Distribuable
+  suivi séparément : environ 68 %, inchangé (morceau
+  ressemblance, pas distribution).

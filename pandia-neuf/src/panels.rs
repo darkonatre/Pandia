@@ -223,6 +223,18 @@ pub struct Playlist {
     original_order: Option<Vec<PathBuf>>,
     /// Tri actif affiché au pied, voir [`SortMode`].
     sort_mode: Option<SortMode>,
+    /// Sélection multiple façon IINA, par identité stable :
+    /// clés de dédoublonnage (`launch::dedup_key`, casse et
+    /// séparateurs Windows insensibles), jamais des indices.
+    /// Tri, mélange, glisser et resync la laissent donc
+    /// pointer les mêmes films ; tout retrait la purge des
+    /// éléments partis. Invariant : chaque clé désigne un
+    /// élément présent (purgée à chaque mutation qui retire).
+    selected: std::collections::BTreeSet<String>,
+    /// Ancre du Maj+clic (même clé stable), posée par le
+    /// clic simple et le Ctrl+clic, inchangée par la plage.
+    /// Purgée si son élément disparaît.
+    selection_anchor: Option<String>,
 }
 
 impl Playlist {
@@ -313,6 +325,218 @@ impl Playlist {
 
     pub fn sort_mode(&self) -> Option<SortMode> {
         self.sort_mode
+    }
+
+    // -- Sélection multiple façon IINA -------------------------------
+    //
+    // Identité stable par clé de dédoublonnage : la
+    // sélection suit les films à travers tri, mélange,
+    // glisser et resync, et ne peut jamais désigner un
+    // autre film par indice périmé.
+
+    fn selection_key(item: &PlaylistItem) -> String {
+        crate::launch::dedup_key(&item.path.to_string_lossy())
+    }
+
+    /// Purge sélection et ancre des éléments qui ne sont
+    /// plus dans la liste. À appeler après toute mutation
+    /// qui retire des éléments.
+    fn purge_selection(&mut self) {
+        if self.selected.is_empty() && self.selection_anchor.is_none() {
+            return;
+        }
+        let present: std::collections::HashSet<String> =
+            self.items.iter().map(Self::selection_key).collect();
+        self.selected.retain(|key| present.contains(key));
+        if self
+            .selection_anchor
+            .as_ref()
+            .is_some_and(|anchor| !present.contains(anchor))
+        {
+            self.selection_anchor = None;
+        }
+    }
+
+    pub fn is_selected(&self, index: usize) -> bool {
+        self.items
+            .get(index)
+            .is_some_and(|item| self.selected.contains(&Self::selection_key(item)))
+    }
+
+    pub fn selected_count(&self) -> usize {
+        // Compte réel affiché : jamais une clé orpheline
+        // (l'invariant les purge, ceinture et bretelles).
+        self.items
+            .iter()
+            .filter(|item| self.selected.contains(&Self::selection_key(item)))
+            .count()
+    }
+
+    /// Indices sélectionnés, croissants, dans l'ordre affiché.
+    pub fn selected_indices(&self) -> Vec<usize> {
+        self.items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| self.selected.contains(&Self::selection_key(item)))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.selected_count() > 0
+    }
+
+    /// Efface la sélection (Échap). `true` si quelque
+    /// chose était sélectionné : l'appelant sait alors
+    /// qu'Échap est consommé par la sélection, sans
+    /// fermer le panneau ni toucher à la lecture.
+    pub fn clear_selection(&mut self) -> bool {
+        let had = self.has_selection();
+        self.selected.clear();
+        self.selection_anchor = None;
+        had
+    }
+
+    /// Clic de sélection façon IINA/NSTableView, sans
+    /// lecture : l'appelant décide de lire (clic simple
+    /// seulement). Renvoie `false` hors limites.
+    ///
+    /// - simple : sélection = cette ligne seule, ancre posée ;
+    /// - Ctrl : bascule cette ligne, le reste intact, ancre posée ;
+    /// - Maj : plage ancre..ligne remplace la sélection,
+    ///   ancre inchangée (sans ancre valide : ligne seule,
+    ///   ancre posée) ;
+    /// - Ctrl+Maj : plage ancre..ligne ajoutée à la sélection.
+    ///
+    /// Les absentes grisées se sélectionnent comme les
+    /// autres : elles doivent pouvoir partir en lot.
+    pub fn select_click(&mut self, index: usize, ctrl: bool, shift: bool) -> bool {
+        let Some(item) = self.items.get(index) else {
+            return false;
+        };
+        let key = Self::selection_key(item);
+        if shift {
+            let anchor_index = self.selection_anchor.as_ref().and_then(|anchor| {
+                self.items
+                    .iter()
+                    .position(|it| &Self::selection_key(it) == anchor)
+            });
+            match anchor_index {
+                Some(anchor) => {
+                    let (lo, hi) = if anchor <= index {
+                        (anchor, index)
+                    } else {
+                        (index, anchor)
+                    };
+                    let range: std::collections::BTreeSet<String> = self.items[lo..=hi]
+                        .iter()
+                        .map(Self::selection_key)
+                        .collect();
+                    if ctrl {
+                        self.selected.extend(range);
+                    } else {
+                        self.selected = range;
+                    }
+                }
+                None => {
+                    if !ctrl {
+                        self.selected.clear();
+                    }
+                    self.selected.insert(key.clone());
+                    self.selection_anchor = Some(key);
+                }
+            }
+        } else if ctrl {
+            if !self.selected.remove(&key) {
+                self.selected.insert(key.clone());
+            }
+            self.selection_anchor = Some(key);
+        } else {
+            self.selected.clear();
+            self.selected.insert(key.clone());
+            self.selection_anchor = Some(key);
+        }
+        true
+    }
+
+    /// Étiquette de sélection pour le pied, même honnêteté
+    /// que le total : nombre sélectionné et durée, plancher
+    /// « ≥ » si des durées sont inconnues, aucune durée
+    /// inventée si toutes inconnues. `None` sans sélection
+    /// (le pied affiche alors le total de la liste).
+    pub fn selection_label(&self, en: bool) -> Option<String> {
+        let chosen: Vec<&PlaylistItem> = self
+            .items
+            .iter()
+            .filter(|item| self.selected.contains(&Self::selection_key(item)))
+            .collect();
+        let n = chosen.len();
+        if n == 0 {
+            return None;
+        }
+        let head = if en {
+            format!("{n} selected")
+        } else if n == 1 {
+            "1 sélectionné".to_string()
+        } else {
+            format!("{n} sélectionnés")
+        };
+        let unknown = chosen.iter().filter(|i| i.duration_secs.is_none()).count();
+        if unknown == n {
+            return Some(if en {
+                format!("{head} · duration unknown")
+            } else {
+                format!("{head} · durée inconnue")
+            });
+        }
+        let total: f64 = chosen.iter().filter_map(|i| i.duration_secs).sum();
+        let total = crate::fmt_time(total);
+        if unknown == 0 {
+            Some(format!("{head} · {total}"))
+        } else {
+            Some(format!("{n} · ≥ {total}"))
+        }
+    }
+
+    /// Version complète pour Narrator : inconnues comptées
+    /// en toutes lettres, comme le total.
+    pub fn selection_label_full(&self, en: bool) -> Option<String> {
+        let short = self.selection_label(en)?;
+        let chosen: Vec<&PlaylistItem> = self
+            .items
+            .iter()
+            .filter(|item| self.selected.contains(&Self::selection_key(item)))
+            .collect();
+        let unknown = chosen.iter().filter(|i| i.duration_secs.is_none()).count();
+        if unknown == 0 || unknown == chosen.len() {
+            return Some(short);
+        }
+        Some(if en {
+            format!("{short}, {unknown} unknown duration(s)")
+        } else {
+            format!("{short}, {unknown} durée(s) inconnue(s)")
+        })
+    }
+
+    /// Retire les éléments sélectionnés de la liste (jamais
+    /// les fichiers) et les renvoie dans l'ordre affiché.
+    /// Courant, ordre d'origine du mélange et sélection
+    /// suivent les règles de [`Playlist::remove_matching`] ;
+    /// l'appelant impose ensuite son plan de lecture
+    /// (suivant lisible ou accueil) si le courant partait.
+    pub fn remove_selected(&mut self) -> Vec<PlaylistItem> {
+        if !self.has_selection() {
+            return Vec::new();
+        }
+        let keys = self.selected.clone();
+        let removed: Vec<PlaylistItem> = self
+            .items
+            .iter()
+            .filter(|item| keys.contains(&Self::selection_key(item)))
+            .cloned()
+            .collect();
+        self.remove_matching(|item| keys.contains(&Self::selection_key(item)));
+        removed
     }
 
     /// Ajoute un élément en fin de liste. Renvoie `false` (sans rien
@@ -413,6 +637,7 @@ impl Playlist {
             Some(cur) if index == cur => Some(cur.min(self.items.len() - 1)),
             Some(cur) => Some(cur),
         };
+        self.purge_selection();
         Some(removed)
     }
 
@@ -448,6 +673,7 @@ impl Playlist {
         } else {
             current_path.and_then(|p| self.items.iter().position(|i| i.path == p))
         };
+        self.purge_selection();
         removed
     }
 
@@ -505,6 +731,7 @@ impl Playlist {
         self.items = vec![current];
         self.current = Some(0);
         self.sort_mode = None;
+        self.purge_selection();
         true
     }
 
@@ -524,6 +751,9 @@ impl Playlist {
         self.items = items;
         self.current = current.filter(|i| *i < self.items.len());
         self.sort_mode = None;
+        // Sélection par identité : elle survit à la resync
+        // pour les films toujours là, purgée des partis.
+        self.purge_selection();
     }
 
     /// Vide la liste et annule le mélange. Le mode de boucle, qui est une
@@ -533,6 +763,8 @@ impl Playlist {
         self.current = None;
         self.original_order = None;
         self.sort_mode = None;
+        self.selected.clear();
+        self.selection_anchor = None;
     }
 
     /// Durée totale des éléments dont la durée est connue, en secondes.
@@ -2486,6 +2718,164 @@ mod tests {
 
     fn titles(playlist: &Playlist) -> Vec<&str> {
         playlist.items().iter().map(|i| i.title.as_str()).collect()
+    }
+
+
+    // -- Sélection multiple façon IINA --------------------------------
+
+    fn selected_titles(p: &Playlist) -> Vec<&str> {
+        p.selected_indices()
+            .iter()
+            .map(|i| p.items()[*i].title.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn selection_ctrl_maj_et_clic_simple() {
+        let mut p = playlist_of(&["a", "b", "c", "d", "e"]);
+        // Clic simple : ligne seule, ancre posée.
+        assert!(p.select_click(1, false, false));
+        assert_eq!(selected_titles(&p), ["b"]);
+        // Maj+clic : plage ancre..clic, ancre inchangée,
+        // deuxième Maj+clic repart de la même ancre.
+        assert!(p.select_click(3, false, true));
+        assert_eq!(selected_titles(&p), ["b", "c", "d"]);
+        assert!(p.select_click(0, false, true));
+        assert_eq!(selected_titles(&p), ["a", "b"]);
+        // Ctrl+clic bascule sans toucher le reste, ancre déplacée.
+        assert!(p.select_click(4, true, false));
+        assert_eq!(selected_titles(&p), ["a", "b", "e"]);
+        assert!(p.select_click(0, true, false));
+        assert_eq!(selected_titles(&p), ["b", "e"]);
+        // Ctrl+Maj+clic : union de la plage depuis l'ancre (a).
+        assert!(p.select_click(2, true, true));
+        assert_eq!(selected_titles(&p), ["a", "b", "c", "e"]);
+        // Hors limites : rien.
+        assert!(!p.select_click(9, true, false));
+        assert_eq!(p.selected_count(), 4);
+        // Échap : efface, dit qu'il a consommé ; second Échap libre.
+        assert!(p.clear_selection());
+        assert!(!p.has_selection());
+        assert!(!p.clear_selection());
+        // Maj+clic sans ancre : ligne seule, ancre posée.
+        assert!(p.select_click(2, false, true));
+        assert_eq!(selected_titles(&p), ["c"]);
+        assert!(p.select_click(4, false, true));
+        assert_eq!(selected_titles(&p), ["c", "d", "e"]);
+    }
+
+    #[test]
+    fn selection_suit_les_films_pas_les_indices() {
+        let mut p = playlist_of(&["d", "b", "a", "c"]);
+        p.set_current(0);
+        p.select_click(0, false, false); // d
+        p.select_click(2, true, false); // + a
+        assert_eq!(selected_titles(&p), ["d", "a"]);
+        // Tri : mêmes films sélectionnés, nouvel ordre.
+        assert!(p.sort_by_name());
+        assert_eq!(titles(&p), ["a", "b", "c", "d"]);
+        assert_eq!(selected_titles(&p), ["a", "d"]);
+        // Glisser (move_item) et mélange/démélange : idem.
+        assert!(p.move_item(3, 0));
+        assert_eq!(selected_titles(&p), ["d", "a"]);
+        p.shuffle(7);
+        assert_eq!(p.selected_count(), 2);
+        assert!(p.is_selected(p.items().iter().position(|i| i.title == "a").unwrap()));
+        assert!(p.unshuffle());
+        assert_eq!(selected_titles(&p), ["d", "a"]);
+        // Ajout : pas sélectionné d'office, sélection intacte.
+        assert!(p.add(item("z")));
+        assert_eq!(selected_titles(&p), ["d", "a"]);
+        // Retrait unitaire d'un sélectionné : purgé, l'autre reste.
+        let pos_a = p.items().iter().position(|i| i.title == "a").unwrap();
+        p.remove(pos_a);
+        assert_eq!(selected_titles(&p), ["d"]);
+        // Resync partielle : le parti est purgé, pas de fantôme.
+        let restants: Vec<PlaylistItem> = p
+            .items()
+            .iter()
+            .filter(|i| i.title != "d")
+            .cloned()
+            .collect();
+        p.resync_to(restants, None);
+        assert!(!p.has_selection());
+        assert_eq!(p.selection_label(false), None);
+    }
+
+    #[test]
+    fn selection_ancre_retiree_et_absentes() {
+        let mut p = playlist_of(&["a", "b", "c"]);
+        let mut absent = item("absent");
+        absent.missing = true;
+        p.add(absent);
+        // Absente grisée sélectionnable comme les autres.
+        p.select_click(0, false, false);
+        p.select_click(3, false, true);
+        assert_eq!(selected_titles(&p), ["a", "b", "c", "absent"]);
+        // Ancre retirée unitairement : Maj+clic repart proprement.
+        p.remove(0);
+        assert_eq!(selected_titles(&p), ["b", "c", "absent"]);
+        p.clear_selection();
+        p.select_click(0, false, true);
+        assert_eq!(selected_titles(&p), ["b"]);
+        // Vider sauf en cours purge la sélection des partis.
+        p.set_current(1); // c
+        p.select_click(0, false, false);
+        p.select_click(2, true, false); // b + absent
+        assert!(p.retain_only_current());
+        assert!(!p.has_selection());
+        // clear() : sélection et ancre parties.
+        let mut q = playlist_of(&["a", "b"]);
+        q.select_click(0, false, false);
+        q.select_click(1, false, true);
+        q.clear();
+        assert!(!q.has_selection());
+        assert!(!q.clear_selection());
+    }
+
+    #[test]
+    fn retrait_selection_courant_et_etiquette_honnete() {
+        let mut p = Playlist::from_items([
+            PlaylistItem::new("/films/a.mkv", "a", Some(3600.0)),
+            PlaylistItem::new("/films/b.mkv", "b", None),
+            PlaylistItem::new("/films/c.mkv", "c", Some(60.0)),
+            PlaylistItem::new("/films/d.mkv", "d", Some(120.0)),
+        ]);
+        p.set_current(1); // b en cours
+        p.select_click(0, false, false);
+        p.select_click(2, false, true); // a, b, c
+        // Pied : nombre + plancher honnête (b sans durée).
+        assert_eq!(p.selection_label(false).as_deref(), Some("3 · ≥ 1:01:00"));
+        assert_eq!(
+            p.selection_label_full(false).as_deref(),
+            Some("3 · ≥ 1:01:00, 1 durée(s) inconnue(s)"));
+        let removed = p.remove_selected();
+        assert_eq!(
+            removed.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
+            ["a", "b", "c"]);
+        assert_eq!(titles(&p), ["d"]);
+        assert!(!p.has_selection());
+        // Tout sélectionner puis retirer : liste vide, aucun courant.
+        p.select_click(0, false, false);
+        assert_eq!(p.selection_label(false).as_deref(), Some("1 sélectionné · 2:00"));
+        assert_eq!(p.remove_selected().len(), 1);
+        assert!(p.is_empty());
+        assert_eq!(p.current_index(), None);
+        // Retirer sans sélection : rien, pas de panique.
+        assert!(p.remove_selected().is_empty());
+        // Durées toutes inconnues : aucune durée inventée.
+        let mut q = Playlist::from_items([
+            PlaylistItem::new("/films/x.mkv", "x", None),
+            PlaylistItem::new("/films/y.mkv", "y", None),
+        ]);
+        q.select_click(0, false, false);
+        q.select_click(1, true, false);
+        assert_eq!(
+            q.selection_label(false).as_deref(),
+            Some("2 sélectionnés · durée inconnue"));
+        assert_eq!(
+            q.selection_label(true).as_deref(),
+            Some("2 selected · duration unknown"));
     }
 
     // -- Playlist : éléments -------------------------------------------------

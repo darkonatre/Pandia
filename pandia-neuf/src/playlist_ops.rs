@@ -217,6 +217,10 @@ pub enum PlaylistAction {
     /// Retirer l'élément de la liste (le fichier reste
     /// sur le disque, ce n'est pas la corbeille).
     Remove(usize),
+    /// Retirer toute la sélection multiple de la liste
+    /// (bouton Retirer au pied, touche Suppr ; les
+    /// fichiers restent sur le disque).
+    RemoveSelected,
     /// Mélanger, ou restaurer l'ordre d'origine si déjà
     /// mélangée.
     ToggleShuffle,
@@ -241,6 +245,9 @@ impl PlaylistAction {
             "up" => Some(Self::MoveUp(index)),
             "down" => Some(Self::MoveDown(index)),
             "remove" => Some(Self::Remove(index)),
+            "remove-selected" if index == 0 => {
+                Some(Self::RemoveSelected)
+            }
             // Sans indice : seul 0 est accepté, un indice
             // arbitraire signale une interface mal câblée.
             "shuffle" if index == 0 => Some(Self::ToggleShuffle),
@@ -272,6 +279,34 @@ impl PlaylistAction {
 }
 
 /// Ordre des candidats pour « suivant »/« précédent »
+/// Ordre de reprise après retrait du courant (unitaire
+/// ou sélection) : depuis le point d'insertion laissé par
+/// le retrait — l'élément qui prend la place du courant
+/// part en premier — puis en arrière. L'appelant
+/// revérifie l'existence dans cet ordre et joue le
+/// premier lisible ; aucun = accueil, liste conservée.
+pub fn removal_play_order(len_after: usize, insertion: usize) -> Vec<usize> {
+    let insertion = insertion.min(len_after);
+    (insertion..len_after)
+        .chain((0..insertion).rev())
+        .collect()
+}
+
+/// Indice du courant après retrait d'indices quelconques
+/// (sélection), courant non retiré : il recule du nombre
+/// de retraits avant lui. `None` si le courant partait
+/// (l'appelant impose alors son plan) ou sans courant.
+pub fn current_after_removals(
+    current: Option<usize>,
+    removed: &[usize],
+) -> Option<usize> {
+    let cur = current?;
+    if removed.contains(&cur) {
+        return None;
+    }
+    Some(cur - removed.iter().filter(|i| **i < cur).count())
+}
+
 /// en sautant les entrées absentes grisées façon IINA :
 /// depuis `current` dans le sens demandé, sans le
 /// courant lui-même, sauf rebouclage complet (`wrap`,
@@ -624,7 +659,13 @@ mod tests {
             // de lire, nouvel appui le remet à zéro.
             "root.playlist-dragging = true;\n                                        root.playlist-drag-suppress-click = true;",
             "if (root.playlist-drag-suppress-click) {",
-            "root.playlist-drag-suppress-click = false;\n                                    if (root.playlist-mode",
+            // Modificateurs capturés à l'appui, candidat
+            // glisser seulement sans Ctrl/Maj (sélection).
+            "root.playlist-click-ctrl =",
+            "event.modifiers.control",
+            "root.playlist-click-shift =",
+            "&& !root.playlist-click-ctrl",
+            "&& !root.playlist-click-shift) {",
             // Cible bornée, dépôt seulement si cible
             // différente, non annulé, pointeur dans la
             // colonne.
@@ -701,6 +742,72 @@ mod tests {
         // implémentation des actions pour le glisser.
         assert_eq!(main.matches("handle_playlist_action").count(), 3,
             "gestionnaire playlist partagé entre les deux callbacks");
+    }
+
+
+    #[test]
+    fn retrait_selection_plan_pur() {
+        // Décodage : seul l'indice 0, comme les autres
+        // actions sans indice.
+        assert_eq!(
+            PlaylistAction::parse("remove-selected", 0),
+            Some(PlaylistAction::RemoveSelected));
+        assert_eq!(PlaylistAction::parse("remove-selected", 2), None);
+        // Reprise après retrait du courant : depuis le
+        // point d'insertion vers l'avant, puis en arrière.
+        assert_eq!(removal_play_order(4, 1), [1, 2, 3, 0]);
+        assert_eq!(removal_play_order(4, 4), [3, 2, 1, 0]);
+        assert_eq!(removal_play_order(4, 0), [0, 1, 2, 3]);
+        assert_eq!(removal_play_order(0, 0), Vec::<usize>::new());
+        assert_eq!(removal_play_order(2, 9), [1, 0], "insertion bornée");
+        // Courant épargné : recule des retraits avant lui.
+        assert_eq!(current_after_removals(Some(4), &[0, 2]), Some(2));
+        assert_eq!(current_after_removals(Some(1), &[2, 3]), Some(1));
+        assert_eq!(current_after_removals(Some(2), &[2]), None);
+        assert_eq!(current_after_removals(None, &[0]), None);
+    }
+
+    #[test]
+    fn garde_ui_selection_multiple() {
+        let ui = include_str!("../ui/app.slint");
+        let main = include_str!("main.rs");
+        for requis in [
+            // Sélection distincte du courant bleu :
+            // fond blanc translucide + bordure blanche.
+            ": root.playlist-mode && item.selected ? #ffffff2e",
+            "? #ffffff8c : #3b9bff66;",
+            // Narrator : item-selected = sélection.
+            "accessible-item-selected: root.playlist-mode\n                                && item.selected;",
+            // Ctrl/Maj+clic : sélection seule, pas panel-item.
+            "root.playlist-select-click(i,",
+            "callback playlist-select-click(int, bool, bool);",
+            // Bouton Retirer au pied, actif si sélection,
+            // libellé accessible avec le nombre.
+            "root.playlist-action(\"remove-selected\", 0);",
+            "Retirer la sélection (",
+            "root.playlist-selection-count > 0;",
+            // Suppr nommé pour le handler clavier.
+            "event.text == Key.Delete ? \"Delete\"",
+        ] {
+            assert!(ui.contains(requis), "garde UI sélection absente : {requis}");
+        }
+        for requis in [
+            "app.on_playlist_select_click(move |index, ctrl, shift| {",
+            "PlaylistAction::RemoveSelected => {",
+            "sync_playlist_removal_multi(",
+            // Bascule avant retraits, jamais de chaîne sur
+            // un sélectionné ou un absent.
+            "m.command(&[\"playlist-play-index\",",
+            "for index in remove_indices.iter().rev() {",
+            // Suppr et Échap-sélection gatés sidebar playlist.
+            "app.invoke_playlist_action(",
+            "playlist_sel.borrow_mut().clear_selection()",
+            // Description Narrator sélectionné/non.
+            "\"sélectionné\"",
+            "\"non sélectionné\"",
+        ] {
+            assert!(main.contains(requis), "câblage sélection absent : {requis}");
+        }
     }
 
     #[test]

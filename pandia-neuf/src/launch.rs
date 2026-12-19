@@ -638,10 +638,39 @@ pub fn launch_items(
 /// URL exacte (un serveur peut distinguer /A.mkv et /a.mkv).
 pub fn dedup_key(item: &str) -> String {
     if is_stream_url(item) {
-        item.to_string()
-    } else {
-        item.to_lowercase().replace('\\', "/")
+        return item.to_string();
     }
+    // Normalisation lexicale (sans toucher au disque, un
+    // absent grisé doit aussi se dédoublonner) : casse
+    // Windows, séparateurs, segments `.` et `..` résolus
+    // — `dossier/./ep1.mkv` venu d'une liste et
+    // `dossier/ep1.mkv` direct sont le même film, pas un
+    // doublon en file. Préfixe UNC `//` gardé, `..` de
+    // tête d'un chemin relatif gardé.
+    let lower = item.to_lowercase().replace('\\', "/");
+    let (prefix, rest) = if let Some(rest) = lower.strip_prefix("//") {
+        ("//", rest)
+    } else if lower.starts_with('/') {
+        ("/", &lower[1..])
+    } else {
+        ("", lower.as_str())
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in rest.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.last().is_some_and(|last| *last != ".."
+                    && !last.ends_with(':')) {
+                    parts.pop();
+                } else if prefix.is_empty() {
+                    parts.push(part);
+                }
+            }
+            _ => parts.push(part),
+        }
+    }
+    format!("{prefix}{}", parts.join("/"))
 }
 
 /// Modales qui bloquent un dépôt de fichiers : déposer un
@@ -815,11 +844,56 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     (a.len() - i).cmp(&(b.len() - j))
 }
 
+/// Borne des listes dépliées dans UN dossier déposé :
+/// au-delà, ce n'est plus un geste d'utilisateur mais une
+/// bibliothèque entière ; les listes en surplus sont
+/// comptées ignorées, jamais lues en silence.
+pub const MAX_DROP_FOLDER_PLAYLISTS: usize = 20;
+
+/// Liste locale tapée dans le champ adresse (chemin,
+/// chemin relatif au dossier courant, ou URI `file://`,
+/// guillemets acceptés) : dépliée comme au lancement et
+/// au dépôt, titres et absents grisés compris. Rend
+/// `None` si la saisie n'est pas une liste locale (flux
+/// réseau `.m3u8` HLS compris : libmpv le lit tel quel),
+/// `Some((éléments, ignorés))` sinon — éléments vide si
+/// la liste est introuvable ou sans média, à l'appelant
+/// de le dire franchement plutôt que de tenter un
+/// `loadfile` voué à échouer en silence.
+pub fn address_playlist_items(
+    input: &str,
+    exists: impl Fn(&str) -> bool,
+) -> Option<(Vec<LaunchItem>, usize)> {
+    let clean = input.trim().trim_matches('"').trim()
+        .trim_matches('"').trim();
+    if clean.is_empty() || is_stream_url(clean) {
+        return None;
+    }
+    let base = std::env::current_dir()
+        .unwrap_or_else(|_| std::path::PathBuf::new());
+    let resolved = resolve_playlist_entry(clean, &base)?;
+    if !is_playlist_path(std::path::Path::new(&resolved)) {
+        return None;
+    }
+    if !exists(&resolved) {
+        return Some((Vec::new(), 1));
+    }
+    let (expanded, ignored) = expand_playlist_items(
+        vec![LaunchItem::new(resolved)], exists);
+    Some((launch_items(expanded), ignored))
+}
+
 /// Étend un élément déposé : un dossier devient ses médias
 /// et sous-titres directs (pas de récursion : déposer un
 /// dossier de saison ne doit pas aspirer toute la
 /// bibliothèque), triés naturellement par nom, fichiers
-/// cachés écartés. `budget` borne le scan TOTAL d'un dépôt
+/// cachés écartés. Les listes du dossier sont dépliées
+/// (bornées, anti-cycle partagé entre elles) et leurs
+/// entrées passent EN PREMIER, dans l'ordre de la liste,
+/// titres annoncés compris ; les médias directs non déjà
+/// dans une liste suivent, les doublons sont écartés par
+/// `classify_dropped` au profit de l'entrée de liste.
+/// `budget` borne le scan TOTAL d'un dépôt
 /// (plusieurs dossiers compris) pour ne pas figer
 /// l'interface ; chaque entrée examinée le consomme.
 /// Rend (chemins retenus, nombre écarté : non-médias du
@@ -841,9 +915,6 @@ pub fn expand_dropped_path(
         }
         // Liste déposée directement : dépliée en ses médias
         // (absents gardés grisés, non-médias comptés ignorés).
-        // Une liste dans un dossier déposé reste ignorée :
-        // les médias du dossier sont déjà collectés, la
-        // déplier doublerait la file.
         if is_playlist_path(path) {
             return expand_playlist_items(
                 vec![LaunchItem::new(path.to_string_lossy().into_owned())],
@@ -856,6 +927,7 @@ pub fn expand_dropped_path(
         return (Vec::new(), 1);
     };
     let mut names: Vec<(String, String)> = Vec::new();
+    let mut playlists: Vec<(String, String)> = Vec::new();
     let mut ignored = 0usize;
     for entry in entries {
         if *budget == 0 {
@@ -874,17 +946,38 @@ pub fn expand_dropped_path(
             ignored += 1;
             continue;
         }
-        if is_media_path(&p) || is_subtitle_path(&p) {
+        if is_playlist_path(&p) {
+            playlists.push((name, p.to_string_lossy().into_owned()));
+        } else if is_media_path(&p) || is_subtitle_path(&p) {
             names.push((name, p.to_string_lossy().into_owned()));
         } else {
             ignored += 1;
         }
     }
-    names.sort_by(|x, y| natural_cmp(&x.0, &y.0).then_with(|| x.1.cmp(&y.1)));
-    // Médias d'un dossier déposé : aucun titre annoncé,
-    // repli nom de fichier comme avant (une liste dans le
-    // dossier reste ignorée, voir plus haut).
-    (names.into_iter().map(|(_, p)| LaunchItem::new(p)).collect(), ignored)
+    let natural = |x: &(String, String), y: &(String, String)| {
+        natural_cmp(&x.0, &y.0).then_with(|| x.1.cmp(&y.1))
+    };
+    names.sort_by(natural);
+    playlists.sort_by(natural);
+    // Listes du dossier dépliées ensemble : anti-cycle et
+    // borne d'entrées partagés, une même liste présente
+    // sous deux noms ne double pas la file. Surplus de
+    // listes compté ignoré, jamais lu.
+    let surplus = playlists.len().saturating_sub(MAX_DROP_FOLDER_PLAYLISTS);
+    ignored += surplus;
+    playlists.truncate(MAX_DROP_FOLDER_PLAYLISTS);
+    let (mut out, playlist_ignored) = expand_playlist_items(
+        playlists.into_iter()
+            .map(|(_, p)| LaunchItem::new(p)).collect(),
+        |item| std::path::Path::new(item).is_file(),
+    );
+    ignored += playlist_ignored;
+    // Médias directs ensuite : aucun titre annoncé, repli
+    // nom de fichier ; ceux déjà dans une liste seront
+    // écartés comme doublons par `classify_dropped`, au
+    // profit de l'entrée de liste et de son titre.
+    out.extend(names.into_iter().map(|(_, p)| LaunchItem::new(p)));
+    (out, ignored)
 }
 
 /// Regroupement temporel d'un dépôt multi-fichiers.
@@ -984,6 +1077,14 @@ mod tests {
         let items = launch_items(v(&["D:/Film.mkv", "d:/film.MKV", "D:/autre.mkv"]));
         assert_eq!(items, v(&["D:/Film.mkv", "D:/autre.mkv"]));
         assert_eq!(launch_items(v(&["D:/Film.mkv", "D:\\film.mkv"])).len(), 1);
+        // Variantes lexicales du même fichier (entrée de
+        // liste `./ep1.mkv` contre média direct du dossier).
+        assert_eq!(dedup_key("D:/saison/./ep1.mkv"), dedup_key("d:\\saison\\ep1.MKV"));
+        assert_eq!(dedup_key("D:/saison/sous/../ep1.mkv"), dedup_key("D:/saison/ep1.mkv"));
+        assert_eq!(dedup_key("//serveur/partage/./ep1.mkv"),
+                   dedup_key("\\\\SERVEUR\\partage\\ep1.mkv"));
+        assert_ne!(dedup_key("../ep1.mkv"), dedup_key("ep1.mkv"));
+        assert_eq!(launch_items(v(&["D:/saison/./ep1.mkv", "D:/saison/ep1.mkv"])).len(), 1);
     }
 
     #[test]
@@ -1087,6 +1188,73 @@ mod tests {
         let (none, ignored) =
             expand_dropped_path(&dir.join(".cache.mkv"), &mut budget);
         assert!(none.is_empty());
+        assert_eq!(ignored, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dossier_depose_liste_depliee_en_premier_sans_doublon() {
+        let dir = std::env::temp_dir().join(format!(
+            "pandia-neuf-drop-folder-playlist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["ep1.mkv", "ep2.mkv", "bonus.mkv", "ep1.fr.srt"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        // Ordre de la liste inverse du tri naturel, un
+        // absent titré, un non-média compté ignoré.
+        std::fs::write(dir.join("saison.m3u"), concat!(
+            "#EXTM3U\n",
+            "#EXTINF:60,Deuxième\n", "ep2.mkv\n",
+            "#EXTINF:-1,Perdu\n", "absent.mkv\n",
+            "#EXTINF:-1,Premier\n", "ep1.mkv\n",
+            "notes.txt\n",
+        )).unwrap();
+        let mut budget = 5000;
+        let (expanded, ignored) = expand_dropped_path(&dir, &mut budget);
+        assert_eq!(ignored, 1, "notes.txt de la liste");
+        let plan = classify_dropped(expanded);
+        let titles: Vec<String> = plan.media.iter()
+            .map(|i| i.display_title()).collect();
+        // Liste d'abord dans son ordre, absent grisé à sa
+        // place, bonus direct ensuite, aucun doublon.
+        assert_eq!(titles, vs(&["Deuxième", "Perdu", "Premier", "bonus.mkv"]));
+        assert!(plan.media[1].missing);
+        assert_eq!(plan.subtitles.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adresse_liste_locale_depliee_flux_intact() {
+        let dir = std::env::temp_dir().join(format!(
+            "pandia-neuf-address-playlist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ep1.mkv"), b"x").unwrap();
+        std::fs::write(dir.join("liste.m3u"),
+            "#EXTINF:30,Un\nep1.mkv\nabsent.mkv\n").unwrap();
+        let exists = |item: &str| std::path::Path::new(item).is_file();
+        let path = dir.join("liste.m3u").to_string_lossy().into_owned();
+        let (items, ignored) =
+            address_playlist_items(&format!("\"{path}\""), exists).unwrap();
+        assert_eq!(ignored, 0);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].display_title(), "Un");
+        assert!(items[1].missing);
+        // URI file:// vers la même liste.
+        let uri = format!("file://{}", path.replace('\\', "/"));
+        let (items, _) = address_playlist_items(&uri, exists).unwrap();
+        assert_eq!(items.len(), 2);
+        // Flux HLS et média local : pas une liste, l'appelant
+        // garde son ouverture habituelle.
+        assert!(address_playlist_items(
+            "https://exemple.test/flux.m3u8", exists).is_none());
+        assert!(address_playlist_items(
+            &dir.join("ep1.mkv").to_string_lossy(), exists).is_none());
+        // Liste introuvable : dit franchement, pas de loadfile.
+        let (items, ignored) = address_playlist_items(
+            &dir.join("perdue.m3u").to_string_lossy(), exists).unwrap();
+        assert!(items.is_empty());
         assert_eq!(ignored, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }

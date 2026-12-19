@@ -773,3 +773,14 @@ lecture :
   (93,875 → 94, +0,025 au total ≈ 74,6).
   Distribuable suivi séparément : environ 63 %
   inchangé.
+- 19 déc. 2026 midi, listes dans dossier déposé +
+  adresse locale (listes du dossier dépliées ordre/
+  titres d'abord, absents grisés, directs ensuite sans
+  doublon, chemin .m3u tapé déplié, HLS intact) :
+  **≈ 74 %**, arrondi prudent inchangé. Recalcul :
+  fonctions 94, gain plein estimé +0,25 (dernières
+  faiblesses nommées des morceaux playlists), non
+  prouvé PC compté à moitié, soit fonctions +0,125
+  (94 → 94,125, +0,025 au total ≈ 74,7).
+  Distribuable suivi séparément : environ 63 %
+  inchangé.

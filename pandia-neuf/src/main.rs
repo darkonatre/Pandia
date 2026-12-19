@@ -4410,14 +4410,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
     };
-    {
-        let open_url_item = open_url_item.clone();
-        app.on_open_url(move |url| {
-            open_url_item(pandia_neuf::launch::LaunchItem::new(
-                url.trim().to_string()));
-        });
-    }
-
     // Point d'entrée unique d'une sélection portée
     // (dialogue, dépôt, lancement, instance unique) : le
     // premier lisible joue, les autres attendent en file
@@ -4483,6 +4475,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             queue_items(rest);
         })
     };
+
+    {
+        // Champ adresse : une liste locale tapée (chemin ou
+        // file://) se déplie comme au lancement, titres et
+        // absents grisés compris, au lieu d'un loadfile sur
+        // le .m3u lui-même. Flux réseau (HLS .m3u8 compris)
+        // et « nouvelle fenêtre » gardent la voie adresse.
+        let open_url_item = open_url_item.clone();
+        let open_launch_items = open_launch_items.clone();
+        let url_new_window = url_new_window.clone();
+        let weak = app.as_weak();
+        app.on_open_url(move |url| {
+            let input = url.trim().to_string();
+            if !url_new_window.get() {
+                if let Some((items, _ignored)) =
+                    pandia_neuf::launch::address_playlist_items(
+                        &input,
+                        |item| std::path::Path::new(item).is_file(),
+                    )
+                {
+                    if items.is_empty() {
+                        if let Some(app) = weak.upgrade() {
+                            app.set_notice(
+                                "Liste de lecture introuvable ou sans média : rien n'a été ouvert."
+                                    .into());
+                        }
+                    } else {
+                        open_launch_items(items);
+                    }
+                    return;
+                }
+            }
+            open_url_item(pandia_neuf::launch::LaunchItem::new(input));
+        });
+    }
 
     {
         let open_launch_items = open_launch_items.clone();
@@ -8532,7 +8559,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     pending.0.extend(plan.subtitles.iter().cloned());
                     pending.1 = Some(Instant::now());
                 }
+                // Ignorés annoncés, jamais comptés en silence :
+                // surplus de listes d'un dossier, non-médias,
+                // doublons. La notice de file posée par
+                // l'ouverture est gardée et complétée.
+                let ignored = plan.ignored;
+                let notice_before = app.get_notice().to_string();
                 open_launch_items(plan.media);
+                if ignored > 0 {
+                    let current = app.get_notice().to_string();
+                    let suffix = format!(
+                        "{ignored} élément(s) ignoré(s) dans ce dépôt");
+                    app.set_notice(if current.is_empty()
+                        || current == notice_before {
+                        suffix
+                    } else {
+                        format!("{current} · {suffix}")
+                    }.into());
+                }
             })
         };
         *flush_slot.borrow_mut() = Some(Rc::downgrade(&flush));

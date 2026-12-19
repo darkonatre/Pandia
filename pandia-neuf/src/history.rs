@@ -533,7 +533,7 @@ mod tests {
         assert!(ui.contains("callback history-clear();"));
         assert!(ui.contains("if root.history-mode: Rectangle {"));
         assert!(ui.contains(
-            "hist-rm-touch := TouchArea { enabled: root.panel == 3 && root.history-mode && (pi-touch.has-hover || hist-rm-touch.has-hover);"
+            "enabled: root.panel == 3 && root.history-mode && (pi-touch.has-hover || hist-rm-touch.has-hover);"
         ));
         assert!(ui.contains("clicked => { root.history-remove(i); }"));
         assert!(ui.contains("height: root.history-mode ? 34px : 0px;"));

@@ -22,6 +22,11 @@ Composants directs (vérifiés dans le code et Cargo.lock)
   Le choix de la voie Slint conditionne la licence de Pandia.
 - libloading 0.8.9 (chargement de libmpv-2.dll) : ISC.
 - rfd 0.15.4 (dialogues de fichiers) : MIT.
+- AccessKit (accessibilite UIA/Narrator via Slint) :
+  accesskit 0.25.2, accesskit_consumer 0.39.3 et
+  accesskit_windows 0.35.3 : MIT ou Apache-2.0 ;
+  accesskit_winit 0.34.3 : Apache-2.0 seul (mentions
+  NOTICE a joindre avant distribution).
 - libc 0.2.191 (Unix seulement) : MIT ou Apache-2.0.
 - slint-build 1.19.1 : compilation seulement, non livré
   dans l'exécutable, même triple licence que Slint.

@@ -737,3 +737,15 @@ lecture :
   compté à moitié, soit fonctions +0,25 (93,25 → 93,5,
   +0,05 au total ≈ 74,5). Distribuable suivi
   séparément : environ 61 % → 62 %.
+- 19 déc. 2026 nuit, accessibilité Windows UIA/Narrator
+  (feature Slint AccessKit, rôles/libellés/actions sur
+  accueil/transport/menus/sidebar/modales, curseurs seek/
+  volume/largeur sidebar réels, lignes PanelRow typées,
+  surfaces fermées hors arbre UIA, OSD live unique) :
+  **≈ 74 %**, arrondi prudent inchangé. Recalcul :
+  fonctions 93,5, gain plein estimé +0,5 (piège
+  UIA/Narrator du cahier traité ; preuve Narrator réelle
+  absente), non prouvé PC compté à moitié, soit
+  fonctions +0,25 (93,5 → 93,75, +0,05 au total
+  ≈ 74,6). Distribuable suivi séparément : environ
+  62 % → 63 %.

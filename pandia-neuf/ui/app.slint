@@ -12,6 +12,30 @@ export struct MenuRow {
     label: string,
     enabled: bool,
     separator: bool,
+    // Sémantique UIA/Narrator : libellé propre sans coche,
+    // chevron ni raccourci collés dans le texte visuel.
+    accessible-label: string,
+    checkable: bool,
+    checked: bool,
+    has-submenu: bool,
+    shortcut: string,
+}
+
+// Une ligne de sidebar typée : le texte visuel reste
+// composé côté Rust, mais Narrator reçoit le vrai sens
+// (en-tête, case, choix, nombre, texte, valeur, aide).
+// kind : 0 action/liste, 1 en-tête, 2 case, 3 choix,
+// 4 nombre, 5 texte, 6 information.
+export struct PanelRow {
+    label: string,
+    accessible-label: string,
+    description: string,
+    value: string,
+    kind: int,
+    checkable: bool,
+    checked: bool,
+    header: bool,
+    enabled: bool,
 }
 
 // Une ligne de l'inspecteur fichier (inspector.rs) :
@@ -35,12 +59,16 @@ component MenuPanel inherits Rectangle {
     // seule qui avalerait les clics (leçon du 18 déc.).
     in property <bool> shown: false;
     visible: root.shown;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    accessible-enabled: root.open;
     // Menu contextuel du clic droit : petit panda détouré
     // devant le titre bleu Pandia, comme l'accueil.
     in property <bool> show-panda: false;
     // Le menu contextuel naît au point du clic, sans glisser
     // depuis l'ancienne position du panneau.
     in property <bool> animate-position: true;
+    in property <int> expanded-index: -1;
     in property <float> k: 1.0;
     in property <duration> controls-dur: 200ms;
     in property <length> panel-max-height: 600px;
@@ -95,13 +123,18 @@ component MenuPanel inherits Rectangle {
         HorizontalLayout {
             height: 24px; spacing: 6px; alignment: start;
             if root.show-panda: Image {
+                accessible-role: none;
                 source: @image-url("../../rust/assets/panda_transparent.png");
                 width: 22px; height: 22px;
                 image-fit: contain;
             }
-            Text { text: root.title; font-size: 13px; font-weight: 700; color: #3b9bff; vertical-alignment: center; }
+            Text { accessible-role: none; text: root.title; font-size: 13px; font-weight: 700; color: #3b9bff; vertical-alignment: center; }
         }
         flick := Flickable {
+            accessible-role: list;
+            accessible-label: root.title;
+            accessible-item-count: root.items.length;
+            accessible-delegate-focus: root.selected;
             vertical-stretch: 1;
             interactive: root.open;
             content-height: root.open ? root.items.length * 30px * root.k : 0px;
@@ -119,12 +152,28 @@ component MenuPanel inherits Rectangle {
                         background: #ffffff2e;
                     }
                     if !item.separator: Text {
+                        accessible-role: none;
                         x: 10px; width: parent.width - 20px; text: item.label;
                         font-size: 12px * root.k;
                         color: item.enabled ? white : #8b98ab;
                         vertical-alignment: center; overflow: elide;
                     }
-                    mi-touch := TouchArea {
+                    if !item.separator: mi-touch := TouchArea {
+                        accessible-role: list-item;
+                        accessible-label: item.accessible-label;
+                        accessible-description: item.shortcut;
+                        accessible-enabled: root.open && item.enabled;
+                        accessible-checkable: item.checkable;
+                        accessible-checked: item.checked;
+                        accessible-expandable: item.has-submenu;
+                        accessible-expanded: i == root.expanded-index;
+                        accessible-item-selectable: true;
+                        accessible-item-selected: i == root.selected;
+                        accessible-item-index: i;
+                        accessible-item-count: root.items.length;
+                        accessible-action-default => {
+                            if (root.open && item.enabled) { self.clicked(); }
+                        }
                         enabled: root.open;
                         // Clic droit sur une ligne : bloqué ici,
                         // jamais rouvert sous le curseur.
@@ -163,6 +212,11 @@ export component App inherits Window {
     in-out property <float> osd-text-size: 14;
     in-out property <string> metrics-line: "";
     in-out property <float> progress: 0;
+    // Secondes arrondies publiées par Rust pour le curseur
+    // accessible : valeur réelle ±10 s, sans reconstruire
+    // l'arbre UIA à chaque tick de lecture.
+    in-out property <float> pos-secs: 0;
+    in-out property <float> dur-secs: 0;
     in-out property <string> pos-label: "0:00";
     in-out property <string> dur-label: "0:00";
     in-out property <float> volume: 100;
@@ -190,7 +244,7 @@ export component App inherits Window {
     // 2 réglages rapides, 3 historique, 4 Réglages 11 pages.
     in-out property <int> panel: 0;
     in-out property <string> panel-title: "";
-    in-out property <[string]> panel-items: [];
+    in-out property <[PanelRow]> panel-items: [];
     in-out property <[string]> panel-tabs: [];
     in-out property <int> panel-tab: 0;
     // Sidebar playlist (panel 1, onglet 0) : actions par
@@ -352,6 +406,39 @@ export component App inherits Window {
     property <bool> inspector-shown: false;
     // Même visibilité retardée pour la carte À propos.
     property <bool> about-shown: false;
+    // Accessibilité : chaque surface masquée par opacité a
+    // une visibilité retardée jumelle. Le fondu visuel est
+    // inchangé, puis visible:false retire réellement la
+    // surface de l'arbre UIA/Narrator. Sans cela, accueil,
+    // OSC auto-masquée et modales fermées restaient lus.
+    property <bool> home-wanted: !root.has-media;
+    property <bool> home-shown: true;
+    property <bool> music-wanted: root.has-media && root.audio-only;
+    property <bool> music-shown: false;
+    property <bool> title-wanted: root.has-media && root.show-title
+        && (root.osc-visible || root.osc-position == 2);
+    property <bool> title-shown: false;
+    property <bool> osc-wanted: root.has-media && root.osc-shown;
+    property <bool> osc-a11y-shown: false;
+    property <bool> seek-bubble-wanted: root.has-media && root.osc-shown
+        && root.seek-hover-visible && root.seek-hover-time != "";
+    property <bool> seek-bubble-shown: false;
+    property <bool> notice-wanted: root.notice != "";
+    property <bool> notice-a11y-shown: false;
+    property <bool> fs-status-wanted: root.fullscreen && root.has-media
+        && !root.music-mode && !root.mini-mode
+        && (root.osc-visible || root.osc-position == 2)
+        && root.fullscreen-status != "";
+    property <bool> fs-status-shown: false;
+    property <bool> panel-wanted: root.panel != 0;
+    property <bool> panel-shown: false;
+    property <bool> menu-bar-wanted: root.osc-visible || !root.has-media
+        || root.osc-position == 2;
+    property <bool> menu-bar-shown: true;
+    property <bool> url-shown: false;
+    property <bool> delete-shown: false;
+    property <bool> resume-wanted: root.resume-label != "";
+    property <bool> resume-a11y-shown: false;
     // Heure + batterie plein écran façon IINA
     // (fullscreen_status.rs) : état plein écran et libellé
     // publiés par Rust (heure locale, batterie Windows si
@@ -432,6 +519,46 @@ export component App inherits Window {
     // Panneau rouvert : sans remise à zéro, il garderait
     // l'ancien défilement (les menus gèrent la leur dans
     // MenuPanel).
+    changed home-wanted => {
+        if (root.home-wanted) { root.home-shown = true; }
+        else { home-hide-timer.running = true; }
+    }
+    changed music-wanted => {
+        if (root.music-wanted) { root.music-shown = true; }
+        else { music-hide-timer.running = true; }
+    }
+    changed title-wanted => {
+        if (root.title-wanted) { root.title-shown = true; }
+        else { title-hide-timer.running = true; }
+    }
+    changed osc-wanted => {
+        if (root.osc-wanted) { root.osc-a11y-shown = true; }
+        else { osc-hide-timer.running = true; }
+    }
+    changed seek-bubble-wanted => {
+        if (root.seek-bubble-wanted) { root.seek-bubble-shown = true; }
+        else { seek-bubble-hide-timer.running = true; }
+    }
+    changed notice-wanted => {
+        if (root.notice-wanted) { root.notice-a11y-shown = true; }
+        else { notice-hide-timer.running = true; }
+    }
+    changed fs-status-wanted => {
+        if (root.fs-status-wanted) { root.fs-status-shown = true; }
+        else { fs-status-hide-timer.running = true; }
+    }
+    changed panel-wanted => {
+        if (root.panel-wanted) { root.panel-shown = true; }
+        else { panel-hide-timer.running = true; }
+    }
+    changed menu-bar-wanted => {
+        if (root.menu-bar-wanted) { root.menu-bar-shown = true; }
+        else { menu-bar-hide-timer.running = true; }
+    }
+    changed resume-wanted => {
+        if (root.resume-wanted) { root.resume-a11y-shown = true; }
+        else { resume-hide-timer.running = true; }
+    }
     changed panel => {
         // Panneau changé en plein glisser (raccourci) : le
         // geste playlist meurt sans dépôt, l'indicateur et
@@ -451,7 +578,14 @@ export component App inherits Window {
             menu-hide-timer.running = true;
         }
     }
-    changed url-open => { if (root.url-open) { if (root.has-media) { url-input2.focus(); } else { url-input.focus(); } } }
+    changed url-open => {
+        if (root.url-open) {
+            root.url-shown = true;
+            if (root.has-media) { url-input2.focus(); } else { url-input.focus(); }
+        } else {
+            url-hide-timer.running = true;
+        }
+    }
     changed text-edit-open => {
         if (root.text-edit-open) {
             root.text-edit-shown = true;
@@ -467,7 +601,14 @@ export component App inherits Window {
     // Confirmation corbeille rouverte : focus revenu sur
     // Annuler, jamais celui laissé par la fois précédente
     // (main.rs remet aussi son état pur à zéro).
-    changed delete-open => { if (root.delete-open) { root.delete-focus-trash = false; } }
+    changed delete-open => {
+        if (root.delete-open) {
+            root.delete-shown = true;
+            root.delete-focus-trash = false;
+        } else {
+            delete-hide-timer.running = true;
+        }
+    }
     changed crop-open => {
         if (root.crop-open) {
             root.crop-shown = true;
@@ -679,6 +820,66 @@ export component App inherits Window {
             if (!root.menu-open) { root.menu-shown = false; }
         }
     }
+    home-hide-timer := Timer {
+        interval: root.fade-dur > 0ms ? root.fade-dur : 1ms;
+        running: false;
+        triggered => { self.running = false; if (!root.home-wanted) { root.home-shown = false; } }
+    }
+    music-hide-timer := Timer {
+        interval: root.fade-dur > 0ms ? root.fade-dur : 1ms;
+        running: false;
+        triggered => { self.running = false; if (!root.music-wanted) { root.music-shown = false; } }
+    }
+    title-hide-timer := Timer {
+        interval: root.fade-dur > 0ms ? root.fade-dur : 1ms;
+        running: false;
+        triggered => { self.running = false; if (!root.title-wanted) { root.title-shown = false; } }
+    }
+    osc-hide-timer := Timer {
+        interval: root.fade-dur > 0ms ? root.fade-dur : 1ms;
+        running: false;
+        triggered => { self.running = false; if (!root.osc-wanted) { root.osc-a11y-shown = false; } }
+    }
+    seek-bubble-hide-timer := Timer {
+        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
+        running: false;
+        triggered => { self.running = false; if (!root.seek-bubble-wanted) { root.seek-bubble-shown = false; } }
+    }
+    notice-hide-timer := Timer {
+        interval: root.osd-out-dur > 0ms ? root.osd-out-dur : 1ms;
+        running: false;
+        triggered => { self.running = false; if (!root.notice-wanted) { root.notice-a11y-shown = false; } }
+    }
+    fs-status-hide-timer := Timer {
+        interval: root.fade-dur > 0ms ? root.fade-dur : 1ms;
+        running: false;
+        triggered => { self.running = false; if (!root.fs-status-wanted) { root.fs-status-shown = false; } }
+    }
+    panel-hide-timer := Timer {
+        interval: root.sidebar-dur > 0ms ? root.sidebar-dur : 1ms;
+        running: false;
+        triggered => { self.running = false; if (!root.panel-wanted) { root.panel-shown = false; } }
+    }
+    menu-bar-hide-timer := Timer {
+        interval: root.fade-dur > 0ms ? root.fade-dur : 1ms;
+        running: false;
+        triggered => { self.running = false; if (!root.menu-bar-wanted) { root.menu-bar-shown = false; } }
+    }
+    url-hide-timer := Timer {
+        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
+        running: false;
+        triggered => { self.running = false; if (!root.url-open) { root.url-shown = false; } }
+    }
+    delete-hide-timer := Timer {
+        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
+        running: false;
+        triggered => { self.running = false; if (!root.delete-open) { root.delete-shown = false; } }
+    }
+    resume-hide-timer := Timer {
+        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
+        running: false;
+        triggered => { self.running = false; if (!root.resume-wanted) { root.resume-a11y-shown = false; } }
+    }
 
     callback open-file();
     callback toggle-pause();
@@ -739,6 +940,10 @@ export component App inherits Window {
     callback sidebar-drag-ended(float);
     callback sidebar-drag-cancelled();
     callback sidebar-reset();
+    // Curseur accessible du bord de sidebar : largeur
+    // absolue bornée et persistée côté Rust, comme la fin
+    // d'un glisser souris.
+    callback sidebar-set-width(float);
     callback text-edit-accepted(string);
     callback text-edit-cancelled();
     callback delete-confirmed();
@@ -956,6 +1161,10 @@ export component App inherits Window {
     // Rust), padding 32, en-tête icône 68 + titre 20 gras +
     // version 13, boutons Ouvrir à droite, récents lignes 32.
     Rectangle {
+        visible: root.home-shown;
+        accessible-role: groupbox;
+        accessible-label: "Pandia";
+        accessible-description: root.home-line;
         opacity: root.has-media ? 0 : 1;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         animate border-width { duration: root.controls-dur; easing: ease-in-out; }
@@ -971,6 +1180,7 @@ export component App inherits Window {
                 height: 68px;
                 spacing: 14px;
                 Image {
+                    accessible-role: none;
                     source: @image-url("../../rust/assets/panda_transparent.png");
                     width: 68px; height: 68px;
                     image-fit: contain;
@@ -978,8 +1188,8 @@ export component App inherits Window {
                 VerticalLayout {
                     alignment: center;
                     spacing: 2px;
-                    Text { text: "Pandia"; font-size: 20px; font-weight: 700; color: white; }
-                    Text { text: root.home-line; font-size: 13px; color: #93a3b8; }
+                    Text { accessible-role: none; text: "Pandia"; font-size: 20px; font-weight: 700; color: white; }
+                    Text { accessible-role: none; text: root.home-line; font-size: 13px; color: #93a3b8; }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 VerticalLayout {
@@ -989,33 +1199,52 @@ export component App inherits Window {
                         width: 170px; height: 32px; border-radius: 8px;
                         background: open-touch.pressed ? #2f86e0 : #3b9bff;
                         animate background { duration: root.controls-dur; easing: ease-in-out; }
-                        Text { text: root.lang-en ? "Open a file…" : "Ouvrir un fichier…"; color: white; font-size: 13px; font-weight: 600;
+                        Text { accessible-role: none; text: root.lang-en ? "Open a file…" : "Ouvrir un fichier…"; color: white; font-size: 13px; font-weight: 600;
                                horizontal-alignment: center; vertical-alignment: center; }
-                        open-touch := TouchArea { enabled: !root.has-media; clicked => { root.open-file(); } }
+                        open-touch := TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en ? "Open a file…" : "Ouvrir un fichier…";
+                            accessible-enabled: !root.has-media;
+                            accessible-action-default => { if (!root.has-media) { self.clicked(); } }
+                            enabled: !root.has-media; clicked => { root.open-file(); } }
                     }
                     Rectangle {
                         width: 170px; height: 32px; border-radius: 8px;
                         background: url-touch.has-hover ? #ffffff26 : #ffffff14;
                         animate background { duration: root.controls-dur; easing: ease-in-out; }
-                        Text { text: root.lang-en ? "Open a URL…" : "Ouvrir une adresse…"; color: white; font-size: 13px;
+                        Text { accessible-role: none; text: root.lang-en ? "Open a URL…" : "Ouvrir une adresse…"; color: white; font-size: 13px;
                                horizontal-alignment: center; vertical-alignment: center; }
-                        url-touch := TouchArea { enabled: !root.has-media; clicked => { root.url-open = true; } }
+                        url-touch := TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en ? "Open a URL…" : "Ouvrir une adresse…";
+                            accessible-enabled: !root.has-media;
+                            accessible-action-default => { if (!root.has-media) { self.clicked(); } }
+                            enabled: !root.has-media; clicked => { root.url-open = true; } }
                     }
                 }
             }
             Rectangle {
+                visible: root.resume-a11y-shown;
                 height: root.resume-label != "" ? 36px : 0px; border-radius: 8px;
                 opacity: root.resume-label != "" ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 background: resume-touch.has-hover ? #ffffff26 : #ffffff14;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                Text { x: 12px; width: parent.width - 24px; text: root.resume-shown;
+                Text { accessible-role: none; x: 12px; width: parent.width - 24px; text: root.resume-shown;
                        font-size: 13px; color: white; vertical-alignment: center; overflow: elide; }
-                resume-touch := TouchArea { enabled: !root.has-media && root.resume-label != ""; clicked => { root.resume-last(); } }
+                resume-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.resume-label;
+                    accessible-enabled: !root.has-media && root.resume-label != "";
+                    accessible-action-default => { if (!root.has-media && root.resume-label != "") { self.clicked(); } }
+                    enabled: !root.has-media && root.resume-label != ""; clicked => { root.resume-last(); } }
             }
-            Text { text: root.lang-en ? "Recent" : "Récents"; font-size: 13px; font-weight: 700; color: #93a3b8; }
+            Text { accessible-role: none; text: root.lang-en ? "Recent" : "Récents"; font-size: 13px; font-weight: 700; color: #93a3b8; }
             Flickable {
+                accessible-role: list;
+                accessible-label: root.lang-en ? "Recent" : "Récents";
+                accessible-item-count: root.recent-titles.length;
                 vertical-stretch: 1;
                 interactive: !root.has-media;
                 content-height: root.has-media ? 0px : root.recent-titles.length * 32px;
@@ -1029,15 +1258,25 @@ export component App inherits Window {
                         background: row-touch.has-hover ? #ffffff1f : transparent;
                         HorizontalLayout {
                             x: 8px; width: parent.width - 16px; spacing: 10px;
-                            Text { text: "▶"; font-size: 11px; color: #3b9bff; vertical-alignment: center; }
-                            Text { text: title; font-size: 13px; color: white;
+                            Text { accessible-role: none; text: "▶"; font-size: 11px; color: #3b9bff; vertical-alignment: center; }
+                            Text { accessible-role: none; text: title; font-size: 13px; color: white;
                                    vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                         }
-                        row-touch := TouchArea { enabled: !root.has-media; clicked => { root.open-recent(i); } }
+                        row-touch := TouchArea {
+                            accessible-role: list-item;
+                            accessible-label: title;
+                            accessible-enabled: !root.has-media;
+                            accessible-item-selectable: true;
+                            accessible-item-selected: false;
+                            accessible-item-index: i;
+                            accessible-item-count: root.recent-titles.length;
+                            accessible-action-default => { if (!root.has-media) { self.clicked(); } }
+                            enabled: !root.has-media; clicked => { root.open-recent(i); } }
                     }
                 }
             }
             Text {
+                visible: root.recent-titles.length == 0;
                 height: root.recent-titles.length == 0 ? 16px : 0px;
                 opacity: root.recent-titles.length == 0 ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
@@ -1046,6 +1285,7 @@ export component App inherits Window {
                 font-size: 12px; color: #93a3b8; horizontal-alignment: center; vertical-alignment: center;
             }
             if root.notice != "": Text {
+                accessible-role: none;
                 opacity: 0;
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 init => { self.opacity = 1; }
@@ -1054,6 +1294,9 @@ export component App inherits Window {
             }
         }
         Rectangle {
+            visible: root.url-shown && !root.has-media;
+            accessible-role: groupbox;
+            accessible-label: root.lang-en ? "Open a URL" : "Ouvrir une adresse";
             opacity: !root.has-media && root.url-open ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             background: #10141ce6;
@@ -1064,12 +1307,16 @@ export component App inherits Window {
             VerticalLayout {
                 alignment: center; spacing: 12px;
                 HorizontalLayout { alignment: center;
-                    Text { text: "Ouvrir une adresse"; font-size: 14px; font-weight: 700; color: white; } }
+                    Text { accessible-role: none; text: "Ouvrir une adresse"; font-size: 14px; font-weight: 700; color: white; } }
                 HorizontalLayout { alignment: center;
                     Rectangle {
                         width: 420px; height: 36px; border-radius: 8px;
                         background: #ffffff14; border-width: 1px; border-color: #3b9bff;
                         url-input := TextInput {
+                            accessible-role: text-input;
+                            accessible-label: root.lang-en ? "URL" : "Adresse";
+                            accessible-value: self.text;
+                            accessible-enabled: !root.has-media && root.url-open;
                             enabled: !root.has-media && root.url-open;
                             x: 10px; width: parent.width - 20px;
                             font-size: 13px; color: white; vertical-alignment: center;
@@ -1079,13 +1326,23 @@ export component App inherits Window {
                 }
                 HorizontalLayout { alignment: center; spacing: 10px;
                     Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #ffffff14;
-                        Text { text: "Annuler"; color: white; font-size: 13px;
+                        Text { accessible-role: none; text: "Annuler"; color: white; font-size: 13px;
                                horizontal-alignment: center; vertical-alignment: center; }
-                        TouchArea { enabled: !root.has-media && root.url-open; clicked => { root.url-open = false; fs.focus(); } } }
+                        TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en ? "Cancel" : "Annuler";
+                            accessible-enabled: !root.has-media && root.url-open;
+                            accessible-action-default => { if (!root.has-media && root.url-open) { self.clicked(); } }
+                            enabled: !root.has-media && root.url-open; clicked => { root.url-open = false; fs.focus(); } } }
                     Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #3b9bff;
-                        Text { text: "Ouvrir"; color: white; font-size: 13px; font-weight: 600;
+                        Text { accessible-role: none; text: "Ouvrir"; color: white; font-size: 13px; font-weight: 600;
                                horizontal-alignment: center; vertical-alignment: center; }
-                        TouchArea { enabled: !root.has-media && root.url-open; clicked => { root.url-open = false; root.open-url(url-input.text); fs.focus(); } } }
+                        TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en ? "Open" : "Ouvrir";
+                            accessible-enabled: !root.has-media && root.url-open;
+                            accessible-action-default => { if (!root.has-media && root.url-open) { self.clicked(); } }
+                            enabled: !root.has-media && root.url-open; clicked => { root.url-open = false; root.open-url(url-input.text); fs.focus(); } } }
                 }
             }
         }
@@ -1101,10 +1358,15 @@ export component App inherits Window {
     // toujours lisibles (fond translucide), jamais de texte
     // inventé : sous-titre vide = ligne retirée.
     Rectangle {
+        visible: root.music-shown;
+        accessible-role: groupbox;
+        accessible-label: root.music-title != "" ? root.music-title : root.media-title;
+        accessible-description: root.music-subtitle;
         opacity: root.has-media && root.audio-only ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         background: root.music-cover ? transparent : #10141c;
         Image {
+            accessible-role: none;
             opacity: root.music-cover ? 0 : 1;
             animate opacity { duration: root.fade-dur; easing: ease-in-out; }
             source: @image-url("../../rust/assets/panda_transparent.png");
@@ -1126,6 +1388,7 @@ export component App inherits Window {
             border-radius: 10px;
             background: #10141ca6;
             Text {
+                accessible-role: none;
                 x: 10px; width: parent.width - 20px;
                 y: 4px; height: 20px;
                 text: root.music-title != "" ? root.music-title : root.media-title;
@@ -1134,6 +1397,8 @@ export component App inherits Window {
                 overflow: elide;
             }
             Text {
+                accessible-role: none;
+                visible: root.music-subtitle != "";
                 x: 10px; width: parent.width - 20px;
                 y: 24px; height: root.music-subtitle == "" ? 0px : 18px;
                 opacity: root.music-subtitle == "" ? 0 : 1;
@@ -1174,6 +1439,11 @@ export component App inherits Window {
 
     // Titre fin 40 × k, fondu 250 ms.
     Rectangle {
+        visible: root.title-shown;
+        accessible-role: text;
+        accessible-label: root.media-title;
+        accessible-description: root.speed != 1.0
+            ? (root.lang-en ? "Speed " : "Vitesse ") + root.speed-shown : "";
         x: 0;
         y: 0;
         width: parent.width;
@@ -1202,6 +1472,7 @@ export component App inherits Window {
             changed mouse-y => { root.pointer-activity(); }
         }
         Text {
+            accessible-role: none;
             x: 16px * root.k;
             width: parent.width - 32px * root.k;
             text: root.media-title;
@@ -1211,6 +1482,8 @@ export component App inherits Window {
             overflow: elide;
         }
         Text {
+            accessible-role: none;
+            visible: root.speed != 1.0;
             opacity: root.speed != 1.0 ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             x: parent.width - 76px * root.k;
@@ -1240,6 +1513,9 @@ export component App inherits Window {
     // dans les deux modes, seule leur géométrie change :
     // aucun doublon, aucune zone cachée en plus.
     Rectangle {
+        visible: root.osc-a11y-shown;
+        accessible-role: groupbox;
+        accessible-label: root.lang-en ? "Playback controls" : "Contrôles de lecture";
         width: root.osc-w;
         height: root.osc-docked ? 44px * root.k : 67px * root.k;
         x: root.osc-docked ? 0px : (parent.width - self.width) / 2;
@@ -1283,6 +1559,10 @@ export component App inherits Window {
                     commands: "M 3 1 L 6 1 L 6 13 L 3 13 Z M 20 1 L 8 7 L 20 13 Z";
                 }
                 back-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.lang-en ? "Previous" : "Précédent";
+                    accessible-enabled: root.has-media && root.osc-shown;
+                    accessible-action-default => { if (root.has-media && root.osc-shown) { self.clicked(); } }
                     enabled: root.has-media && root.osc-shown; clicked => { root.key-action("prev"); } }
             }
             Rectangle {
@@ -1314,6 +1594,12 @@ export component App inherits Window {
                     border-radius: 1px; background: white;
                 }
                 play-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.paused
+                        ? (root.lang-en ? "Play" : "Lecture")
+                        : (root.lang-en ? "Pause" : "Pause");
+                    accessible-enabled: root.has-media && root.osc-shown;
+                    accessible-action-default => { if (root.has-media && root.osc-shown) { self.clicked(); } }
                     enabled: root.has-media && root.osc-shown; clicked => { fs.focus(); root.toggle-pause(); } }
             }
             Rectangle {
@@ -1329,11 +1615,17 @@ export component App inherits Window {
                     commands: "M 2 1 L 14 7 L 2 13 Z M 16 1 L 19 1 L 19 13 L 16 13 Z";
                 }
                 fwd-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.lang-en ? "Next" : "Suivant";
+                    accessible-enabled: root.has-media && root.osc-shown;
+                    accessible-action-default => { if (root.has-media && root.osc-shown) { self.clicked(); } }
                     enabled: root.has-media && root.osc-shown; clicked => { root.key-action("next"); } }
             }
         }
 
         Text {
+            accessible-role: none;
+            visible: root.osc-labels-shown;
             x: root.osc-docked ? 140px * root.k : 12px * root.k;
             y: root.osc-docked ? 14px * root.k : parent.height - 24px * root.k;
             width: 46px * root.k;
@@ -1399,6 +1691,30 @@ export component App inherits Window {
                 background: white;
             }
             seek-touch := TouchArea {
+                accessible-role: slider;
+                accessible-label: "Position";
+                accessible-value: root.pos-secs;
+                accessible-description: root.pos-label + " / " + root.dur-label;
+                accessible-value-minimum: 0;
+                accessible-value-maximum: root.dur-secs;
+                accessible-value-step: 10;
+                accessible-enabled: root.has-media && root.osc-shown;
+                accessible-action-increment => {
+                    if (root.has-media && root.osc-shown) { root.seek-rel(10); }
+                }
+                accessible-action-decrement => {
+                    if (root.has-media && root.osc-shown) { root.seek-rel(-10); }
+                }
+                // Voie UIA reelle : RangeValue.SetValue arrive
+                // ici (increment/decrement ne sont emis par
+                // aucun pattern UIA).
+                accessible-action-set-value(value) => {
+                    if (root.has-media && root.osc-shown
+                            && value.is-float() && root.dur-secs > 0) {
+                        root.seek-fraction(max(0, min(1,
+                            value.to-float() / root.dur-secs)));
+                    }
+                }
                 enabled: root.has-media && root.osc-shown;
                 // Zone de survol élargie : la piste fait 3 px,
                 // la cible réelle doit être facile à viser.
@@ -1460,6 +1776,7 @@ export component App inherits Window {
         // seulement barre et étiquettes visibles, sinon
         // aucun clic volé à la vidéo (leçon overlay).
         Rectangle {
+            visible: root.osc-labels-shown;
             x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 278px : root.osc-tools-shown ? 162px : 58px) * root.k : parent.width - 58px * root.k;
             y: root.osc-docked ? 14px * root.k : parent.height - 24px * root.k;
             width: 46px * root.k;
@@ -1467,6 +1784,7 @@ export component App inherits Window {
             opacity: root.osc-labels-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             Text {
+                accessible-role: none;
                 width: parent.width;
                 height: parent.height;
                 text: root.dur-label;
@@ -1476,6 +1794,15 @@ export component App inherits Window {
                 vertical-alignment: center;
             }
             dur-touch := TouchArea {
+                accessible-role: button;
+                accessible-label: (root.lang-en ? "Duration " : "Durée ") + root.dur-label;
+                accessible-description: root.lang-en
+                    ? "Toggle total duration and remaining time"
+                    : "Basculer entre durée totale et temps restant";
+                accessible-enabled: root.has-media && root.osc-shown && root.osc-labels-shown;
+                accessible-action-default => {
+                    if (root.has-media && root.osc-shown && root.osc-labels-shown) { self.clicked(); }
+                }
                 enabled: root.has-media && root.osc-shown && root.osc-labels-shown;
                 mouse-cursor: pointer;
                 clicked => { fs.focus(); root.key-action("toggle-remaining"); }
@@ -1484,6 +1811,7 @@ export component App inherits Window {
 
         // Volume : pastille + piste 70 × k
         Rectangle {
+            visible: root.osc-volume-shown;
             x: root.osc-docked ? parent.width - 224px * root.k : 12px * root.k;
             y: root.osc-docked ? 7px * root.k : 8px * root.k;
             width: 108px * root.k;
@@ -1525,6 +1853,33 @@ export component App inherits Window {
                     background: white;
                 }
                 vol-touch := TouchArea {
+                    accessible-role: slider;
+                    accessible-label: "Volume";
+                    accessible-value: root.volume;
+                    accessible-description: root.volume + " %";
+                    accessible-value-minimum: 0;
+                    accessible-value-maximum: 130;
+                    accessible-value-step: 5;
+                    accessible-enabled: root.has-media && root.osc-shown && root.osc-volume-shown;
+                    accessible-action-increment => {
+                        if (root.has-media && root.osc-shown && root.osc-volume-shown) {
+                            root.pointer-activity();
+                            root.set-volume(min(130, root.volume + 5));
+                        }
+                    }
+                    accessible-action-decrement => {
+                        if (root.has-media && root.osc-shown && root.osc-volume-shown) {
+                            root.pointer-activity();
+                            root.set-volume(max(0, root.volume - 5));
+                        }
+                    }
+                    accessible-action-set-value(value) => {
+                        if (root.has-media && root.osc-shown
+                                && root.osc-volume-shown && value.is-float()) {
+                            root.pointer-activity();
+                            root.set-volume(max(0, min(130, value.to-float())));
+                        }
+                    }
                     enabled: root.has-media && root.osc-shown && root.osc-volume-shown;
                     // Glisser le volume garde la barre éveillée :
                     // sans pointer-activity, l'auto-masquage
@@ -1557,6 +1912,7 @@ export component App inherits Window {
         // PiP / playlist / réglages rapides / plein écran.
         // Même x dans les deux modes : collés à droite.
         HorizontalLayout {
+            visible: root.osc-tools-shown;
             x: parent.width - 108px * root.k;
             y: root.osc-docked ? 7px * root.k : 8px * root.k;
             width: 96px * root.k;
@@ -1581,6 +1937,14 @@ export component App inherits Window {
                     }
                 }
                 pip-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.lang-en ? "Picture in picture" : "Mini / PiP";
+                    accessible-checkable: true;
+                    accessible-checked: root.mini-mode;
+                    accessible-enabled: root.has-media && root.osc-shown && root.osc-tools-shown;
+                    accessible-action-default => {
+                        if (root.has-media && root.osc-shown && root.osc-tools-shown) { self.clicked(); }
+                    }
                     enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.tool-clicked("pip"); } }
             }
             Rectangle {
@@ -1596,6 +1960,14 @@ export component App inherits Window {
                     commands: "M 1 2 L 15 2 M 1 7 L 15 7 M 1 12 L 9 12";
                 }
                 list-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.lang-en ? "Playlist and chapters" : "Playlist et chapitres";
+                    accessible-expandable: true;
+                    accessible-expanded: root.panel == 1;
+                    accessible-enabled: root.has-media && root.osc-shown && root.osc-tools-shown;
+                    accessible-action-default => {
+                        if (root.has-media && root.osc-shown && root.osc-tools-shown) { self.clicked(); }
+                    }
                     enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.tool-clicked("playlist"); } }
             }
             Rectangle {
@@ -1618,6 +1990,14 @@ export component App inherits Window {
                     border-radius: 3.5px * root.k;
                 }
                 gear-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.lang-en ? "Quick settings" : "Réglages rapides";
+                    accessible-expandable: true;
+                    accessible-expanded: root.panel == 2;
+                    accessible-enabled: root.has-media && root.osc-shown && root.osc-tools-shown;
+                    accessible-action-default => {
+                        if (root.has-media && root.osc-shown && root.osc-tools-shown) { self.clicked(); }
+                    }
                     enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.tool-clicked("quick"); } }
             }
             Rectangle {
@@ -1633,6 +2013,14 @@ export component App inherits Window {
                     commands: "M 1 6 L 1 1 L 6 1 M 10 1 L 15 1 L 15 6 M 15 10 L 15 15 L 10 15 M 6 15 L 1 15 L 1 10";
                 }
                 fs-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.lang-en ? "Full screen" : "Plein écran";
+                    accessible-checkable: true;
+                    accessible-checked: root.fullscreen;
+                    accessible-enabled: root.has-media && root.osc-shown && root.osc-tools-shown;
+                    accessible-action-default => {
+                        if (root.has-media && root.osc-shown && root.osc-tools-shown) { self.clicked(); }
+                    }
                     enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.toggle-fullscreen(); } }
             }
         }
@@ -1641,6 +2029,8 @@ export component App inherits Window {
     // Bulle d'aperçu contre la barre (dessous en dockée
     // haute, dessus sinon), centrée sur le curseur.
     Rectangle {
+        visible: root.seek-bubble-shown;
+        accessible-role: none;
         opacity: root.has-media && root.osc-shown && root.seek-hover-visible && root.seek-hover-time != "" ? 1 : 0;
         animate opacity { duration: root.controls-dur; easing: ease-in-out; }
         animate height { duration: root.controls-dur; easing: ease-in-out; }
@@ -1660,6 +2050,7 @@ export component App inherits Window {
             padding-right: 10px * root.k;
             spacing: 1px * root.k;
             Text {
+                accessible-role: none;
                 text: root.seek-hover-time;
                 font-size: 13px * root.k;
                 font-weight: 700;
@@ -1668,6 +2059,8 @@ export component App inherits Window {
                 horizontal-alignment: center;
             }
             Text {
+                accessible-role: none;
+                visible: root.seek-hover-chapter != "";
                 height: root.seek-hover-chapter == "" ? 0px : 14px * root.k;
                 opacity: root.seek-hover-chapter == "" ? 0 : 1;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
@@ -1710,6 +2103,10 @@ export component App inherits Window {
     // OSD : notice sous le titre, rayon 16. IINA relevé :
     // apparition immédiate, sortie en fondu 500 ms.
     Rectangle {
+        visible: root.notice-a11y-shown;
+        accessible-role: text;
+        accessible-label: root.notice;
+        accessible-live-region: polite;
         opacity: root.has-media && root.notice != "" && !(root.crop-open
             || root.delogo-open || root.delete-open || root.text-edit-open
             || root.url-open || root.inspector-open || root.about-open) ? 1 : 0;
@@ -1723,6 +2120,7 @@ export component App inherits Window {
         border-radius: 16px * root.k;
         background: #10141cc7;
         Text {
+            accessible-role: none;
             text: root.notice-shown;
             font-size: root.osd-text-size * 1px * root.k;
             color: white;
@@ -1748,6 +2146,9 @@ export component App inherits Window {
     // la vidéo (leçon overlay invisible du 18 déc.), fondu
     // du réglage Animations (coupé = instantané).
     Rectangle {
+        visible: root.fs-status-shown;
+        accessible-role: text;
+        accessible-label: root.fullscreen-status;
         opacity: root.fullscreen && root.has-media && !root.music-mode && !root.mini-mode
             && (root.osc-visible || root.osc-position == 2)
             && root.fullscreen-status != "" ? 1 : 0;
@@ -1765,6 +2166,7 @@ export component App inherits Window {
         border-width: 1px;
         border-color: #ffffff2e;
         fs-label := Text {
+            accessible-role: none;
             x: 12px * root.k;
             width: parent.width - 24px * root.k;
             text: root.fullscreen-status;
@@ -1779,6 +2181,9 @@ export component App inherits Window {
     // Sidebar droite 360 (300-500 côté réglages), onglets en
     // pilule, lignes 30/40, glissement 240 ms.
     Rectangle {
+        visible: root.panel-shown;
+        accessible-role: groupbox;
+        accessible-label: root.panel-title;
         x: root.panel != 0 ? parent.width - self.width : parent.width; y: 0;
         width: min(root.sidebar-w * 1px * root.k, parent.width * 0.9);
         height: parent.height;
@@ -1796,16 +2201,25 @@ export component App inherits Window {
         VerticalLayout {
             x: 16px; y: 14px; width: parent.width - 32px; height: parent.height - 28px; spacing: 10px;
             HorizontalLayout { height: 32px; spacing: 8px;
-                Text { text: root.panel-title; font-size: 14px; font-weight: 700; color: white;
+                Text { accessible-role: none; text: root.panel-title; font-size: 14px; font-weight: 700; color: white;
                        vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                 Rectangle { width: 32px; height: 32px; border-radius: 16px;
                     background: close-touch.has-hover ? #ffffff2e : #ffffff14;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
-                    Text { text: "✕"; color: white; font-size: 13px;
+                    Text { accessible-role: none; text: "✕"; color: white; font-size: 13px;
                            horizontal-alignment: center; vertical-alignment: center; }
-                    close-touch := TouchArea { enabled: root.panel != 0; clicked => { root.close-panel(); } } }
+                    close-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.lang-en ? "Close panel" : "Fermer le panneau";
+                        accessible-enabled: root.panel != 0;
+                        accessible-action-default => { if (root.panel != 0) { self.clicked(); } }
+                        enabled: root.panel != 0; clicked => { root.close-panel(); } } }
             }
             HorizontalLayout {
+                visible: root.panel-tabs.length > 0;
+                accessible-role: tab-list;
+                accessible-label: root.panel-title;
+                accessible-item-count: root.panel-tabs.length;
                 height: root.panel-tabs.length > 0 ? 32px : 0px; spacing: 6px;
                 opacity: root.panel-tabs.length > 0 ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
@@ -1814,14 +2228,26 @@ export component App inherits Window {
                     horizontal-stretch: 1; height: 32px; border-radius: 16px;
                     background: i == root.panel-tab ? #3b9bff : tab-touch.has-hover ? #ffffff26 : #ffffff14;
                     animate background { duration: root.tabs-dur; easing: ease-in-out; }
-                    Text { text: tab; font-size: 11px; color: white;
+                    Text { accessible-role: none; text: tab; font-size: 11px; color: white;
                            horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
-                    tab-touch := TouchArea { enabled: root.panel != 0; clicked => { root.panel-tab-clicked(i); } }
+                    tab-touch := TouchArea {
+                        accessible-role: AccessibleRole.tab;
+                        accessible-label: tab;
+                        accessible-enabled: root.panel != 0;
+                        accessible-item-selectable: true;
+                        accessible-item-selected: i == root.panel-tab;
+                        accessible-item-index: i;
+                        accessible-item-count: root.panel-tabs.length;
+                        accessible-action-default => { if (root.panel != 0) { self.clicked(); } }
+                        enabled: root.panel != 0; clicked => { root.panel-tab-clicked(i); } }
                 }
             }
             Rectangle {
                 vertical-stretch: 1; clip: true;
                 panel-flick := Flickable {
+                accessible-role: list;
+                accessible-label: root.panel-title;
+                accessible-item-count: root.panel-items.length;
                 x: root.tab-slide;
                 animate x { duration: root.tabs-dur; easing: ease-in-out; }
                 width: parent.width; height: parent.height;
@@ -1849,13 +2275,39 @@ export component App inherits Window {
                             : pi-touch.has-hover ? #ffffff1f : #ffffff0d;
                         border-width: root.playlist-dragging && i == root.playlist-drag-from ? 1px : 0px;
                         border-color: #3b9bff66;
-                        Text { x: 10px;
+                        if item.header: Text {
+                               accessible-role: text;
+                               accessible-label: item.accessible-label;
+                               x: 10px;
+                               width: parent.width - 20px;
+                               text: item.label;
+                               font-size: 12px; color: white;
+                               vertical-alignment: center; overflow: elide; }
+                        if !item.header: Text { accessible-role: none; x: 10px;
                                width: parent.width - (root.playlist-mode ? 104px : root.history-mode ? 44px : 20px);
-                               text: item;
+                               text: item.label;
                                font-size: 12px;
                                color: root.playlist-dragging && i == root.playlist-drag-from ? #ffffff66 : white;
                                vertical-alignment: center; overflow: elide; }
-                        pi-touch := TouchArea { enabled: root.panel != 0;
+                        pi-touch := TouchArea {
+                            accessible-role: list-item;
+                            accessible-label: item.accessible-label;
+                            accessible-description: item.description;
+                            accessible-value: item.value;
+                            accessible-enabled: root.panel != 0 && item.enabled;
+                            accessible-checkable: item.checkable;
+                            accessible-checked: item.checked;
+                            accessible-item-selectable: root.playlist-mode;
+                            accessible-item-selected: root.playlist-mode
+                                && i == root.panel-current-index;
+                            accessible-item-index: i;
+                            accessible-item-count: root.panel-items.length;
+                            accessible-action-default => {
+                                if (root.panel != 0 && item.enabled && !item.header) {
+                                    root.panel-item(i);
+                                }
+                            }
+                            enabled: root.panel != 0 && item.enabled;
                             // Playlist : la ligne se saisit
                             // (grab, grabbing pendant le
                             // glisser) ; ailleurs curseur normal.
@@ -2016,10 +2468,20 @@ export component App inherits Window {
                                 opacity: !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover) ? 1 : 0;
                                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                                 background: up-touch.has-hover && i > 0 ? #ffffff2e : transparent;
-                                Text { text: "↑"; font-size: 13px;
+                                Text { accessible-role: none; text: "↑"; font-size: 13px;
                                        color: i > 0 ? white : #ffffff40;
                                        horizontal-alignment: center; vertical-alignment: center; }
-                                up-touch := TouchArea { enabled: root.panel != 0 && i > 0 && !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover);
+                                up-touch := TouchArea {
+                                    accessible-role: button;
+                                    accessible-label: (root.lang-en ? "Move up: " : "Monter : ")
+                                        + item.accessible-label;
+                                    accessible-enabled: root.panel != 0 && i > 0 && !root.playlist-dragging;
+                                    accessible-action-default => {
+                                        if (root.panel != 0 && i > 0 && !root.playlist-dragging) {
+                                            root.playlist-action("up", i);
+                                        }
+                                    }
+                                    enabled: root.panel != 0 && i > 0 && !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover);
                                     pointer-event(event) => {
                                         if (event.kind == PointerEventKind.down
                                             && event.button == PointerEventButton.right
@@ -2035,10 +2497,24 @@ export component App inherits Window {
                                 opacity: !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover) ? 1 : 0;
                                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                                 background: down-touch.has-hover && i + 1 < root.panel-items.length ? #ffffff2e : transparent;
-                                Text { text: "↓"; font-size: 13px;
+                                Text { accessible-role: none; text: "↓"; font-size: 13px;
                                        color: i + 1 < root.panel-items.length ? white : #ffffff40;
                                        horizontal-alignment: center; vertical-alignment: center; }
-                                down-touch := TouchArea { enabled: root.panel != 0 && i + 1 < root.panel-items.length && !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover);
+                                down-touch := TouchArea {
+                                    accessible-role: button;
+                                    accessible-label: (root.lang-en ? "Move down: " : "Descendre : ")
+                                        + item.accessible-label;
+                                    accessible-enabled: root.panel != 0
+                                        && i + 1 < root.panel-items.length
+                                        && !root.playlist-dragging;
+                                    accessible-action-default => {
+                                        if (root.panel != 0
+                                                && i + 1 < root.panel-items.length
+                                                && !root.playlist-dragging) {
+                                            root.playlist-action("down", i);
+                                        }
+                                    }
+                                    enabled: root.panel != 0 && i + 1 < root.panel-items.length && !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover);
                                     pointer-event(event) => {
                                         if (event.kind == PointerEventKind.down
                                             && event.button == PointerEventButton.right
@@ -2054,9 +2530,21 @@ export component App inherits Window {
                                 opacity: !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover) ? 1 : 0;
                                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                                 background: rm-touch.has-hover ? #ff5a7633 : transparent;
-                                Text { text: "✕"; font-size: 12px; color: white;
+                                Text { accessible-role: none; text: "✕"; font-size: 12px; color: white;
                                        horizontal-alignment: center; vertical-alignment: center; }
-                                rm-touch := TouchArea { enabled: root.panel != 0 && !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover);
+                                rm-touch := TouchArea {
+                                    accessible-role: button;
+                                    accessible-label: (root.lang-en
+                                        ? "Remove from playlist: "
+                                        : "Retirer de la playlist : ")
+                                        + item.accessible-label;
+                                    accessible-enabled: root.panel != 0 && !root.playlist-dragging;
+                                    accessible-action-default => {
+                                        if (root.panel != 0 && !root.playlist-dragging) {
+                                            root.playlist-action("remove", i);
+                                        }
+                                    }
+                                    enabled: root.panel != 0 && !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover);
                                     pointer-event(event) => {
                                         if (event.kind == PointerEventKind.down
                                             && event.button == PointerEventButton.right
@@ -2081,9 +2569,21 @@ export component App inherits Window {
                             opacity: pi-touch.has-hover || hist-rm-touch.has-hover ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                             background: hist-rm-touch.has-hover ? #ff5a7633 : transparent;
-                            Text { text: "✕"; font-size: 12px; color: white;
+                            Text { accessible-role: none; text: "✕"; font-size: 12px; color: white;
                                    horizontal-alignment: center; vertical-alignment: center; }
-                            hist-rm-touch := TouchArea { enabled: root.panel == 3 && root.history-mode && (pi-touch.has-hover || hist-rm-touch.has-hover);
+                            hist-rm-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: (root.lang-en
+                                    ? "Remove from history: "
+                                    : "Retirer de l’historique : ")
+                                    + item.accessible-label;
+                                accessible-enabled: root.panel == 3 && root.history-mode;
+                                accessible-action-default => {
+                                    if (root.panel == 3 && root.history-mode) {
+                                        root.history-remove(i);
+                                    }
+                                }
+                                enabled: root.panel == 3 && root.history-mode && (pi-touch.has-hover || hist-rm-touch.has-hover);
                                 pointer-event(event) => {
                                     if (event.kind == PointerEventKind.down
                                         && event.button == PointerEventButton.right
@@ -2125,6 +2625,7 @@ export component App inherits Window {
             // place) ou restaurer l'ordre d'origine, et
             // vider la liste sauf l'élément en cours.
             HorizontalLayout {
+                visible: root.playlist-mode;
                 height: root.playlist-mode ? 34px : 0px; spacing: 8px;
                 opacity: root.playlist-mode ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
@@ -2133,11 +2634,25 @@ export component App inherits Window {
                     background: root.playlist-shuffled ? #3b9bff
                         : shuffle-touch.has-hover && root.panel-items.length > 2 ? #ffffff26 : #ffffff14;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
-                    Text { text: root.playlist-shuffled ? "⇄  Ordre d’origine" : "⇄  Mélanger";
+                    Text { accessible-role: none; text: root.playlist-shuffled ? "⇄  Ordre d’origine" : "⇄  Mélanger";
                            font-size: 12px; font-weight: 600;
                            color: root.panel-items.length > 2 || root.playlist-shuffled ? white : #ffffff40;
                            horizontal-alignment: center; vertical-alignment: center; }
                     shuffle-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.playlist-shuffled
+                            ? (root.lang-en ? "Restore original order" : "Ordre d’origine")
+                            : (root.lang-en ? "Shuffle" : "Mélanger");
+                        accessible-checkable: true;
+                        accessible-checked: root.playlist-shuffled;
+                        accessible-enabled: root.panel != 0 && root.playlist-mode
+                            && (root.panel-items.length > 2 || root.playlist-shuffled);
+                        accessible-action-default => {
+                            if (root.panel != 0 && root.playlist-mode
+                                    && (root.panel-items.length > 2 || root.playlist-shuffled)) {
+                                self.clicked();
+                            }
+                        }
                         enabled: root.panel != 0 && root.playlist-mode
                             && (root.panel-items.length > 2 || root.playlist-shuffled);
                         clicked => { root.playlist-action("shuffle", 0); } } }
@@ -2145,11 +2660,24 @@ export component App inherits Window {
                     background: clear-touch.has-hover && root.panel-items.length > 1
                         && root.panel-current-index >= 0 ? #ffffff26 : #ffffff14;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
-                    Text { text: "Vider sauf en cours"; font-size: 12px;
+                    Text { accessible-role: none; text: "Vider sauf en cours"; font-size: 12px;
                            color: root.panel-items.length > 1 && root.panel-current-index >= 0
                                ? white : #ffffff40;
                            horizontal-alignment: center; vertical-alignment: center; }
                     clear-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.lang-en
+                            ? "Clear except current" : "Vider sauf en cours";
+                        accessible-enabled: root.panel != 0 && root.playlist-mode
+                            && root.panel-items.length > 1
+                            && root.panel-current-index >= 0;
+                        accessible-action-default => {
+                            if (root.panel != 0 && root.playlist-mode
+                                    && root.panel-items.length > 1
+                                    && root.panel-current-index >= 0) {
+                                self.clicked();
+                            }
+                        }
                         enabled: root.panel != 0 && root.playlist-mode
                             && root.panel-items.length > 1 && root.panel-current-index >= 0;
                         clicked => { root.playlist-action("clear", 0); } } }
@@ -2161,6 +2689,7 @@ export component App inherits Window {
             // les clics (leçon delogo). Le choix reste dans
             // Windows, jamais forcé par Pandia.
             VerticalLayout {
+                visible: root.panel == 4 && root.panel-tab == 0;
                 height: root.panel == 4 && root.panel-tab == 0 ? 58px : 0px;
                 spacing: 4px;
                 opacity: root.panel == 4 && root.panel-tab == 0 ? 1 : 0;
@@ -2169,12 +2698,20 @@ export component App inherits Window {
                 Rectangle { height: 34px; border-radius: 9px;
                     background: default-apps-touch.has-hover ? #5caeff : #3b9bff;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
-                    Text { text: root.lang-en ? "Choose Pandia as default in Windows…"
+                    Text { accessible-role: none; text: root.lang-en ? "Choose Pandia as default in Windows…"
                                                : "Choisir Pandia par défaut dans Windows…";
                            font-size: 12px; font-weight: 600; color: white;
                            horizontal-alignment: center; vertical-alignment: center;
                            overflow: elide; }
                     default-apps-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.lang-en
+                            ? "Choose Pandia as default in Windows…"
+                            : "Choisir Pandia par défaut dans Windows…";
+                        accessible-enabled: root.panel == 4 && root.panel-tab == 0;
+                        accessible-action-default => {
+                            if (root.panel == 4 && root.panel-tab == 0) { self.clicked(); }
+                        }
                         enabled: root.panel == 4 && root.panel-tab == 0;
                         clicked => { root.open-default-apps(); } } }
                 Text { height: 20px;
@@ -2190,6 +2727,7 @@ export component App inherits Window {
             // panel == 3 + mode hors historique : aucun
             // overlay invisible ne vole les clics.
             HorizontalLayout {
+                visible: root.history-mode;
                 height: root.history-mode ? 34px : 0px; spacing: 8px;
                 opacity: root.history-mode ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
@@ -2198,16 +2736,30 @@ export component App inherits Window {
                     background: root.history-clear-armed ? #ff5a76
                         : hist-clear-touch.has-hover && root.panel-items.length > 0 ? #ffffff26 : #ffffff14;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
-                    Text { text: root.history-clear-armed ? "Confirmer l’effacement ?" : "Tout effacer";
+                    Text { accessible-role: none; text: root.history-clear-armed ? "Confirmer l’effacement ?" : "Tout effacer";
                            font-size: 12px; font-weight: 600;
                            color: root.panel-items.length > 0 ? white : #ffffff40;
                            horizontal-alignment: center; vertical-alignment: center; }
                     hist-clear-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.history-clear-armed
+                            ? (root.lang-en ? "Confirm clearing history?"
+                                            : "Confirmer l’effacement de l’historique ?")
+                            : (root.lang-en ? "Clear history" : "Tout effacer l’historique");
+                        accessible-enabled: root.panel == 3 && root.history-mode
+                            && root.panel-items.length > 0;
+                        accessible-action-default => {
+                            if (root.panel == 3 && root.history-mode
+                                    && root.panel-items.length > 0) {
+                                self.clicked();
+                            }
+                        }
                         enabled: root.panel == 3 && root.history-mode
                             && root.panel-items.length > 0;
                         clicked => { root.history-clear(); } } }
             }
             Text {
+                visible: root.panel-items.length == 0;
                 height: root.panel-items.length == 0 ? 16px : 0px;
                 opacity: root.panel-items.length == 0 ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
@@ -2227,6 +2779,7 @@ export component App inherits Window {
         if root.playlist-dragging
                 && root.playlist-drag-from >= 0
                 && root.playlist-drag-from < root.panel-items.length: Rectangle {
+            accessible-role: none;
             x: 16px; width: parent.width - 32px; height: 34px;
             y: max(0px, min(parent.height - 34px,
                 root.playlist-drag-pointer-y
@@ -2236,8 +2789,8 @@ export component App inherits Window {
             background: #1b2740f2;
             border-width: 1px; border-color: #3b9bff;
             opacity: root.playlist-drag-outside ? 0.45 : 0.96;
-            Text { x: 10px; width: parent.width - 20px;
-                   text: root.panel-items[root.playlist-drag-from];
+            Text { accessible-role: none; x: 10px; width: parent.width - 20px;
+                   text: root.panel-items[root.playlist-drag-from].label;
                    font-size: 12px; color: white;
                    vertical-alignment: center; overflow: elide; }
         }
@@ -2261,6 +2814,28 @@ export component App inherits Window {
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             }
             sidebar-edge-touch := TouchArea {
+                accessible-role: slider;
+                accessible-label: root.lang-en ? "Sidebar width" : "Largeur de la sidebar";
+                accessible-value: root.sidebar-w;
+                accessible-description: root.sidebar-w + (root.lang-en ? " pixels" : " pixels");
+                accessible-value-minimum: 300;
+                accessible-value-maximum: 500;
+                accessible-value-step: 10;
+                accessible-enabled: root.panel != 0;
+                accessible-action-increment => {
+                    if (root.panel != 0) { root.sidebar-set-width(root.sidebar-w + 10); }
+                }
+                accessible-action-decrement => {
+                    if (root.panel != 0) { root.sidebar-set-width(root.sidebar-w - 10); }
+                }
+                accessible-action-default => {
+                    if (root.panel != 0) { root.sidebar-reset(); }
+                }
+                accessible-action-set-value(value) => {
+                    if (root.panel != 0 && value.is-float()) {
+                        root.sidebar-set-width(value.to-float());
+                    }
+                }
                 enabled: root.panel != 0;
                 mouse-cursor: ew-resize;
                 pointer-event(event) => {
@@ -2338,6 +2913,9 @@ export component App inherits Window {
     // famille menu ouvert bascule dessus, comme les barres
     // de menus natives ; recliquer la famille ouverte ferme.
     Rectangle {
+        visible: root.menu-bar-shown;
+        accessible-role: groupbox;
+        accessible-label: "Menu";
         opacity: root.osc-visible || !root.has-media || root.osc-position == 2 ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         x: 0; y: root.has-media ? 40px * root.k : 0px; width: parent.width; height: 28px * root.k;
@@ -2357,7 +2935,7 @@ export component App inherits Window {
                 // Carré musique : libellés courts lisibles
                 // plutôt que familles élidées au hasard ; le
                 // clic envoie toujours le nom complet.
-                Text { text: root.music-mode
+                Text { accessible-role: none; text: root.music-mode
                            ? ["Pan", "Fich", "Édit", "Lect", "Vid",
                               "Aud", "S.-t", "Plug", "Fen", "Aide"][i]
                            : fam;
@@ -2366,6 +2944,18 @@ export component App inherits Window {
                        horizontal-alignment: center; vertical-alignment: center;
                        overflow: elide; }
                 fam-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: fam;
+                    accessible-expandable: true;
+                    accessible-expanded: root.menu-open && i == root.menu-family-index;
+                    accessible-enabled: root.osc-visible || !root.has-media
+                        || root.osc-position == 2;
+                    accessible-action-default => {
+                        if (root.osc-visible || !root.has-media
+                                || root.osc-position == 2) {
+                            self.clicked();
+                        }
+                    }
                     enabled: root.osc-visible || !root.has-media || root.osc-position == 2;
                     // Clic droit sur la barre : bloqué, le menu
                     // contextuel ne se rouvre pas sur la barre.
@@ -2399,6 +2989,7 @@ export component App inherits Window {
         open: root.menu-open;
         shown: root.menu-shown;
         show-panda: root.menu-context;
+        expanded-index: root.menu-sub-open ? root.menu-selected : -1;
         animate-position: !root.menu-context;
         k: root.k;
         controls-dur: root.controls-dur;
@@ -2417,6 +3008,7 @@ export component App inherits Window {
         selected: root.menu-sub-selected;
         open: root.menu-open && root.menu-sub-open;
         shown: root.menu-shown;
+        expanded-index: -1;
         k: root.k;
         controls-dur: root.controls-dur;
         hovered(i) => { root.menu-hover(1, i); }
@@ -2426,15 +3018,23 @@ export component App inherits Window {
     }
 
     Rectangle {
+        visible: root.url-shown && root.has-media;
+        accessible-role: groupbox;
+        accessible-label: root.lang-en ? "Open a URL" : "Ouvrir une adresse";
         opacity: root.has-media && root.url-open ? 1 : 0;
         animate opacity { duration: root.controls-dur; easing: ease-in-out; }
         background: #10141ce6;
         TouchArea { enabled: root.has-media && root.url-open; }
         VerticalLayout { alignment: center; spacing: 12px;
-            HorizontalLayout { alignment: center; Text { text: "Ouvrir une adresse"; font-size: 14px; font-weight: 700; color: white; } }
+            HorizontalLayout { alignment: center; Text { accessible-role: none; text: "Ouvrir une adresse"; font-size: 14px; font-weight: 700; color: white; } }
             HorizontalLayout { alignment: center;
                 Rectangle { width: 420px; height: 36px; border-radius: 8px; background: #ffffff14; border-width: 1px; border-color: #3b9bff;
-                    url-input2 := TextInput { enabled: root.has-media && root.url-open; x: 10px; width: parent.width - 20px; font-size: 13px; color: white; vertical-alignment: center;
+                    url-input2 := TextInput {
+                        accessible-role: text-input;
+                        accessible-label: root.lang-en ? "URL" : "Adresse";
+                        accessible-value: self.text;
+                        accessible-enabled: root.has-media && root.url-open;
+                        enabled: root.has-media && root.url-open; x: 10px; width: parent.width - 20px; font-size: 13px; color: white; vertical-alignment: center;
                         // Hors fs : Échap sur le champ (voir rognage).
                         key-pressed(event) => {
                             if (event.text == Key.Escape) {
@@ -2446,11 +3046,21 @@ export component App inherits Window {
                         accepted => { root.url-open = false; root.open-url(self.text); fs.focus(); } } } }
             HorizontalLayout { alignment: center; spacing: 10px;
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #ffffff14;
-                    Text { text: "Annuler"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
-                    TouchArea { enabled: root.has-media && root.url-open; clicked => { root.url-open = false; fs.focus(); } } }
+                    Text { accessible-role: none; text: "Annuler"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.lang-en ? "Cancel" : "Annuler";
+                        accessible-enabled: root.has-media && root.url-open;
+                        accessible-action-default => { if (root.has-media && root.url-open) { self.clicked(); } }
+                        enabled: root.has-media && root.url-open; clicked => { root.url-open = false; fs.focus(); } } }
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #3b9bff;
-                    Text { text: "Ouvrir"; color: white; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-                    TouchArea { enabled: root.has-media && root.url-open; clicked => { root.url-open = false; root.open-url(url-input2.text); fs.focus(); } } } }
+                    Text { accessible-role: none; text: "Ouvrir"; color: white; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.lang-en ? "Open" : "Ouvrir";
+                        accessible-enabled: root.has-media && root.url-open;
+                        accessible-action-default => { if (root.has-media && root.url-open) { self.clicked(); } }
+                        enabled: root.has-media && root.url-open; clicked => { root.url-open = false; root.open-url(url-input2.text); fs.focus(); } } } }
         }
     }
     // Modale d'édition texte : même garde que rognage/delogo
@@ -2478,15 +3088,22 @@ export component App inherits Window {
             return reject;
         }
     Rectangle {
+        accessible-role: groupbox;
+        accessible-label: root.text-edit-label;
         opacity: root.text-edit-open ? 1 : 0;
         animate opacity { duration: root.controls-dur; easing: ease-in-out; }
         background: #10141ce6;
         TouchArea { enabled: root.text-edit-open; }
         VerticalLayout { alignment: center; spacing: 12px;
-            HorizontalLayout { alignment: center; Text { text: root.text-edit-label; font-size: 14px; font-weight: 700; color: white; } }
+            HorizontalLayout { alignment: center; Text { accessible-role: none; text: root.text-edit-label; font-size: 14px; font-weight: 700; color: white; } }
             HorizontalLayout { alignment: center;
                 Rectangle { width: 460px; height: 36px; border-radius: 8px; background: #ffffff14; border-width: 1px; border-color: #3b9bff;
-                    edit-input := TextInput { enabled: root.text-edit-open; x: 10px; width: parent.width - 20px; text: root.text-edit-value; font-size: 13px; color: white; vertical-alignment: center;
+                    edit-input := TextInput {
+                        accessible-role: text-input;
+                        accessible-label: root.text-edit-label;
+                        accessible-value: self.text;
+                        accessible-enabled: root.text-edit-open;
+                        enabled: root.text-edit-open; x: 10px; width: parent.width - 20px; text: root.text-edit-value; font-size: 13px; color: white; vertical-alignment: center;
                         // Hors fs : Échap sur le champ (voir rognage).
                         key-pressed(event) => {
                             if (event.text == Key.Escape) {
@@ -2498,11 +3115,21 @@ export component App inherits Window {
                         accepted => { root.text-edit-open = false; root.text-edit-accepted(self.text); if (!root.text-edit-open) { fs.focus(); } } } } }
             HorizontalLayout { alignment: center; spacing: 10px;
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #ffffff14;
-                    Text { text: "Annuler"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
-                    TouchArea { enabled: root.text-edit-open; clicked => { root.text-edit-open = false; root.text-edit-cancelled(); fs.focus(); } } }
+                    Text { accessible-role: none; text: "Annuler"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.lang-en ? "Cancel" : "Annuler";
+                        accessible-enabled: root.text-edit-open;
+                        accessible-action-default => { if (root.text-edit-open) { self.clicked(); } }
+                        enabled: root.text-edit-open; clicked => { root.text-edit-open = false; root.text-edit-cancelled(); fs.focus(); } } }
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #3b9bff;
-                    Text { text: "Valider"; color: white; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-                    TouchArea { enabled: root.text-edit-open; clicked => { root.text-edit-open = false; root.text-edit-accepted(edit-input.text); if (!root.text-edit-open) { fs.focus(); } } } } }
+                    Text { accessible-role: none; text: "Valider"; color: white; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.lang-en ? "Confirm" : "Valider";
+                        accessible-enabled: root.text-edit-open;
+                        accessible-action-default => { if (root.text-edit-open) { self.clicked(); } }
+                        enabled: root.text-edit-open; clicked => { root.text-edit-open = false; root.text-edit-accepted(edit-input.text); if (!root.text-edit-open) { fs.focus(); } } } } }
         }
     }
     }
@@ -2510,14 +3137,19 @@ export component App inherits Window {
     // bloquant, fondu 200 ms comme les autres modales
     // (coupé = instantané par le réglage Animations).
     Rectangle {
+        visible: root.delete-shown;
+        accessible-role: groupbox;
+        accessible-label: root.lang-en
+            ? "Move this file to the trash?" : "Mettre ce fichier à la corbeille ?";
+        accessible-description: root.delete-message;
         opacity: root.delete-open ? 1 : 0;
         animate opacity { duration: root.controls-dur; easing: ease-in-out; }
         background: #10141ce6;
         TouchArea { enabled: root.delete-open; }
         VerticalLayout { x: 0px; y: 0px; width: parent.width; height: parent.height; alignment: center; spacing: 12px;
-            HorizontalLayout { alignment: center; Text { text: "Mettre ce fichier à la corbeille ?"; font-size: 14px; font-weight: 700; color: white; } }
+            HorizontalLayout { alignment: center; Text { accessible-role: none; text: "Mettre ce fichier à la corbeille ?"; font-size: 14px; font-weight: 700; color: white; } }
             HorizontalLayout { alignment: center;
-                Text { text: root.delete-message; width: min(520px, parent.width - 48px); font-size: 13px; color: #d7e3f2; horizontal-alignment: center; wrap: word-wrap; } }
+                Text { accessible-role: none; text: root.delete-message; width: min(520px, parent.width - 48px); font-size: 13px; color: #d7e3f2; horizontal-alignment: center; wrap: word-wrap; } }
             HorizontalLayout { alignment: center; spacing: 10px;
                 // Anneau de focus extérieur bleu Pandia (3 px
                 // autour du bouton, visible aussi sur le
@@ -2528,16 +3160,30 @@ export component App inherits Window {
                         opacity: root.delete-open && !root.delete-focus-trash ? 1 : 0;
                         animate opacity { duration: root.controls-dur; easing: ease-in-out; } }
                     Rectangle { width: parent.width; height: parent.height; border-radius: 8px; background: #ffffff14;
-                        Text { text: "Annuler"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
-                        TouchArea { enabled: root.delete-open; clicked => { root.delete-open = false; root.delete-cancelled(); fs.focus(); } } } }
+                        Text { accessible-role: none; text: "Annuler"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en ? "Cancel" : "Annuler";
+                            accessible-description: !root.delete-focus-trash
+                                ? (root.lang-en ? "Focused" : "Bouton focalisé") : "";
+                            accessible-enabled: root.delete-open;
+                            accessible-action-default => { if (root.delete-open) { self.clicked(); } }
+                            enabled: root.delete-open; clicked => { root.delete-open = false; root.delete-cancelled(); fs.focus(); } } } }
                 Rectangle { width: 190px; height: 32px;
                     Rectangle { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
                         border-radius: 11px; border-width: 2px; border-color: #3b9bff; background: transparent;
                         opacity: root.delete-open && root.delete-focus-trash ? 1 : 0;
                         animate opacity { duration: root.controls-dur; easing: ease-in-out; } }
                     Rectangle { width: parent.width; height: parent.height; border-radius: 8px; background: #3b9bff;
-                        Text { text: "Mettre à la corbeille"; color: white; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-                        TouchArea { enabled: root.delete-open; clicked => { root.delete-open = false; root.delete-confirmed(); fs.focus(); } } } } }
+                        Text { accessible-role: none; text: "Mettre à la corbeille"; color: white; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en ? "Move to trash" : "Mettre à la corbeille";
+                            accessible-description: root.delete-focus-trash
+                                ? (root.lang-en ? "Focused" : "Bouton focalisé") : "";
+                            accessible-enabled: root.delete-open;
+                            accessible-action-default => { if (root.delete-open) { self.clicked(); } }
+                            enabled: root.delete-open; clicked => { root.delete-open = false; root.delete-confirmed(); fs.focus(); } } } } }
         }
     }
     // Éditeur de rognage personnalisé : au-dessus de tout,
@@ -2581,6 +3227,8 @@ export component App inherits Window {
             return reject;
         }
         Rectangle {
+            accessible-role: groupbox;
+            accessible-label: "Rognage personnalisé";
             opacity: root.crop-open ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             // Fond bloquant sans action : un clic hors carte
@@ -2601,19 +3249,32 @@ export component App inherits Window {
                     width: parent.width - 32px; height: parent.height - 32px;
                     spacing: 10px;
                     HorizontalLayout { height: 28px; spacing: 10px;
-                        Text { text: "Rognage personnalisé"; font-size: 14px;
+                        Text { accessible-role: none; text: "Rognage personnalisé"; font-size: 14px;
                                font-weight: 700; color: white; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
                         // Bascule d'unité % / px (conversion côté
                         // Rust, champs invalides = pas de bascule).
-                        HorizontalLayout { spacing: 4px;
+                        HorizontalLayout {
+                            accessible-role: radio-group;
+                            accessible-label: root.lang-en ? "Unit" : "Unité";
+                            accessible-item-count: 2;
+                            spacing: 4px;
                             Rectangle { width: 44px; height: 28px; border-radius: 8px;
                                 background: !root.crop-unit-px ? #3b9bff
                                     : crop-pct-touch.has-hover ? #ffffff26 : #ffffff14;
                                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                                Text { text: "%"; color: white; font-size: 13px; font-weight: 600;
+                                Text { accessible-role: none; text: "%"; color: white; font-size: 13px; font-weight: 600;
                                        horizontal-alignment: center; vertical-alignment: center; }
-                                crop-pct-touch := TouchArea { enabled: root.crop-open;
+                                crop-pct-touch := TouchArea {
+                                    accessible-role: radio-button;
+                                    accessible-label: "%";
+                                    accessible-checkable: true;
+                                    accessible-checked: !root.crop-unit-px;
+                                    accessible-enabled: root.crop-open;
+                                    accessible-item-index: 0;
+                                    accessible-item-count: 2;
+                                    accessible-action-default => { if (root.crop-open) { self.clicked(); } }
+                                    enabled: root.crop-open;
                                     clicked => { root.crop-unit(false, crop-left-input.text,
                                         crop-right-input.text, crop-top-input.text,
                                         crop-bottom-input.text); if (root.crop-focus == 0) { crop-left-input.focus(); } else if (root.crop-focus == 1) { crop-right-input.focus(); } else if (root.crop-focus == 2) { crop-top-input.focus(); } else { crop-bottom-input.focus(); } } } }
@@ -2621,15 +3282,27 @@ export component App inherits Window {
                                 background: root.crop-unit-px ? #3b9bff
                                     : crop-px-touch.has-hover ? #ffffff26 : #ffffff14;
                                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                                Text { text: "px"; color: white; font-size: 13px; font-weight: 600;
+                                Text { accessible-role: none; text: "px"; color: white; font-size: 13px; font-weight: 600;
                                        horizontal-alignment: center; vertical-alignment: center; }
-                                crop-px-touch := TouchArea { enabled: root.crop-open;
+                                crop-px-touch := TouchArea {
+                                    accessible-role: radio-button;
+                                    accessible-label: "px";
+                                    accessible-checkable: true;
+                                    accessible-checked: root.crop-unit-px;
+                                    accessible-enabled: root.crop-open;
+                                    accessible-item-index: 1;
+                                    accessible-item-count: 2;
+                                    accessible-action-default => { if (root.crop-open) { self.clicked(); } }
+                                    enabled: root.crop-open;
                                     clicked => { root.crop-unit(true, crop-left-input.text,
                                         crop-right-input.text, crop-top-input.text,
                                         crop-bottom-input.text); if (root.crop-focus == 0) { crop-left-input.focus(); } else if (root.crop-focus == 1) { crop-right-input.focus(); } else if (root.crop-focus == 2) { crop-top-input.focus(); } else { crop-bottom-input.focus(); } } } }
                         }
                     }
                     Text {
+                        accessible-role: text;
+                        accessible-label: root.crop-error;
+                        accessible-live-region: polite;
                         height: 18px;
                         text: root.crop-error != "" ? root.crop-error : root.crop-info;
                         font-size: 12px;
@@ -2639,13 +3312,17 @@ export component App inherits Window {
                     }
                     HorizontalLayout { spacing: 10px;
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { text: root.crop-unit-px ? "Gauche (px)" : "Gauche (%)";
+                            Text { accessible-role: none; text: root.crop-unit-px ? "Gauche (px)" : "Gauche (%)";
                                    font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
                                 border-width: 1px;
                                 border-color: root.crop-focus == 0 ? #3b9bff : #ffffff2e;
                                 animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                                 crop-left-input := TextInput {
+                                    accessible-role: text-input;
+                                    accessible-label: root.crop-unit-px ? "Gauche (px)" : "Gauche (%)";
+                                    accessible-value: self.text;
+                                    accessible-enabled: root.crop-open;
                                     enabled: root.crop-open;
                                     text <=> root.crop-left;
                                     font-size: 13px; color: white;
@@ -2661,13 +3338,17 @@ export component App inherits Window {
                                     }
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { text: root.crop-unit-px ? "Droite (px)" : "Droite (%)";
+                            Text { accessible-role: none; text: root.crop-unit-px ? "Droite (px)" : "Droite (%)";
                                    font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
                                 border-width: 1px;
                                 border-color: root.crop-focus == 1 ? #3b9bff : #ffffff2e;
                                 animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                                 crop-right-input := TextInput {
+                                    accessible-role: text-input;
+                                    accessible-label: root.crop-unit-px ? "Droite (px)" : "Droite (%)";
+                                    accessible-value: self.text;
+                                    accessible-enabled: root.crop-open;
                                     enabled: root.crop-open;
                                     text <=> root.crop-right;
                                     font-size: 13px; color: white;
@@ -2683,13 +3364,17 @@ export component App inherits Window {
                                     }
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { text: root.crop-unit-px ? "Haut (px)" : "Haut (%)";
+                            Text { accessible-role: none; text: root.crop-unit-px ? "Haut (px)" : "Haut (%)";
                                    font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
                                 border-width: 1px;
                                 border-color: root.crop-focus == 2 ? #3b9bff : #ffffff2e;
                                 animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                                 crop-top-input := TextInput {
+                                    accessible-role: text-input;
+                                    accessible-label: root.crop-unit-px ? "Haut (px)" : "Haut (%)";
+                                    accessible-value: self.text;
+                                    accessible-enabled: root.crop-open;
                                     enabled: root.crop-open;
                                     text <=> root.crop-top;
                                     font-size: 13px; color: white;
@@ -2705,13 +3390,17 @@ export component App inherits Window {
                                     }
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { text: root.crop-unit-px ? "Bas (px)" : "Bas (%)";
+                            Text { accessible-role: none; text: root.crop-unit-px ? "Bas (px)" : "Bas (%)";
                                    font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
                                 border-width: 1px;
                                 border-color: root.crop-focus == 3 ? #3b9bff : #ffffff2e;
                                 animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                                 crop-bottom-input := TextInput {
+                                    accessible-role: text-input;
+                                    accessible-label: root.crop-unit-px ? "Bas (px)" : "Bas (%)";
+                                    accessible-value: self.text;
+                                    accessible-enabled: root.crop-open;
                                     enabled: root.crop-open;
                                     text <=> root.crop-bottom;
                                     font-size: 13px; color: white;
@@ -2731,24 +3420,39 @@ export component App inherits Window {
                         Rectangle { width: 130px; height: 32px; border-radius: 8px;
                             background: crop-reset-touch.has-hover ? #ffffff26 : #ffffff14;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { text: "Réinitialiser"; color: white; font-size: 13px;
+                            Text { accessible-role: none; text: "Réinitialiser"; color: white; font-size: 13px;
                                    horizontal-alignment: center; vertical-alignment: center; }
-                            crop-reset-touch := TouchArea { enabled: root.crop-open;
+                            crop-reset-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: "Réinitialiser";
+                                accessible-enabled: root.crop-open;
+                                accessible-action-default => { if (root.crop-open) { self.clicked(); } }
+                                enabled: root.crop-open;
                                 clicked => { root.crop-reset(); if (root.crop-focus == 0) { crop-left-input.focus(); } else if (root.crop-focus == 1) { crop-right-input.focus(); } else if (root.crop-focus == 2) { crop-top-input.focus(); } else { crop-bottom-input.focus(); } } } }
                         Rectangle { horizontal-stretch: 1; }
                         Rectangle { width: 110px; height: 32px; border-radius: 8px;
                             background: crop-cancel-touch.has-hover ? #ffffff26 : #ffffff14;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { text: "Annuler"; color: white; font-size: 13px;
+                            Text { accessible-role: none; text: "Annuler"; color: white; font-size: 13px;
                                    horizontal-alignment: center; vertical-alignment: center; }
-                            crop-cancel-touch := TouchArea { enabled: root.crop-open;
+                            crop-cancel-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: "Annuler";
+                                accessible-enabled: root.crop-open;
+                                accessible-action-default => { if (root.crop-open) { self.clicked(); } }
+                                enabled: root.crop-open;
                                 clicked => { root.crop-cancelled(); } } }
                         Rectangle { width: 120px; height: 32px; border-radius: 8px;
                             background: crop-apply-touch.pressed ? #2f86e0 : #3b9bff;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { text: "Appliquer"; color: white; font-size: 13px; font-weight: 600;
+                            Text { accessible-role: none; text: "Appliquer"; color: white; font-size: 13px; font-weight: 600;
                                    horizontal-alignment: center; vertical-alignment: center; }
-                            crop-apply-touch := TouchArea { enabled: root.crop-open;
+                            crop-apply-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: "Appliquer";
+                                accessible-enabled: root.crop-open;
+                                accessible-action-default => { if (root.crop-open) { self.clicked(); } }
+                                enabled: root.crop-open;
                                 clicked => { root.crop-apply(crop-left-input.text,
                                     crop-right-input.text, crop-top-input.text,
                                     crop-bottom-input.text); } } }
@@ -2805,6 +3509,8 @@ export component App inherits Window {
             return reject;
         }
         Rectangle {
+            accessible-role: groupbox;
+            accessible-label: "Delogo — zone du logo";
             opacity: root.delogo-open ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             // Fond bloquant sans action : un clic hors carte
@@ -2825,19 +3531,32 @@ export component App inherits Window {
                     width: parent.width - 32px; height: parent.height - 32px;
                     spacing: 10px;
                     HorizontalLayout { height: 28px; spacing: 10px;
-                        Text { text: "Delogo — zone du logo"; font-size: 14px;
+                        Text { accessible-role: none; text: "Delogo — zone du logo"; font-size: 14px;
                                font-weight: 700; color: white; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
                         // Bascule d'unité % / px (conversion côté
                         // Rust, champs invalides = pas de bascule).
-                        HorizontalLayout { spacing: 4px;
+                        HorizontalLayout {
+                            accessible-role: radio-group;
+                            accessible-label: root.lang-en ? "Unit" : "Unité";
+                            accessible-item-count: 2;
+                            spacing: 4px;
                             Rectangle { width: 44px; height: 28px; border-radius: 8px;
                                 background: !root.delogo-unit-px ? #3b9bff
                                     : delogo-pct-touch.has-hover ? #ffffff26 : #ffffff14;
                                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                                Text { text: "%"; color: white; font-size: 13px; font-weight: 600;
+                                Text { accessible-role: none; text: "%"; color: white; font-size: 13px; font-weight: 600;
                                        horizontal-alignment: center; vertical-alignment: center; }
-                                delogo-pct-touch := TouchArea { enabled: root.delogo-open;
+                                delogo-pct-touch := TouchArea {
+                                    accessible-role: radio-button;
+                                    accessible-label: "%";
+                                    accessible-checkable: true;
+                                    accessible-checked: !root.delogo-unit-px;
+                                    accessible-enabled: root.delogo-open;
+                                    accessible-item-index: 0;
+                                    accessible-item-count: 2;
+                                    accessible-action-default => { if (root.delogo-open) { self.clicked(); } }
+                                    enabled: root.delogo-open;
                                     clicked => { root.delogo-unit(false, delogo-x-input.text,
                                         delogo-y-input.text, delogo-w-input.text,
                                         delogo-h-input.text); if (root.delogo-focus == 0) { delogo-x-input.focus(); } else if (root.delogo-focus == 1) { delogo-y-input.focus(); } else if (root.delogo-focus == 2) { delogo-w-input.focus(); } else { delogo-h-input.focus(); } } } }
@@ -2845,15 +3564,27 @@ export component App inherits Window {
                                 background: root.delogo-unit-px ? #3b9bff
                                     : delogo-px-touch.has-hover ? #ffffff26 : #ffffff14;
                                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                                Text { text: "px"; color: white; font-size: 13px; font-weight: 600;
+                                Text { accessible-role: none; text: "px"; color: white; font-size: 13px; font-weight: 600;
                                        horizontal-alignment: center; vertical-alignment: center; }
-                                delogo-px-touch := TouchArea { enabled: root.delogo-open;
+                                delogo-px-touch := TouchArea {
+                                    accessible-role: radio-button;
+                                    accessible-label: "px";
+                                    accessible-checkable: true;
+                                    accessible-checked: root.delogo-unit-px;
+                                    accessible-enabled: root.delogo-open;
+                                    accessible-item-index: 1;
+                                    accessible-item-count: 2;
+                                    accessible-action-default => { if (root.delogo-open) { self.clicked(); } }
+                                    enabled: root.delogo-open;
                                     clicked => { root.delogo-unit(true, delogo-x-input.text,
                                         delogo-y-input.text, delogo-w-input.text,
                                         delogo-h-input.text); if (root.delogo-focus == 0) { delogo-x-input.focus(); } else if (root.delogo-focus == 1) { delogo-y-input.focus(); } else if (root.delogo-focus == 2) { delogo-w-input.focus(); } else { delogo-h-input.focus(); } } } }
                         }
                     }
                     Text {
+                        accessible-role: text;
+                        accessible-label: root.delogo-error;
+                        accessible-live-region: polite;
                         height: 18px;
                         text: root.delogo-error != "" ? root.delogo-error : root.delogo-info;
                         font-size: 12px;
@@ -2863,13 +3594,17 @@ export component App inherits Window {
                     }
                     HorizontalLayout { spacing: 10px;
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { text: root.delogo-unit-px ? "X (px)" : "X (%)";
+                            Text { accessible-role: none; text: root.delogo-unit-px ? "X (px)" : "X (%)";
                                    font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
                                 border-width: 1px;
                                 border-color: root.delogo-focus == 0 ? #3b9bff : #ffffff2e;
                                 animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                                 delogo-x-input := TextInput {
+                                    accessible-role: text-input;
+                                    accessible-label: root.delogo-unit-px ? "X (px)" : "X (%)";
+                                    accessible-value: self.text;
+                                    accessible-enabled: root.delogo-open;
                                     enabled: root.delogo-open;
                                     text <=> root.delogo-x;
                                     font-size: 13px; color: white;
@@ -2885,13 +3620,17 @@ export component App inherits Window {
                                     }
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { text: root.delogo-unit-px ? "Y (px)" : "Y (%)";
+                            Text { accessible-role: none; text: root.delogo-unit-px ? "Y (px)" : "Y (%)";
                                    font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
                                 border-width: 1px;
                                 border-color: root.delogo-focus == 1 ? #3b9bff : #ffffff2e;
                                 animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                                 delogo-y-input := TextInput {
+                                    accessible-role: text-input;
+                                    accessible-label: root.delogo-unit-px ? "Y (px)" : "Y (%)";
+                                    accessible-value: self.text;
+                                    accessible-enabled: root.delogo-open;
                                     enabled: root.delogo-open;
                                     text <=> root.delogo-y;
                                     font-size: 13px; color: white;
@@ -2907,13 +3646,17 @@ export component App inherits Window {
                                     }
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { text: root.delogo-unit-px ? "Largeur (px)" : "Largeur (%)";
+                            Text { accessible-role: none; text: root.delogo-unit-px ? "Largeur (px)" : "Largeur (%)";
                                    font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
                                 border-width: 1px;
                                 border-color: root.delogo-focus == 2 ? #3b9bff : #ffffff2e;
                                 animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                                 delogo-w-input := TextInput {
+                                    accessible-role: text-input;
+                                    accessible-label: root.delogo-unit-px ? "Largeur (px)" : "Largeur (%)";
+                                    accessible-value: self.text;
+                                    accessible-enabled: root.delogo-open;
                                     enabled: root.delogo-open;
                                     text <=> root.delogo-w;
                                     font-size: 13px; color: white;
@@ -2929,13 +3672,17 @@ export component App inherits Window {
                                     }
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { text: root.delogo-unit-px ? "Hauteur (px)" : "Hauteur (%)";
+                            Text { accessible-role: none; text: root.delogo-unit-px ? "Hauteur (px)" : "Hauteur (%)";
                                    font-size: 12px; color: #c7d2e0; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: #ffffff14;
                                 border-width: 1px;
                                 border-color: root.delogo-focus == 3 ? #3b9bff : #ffffff2e;
                                 animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                                 delogo-h-input := TextInput {
+                                    accessible-role: text-input;
+                                    accessible-label: root.delogo-unit-px ? "Hauteur (px)" : "Hauteur (%)";
+                                    accessible-value: self.text;
+                                    accessible-enabled: root.delogo-open;
                                     enabled: root.delogo-open;
                                     text <=> root.delogo-h;
                                     font-size: 13px; color: white;
@@ -2955,24 +3702,39 @@ export component App inherits Window {
                         Rectangle { width: 130px; height: 32px; border-radius: 8px;
                             background: delogo-reset-touch.has-hover ? #ffffff26 : #ffffff14;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { text: "Réinitialiser"; color: white; font-size: 13px;
+                            Text { accessible-role: none; text: "Réinitialiser"; color: white; font-size: 13px;
                                    horizontal-alignment: center; vertical-alignment: center; }
-                            delogo-reset-touch := TouchArea { enabled: root.delogo-open;
+                            delogo-reset-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: "Réinitialiser";
+                                accessible-enabled: root.delogo-open;
+                                accessible-action-default => { if (root.delogo-open) { self.clicked(); } }
+                                enabled: root.delogo-open;
                                 clicked => { root.delogo-reset(); if (root.delogo-focus == 0) { delogo-x-input.focus(); } else if (root.delogo-focus == 1) { delogo-y-input.focus(); } else if (root.delogo-focus == 2) { delogo-w-input.focus(); } else { delogo-h-input.focus(); } } } }
                         Rectangle { horizontal-stretch: 1; }
                         Rectangle { width: 110px; height: 32px; border-radius: 8px;
                             background: delogo-cancel-touch.has-hover ? #ffffff26 : #ffffff14;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { text: "Annuler"; color: white; font-size: 13px;
+                            Text { accessible-role: none; text: "Annuler"; color: white; font-size: 13px;
                                    horizontal-alignment: center; vertical-alignment: center; }
-                            delogo-cancel-touch := TouchArea { enabled: root.delogo-open;
+                            delogo-cancel-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: "Annuler";
+                                accessible-enabled: root.delogo-open;
+                                accessible-action-default => { if (root.delogo-open) { self.clicked(); } }
+                                enabled: root.delogo-open;
                                 clicked => { root.delogo-cancelled(); } } }
                         Rectangle { width: 120px; height: 32px; border-radius: 8px;
                             background: delogo-apply-touch.pressed ? #2f86e0 : #3b9bff;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { text: "Appliquer"; color: white; font-size: 13px; font-weight: 600;
+                            Text { accessible-role: none; text: "Appliquer"; color: white; font-size: 13px; font-weight: 600;
                                    horizontal-alignment: center; vertical-alignment: center; }
-                            delogo-apply-touch := TouchArea { enabled: root.delogo-open;
+                            delogo-apply-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: "Appliquer";
+                                accessible-enabled: root.delogo-open;
+                                accessible-action-default => { if (root.delogo-open) { self.clicked(); } }
+                                enabled: root.delogo-open;
                                 clicked => { root.delogo-apply(delogo-x-input.text,
                                     delogo-y-input.text, delogo-w-input.text,
                                     delogo-h-input.text); } } }
@@ -3041,6 +3803,8 @@ export component App inherits Window {
             return accept;
         }
         Rectangle {
+            accessible-role: groupbox;
+            accessible-label: root.lang-en ? "Inspector" : "Inspecteur";
             opacity: root.inspector-open ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             background: #10141c99;
@@ -3071,21 +3835,26 @@ export component App inherits Window {
                     HorizontalLayout {
                         height: 32px; spacing: 10px;
                         Image {
+                            accessible-role: none;
                             source: @image-url("../../rust/assets/panda_transparent.png");
                             width: 32px; height: 32px;
                             image-fit: contain;
                         }
-                        Text { text: "Inspecteur"; font-size: 16px;
+                        Text { accessible-role: none; text: "Inspecteur"; font-size: 16px;
                                font-weight: 700; color: #3b9bff;
                                vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
                         Rectangle { width: 96px; height: 32px; border-radius: 8px;
                             background: inspector-close-touch.pressed ? #2f86e0 : #3b9bff;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { text: "Fermer"; color: white; font-size: 13px;
+                            Text { accessible-role: none; text: "Fermer"; color: white; font-size: 13px;
                                    font-weight: 600; horizontal-alignment: center;
                                    vertical-alignment: center; }
                             inspector-close-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.lang-en ? "Close inspector" : "Fermer l’inspecteur";
+                                accessible-enabled: root.inspector-open;
+                                accessible-action-default => { if (root.inspector-open) { self.clicked(); } }
                                 enabled: root.inspector-open;
                                 clicked => {
                                     root.inspector-open = false;
@@ -3094,25 +3863,32 @@ export component App inherits Window {
                                 } } }
                     }
                     inspector-flick := Flickable {
+                        accessible-role: list;
+                        accessible-label: root.lang-en ? "Inspector" : "Inspecteur";
+                        accessible-item-count: root.inspector-rows.length;
                         vertical-stretch: 1;
                         interactive: root.inspector-open;
                         content-height: root.inspector-rows.length * 26px;
                         VerticalLayout {
                             alignment: start;
                             for row in root.inspector-rows: Rectangle {
+                                accessible-role: text;
+                                accessible-label: row.header ? row.label
+                                    : row.label + " : " + row.value;
                                 height: 26px;
                                 if row.header: Text {
+                                    accessible-role: none;
                                     text: row.label; font-size: 13px;
                                     font-weight: 700; color: #3b9bff;
                                     vertical-alignment: bottom;
                                 }
                                 if !row.header: HorizontalLayout {
                                     spacing: 12px;
-                                    Text { text: row.label; width: 150px;
+                                    Text { accessible-role: none; text: row.label; width: 150px;
                                            font-size: 12px; color: #93a3b8;
                                            vertical-alignment: center;
                                            overflow: elide; }
-                                    Text { text: row.value; font-size: 12px;
+                                    Text { accessible-role: none; text: row.value; font-size: 12px;
                                            color: white;
                                            vertical-alignment: center;
                                            overflow: elide;
@@ -3168,6 +3944,8 @@ export component App inherits Window {
             return accept;
         }
         Rectangle {
+            accessible-role: groupbox;
+            accessible-label: root.lang-en ? "About Pandia" : "À propos de Pandia";
             opacity: root.about-open ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             background: #10141c99;
@@ -3208,6 +3986,7 @@ export component App inherits Window {
                             spacing: 8px;
                             HorizontalLayout { alignment: center;
                                 Image {
+                                    accessible-role: none;
                                     source: @image-url("../../rust/assets/panda_transparent.png");
                                     width: 84px; height: 84px;
                                     image-fit: contain;
@@ -3250,11 +4029,15 @@ export component App inherits Window {
                         Rectangle { width: 120px; height: 34px; border-radius: 8px;
                             background: about-close-touch.pressed ? #2f86e0 : #3b9bff;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { text: root.lang-en ? "Close" : "Fermer";
+                            Text { accessible-role: none; text: root.lang-en ? "Close" : "Fermer";
                                    color: white; font-size: 13px;
                                    font-weight: 600; horizontal-alignment: center;
                                    vertical-alignment: center; }
                             about-close-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.lang-en ? "Close" : "Fermer";
+                                accessible-enabled: root.about-open;
+                                accessible-action-default => { if (root.about-open) { self.clicked(); } }
                                 enabled: root.about-open;
                                 clicked => {
                                     root.about-open = false;
@@ -3278,6 +4061,8 @@ export component App inherits Window {
     // dépôt y serait invisible et lu comme « dépôt cassé ».
     // Même pilule, aucun TouchArea : les clics traversent.
     Rectangle {
+        visible: root.notice-a11y-shown;
+        accessible-role: none;
         opacity: root.notice != "" && (root.crop-open || root.delogo-open
             || root.delete-open || root.text-edit-open || root.url-open
             || root.inspector-open || root.about-open) ? 1 : 0;
@@ -3289,6 +4074,7 @@ export component App inherits Window {
         border-radius: 16px * root.k;
         background: #10141ce8;
         Text {
+            accessible-role: none;
             text: root.notice-shown;
             font-size: root.osd-text-size * 1px * root.k;
             color: white;
@@ -3299,6 +4085,7 @@ export component App inherits Window {
     }
     // Mesures prototype (coin bas-gauche, discret)
     if false && root.metrics-line != "": Text {
+        accessible-role: none;
         x: 10px;
         y: parent.height - 22px;
         text: root.metrics-line;

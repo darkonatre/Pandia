@@ -377,14 +377,15 @@ mod tests {
         // retirés en dockée étroite ont en plus leur zone
         // coupée : jamais invisibles actifs. Aucune ne
         // doit rester branchée sur osc-visible seul.
-        assert_eq!(ui.matches("enabled: root.has-media && root.osc-shown;").count(), 5);
+        // 5 zones souris + 4 miroirs accessibles (transport x3 + seek).
+        assert_eq!(ui.matches("enabled: root.has-media && root.osc-shown;").count(), 9);
         assert_eq!(
             ui.matches("enabled: root.has-media && root.osc-shown && root.osc-volume-shown;").count(),
-            1
+            2 // zone souris + miroir accessible
         );
         assert_eq!(
             ui.matches("enabled: root.has-media && root.osc-shown && root.osc-tools-shown;").count(),
-            4
+            8 // zones souris + miroirs accessibles
         );
         assert!(!ui.contains("enabled: root.has-media && root.osc-visible"));
         // Bulle seek x : même définition dockée côté Rust,
@@ -522,7 +523,7 @@ mod tests {
         // sidebar fermée reste hors écran à droite. Aucune
         // zone de glisser toujours active (overlay invisible).
         let debut = ui.find("sidebar-edge-touch := TouchArea").expect("prise sidebar");
-        let zone = &ui[debut..debut + 400.min(ui.len() - debut)];
+        let zone = &ui[debut..debut + 1200.min(ui.len() - debut)];
         assert!(zone.contains("enabled: root.panel != 0;"), "prise active panneau fermé");
         assert!(!zone.contains("enabled: true"), "prise toujours active");
         assert!(ui.contains(

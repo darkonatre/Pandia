@@ -522,7 +522,7 @@ mod tests {
             // TouchArea propre.
             "root.playlist-drag-target != root.playlist-drag-from: Rectangle {",
             "background: #3b9bff;\n                    opacity: root.playlist-drag-outside ? 0.25 : 1;",
-            "text: root.panel-items[root.playlist-drag-from];",
+            "text: root.panel-items[root.playlist-drag-from].label;",
             "border-width: 1px; border-color: #3b9bff;",
             // Curseur de saisie en playlist seulement.
             "root.playlist-mode && root.panel-items.length > 1 ? grab : default;",
@@ -532,9 +532,9 @@ mod tests {
             // hors glisser : invisibles, leur TouchArea ne
             // doit pas avaler l'appui qui démarre le
             // glisser (tactile sans survol compris).
-            "up-touch := TouchArea { enabled: root.panel != 0 && i > 0 && !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover);",
-            "down-touch := TouchArea { enabled: root.panel != 0 && i + 1 < root.panel-items.length && !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover);",
-            "rm-touch := TouchArea { enabled: root.panel != 0 && !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover);",
+            "enabled: root.panel != 0 && i > 0 && !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover);",
+            "enabled: root.panel != 0 && i + 1 < root.panel-items.length && !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover);",
+            "enabled: root.panel != 0 && !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover);",
             // Menu de ligne au clic droit seulement bouton
             // gauche relâché : candidat glisser avant seuil
             // + clic droit ne doit pas ouvrir le menu que

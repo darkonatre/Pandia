@@ -1,0 +1,161 @@
+//! Accessibilité Windows UIA / Narrator via Slint + AccessKit.
+//!
+//! La feature Slint `accessibility` seule ne suffit pas :
+//! AccessKit conserve dans l'arbre UIA les nœuds en
+//! `opacity: 0`. Chaque surface masquée par fondu a donc une
+//! visibilité retardée (`*-shown`) qui retire vraiment le
+//! nœud une fois le fondu terminé, et les contrôles portent
+//! un rôle, un libellé propre et la même action que le clic.
+//! Les pandas décoratifs et les glyphes internes sont en
+//! `accessible-role: none` pour éviter les doublons lus par
+//! Narrator. Preuve réelle = arbre UIA sous Windows ; ces
+//! gardes source empêchent seulement les régressions
+//! silencieuses (feature retirée, surface revenue en opacité
+//! seule, OSD live dupliqué, lignes redevenues de simples
+//! chaînes sans sémantique).
+
+#[cfg(test)]
+mod tests {
+    const UI: &str = include_str!("../ui/app.slint");
+    const CARGO: &str = include_str!("../Cargo.toml");
+    const MAIN: &str = include_str!("main.rs");
+
+    fn ui() -> String {
+        UI.replace("\r\n", "\n")
+    }
+
+    #[test]
+    fn feature_accessibility_slint_activee() {
+        assert!(CARGO.contains("\"accessibility\""),
+                "feature Slint accessibility absente de Cargo.toml");
+    }
+
+    #[test]
+    fn surfaces_fermees_hors_arbre_uia() {
+        let ui = ui();
+        // Visibilité retardée : fermé = absent de l'arbre,
+        // pas seulement transparent.
+        for needle in [
+            "visible: root.home-shown;",
+            "visible: root.music-shown;",
+            "visible: root.title-shown;",
+            "visible: root.osc-a11y-shown;",
+            "visible: root.seek-bubble-shown;",
+            "visible: root.notice-a11y-shown;",
+            "visible: root.fs-status-shown;",
+            "visible: root.panel-shown;",
+            "visible: root.menu-bar-shown;",
+            "visible: root.url-shown && !root.has-media;",
+            "visible: root.url-shown && root.has-media;",
+            "visible: root.delete-shown;",
+        ] {
+            assert!(ui.contains(needle), "visibilité retardée absente : {needle}");
+        }
+    }
+
+    #[test]
+    fn controles_principaux_annotes() {
+        let ui = ui();
+        for needle in [
+            // Accueil + transport + outils OSC.
+            "accessible-label: root.lang-en ? \"Open a file…\"",
+            "\"Playback controls\"",
+            "\"Previous\"",
+            "\"Next\"",
+            // Curseurs réels, pas des boutons déguisés.
+            "accessible-role: slider;",
+            "accessible-value: root.pos-secs;",
+            "accessible-value-maximum: root.dur-secs;",
+            "if (root.has-media && root.osc-shown) { root.seek-rel(10); }",
+            "if (root.has-media && root.osc-shown) { root.seek-rel(-10); }",
+            "accessible-value-maximum: 130;",
+            "accessible-action-set-value(value) => {",
+            // Menus : état coché/déplié/sélectionné porté.
+            "accessible-checkable: item.checkable;",
+            "accessible-label: item.accessible-label;",
+            "accessible-item-selectable: root.playlist-mode;",
+            "accessible-checked: item.checked;",
+            "accessible-expandable: item.has-submenu;",
+            "accessible-item-selected: i == root.selected;",
+            // Sidebar : onglets, lignes typées, largeur.
+            "accessible-role: tab-list;",
+            "accessible-role: AccessibleRole.tab;",
+            "accessible-label: item.accessible-label;",
+            "accessible-checkable: item.checkable;",
+            "accessible-label: item.accessible-label;",
+            "accessible-item-selectable: root.playlist-mode;",
+            "accessible-label: root.lang-en ? \"Sidebar width\"",
+            "root.sidebar-set-width(root.sidebar-w + 10)",
+            // Modales : champs nommés, unités radio, boutons.
+            "accessible-role: text-input;",
+            "accessible-role: radio-group;",
+            "accessible-role: radio-button;",
+            "\"Move this file to the trash?\"",
+            "\"Close inspector\"",
+            "\"About Pandia\"",
+        ] {
+            assert!(ui.contains(needle), "annotation absente : {needle}");
+        }
+    }
+
+    #[test]
+    fn osd_live_unique_et_erreurs_modales_live() {
+        let ui = ui();
+        // Une seule copie OSD annoncée (les copies accueil /
+        // modale sont en none), plus l'erreur rognage et
+        // l'erreur delogo : trois régions live au total.
+        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 3,
+                   "régions live dupliquées ou perdues");
+        assert!(ui.contains("accessible-label: root.notice;"),
+                "OSD live doit lire la notice courante, pas le texte de fondu");
+    }
+
+    #[test]
+    fn lignes_panneau_typees_pas_des_chaines() {
+        let ui = ui();
+        assert!(ui.contains("in-out property <[PanelRow]> panel-items: [];"));
+        assert!(!ui.contains("property <[string]> panel-items"),
+                "panel-items redevenu [string] : sémantique perdue");
+        for needle in [
+            "accessible-label: string,",
+            "checkable: bool,",
+            "has-submenu: bool,",
+            "shortcut: string,",
+        ] {
+            assert!(ui.contains(needle), "champ sémantique absent : {needle}");
+        }
+    }
+
+    #[test]
+    fn rust_alimente_la_semantique() {
+        for needle in [
+            "accessible_label: if it.separator",
+            "checkable: it.checked.is_some(),",
+            "has_submenu: !it.submenu.is_empty(),",
+            "fn panel_row(",
+            "fn panel_header(",
+            "SettingKind::Bool",
+            "f.scope.reason()",
+            "app.set_pos_secs(pos_secs);",
+            "app.set_dur_secs(dur_secs);",
+            "app.on_sidebar_set_width(move |width| {",
+        ] {
+            assert!(MAIN.contains(needle), "alimentation Rust absente : {needle}");
+        }
+    }
+
+    #[test]
+    fn pandas_decoratifs_hors_arbre() {
+        let ui = ui();
+        // Chaque image panda décorative est retirée de
+        // l'arbre : aucun « image » sans nom lu par Narrator.
+        let mut total = 0;
+        for (index, _) in ui.match_indices("panda_transparent.png") {
+            total += 1;
+            let from = index.saturating_sub(400);
+            assert!(ui[from..index].contains("accessible-role: none;"),
+                    "panda décoratif exposé à UIA près de l'octet {index}");
+        }
+        assert!(total >= 5, "images panda introuvables ({total})");
+    }
+}

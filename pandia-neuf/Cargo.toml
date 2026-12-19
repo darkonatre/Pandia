@@ -13,6 +13,10 @@ slint = { version = "1.9", default-features = false, features = [
     "renderer-femtovg",
     "compat-1-2",
     "unstable-winit-030",
+    # UIA/Narrator sous Windows (AccessKit) : sans cette
+    # feature, les rôles/libellés accessibles de l'interface
+    # ne sont exposés à aucune technologie d'assistance.
+    "accessibility",
 ] }
 libloading = "0.8"
 rfd = "0.15"

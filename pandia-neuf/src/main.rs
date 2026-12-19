@@ -218,6 +218,11 @@ fn menu_rows(items: &[pandia_neuf::menus::MenuItem]) -> Vec<MenuRow> {
         }.into(),
         enabled: it.enabled && !it.separator,
         separator: it.separator,
+        accessible_label: if it.separator { String::new() } else { it.label.clone() }.into(),
+        checkable: it.checked.is_some(),
+        checked: it.checked == Some(true),
+        has_submenu: !it.submenu.is_empty(),
+        shortcut: it.shortcut.clone().unwrap_or_default().into(),
     }).collect()
 }
 
@@ -275,11 +280,55 @@ fn set_menu_rows(current: slint::ModelRc<MenuRow>, rows: Vec<MenuRow>,
             current.row_data(i).is_some_and(|old| {
                 old.label == row.label && old.enabled == row.enabled
                     && old.separator == row.separator
+                    && old.accessible_label == row.accessible_label
+                    && old.checkable == row.checkable
+                    && old.checked == row.checked
+                    && old.has_submenu == row.has_submenu
+                    && old.shortcut == row.shortcut
             })
         });
     if !unchanged {
         set(slint::ModelRc::new(slint::VecModel::from(rows)));
     }
+}
+
+/// Ligne de sidebar avec sémantique accessible honnête.
+/// `kind` suit la convention de `ui/app.slint` : 0 action,
+/// 1 en-tête, 2 case, 3 choix, 4 nombre, 5 texte,
+/// 6 information. Le libellé visuel garde sa forme IINA ;
+/// le libellé accessible, la description et la valeur sont
+/// séparés pour que Narrator ne lise ni glyphes ni doublons.
+#[allow(clippy::too_many_arguments)]
+fn panel_row(label: String, accessible_label: String,
+             description: String, value: String, kind: i32,
+             checkable: bool, checked: bool, header: bool,
+             enabled: bool) -> PanelRow {
+    PanelRow {
+        label: label.into(),
+        accessible_label: accessible_label.into(),
+        description: description.into(),
+        value: value.into(),
+        kind, checkable, checked, header, enabled,
+    }
+}
+
+fn panel_action(label: String, accessible_label: String,
+                description: String, value: String) -> PanelRow {
+    panel_row(label, accessible_label, description, value,
+              0, false, false, false, true)
+}
+
+fn panel_header(title: &str) -> PanelRow {
+    panel_row(format!("— {title} —"), title.to_string(),
+              String::new(), String::new(),
+              1, false, false, true, false)
+}
+
+fn panel_value(label: String, accessible_label: &str,
+               value: String, kind: i32) -> PanelRow {
+    panel_row(label, accessible_label.to_string(),
+              String::new(), value, kind,
+              false, false, false, true)
 }
 
 /// Publie l'état du menu (ou sa fermeture, lignes conservées
@@ -3621,6 +3670,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_media_title(title.into());
             app.set_progress(progress);
             app.set_pos_label(pandia_neuf::fmt_time(pos_s).into());
+            // Curseur seek accessible : secondes arrondies,
+            // republiées seulement au changement pour ne pas
+            // reconstruire l'arbre UIA à chaque tick.
+            let pos_secs = if pos_s.is_finite() && pos_s > 0.0 {
+                pos_s.round() as f32
+            } else { 0.0 };
+            if (app.get_pos_secs() - pos_secs).abs() >= 0.5 {
+                app.set_pos_secs(pos_secs);
+            }
+            let dur_secs = if dur_s.is_finite() && dur_s > 0.0 {
+                dur_s.round() as f32
+            } else { 0.0 };
+            if (app.get_dur_secs() - dur_secs).abs() >= 0.5 {
+                app.set_dur_secs(dur_secs);
+            }
             // Étiquette durée totale/restant : préférence
             // unique, basculée au clic sur l'étiquette ou
             // dans Réglages > Interface.
@@ -4300,7 +4364,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // qui glisse). Invisible hors écran ensuite, clics
             // coupés côté UI quand panel == 0.
             if panel == 0 { return; }
-            let (title, tabs, items): (&str, Vec<String>, Vec<String>) = match panel {
+            let (title, tabs, items): (&str, Vec<String>, Vec<PanelRow>) = match panel {
                 1 => {
                     if tab == 1 {
                         // Chapitres réels libmpv
@@ -4320,40 +4384,155 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             *chapters.borrow_mut() = Chapters::new(list);
                         }
                         ("Playlist et chapitres", vec!["Playlist".into(), "Chapitres".into()],
-                         chapters.borrow().chapters().iter().enumerate().map(|(i,c)| format!("{}  {}  {}", i+1, pandia_neuf::fmt_time(c.start_secs), c.title)).collect())
+                         chapters.borrow().chapters().iter().enumerate().map(|(i,c)| {
+                             let at = pandia_neuf::fmt_time(c.start_secs);
+                             panel_action(
+                                 format!("{}  {}  {}", i+1, at, c.title),
+                                 c.title.clone(),
+                                 format!("Début à {at}"), at)
+                         }).collect())
                     } else {
                         let pl = playlist.borrow();
                         ("Playlist et chapitres", vec!["Playlist".into(), "Chapitres".into()],
-                         pl.items().iter().enumerate().map(|(i,it)| format!("{}{}. {}", if pl.current_index()==Some(i){"▶ "}else{"  "}, i+1, it.title)).collect())
+                         pl.items().iter().enumerate().map(|(i,it)| {
+                             let current = pl.current_index() == Some(i);
+                             panel_action(
+                                 format!("{}{}. {}", if current {"▶ "} else {"  "}, i+1, it.title),
+                                 it.title.clone(),
+                                 if current { "En cours de lecture".into() } else { String::new() },
+                                 if current { "En cours".into() } else { String::new() })
+                         }).collect())
                     }
                 }
                 2 => {
                     let q = quick.borrow();
+                    let animations = app.get_animations_enabled();
                     let items = match tab {
-                        0 => vec!["Thème : Sombre (bleu Pandia)".into(), format!("Animations : {}", if app.get_animations_enabled(){"activées"}else{"coupées"}), "Barre : flottante".into(), format!("Sidebar : droite {}", app.get_sidebar_w() as i32)],
-                        1 => vec![format!("Format d'image : {}", q.aspect_ratio.label()), format!("Rotation : {}°", q.rotation.degrees()), format!("Vitesse : {}×", q.speed()), format!("Luminosité : {}", q.brightness()), format!("Contraste : {}", q.contrast()), format!("Saturation : {}", q.saturation()), format!("Gamma : {}", q.gamma()), format!("Teinte : {}", q.hue()), "Réinitialiser l'image".into()],
-                        2 => vec![format!("Délai audio : {} s", q.audio_delay_secs()), "Délai audio +0,1 s".into(), "Délai audio −0,1 s".into(), format!("Volume : {} %", app.get_volume() as i32)],
-                        _ => vec![format!("Taille sous-titres : {} %", (q.sub_scale()*100.0) as i32), "Taille +10 %".into(), "Taille −10 %".into(), format!("Délai sous-titres : {} s", q.sub_delay_secs()), "Délai +0,1 s".into(), "Délai −0,1 s".into()],
+                        0 => vec![
+                            panel_value("Thème : Sombre (bleu Pandia)".into(),
+                                "Thème", "Sombre (bleu Pandia)".into(), 3),
+                            panel_row(
+                                format!("Animations : {}", if animations {"activées"} else {"coupées"}),
+                                "Animations".into(), String::new(),
+                                if animations { "activées".into() } else { "coupées".into() },
+                                2, true, animations, false, true),
+                            panel_value("Barre : flottante".into(),
+                                "Barre", "flottante".into(), 3),
+                            panel_value(
+                                format!("Sidebar : droite {}", app.get_sidebar_w() as i32),
+                                "Sidebar",
+                                format!("droite, {} pixels", app.get_sidebar_w() as i32), 4),
+                        ],
+                        1 => vec![
+                            panel_value(format!("Format d'image : {}", q.aspect_ratio.label()),
+                                "Format d'image", q.aspect_ratio.label().to_string(), 3),
+                            panel_value(format!("Rotation : {}°", q.rotation.degrees()),
+                                "Rotation", format!("{} degrés", q.rotation.degrees()), 3),
+                            panel_value(format!("Vitesse : {}×", q.speed()),
+                                "Vitesse", format!("{}×", q.speed()), 4),
+                            panel_value(format!("Luminosité : {}", q.brightness()),
+                                "Luminosité", format!("{}", q.brightness()), 4),
+                            panel_value(format!("Contraste : {}", q.contrast()),
+                                "Contraste", format!("{}", q.contrast()), 4),
+                            panel_value(format!("Saturation : {}", q.saturation()),
+                                "Saturation", format!("{}", q.saturation()), 4),
+                            panel_value(format!("Gamma : {}", q.gamma()),
+                                "Gamma", format!("{}", q.gamma()), 4),
+                            panel_value(format!("Teinte : {}", q.hue()),
+                                "Teinte", format!("{}", q.hue()), 4),
+                            panel_action("Réinitialiser l'image".into(),
+                                "Réinitialiser l'image".into(),
+                                String::new(), String::new()),
+                        ],
+                        2 => vec![
+                            panel_value(format!("Délai audio : {} s", q.audio_delay_secs()),
+                                "Délai audio", format!("{} secondes", q.audio_delay_secs()), 4),
+                            panel_action("Délai audio +0,1 s".into(),
+                                "Augmenter le délai audio de 0,1 seconde".into(),
+                                String::new(), String::new()),
+                            panel_action("Délai audio −0,1 s".into(),
+                                "Diminuer le délai audio de 0,1 seconde".into(),
+                                String::new(), String::new()),
+                            panel_value(format!("Volume : {} %", app.get_volume() as i32),
+                                "Volume", format!("{} %", app.get_volume() as i32), 4),
+                        ],
+                        _ => vec![
+                            panel_value(
+                                format!("Taille sous-titres : {} %", (q.sub_scale()*100.0) as i32),
+                                "Taille des sous-titres",
+                                format!("{} %", (q.sub_scale()*100.0) as i32), 4),
+                            panel_action("Taille +10 %".into(),
+                                "Augmenter la taille des sous-titres de 10 %".into(),
+                                String::new(), String::new()),
+                            panel_action("Taille −10 %".into(),
+                                "Diminuer la taille des sous-titres de 10 %".into(),
+                                String::new(), String::new()),
+                            panel_value(format!("Délai sous-titres : {} s", q.sub_delay_secs()),
+                                "Délai des sous-titres",
+                                format!("{} secondes", q.sub_delay_secs()), 4),
+                            panel_action("Délai +0,1 s".into(),
+                                "Augmenter le délai des sous-titres de 0,1 seconde".into(),
+                                String::new(), String::new()),
+                            panel_action("Délai −0,1 s".into(),
+                                "Diminuer le délai des sous-titres de 0,1 seconde".into(),
+                                String::new(), String::new()),
+                        ],
                     };
                     ("Réglages rapides", vec!["Mise en page".into(),"Vidéo".into(),"Audio".into(),"Sous-titres".into()], items)
                 }
                 3 => ("Historique", vec![],
-                      history.borrow().recents.iter()
-                          .map(|r| r.panel_label(pandia_neuf::history::now_unix()))
-                          .collect()),
+                      history.borrow().recents.iter().map(|r| {
+                          let label = r.panel_label(
+                              pandia_neuf::history::now_unix());
+                          let title = if r.title.is_empty() {
+                              r.path.clone()
+                          } else { r.title.clone() };
+                          panel_action(label.clone(), title, label,
+                                       format!("{:.0} %", r.progress() * 100.0))
+                      }).collect()),
                 4 => {
                     let pr = prefs.borrow();
                     let tabs: Vec<String> = pr.pages.iter().map(|pg| pg.title.to_string()).collect();
                     let page = &pr.pages[(tab.max(0) as usize).min(pr.pages.len()-1)];
                     let mut items = Vec::new();
                     for sec in &page.sections {
-                        items.push(format!("— {} —", sec.title));
+                        items.push(panel_header(sec.title));
                         for f in &sec.fields {
-                            let v = if let Some(b)=f.as_bool() { if b{"activé".into()}else{"coupé".into()} }
-                                else if let Some(c)=f.selected_choice_label() { c.to_string() }
-                                else if let Some(n)=f.as_number() { format!("{n}") }
-                                else if let Some(t)=f.as_text() { t.to_string() } else { String::new() };
-                            items.push(format!("{} : {}", f.label, v));
+                            use pandia_neuf::panels::SettingKind;
+                            let (v, kind, checkable, checked) = match &f.kind {
+                                SettingKind::Bool => {
+                                    let b = f.as_bool().unwrap_or(false);
+                                    (if b { "activé".into() } else { "coupé".into() },
+                                     2, true, b)
+                                }
+                                SettingKind::Choice(_) => (
+                                    f.selected_choice_label().unwrap_or_default().to_string(),
+                                    3, false, false),
+                                SettingKind::Number { unit, .. } => (
+                                    f.as_number().map(|n| {
+                                        if unit.is_empty() { format!("{n}") }
+                                        else { format!("{n} {unit}") }
+                                    }).unwrap_or_default(),
+                                    4, false, false),
+                                SettingKind::Text => (
+                                    f.as_text().unwrap_or_default().to_string(),
+                                    5, false, false),
+                            };
+                            // Aide + raison hors périmètre en
+                            // description : le clic reste possible
+                            // pour annoncer le refus honnêtement,
+                            // jamais une case morte sans explication.
+                            let mut description = f.help.unwrap_or_default().to_string();
+                            if let Some(reason) = f.scope.reason() {
+                                if !description.is_empty() {
+                                    description.push_str(" — ");
+                                }
+                                description.push_str(reason);
+                            }
+                            items.push(panel_row(
+                                format!("{} : {}", f.label, v),
+                                f.label.to_string(), description, v,
+                                kind, checkable, checked, false, true));
                         }
                     }
                     ("Réglages", tabs, items)
@@ -4379,7 +4558,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_history_mode(panel == 3);
             app.set_panel_title(title.into());
             app.set_panel_tabs(slint::ModelRc::new(slint::VecModel::from(tabs.into_iter().map(slint::SharedString::from).collect::<Vec<_>>())));
-            app.set_panel_items(slint::ModelRc::new(slint::VecModel::from(items.into_iter().map(slint::SharedString::from).collect::<Vec<_>>())));
+            app.set_panel_items(slint::ModelRc::new(slint::VecModel::from(items)));
         })
     };
     {
@@ -4471,6 +4650,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "interface.sidebar_width", 360.0) as f32;
             if current != width {
                 persist_sidebar_width(&app, &prefs_reset, width);
+                refresh();
+            } else {
+                app.set_sidebar_w(width);
+            }
+        });
+    }
+    {
+        // Curseur accessible de largeur de sidebar :
+        // mêmes bornes et même persistance que le glisser
+        // souris, pas de 10 px côté Narrator.
+        let weak = app.as_weak(); let prefs_width = prefs.clone();
+        let refresh = refresh_panel.clone();
+        app.on_sidebar_set_width(move |width| {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_panel() == 0 || !width.is_finite() { return; }
+            let width = pandia_neuf::layout::sidebar_width(width);
+            let current = pref_num(&prefs_width.borrow(),
+                "interface.sidebar_width", 360.0) as f32;
+            if current != width {
+                persist_sidebar_width(&app, &prefs_width, width);
                 refresh();
             } else {
                 app.set_sidebar_w(width);
@@ -8388,7 +8587,7 @@ mod tests {
         }
         let ui = include_str!("../ui/app.slint");
         let vol = ui.find("vol-touch := TouchArea").expect("volume");
-        let zone = &ui[vol..vol + 900.min(ui.len() - vol)];
+        let zone = &ui[vol..vol + 2400.min(ui.len() - vol)];
         assert!(zone.matches("root.pointer-activity();").count() >= 3,
             "drag volume sans pointer-activity");
         let shortcuts = include_str!("shortcuts.rs");
@@ -8652,7 +8851,7 @@ mod tests {
         // `changed mouse-x`, le drag reste sur `moved`.
         let ui = include_str!("../ui/app.slint");
         let debut = ui.find("seek-touch :=").expect("zone seek");
-        let zone = &ui[debut..debut + 3000.min(ui.len() - debut)];
+        let zone = &ui[debut..debut + 5200.min(ui.len() - debut)];
         assert!(zone.contains("changed mouse-x"), "survol libre seek absent");
         assert!(
             !zone.contains("PointerEventKind.move"),

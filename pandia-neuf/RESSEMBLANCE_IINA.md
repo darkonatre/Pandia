@@ -1093,3 +1093,18 @@ lecture :
   ≈ 78,8, annoncé **≈ 79 %**. Distribuable suivi
   séparément : environ 69 %, inchangé (morceau
   ressemblance).
+- 19 déc. 2026 soir, fenêtre musique animée suit la main
+  locale (déplacement manuel pendant les 240 ms détecté
+  position relue vs dernier rectangle posé, écart > 2 px
+  logiques, départ+arrivée décalés du même delta, taille
+  d'arrivée exacte gardée, lecture atomique, coordonnée
+  aberrante rejetée ; bord tiré non suivi en taille, snap
+  et boucle modale à valider à l'œil) : **≈ 79 %**,
+  arrondi prudent inchangé. Recalcul sans gonfler,
+  catégories précédentes (visuel 69,5, menus 87,5,
+  fonctions 95,375, animations 84, sidebars/réglages
+  75,25, musique/mini 75, lancement 58 ; total ≈ 78,8) :
+  gain plein estimé animations +2, non prouvé PC compté
+  à moitié, soit animations 85, total ≈ 78,9, annoncé
+  **≈ 79 %**. Distribuable suivi séparément : environ
+  69 %, inchangé (morceau ressemblance).

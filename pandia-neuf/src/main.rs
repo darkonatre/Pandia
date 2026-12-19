@@ -1262,23 +1262,38 @@ fn fit_window_to_video(
 /// la fenêtre exactement où et comme elle était, bordures
 /// constantes du système comprises.
 fn window_rect(app: &App) -> pandia_neuf::music_mode::WindowRect {
+    window_rect_known(app).unwrap_or_else(|| {
+        let scale = app.window().scale_factor().max(0.1);
+        let size = app.window().size();
+        pandia_neuf::music_mode::WindowRect::new(
+            0.0,
+            0.0,
+            size.width as f32 / scale,
+            size.height as f32 / scale,
+        )
+    })
+}
+
+/// Même rectangle, mais `None` si le système ne donne pas
+/// la position extérieure : lecture unique et atomique
+/// pour qui doit distinguer « fenêtre à l'origine » de
+/// « position inconnue » (détection de la main pendant un
+/// glissement : un repli à l'origine y ressemblerait à un
+/// déplacement géant et re-ciblerait à tort).
+fn window_rect_known(app: &App) -> Option<pandia_neuf::music_mode::WindowRect> {
     use slint::winit_030::WinitWindowAccessor;
     let scale = app.window().scale_factor().max(0.1);
     let size = app.window().size();
     let position = app
         .window()
         .with_winit_window(|w| w.outer_position().ok())
-        .flatten();
-    let (x, y) = match position {
-        Some(pos) => (pos.x as f32 / scale, pos.y as f32 / scale),
-        None => (0.0, 0.0),
-    };
-    pandia_neuf::music_mode::WindowRect::new(
-        x,
-        y,
+        .flatten()?;
+    Some(pandia_neuf::music_mode::WindowRect::new(
+        position.x as f32 / scale,
+        position.y as f32 / scale,
         size.width as f32 / scale,
         size.height as f32 / scale,
-    )
+    ))
 }
 
 /// Zone de travail de l'écran de la fenêtre (sans barre
@@ -1519,7 +1534,13 @@ fn cancel_window_animation() {
 /// pendant le trajet, rectangle exact et contraintes de la
 /// présentation posés à l'arrivée. Un nouveau glissement
 /// ou une pose instantanée le remplace depuis la position
-/// courante, jamais de saut arrière.
+/// courante, jamais de saut arrière. Déplacée à la main
+/// pendant le trajet (barre de titre tirée), la fenêtre
+/// suit la main : à chaque pas, la position relue est
+/// comparée au dernier rectangle posé et la trajectoire
+/// est re-ciblée du même delta (modèle pur
+/// `retarget_window_animation`), taille d'arrivée exacte
+/// gardée — la main n'est plus écrasée par l'arrivée.
 fn start_window_animation(
     app: &App,
     music: &Rc<RefCell<pandia_neuf::music_mode::MusicMode>>,
@@ -1533,6 +1554,13 @@ fn start_window_animation(
     let music = music.clone();
     let lock = lock.clone();
     let started = std::time::Instant::now();
+    // Trajectoire re-ciblable : départ/arrivée décalés si la
+    // main déplace la fenêtre pendant le trajet, dernier
+    // rectangle posé par nous pour distinguer la main de
+    // l'arrondi DPI (au départ, la fenêtre est à `from`).
+    let mut from = from;
+    let mut to = to;
+    let mut last_applied = from;
     WINDOW_ANIMATION.with(|anim| {
         let mut anim = anim.borrow_mut();
         anim.generation = anim.generation.wrapping_add(1);
@@ -1565,9 +1593,35 @@ fn start_window_animation(
                     apply_music_constraints(&app, &music, user_always_on_top);
                     return;
                 }
+                // Main sur la fenêtre pendant le trajet ?
+                // Position relue en une seule lecture
+                // atomique (`window_rect_known` : inconnue =
+                // aucun re-ciblage, jamais un repli à
+                // l'origine pris pour un déplacement géant).
+                // Re-ciblage du même delta : la fenêtre finit
+                // là où la main l'a mise, à la taille exacte
+                // prévue. Si la minuterie n'a pas tourné
+                // pendant un glisser système modal, le
+                // premier pas après relâchement voit le delta
+                // entier et pose l'arrivée décalée d'un coup
+                // (elapsed passé).
+                if let Some(actual) = window_rect_known(&app) {
+                    if let Some((new_from, new_to)) =
+                        pandia_neuf::music_mode::retarget_window_animation(
+                            last_applied,
+                            actual,
+                            from,
+                            to,
+                        )
+                    {
+                        from = new_from;
+                        to = new_to;
+                    }
+                }
                 let elapsed = started.elapsed().as_millis() as u64;
                 let rect = pandia_neuf::music_mode::animated_rect(from, to, elapsed);
                 place_window_rect(&app, &lock, rect);
+                last_applied = rect;
                 if elapsed >= pandia_neuf::music_mode::WINDOW_ANIM_MS {
                     // Arrivée exacte déjà posée ci-dessus
                     // (animated_rect rend `to`), contraintes
@@ -11705,6 +11759,11 @@ mod tests {
             // contraintes différées, poll suspendu pendant.
             "fn start_window_animation(",
             "pandia_neuf::music_mode::animated_rect(from, to, elapsed)",
+            // Déplacée à la main pendant le trajet : la
+            // trajectoire suit la main, jamais écrasée.
+            "pandia_neuf::music_mode::retarget_window_animation(",
+            "window_rect_known(&app)",
+            "last_applied = rect;",
             "pandia_neuf::music_mode::should_animate_window(",
             "app.get_animations_enabled()",
             "if !window_animation_running() {",

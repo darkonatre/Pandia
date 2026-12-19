@@ -48,6 +48,9 @@
 //!   système macOS du cadre n'étant pas écrite) ; le
 //!   glisser du bord, le recadrage externe et l'accueil
 //!   restent instantanés, réglage Animations coupé aussi ;
+//!   déplacée à la main pendant le trajet, la fenêtre suit
+//!   la main (arrivée décalée du même delta, taille exacte
+//!   de la présentation gardée) au lieu d'être ramenée ;
 //! - fermeture/arrêt/erreur : retour accueil, tout état
 //!   musique/mini oublié sauf la hauteur préférée (un
 //!   réglage), premier plan rendu au réglage utilisateur.
@@ -154,6 +157,56 @@ pub fn should_animate_window(
         || (from.y - to.y).abs() > 1.0
         || (from.w - to.w).abs() > 1.0
         || (from.h - to.h).abs() > 1.0
+}
+
+/// Tolérance (px logiques) entre le dernier rectangle posé
+/// par le glissement et celui relu au système : en dessous,
+/// c'est l'arrondi physique/logique (DPI), pas une main.
+/// Au-dessus, quelqu'un a déplacé la fenêtre pendant les
+/// 240 ms (barre de titre tirée, raccourci système) et sa
+/// main gagne sur la trajectoire.
+pub const WINDOW_ANIM_MANUAL_TOLERANCE: f32 = 2.0;
+
+/// Re-cible un glissement de fenêtre déplacé à la main :
+/// si la position relue s'écarte du dernier rectangle posé
+/// de plus que la tolérance d'arrondi, départ et arrivée
+/// sont décalés du même delta — la fenêtre finit à la
+/// taille exacte de la présentation, mais là où la main
+/// l'a mise, au lieu d'être ramenée à l'arrivée prévue.
+/// La taille relue ne compte pas : un bord tiré pendant le
+/// trajet ne change pas la taille d'arrivée (carré 300,
+/// dépliée, mini, retour exact), seule la position suit.
+/// `None` = rien à re-cibler (arrondi seul, ou position
+/// relue aberrante : on ne déplace jamais sur une lecture
+/// non finie ni hors de la plage assainie des coordonnées,
+/// sinon un delta géant téléporterait la fenêtre au bord
+/// du clamp au lieu de suivre une main).
+pub fn retarget_window_animation(
+    last_applied: WindowRect,
+    actual: WindowRect,
+    from: WindowRect,
+    to: WindowRect,
+) -> Option<(WindowRect, WindowRect)> {
+    if !actual.x.is_finite()
+        || !actual.y.is_finite()
+        || actual.x.abs() > 16_384.0
+        || actual.y.abs() > 16_384.0
+    {
+        return None;
+    }
+    let last = last_applied.sanitized();
+    let dx = actual.x - last.x;
+    let dy = actual.y - last.y;
+    if dx.abs() <= WINDOW_ANIM_MANUAL_TOLERANCE
+        && dy.abs() <= WINDOW_ANIM_MANUAL_TOLERANCE
+    {
+        return None;
+    }
+    let shift = |r: WindowRect| {
+        let r = r.sanitized();
+        WindowRect::new(r.x + dx, r.y + dy, r.w, r.h).sanitized()
+    };
+    Some((shift(from), shift(to)))
 }
 
 /// Hauteur préférée assainie : non finie = défaut 300,
@@ -2349,6 +2402,78 @@ mod tests {
         assert!(!should_animate_window(FILM, square, true, false, false, false, true));
         // Déjà à destination : aucun mouvement inventé.
         assert!(!should_animate_window(square, square, true, false, false, false, false));
+    }
+
+    #[test]
+    fn glissement_deplace_a_la_main_suit_la_main() {
+        // Entrée musique : film -> carré bas-droite. À
+        // mi-trajet, la main tire la fenêtre de (-400, -150) :
+        // départ et arrivée décalés du même delta, arrivée
+        // toujours le carré exact 300×300, mais là où la
+        // main l'a mise au lieu du coin prévu.
+        let square = WindowRect::new(1604.0, 724.0, 300.0, 300.0);
+        let mid = animated_rect(FILM, square, WINDOW_ANIM_MS / 2);
+        let grabbed = WindowRect::new(mid.x - 400.0, mid.y - 150.0, mid.w, mid.h);
+        let (from, to) = retarget_window_animation(mid, grabbed, FILM, square)
+            .expect("déplacement franc re-ciblé");
+        assert_eq!(to, WindowRect::new(1204.0, 574.0, 300.0, 300.0));
+        assert_eq!((from.x, from.y), (FILM.x - 400.0, FILM.y - 150.0));
+        assert_eq!((from.w, from.h), (FILM.w, FILM.h));
+        // La trajectoire re-ciblée finit exactement sur
+        // l'arrivée décalée, sans saut arrière à mi-trajet :
+        // le pas suivant est le pas prévu, décalé du delta.
+        assert_eq!(animated_rect(from, to, WINDOW_ANIM_MS), to);
+        let step = animated_rect(from, to, WINDOW_ANIM_MS / 2);
+        assert_eq!((step.x, step.y), (grabbed.x, grabbed.y));
+        // Deuxième tirage dans le même trajet : les deltas
+        // s'accumulent, la main gagne toujours.
+        let grabbed2 = WindowRect::new(step.x + 60.0, step.y + 30.0, step.w, step.h);
+        let (_, to2) = retarget_window_animation(step, grabbed2, from, to)
+            .expect("second déplacement re-ciblé");
+        assert_eq!(to2, WindowRect::new(1264.0, 604.0, 300.0, 300.0));
+    }
+
+    #[test]
+    fn glissement_arrondi_et_lecture_aberrante_sans_reciblage() {
+        let square = WindowRect::new(1604.0, 724.0, 300.0, 300.0);
+        let mid = animated_rect(FILM, square, WINDOW_ANIM_MS / 2);
+        // Arrondi DPI seul (≤ tolérance, bornes incluses) :
+        // trajectoire inchangée, aucun re-ciblage.
+        for (dx, dy) in [(0.0, 0.0), (1.5, -2.0), (-2.0, 2.0)] {
+            let actual = WindowRect::new(mid.x + dx, mid.y + dy, mid.w, mid.h);
+            assert_eq!(
+                retarget_window_animation(mid, actual, FILM, square),
+                None,
+                "dx {dx} dy {dy}"
+            );
+        }
+        // Bord tiré sans déplacer l'origine (taille seule) :
+        // la taille d'arrivée exacte n'est pas négociable
+        // pendant le trajet, aucun re-ciblage.
+        let resized = WindowRect::new(mid.x, mid.y, mid.w + 300.0, mid.h - 100.0);
+        assert_eq!(retarget_window_animation(mid, resized, FILM, square), None);
+        // Position relue aberrante : jamais de déplacement
+        // sur une lecture non finie.
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let actual = WindowRect::new(bad, mid.y, mid.w, mid.h);
+            assert_eq!(retarget_window_animation(mid, actual, FILM, square), None);
+            let actual = WindowRect::new(mid.x, bad, mid.w, mid.h);
+            assert_eq!(retarget_window_animation(mid, actual, FILM, square), None);
+        }
+        // Position relue finie mais aberrante (bug système,
+        // 1e6) : rejetée, pas de téléportation au clamp.
+        for bad in [1_000_000.0, -1_000_000.0, 16_385.0] {
+            let actual = WindowRect::new(bad, mid.y, mid.w, mid.h);
+            assert_eq!(retarget_window_animation(mid, actual, FILM, square), None);
+            let actual = WindowRect::new(mid.x, bad, mid.w, mid.h);
+            assert_eq!(retarget_window_animation(mid, actual, FILM, square), None);
+        }
+        // Déplacement sur un seul axe franc : re-ciblé,
+        // l'autre axe intact.
+        let actual = WindowRect::new(mid.x, mid.y - 500.0, mid.w, mid.h);
+        let (_, to) = retarget_window_animation(mid, actual, FILM, square)
+            .expect("axe unique re-ciblé");
+        assert_eq!(to, WindowRect::new(square.x, square.y - 500.0, 300.0, 300.0));
     }
 
     #[test]

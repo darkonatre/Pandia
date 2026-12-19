@@ -4028,13 +4028,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.on_open_file(move || {
             // Sélection multiple façon IINA : le premier joue,
             // les autres attendent dans la playlist.
+            // Listes comprises : choisir un .m3u/.pls le
+            // déplie en ses médias, comme au lancement et
+            // au dépôt (expand_playlist_items).
+            let mut extensions: Vec<&str> =
+                pandia_neuf::launch::MEDIA_EXTENSIONS.to_vec();
+            extensions.extend(pandia_neuf::launch::PLAYLIST_EXTENSIONS);
             if let Some(paths) = rfd::FileDialog::new()
-                .add_filter("Médias", pandia_neuf::launch::MEDIA_EXTENSIONS)
+                .add_filter("Médias", &extensions)
                 .pick_files()
             {
-                let items = pandia_neuf::launch::launch_items(
-                    paths.iter().map(|p| p.to_string_lossy().into_owned()),
-                );
+                let (expanded, _ignored) =
+                    pandia_neuf::launch::expand_playlist_items(
+                        paths.iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+                        |item| std::path::Path::new(item).is_file(),
+                    );
+                let items = pandia_neuf::launch::launch_items(expanded);
                 if let Some((first, rest)) = pandia_neuf::launch::split_first(items) {
                     open_path(std::path::PathBuf::from(first));
                     queue_items(rest);
@@ -5049,7 +5058,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let serialized = prefs.borrow().serialize();
                 let content=format!("# Export Pandia neuf\n{}\n# Historique\n{}", serialized,
                     std::fs::read_to_string(pandia_neuf::history::History::file()).unwrap_or_default());
-                match std::fs::write(dir.join("pandia-neuf-export.txt"),content) {
+                match pandia_neuf::atomic_write::write_atomic(
+                    &dir.join("pandia-neuf-export.txt"), content.as_bytes()) {
                     Ok(())=> if let Some(app)=weak.upgrade(){ app.set_notice("Export écrit dans le dossier choisi".into()); },
                     Err(e)=> if let Some(app)=weak.upgrade(){ app.set_notice(format!("Export impossible : {e}").into()); },
                 }
@@ -5874,7 +5884,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         {
                             let content = pandia_neuf::actions::playlist_m3u(
                                 paths.iter().map(String::as_str));
-                            match std::fs::write(&dest, content) {
+                            // Atomique : un crash pendant la
+                            // sauvegarde ne tronque pas la
+                            // playlist déjà présente à cette
+                            // destination.
+                            match pandia_neuf::atomic_write::write_atomic(
+                                &dest, content.as_bytes()) {
                                 Ok(()) => app.set_notice(format!(
                                     "Liste sauvegardée : {}", dest.display()).into()),
                                 Err(e) => app.set_notice(
@@ -8305,6 +8320,32 @@ mod tests {
         let startup = main.find("_startup_launch_timer")
             .expect("lancement différé");
         assert!(settled < startup, "drapeau posé après le lancement différé");
+    }
+
+    #[test]
+    fn listes_ouvrables_et_sauvegardes_atomiques_cablees() {
+        // La boucle playlist doit rester fermée : le dialogue
+        // Ouvrir propose les listes et les déplie, et les
+        // deux dernières écritures directes (export,
+        // sauvegarde .m3u) passent par l'écriture atomique
+        // partagée, jamais un fs::write tronquant.
+        let main = include_str!("main.rs");
+        for requis in [
+            concat!("pandia_neuf::launch::PLAYLIST_", "EXTENSIONS"),
+            concat!("pandia_neuf::launch::expand_playlist_", "items"),
+            concat!("pandia_neuf::atomic_write::write_", "atomic(\n                    &dir.join(\"pandia-neuf-export.txt\")"),
+            concat!("pandia_neuf::atomic_write::write_", "atomic(\n                                &dest, content.as_bytes())"),
+        ] {
+            assert!(main.contains(requis), "câblage liste disparu : {requis}");
+        }
+        assert!(
+            !main.contains(concat!("std::fs::write(&", "dest")),
+            "sauvegarde playlist redevenue écriture directe",
+        );
+        assert!(
+            !main.contains(concat!("std::fs::write(dir.", "join")),
+            "export redevenu écriture directe",
+        );
     }
 
     #[test]

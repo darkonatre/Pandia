@@ -725,3 +725,15 @@ lecture :
   **≈ 74 %**, arrondi prudent inchangé (distribuable,
   pas un écran IINA). Distribuable suivi séparément :
   environ 60 % → 61 %.
+- 19 déc. 2026 nuit, playlists locales ouvrables
+  (`.m3u`/`.m3u8`/`.pls` dépliées au lancement, au dépôt
+  et au dialogue Ouvrir ; relatifs résolus, encodages
+  anciens, anti-cycle borné ; export et sauvegarde
+  playlist en écriture atomique) : **≈ 74 %**, arrondi
+  prudent inchangé. Recalcul : fonctions 93,25, gain
+  plein estimé +0,5 (rouvrir la playlist enregistrée,
+  boucle cassée avant ; titres EXTINF et entrées
+  absentes grisées toujours absents), non prouvé PC
+  compté à moitié, soit fonctions +0,25 (93,25 → 93,5,
+  +0,05 au total ≈ 74,5). Distribuable suivi
+  séparément : environ 61 % → 62 %.

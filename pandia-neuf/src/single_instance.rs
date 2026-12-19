@@ -122,7 +122,11 @@ pub fn extract_new_window_bypass(args: Vec<String>) -> (bool, Vec<String>) {
 /// dossier courant peut différer, ils désigneraient sinon
 /// un autre fichier. `exists` est injecté pour tester sans
 /// disque ; l'existence est vérifiée avant la borne 500,
-/// comme au lancement actuel.
+/// comme au lancement actuel. Une liste locale
+/// (`.m3u`/`.m3u8`/`.pls`) existante est dépliée en ses
+/// médias à sa place : double-cliquer la playlist que
+/// Pandia vient d'enregistrer doit la rouvrir, pas être
+/// écarté comme non-média.
 pub fn validated_launch_items(
     items: Vec<String>,
     cwd: Option<&Path>,
@@ -133,18 +137,27 @@ pub fn validated_launch_items(
         let clean = item.trim().trim_matches('"').trim().to_string();
         if launch::is_stream_url(&clean) {
             kept.push(clean);
-        } else if exists(&clean) {
-            let path = Path::new(&clean);
-            if path.is_absolute() {
-                kept.push(clean);
-            } else if let Some(cwd) = cwd {
-                kept.push(cwd.join(path).to_string_lossy().into_owned());
-            } else {
-                kept.push(clean);
-            }
+            continue;
+        }
+        // Absolutiser AVANT le test d'existence : tester le
+        // chemin relatif brut le résolvait depuis le dossier
+        // courant du processus, pas depuis `cwd` — un
+        // fichier relatif valide était écarté dès que les
+        // deux différaient.
+        let path = Path::new(&clean);
+        let candidate = if path.is_absolute() {
+            clean
+        } else if let Some(cwd) = cwd {
+            cwd.join(path).to_string_lossy().into_owned()
+        } else {
+            clean
+        };
+        if exists(&candidate) {
+            kept.push(candidate);
         }
     }
-    launch::launch_items(kept)
+    let (expanded, _ignored) = launch::expand_playlist_items(kept, exists);
+    launch::launch_items(expanded)
 }
 
 /// Encode une demande bornée pour le canal. `None` si un
@@ -1543,7 +1556,8 @@ mod tests {
                 "EP1.MKV".into(),
             ],
             Some(&cwd),
-            |item| item != "absent.mkv",
+            // L'existence reçoit le chemin absolutisé.
+            |item| !item.ends_with("absent.mkv"),
         );
         // Relatif rendu absolu, doublon de casse écarté,
         // non-média/absent/option écartés, flux gardé.
@@ -1555,6 +1569,32 @@ mod tests {
                 "https://exemple.test/flux".into(),
             ]
         );
+    }
+
+    #[test]
+    fn playlist_transmise_depliee_en_medias() {
+        // Double-clic sur un .m3u (association Windows) ou
+        // transmission à l'instance en cours : la liste se
+        // déplie à sa place, chemins relatifs résolus
+        // depuis son dossier, absent écarté.
+        let dir = std::env::temp_dir().join(format!(
+            "pandia-neuf-playlist-transmise-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ep1.mkv"), b"x").unwrap();
+        std::fs::write(dir.join("ep2.mkv"), b"x").unwrap();
+        std::fs::write(dir.join("liste.m3u"),
+            "#EXTM3U\nep1.mkv\nabsent.mkv\nep2.mkv\n").unwrap();
+        let items = validated_launch_items(
+            vec!["liste.m3u".into()],
+            Some(&dir),
+            |item| Path::new(item).is_file(),
+        );
+        assert_eq!(items, vec![
+            dir.join("ep1.mkv").to_string_lossy().into_owned(),
+            dir.join("ep2.mkv").to_string_lossy().into_owned(),
+        ]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

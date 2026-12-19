@@ -35,6 +35,337 @@ pub fn is_media_path(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Listes de lecture locales ouvrables : celles que Pandia
+/// enregistre (`.m3u`) et celles qu'il s'enregistre pour
+/// ouvrir sous Windows (`.m3u`, `.m3u8`, `.pls`, voir
+/// install.rs). Une adresse réseau `.m3u8` reste un flux
+/// HLS lu par libmpv, jamais une liste à déplier ici.
+pub const PLAYLIST_EXTENSIONS: &[&str] = &["m3u", "m3u8", "pls"];
+
+pub fn is_playlist_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| PLAYLIST_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+/// Bornes de dépliage d'une liste : taille du fichier,
+/// profondeur d'imbrication (une liste dans une liste) et
+/// nombre d'entrées collectées. Au-delà, les entrées sont
+/// comptées ignorées, jamais lues sans fin ni en silence.
+pub const MAX_PLAYLIST_BYTES: u64 = 2 * 1024 * 1024;
+pub const MAX_PLAYLIST_DEPTH: usize = 3;
+const MAX_PLAYLIST_COLLECTED: usize = 5000;
+
+/// Entrées brutes d'une liste, dans l'ordre du fichier.
+/// M3U/M3U8 : une entrée par ligne, `#…` (dont `#EXTINF`)
+/// ignoré. PLS : `FileN=…` trié par N croissant, les
+/// autres clés (`TitleN`, `LengthN`, en-tête) ignorées.
+pub fn parse_playlist_entries(content: &str, is_pls: bool) -> Vec<String> {
+    if is_pls {
+        let mut numbered: Vec<(u64, usize, String)> = Vec::new();
+        for (index, line) in content.lines().enumerate() {
+            let Some((key, value)) = line.split_once('=') else { continue };
+            let key = key.trim().to_ascii_lowercase();
+            let Some(number) = key.strip_prefix("file")
+                .and_then(|n| n.parse::<u64>().ok()) else { continue };
+            let value = value.trim().trim_matches('"').trim();
+            if !value.is_empty() {
+                numbered.push((number, index, value.to_string()));
+            }
+        }
+        numbered.sort_by_key(|(number, index, _)| (*number, *index));
+        return numbered.into_iter().map(|(_, _, value)| value).collect();
+    }
+    content.lines()
+        .map(|line| line.trim().trim_matches('"').trim())
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| line.to_string())
+        .collect()
+}
+
+/// Décode le contenu d'une liste : UTF-8 (BOM ou non),
+/// UTF-16 avec BOM (listes exportées par d'anciens lecteurs
+/// Windows), sinon Windows-1252 — le `.m3u` historique,
+/// dont les accents français ne sont pas de l'UTF-8 valide
+/// et deviendraient des chemins introuvables en perteux.
+fn decode_playlist_bytes(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(rest).into_owned();
+    }
+    for (bom, little_endian) in [([0xFF, 0xFE], true), ([0xFE, 0xFF], false)] {
+        if let Some(rest) = bytes.strip_prefix(&bom) {
+            let units: Vec<u16> = rest.chunks_exact(2)
+                .map(|pair| if little_endian {
+                    u16::from_le_bytes([pair[0], pair[1]])
+                } else {
+                    u16::from_be_bytes([pair[0], pair[1]])
+                })
+                .collect();
+            return String::from_utf16_lossy(&units);
+        }
+    }
+    // UTF-16 sans BOM (exports anciens) : des octets nuls
+    // sur presque tous les octets de poids fort d'un côté
+    // seulement — impossible dans un .m3u Windows-1252.
+    if bytes.len() >= 4 {
+        let pairs = bytes.chunks_exact(2).take(256);
+        let (mut total, mut zero_high_le, mut zero_high_be) = (0usize, 0usize, 0usize);
+        for pair in pairs {
+            total += 1;
+            if pair[1] == 0 && pair[0] != 0 { zero_high_le += 1; }
+            if pair[0] == 0 && pair[1] != 0 { zero_high_be += 1; }
+        }
+        let little_endian = if zero_high_le * 10 >= total * 9 {
+            Some(true)
+        } else if zero_high_be * 10 >= total * 9 {
+            Some(false)
+        } else {
+            None
+        };
+        if let Some(little_endian) = little_endian {
+            let units: Vec<u16> = bytes.chunks_exact(2)
+                .map(|pair| if little_endian {
+                    u16::from_le_bytes([pair[0], pair[1]])
+                } else {
+                    u16::from_be_bytes([pair[0], pair[1]])
+                })
+                .collect();
+            return String::from_utf16_lossy(&units);
+        }
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_string(),
+        Err(_) => bytes.iter().map(|&byte| windows_1252_char(byte)).collect(),
+    }
+}
+
+/// Windows-1252 : ASCII et Latin-1 tels quels, plage
+/// 0x80–0x9F selon la table Microsoft (les cinq octets non
+/// définis gardent leur point de code, convention WHATWG).
+fn windows_1252_char(byte: u8) -> char {
+    const HIGH: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡',
+        'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž', '\u{8F}',
+        '\u{90}', '‘', '’', '“', '”', '•', '–', '—',
+        '˜', '™', 'š', '›', 'œ', '\u{9D}', 'ž', 'Ÿ',
+    ];
+    match byte {
+        0x80..=0x9F => HIGH[(byte - 0x80) as usize],
+        _ => byte as char,
+    }
+}
+
+/// Pourcentage-décode une URI `file://` (octets UTF-8) ;
+/// un `%` non suivi de deux chiffres hexadécimaux reste
+/// littéral plutôt que de faire échouer toute l'entrée.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let decoded = if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+            match (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                (Some(hi), Some(lo)) => Some(hi * 16 + lo),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        match decoded {
+            Some(byte) => { out.push(byte); i += 3; }
+            None => { out.push(bytes[i]); i += 1; }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Résout une entrée de liste : adresse de flux telle
+/// quelle, URI `file://` convertie en chemin, chemin
+/// absolu tel quel, chemin relatif joint au dossier de la
+/// liste (jamais au dossier courant, qui peut différer).
+/// Tout autre schéma (`ftp://`, `javascript:`…) est refusé.
+fn resolve_playlist_entry(entry: &str, base_dir: &std::path::Path) -> Option<String> {
+    let entry = entry.trim();
+    if entry.is_empty() {
+        return None;
+    }
+    if is_stream_url(entry) {
+        return Some(entry.to_string());
+    }
+    let lower = entry.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("file://") {
+        let rest = &entry[entry.len() - rest.len()..];
+        // `file://serveur/partage/…` : hôte réseau, chemin
+        // UNC Windows ; `file:///…`, `file://localhost/…`,
+        // et les formes non standard `file://C:/…` /
+        // `file://./…` produites par d'anciens outils sont
+        // locaux, jamais des UNC.
+        let host = rest.split('/').next().unwrap_or("");
+        let local_host = host == "."
+            || (host.len() == 2 && host.as_bytes()[1] == b':'
+                && host.as_bytes()[0].is_ascii_alphabetic());
+        if local_host {
+            let path = percent_decode(rest);
+            return if path.is_empty() { None } else { Some(path) };
+        }
+        if !rest.starts_with('/') && !rest.to_ascii_lowercase().starts_with("localhost/") {
+            let unc = percent_decode(rest).replace('/', "\\");
+            return Some(format!("\\\\{unc}"));
+        }
+        let local = if rest.to_ascii_lowercase().starts_with("localhost/") {
+            &rest["localhost".len()..]
+        } else {
+            rest
+        };
+        let path = percent_decode(local);
+        // `file:///C:/films` : le slash avant la lettre de
+        // lecteur n'appartient pas au chemin Windows.
+        let bytes = path.as_bytes();
+        let path = if bytes.len() >= 3 && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic() && bytes[2] == b':' {
+            path[1..].to_string()
+        } else {
+            path
+        };
+        return if path.is_empty() { None } else { Some(path) };
+    }
+    // Schéma étranger : `mot:` (avec ou sans `//`) hors
+    // lettre de lecteur Windows seule (`C:\…`, `C:/…`).
+    // Un chemin relatif ne contient pas de `:` avant son
+    // premier séparateur sous Windows.
+    let has_scheme = entry.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.len() > 1
+            && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            && scheme.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    });
+    if has_scheme {
+        return None;
+    }
+    // `C:ep1.mkv` : relatif au dossier courant du lecteur
+    // C: sous Windows, inconnu ici. Le dossier de la liste
+    // est la seule résolution sensée si c'est le même
+    // lecteur ; sinon l'entrée reste telle quelle et le
+    // test d'existence tranchera.
+    let bytes = entry.as_bytes();
+    if bytes.len() > 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic()
+        && bytes[2] != b'/' && bytes[2] != b'\\'
+    {
+        let base = base_dir.to_string_lossy();
+        let base_bytes = base.as_bytes();
+        if base_bytes.len() >= 2 && base_bytes[1] == b':'
+            && base_bytes[0].eq_ignore_ascii_case(&bytes[0])
+        {
+            return Some(base_dir.join(&entry[2..])
+                .to_string_lossy().into_owned());
+        }
+        return Some(entry.to_string());
+    }
+    let path = std::path::Path::new(entry);
+    if path.is_absolute()
+        || (entry.len() >= 2 && entry.as_bytes()[1] == b':'
+            && entry.as_bytes()[0].is_ascii_alphabetic())
+        || entry.starts_with("\\\\")
+    {
+        Some(entry.to_string())
+    } else {
+        Some(base_dir.join(path).to_string_lossy().into_owned())
+    }
+}
+
+/// Déplie les listes locales d'une sélection (lancement,
+/// dépôt, dialogue Ouvrir) en leurs médias, à leur place
+/// dans l'ordre ; les autres éléments passent tels quels
+/// (leur filtrage reste celui de l'appelant et de
+/// `launch_items`, comme avant ce dépliage).
+/// Entrées écartées — fichier absent, non-média, schéma
+/// refusé, liste illisible/trop grosse, cycle ou
+/// imbrication trop profonde, surplus — comptées dans le
+/// second élément, jamais silencieuses. `exists` est
+/// injecté comme dans la validation de lancement. Le tri
+/// final (doublons, borne 500) reste `launch_items`.
+pub fn expand_playlist_items(
+    items: Vec<String>,
+    exists: impl Fn(&str) -> bool,
+) -> (Vec<String>, usize) {
+    let mut out: Vec<String> = Vec::new();
+    let mut ignored = 0usize;
+    let mut visited: HashSet<String> = HashSet::new();
+    for item in items {
+        if !is_stream_url(&item) && is_playlist_path(std::path::Path::new(&item)) {
+            expand_playlist_file(
+                &item, 0, &exists, &mut visited, &mut out, &mut ignored);
+        } else if out.len() < MAX_PLAYLIST_COLLECTED {
+            out.push(item);
+        } else {
+            ignored += 1;
+        }
+    }
+    (out, ignored)
+}
+
+fn expand_playlist_file(
+    path: &str,
+    depth: usize,
+    exists: &impl Fn(&str) -> bool,
+    visited: &mut HashSet<String>,
+    out: &mut Vec<String>,
+    ignored: &mut usize,
+) {
+    // Cycle (liste qui se contient, directement ou non) :
+    // chaque liste ne se déplie qu'une fois par sélection.
+    // Clé canonique : `sous/../liste.m3u` et `liste.m3u`
+    // désignent le même fichier malgré des chaînes
+    // différentes ; repli sur la clé de doublon si le
+    // fichier a disparu entre-temps.
+    let visit_key = std::fs::canonicalize(path)
+        .map(|canonical| dedup_key(&canonical.to_string_lossy()))
+        .unwrap_or_else(|_| dedup_key(path));
+    if depth > MAX_PLAYLIST_DEPTH || !visited.insert(visit_key) {
+        *ignored += 1;
+        return;
+    }
+    let file = std::path::Path::new(path);
+    let content = std::fs::metadata(file).ok()
+        .filter(|meta| meta.is_file() && meta.len() <= MAX_PLAYLIST_BYTES)
+        .and_then(|_| std::fs::read(file).ok());
+    let Some(content) = content else {
+        *ignored += 1;
+        return;
+    };
+    let is_pls = file.extension().and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("pls"));
+    let base_dir = file.parent().unwrap_or_else(|| std::path::Path::new(""));
+    for entry in parse_playlist_entries(&decode_playlist_bytes(&content), is_pls) {
+        let Some(resolved) = resolve_playlist_entry(&entry, base_dir) else {
+            *ignored += 1;
+            continue;
+        };
+        if is_stream_url(&resolved) {
+            push_collected(resolved, out, ignored);
+        } else if is_playlist_path(std::path::Path::new(&resolved)) {
+            expand_playlist_file(
+                &resolved, depth + 1, exists, visited, out, ignored);
+        } else if is_media_path(std::path::Path::new(&resolved))
+            && exists(&resolved)
+        {
+            push_collected(resolved, out, ignored);
+        } else {
+            *ignored += 1;
+        }
+    }
+}
+
+fn push_collected(item: String, out: &mut Vec<String>, ignored: &mut usize) {
+    if out.len() < MAX_PLAYLIST_COLLECTED {
+        out.push(item);
+    } else {
+        *ignored += 1;
+    }
+}
+
 /// Trie les arguments de lancement : garde, dans l'ordre, les
 /// médias locaux et les adresses réseau ; écarte les options
 /// (`-…`), les vides et les doublons (première occurrence
@@ -275,6 +606,17 @@ pub fn expand_dropped_path(
             .unwrap_or(false);
         if hidden {
             return (Vec::new(), 1);
+        }
+        // Liste déposée directement : dépliée en ses médias
+        // (entrées absentes/non-médias comptées ignorées).
+        // Une liste dans un dossier déposé reste ignorée :
+        // les médias du dossier sont déjà collectés, la
+        // déplier doublerait la file.
+        if is_playlist_path(path) {
+            return expand_playlist_items(
+                vec![path.to_string_lossy().into_owned()],
+                |item| std::path::Path::new(item).is_file(),
+            );
         }
         return (vec![path.to_string_lossy().into_owned()], 0);
     }
@@ -532,5 +874,162 @@ mod tests {
         ] {
             assert!(state.blocks_drop(), "{state:?}");
         }
+    }
+
+    #[test]
+    fn liste_m3u_entrees_dans_l_ordre() {
+        let content = "#EXTM3U\r\n#EXTINF:120,Premier\r\n\
+            ep1.mkv\r\n\r\n\"D:/Films/ep 2.mp4\"\n\
+            https://exemple.test/flux.m3u8\n# commentaire\n";
+        assert_eq!(
+            parse_playlist_entries(content, false),
+            v(&["ep1.mkv", "D:/Films/ep 2.mp4",
+                "https://exemple.test/flux.m3u8"]),
+        );
+    }
+
+    #[test]
+    fn liste_pls_triee_par_numero() {
+        let content = "[playlist]\nFile2=ep2.mkv\nTitle2=Deux\n\
+            file10=ep10.mkv\nFile1=ep1.mkv\nLength1=60\n\
+            NumberOfEntries=3\nVersion=2\n";
+        assert_eq!(
+            parse_playlist_entries(content, true),
+            v(&["ep1.mkv", "ep2.mkv", "ep10.mkv"]),
+        );
+    }
+
+    #[test]
+    fn liste_encodages_anciens() {
+        // Windows-1252 : « été » et apostrophe typographique
+        // ne sont pas de l'UTF-8 valide.
+        let cp1252: &[u8] = b"#EXTM3U\nl\x92\xe9t\xe9.mkv\n";
+        assert_eq!(decode_playlist_bytes(cp1252), "#EXTM3U\nl’\u{e9}t\u{e9}.mkv\n");
+        // UTF-8 avec BOM et UTF-16LE avec BOM.
+        assert_eq!(decode_playlist_bytes(b"\xEF\xBB\xBFep1.mkv"), "ep1.mkv");
+        let utf16: Vec<u8> = [0xFF, 0xFE].into_iter()
+            .chain("été.mkv".encode_utf16()
+                .flat_map(|unit| unit.to_le_bytes()))
+            .collect();
+        assert_eq!(decode_playlist_bytes(&utf16), "été.mkv");
+        // UTF-8 sans BOM intact.
+        assert_eq!(decode_playlist_bytes("été.mkv".as_bytes()), "été.mkv");
+        // UTF-16LE sans BOM reconnu à ses octets nuls.
+        let utf16_sans_bom: Vec<u8> = "ep1.mkv\n".encode_utf16()
+            .flat_map(|unit| unit.to_le_bytes()).collect();
+        assert_eq!(decode_playlist_bytes(&utf16_sans_bom), "ep1.mkv\n");
+    }
+
+    #[test]
+    fn liste_resolution_entrees() {
+        let base = std::path::Path::new("/films/saison");
+        assert_eq!(
+            resolve_playlist_entry("ep1.mkv", base).unwrap(),
+            base.join("ep1.mkv").to_string_lossy(),
+        );
+        assert_eq!(
+            resolve_playlist_entry("../ep0.mkv", base).unwrap(),
+            base.join("../ep0.mkv").to_string_lossy(),
+        );
+        assert_eq!(
+            resolve_playlist_entry("D:\\Films\\ep2.mkv", base).unwrap(),
+            "D:\\Films\\ep2.mkv",
+        );
+        assert_eq!(
+            resolve_playlist_entry("file:///D:/Mes%20Films/%C3%A9t%C3%A9.mkv", base)
+                .unwrap(),
+            "D:/Mes Films/été.mkv",
+        );
+        assert_eq!(
+            resolve_playlist_entry("file://localhost/films/ep1.mkv", base).unwrap(),
+            "/films/ep1.mkv",
+        );
+        assert_eq!(
+            resolve_playlist_entry("file://serveur/partage/ep1.mkv", base).unwrap(),
+            "\\\\serveur\\partage\\ep1.mkv",
+        );
+        // Forme non standard à deux slashs : locale, pas UNC.
+        assert_eq!(
+            resolve_playlist_entry("file://D:/Films/ep1.mkv", base).unwrap(),
+            "D:/Films/ep1.mkv",
+        );
+        // Relatif à un lecteur, même lecteur que la liste :
+        // résolu depuis le dossier de la liste.
+        let resolved = resolve_playlist_entry(
+            "D:ep1.mkv", std::path::Path::new("D:\\Films")).unwrap();
+        assert!(resolved.starts_with("D:\\Films"), "{resolved}");
+        assert!(resolved.ends_with("ep1.mkv"), "{resolved}");
+        assert_eq!(
+            resolve_playlist_entry("https://exemple.test/a.m3u8", base).unwrap(),
+            "https://exemple.test/a.m3u8",
+        );
+        // Schémas étrangers refusés, jamais passés à libmpv.
+        assert_eq!(resolve_playlist_entry("ftp://exemple.test/a.mkv", base), None);
+        assert_eq!(resolve_playlist_entry("javascript:alert(1)", base), None);
+        assert_eq!(resolve_playlist_entry("  ", base), None);
+    }
+
+    #[test]
+    fn liste_depliee_cycle_et_absents_comptes() {
+        let dir = std::env::temp_dir().join(format!(
+            "pandia-neuf-playlist-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sous")).unwrap();
+        for name in ["ep1.mkv", "ep2.mp4", "sous/ep3.mkv"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        // Liste imbriquée + auto-référence (cycle) + absent
+        // + non-média + flux : seuls les vrais médias et le
+        // flux sortent, dans l'ordre, le reste est compté.
+        std::fs::write(dir.join("sous/suite.m3u"),
+            "#EXTM3U\nep3.mkv\n../liste.m3u\n").unwrap();
+        std::fs::write(dir.join("liste.m3u"), concat!(
+            "#EXTM3U\n#EXTINF:60,Un\nep1.mkv\nabsent.mkv\n",
+            "notes.txt\nsous/suite.m3u\n",
+            "https://exemple.test/flux\nep2.mp4\n")).unwrap();
+        let (items, ignored) = expand_playlist_items(
+            vec![dir.join("liste.m3u").to_string_lossy().into_owned()],
+            |item| std::path::Path::new(item).is_file(),
+        );
+        let names: Vec<String> = items.iter().map(|p| queue_title(p)).collect();
+        assert_eq!(names, v(&[
+            "ep1.mkv", "ep3.mkv", "https://exemple.test/flux", "ep2.mp4"]));
+        // absent + notes.txt + cycle vers liste.m3u.
+        assert_eq!(ignored, 3);
+        // Dépôt direct de la même liste : même dépliage.
+        let mut budget = 5000;
+        let (dropped, dropped_ignored) =
+            expand_dropped_path(&dir.join("liste.m3u"), &mut budget);
+        assert_eq!(dropped.len(), 4);
+        assert_eq!(dropped_ignored, 3);
+        // Adresse .m3u8 : flux HLS, jamais dépliée.
+        let (items, ignored) = expand_playlist_items(
+            v(&["https://exemple.test/direct.m3u8"]), |_| true);
+        assert_eq!(items, v(&["https://exemple.test/direct.m3u8"]));
+        assert_eq!(ignored, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn liste_trop_grosse_ou_illisible_comptee() {
+        let dir = std::env::temp_dir().join(format!(
+            "pandia-neuf-playlist-grosse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("grosse.m3u"),
+            vec![b'x'; (MAX_PLAYLIST_BYTES + 1) as usize]).unwrap();
+        let (items, ignored) = expand_playlist_items(
+            vec![
+                dir.join("grosse.m3u").to_string_lossy().into_owned(),
+                dir.join("absente.m3u").to_string_lossy().into_owned(),
+                dir.join("ep1.mkv").to_string_lossy().into_owned(),
+            ],
+            |_| true,
+        );
+        // Les deux listes écartées et comptées, le média
+        // voisin passe tel quel à sa place.
+        assert_eq!(items.len(), 1);
+        assert_eq!(ignored, 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -91,6 +91,7 @@ $IconName = 'panda.ico'
 $IconB64Name = 'panda.ico.b64.txt'
 $PandaPngName = 'panda.png'
 $LicencesName = 'LICENCES.txt'
+$NoticesName = 'NOTICES-TIERS.txt'
 # Identite Shell stable (jump_list.rs cote application) :
 # le meme AppUserModelID sur le processus et sur les
 # raccourcis installes rattache fenetre, epinglage, Jump
@@ -698,7 +699,7 @@ function Write-UninstallEntry([string]$Dir, [string]$Version,
 function Register-InstalledAppEntry([string]$InstalledVersion,
         [string]$IconLocation) {
     $known = @($ExeName, $LibMpvName, $IconName, $PandaPngName,
-        'uninstall.ps1', 'update.ps1', $LicencesName,
+        'uninstall.ps1', 'update.ps1', $LicencesName, $NoticesName,
         'install-manifest.txt')
     $iconPath = $IconLocation -replace ',0$', ''
     Write-UninstallEntry $InstallDir $InstalledVersion `
@@ -1338,11 +1339,12 @@ $iconSource = Find-SourceFile @($IconName) (@($exeDir) + $searchDirs)
 $iconB64Source = Find-SourceFile @($IconB64Name) (@($exeDir) + $searchDirs)
 $pandaSource = Find-SourceFile @($PandaPngName) (@($exeDir) + $searchDirs)
 $licencesSource = Find-SourceFile @($LicencesName) (@($exeDir) + $searchDirs)
+$noticesSource = Find-SourceFile @($NoticesName) (@($exeDir) + $searchDirs)
 # Mode paquet : les fichiers optionnels ne viennent que du paquet
 # lui-meme, jamais d'un dossier voisin non verifie par les sommes.
 if ($versionFile) {
     foreach ($var in @('iconSource', 'iconB64Source', 'pandaSource',
-            'licencesSource')) {
+            'licencesSource', 'noticesSource')) {
         $value = Get-Variable -Name $var -ValueOnly
         if ($null -ne $value -and
                 (Split-Path -Parent $value) -ine $exeDir) {
@@ -1365,7 +1367,7 @@ $sumsPath = Join-Path $exeDir 'SHA256SUMS.txt'
 $integrityChecked = 0
 if (Test-Path -LiteralPath $sumsPath -PathType Leaf) {
     $allowedNames = @('PandiaNeuf.exe', 'libmpv-2.dll', 'install.ps1',
-        'uninstall.ps1', 'update.ps1', 'LICENCES.txt',
+        'uninstall.ps1', 'update.ps1', 'LICENCES.txt', 'NOTICES-TIERS.txt',
         'panda.ico.b64.txt', 'panda.ico', 'panda.png',
         'README.md', 'VERSION.txt', 'portable.txt')
     $seenNames = @{}
@@ -1438,6 +1440,9 @@ if ($null -ne $pandaSource) {
 if ($null -ne $licencesSource) {
     $copies += @{ Source = $licencesSource; Dest = $LicencesName; Required = $false }
 }
+if ($null -ne $noticesSource) {
+    $copies += @{ Source = $noticesSource; Dest = $NoticesName; Required = $false }
+}
 if (-not (Test-Path -LiteralPath $uninstallSource -PathType Leaf)) {
     throw 'Paquet incomplet : uninstall.ps1 absent, entree Applications installees impossible. Rien modifie.'
 }
@@ -1459,6 +1464,9 @@ if ($versionFile) {
         if ($line -match '^([0-9a-fA-F]{64})  ([A-Za-z0-9._-]+)$') {
             $sumsByName[$Matches[2]] = $Matches[1].ToLowerInvariant()
         }
+    }
+    if (-not $sumsByName.ContainsKey($NoticesName)) {
+        throw "Paquet incomplet : $NoticesName absent de SHA256SUMS.txt, notices tierces obligatoires. Rien modifie."
     }
     if ((Test-Path -LiteralPath $portableMarker -PathType Leaf) -and
             -not $sumsByName.ContainsKey('portable.txt')) {
@@ -1583,6 +1591,9 @@ if ($null -eq $iconSource -and $null -eq $iconB64Source) {
 }
 if ($null -eq $licencesSource) {
     Write-Warning "$LicencesName absent du paquet : les licences des composants ne seront pas installees."
+}
+if ($null -eq $noticesSource) {
+    Write-Warning "$NoticesName absent du paquet : les notices des composants tiers ne seront pas installees."
 }
 if ($shortcuts.Count -gt 0) {
     Write-Step 'Preflight COM raccourcis (temporaire unique, AppUserModelID pose et relu, nettoye) avant toute copie : echec = refus avant modification.'

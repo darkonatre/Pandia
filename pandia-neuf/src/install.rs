@@ -2465,6 +2465,85 @@ mod tests {
         let uninstall = include_str!("../packaging/uninstall.ps1");
         assert!(uninstall.contains("'LICENCES.txt'"),
                 "uninstall.ps1 retire les licences (liste blanche)");
+        // Notices tierces completes : inventaire du graphe
+        // Windows reel, AccessKit (aucun fichier de licence
+        // livre dans ses crates) couvert par les textes
+        // canoniques joints, compte annonce = lignes listees.
+        let notices = include_str!("../packaging/NOTICES-TIERS.txt");
+        for attendu in ["accesskit 0.25.2", "accesskit_winit 0.34.3",
+                        "slint 1.19.1", "libloading 0.8.9",
+                        "rfd 0.15.4",
+                        "Permission is hereby granted, free of charge",
+                        "Apache License",
+                        "GNU GENERAL PUBLIC LICENSE",
+                        "Crates sans fichier de licence livré"] {
+            assert!(notices.contains(attendu),
+                    "NOTICES-TIERS.txt sans {attendu}");
+        }
+        assert!(!notices.contains("TEXTE INTROUVABLE"),
+                "aucun composant sans texte de licence joint");
+        let annonce: usize = notices
+            .lines()
+            .find_map(|l| l.strip_prefix(
+                "Composants tiers du graphe Windows : "))
+            .and_then(|n| n.trim().parse().ok())
+            .expect("compte de composants annonce");
+        let inventaire = notices
+            .split("Crates sans fichier de licence livré")
+            .next()
+            .expect("inventaire avant section sans fichier");
+        let listes = inventaire
+            .lines()
+            .filter(|l| l.starts_with("- ") && l.contains(" \u{2014} "))
+            .count();
+        assert_eq!(listes, annonce,
+                   "inventaire notices coherent avec le compte");
+        let entrees: Vec<&str> = inventaire
+            .lines()
+            .filter(|l| l.starts_with("- ") && l.contains(" \u{2014} "))
+            .collect();
+        let mut triees = entrees.clone();
+        triees.sort_unstable();
+        triees.dedup();
+        assert_eq!(triees.len(), entrees.len(),
+                   "aucun composant en double dans les notices");
+        let cles: Vec<String> = entrees
+            .iter()
+            .map(|l| l[2..].split(" \u{2014} ").next()
+                .unwrap_or_default().to_lowercase())
+            .collect();
+        let mut cles_triees = cles.clone();
+        cles_triees.sort();
+        assert_eq!(cles, cles_triees,
+                   "inventaire notices trie, aucune substitution");
+        assert!(annonce >= 200, "graphe Windows complet, pas un extrait");
+        // Derive impossible en silence : l'empreinte FNV-1a du
+        // Cargo.lock ecrite par le generateur doit correspondre
+        // au verrou actuel, sinon regenerer les notices.
+        let empreinte_annoncee = notices
+            .lines()
+            .find_map(|l| l.strip_prefix(
+                "Empreinte Cargo.lock (FNV-1a 64) : "))
+            .expect("empreinte Cargo.lock annoncee")
+            .trim();
+        let mut empreinte: u64 = 0xcbf2_9ce4_8422_2325;
+        for octet in include_bytes!("../Cargo.lock") {
+            empreinte ^= u64::from(*octet);
+            empreinte = empreinte.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        assert_eq!(format!("{empreinte:016x}"), empreinte_annoncee,
+                   "dependances changees : regenerer NOTICES-TIERS.txt");
+        for (script, contenu) in [
+            ("install.ps1", install),
+            ("uninstall.ps1", uninstall),
+            ("package.ps1", include_str!("../packaging/package.ps1")),
+            ("update.ps1", include_str!("../packaging/update.ps1")),
+        ] {
+            assert!(contenu.contains("NOTICES-TIERS.txt"),
+                    "{script} connait NOTICES-TIERS.txt (liste blanche)");
+        }
+        assert!(licences.contains("NOTICES-TIERS.txt"),
+                "LICENCES.txt renvoie aux notices jointes");
         // Métadonnées exe : VERSIONINFO généré depuis la version
         // réelle du Cargo dans build.rs, jamais recopiée.
         let build = include_str!("../build.rs");

@@ -8,7 +8,8 @@
     - AVEC -Apply : copie une liste blanche fermee dans un dossier de
       sortie NOUVEAU ou vide (jamais d'ecrasement, jamais de
       suppression) : PandiaNeuf.exe, libmpv-2.dll, install.ps1,
-      uninstall.ps1, update.ps1, LICENCES.txt, panda.ico.b64.txt,
+      uninstall.ps1, update.ps1, LICENCES.txt, NOTICES-TIERS.txt,
+      panda.ico.b64.txt,
       README.md.
     - Ecrit VERSION.txt et SHA256SUMS.txt (empreintes de chaque
       fichier du paquet, sauf SHA256SUMS.txt lui-meme).
@@ -72,6 +73,7 @@ $Files = @(
     @{ Source = (Join-Path $ScriptDir 'uninstall.ps1'); Dest = 'uninstall.ps1' },
     @{ Source = (Join-Path $ScriptDir 'update.ps1');    Dest = 'update.ps1' },
     @{ Source = (Join-Path $ScriptDir 'LICENCES.txt');  Dest = 'LICENCES.txt' },
+    @{ Source = (Join-Path $ScriptDir 'NOTICES-TIERS.txt'); Dest = 'NOTICES-TIERS.txt' },
     @{ Source = (Join-Path $ScriptDir 'panda.ico.b64.txt'); Dest = 'panda.ico.b64.txt' },
     @{ Source = (Join-Path $ScriptDir 'README.md');     Dest = 'README.md' }
 )

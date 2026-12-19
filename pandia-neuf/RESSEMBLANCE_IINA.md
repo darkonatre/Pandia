@@ -897,3 +897,14 @@ lecture :
   pondéré inférieur à l'arrondi, non prouvé PC).
   Distribuable suivi séparément : environ 68 %,
   inchangé.
+- 19 déc. 2026 après-midi, notices tierces complètes
+  (254 composants du graphe Windows réel, 60 textes de
+  licence complets dédupliqués, AccessKit couvert par
+  textes canoniques joints, dérive verrouillée par
+  empreinte Cargo.lock, câblées package/install/update/
+  uninstall) : **≈ 75 %**, arrondi prudent inchangé
+  (morceau distribuable, aucun gain de ressemblance
+  compté). Distribuable suivi séparément : environ
+  68 % → 69 % (+1, notices Rust joignables au paquet ;
+  restent canal réseau, signature, licence produit à
+  choisir, provenance libmpv/FFmpeg, preuve autre PC).

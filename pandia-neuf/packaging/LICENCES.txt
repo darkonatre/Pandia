@@ -1,7 +1,7 @@
 Pandia — licences et composants
 ================================
 
-État au 18 décembre 2026 : prototype privé, non distribué.
+État au 19 décembre 2026 : prototype privé, non distribué.
 Ce fichier inventorie honnêtement ce qui fait tourner Pandia
 et ce qui reste à trancher avant toute distribution publique.
 Il ne vaut pas avis juridique.
@@ -25,15 +25,18 @@ Composants directs (vérifiés dans le code et Cargo.lock)
 - AccessKit (accessibilite UIA/Narrator via Slint) :
   accesskit 0.25.2, accesskit_consumer 0.39.3 et
   accesskit_windows 0.35.3 : MIT ou Apache-2.0 ;
-  accesskit_winit 0.34.3 : Apache-2.0 seul (mentions
-  NOTICE a joindre avant distribution).
+  accesskit_winit 0.34.3 : Apache-2.0 seul. Ces crates ne
+  livrent aucun fichier de licence : les textes canoniques
+  MIT/Apache-2.0 sont joints dans NOTICES-TIERS.txt.
 - libc 0.2.191 (Unix seulement) : MIT ou Apache-2.0.
 - slint-build 1.19.1 : compilation seulement, non livré
   dans l'exécutable, même triple licence que Slint.
 - Rust (langage et bibliothèque standard) : MIT ou Apache-2.0.
-Les dépendances transitives de ces crates portent chacune leur
-licence (majoritairement MIT/Apache-2.0) ; la liste complète et
-à jour s'obtient par « cargo metadata » sur le dépôt.
+Les dépendances transitives sont inventoriées au complet dans
+NOTICES-TIERS.txt, livré dans le paquet : graphe Windows réel,
+version et licence de chaque composant, lignes de copyright et
+textes de licence complets (régénéré par
+packaging/generer-notices.py après tout changement).
 
 Moteur multimédia
 -----------------
@@ -51,5 +54,7 @@ doit être documentée, car elle décide des obligations
 ------------------------------
 1. Licence de Pandia (compatible avec la voie Slint choisie).
 2. Provenance et options de compilation de libmpv-2.dll/FFmpeg.
-3. Textes de licence complets des composants à joindre au paquet.
+3. Textes de licence des composants Rust : joints
+   (NOTICES-TIERS.txt). Restent ceux de libmpv/FFmpeg, liés
+   au point 2.
 4. Signature de l'exécutable (éviter les alertes Windows).

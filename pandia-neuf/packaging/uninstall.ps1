@@ -84,7 +84,7 @@ $AssociationFamilies = @(
 # laisse en place), jamais supprime en silence.
 $KnownFiles = @($ExeName, 'libmpv-2.dll', 'panda.ico', 'panda.png',
     'uninstall.ps1', 'update.ps1', 'install-manifest.txt',
-    'LICENCES.txt')
+    'LICENCES.txt', 'NOTICES-TIERS.txt')
 
 if ($WhatIfPreference) { $Apply = $false }
 $DryRun = -not $Apply

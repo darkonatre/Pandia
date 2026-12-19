@@ -80,16 +80,16 @@ $AppName = 'PandiaNeuf'
 $ExeName = 'PandiaNeuf.exe'
 # Fichiers connus de l'installation (liste blanche fermee).
 $KnownFiles = @($ExeName, 'libmpv-2.dll', 'panda.ico', 'panda.png',
-    'uninstall.ps1', 'update.ps1', 'LICENCES.txt',
+    'uninstall.ps1', 'update.ps1', 'LICENCES.txt', 'NOTICES-TIERS.txt',
     'install-manifest.txt')
 # Fichiers pouvant figurer dans SHA256SUMS.txt d'un paquet.
 $PackageNames = @($ExeName, 'libmpv-2.dll', 'install.ps1',
-    'uninstall.ps1', 'update.ps1', 'LICENCES.txt',
+    'uninstall.ps1', 'update.ps1', 'LICENCES.txt', 'NOTICES-TIERS.txt',
     'panda.ico.b64.txt', 'README.md', 'VERSION.txt',
     'portable.txt')
 # Fichiers du paquet copies dans l'installation.
 $CopyNames = @($ExeName, 'libmpv-2.dll', 'uninstall.ps1',
-    'update.ps1', 'LICENCES.txt')
+    'update.ps1', 'LICENCES.txt', 'NOTICES-TIERS.txt')
 
 # Identite Shell stable (jump_list.rs cote application,
 # install.ps1 cote raccourcis) : meme AppUserModelID sur

@@ -719,3 +719,9 @@ lecture :
   soit fonctions +0,25 (93 → 93,25, +0,05 au total
   ≈ 74,5). Distribuable suivi séparément : environ
   60 % inchangé.
+- 19 déc. 2026 nuit, paquet portable prêt à extraire
+  (`package.ps1 -Portable`, marqueur inclus et vérifié
+  hash + contenu, jamais copié en installation) :
+  **≈ 74 %**, arrondi prudent inchangé (distribuable,
+  pas un écran IINA). Distribuable suivi séparément :
+  environ 60 % → 61 %.

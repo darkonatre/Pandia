@@ -464,7 +464,7 @@ if (Test-Path -LiteralPath $sumsPath -PathType Leaf) {
     $allowedNames = @('PandiaNeuf.exe', 'libmpv-2.dll', 'install.ps1',
         'uninstall.ps1', 'update.ps1', 'LICENCES.txt',
         'panda.ico.b64.txt', 'panda.ico', 'panda.png',
-        'README.md', 'VERSION.txt')
+        'README.md', 'VERSION.txt', 'portable.txt')
     $seenNames = @{}
     foreach ($rawLine in (Get-Content -LiteralPath $sumsPath)) {
         # Tolere CRLF/LF et espaces de fin (fichier passe par un
@@ -508,6 +508,18 @@ if (Test-Path -LiteralPath $sumsPath -PathType Leaf) {
     }
 }
 
+# Marqueur portable present dans le paquet : contenu valide
+# exige (premiere ligne exacte, casse libre, comme l'app),
+# sinon refus avant modification. Il n'est jamais copie
+# dans l'installation : une copie installee utilise le profil.
+$portableMarker = Join-Path $exeDir 'portable.txt'
+if (Test-Path -LiteralPath $portableMarker -PathType Leaf) {
+    $markerLine = Get-Content -LiteralPath $portableMarker -TotalCount 1
+    if (-not $markerLine -or $markerLine.Trim() -ine 'Pandia portable') {
+        throw 'portable.txt invalide : premiere ligne Pandia portable attendue. Rien modifie.'
+    }
+}
+
 # Liste blanche : source -> destination, destination toujours dans
 # le dossier PandiaNeuf (verifie une a une plus bas).
 $copies = @(
@@ -544,6 +556,10 @@ if ($versionFile) {
         if ($line -match '^([0-9a-fA-F]{64})  ([A-Za-z0-9._-]+)$') {
             $sumsByName[$Matches[2]] = $Matches[1].ToLowerInvariant()
         }
+    }
+    if ((Test-Path -LiteralPath $portableMarker -PathType Leaf) -and
+            -not $sumsByName.ContainsKey('portable.txt')) {
+        throw 'Integrite refusee : portable.txt present dans le paquet mais absent de SHA256SUMS.txt. Rien modifie.'
     }
     foreach ($copy in $copies) {
         if (-not $sumsByName.ContainsKey($copy.Dest)) {

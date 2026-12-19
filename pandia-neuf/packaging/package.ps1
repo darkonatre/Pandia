@@ -12,6 +12,10 @@
       README.md.
     - Ecrit VERSION.txt et SHA256SUMS.txt (empreintes de chaque
       fichier du paquet, sauf SHA256SUMS.txt lui-meme).
+    - Avec -Portable : ajoute portable.txt (marqueur valide du
+      mode portable, empreinte incluse) ; le paquet se lance
+      alors tel quel apres extraction, donnees a cote de
+      l'executable, sans installation ni profil Windows.
     - Avec -Zip : cree aussi <OutDir>.zip a cote du dossier, refuse
       s'il existe deja.
     - Aucun droit administrateur, aucun acces reseau, aucun registre.
@@ -24,12 +28,18 @@
 .EXAMPLE
     .\package.ps1 -Apply -Zip -ExePath ..\target\release\pandia-neuf.exe -DllPath .\libmpv-2.dll -Version 0.1.0
     Assemble le dossier PandiaNeuf-0.1.0 et son ZIP.
+
+.EXAMPLE
+    .\package.ps1 -Apply -Zip -Portable -ExePath ..\target\release\pandia-neuf.exe -DllPath .\libmpv-2.dll -Version 0.1.0
+    Assemble PandiaNeuf-0.1.0-portable : extraire et lancer
+    PandiaNeuf.exe, aucune installation.
 #>
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
 param(
     [switch]$Apply,
     [switch]$Yes,
     [switch]$Zip,
+    [switch]$Portable,
     # Executable release construit (pandia-neuf.exe).
     [Parameter(Mandatory = $true)][string]$ExePath,
     # libmpv-2.dll a embarquer a cote de l'executable.
@@ -47,7 +57,10 @@ if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$') {
     throw "Version invalide (semver attendu) : $Version"
 }
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-if (-not $OutDir) { $OutDir = Join-Path $ScriptDir "PandiaNeuf-$Version" }
+if (-not $OutDir) {
+    $suffix = if ($Portable) { '-portable' } else { '' }
+    $OutDir = Join-Path $ScriptDir "PandiaNeuf-$Version$suffix"
+}
 $OutFull = [System.IO.Path]::GetFullPath($OutDir)
 $ZipPath = "$OutFull.zip"
 
@@ -155,6 +168,7 @@ function Write-Step([string]$Message) {
 
 Write-Step "Paquet PandiaNeuf $Version -> $OutFull"
 foreach ($f in $Files) { Write-Step "copier $($f.Dest)" }
+if ($Portable) { Write-Step 'ecrire portable.txt (marqueur mode portable)' }
 Write-Step 'ecrire VERSION.txt et SHA256SUMS.txt'
 if ($Zip) { Write-Step "creer $ZipPath" }
 if ($DryRun) {
@@ -173,9 +187,18 @@ New-Item -ItemType Directory -Force -Path $OutFull | Out-Null
 foreach ($f in $Files) {
     Copy-Item -LiteralPath $f.Source -Destination (Join-Path $OutFull $f.Dest)
 }
+if ($Portable) {
+    # Marqueur exact attendu par l'app (settings.rs :
+    # PORTABLE_MARKER_TEXT, premiere ligne) ; jamais copie
+    # par install.ps1/update.ps1 dans une installation.
+    Set-Content -LiteralPath (Join-Path $OutFull 'portable.txt') `
+        -Value 'Pandia portable' -Encoding ASCII
+}
 Set-Content -LiteralPath (Join-Path $OutFull 'VERSION.txt') `
     -Value "PandiaNeuf $Version" -Encoding ASCII
-$lines = foreach ($name in @($Files | ForEach-Object { $_.Dest }) + 'VERSION.txt') {
+$sumNames = @($Files | ForEach-Object { $_.Dest }) + 'VERSION.txt'
+if ($Portable) { $sumNames += 'portable.txt' }
+$lines = foreach ($name in $sumNames) {
     $hash = (Get-FileHash -LiteralPath (Join-Path $OutFull $name) -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $name"
 }
@@ -186,4 +209,8 @@ if ($Zip) {
     Write-Host "ZIP cree : $ZipPath"
 }
 Write-Host "Paquet pret : $OutFull"
-Write-Host 'Installer ensuite : .\install.ps1 -Apply -RegisterAssociations -SourceDir <dossier du paquet> -Version <version du paquet> ; mettre a jour : .\update.ps1 -Apply -SourceDir <dossier du paquet>'
+if ($Portable) {
+    Write-Host 'Portable : extraire puis lancer PandiaNeuf.exe ; donnees dans PandiaNeufData a cote, rien dans le profil Windows.'
+} else {
+    Write-Host 'Installer ensuite : .\install.ps1 -Apply -RegisterAssociations -SourceDir <dossier du paquet> -Version <version du paquet> ; mettre a jour : .\update.ps1 -Apply -SourceDir <dossier du paquet>'
+}

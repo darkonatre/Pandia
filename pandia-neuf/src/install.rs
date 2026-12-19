@@ -2137,6 +2137,32 @@ mod tests {
                 "package.ps1 ne supprime jamais");
         assert!(package.contains("refus d'ecraser"),
                 "package.ps1 refuse d'écraser");
+        // Paquet portable pret a extraire : marqueur exact de
+        // settings.rs, empreinte incluse, dossier suffixe.
+        for attendu in ["[switch]$Portable", "'Pandia portable'",
+                        "'portable.txt'", "-portable"] {
+            assert!(package.contains(attendu),
+                    "package.ps1 portable sans {attendu}");
+        }
+        // Le marqueur d'un paquet portable est verifie par
+        // install/update (liste blanche) mais jamais copie
+        // dans une installation classique.
+        let install = include_str!("../packaging/install.ps1");
+        let update = include_str!("../packaging/update.ps1");
+        assert!(install.contains("'portable.txt'"),
+                "install verifie le marqueur portable");
+        assert!(update.contains("'portable.txt'"),
+                "update verifie le marqueur portable");
+        assert!(!install.contains("Dest = 'portable.txt'"),
+                "install ne copie jamais le marqueur portable");
+        assert!(install.contains("portable.txt invalide"),
+                "install valide le contenu du marqueur");
+        assert!(update.contains("portable.txt invalide"),
+                "update valide le contenu du marqueur");
+        let copy_names = update.split("$CopyNames").nth(1).unwrap()
+            .split(')').next().unwrap();
+        assert!(!copy_names.contains("portable.txt"),
+                "update ne copie jamais le marqueur portable");
         // Version de vérité unique + icône valide dès
         // l'assemblage (défauts corrigés le 19 déc. 2026).
         for attendu in ["Assert-ExeVersionMatches",

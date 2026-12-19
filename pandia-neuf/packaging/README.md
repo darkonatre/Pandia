@@ -61,7 +61,10 @@ paquet et installation depuis le paquet restent à prouver.
 
 ## Mode portable (clé USB / autre PC)
 
-Avant le premier lancement, créer à côté de `PandiaNeuf.exe`
+Le paquet portable prêt à l'emploi s'assemble avec
+`package.ps1 -Apply -Zip -Portable …` : le ZIP contient déjà
+le marqueur, on extrait et on lance `PandiaNeuf.exe`, aucune
+installation. À la main, créer à côté de `PandiaNeuf.exe`
 un fichier `portable.txt` dont la première ligne est
 `Pandia portable`. Réglages, historique et journaux iront
 alors dans `PandiaNeufData` à côté de l'exécutable, rien
@@ -154,7 +157,12 @@ Branchée et testée automatiquement ; preuve à l'écran en attente.
 `-Zip`) : `PandiaNeuf.exe`, `libmpv-2.dll`, `install.ps1`,
 `uninstall.ps1`, `update.ps1`, `LICENCES.txt`, `panda.ico.b64.txt`,
 `README.md`,
-plus `VERSION.txt` et `SHA256SUMS.txt` generes. Dry-run par
+plus `VERSION.txt` et `SHA256SUMS.txt` generes. Avec
+`-Portable`, le dossier/ZIP est suffixe `-portable` et
+contient en plus `portable.txt` (empreinte incluse) :
+extraire et lancer, donnees a cote de l'executable. Le
+marqueur est verifie par `install.ps1`/`update.ps1` mais
+jamais copie dans une installation classique. Dry-run par
 defaut, liste blanche fermee, refus d'ecraser un dossier non vide
 ou un ZIP existant, aucune suppression, en-tete MZ verifie sur
 l'executable et la DLL.

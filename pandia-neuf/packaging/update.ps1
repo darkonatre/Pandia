@@ -68,7 +68,8 @@ $KnownFiles = @($ExeName, 'libmpv-2.dll', 'panda.ico', 'panda.png',
 # Fichiers pouvant figurer dans SHA256SUMS.txt d'un paquet.
 $PackageNames = @($ExeName, 'libmpv-2.dll', 'install.ps1',
     'uninstall.ps1', 'update.ps1', 'LICENCES.txt',
-    'panda.ico.b64.txt', 'README.md', 'VERSION.txt')
+    'panda.ico.b64.txt', 'README.md', 'VERSION.txt',
+    'portable.txt')
 # Fichiers du paquet copies dans l'installation.
 $CopyNames = @($ExeName, 'libmpv-2.dll', 'uninstall.ps1',
     'update.ps1', 'LICENCES.txt')
@@ -674,6 +675,20 @@ foreach ($name in $expectedHashes.Keys) {
     Assert-NotReparsePoint $target
     if ((Get-Sha256 $target) -ne $expectedHashes[$name]) {
         throw "Integrite refusee : $name ne correspond pas a SHA256SUMS.txt (copie corrompue ou modifiee). Rien modifie."
+    }
+}
+
+# Marqueur portable du paquet : contenu valide exige, jamais
+# copie dans l'installation (profil conserve a la mise a jour).
+$portableMarker = Join-Path $SourceDir 'portable.txt'
+if (Test-Path -LiteralPath $portableMarker -PathType Leaf) {
+    Assert-NotReparsePoint $portableMarker
+    $markerLine = Get-Content -LiteralPath $portableMarker -TotalCount 1
+    if (-not $markerLine -or $markerLine.Trim() -ine 'Pandia portable') {
+        throw 'portable.txt invalide : premiere ligne Pandia portable attendue. Rien modifie.'
+    }
+    if (-not $expectedHashes.ContainsKey('portable.txt')) {
+        throw 'Integrite refusee : portable.txt present dans le paquet mais absent de SHA256SUMS.txt. Rien modifie.'
     }
 }
 

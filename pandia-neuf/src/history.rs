@@ -339,12 +339,7 @@ impl History {
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, self.serialize())?;
-        std::fs::rename(&tmp, path)
+        crate::atomic_write::write_atomic(path, self.serialize().as_bytes())
     }
 }
 

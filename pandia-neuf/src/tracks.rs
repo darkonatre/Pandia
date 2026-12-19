@@ -336,19 +336,7 @@ impl TrackChoices {
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        // Temporaire unique par processus : deux fenêtres ne
-        // s'écrasent pas le fichier intermédiaire.
-        let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
-        {
-            use std::io::Write;
-            let mut file = std::fs::File::create(&tmp)?;
-            file.write_all(self.serialize().as_bytes())?;
-            file.sync_all()?;
-        }
-        std::fs::rename(&tmp, path)
+        crate::atomic_write::write_atomic(path, self.serialize().as_bytes())
     }
 }
 

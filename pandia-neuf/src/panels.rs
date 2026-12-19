@@ -1581,10 +1581,7 @@ impl Preferences {
     }
     /// Sauvegarde atomique (temp + rename), comme Settings.
     pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() { std::fs::create_dir_all(parent)?; }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, self.serialize())?;
-        std::fs::rename(&tmp, path)
+        crate::atomic_write::write_atomic(path, self.serialize().as_bytes())
     }
     pub fn reset_all(&mut self) {
         for field in self

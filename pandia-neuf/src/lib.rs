@@ -2,6 +2,7 @@
 //! Prototype 0B : composition vidéo libmpv sous Slint.
 
 pub mod about;
+pub mod atomic_write;
 pub mod actions;
 pub mod aspect_lock;
 pub mod context_menu;

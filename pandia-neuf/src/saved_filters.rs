@@ -538,21 +538,7 @@ impl SavedFilters {
     /// s'écrasent pas le fichier intermédiaire, un crash ne
     /// laisse pas un magasin tronqué.
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let tmp = path.with_extension(temp_file_name(
-            std::process::id(),
-            next_temp_counter(),
-            system_nanos(),
-        ));
-        {
-            use std::io::Write;
-            let mut file = std::fs::File::create(&tmp)?;
-            file.write_all(self.serialize().as_bytes())?;
-            file.sync_all()?;
-        }
-        std::fs::rename(&tmp, path)
+        crate::atomic_write::write_atomic(path, self.serialize().as_bytes())
     }
 }
 
@@ -564,31 +550,6 @@ impl SavedFilters {
 pub struct LoadOutcome {
     pub store: SavedFilters,
     pub notice: Option<String>,
-}
-
-/// Compteur d'écritures du processus : avec le pid et les
-/// nanosecondes système, deux sauvegardes simultanées
-/// (même processus, deux fenêtres, deux processus lancés
-/// dans la même nanoseconde) ne partagent jamais le même
-/// fichier temporaire.
-static TEMP_COUNTER: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
-
-fn next_temp_counter() -> u64 {
-    TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-}
-
-fn system_nanos() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0)
-}
-
-/// Nom du fichier temporaire d'écriture atomique (logique
-/// pure, testable) : pid + compteur + nanosecondes.
-fn temp_file_name(pid: u32, counter: u64, nanos: u128) -> String {
-    format!("tmp-{pid}-{counter}-{nanos}")
 }
 
 /// Résultat d'une application de chaîne enregistrée.
@@ -911,21 +872,6 @@ mod tests {
         assert_eq!(relu.store.list(FilterKind::Video).len(), 1);
         assert_eq!(relu.notice, None);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn nom_temporaire_unique() {
-        // Chaque composante distingue le nom : deux
-        // processus (pid), deux écritures du même processus
-        // dans la même nanoseconde (compteur), deux
-        // processus relancés avec pid recyclé (nanos).
-        let base = temp_file_name(42, 7, 1_000);
-        assert_eq!(base, "tmp-42-7-1000");
-        assert_ne!(base, temp_file_name(43, 7, 1_000));
-        assert_ne!(base, temp_file_name(42, 8, 1_000));
-        assert_ne!(base, temp_file_name(42, 7, 1_001));
-        // Le compteur du processus avance à chaque appel.
-        assert_ne!(next_temp_counter(), next_temp_counter());
     }
 
     #[test]

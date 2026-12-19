@@ -242,6 +242,7 @@ struct MpvNodeList {
     keys: *mut *mut c_char,
 }
 
+type FnApiVersion = unsafe extern "C" fn() -> std::os::raw::c_ulong;
 type FnCreate = unsafe extern "C" fn() -> Handle;
 type FnInitialize = unsafe extern "C" fn(Handle) -> c_int;
 type FnSetOption = unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int;
@@ -282,42 +283,58 @@ struct Api {
     render_callback: FnRenderCallback,
 }
 
-/// Candidats libmpv, dans l'ordre : variable d'environnement,
-/// dossier de l'exécutable, nom système.
+/// Candidats libmpv, dans l'ordre : variable d'environnement
+/// non vide (choix explicite), dossier de l'exécutable, puis
+/// nom système hors Windows seulement. Sous Windows, aucun
+/// nom nu : LoadLibrary chercherait dans le dossier courant
+/// et le PATH (DLL planting), la DLL distribuée est à côté
+/// de l'exécutable.
 pub fn lib_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Ok(p) = std::env::var("PANDIA_LIBMPV") {
-        out.push(PathBuf::from(p));
+        if !p.trim().is_empty() {
+            out.push(PathBuf::from(p));
+        }
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
+            #[cfg(windows)]
             out.push(dir.join("libmpv-2.dll"));
+            #[cfg(not(windows))]
             out.push(dir.join("libmpv.so.2"));
         }
     }
-    out.push(PathBuf::from("libmpv-2.dll"));
-    out.push(PathBuf::from("libmpv.so.2"));
-    out.push(PathBuf::from("libmpv.so"));
+    #[cfg(not(windows))]
+    {
+        out.push(PathBuf::from("libmpv.so.2"));
+        out.push(PathBuf::from("libmpv.so"));
+    }
     out
 }
 
-fn load_api() -> Result<Api, String> {
-    let mut last = String::new();
-    let mut lib = None;
-    for path in lib_candidates() {
-        match unsafe { libloading::Library::new(&path) } {
-            Ok(l) => { lib = Some(l); break; }
-            Err(e) => last = format!("{}: {e}", path.display()),
-        }
-    }
-    let lib = lib.ok_or_else(|| format!("libmpv introuvable ({last})"))?;
+/// Charge l'API complète depuis une bibliothèque déjà
+/// ouverte. Un symbole manquant = bibliothèque incompatible,
+/// refusée entière (jamais une API à moitié branchée).
+fn api_from_lib(lib: libloading::Library) -> Result<Api, String> {
     macro_rules! sym {
         ($name:literal) => {{
             let s: libloading::Symbol<_> = unsafe {
-                lib.get($name).map_err(|e| format!("symbole {} : {e}", stringify!($name)))?
+                lib.get($name)
+                    .map_err(|e| format!("symbole {} : {e}", String::from_utf8_lossy($name).trim_end_matches(char::from(0))))?
             };
             *s
         }};
+    }
+    // ABI : majeure 2 exigée (libmpv-2), sinon incompatible
+    // même si tous les symboles existent.
+    let api_version: FnApiVersion = sym!(b"mpv_client_api_version\0");
+    let version = unsafe { api_version() };
+    if version >> 16 != 2 {
+        return Err(format!(
+            "version d'API libmpv incompatible ({}.{})",
+            version >> 16,
+            version & 0xffff
+        ));
     }
     Ok(Api {
         create: sym!(b"mpv_create\0"),
@@ -339,6 +356,43 @@ fn load_api() -> Result<Api, String> {
         render_callback: sym!(b"mpv_render_context_set_update_callback\0"),
         _lib: lib,
     })
+}
+
+/// Essaie chaque candidat jusqu'au bout : une libmpv
+/// chargeable mais incompatible (symbole manquant, mauvaise
+/// version posée à côté de l'exécutable) ne bloque plus le
+/// repli vers le candidat suivant. Doublons ignorés, toutes
+/// les erreurs rapportées si aucun candidat ne convient.
+fn load_api_from(candidates: &[PathBuf]) -> Result<Api, String> {
+    let mut errors: Vec<String> = Vec::new();
+    let mut seen: Vec<&PathBuf> = Vec::new();
+    for path in candidates {
+        if seen.contains(&path) {
+            continue;
+        }
+        seen.push(path);
+        match unsafe { libloading::Library::new(path) } {
+            Ok(lib) => match api_from_lib(lib) {
+                Ok(api) => {
+                    if !errors.is_empty() {
+                        eprintln!(
+                            "[pandia-neuf] libmpv repli vers {} après échec(s) : {}",
+                            path.display(),
+                            errors.join(" ; ")
+                        );
+                    }
+                    return Ok(api);
+                }
+                Err(e) => errors.push(format!("{}: {e}", path.display())),
+            },
+            Err(e) => errors.push(format!("{}: {e}", path.display())),
+        }
+    }
+    Err(format!("libmpv introuvable ou incompatible ({})", errors.join(" ; ")))
+}
+
+fn load_api() -> Result<Api, String> {
+    load_api_from(&lib_candidates())
 }
 
 /// Résolution OpenGL : wgl sous Windows, EGL/GLX sous Linux.
@@ -843,7 +897,31 @@ mod tests {
     #[test]
     fn candidats_ordonnes() {
         let c = lib_candidates();
+        #[cfg(windows)]
         assert!(c.iter().any(|p| p.ends_with("libmpv-2.dll")));
+        #[cfg(not(windows))]
+        assert!(c.iter().any(|p| p.ends_with("libmpv.so.2")));
+        // Aucun nom nu Windows (DLL planting via dossier courant).
+        assert!(c.iter().all(|p| p.parent().is_some_and(|d| !d.as_os_str().is_empty())
+            || !cfg!(windows)));
+    }
+    #[test]
+    fn incompatible_ne_bloque_pas_le_repli() {
+        // Une bibliothèque chargeable sans les symboles mpv
+        // (mauvaise DLL posée à côté de l'exécutable) est
+        // refusée, puis le candidat suivant est bien essayé :
+        // l'erreur finale rapporte les deux, dans l'ordre.
+        #[cfg(windows)]
+        let incompatible = PathBuf::from("kernel32.dll");
+        #[cfg(not(windows))]
+        let incompatible = PathBuf::from("libc.so.6");
+        let absent = PathBuf::from("pandia-libmpv-absente-xyz.dll");
+        let err = load_api_from(&[incompatible.clone(), absent.clone(), incompatible])
+            .err()
+            .expect("aucun candidat valide");
+        assert!(err.contains("symbole"), "{err}");
+        assert!(err.contains("pandia-libmpv-absente-xyz"), "{err}");
+        assert_eq!(err.matches("symbole").count(), 1, "doublon ignoré : {err}");
     }
     #[test]
     fn proprietes_playlist_observees() {

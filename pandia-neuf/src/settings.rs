@@ -198,12 +198,7 @@ impl Settings {
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, self.serialize())?;
-        std::fs::rename(&tmp, path)
+        crate::atomic_write::write_atomic(path, self.serialize().as_bytes())
     }
 }
 
@@ -217,7 +212,7 @@ mod tests {
         let s = Settings { volume: 85.0, animations: false, ..Default::default() };
         s.save_to(&path).unwrap();
         assert_eq!(Settings::load_from(&path), s);
-        assert!(!path.with_extension("tmp").exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "aucun temporaire restant");
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]

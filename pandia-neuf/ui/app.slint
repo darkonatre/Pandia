@@ -448,11 +448,28 @@ export component App inherits Window {
     in-out property <length> menu-sub-y: 68px;
     in-out property <bool> mini-mode: false;
     in-out property <float> sidebar-w: 360;
-    // Position du panneau façon IINA Layout (cahier §5) :
-    // false = droite (défaut historique), true = gauche.
-    // Un seul panneau partagé, un seul choix. La liste
+    // Positions des sidebars façon IINA Layout (cahier §5 :
+    // Settings / Playlist and Chapters, choix gauche/droite
+    // par famille). false = droite (défaut historique),
+    // true = gauche. Un seul panneau partagé à la fois :
+    // le côté effectif suit la famille du panneau courant
+    // (playlist/chapitres = 1, réglages/historique/Réglages
+    // et repos fermé = famille Réglages, même règle que
+    // layout::sidebar_left_for_panel côté Rust). La liste
     // musique dépliée pleine largeur ignore le côté.
-    in-out property <bool> sidebar-left: false;
+    in-out property <bool> sidebar-settings-left: false;
+    in-out property <bool> sidebar-playlist-left: false;
+    // Côté du dernier panneau ouvert : fermé, le panneau
+    // reste garé hors écran de ce côté, donc il ressort
+    // par où il est entré. Ouvrir ou basculer vers une
+    // famille de l'autre côté ne traverse jamais l'écran
+    // (saut direct, comme la bascule de côté panneau
+    // ouvert) ; même côté, glissement 240 ms conservé.
+    in-out property <bool> sidebar-last-left: false;
+    out property <bool> sidebar-left: root.panel == 1
+        ? root.sidebar-playlist-left
+        : root.panel == 0 ? root.sidebar-last-left
+        : root.sidebar-settings-left;
     // Bascule de côté panneau ouvert : posée par Rust
     // avant le changement, elle coupe le glissement x le
     // temps du saut (pas de traversée d'écran), puis la
@@ -768,6 +785,16 @@ export component App inherits Window {
         else { resume-hide-timer.running = true; }
     }
     changed panel => {
+        // Famille de l'autre côté (playlist gauche,
+        // réglages droite ou inverse) : saut direct sans
+        // traversée, puis côté garé mis à jour. Fermeture :
+        // aucun saut, le panneau ressort de son côté.
+        if (root.panel != 0 && root.sidebar-left != root.sidebar-last-left) {
+            root.sidebar-side-switch = true;
+        }
+        if (root.panel != 0) {
+            root.sidebar-last-left = root.sidebar-left;
+        }
         // Panneau changé en plein glisser (raccourci) : le
         // geste playlist meurt sans dépôt, l'indicateur et
         // le fantôme disparaissent avec lui.

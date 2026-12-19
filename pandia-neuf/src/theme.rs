@@ -549,7 +549,10 @@ mod tests {
             ": (root.panel != 0 ? parent.width - self.width : parent.width);"
         ));
         assert!(ui.contains("? (root.panel != 0 ? 0px : -self.width)"));
-        assert!(ui.contains("in-out property <bool> sidebar-left: false;"));
+        assert!(ui.contains("in-out property <bool> sidebar-settings-left: false;"));
+        assert!(ui.contains("in-out property <bool> sidebar-playlist-left: false;"));
+        assert!(ui.contains("out property <bool> sidebar-left: root.panel == 1"));
+        assert!(ui.contains("root.sidebar-side-switch = true;"));
         // Câblage Rust : logique pure, persistance à la fin
         // du geste seulement, restauration si annulation ou
         // panneau fermé, réglage existant réutilisé.
@@ -564,8 +567,9 @@ mod tests {
             "pandia_neuf::layout::sidebar_reset_width()",
             "persist_sidebar_width(&app, &prefs_end, width);",
             "if app.get_panel() == 0 { app.set_sidebar_w(start); return; }",
-            "if app.get_sidebar_left() { \"gauche\" } else { \"droite\" }",
-            "interface.sidebar_position",
+            "app.get_sidebar_left()",
+            "sidebar_pref_id(pandia_neuf::layout::SidebarKind::Settings)",
+            "sidebar_pref_id(pandia_neuf::layout::SidebarKind::PlaylistChapters)",
         ] {
             assert!(main.contains(requis), "câblage glisser absent : {requis}");
         }

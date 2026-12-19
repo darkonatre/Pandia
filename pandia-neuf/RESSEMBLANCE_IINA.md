@@ -1039,3 +1039,10 @@ lecture :
   ≈ 77,8, annoncé **≈ 78 %**. Distribuable suivi
   séparément : environ 69 %, inchangé (morceau
   ressemblance).
+- 19 déc. 2026 soir, positions sidebar par famille
+  (Layout Settings / Playlist-Chapitres séparées,
+  migration ancien réglage, saut sans traversée,
+  notice de bascule) : sidebars/réglages
+  74,25 → 75,25 compté à moitié, recalcul
+  ≈ 77,9, annoncé **≈ 78 %** inchangé à l'arrondi
+  prudent. Distribuable ≈ 69 % inchangé.

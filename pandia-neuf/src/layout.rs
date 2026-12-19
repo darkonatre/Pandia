@@ -334,6 +334,55 @@ pub fn video_zone(
     }
 }
 
+/// Famille de sidebar au sens du panneau Layout IINA
+/// (cahier §5 : « Sidebar Position — Settings / Playlist
+/// and Chapters / Plugins », choix gauche/droite pour
+/// chaque famille). Pandia n'a qu'un panneau partagé à la
+/// fois et pas de plugins (hors périmètre) : deux familles
+/// réelles, jamais un choix Plugins inerte. Le panneau
+/// Playlist/Chapitres (1) suit sa propre position ; les
+/// réglages rapides (2), l'historique (3) et les Réglages
+/// (4) suivent la famille Réglages. Fermé (0) ou inconnu :
+/// famille Réglages, le côté de repos du panneau fermé.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidebarKind {
+    Settings,
+    PlaylistChapters,
+}
+
+pub fn sidebar_kind(panel: i32) -> SidebarKind {
+    if panel == 1 {
+        SidebarKind::PlaylistChapters
+    } else {
+        SidebarKind::Settings
+    }
+}
+
+/// Réglage persisté de position d'une famille (0 = droite,
+/// défaut historique, 1 = gauche). L'ancien réglage unique
+/// `interface.sidebar_position` est migré vers les deux
+/// familles à la lecture (panels.rs), jamais relu ensuite.
+pub fn sidebar_pref_id(kind: SidebarKind) -> &'static str {
+    match kind {
+        SidebarKind::Settings => "interface.sidebar_position_settings",
+        SidebarKind::PlaylistChapters => "interface.sidebar_position_playlist",
+    }
+}
+
+/// Côté effectif du panneau courant : chaque famille garde
+/// son choix, ouvrir la playlist à gauche ne déplace pas
+/// les réglages restés à droite, et inversement.
+pub fn sidebar_left_for_panel(
+    panel: i32,
+    settings_left: bool,
+    playlist_left: bool,
+) -> bool {
+    match sidebar_kind(panel) {
+        SidebarKind::Settings => settings_left,
+        SidebarKind::PlaylistChapters => playlist_left,
+    }
+}
+
 /// Double-clic sur le bord : retour à la largeur IINA de
 /// départ, indépendamment de la fenêtre (l'affichage reste
 /// plafonné à 90 % si elle est petite, le réglage vaut 360).
@@ -668,6 +717,33 @@ mod tests {
         // Petite fenêtre : plafond 90 %, zone jamais négative.
         assert_eq!(video_zone(400.0, 500.0, 1.0, true, true), (360.0, 40.0));
         assert_eq!(video_zone(f32::NAN, 360.0, 1.0, true, true), (0.0, 0.0));
+    }
+    #[test]
+    fn sidebar_position_par_famille_iina() {
+        // Cahier §5 : Settings et Playlist/Chapitres ont
+        // chacun leur côté ; historique et Réglages suivent
+        // la famille Réglages, fermé/inconnu = repos Réglages.
+        assert_eq!(sidebar_kind(1), SidebarKind::PlaylistChapters);
+        for panel in [0, 2, 3, 4, 99, -1] {
+            assert_eq!(sidebar_kind(panel), SidebarKind::Settings, "panneau {panel}");
+        }
+        // Playlist à gauche, réglages à droite : chaque
+        // panneau garde son côté, aucun ne déplace l'autre.
+        assert!(sidebar_left_for_panel(1, false, true));
+        assert!(!sidebar_left_for_panel(2, false, true));
+        assert!(!sidebar_left_for_panel(3, false, true));
+        assert!(!sidebar_left_for_panel(4, false, true));
+        assert!(!sidebar_left_for_panel(0, false, true));
+        // Inverse et cas identiques.
+        assert!(!sidebar_left_for_panel(1, true, false));
+        assert!(sidebar_left_for_panel(2, true, false));
+        assert!(sidebar_left_for_panel(1, true, true));
+        assert!(!sidebar_left_for_panel(1, false, false));
+        // Deux réglages distincts, jamais l'ancien unique.
+        assert_eq!(sidebar_pref_id(SidebarKind::Settings),
+                   "interface.sidebar_position_settings");
+        assert_eq!(sidebar_pref_id(SidebarKind::PlaylistChapters),
+                   "interface.sidebar_position_playlist");
     }
     #[test]
     fn sidebar_double_clic_retour_360() {

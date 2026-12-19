@@ -2072,12 +2072,16 @@ impl Preferences {
                     number_field("interface.osd_text_size", "Taille du texte des messages", 14.0, 10.0, 24.0, 1.0, "px"),
                 ]),
                 section("Panneau latéral", vec![
-                    // Position gauche/droite du panneau
-                    // Layout IINA (cahier §5) : un seul
-                    // panneau partagé chez Pandia, donc un
-                    // seul choix honnête, défaut droite
-                    // comme jusqu'ici.
-                    choice_field("interface.sidebar_position", "Position du panneau", &["Droite", "Gauche"], 0),
+                    // Positions gauche/droite par famille,
+                    // panneau Layout IINA (cahier §5 :
+                    // Settings / Playlist and Chapters /
+                    // Plugins). Pandia n'a pas de plugins :
+                    // deux choix réels, défaut droite comme
+                    // jusqu'ici. L'ancien réglage unique
+                    // `interface.sidebar_position` est migré
+                    // vers les deux à la lecture.
+                    choice_field("interface.sidebar_position_settings", "Position sidebar Réglages", &["Droite", "Gauche"], 0),
+                    choice_field("interface.sidebar_position_playlist", "Position sidebar Playlist/Chapitres", &["Droite", "Gauche"], 0),
                     number_field("interface.sidebar_width", "Largeur du panneau", 360.0, 300.0, 500.0, 10.0, "px"),
                     // Hauteur playlist musique dépliée
                     // (cahier §8) : même valeur que le glisser
@@ -2266,9 +2270,36 @@ impl Preferences {
         out
     }
     pub fn deserialize(&mut self, text: &str) {
+        // Migration Layout IINA : l'ancien choix unique
+        // `interface.sidebar_position` (0 droite, 1 gauche)
+        // alimente les deux familles, sauf si le fichier
+        // porte déjà un choix explicite par famille — celui
+        // -ci gagne quel que soit l'ordre des lignes. Valeur
+        // ancienne invalide : ignorée, défauts gardés.
+        let mut legacy_sidebar: Option<usize> = None;
+        let mut explicit_sidebar = [false; 2];
         for line in text.lines() {
             let Some((id, v)) = line.split_once('=') else { continue };
             if id == "schema" { continue; }
+            match id.trim() {
+                "interface.sidebar_position" => {
+                    if let Ok(c) = v.trim().parse::<usize>() {
+                        if c <= 1 {
+                            legacy_sidebar = Some(c);
+                        }
+                    }
+                    continue;
+                }
+                "interface.sidebar_position_settings" => {
+                    explicit_sidebar[0] |=
+                        v.trim().parse::<usize>().is_ok_and(|c| c <= 1);
+                }
+                "interface.sidebar_position_playlist" => {
+                    explicit_sidebar[1] |=
+                        v.trim().parse::<usize>().is_ok_and(|c| c <= 1);
+                }
+                _ => {}
+            }
             let Some(f) = self.field_mut(id.trim()) else { continue };
             match f.kind {
                 SettingKind::Bool => match v.trim() {
@@ -2292,6 +2323,18 @@ impl Preferences {
                         } else { t.push(c); }
                     }
                     f.set_text(t);
+                }
+            }
+        }
+        if let Some(legacy) = legacy_sidebar {
+            for (explicit, id) in explicit_sidebar.iter().zip([
+                "interface.sidebar_position_settings",
+                "interface.sidebar_position_playlist",
+            ]) {
+                if !explicit {
+                    if let Some(f) = self.field_mut(id) {
+                        f.set_choice(legacy);
+                    }
                 }
             }
         }
@@ -3993,6 +4036,52 @@ mod tests {
         // deux champs absents retombent sur leurs défauts.
         assert_eq!(c.field("interface.edge_to_edge").unwrap().as_bool(), Some(true));
         assert_eq!(c.field("interface.compact_interface").unwrap().as_bool(), Some(false));
+    }
+
+    #[test]
+    fn sidebar_position_ancien_reglage_migre_par_famille() {
+        let sides = |p: &Preferences| (
+            p.field("interface.sidebar_position_settings")
+                .unwrap().selected_choice_label(),
+            p.field("interface.sidebar_position_playlist")
+                .unwrap().selected_choice_label(),
+        );
+        // Ancien choix unique à gauche : les deux familles
+        // héritent, aucun retour surprise à droite.
+        let mut p = Preferences::new();
+        p.deserialize("interface.sidebar_position=1\n");
+        assert_eq!(sides(&p), (Some("Gauche"), Some("Gauche")));
+        assert!(p.field("interface.sidebar_position").is_none(),
+                "ancien champ encore présenté");
+        // Explicite par famille gagne sur l'ancien, quel que
+        // soit l'ordre des lignes dans le fichier.
+        for text in [
+            "interface.sidebar_position=1\ninterface.sidebar_position_playlist=0\n",
+            "interface.sidebar_position_playlist=0\ninterface.sidebar_position=1\n",
+        ] {
+            let mut p = Preferences::new();
+            p.deserialize(text);
+            assert_eq!(sides(&p), (Some("Gauche"), Some("Droite")), "{text}");
+        }
+        // Explicite invalide : la migration s'applique,
+        // ancien invalide : défauts droite gardés.
+        let mut p = Preferences::new();
+        p.deserialize(
+            "interface.sidebar_position=1\ninterface.sidebar_position_settings=99\n");
+        assert_eq!(sides(&p), (Some("Gauche"), Some("Gauche")));
+        let mut p = Preferences::new();
+        p.deserialize("interface.sidebar_position=7\n");
+        assert_eq!(sides(&p), (Some("Droite"), Some("Droite")));
+        // Aller-retour : deux valeurs distinctes persistées,
+        // l'ancien identifiant ne réapparaît pas à l'écriture.
+        let mut a = Preferences::new();
+        a.field_mut("interface.sidebar_position_settings").unwrap().set_choice(1);
+        let text = a.serialize();
+        assert!(!text.lines().any(|l| l.starts_with("interface.sidebar_position=")),
+                "ancien identifiant réécrit");
+        let mut b = Preferences::new();
+        b.deserialize(&text);
+        assert_eq!(sides(&b), (Some("Gauche"), Some("Droite")));
     }
 
     // -- Réglages : conversion mpv ------------------------------------------------

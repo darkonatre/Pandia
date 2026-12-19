@@ -3111,7 +3111,8 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     // Instantané possédé complet, emprunt relâché avant le
     // premier set_* / appel libmpv (anti-réentrance).
     let (animations, light, show_title, osc_pos, hide_cursor, lang_en,
-         sidebar_w, sidebar_left, edge_to_edge, compact_interface,
+         sidebar_w, sidebar_settings_left, sidebar_playlist_left,
+         edge_to_edge, compact_interface,
          osc_delay, sc_specs, props, log, osd_text_size) = {
         let pr = prefs.borrow();
         let log = if pref_bool(&pr,"advanced.logging",false) {
@@ -3124,7 +3125,10 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
          pref_bool(&pr,"interface.hide_cursor",true),
          pref_choice(&pr,"general.language")==2,
          pref_num(&pr,"interface.sidebar_width",360.0) as f32,
-         pref_choice(&pr,"interface.sidebar_position")==1,
+         pref_choice(&pr,pandia_neuf::layout::sidebar_pref_id(
+             pandia_neuf::layout::SidebarKind::Settings))==1,
+         pref_choice(&pr,pandia_neuf::layout::sidebar_pref_id(
+             pandia_neuf::layout::SidebarKind::PlaylistChapters))==1,
          pref_bool(&pr,"interface.edge_to_edge",true),
          pref_bool(&pr,"interface.compact_interface",false),
          (pref_num(&pr,"interface.osc_hide_delay",3.0)*1000.0) as u64,
@@ -3146,10 +3150,26 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     app.set_lang_en(lang_en);
     app.set_home_line(pandia_neuf::about::home_line(lang_en).into());
     app.set_sidebar_w(sidebar_w);
-    if app.get_sidebar_left() != sidebar_left {
+    // Positions par famille (Layout IINA) : publier les
+    // deux côtés, l'interface dérive le côté effectif du
+    // panneau courant. Bascule du panneau ouvert = saut
+    // direct sans traversée ; fermé, le côté garé suit la
+    // famille Réglages (repos), sauf juste après une
+    // fermeture playlist encore en glissement, où le saut
+    // invisible est aussi coupé par le même drapeau.
+    let panel = app.get_panel();
+    let effective = pandia_neuf::layout::sidebar_left_for_panel(
+        panel, sidebar_settings_left, sidebar_playlist_left);
+    if app.get_sidebar_left() != effective {
         app.set_sidebar_side_switch(true);
-        app.set_sidebar_left(sidebar_left);
     }
+    app.set_sidebar_settings_left(sidebar_settings_left);
+    app.set_sidebar_playlist_left(sidebar_playlist_left);
+    app.set_sidebar_last_left(if panel == 0 {
+        sidebar_settings_left
+    } else {
+        effective
+    });
     app.set_edge_to_edge(edge_to_edge);
     app.set_compact_interface(compact_interface);
     app.set_osd_text_size(osd_text_size);
@@ -5722,14 +5742,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 2, true, animations, false, true),
                             panel_value("Barre : flottante".into(),
                                 "Barre", "flottante".into(), 3),
+                            // Positions par famille (Layout
+                            // IINA §5) : Réglages et Playlist/
+                            // Chapitres chacun leur côté, clic
+                            // bascule la famille visée seule.
                             panel_value(
-                                format!("Sidebar : {} {}",
-                                    if app.get_sidebar_left() { "gauche" } else { "droite" },
+                                format!("Sidebar Réglages : {} {}",
+                                    if app.get_sidebar_settings_left() { "gauche" } else { "droite" },
                                     app.get_sidebar_w() as i32),
-                                "Sidebar",
+                                "Sidebar Réglages",
                                 format!("{}, {} pixels — clic pour changer de côté",
-                                    if app.get_sidebar_left() { "gauche" } else { "droite" },
+                                    if app.get_sidebar_settings_left() { "gauche" } else { "droite" },
                                     app.get_sidebar_w() as i32), 4),
+                            panel_value(
+                                format!("Sidebar Playlist : {}",
+                                    if app.get_sidebar_playlist_left() { "gauche" } else { "droite" }),
+                                "Sidebar Playlist/Chapitres",
+                                format!("{} — clic pour changer de côté",
+                                    if app.get_sidebar_playlist_left() { "gauche" } else { "droite" }), 4),
                         ],
                         1 => vec![
                             panel_value(format!("Format d'image : {}", q.aspect_ratio.label()),
@@ -6973,7 +7003,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 if let Some(m)=player.borrow().as_ref() { m.command(&["seek", &format!("{}", c.start_secs), "absolute"]); } } }
                 // Panneau Layout IINA : 1 compact, 2
                 // bord-à-bord, 3 ajuster fenêtre-vidéo,
-                // 4 animations, 6 côté sidebar (0 thème et
+                // 4 animations, 6/7 côtés sidebar par famille
+                // (0 thème et
                 // 5 barre sont des informations). Réglages
                 // persistés puis apply_preferences, comme
                 // Réglages Interface ; l'ajustement passe
@@ -7007,11 +7038,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             4 => { let v=!app.get_animations_enabled(); app.set_animations_enabled(v);
                             if let Some(f)=prefs.borrow_mut().field_mut("interface.animations") { f.set_bool(v); }
                             save_prefs(&prefs); }
-                            6 => { let v=!app.get_sidebar_left();
+                            // 6/7 : positions par famille
+                            // (Layout IINA). Le panneau rapide
+                            // ouvert est famille Réglages :
+                            // basculer Réglages le déplace en
+                            // saut direct, basculer Playlist
+                            // ne bouge rien à l'écran.
+                            6 => { let v=!app.get_sidebar_settings_left();
                             app.set_sidebar_side_switch(true);
-                            app.set_sidebar_left(v);
-                            if let Some(f)=prefs.borrow_mut().field_mut("interface.sidebar_position") { f.set_choice(if v {1} else {0}); }
-                            save_prefs(&prefs); }
+                            app.set_sidebar_settings_left(v);
+                            app.set_sidebar_last_left(v);
+                            if let Some(f)=prefs.borrow_mut().field_mut(pandia_neuf::layout::sidebar_pref_id(pandia_neuf::layout::SidebarKind::Settings)) { f.set_choice(if v {1} else {0}); }
+                            save_prefs(&prefs);
+                            app.set_notice(format!("Sidebar Réglages : {}", if v { "gauche" } else { "droite" }).into()); }
+                            7 => { let v=!app.get_sidebar_playlist_left();
+                            app.set_sidebar_playlist_left(v);
+                            if let Some(f)=prefs.borrow_mut().field_mut(pandia_neuf::layout::sidebar_pref_id(pandia_neuf::layout::SidebarKind::PlaylistChapters)) { f.set_choice(if v {1} else {0}); }
+                            save_prefs(&prefs);
+                            // Bascule invisible à l'écran (le
+                            // panneau ouvert est Réglages) :
+                            // la notice dit le nouveau côté,
+                            // lue aussi par Narrator (OSD live).
+                            app.set_notice(format!("Sidebar Playlist/Chapitres : {}", if v { "gauche" } else { "droite" }).into()); }
                             _ => {} } }
                 (2, 1) => { let mut q=quick.borrow_mut();
                             match idx { 0=>{ let all=pandia_neuf::panels::AspectRatio::ALL; let i=all.iter().position(|a| *a==q.aspect_ratio).unwrap_or(0); q.aspect_ratio=all[(i+1)%all.len()]; } 1=>{ q.rotation=q.rotation.cycle(); }
@@ -11525,6 +11573,11 @@ mod tests {
             "\"Ajuster la fenêtre à la vidéo\"",
             "field_mut(\"interface.compact_interface\")",
             "field_mut(\"interface.edge_to_edge\")",
+            "\"Sidebar Réglages\"",
+            "\"Sidebar Playlist/Chapitres\"",
+            "sidebar_left_for_panel(",
+            "app.set_sidebar_settings_left(sidebar_settings_left);",
+            "app.set_sidebar_playlist_left(sidebar_playlist_left);",
             // Même chemin d'ajustement panneau et menu,
             // id de menu branché au dispatch.
             "\"video.ajuster_fenetre_video\" => {",

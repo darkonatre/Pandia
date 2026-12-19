@@ -7,6 +7,7 @@ pub mod atomic_write;
 pub mod actions;
 pub mod aspect_lock;
 pub mod context_menu;
+pub mod cover_art;
 pub mod custom_crop;
 pub mod default_apps;
 pub mod diagnostic;

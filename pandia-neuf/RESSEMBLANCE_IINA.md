@@ -796,3 +796,15 @@ lecture :
   moitié, soit fonctions +0,125 (94,125 → 94,25, +0,025
   au total ≈ 74,7). Distribuable suivi séparément :
   environ 63 % → 64 %.
+- 19 déc. 2026 midi, pochette overlay SMTC + avance/
+  retour rapide (extraction MP3/FLAC/M4A bornée,
+  flux mémoire WinRT, référence gardée vivante,
+  extraction hors thread UI, boutons ±5 s vers
+  actions existantes ; MKV/flux sans pochette,
+  overlay texte) : **≈ 74 %**, arrondi prudent
+  inchangé. Recalcul : fonctions 94,25, gain plein
+  estimé +0,5 (Now Playing complet, dernière limite
+  nommée du morceau SMTC ; preuve écran absente),
+  non prouvé PC compté à moitié, soit fonctions
+  +0,25 (94,25 → 94,5, +0,05 au total ≈ 74,8).
+  Distribuable suivi séparément : environ 64 % → 65 %.

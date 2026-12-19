@@ -8801,6 +8801,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Option<String>, Option<String>, Option<String>, Option<String>,
         ) = (None, None, None, None);
         let mut smtc_tag_ticks: u32 = 0;
+        // Pochette SMTC mise en cache par chemin :
+        // extraction au changement de fichier seulement,
+        // jamais à chaque cycle ni à chaque tag relu.
+        let mut smtc_cover_path = String::new();
+        let mut smtc_cover: Option<
+            std::sync::Arc<pandia_neuf::cover_art::CoverArt>,
+        > = None;
+        // Extraction sur thread dédié : un disque en
+        // veille ou un partage lent ne gèle jamais
+        // l'interface ; la pochette arrive par canal et
+        // l'overlay est republié à son arrivée.
+        let mut smtc_cover_rx: Option<
+            std::sync::mpsc::Receiver<(
+                String,
+                Option<std::sync::Arc<pandia_neuf::cover_art::CoverArt>>,
+            )>,
+        > = None;
         let timer = Rc::new(slint::Timer::default());
         timer.start(
             slint::TimerMode::Repeated,
@@ -8847,6 +8864,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     smtc_tag_key.clear();
                     smtc_tag_ticks = 0;
                     smtc_tags = (None, None, None, None);
+                    smtc_cover_path.clear();
+                    smtc_cover = None;
+                    smtc_cover_rx = None;
+                }
+                if has_media {
+                    let path = current_smtc.borrow().clone();
+                    if path != smtc_cover_path {
+                        smtc_cover_path = path.clone();
+                        smtc_cover = None;
+                        // Fichier local seulement : une URL
+                        // ou un chemin absent donne None,
+                        // overlay texte, rien d'inventé.
+                        // Thread dédié, résultat par canal,
+                        // aucun état d'interface touché.
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        smtc_cover_rx = Some(rx);
+                        std::thread::spawn(move || {
+                            let cover =
+                                pandia_neuf::cover_art::extract_cover(
+                                    std::path::Path::new(&path),
+                                );
+                            let _ = tx.send((path, cover));
+                        });
+                    }
+                    if let Some(rx) = &smtc_cover_rx {
+                        if let Ok((path, cover)) = rx.try_recv() {
+                            if path == smtc_cover_path {
+                                smtc_cover = cover;
+                            }
+                            smtc_cover_rx = None;
+                        }
+                    }
                 }
                 let now_playing = has_media.then(|| {
                     pandia_neuf::smtc::NowPlaying::compose(
@@ -8855,7 +8904,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         smtc_tags.1.as_deref(),
                         smtc_tags.2.as_deref(),
                         smtc_tags.3.as_deref(),
-                        audio_only, paused, pos_s, dur_s, speed,
+                        audio_only, paused, smtc_cover.clone(),
+                        pos_s, dur_s, speed,
                     )
                 });
                 // Aucun emprunt vivant pendant l'appel
@@ -8889,14 +8939,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         || app.get_delogo_open()
                         || app.get_delete_open()
                         || app.get_url_open();
-                    if let Some(key) =
-                        pandia_neuf::smtc::button_key(button, paused)
-                    {
-                        if let Some(id) = pandia_neuf::media_keys::decision(
-                            key, has_media, modal_blocking,
-                        ) {
-                            dispatch_menu(id.to_string());
-                        }
+                    if let Some(id) = pandia_neuf::smtc::button_dispatch(
+                        button, paused, has_media, modal_blocking,
+                    ) {
+                        dispatch_menu(id.to_string());
                     }
                 }
                 while let Ok(key) = media_key_rx.try_recv() {

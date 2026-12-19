@@ -2,9 +2,12 @@
 //! SMTC) façon IINA : l'overlay média du système
 //! (touche volume, touches média du clavier/casque)
 //! montre le titre du média, l'artiste/album des
-//! métadonnées quand il y en a, l'état lecture/pause,
-//! la position/durée, et ses boutons play/pause,
-//! suivant, précédent et stop pilotent Pandia en
+//! métadonnées quand il y en a, la pochette intégrée
+//! du fichier (MP3/FLAC/M4A, `cover_art.rs`), l'état
+//! lecture/pause, la position/durée, et ses boutons
+//! play/pause, suivant, précédent, avance/retour
+//! rapide (±5 s, actions de menu existantes) et stop
+//! pilotent Pandia en
 //! redispatchant les actions de menu existantes —
 //! aucune action nouvelle, aucun asset Apple/IINA.
 //!
@@ -34,25 +37,34 @@
 //! désactivé (`IsEnabled` faux, statut fermé), touches
 //! libres pour les autres programmes.
 //!
-//! Limites honnêtes : pas de pochette dans l'overlay
-//! (extraire l'image albumart de libmpv puis la passer
-//! en flux WinRT serait une usine à gaz pour ce
-//! morceau ; l'overlay montre titre/artiste sans
-//! image plutôt qu'une image inventée) ; pas de
-//! boutons avance/retour rapide ni enregistrement
-//! (aucune action de menu équivalente à redispatcher,
-//! ils restent désactivés) ; la position publiée est
+//! Pochette : octets extraits du fichier local
+//! (`cover_art.rs`, signature vérifiée, 8 Mio max),
+//! passés en flux mémoire WinRT
+//! (`SHCreateMemStream` →
+//! `CreateRandomAccessStreamOverStream` →
+//! `RandomAccessStreamReference.CreateFromStream` →
+//! `DisplayUpdater.Thumbnail`), aucun fichier
+//! temporaire, rien sur le réseau. Sans pochette
+//! intégrée reconnue (flux, MKV, image absente) :
+//! titre/artiste seuls, jamais d'image inventée, et
+//! un échec de vignette ne casse pas l'overlay texte.
+//!
+//! Limites honnêtes : pas de bouton enregistrement
+//! ni chaînes (aucune action équivalente, désactivés) ;
+//! la position publiée est
 //! rafraîchie chaque seconde en lecture et aux
 //! changements (pause, saut, durée), pas en continu.
 
+use crate::cover_art::CoverArt;
 use crate::media_keys::MediaKey;
+use std::sync::Arc;
 use std::sync::mpsc::SyncSender;
 
 /// Bouton SMTC reconnu (énumération documentée
 /// `SystemMediaTransportControlsButton` : Play 0,
 /// Pause 1, Stop 2, Record 3, FastForward 4, Rewind 5,
 /// Next 6, Previous 7, ChannelUp 8, ChannelDown 9).
-/// Seuls les cinq boutons ayant une action de menu
+/// Seuls les sept boutons ayant une action de menu
 /// existante sont reconnus ; les autres sont ignorés,
 /// jamais devinés.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -60,6 +72,8 @@ pub enum SmtcButton {
     Play,
     Pause,
     Stop,
+    FastForward,
+    Rewind,
     Next,
     Previous,
 }
@@ -70,6 +84,8 @@ impl SmtcButton {
             0 => Some(SmtcButton::Play),
             1 => Some(SmtcButton::Pause),
             2 => Some(SmtcButton::Stop),
+            4 => Some(SmtcButton::FastForward),
+            5 => Some(SmtcButton::Rewind),
             6 => Some(SmtcButton::Next),
             7 => Some(SmtcButton::Previous),
             _ => None,
@@ -81,6 +97,8 @@ impl SmtcButton {
             SmtcButton::Play => 0,
             SmtcButton::Pause => 1,
             SmtcButton::Stop => 2,
+            SmtcButton::FastForward => 4,
+            SmtcButton::Rewind => 5,
             SmtcButton::Next => 6,
             SmtcButton::Previous => 7,
         }
@@ -103,7 +121,45 @@ pub fn button_key(button: SmtcButton, paused: bool) -> Option<MediaKey> {
         SmtcButton::Stop => Some(MediaKey::Stop),
         SmtcButton::Next => Some(MediaKey::Next),
         SmtcButton::Previous => Some(MediaKey::Previous),
+        // Avance/retour rapide : pas de touche média
+        // équivalente, voir [`button_action`].
+        SmtcButton::FastForward | SmtcButton::Rewind => None,
     }
+}
+
+/// Id d'action de menu existante à dispatcher pour un
+/// bouton SMTC, ou `None` : Play/Pause absolus sans
+/// bascule inverse (voir [`button_key`]), avance/
+/// retour rapide vers « Lecture > Avancer/Reculer de
+/// 5 s » existantes — aucune action nouvelle.
+pub fn button_action(button: SmtcButton, paused: bool) -> Option<&'static str> {
+    match button {
+        SmtcButton::FastForward => Some("lecture.avancer_5s"),
+        SmtcButton::Rewind => Some("lecture.reculer_5s"),
+        _ => button_key(button, paused).map(|key| key.menu_id()),
+    }
+}
+
+/// Décision complète à la réception d'un bouton
+/// d'overlay : sans média toujours inerte (course
+/// fermeture), modale d'édition ouverte seuls
+/// Play/Pause passent (même garde que les touches
+/// média, `media_keys::decision`).
+pub fn button_dispatch(
+    button: SmtcButton,
+    paused: bool,
+    has_media: bool,
+    modal_blocking: bool,
+) -> Option<&'static str> {
+    if !has_media {
+        return None;
+    }
+    if modal_blocking
+        && !matches!(button, SmtcButton::Play | SmtcButton::Pause)
+    {
+        return None;
+    }
+    button_action(button, paused)
 }
 
 /// Qui reçoit les touches média du clavier ? SMTC
@@ -140,6 +196,9 @@ pub struct NowPlaying {
     /// sous-titre quand les métadonnées en donnent un.
     pub audio_only: bool,
     pub paused: bool,
+    /// Pochette intégrée validée, si le fichier en a
+    /// une (`cover_art.rs`) ; `None` = overlay texte.
+    pub cover: Option<Arc<CoverArt>>,
     pub position_s: f64,
     pub duration_s: f64,
     pub speed: f64,
@@ -160,6 +219,7 @@ impl NowPlaying {
         tag_album: Option<&str>,
         audio_only: bool,
         paused: bool,
+        cover: Option<Arc<CoverArt>>,
         position_s: f64,
         duration_s: f64,
         speed: f64,
@@ -189,6 +249,7 @@ impl NowPlaying {
             album: clean(tag_album),
             audio_only,
             paused,
+            cover,
             position_s,
             duration_s,
             speed: if speed.is_finite() && speed > 0.0 {
@@ -223,12 +284,15 @@ impl NowPlaying {
     /// Clé des métadonnées affichées : si elle ne
     /// change pas, l'overlay n'est pas republié (pas de
     /// clignotement ni d'appel WinRT par cycle).
-    pub fn metadata_key(&self) -> (String, Option<String>, Option<String>, bool) {
+    pub fn metadata_key(
+        &self,
+    ) -> (String, Option<String>, Option<String>, bool, Option<u64>) {
         (
             self.title.clone(),
             self.artist.clone(),
             self.album.clone(),
             self.audio_only,
+            self.cover.as_ref().map(|cover| cover.id),
         )
     }
 
@@ -515,6 +579,19 @@ mod win {
     /// IID paramétré WinRT, calculé par l'algorithme
     /// documenté (SHA-1 de l'espace de noms pinterface
     /// + signature), comme le font les projections.
+    /// `IRandomAccessStream` (Windows.Storage.Streams).
+    const IID_RANDOM_ACCESS_STREAM: Guid = guid(
+        0x905A_0FE1, 0xBC53, 0x11DF,
+        [0x8C, 0x49, 0x00, 0x1E, 0x4F, 0xC6, 0x86, 0xDA],
+    );
+    /// `IRandomAccessStreamReferenceStatics` : fabrique
+    /// de `RandomAccessStreamReference`
+    /// (`CreateFromFile`, `CreateFromUri`,
+    /// `CreateFromStream`, ordre d'IDL).
+    const IID_STREAM_REFERENCE_STATICS: Guid = guid(
+        0x8573_09DC, 0x3FBF, 0x4E7D,
+        [0x98, 0x6F, 0xEF, 0x3B, 0x1A, 0x07, 0xA9, 0x64],
+    );
     const IID_BUTTON_HANDLER: Guid = guid(
         0x0557_E996, 0x7B23, 0x5BAE,
         [0xAA, 0x81, 0xEA, 0x0D, 0x67, 0x11, 0x43, 0xA4],
@@ -544,6 +621,27 @@ mod win {
             string: *mut *mut c_void,
         ) -> HResult;
         fn WindowsDeleteString(string: *mut c_void) -> HResult;
+    }
+
+    // Flux mémoire de la pochette : `IStream` mémoire
+    // (shlwapi) enveloppé en `IRandomAccessStream`
+    // WinRT (shcore, `BSOS_DEFAULT` = 0), synchrone,
+    // aucun fichier temporaire. Même raw-dylib MSVC
+    // que combase ci-dessus.
+    #[cfg_attr(target_env = "msvc", link(name = "shlwapi", kind = "raw-dylib"))]
+    #[cfg_attr(not(target_env = "msvc"), link(name = "shlwapi"))]
+    extern "system" {
+        fn SHCreateMemStream(init: *const u8, len: u32) -> *mut c_void;
+    }
+    #[cfg_attr(target_env = "msvc", link(name = "shcore", kind = "raw-dylib"))]
+    #[cfg_attr(not(target_env = "msvc"), link(name = "shcore"))]
+    extern "system" {
+        fn CreateRandomAccessStreamOverStream(
+            stream: *mut c_void,
+            options: i32,
+            iid: *const Guid,
+            out: *mut *mut c_void,
+        ) -> HResult;
     }
 
     /// HSTRING possédée, libérée au Drop. Chaîne vide
@@ -752,6 +850,77 @@ mod win {
     );
 
     #[repr(C)]
+    struct StreamReferenceStaticsVtbl {
+        base: InspectableVtbl,
+        create_from_file: usize,
+        create_from_uri: usize,
+        create_from_stream: unsafe extern "system" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut *mut c_void,
+        ) -> HResult,
+    }
+    const _: () = assert!(
+        std::mem::size_of::<StreamReferenceStaticsVtbl>()
+            == 9 * std::mem::size_of::<usize>()
+    );
+
+    /// Référence de flux WinRT sur les octets de
+    /// pochette, ou nul si une étape échoue (l'overlay
+    /// texte reste publié, échec journalisé par
+    /// l'appelant). Chaque pointeur intermédiaire est
+    /// libéré sur tous les chemins ; la référence
+    /// rendue appartient à l'appelant.
+    /// Sûr si appelé avec des octets vivants pendant
+    /// l'appel (`SHCreateMemStream` les copie).
+    unsafe fn thumbnail_reference(bytes: &[u8]) -> *mut c_void {
+        let len = match u32::try_from(bytes.len()) {
+            Ok(len) if len > 0 => len,
+            _ => return std::ptr::null_mut(),
+        };
+        let mem = SHCreateMemStream(bytes.as_ptr(), len);
+        if mem.is_null() {
+            return std::ptr::null_mut();
+        }
+        let mut stream: *mut c_void = std::ptr::null_mut();
+        let hr = CreateRandomAccessStreamOverStream(
+            mem,
+            0,
+            &IID_RANDOM_ACCESS_STREAM,
+            &mut stream,
+        );
+        release(mem);
+        if hr < 0 || stream.is_null() {
+            return std::ptr::null_mut();
+        }
+        let class_id =
+            HString::new("Windows.Storage.Streams.RandomAccessStreamReference");
+        let mut statics: *mut c_void = std::ptr::null_mut();
+        let hr = RoGetActivationFactory(
+            class_id.as_raw(),
+            &IID_STREAM_REFERENCE_STATICS,
+            &mut statics,
+        );
+        if hr < 0 || statics.is_null() {
+            release(stream);
+            return std::ptr::null_mut();
+        }
+        let mut reference: *mut c_void = std::ptr::null_mut();
+        let hr = (vtbl::<StreamReferenceStaticsVtbl>(statics).create_from_stream)(
+            statics,
+            stream,
+            &mut reference,
+        );
+        release(statics);
+        release(stream);
+        if hr < 0 {
+            release(reference);
+            return std::ptr::null_mut();
+        }
+        reference
+    }
+
+    #[repr(C)]
     struct ButtonArgsVtbl {
         base: InspectableVtbl,
         get_button: GetI32Fn,
@@ -921,7 +1090,7 @@ mod win {
         token: i64,
         ro_initialized: bool,
         enabled: bool,
-        last_metadata: Option<(String, Option<String>, Option<String>, bool)>,
+        last_metadata: Option<(String, Option<String>, Option<String>, bool, Option<u64>)>,
         last_status: Option<i32>,
         last_timeline: Option<Timeline>,
         last_timeline_at: Option<Instant>,
@@ -931,6 +1100,11 @@ mod win {
         /// nouvel essai au prochain média.
         broken: bool,
         first_failure_at: Option<Instant>,
+        /// Référence de flux de la pochette publiée,
+        /// gardée vivante tant que l'overlay la montre
+        /// (le Shell la lit de façon asynchrone) ;
+        /// libérée au remplacement ou à l'extinction.
+        thumbnail_ref: *mut c_void,
     }
 
     impl Inner {
@@ -1024,6 +1198,7 @@ mod win {
                     last_rate: None,
                     broken: false,
                     first_failure_at: None,
+                    thumbnail_ref: std::ptr::null_mut(),
                 })
             }
         }
@@ -1057,8 +1232,8 @@ mod win {
                     let _ = (v.set_is_next_enabled)(self.smtc, true);
                     let _ = (v.set_is_previous_enabled)(self.smtc, true);
                     let _ = (v.set_is_record_enabled)(self.smtc, false);
-                    let _ = (v.set_is_fast_forward_enabled)(self.smtc, false);
-                    let _ = (v.set_is_rewind_enabled)(self.smtc, false);
+                    let _ = (v.set_is_fast_forward_enabled)(self.smtc, true);
+                    let _ = (v.set_is_rewind_enabled)(self.smtc, true);
                     let _ = (v.set_is_channel_up_enabled)(self.smtc, false);
                     let _ = (v.set_is_channel_down_enabled)(self.smtc, false);
                     if (v.set_is_enabled)(self.smtc, true) < 0 {
@@ -1158,6 +1333,33 @@ mod win {
             if (u.set_type)(self.updater, now.playback_type()) < 0 {
                 return false;
             }
+            // Pochette : posée avant l'Update final de
+            // chaque branche. Échec = overlay texte seul,
+            // journalisé, jamais un blocage du titre.
+            if now.cover.is_none() && !self.thumbnail_ref.is_null() {
+                release(self.thumbnail_ref);
+                self.thumbnail_ref = std::ptr::null_mut();
+            }
+            if let Some(cover) = &now.cover {
+                let reference = thumbnail_reference(&cover.bytes);
+                if reference.is_null() {
+                    eprintln!(
+                        "[pandia-neuf] SMTC pochette : flux WinRT indisponible, overlay texte"
+                    );
+                } else if (u.set_thumbnail)(self.updater, reference) < 0 {
+                    eprintln!(
+                        "[pandia-neuf] SMTC pochette : Thumbnail refusée, overlay texte"
+                    );
+                    release(reference);
+                } else {
+                    // Gardée vivante jusqu'au remplacement
+                    // ou à l'extinction : lecture Shell
+                    // asynchrone, aucune course de durée
+                    // de vie.
+                    release(self.thumbnail_ref);
+                    self.thumbnail_ref = reference;
+                }
+            }
             let title = HString::new(&now.title);
             let ok = if now.audio_only {
                 let mut props: *mut c_void = std::ptr::null_mut();
@@ -1245,6 +1447,12 @@ mod win {
             // être retenté au prochain média.
             self.broken = false;
             self.first_failure_at = None;
+            if !self.thumbnail_ref.is_null() {
+                // Sûr : référence obtenue à la
+                // publication, libérée une seule fois.
+                unsafe { release(self.thumbnail_ref) };
+                self.thumbnail_ref = std::ptr::null_mut();
+            }
             if !self.enabled {
                 return;
             }
@@ -1301,15 +1509,19 @@ mod tests {
         assert_eq!(SmtcButton::from_code(2), Some(SmtcButton::Stop));
         assert_eq!(SmtcButton::from_code(6), Some(SmtcButton::Next));
         assert_eq!(SmtcButton::from_code(7), Some(SmtcButton::Previous));
-        // Record, avance/retour rapide, chaînes : aucune
-        // action existante, ignorés jamais devinés.
-        for code in [3, 4, 5, 8, 9, -1, 42] {
+        assert_eq!(SmtcButton::from_code(4), Some(SmtcButton::FastForward));
+        assert_eq!(SmtcButton::from_code(5), Some(SmtcButton::Rewind));
+        // Record, chaînes : aucune action existante,
+        // ignorés jamais devinés.
+        for code in [3, 8, 9, -1, 42] {
             assert_eq!(SmtcButton::from_code(code), None, "{code}");
         }
         for button in [
             SmtcButton::Play,
             SmtcButton::Pause,
             SmtcButton::Stop,
+            SmtcButton::FastForward,
+            SmtcButton::Rewind,
             SmtcButton::Next,
             SmtcButton::Previous,
         ] {
@@ -1363,6 +1575,7 @@ mod tests {
             Some("Ocarina of Time"),
             true,
             false,
+            None,
             30.0,
             180.0,
             1.0,
@@ -1382,6 +1595,7 @@ mod tests {
             None,
             false,
             true,
+            None,
             0.0,
             5400.0,
             1.0,
@@ -1401,6 +1615,7 @@ mod tests {
             None,
             true,
             true,
+            None,
             f64::NAN,
             f64::INFINITY,
             f64::NAN,
@@ -1411,17 +1626,73 @@ mod tests {
         assert_eq!(repli.timeline(), None, "durée inconnue, rien d'inventé");
     }
 
+
+    #[test]
+    fn avance_retour_rapide_actions_existantes_et_gardes() {
+        use crate::actions::{classify_menu_id, MenuActionClass};
+        // ±5 s : actions de menu existantes, branchées.
+        assert_eq!(
+            button_action(SmtcButton::FastForward, false),
+            Some("lecture.avancer_5s")
+        );
+        assert_eq!(
+            button_action(SmtcButton::Rewind, true),
+            Some("lecture.reculer_5s")
+        );
+        for id in ["lecture.avancer_5s", "lecture.reculer_5s"] {
+            assert_eq!(classify_menu_id(id), Some(MenuActionClass::Branchee), "{id}");
+        }
+        // Pas de touche média équivalente inventée.
+        assert_eq!(button_key(SmtcButton::FastForward, false), None);
+        // Gardes : sans média inerte, modale bloque tout
+        // sauf Play/Pause, Play en lecture ne bascule pas.
+        assert_eq!(button_dispatch(SmtcButton::FastForward, false, false, false), None);
+        assert_eq!(button_dispatch(SmtcButton::FastForward, false, true, true), None);
+        assert_eq!(button_dispatch(SmtcButton::Next, false, true, true), None);
+        assert_eq!(
+            button_dispatch(SmtcButton::Pause, false, true, true),
+            Some("lecture.pause")
+        );
+        assert_eq!(button_dispatch(SmtcButton::Play, false, true, false), None);
+        assert_eq!(
+            button_dispatch(SmtcButton::Rewind, false, true, false),
+            Some("lecture.reculer_5s")
+        );
+    }
+
+    #[test]
+    fn pochette_dans_la_cle_de_publication() {
+        let jpeg = {
+            let mut v = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08];
+            v.extend_from_slice(&300u16.to_be_bytes());
+            v.extend_from_slice(&300u16.to_be_bytes());
+            v.extend_from_slice(&[0x42; 32]);
+            v
+        };
+        let cover = crate::cover_art::CoverArt::from_bytes(jpeg);
+        let avec = NowPlaying::compose(
+            "zelda.mp3", None, None, None, None, true, false, cover, 0.0, 60.0, 1.0,
+        );
+        let sans = NowPlaying::compose(
+            "zelda.mp3", None, None, None, None, true, false, None, 0.0, 60.0, 1.0,
+        );
+        // Même titre, pochette en plus : republication.
+        assert_ne!(avec.metadata_key(), sans.metadata_key());
+        assert!(avec.cover.is_some());
+        assert!(sans.cover.is_none());
+    }
+
     #[test]
     fn timeline_ticks_bornes_et_rafraichissement() {
         let now = NowPlaying::compose(
-            "Film", None, None, None, None, false, false, 65.5, 120.0, 2.0,
+            "Film", None, None, None, None, false, false, None, 65.5, 120.0, 2.0,
         );
         let timeline = now.timeline().unwrap();
         assert_eq!(timeline.position_ticks, 655_000_000);
         assert_eq!(timeline.end_ticks, 1_200_000_000);
         // Position au-delà de la durée bornée.
         let fin = NowPlaying::compose(
-            "Film", None, None, None, None, false, false, 999.0, 120.0, 1.0,
+            "Film", None, None, None, None, false, false, None, 999.0, 120.0, 1.0,
         );
         assert_eq!(
             fin.timeline().unwrap().position_ticks,
@@ -1474,7 +1745,7 @@ mod tests {
         // prétendue. Hors Windows toujours inerte.
         assert!(!smtc.sync(0, None));
         let _now = NowPlaying::compose(
-            "Film", None, None, None, None, false, false, 0.0, 60.0, 1.0,
+            "Film", None, None, None, None, false, false, None, 0.0, 60.0, 1.0,
         );
         #[cfg(not(windows))]
         {
@@ -1497,7 +1768,7 @@ mod tests {
             "pandia_neuf::smtc::Smtc::new(",
             "pandia_neuf::smtc::NowPlaying::compose(",
             "pandia_neuf::smtc::keys_owner(",
-            "pandia_neuf::smtc::button_key(",
+            "pandia_neuf::smtc::button_dispatch(",
             "smtc.borrow_mut().shutdown();",
         ] {
             assert!(main.contains(requis), "branchement absent : {requis}");

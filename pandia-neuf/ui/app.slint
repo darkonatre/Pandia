@@ -62,6 +62,21 @@ export struct InspectorRow {
     header: bool,
 }
 
+// Une ligne de la fenêtre historique séparée (cahier
+// §4) : colonnes Média / Progression / Lu le composées
+// côté Rust (history.rs), en-tête de groupe repliable
+// ou entrée. Le clic renvoie la ligne affichée, Rust
+// la convertit en entrée réelle par sa carte.
+export struct HistoryWindowRow {
+    media: string,
+    progress: string,
+    played: string,
+    header: bool,
+    collapsed: bool,
+    count: int,
+    accessible-label: string,
+}
+
 component MenuPanel inherits Rectangle {
     in property <string> title;
     in property <[MenuRow]> items;
@@ -5375,5 +5390,656 @@ export component App inherits Window {
         text: root.metrics-line;
         font-size: 11px;
         color: #ffffff99;
+    }
+}
+
+// Bouton pilule de la fenêtre historique : libellé,
+// état actif bleu Pandia, danger rouge atténué pour
+// l'effacement armé. Glyphes texte redessinés, aucun
+// asset Apple/IINA.
+component HistoryPillButton inherits Rectangle {
+    in property <string> text;
+    in property <string> accessible-text;
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    in property <duration> controls-dur: 200ms;
+    callback clicked();
+    height: 28px;
+    border-radius: 14px;
+    background: root.danger ? #b3261e
+        : root.active ? #3b9bff
+        : touch.has-hover && root.enabled ? #ffffff2e : #ffffff14;
+    animate background { duration: root.controls-dur; easing: ease-in-out; }
+    Text {
+        accessible-role: none;
+        text: root.text;
+        font-size: 12px; font-weight: 600;
+        color: root.enabled ? white : #ffffff40;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        accessible-role: button;
+        accessible-label: root.accessible-text;
+        accessible-enabled: root.enabled;
+        accessible-item-selectable: true;
+        accessible-item-selected: root.active;
+        accessible-action-default => {
+            if (root.enabled) { self.clicked(); }
+        }
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Fenêtre historique séparée façon IINA (cahier §4) :
+// 800×600, minimum 400×200, barre d'outils recherche
+// (nom ou chemin) + recherches récentes, groupes par
+// date ou dossier/site, tout développer/replier,
+// colonnes Média / Progression / Lu le, effacer
+// l'historique en deux temps. Même état partagé que
+// le panneau latéral (history.rs côté Rust) : cette
+// fenêtre ne fait qu'afficher et renvoyer les gestes,
+// fermeture = masquage, jamais quitter Pandia.
+export component HistoryWindow inherits Window {
+    title: root.lang-en ? "Playback History" : "Historique de lecture";
+    preferred-width: 800px;
+    preferred-height: 600px;
+    min-width: 400px;
+    min-height: 200px;
+    background: #141a24;
+
+    in-out property <[HistoryWindowRow]> rows: [];
+    in-out property <string> query: "";
+    in-out property <[string]> recent-searches: [];
+    in-out property <bool> group-folder: false;
+    in-out property <bool> clear-armed: false;
+    in-out property <int> count: 0;
+    in-out property <bool> lang-en: false;
+    in-out property <string> notice: "";
+    in-out property <bool> animations-enabled: true;
+    in-out property <int> selected-row: -1;
+    in-out property <bool> context-open: false;
+    in-out property <length> context-x: 0px;
+    in-out property <length> context-y: 0px;
+    in-out property <int> context-row: -1;
+    property <duration> controls-dur: root.animations-enabled ? 200ms : 0ms;
+
+    callback query-changed(string);
+    callback record-search(string);
+    callback recent-search(string);
+    callback clear-recent-searches();
+    callback grouping(bool);
+    callback expand-all(bool);
+    callback clear();
+    callback row-clicked(int);
+    callback row-double-clicked(int);
+    callback open-selected();
+    callback remove-selected();
+    callback row-remove(int);
+    callback close-window();
+    callback row-context-menu(int, length, length);
+    callback context-action(string);
+
+    public function focus-search() {
+        history-window-search.focus();
+    }
+
+    fs := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.context-open) {
+                    root.context-open = false;
+                } else if (root.query != "") {
+                    root.query = "";
+                    root.query-changed("");
+                } else {
+                    root.close-window();
+                }
+                return accept;
+            }
+            if (event.modifiers.control
+                    && (event.text == "w" || event.text == "W")) {
+                root.close-window();
+                return accept;
+            }
+            // Clavier/Narrator : Entrée ouvre la sélection,
+            // Suppr la retire de l'historique (jamais le
+            // fichier). Dans le champ de recherche, ces
+            // touches gardent leur sens d'édition.
+            if (event.text == Key.Return) {
+                root.open-selected();
+                return accept;
+            }
+            if (event.text == Key.Delete) {
+                root.remove-selected();
+                return accept;
+            }
+            return reject;
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            // Barre d'outils : panda détouré, titre,
+            // recherche pilule (Entrée garde la
+            // recherche dans les récentes, Échap la
+            // vide puis ferme).
+            HorizontalLayout {
+                height: 36px;
+                spacing: 10px;
+                Image {
+                    accessible-role: none;
+                    source: @image-url("../../rust/assets/panda_transparent.png");
+                    width: 32px; height: 32px;
+                    image-fit: contain;
+                    vertical-alignment: center;
+                }
+                if root.width >= 620px: Text {
+                    accessible-role: none;
+                    text: root.lang-en
+                        ? "Playback History" : "Historique de lecture";
+                    font-size: 16px; font-weight: 700;
+                    color: white;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: self.height / 2;
+                    background: #ffffff14;
+                    border-width: 1px;
+                    border-color: history-window-search.has-focus
+                        ? #3b9bff : #ffffff2e;
+                    animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+                    Text {
+                        accessible-role: none;
+                        visible: root.query == "";
+                        x: 14px; width: parent.width - 52px;
+                        text: root.lang-en
+                            ? "Search history…"
+                            : "Rechercher dans l’historique…";
+                        font-size: 13px;
+                        color: #93a3b8;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    history-window-search := TextInput {
+                        accessible-role: text-input;
+                        accessible-label: root.lang-en
+                            ? "Search history"
+                            : "Rechercher dans l’historique";
+                        accessible-value: self.text;
+                        x: 14px;
+                        width: parent.width - 52px;
+                        height: parent.height;
+                        text <=> root.query;
+                        font-size: 13px;
+                        color: white;
+                        vertical-alignment: center;
+                        single-line: true;
+                        edited => { root.query-changed(self.text); }
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) {
+                                if (root.query != "") {
+                                    root.query = "";
+                                    root.query-changed("");
+                                } else {
+                                    root.close-window();
+                                }
+                                return accept;
+                            }
+                            if (event.text == Key.Return) {
+                                root.record-search(self.text);
+                                fs.focus();
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                    if root.query != "": Rectangle {
+                        x: parent.width - 34px;
+                        width: 26px; height: 26px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 13px;
+                        background: clear-query-touch.has-hover
+                            ? #ffffff2e : transparent;
+                        Text {
+                            accessible-role: none;
+                            text: "✕"; color: white; font-size: 13px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        clear-query-touch := TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en
+                                ? "Clear search"
+                                : "Effacer la recherche";
+                            accessible-action-default => { self.clicked(); }
+                            clicked => {
+                                root.query = "";
+                                root.query-changed("");
+                                history-window-search.focus();
+                            }
+                        }
+                    }
+                }
+            }
+            // Recherches récentes : pastilles cliquables,
+            // effaçables d'un geste. Absentes = aucune
+            // hauteur prise.
+            if root.recent-searches.length > 0: HorizontalLayout {
+                height: 28px;
+                spacing: 6px;
+                Text {
+                    accessible-role: none;
+                    text: root.lang-en ? "Recent:" : "Récentes :";
+                    font-size: 12px;
+                    color: #93a3b8;
+                    vertical-alignment: center;
+                }
+                Flickable {
+                    horizontal-stretch: 1;
+                    content-width: chips.preferred-width;
+                    content-height: 28px;
+                    interactive: true;
+                    chips := HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for search[i] in root.recent-searches: Rectangle {
+                            width: min(180px,
+                                chip-text.preferred-width + 24px);
+                            height: 28px;
+                            border-radius: 14px;
+                            background: chip-touch.has-hover
+                                ? #3b9bff : #ffffff14;
+                            animate background { duration: root.controls-dur; easing: ease-in-out; }
+                            chip-text := Text {
+                                accessible-role: none;
+                                x: 12px;
+                                width: parent.width - 24px;
+                                text: search;
+                                font-size: 12px;
+                                color: white;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            chip-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: (root.lang-en
+                                    ? "Search again: "
+                                    : "Rechercher à nouveau : ") + search;
+                                accessible-action-default => {
+                                    self.clicked();
+                                }
+                                clicked => {
+                                    root.recent-search(search);
+                                }
+                            }
+                        }
+                    }
+                }
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: 76px;
+                    text: root.lang-en ? "Clear" : "Effacer";
+                    accessible-text: root.lang-en
+                        ? "Clear recent searches"
+                        : "Effacer les recherches récentes";
+                    clicked => { root.clear-recent-searches(); }
+                }
+            }
+            // Groupes + tout développer/replier.
+            HorizontalLayout {
+                height: 28px;
+                spacing: 6px;
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: 110px;
+                    text: "Date";
+                    accessible-text: root.lang-en
+                        ? "Group history by date"
+                        : "Grouper l’historique par date";
+                    active: !root.group-folder;
+                    clicked => { root.grouping(false); }
+                }
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: 130px;
+                    text: root.lang-en ? "Folder/site" : "Dossier/site";
+                    accessible-text: root.lang-en
+                        ? "Group history by folder or site"
+                        : "Grouper l’historique par dossier ou site";
+                    active: root.group-folder;
+                    clicked => { root.grouping(true); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: root.width >= 620px ? 118px : 44px;
+                    text: root.width >= 620px
+                        ? (root.lang-en ? "Expand all" : "Tout déplier")
+                        : "▾▾";
+                    accessible-text: root.lang-en
+                        ? "Expand all history groups"
+                        : "Tout déplier les groupes de l’historique";
+                    enabled: root.count > 0;
+                    clicked => { root.expand-all(true); }
+                }
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: root.width >= 620px ? 118px : 44px;
+                    text: root.width >= 620px
+                        ? (root.lang-en ? "Collapse all" : "Tout replier")
+                        : "▸▸";
+                    accessible-text: root.lang-en
+                        ? "Collapse all history groups"
+                        : "Tout replier les groupes de l’historique";
+                    enabled: root.count > 0;
+                    clicked => { root.expand-all(false); }
+                }
+            }
+            // En-têtes de colonnes façon IINA.
+            HorizontalLayout {
+                height: 24px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+                Text {
+                    accessible-role: none;
+                    horizontal-stretch: 1;
+                    text: root.lang-en ? "Media" : "Média";
+                    font-size: 12px; font-weight: 700;
+                    color: #93a3b8;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    accessible-role: none;
+                    width: 96px;
+                    text: root.lang-en ? "Progress" : "Progression";
+                    font-size: 12px; font-weight: 700;
+                    color: #93a3b8;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    accessible-role: none;
+                    width: 118px;
+                    text: root.lang-en ? "Played" : "Lu le";
+                    font-size: 12px; font-weight: 700;
+                    color: #93a3b8;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Rectangle { width: 30px; }
+            }
+            Rectangle {
+                height: 1px;
+                background: #ffffff2e;
+            }
+            // Lignes : en-tête de groupe repliable ou
+            // entrée à colonnes, retrait ✕ au survol
+            // (entrée seulement, jamais le fichier).
+            Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+                if root.rows.length == 0: Text {
+                    accessible-role: none;
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.count == 0
+                        ? (root.lang-en
+                            ? "No playback history yet."
+                            : "Aucun historique de lecture pour le moment.")
+                        : (root.lang-en
+                            ? "No result for this search."
+                            : "Aucun résultat pour cette recherche.");
+                    font-size: 13px;
+                    color: #93a3b8;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                Flickable {
+                    accessible-role: list;
+                    accessible-label: root.lang-en
+                        ? "Playback history"
+                        : "Historique de lecture";
+                    accessible-item-count: root.rows.length;
+                    width: parent.width;
+                    height: parent.height;
+                    content-height: rows-layout.preferred-height;
+                    interactive: true;
+                    rows-layout := VerticalLayout {
+                        alignment: start;
+                        for item[i] in root.rows: Rectangle {
+                            height: item.header ? 32px : 38px;
+                            border-radius: 6px;
+                            background: item.header ? #ffffff0d
+                                : i == root.selected-row ? #3b9bff40
+                                : row-touch.has-hover ? #ffffff1a
+                                : transparent;
+                            row-touch := TouchArea {
+                                accessible-role: list-item;
+                                accessible-label: item.accessible-label;
+                                accessible-item-index: i;
+                                accessible-item-count: root.rows.length;
+                                accessible-item-selectable: !item.header;
+                                accessible-item-selected:
+                                    i == root.selected-row;
+                                accessible-expandable: item.header;
+                                accessible-expanded: item.header
+                                    && !item.collapsed;
+                                accessible-action-default => {
+                                    self.clicked();
+                                }
+                                clicked => { root.row-clicked(i); }
+                                double-clicked => {
+                                    root.row-double-clicked(i);
+                                }
+                                pointer-event(event) => {
+                                    if (event.button
+                                            == PointerEventButton.right
+                                        && event.kind
+                                            == PointerEventKind.down
+                                        && !item.header) {
+                                        root.row-context-menu(i,
+                                            self.absolute-position.x
+                                                + self.mouse-x,
+                                            self.absolute-position.y
+                                                + self.mouse-y);
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 10px;
+                                Text {
+                                    accessible-role: none;
+                                    horizontal-stretch: 1;
+                                    text: item.header
+                                        ? (item.collapsed ? "▸ " : "▾ ")
+                                            + item.media + " · " + item.count
+                                        : item.media;
+                                    font-size: 13px;
+                                    font-weight: item.header ? 700 : 400;
+                                    color: item.header ? #3b9bff : white;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    accessible-role: none;
+                                    width: 96px;
+                                    text: item.header ? "" : item.progress;
+                                    font-size: 13px;
+                                    color: #c7d2e0;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    accessible-role: none;
+                                    width: 118px;
+                                    text: item.header ? "" : item.played;
+                                    font-size: 13px;
+                                    color: #c7d2e0;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Rectangle {
+                                    width: 30px;
+                                    if !item.header: Rectangle {
+                                        width: 26px; height: 26px;
+                                        x: 2px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 13px;
+                                        background: remove-touch.has-hover
+                                            ? #ffffff2e : transparent;
+                                        opacity: row-touch.has-hover
+                                            || remove-touch.has-hover
+                                            ? 1 : 0;
+                                        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                                        Text {
+                                            accessible-role: none;
+                                            text: "✕";
+                                            color: white;
+                                            font-size: 13px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        remove-touch := TouchArea {
+                                            accessible-role: button;
+                                            accessible-label: (root.lang-en
+                                                ? "Remove from history: "
+                                                : "Retirer de l’historique : ")
+                                                + item.media;
+                                            accessible-action-default => {
+                                                self.clicked();
+                                            }
+                                            clicked => {
+                                                root.row-remove(i);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Pied : compte, notice, effacement deux temps.
+            HorizontalLayout {
+                height: 32px;
+                spacing: 10px;
+                Text {
+                    accessible-role: none;
+                    text: root.count + (root.lang-en
+                        ? (root.count > 1 ? " items" : " item")
+                        : (root.count > 1 ? " éléments" : " élément"));
+                    font-size: 12px;
+                    color: #93a3b8;
+                    vertical-alignment: center;
+                }
+                Text {
+                    accessible-role: none;
+                    horizontal-stretch: 1;
+                    text: root.notice != "" ? root.notice
+                        : (root.lang-en
+                            ? "Double-click to open · Enter opens the selection"
+                            : "Double-clic : ouvrir · Entrée : ouvrir la sélection");
+                    font-size: 12px;
+                    color: #c7d2e0;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: root.clear-armed ? 190px : 118px;
+                    text: root.clear-armed
+                        ? (root.lang-en
+                            ? "Confirm clearing?"
+                            : "Confirmer l’effacement ?")
+                        : (root.lang-en ? "Clear all" : "Tout effacer");
+                    accessible-text: root.lang-en
+                        ? "Clear playback history"
+                        : "Effacer l’historique de lecture";
+                    danger: root.clear-armed;
+                    enabled: root.count > 0;
+                    clicked => { root.clear(); }
+                }
+            }
+        }
+        // Menu contextuel d'une entrée façon IINA :
+        // Ouvrir, nouvelle fenêtre, Explorateur, retirer
+        // l'entrée. La corbeille du fichier reste un
+        // morceau séparé (confirmation + identité).
+        if root.context-open: Rectangle {
+            width: root.width;
+            height: root.height;
+            background: transparent;
+            TouchArea {
+                clicked => { root.context-open = false; }
+                pointer-event(event) => {
+                    if (event.button == PointerEventButton.right
+                            && event.kind == PointerEventKind.down) {
+                        root.context-open = false;
+                    }
+                }
+            }
+            Rectangle {
+                x: min(root.context-x, root.width - 268px);
+                y: min(root.context-y, root.height - 168px);
+                width: 260px;
+                height: 160px;
+                border-radius: 12px;
+                background: #171d28f2;
+                border-width: 1px;
+                border-color: #ffffff2e;
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 2px;
+                    for action in [
+                        ["open", root.lang-en ? "Open" : "Ouvrir"],
+                        ["new-window", root.lang-en
+                            ? "Open in New Window"
+                            : "Ouvrir dans une nouvelle fenêtre"],
+                        ["explorer", root.lang-en
+                            ? "Show in Explorer"
+                            : "Afficher dans l’Explorateur"],
+                        ["remove", root.lang-en
+                            ? "Remove from History"
+                            : "Retirer de l’historique"],
+                    ]: Rectangle {
+                        height: 34px;
+                        border-radius: 6px;
+                        background: ctx-touch.has-hover
+                            ? #3b9bff : transparent;
+                        Text {
+                            accessible-role: none;
+                            x: 10px;
+                            width: parent.width - 20px;
+                            text: action[1];
+                            font-size: 13px;
+                            color: white;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        ctx-touch := TouchArea {
+                            accessible-role: button;
+                            accessible-label: action[1];
+                            accessible-action-default => {
+                                self.clicked();
+                            }
+                            clicked => {
+                                root.context-open = false;
+                                root.context-action(action[0]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
     }
 }

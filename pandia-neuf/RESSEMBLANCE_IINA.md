@@ -1149,3 +1149,18 @@ lecture :
   moitié, soit sidebars/réglages 77, total ≈ 79,6,
   annoncé **≈ 79 %**. Distribuable suivi séparément :
   environ 69 %, inchangé (morceau ressemblance).
+- 19 déc. 2026 soir, fenêtre historique séparée locale
+  (800×600 min 400×200, colonnes Média/Progression/
+  Lu le, recherches récentes persistées, sélection +
+  double-clic/Entrée/Suppr, menu contextuel entrée
+  sans corbeille fichier, taille gardée ; panneau
+  latéral orphelin jusqu'à preuve écran, position non
+  gardée, dates UTC, preuve écran absente) : **≈ 80 %**.
+  Recalcul sans gonfler, catégories précédentes
+  (visuel 71, menus 87,5, fonctions 95,375,
+  animations 85, sidebars/réglages 77, musique/mini 75,
+  lancement 58 ; total ≈ 79,55) : gain plein estimé
+  sidebars/réglages +2, non prouvé PC compté à moitié,
+  soit sidebars/réglages 78, total ≈ 79,7, annoncé
+  **≈ 80 %**. Distribuable suivi séparément : environ
+  69 %, inchangé (morceau ressemblance).

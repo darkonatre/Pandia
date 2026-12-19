@@ -15,6 +15,19 @@ use std::path::{Path, PathBuf};
 
 pub const MAX_RECENTS: usize = 50;
 
+/// Fenêtre historique séparée façon IINA (cahier §4) :
+/// 800×600 à l'ouverture, jamais sous 400×200.
+pub const HISTORY_WINDOW_W: f32 = 800.0;
+pub const HISTORY_WINDOW_H: f32 = 600.0;
+pub const HISTORY_WINDOW_MIN_W: f32 = 400.0;
+pub const HISTORY_WINDOW_MIN_H: f32 = 200.0;
+
+/// Recherches récentes de la fenêtre historique (cahier
+/// §4) : plafond et longueur bornés, comme un champ de
+/// recherche natif.
+pub const MAX_RECENT_SEARCHES: usize = 10;
+pub const MAX_SEARCH_CHARS: usize = 200;
+
 /// Délai de confirmation de « Tout effacer » : passé ce
 /// délai, le bouton se désarme tout seul.
 pub const CLEAR_CONFIRM_SECS: i64 = 5;
@@ -63,6 +76,12 @@ fn civil_from_days(days: i128) -> (i128, u32, u32) {
 /// jour futur (horloge fausse / fichier corrompu : on
 /// n'affiche pas de fausse date plutôt que d'inventer).
 pub fn played_label(played_at: i64, now: i64) -> Option<String> {
+    played_label_lang(played_at, now, false)
+}
+
+/// Même libellé, langue de l'interface (colonne « Lu le »
+/// de la fenêtre historique).
+pub fn played_label_lang(played_at: i64, now: i64, en: bool) -> Option<String> {
     if played_at <= 0 || now <= 0 {
         return None;
     }
@@ -70,12 +89,20 @@ pub fn played_label(played_at: i64, now: i64) -> Option<String> {
     let diff = day(now) - day(played_at);
     match diff {
         d if d < 0 => None,
-        0 => Some("aujourd'hui".into()),
-        1 => Some("hier".into()),
-        2..=29 => Some(format!("il y a {diff} jours")),
+        0 => Some(if en { "today" } else { "aujourd'hui" }.into()),
+        1 => Some(if en { "yesterday" } else { "hier" }.into()),
+        2..=29 => Some(if en {
+            format!("{diff} days ago")
+        } else {
+            format!("il y a {diff} jours")
+        }),
         _ => {
             let (y, m, d) = civil_from_days(day(played_at));
-            Some(format!("{d:02}/{m:02}/{y:04}"))
+            Some(if en {
+                format!("{y:04}-{m:02}-{d:02}")
+            } else {
+                format!("{d:02}/{m:02}/{y:04}")
+            })
         }
     }
 }
@@ -154,6 +181,25 @@ impl Recent {
         } else {
             None
         }
+    }
+
+    /// Colonne Média de la fenêtre historique : titre
+    /// affiché, sinon chemin (jamais une ligne vide).
+    pub fn media_title(&self) -> &str {
+        if self.title.is_empty() { &self.path } else { &self.title }
+    }
+
+    /// Colonne Progression : pourcentage entier, borné
+    /// par `progress` (durée inconnue = 0 % honnête).
+    pub fn progress_label(&self) -> String {
+        format!("{:.0} %", self.progress() * 100.0)
+    }
+
+    /// Colonne Lu le : libellé de date, ou tiret si la
+    /// date est inconnue/future (jamais une fausse date).
+    pub fn played_column(&self, now: i64, en: bool) -> String {
+        played_label_lang(self.played_at, now, en)
+            .unwrap_or_else(|| "\u{2014}".into())
     }
 
     /// Ligne du panneau Historique : « Titre · 42 % ·
@@ -384,6 +430,191 @@ pub fn history_rows(
         }
     }
     rows
+}
+
+/// Ligne affichée d'une entrée réelle, inverse de la
+/// carte lignes → entrées : le menu contextuel capture
+/// l'indice réel, mais les callbacks du panneau/fenêtre
+/// attendent la ligne affichée (en-têtes de groupe et
+/// recherche décalent les indices). `None` si l'entrée
+/// n'est plus affichée (filtrée ou groupe replié) :
+/// l'appelant refuse plutôt que d'agir sur une autre
+/// ligne.
+pub fn display_row(rows: &[HistoryRow], entry_index: usize) -> Option<usize> {
+    rows.iter().position(|row| {
+        matches!(row, HistoryRow::Entry { index } if *index == entry_index)
+    })
+}
+
+/// Recherches récentes persistées de la fenêtre
+/// historique façon IINA : plus récente d'abord,
+/// dédoublonnées casse/accents ignorés (la dernière
+/// frappe gagne), plafond strict, fichier séparé de
+/// l'historique (effacer l'un ne touche pas l'autre ;
+/// « Vider les récents » efface les deux, côté main.rs).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecentSearches {
+    pub items: Vec<String>,
+}
+
+impl RecentSearches {
+    pub fn file() -> PathBuf {
+        crate::settings::Settings::data_dir()
+            .join("history-searches.txt")
+    }
+
+    /// Retient une recherche validée (Entrée, ouverture
+    /// d'un résultat, clic sur une récente). Vide ou
+    /// espaces seuls : rien. Trop longue : tronquée à
+    /// une frontière de caractère, jamais rejetée en
+    /// silence après coup. Renvoie vrai si la liste a
+    /// changé (à sauvegarder).
+    pub fn add(&mut self, query: &str) -> bool {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let kept: String =
+            trimmed.chars().take(MAX_SEARCH_CHARS).collect();
+        let key = crate::panels::fold_text(&kept);
+        let before = self.items.clone();
+        self.items
+            .retain(|item| crate::panels::fold_text(item) != key);
+        self.items.insert(0, kept);
+        self.items.truncate(MAX_RECENT_SEARCHES);
+        self.items != before
+    }
+
+    pub fn clear(&mut self) -> usize {
+        let n = self.items.len();
+        self.items.clear();
+        n
+    }
+
+    fn serialize(&self) -> String {
+        let mut out = String::from("schema=1\n");
+        for item in &self.items {
+            out.push_str(&esc(item));
+            out.push('\n');
+        }
+        out
+    }
+
+    fn parse(text: &str) -> RecentSearches {
+        let mut searches = RecentSearches::default();
+        for line in text.lines() {
+            if line.starts_with("schema=") {
+                continue;
+            }
+            // Ordre du fichier = plus récente d'abord,
+            // gardé tel quel ; doublons pliés et lignes
+            // vides/trop longues assainis à la relecture.
+            let item = unesc(line);
+            let trimmed = item.trim();
+            if trimmed.is_empty()
+                || searches.items.len() >= MAX_RECENT_SEARCHES
+            {
+                continue;
+            }
+            let kept: String =
+                trimmed.chars().take(MAX_SEARCH_CHARS).collect();
+            let key = crate::panels::fold_text(&kept);
+            if searches
+                .items
+                .iter()
+                .any(|i| crate::panels::fold_text(i) == key)
+            {
+                continue;
+            }
+            searches.items.push(kept);
+        }
+        searches
+    }
+
+    pub fn load_from(path: &Path) -> RecentSearches {
+        std::fs::read_to_string(path)
+            .map(|t| Self::parse(&t))
+            .unwrap_or_default()
+    }
+
+    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        crate::atomic_write::write_atomic(
+            path,
+            self.serialize().as_bytes(),
+        )
+    }
+}
+
+/// Taille de la fenêtre historique gardée entre les
+/// lancements (position non gardée : l'écran peut
+/// changer, la fenêtre rouvre là où le système la
+/// pose). Bornée au minimum cahier et à un plafond
+/// large, valeurs aberrantes ramenées dans les bornes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HistoryWindowSize {
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Default for HistoryWindowSize {
+    fn default() -> Self {
+        Self { w: HISTORY_WINDOW_W, h: HISTORY_WINDOW_H }
+    }
+}
+
+impl HistoryWindowSize {
+    pub fn clamped(w: f32, h: f32) -> Self {
+        let bound = |v: f32, min: f32, max: f32, fallback: f32| {
+            if v.is_finite() { v.clamp(min, max) } else { fallback }
+        };
+        Self {
+            w: bound(w, HISTORY_WINDOW_MIN_W, 3840.0,
+                     HISTORY_WINDOW_W),
+            h: bound(h, HISTORY_WINDOW_MIN_H, 2160.0,
+                     HISTORY_WINDOW_H),
+        }
+    }
+
+    pub fn file() -> PathBuf {
+        crate::settings::Settings::data_dir()
+            .join("history-window.txt")
+    }
+
+    fn serialize(&self) -> String {
+        format!("schema=1\n{}\t{}\n", self.w, self.h)
+    }
+
+    fn parse(text: &str) -> HistoryWindowSize {
+        for line in text.lines() {
+            if line.starts_with("schema=") {
+                continue;
+            }
+            let mut fields = line.split('\t');
+            if let (Some(w), Some(h)) =
+                (fields.next(), fields.next())
+            {
+                if let (Ok(w), Ok(h)) =
+                    (w.trim().parse(), h.trim().parse())
+                {
+                    return Self::clamped(w, h);
+                }
+            }
+        }
+        Self::default()
+    }
+
+    pub fn load_from(path: &Path) -> HistoryWindowSize {
+        std::fs::read_to_string(path)
+            .map(|t| Self::parse(&t))
+            .unwrap_or_default()
+    }
+
+    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        crate::atomic_write::write_atomic(
+            path,
+            self.serialize().as_bytes(),
+        )
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -769,7 +1000,8 @@ mod tests {
         // callbacks refusés hors panneau 3, désarmement à
         // la fermeture/changement de panneau.
         assert!(main.contains("app.set_history_mode(panel == 3);"));
-        assert!(main.contains("if app.get_panel() != 3 {"));
+        assert!(main.contains("if app.get_panel() != 3"));
+        assert!(main.contains("!history_window_open.get()"));
         assert!(main.contains("history_clear_confirm.get().disarm()")
             || main.contains("confirm.disarm()"));
         // Groupes dossier/site : basculeur gaté, callback
@@ -927,5 +1159,131 @@ mod tests {
         let rows = history_rows(&recents, "", NOW, &[],
             HistoryGrouping::FolderSite, false);
         assert_eq!(rows.len(), 4);
+    }
+    #[test]
+    fn recherches_recentes_plafond_dedup_et_persistance() {
+        let mut searches = RecentSearches::default();
+        assert!(!searches.add("   "));
+        assert!(searches.add("  Été à Paris  "));
+        assert!(searches.add("hiver"));
+        // Même recherche, casse/accents différents : remonte
+        // en tête avec la dernière frappe, pas de doublon.
+        assert!(searches.add("ete a paris"));
+        assert_eq!(searches.items, vec!["ete a paris", "hiver"]);
+        // Déjà en tête à l'identique : aucun changement.
+        assert!(!searches.add("ete a paris"));
+        for i in 0..20 {
+            searches.add(&format!("recherche {i}"));
+        }
+        assert_eq!(searches.items.len(), MAX_RECENT_SEARCHES);
+        assert_eq!(searches.items[0], "recherche 19");
+        // Longueur bornée à une frontière de caractère.
+        let long = "é".repeat(MAX_SEARCH_CHARS + 50);
+        searches.add(&long);
+        assert_eq!(searches.items[0].chars().count(), MAX_SEARCH_CHARS);
+        // Aller-retour fichier échappé (tabulation, retour).
+        let dir = std::env::temp_dir()
+            .join("pandia-neuf-test-history-searches");
+        let path = dir.join("history-searches.txt");
+        let mut searches = RecentSearches::default();
+        searches.add("a\tb\nc");
+        searches.add("Film");
+        searches.save_to(&path).unwrap();
+        assert_eq!(RecentSearches::load_from(&path), searches);
+        assert_eq!(
+            RecentSearches::load_from(Path::new("/inexistant/s.txt")),
+            RecentSearches::default()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        // Relecture corrompue : ordre gardé, doublons pliés
+        // et vides écartés, plafond tenu.
+        let parsed = RecentSearches::parse(
+            "schema=1\nÉté\n\nete\nHiver\n",
+        );
+        assert_eq!(parsed.items, vec!["Été", "Hiver"]);
+        assert_eq!(parsed.clone().clear(), 2);
+    }
+
+    #[test]
+    fn colonnes_fenetre_et_ligne_affichee() {
+        let mut r = recent(r"D:\\Films\\A.mkv", "", NOW - DAY);
+        r.position_s = 42.0;
+        r.duration_s = 100.0;
+        assert_eq!(r.media_title(), r"D:\\Films\\A.mkv");
+        assert_eq!(r.progress_label(), "42 %");
+        assert_eq!(r.played_column(NOW, false), "hier");
+        assert_eq!(r.played_column(NOW, true), "yesterday");
+        r.played_at = 0;
+        assert_eq!(r.played_column(NOW, false), "\u{2014}");
+        assert_eq!(played_label_lang(NOW - 30 * DAY, NOW, true)
+            .as_deref(), Some("2026-11-18"));
+        // Entrée réelle → ligne affichée, en-têtes compris ;
+        // entrée filtrée/repliée absente = None.
+        let recents = vec![
+            recent(r"D:\\A.mkv", "A", NOW),
+            recent(r"D:\\B.mkv", "B", NOW - DAY),
+        ];
+        let rows = history_rows(&recents, "", NOW, &[],
+            HistoryGrouping::Date, false);
+        assert_eq!(display_row(&rows, 0), Some(1));
+        assert_eq!(display_row(&rows, 1), Some(3));
+        let rows = history_rows(&recents, "a", NOW, &[],
+            HistoryGrouping::Date, false);
+        assert_eq!(display_row(&rows, 1), None);
+        // Taille fenêtre gardée, bornée, aberrante assainie.
+        assert_eq!(HistoryWindowSize::default(),
+            HistoryWindowSize { w: 800.0, h: 600.0 });
+        assert_eq!(HistoryWindowSize::clamped(100.0, 99999.0),
+            HistoryWindowSize { w: 400.0, h: 2160.0 });
+        assert_eq!(HistoryWindowSize::clamped(f32::NAN, f32::INFINITY),
+            HistoryWindowSize::default());
+        assert_eq!(
+            HistoryWindowSize::parse("schema=1\n1024\t768\n"),
+            HistoryWindowSize { w: 1024.0, h: 768.0 });
+        assert_eq!(HistoryWindowSize::parse("nimporte"),
+            HistoryWindowSize::default());
+        // Géométrie cahier §4.
+        assert_eq!(
+            (HISTORY_WINDOW_W, HISTORY_WINDOW_H,
+             HISTORY_WINDOW_MIN_W, HISTORY_WINDOW_MIN_H),
+            (800.0, 600.0, 400.0, 200.0)
+        );
+    }
+
+    #[test]
+    fn ui_fenetre_historique_gate() {
+        // Garde source : fenêtre séparée 800×600 min
+        // 400×200, colonnes Média/Progression/Lu le,
+        // recherches récentes, panda détouré + bleu
+        // Pandia, fermeture qui masque sans quitter.
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for requis in [
+            "export component HistoryWindow inherits Window {",
+            "preferred-width: 800px;",
+            "preferred-height: 600px;",
+            "min-width: 400px;",
+            "min-height: 200px;",
+            "\"Média\"",
+            "\"Progression\"",
+            "\"Lu le\"",
+            "callback recent-search(string);",
+            "callback record-search(string);",
+            "panda_transparent.png",
+        ] {
+            assert!(ui.contains(requis),
+                    "fenêtre historique absente : {requis}");
+        }
+        for requis in [
+            "HistoryWindow::new()",
+            "open_history_window",
+            "CloseRequestResponse::HideWindow",
+            "RecentSearches::load_from",
+            "display_row(",
+        ] {
+            assert!(main.contains(requis),
+                    "branchement fenêtre historique absent : {requis}");
+        }
     }
 }

@@ -46,6 +46,11 @@ export struct PanelRow {
     // du bleu du film en cours ; Narrator l'entend dans
     // la description et accessible-item-selected.
     selected: bool,
+    // Rang dans la sélection (0 = première sélectionnée),
+    // -1 hors sélection : le glisser multi-lignes en déduit
+    // le bord réel du bloc déposé, pas seulement la ligne
+    // saisie (playlist_ops::drag_block_insert).
+    selected-rank: int,
 }
 
 // Une ligne de l'inspecteur fichier (inspector.rs) :
@@ -310,6 +315,19 @@ export component App inherits Window {
     // toutes les lignes sélectionnées passent en creux et
     // le fantôme annonce le nombre déplacé).
     property <bool> playlist-drag-multi: false;
+    // Rang de la ligne saisie dans la sélection, capturé
+    // à l'appui ; -1 hors glisser de bloc.
+    property <int> playlist-drag-rank: -1;
+    // Bord réel du bloc déposé : la ligne saisie vise
+    // playlist-drag-target, le bloc groupé commence à
+    // cible - rang, borné pour tenir entier dans la
+    // liste. Miroir de playlist_ops::drag_block_insert.
+    property <int> playlist-drag-insert:
+        root.playlist-drag-multi
+        ? max(0, min(
+            root.panel-items.length - root.playlist-selection-count,
+            root.playlist-drag-target - root.playlist-drag-rank))
+        : root.playlist-drag-target;
     property <length> playlist-drag-pointer-y: 0px;
     property <length> playlist-drag-press-offset-y: 0px;
     // Sidebar historique (panel 3) : retrait d'entrée au
@@ -602,6 +620,7 @@ export component App inherits Window {
         root.playlist-drag-suppress-click = false;
         root.playlist-drag-outside = false;
         root.playlist-drag-multi = false;
+                                    root.playlist-drag-rank = -1;
         root.playlist-drag-from = -1;
         root.playlist-drag-target = -1;
         if (root.panel != 0) { panel-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } else { root.sidebar-dragging = false; }
@@ -726,6 +745,7 @@ export component App inherits Window {
         root.playlist-drag-suppress-click = false;
         root.playlist-drag-outside = false;
         root.playlist-drag-multi = false;
+                                    root.playlist-drag-rank = -1;
         root.playlist-drag-from = -1;
         root.playlist-drag-target = -1;
         if (root.panel != 0 && root.animations-enabled && root.panel-tab != root.prev-panel-tab) {
@@ -2424,6 +2444,9 @@ export component App inherits Window {
                                         root.playlist-drag-multi =
                                             item.selected
                                             && root.playlist-selection-count > 1;
+                                        root.playlist-drag-rank =
+                                            root.playlist-drag-multi
+                                            ? item.selected-rank : -1;
                                         root.playlist-drag-pointer-y =
                                             self.mouse-y + self.absolute-position.y;
                                         root.playlist-drag-press-offset-y =
@@ -2452,6 +2475,7 @@ export component App inherits Window {
                                     root.playlist-drag-cancelled = false;
                                     root.playlist-drag-outside = false;
                                     root.playlist-drag-multi = false;
+                                    root.playlist-drag-rank = -1;
                                     root.playlist-drag-from = -1;
                                     root.playlist-drag-target = -1;
                                 } else if (event.kind == PointerEventKind.cancel
@@ -2463,6 +2487,7 @@ export component App inherits Window {
                                     root.playlist-drag-cancelled = false;
                                     root.playlist-drag-outside = false;
                                     root.playlist-drag-multi = false;
+                                    root.playlist-drag-rank = -1;
                                     root.playlist-drag-from = -1;
                                     root.playlist-drag-target = -1;
                                 }
@@ -2680,7 +2705,9 @@ export component App inherits Window {
                 // Indicateur de dépôt du glisser playlist :
                 // filet bleu Pandia dans l'interligne où la
                 // ligne atterrira (au-dessus de la cible en
-                // remontant, en dessous en descendant), dans
+                // remontant, en dessous en descendant) ; en
+                // bloc, deux filets aux bords réels du bloc
+                // groupé déposé, dans
                 // les coordonnées du contenu donc défilé
                 // avec lui et clippé par le Flickable. Cible
                 // = origine : pas de filet, rien ne bougera.
@@ -2692,9 +2719,32 @@ export component App inherits Window {
                         && root.playlist-drag-target != root.playlist-drag-from: Rectangle {
                     x: 2px; width: parent.width - 4px;
                     height: 3px; border-radius: 1.5px;
-                    y: root.playlist-drag-target > root.playlist-drag-from
+                    // Bloc : filet au bord haut réel du bloc
+                    // déposé (insertion), pas à la ligne
+                    // saisie ; le second filet ci-dessous
+                    // marque le bord bas. Ligne seule :
+                    // interligne de la cible comme avant.
+                    y: root.playlist-drag-multi
+                        ? root.playlist-drag-insert * 36px - 2.5px
+                        : root.playlist-drag-target > root.playlist-drag-from
                         ? root.playlist-drag-target * 36px + 33.5px
                         : root.playlist-drag-target * 36px - 2.5px;
+                    background: #3b9bff;
+                    opacity: root.playlist-drag-outside ? 0.25 : 1;
+                }
+                // Second filet du glisser de bloc : bord bas
+                // réel du bloc déposé (dernière ligne du
+                // bloc groupé), même retrait si pointeur
+                // sorti. Aucune TouchArea, comme le premier.
+                if root.playlist-dragging
+                        && root.playlist-drag-multi
+                        && root.playlist-drag-target >= 0
+                        && root.playlist-drag-target != root.playlist-drag-from: Rectangle {
+                    x: 2px; width: parent.width - 4px;
+                    height: 3px; border-radius: 1.5px;
+                    y: (root.playlist-drag-insert
+                        + root.playlist-selection-count - 1) * 36px
+                        + 33.5px;
                     background: #3b9bff;
                     opacity: root.playlist-drag-outside ? 0.25 : 1;
                 }

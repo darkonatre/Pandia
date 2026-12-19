@@ -311,6 +311,7 @@ fn panel_row(label: String, accessible_label: String,
         kind, checkable, checked, header, enabled,
         missing: false,
         selected: false,
+        selected_rank: -1,
     }
 }
 
@@ -3899,6 +3900,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     current,
                                     missing,
                                     playlist.selected_count(),
+                                    playlist.can_move_selection(true),
+                                    playlist.can_move_selection(false),
                                 )
                             });
                             if let Some(row) = row {
@@ -5244,6 +5247,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         recheck_missing_flags(
                             &mut playlist.borrow_mut());
                         let pl = playlist.borrow();
+                        let selected_indices = pl.selected_indices();
                         ("Playlist et chapitres", vec!["Playlist".into(), "Chapitres".into()],
                          pl.items().iter().enumerate().map(|(i,it)| {
                              let current = pl.current_index() == Some(i);
@@ -5299,6 +5303,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                  });
                              row.missing = it.missing;
                              row.selected = selected;
+                             // Rang dans la sélection : le glisser
+                             // multi-lignes calcule le bord réel du
+                             // bloc déposé (drag_block_insert).
+                             row.selected_rank = selected_indices
+                                 .iter()
+                                 .position(|index| *index == i)
+                                 .map(|rank| rank as i32)
+                                 .unwrap_or(-1);
                              // Narrator entend les deux états
                              // sans confusion : en cours dans
                              // la description ci-dessus,
@@ -5741,6 +5753,57 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     } else {
                         after_model.move_item(from, to);
                     }
+                    sync_playlist_reorder(
+                        &player, &before, &playlist_paths(&after_model),
+                        ExpectedCurrent::for_state(has_media, current),
+                        ExpectedCurrent::for_state(
+                            has_media, after_model.current_index()))
+                }
+                PlaylistAction::MoveSelectedUp
+                | PlaylistAction::MoveSelectedDown => {
+                    // Pas clavier/menu du bloc sélectionné
+                    // (Alt+flèches, Monter/Descendre les N) :
+                    // même modèle et même synchronisation
+                    // relue que le glisser multi-lignes.
+                    let up = matches!(
+                        action, PlaylistAction::MoveSelectedUp);
+                    let n = after_model.selected_count();
+                    if n == 0 {
+                        app.set_notice(if app.get_lang_en() {
+                            "Select items first (Ctrl+click)".into()
+                        } else {
+                            "Sélectionnez d’abord des éléments (Ctrl+clic)".into()
+                        });
+                        return;
+                    }
+                    if !after_model.move_selection(up) {
+                        app.set_notice(match (up, app.get_lang_en()) {
+                            (true, false) => {
+                                "Aucun élément sélectionné ne peut monter".into()
+                            }
+                            (false, false) => {
+                                "Aucun élément sélectionné ne peut descendre".into()
+                            }
+                            (true, true) => {
+                                "No selected item can move up".into()
+                            }
+                            (false, true) => {
+                                "No selected item can move down".into()
+                            }
+                        });
+                        return;
+                    }
+                    notice = Some(if n == 1 {
+                        if app.get_lang_en() {
+                            "1 item moved".into()
+                        } else {
+                            "1 élément déplacé".into()
+                        }
+                    } else if app.get_lang_en() {
+                        format!("{n} items moved")
+                    } else {
+                        format!("{n} éléments déplacés")
+                    });
                     sync_playlist_reorder(
                         &player, &before, &playlist_paths(&after_model),
                         ExpectedCurrent::for_state(has_media, current),
@@ -7064,6 +7127,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         current,
                         missing,
                         playlist.borrow().selected_count(),
+                        playlist.borrow().can_move_selection(true),
+                        playlist.borrow().can_move_selection(false),
                     )
                 });
                 let Some(row) = row else {
@@ -8087,7 +8152,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "fenetre.premier_plan" => focus_window(&app),
                     // Aide
                     "aide.aide" => app.set_notice(
-                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus, flèches + Entrée, Échap retour".into()),
+                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · playlist : Ctrl+clic sélection, Alt+Haut/Bas déplacer la sélection · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus, flèches + Entrée, Échap retour".into()),
                     "aide.diagnostic" => {
                         // Diagnostic support complet, sans chemin
                         // ni donnée personnelle (module pur).
@@ -8945,6 +9010,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.invoke_playlist_action(
                         "remove-selected".into(), 0)
                 }
+                (RowKind::Playlist, RowAction::MoveSelectedUp) => {
+                    app.invoke_playlist_action(
+                        "move-selected-up".into(), 0)
+                }
+                (RowKind::Playlist, RowAction::MoveSelectedDown) => {
+                    app.invoke_playlist_action(
+                        "move-selected-down".into(), 0)
+                }
                 // Monter/Descendre n'existent pas dans
                 // l'historique : son menu ne les propose pas,
                 // un id incohérent est refusé dit.
@@ -9260,6 +9333,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && playlist_sel.borrow_mut().select_all() > 0
             {
                 refresh_sel();
+                return true;
+            }
+            // Alt+Haut/Bas sidebar playlist ouverte :
+            // déplacer la sélection d'un pas, bloc entier
+            // (équivalent clavier du glisser multi-lignes,
+            // même chemin vérifié libmpv). Sans sélection,
+            // Alt+flèches garde son sens habituel ci-dessous.
+            if app.get_panel() == 1 && app.get_panel_tab() == 0
+                && alt && !ctrl && !shift && !menu_was_open
+                && matches!(key.as_str(), "Up" | "Down")
+                && playlist_sel.borrow().has_selection()
+            {
+                app.invoke_playlist_action(
+                    if key.as_str() == "Up" {
+                        "move-selected-up".into()
+                    } else {
+                        "move-selected-down".into()
+                    }, 0);
                 return true;
             }
             if app.get_panel() == 1 && app.get_panel_tab() == 0

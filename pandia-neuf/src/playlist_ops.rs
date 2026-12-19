@@ -172,6 +172,28 @@ pub fn drag_target_index(from: usize, delta_y: f32, len: usize) -> Option<usize>
     Some((from as i64 + steps as i64) as usize)
 }
 
+/// Indice d'insertion réel du bloc sélectionné déposé
+/// par un glisser multi-lignes : la ligne saisie vise
+/// `target`, elle est la `rank`-ième du bloc (0 = première
+/// sélectionnée), donc le bloc groupé commence à
+/// `target - rank`, borné pour tenir entier dans la
+/// liste. C'est ce bord — pas la ligne saisie — que
+/// l'indicateur de dépôt dessine (`ui/app.slint`, deux
+/// filets autour du bloc). `None` si les nombres sont
+/// incohérents (bloc vide, rang hors bloc, bloc plus
+/// grand que la liste, cible hors liste).
+pub fn drag_block_insert(
+    target: usize,
+    rank: usize,
+    count: usize,
+    len: usize,
+) -> Option<usize> {
+    if count == 0 || count > len || rank >= count || target >= len {
+        return None;
+    }
+    Some(target.saturating_sub(rank).min(len - count))
+}
+
 /// Déplace l'élément `from` à l'indice final `to`, par
 /// position et jamais par valeur : deux fois le même
 /// fichier restent deux éléments distincts. Identité
@@ -221,6 +243,13 @@ pub enum PlaylistAction {
     /// (bouton Retirer au pied, touche Suppr ; les
     /// fichiers restent sur le disque).
     RemoveSelected,
+    /// Monter la sélection d'un pas (Alt+Haut, menu de
+    /// ligne) : équivalent clavier/Narrator du glisser
+    /// multi-lignes, même synchronisation libmpv.
+    MoveSelectedUp,
+    /// Descendre la sélection d'un pas (Alt+Bas, menu
+    /// de ligne).
+    MoveSelectedDown,
     /// Mélanger, ou restaurer l'ordre d'origine si déjà
     /// mélangée.
     ToggleShuffle,
@@ -247,6 +276,12 @@ impl PlaylistAction {
             "remove" => Some(Self::Remove(index)),
             "remove-selected" if index == 0 => {
                 Some(Self::RemoveSelected)
+            }
+            "move-selected-up" if index == 0 => {
+                Some(Self::MoveSelectedUp)
+            }
+            "move-selected-down" if index == 0 => {
+                Some(Self::MoveSelectedDown)
             }
             // Sans indice : seul 0 est accepté, un indice
             // arbitraire signale une interface mal câblée.
@@ -752,6 +787,54 @@ mod tests {
             "gestionnaire playlist partagé entre les deux callbacks");
     }
 
+
+    #[test]
+    fn bloc_depose_bord_reel_et_pas_selection() {
+        // Bord réel du bloc : cible de la ligne saisie
+        // moins son rang, borné pour tenir entier.
+        assert_eq!(drag_block_insert(3, 1, 2, 5), Some(2));
+        assert_eq!(drag_block_insert(0, 1, 2, 5), Some(0),
+            "saisie 2e du bloc vers le haut : bloc en tête");
+        assert_eq!(drag_block_insert(4, 0, 2, 5), Some(3),
+            "saisie 1re vers le bas : bloc entier dans la liste");
+        assert_eq!(drag_block_insert(2, 0, 5, 5), Some(0),
+            "tout sélectionné : insertion 0, rien promis d'autre");
+        assert_eq!(drag_block_insert(0, 0, 0, 5), None);
+        assert_eq!(drag_block_insert(0, 2, 2, 5), None);
+        assert_eq!(drag_block_insert(5, 0, 2, 5), None);
+        assert_eq!(drag_block_insert(0, 0, 6, 5), None);
+        // Pas clavier/menu : décodage indice 0 seulement.
+        assert_eq!(PlaylistAction::parse("move-selected-up", 0),
+            Some(PlaylistAction::MoveSelectedUp));
+        assert_eq!(PlaylistAction::parse("move-selected-down", 0),
+            Some(PlaylistAction::MoveSelectedDown));
+        assert_eq!(PlaylistAction::parse("move-selected-up", 1), None);
+        assert_eq!(PlaylistAction::parse("move-selected-down", -1), None);
+        // Garde UI : rang capturé, insertion miroir, deux
+        // filets aux bords du bloc, Alt+flèches câblé.
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for requis in [
+            "selected-rank: int,",
+            "root.playlist-drag-rank =",
+            "? item.selected-rank : -1;",
+            "root.playlist-drag-target - root.playlist-drag-rank",
+            "root.playlist-drag-insert * 36px - 2.5px",
+            "+ root.playlist-selection-count - 1) * 36px",
+        ] {
+            assert!(ui.contains(requis), "garde bord bloc absente : {requis}");
+        }
+        for requis in [
+            "row.selected_rank = selected_indices",
+            "after_model.move_selection(up)",
+            "playlist.borrow().can_move_selection(true)",
+            "\"move-selected-up\".into()",
+            "RowAction::MoveSelectedUp",
+            "RowAction::MoveSelectedDown",
+        ] {
+            assert!(main.contains(requis), "câblage pas sélection absent : {requis}");
+        }
+    }
 
     #[test]
     fn retrait_selection_plan_pur() {

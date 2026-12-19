@@ -886,3 +886,14 @@ lecture :
   7 506,25/100 ≈ 75,1, annoncé **≈ 75 %**. Distribuable
   suivi séparément : environ 68 %, inchangé (morceau
   ressemblance, pas distribution).
+- 19 déc. 2026 après-midi, déplacement sélection au
+  clavier/menu + indicateur bord de bloc locaux
+  (Alt+Haut/Bas vrai pas par élément, trous éparse
+  préservés ; menu Monter/Descendre les N grisé si
+  aucun ne peut avancer ; deux filets aux bords réels
+  du bloc groupé déposé, rang publié par ligne) :
+  **≈ 75 %**, arrondi prudent inchangé (fermeture de
+  limites du glisser multi-lignes déjà compté, gain
+  pondéré inférieur à l'arrondi, non prouvé PC).
+  Distribuable suivi séparément : environ 68 %,
+  inchangé.

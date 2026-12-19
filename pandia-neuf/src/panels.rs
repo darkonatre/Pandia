@@ -792,6 +792,60 @@ impl Playlist {
         true
     }
 
+    /// Déplace la sélection d'un pas (Alt+flèches, menu
+    /// de ligne) : équivalent clavier/Narrator du glisser
+    /// multi-lignes, mais en vrai pas — chaque élément
+    /// sélectionné avance d'un rang si la place visée
+    /// n'est pas elle-même sélectionnée, les trous d'une
+    /// sélection éparse sont préservés (pas de regroupement
+    /// surprise comme le dépôt du glisser). Absentes
+    /// grisées comprises, courant suivi par `move_item`,
+    /// sélection et ancre inchangées. `false` sans
+    /// sélection ou si aucun élément ne peut avancer
+    /// (tous collés au bord visé ou à un sélectionné) :
+    /// liste intacte, tri actif conservé.
+    pub fn move_selection(&mut self, up: bool) -> bool {
+        let mut selected: std::collections::HashSet<usize> =
+            self.selected_indices().into_iter().collect();
+        if selected.is_empty() {
+            return false;
+        }
+        let mut order: Vec<usize> = selected.iter().copied().collect();
+        order.sort_unstable();
+        if !up {
+            order.reverse();
+        }
+        let mut moved = false;
+        for i in order {
+            let target = if up {
+                i.checked_sub(1)
+            } else if i + 1 < self.items.len() {
+                Some(i + 1)
+            } else {
+                None
+            };
+            let Some(target) = target else { continue };
+            if selected.contains(&target) {
+                continue;
+            }
+            if self.move_item(i, target) {
+                selected.remove(&i);
+                selected.insert(target);
+                moved = true;
+            }
+        }
+        moved
+    }
+
+    /// Le pas clavier/menu changerait-il l'ordre ?
+    /// Jugé sur copie, même sémantique que
+    /// [`Playlist::move_selection`] : le menu grise
+    /// Monter/Descendre la sélection exactement quand
+    /// l'action serait sans effet, jamais avant.
+    pub fn can_move_selection(&self, up: bool) -> bool {
+        self.clone().move_selection(up)
+    }
+
     /// Retire tout sauf l'élément courant, qui devient le
     /// seul élément à l'indice 0. L'ordre d'origine du
     /// mélange est filtré de même : dé-mélanger ensuite ne
@@ -2988,6 +3042,64 @@ mod tests {
         u.select_click(3, true, false);
         assert!(u.move_selected_to(1, 1));
         assert_eq!(titles(&u), ["a", "b", "d", "c", "e"]);
+    }
+
+    #[test]
+    fn deplacer_selection_un_pas_clavier_menu() {
+        // Bloc éparse : un pas par le bord, ordre relatif
+        // gardé, courant et sélection suivent.
+        let mut p = playlist_of(&["a", "b", "c", "d", "e"]);
+        p.set_current(3);
+        p.select_click(1, false, false);
+        p.select_click(3, true, false);
+        assert!(p.can_move_selection(true));
+        assert!(p.move_selection(true));
+        // Vrai pas, trou préservé : b monte en tête, d
+        // avance d'un rang seulement.
+        assert_eq!(titles(&p), ["b", "a", "d", "c", "e"]);
+        assert_eq!(selected_titles(&p), ["b", "d"]);
+        assert_eq!(p.current_item().map(|i| i.title.as_str()), Some("d"));
+        // b collé en tête mais d peut encore monter :
+        // le pas suivant regroupe, puis plus rien.
+        assert!(p.move_selection(true));
+        assert_eq!(titles(&p), ["b", "d", "a", "c", "e"]);
+        assert!(!p.can_move_selection(true));
+        assert!(!p.move_selection(true));
+        assert_eq!(titles(&p), ["b", "d", "a", "c", "e"]);
+        assert!(p.move_selection(false));
+        assert_eq!(titles(&p), ["a", "b", "d", "c", "e"]);
+        // Éparse au bord bas : d collé en fin, b avance
+        // d'un pas, puis plus rien.
+        let mut q = playlist_of(&["a", "b", "c", "d"]);
+        q.select_click(1, false, false);
+        q.select_click(3, true, false);
+        assert!(q.move_selection(false));
+        assert_eq!(titles(&q), ["a", "c", "b", "d"]);
+        assert!(!q.can_move_selection(false));
+        assert!(!q.move_selection(false));
+        // Éparse loin du bord : aucun regroupement, chaque
+        // élément avance d'un seul rang, trou préservé.
+        let mut r = playlist_of(&["a", "b", "c", "d", "e"]);
+        r.select_click(0, false, false);
+        r.select_click(3, true, false);
+        assert!(r.move_selection(true));
+        assert_eq!(titles(&r), ["a", "b", "d", "c", "e"]);
+        assert!(r.can_move_selection(true));
+        // Un seul sélectionné : pas unitaire, bornes dites.
+        let mut u = playlist_of(&["a", "b", "c"]);
+        u.select_click(0, false, false);
+        assert!(!u.move_selection(true));
+        assert!(u.move_selection(false));
+        assert_eq!(titles(&u), ["b", "a", "c"]);
+        assert_eq!(selected_titles(&u), ["a"]);
+        // Sans sélection / tout sélectionné : rien ne bouge.
+        let mut v = playlist_of(&["a", "b"]);
+        assert!(!v.move_selection(true));
+        assert!(!v.can_move_selection(false));
+        v.select_all();
+        assert!(!v.move_selection(true));
+        assert!(!v.move_selection(false));
+        assert_eq!(titles(&v), ["a", "b"]);
     }
 
     #[test]

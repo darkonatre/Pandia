@@ -520,7 +520,12 @@ mod win {
         [0xAA, 0x81, 0xEA, 0x0D, 0x67, 0x11, 0x43, 0xA4],
     );
 
-    #[link(name = "combase")]
+    // raw-dylib sous MSVC : pas de dépendance à
+    // combase.lib du SDK Windows (absent du chemin de
+    // lien sur le PC de Redouane, LNK1181 prouvé) ;
+    // l'import est généré depuis les déclarations.
+    #[cfg_attr(target_env = "msvc", link(name = "combase", kind = "raw-dylib"))]
+    #[cfg_attr(not(target_env = "msvc"), link(name = "combase"))]
     extern "system" {
         fn RoInitialize(init_type: i32) -> HResult;
         fn RoUninitialize();

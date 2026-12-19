@@ -469,13 +469,38 @@ unsafe impl Send for Mpv {}
 
 impl Mpv {
     pub fn new() -> Result<Self, String> {
+        Self::new_with_overrides(&[])
+    }
+
+    /// Comme `new`, avec des options remplacées avant
+    /// initialisation (sonde de performance : `vo=null`,
+    /// `ao=null` pour décoder sans écran ni son). Une
+    /// surcharge remplace l'option de même nom, jamais un
+    /// doublon posé après coup.
+    pub fn new_with_overrides(overrides: &[(&str, &str)]) -> Result<Self, String> {
         let api = std::sync::Arc::new(load_api()?);
         let handle = unsafe { (api.create)() };
         if handle.is_null() {
             return Err("mpv_create a échoué".into());
         }
         let mut mpv = Mpv { api, handle, render_ctx: std::ptr::null_mut(), refused_options: Vec::new(), stopping: std::sync::Arc::new(AtomicBool::new(false)), speed_bits: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1.0f64.to_bits())), event_thread: None };
-        for (name, value) in OPTIONS {
+        let options: Vec<(&str, &str)> = OPTIONS
+            .iter()
+            .map(|(name, value)| {
+                overrides
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, v)| (*name, *v))
+                    .unwrap_or((*name, *value))
+            })
+            .chain(
+                overrides
+                    .iter()
+                    .filter(|(n, _)| !OPTIONS.iter().any(|(name, _)| name == n))
+                    .copied(),
+            )
+            .collect();
+        for (name, value) in &options {
             let n = CString::new(*name).unwrap();
             let v = CString::new(*value).unwrap();
             let rc = unsafe { (mpv.api.set_option)(mpv.handle, n.as_ptr(), v.as_ptr()) };
@@ -714,6 +739,11 @@ impl Mpv {
     }
     pub fn get_i64(&self, name: &str) -> Option<i64> {
         self.get_string(name).and_then(|v| v.trim().parse().ok())
+    }
+    pub fn get_double(&self, name: &str) -> Option<f64> {
+        self.get_string(name)
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite())
     }
 
     /// Lit une propriété « liste de maps de chaînes » au

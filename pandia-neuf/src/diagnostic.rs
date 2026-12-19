@@ -27,7 +27,88 @@ pub struct Facts {
     /// Code veille de `power::WakeRequest::code`
     /// ("none"/"system"/"display", liste blanche ici).
     pub wake_request: Option<String>,
-    pub metrics_line: String,
+    /// Mesures réelles typées (metrics::PerfSnapshot + compteurs
+    /// libmpv lus au clic) : aucun texte libre, donc aucun
+    /// chemin ni identifiant ne peut entrer dans le rapport.
+    pub performance: Option<PerfFacts>,
+}
+
+/// Mesures de performance au moment du clic. Tous les champs
+/// sont optionnels : indéterminable dit honnêtement, jamais
+/// un zéro inventé.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PerfFacts {
+    pub uptime_s: f64,
+    pub renders: u64,
+    pub render_fps: f64,
+    pub render_avg_ms: Option<f64>,
+    pub render_p95_ms: Option<f64>,
+    pub render_max_ms: Option<f64>,
+    pub frame_drops: Option<i64>,
+    pub frame_drops_peak: Option<i64>,
+    /// `decoder-frame-drop-count` libmpv.
+    pub decoder_drops: Option<i64>,
+    /// `mistimed-frame-count` libmpv.
+    pub mistimed_frames: Option<i64>,
+    /// Fps vidéo estimé libmpv (`estimated-vf-fps`).
+    pub video_fps: Option<f64>,
+    pub ram_mb: Option<f64>,
+    pub ram_peak_mb: Option<f64>,
+    /// CPU du processus en % d'un cœur.
+    pub cpu_percent: Option<f64>,
+}
+
+/// Nombre assaini pour le rapport : fini, borné, sinon None.
+fn sane(value: Option<f64>, max: f64) -> Option<f64> {
+    value.filter(|v| v.is_finite() && *v >= 0.0).map(|v| v.min(max))
+}
+
+fn sane_count(value: Option<i64>) -> Option<i64> {
+    value.filter(|v| *v >= 0).map(|v| v.min(1_000_000_000))
+}
+
+/// Deux lignes Performance/Images, FR ou EN, que des nombres.
+fn perf_lines(perf: Option<&PerfFacts>, lang_en: bool) -> (String, String) {
+    let na = if lang_en { "n/a" } else { "n/d" };
+    let Some(p) = perf else {
+        return (na.into(), na.into());
+    };
+    let mb = |v: Option<f64>| sane(v, 1_048_576.0).map(|x| format!("{x:.0} Mo"));
+    let ms = |v: Option<f64>| sane(v, 60_000.0).map(|x| format!("{x:.2} ms"));
+    let count = |v: Option<i64>| sane_count(v).map(|x| x.to_string());
+    let ram = mb(p.ram_mb).unwrap_or_else(|| na.into());
+    let ram_peak = mb(p.ram_peak_mb).unwrap_or_else(|| na.into());
+    let cpu = sane(p.cpu_percent, 6400.0)
+        .map(|x| if lang_en { format!("{x:.0} % of one core") } else { format!("{x:.0} % d'un cœur") })
+        .unwrap_or_else(|| na.into());
+    let uptime = sane(Some(p.uptime_s), 31_536_000.0).unwrap_or(0.0);
+    let performance = if lang_en {
+        format!("RAM {ram} (peak {ram_peak}) · CPU {cpu} · session {uptime:.0} s")
+    } else {
+        format!("RAM {ram} (pic {ram_peak}) · CPU {cpu} · session {uptime:.0} s")
+    };
+    let render_fps = sane(Some(p.render_fps), 1000.0).unwrap_or(0.0);
+    let video_fps = sane(p.video_fps, 1000.0)
+        .map(|x| format!("{x:.1}"))
+        .unwrap_or_else(|| na.into());
+    let avg = ms(p.render_avg_ms).unwrap_or_else(|| na.into());
+    let p95 = ms(p.render_p95_ms).unwrap_or_else(|| na.into());
+    let max = ms(p.render_max_ms).unwrap_or_else(|| na.into());
+    let drops = count(p.frame_drops).unwrap_or_else(|| na.into());
+    let drops_peak = count(p.frame_drops_peak).unwrap_or_else(|| na.into());
+    let decoder = count(p.decoder_drops).unwrap_or_else(|| na.into());
+    let mistimed = count(p.mistimed_frames).unwrap_or_else(|| na.into());
+    let renders = p.renders.min(1_000_000_000);
+    let images = if lang_en {
+        format!(
+            "video {video_fps} fps (estimated) · UI renders {render_fps:.1}/s ({renders} total) · render avg {avg} p95 {p95} max {max} · dropped frames {drops} (session peak {drops_peak}, decoder {decoder}, mistimed {mistimed})"
+        )
+    } else {
+        format!(
+            "vidéo {video_fps} img/s (estimées) · rendus interface {render_fps:.1}/s ({renders} au total) · rendu moy {avg} p95 {p95} max {max} · images perdues {drops} (pic session {drops_peak}, décodeur {decoder}, en retard {mistimed})"
+        )
+    };
+    (performance, images)
 }
 
 /// Assainit une valeur venue du moteur ou des mesures :
@@ -61,29 +142,6 @@ fn clean_hwdec(value: &str) -> Option<String> {
     Some(if KNOWN.contains(&v.as_str()) { v } else { "autre".into() })
 }
 
-/// Ligne de mesures générée par `metrics::summary()` : elle
-/// contient légitimement `img/s` et `n/d`, donc le rejet
-/// anti-chemin de `clean()` la tuerait toujours. Ici on
-/// n'accepte que la forme connue : pas de `\\`, pas de `=`
-/// ni `_` (aucun identifiant), pas de chemin absolu.
-fn clean_metrics(value: &str) -> Option<String> {
-    let one_line: String = value
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let t = one_line.trim();
-    if t.is_empty()
-        || t.starts_with('/')
-        || t.contains('\\')
-        || t.contains('=')
-        || t.contains('_')
-        || t.contains(":/")
-        || !t.contains("img/s")
-    {
-        return None;
-    }
-    Some(t.chars().take(120).collect())
-}
 
 /// Texte de diagnostic dans la langue courante.
 pub fn report(facts: &Facts, lang_en: bool) -> String {
@@ -91,7 +149,7 @@ pub fn report(facts: &Facts, lang_en: bool) -> String {
     let os = clean(&facts.os).unwrap_or_else(|| "?".into());
     let arch = clean(&facts.arch).unwrap_or_else(|| "?".into());
     let hwdec = facts.hwdec_current.as_deref().and_then(clean_hwdec);
-    let metrics = clean_metrics(&facts.metrics_line);
+    let (performance, images) = perf_lines(facts.performance.as_ref(), lang_en);
     let wake_request = facts.wake_request.as_deref().and_then(|m| match m {
         "none" | "system" | "display" => Some(m),
         _ => None,
@@ -115,7 +173,6 @@ pub fn report(facts: &Facts, lang_en: bool) -> String {
             Some("none") => "none (normal idle sleep)",
             _ => "unknown",
         };
-        let metrics = metrics.as_deref().unwrap_or("n/a");
         let data = match data_mode {
             Some("portable") => "portable (beside the executable)",
             Some("profile") => "user profile",
@@ -131,7 +188,8 @@ pub fn report(facts: &Facts, lang_en: bool) -> String {
              Hardware decoding (hwdec-current): {hwdec}\n\
              Media open: {media}\n\
              Wake request: {wake}\n\
-             Rendering: {metrics}\n\
+             Performance: {performance}\n\
+             Frames: {images}\n\
              No file path or personal data is included."
         )
     } else {
@@ -149,7 +207,6 @@ pub fn report(facts: &Facts, lang_en: bool) -> String {
             Some("none") => "aucune (veille d'inactivité normale)",
             _ => "inconnue",
         };
-        let metrics = metrics.as_deref().unwrap_or("n/d");
         let data = match data_mode {
             Some("portable") => "portables (à côté de l'exécutable)",
             Some("profile") => "profil utilisateur",
@@ -165,7 +222,8 @@ pub fn report(facts: &Facts, lang_en: bool) -> String {
              Décodage matériel (hwdec-current) : {hwdec}\n\
              Média ouvert : {media}\n\
              Veille inhibée : {wake}\n\
-             Rendu : {metrics}\n\
+             Performance : {performance}\n\
+             Images : {images}\n\
              Aucun chemin de fichier ni donnée personnelle inclus."
         )
     }
@@ -186,7 +244,22 @@ mod tests {
             hwdec_current: Some("d3d11va".into()),
             media_open: Some(true),
             wake_request: Some("display".into()),
-            metrics_line: "images 10 · 24.0 img/s".into(),
+            performance: Some(PerfFacts {
+                uptime_s: 120.0,
+                renders: 2880,
+                render_fps: 24.0,
+                render_avg_ms: Some(1.25),
+                render_p95_ms: Some(3.5),
+                render_max_ms: Some(9.0),
+                frame_drops: Some(2),
+                frame_drops_peak: Some(5),
+                decoder_drops: Some(0),
+                mistimed_frames: Some(1),
+                video_fps: Some(23.976),
+                ram_mb: Some(310.0),
+                ram_peak_mb: Some(420.0),
+                cpu_percent: Some(35.0),
+            }),
         }
     }
 
@@ -201,7 +274,12 @@ mod tests {
         assert!(r.contains("d3d11va"));
         assert!(r.contains("Média ouvert : oui"));
         assert!(r.contains("Veille inhibée : écran et système gardés éveillés"));
-        assert!(r.contains("24.0 img/s"), "mesures présentes : {r}");
+        assert!(r.contains("RAM 310 Mo (pic 420 Mo)"), "RAM : {r}");
+        assert!(r.contains("CPU 35 % d'un cœur"));
+        assert!(r.contains("vidéo 24.0 img/s (estimées)"));
+        assert!(r.contains("rendus interface 24.0/s (2880 au total)"));
+        assert!(r.contains("p95 3.50 ms"));
+        assert!(r.contains("images perdues 2 (pic session 5, décodeur 0, en retard 1)"));
     }
 
     #[test]
@@ -223,12 +301,11 @@ mod tests {
     fn aucun_chemin_ni_donnee_personnelle() {
         let mut f = facts();
         f.hwdec_current = Some(r"C:\Users\quelquun\secret".into());
-        f.metrics_line = "/home/quelquun/film.mkv".into();
         let r = report(&f, false);
         assert!(!r.contains("quelquun"));
         assert!(!r.contains("secret"));
         assert!(r.contains("hwdec-current) : inconnu"));
-        assert!(r.contains("Rendu : n/d"));
+
     }
 
     #[test]
@@ -241,7 +318,7 @@ mod tests {
         assert!(r.contains("Diagnostic Pandia ?"));
         assert!(r.contains("Copie : inconnu"));
         assert!(!r.contains("no\ninjecte"));
-        assert_eq!(r.lines().count(), 10);
+        assert_eq!(r.lines().count(), 11);
     }
     #[test]
     fn hwdec_hors_liste_devient_autre_sans_fuite() {
@@ -265,9 +342,26 @@ mod tests {
     }
 
     #[test]
-    fn mesures_avec_identifiant_rejetees() {
+    fn mesures_absurdes_assainies() {
         let mut f = facts();
-        f.metrics_line = "images 1 · 1.0 img/s · user_id=42".into();
-        assert!(report(&f, false).contains("Rendu : n/d"));
+        f.performance = Some(PerfFacts {
+            uptime_s: f64::NAN,
+            renders: u64::MAX,
+            render_fps: f64::INFINITY,
+            render_avg_ms: Some(-1.0),
+            frame_drops: Some(-3),
+            ram_mb: Some(f64::NAN),
+            cpu_percent: Some(1e9),
+            ..PerfFacts::default()
+        });
+        let r = report(&f, false);
+        assert!(!r.contains("NaN") && !r.contains("inf"), "{r}");
+        assert!(r.contains("RAM n/d (pic n/d)"));
+        assert!(r.contains("CPU 6400 % d'un cœur"), "borné : {r}");
+        assert!(r.contains("images perdues n/d"));
+        f.performance = None;
+        let r = report(&f, false);
+        assert!(r.contains("Performance : n/d"));
+        assert!(r.contains("Images : n/d"));
     }
 }

@@ -2943,7 +2943,99 @@ fn modal_state(app: &App) -> pandia_neuf::launch::ModalState {
     }
 }
 
+
+/// Sonde de performance en ligne de commande :
+/// `--perf-probe <secondes 1..120> <fichier>` décode le
+/// fichier en temps réel avec sorties nulles (aucun écran,
+/// aucun son), échantillonne RAM/CPU et imprime les mesures
+/// sans aucun chemin. Sert au support et aux preuves en
+/// session invisible (SSH) : décodage réel, rendu non mesuré
+/// et dit comme tel. Toute autre forme d'arguments passe au
+/// lancement normal ; une sonde mal formée est refusée net,
+/// jamais interprétée comme un fichier à ouvrir.
+fn parse_perf_probe(args: &[String]) -> Option<Result<(u64, String), String>> {
+    if args.first().map(String::as_str) != Some("--perf-probe") {
+        return None;
+    }
+    let usage = "usage : --perf-probe <secondes 1..120> <fichier>".to_string();
+    if args.len() != 3 {
+        return Some(Err(usage));
+    }
+    let seconds: u64 = match args[1].parse() {
+        Ok(v) if (1..=120).contains(&v) => v,
+        _ => return Some(Err(usage)),
+    };
+    if args[2].trim().is_empty() {
+        return Some(Err(usage));
+    }
+    Some(Ok((seconds, args[2].clone())))
+}
+
+fn run_perf_probe(seconds: u64, path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut mpv = Mpv::new_with_overrides(&[("vo", "null"), ("ao", "null")])
+        .map_err(|e| format!("sonde : libmpv indisponible ({e})"))?;
+    if !mpv.refused_options.is_empty() {
+        eprintln!("[pandia-neuf] sonde : options refusées : {}", mpv.refused_options.join(", "));
+    }
+    if mpv.command(&["loadfile", path]) < 0 {
+        return Err("sonde : loadfile refusé par libmpv".into());
+    }
+    let mut metrics = Metrics::new();
+    metrics.sample();
+    let deadline = Instant::now() + std::time::Duration::from_secs(seconds);
+    while Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        metrics.sample();
+        if let Some(drops) = mpv.get_i64("frame-drop-count") {
+            metrics.record_frame_drops(drops);
+        }
+    }
+    metrics.sample();
+    let position = mpv.get_double("time-pos");
+    let duration = mpv.get_double("duration");
+    let hwdec = mpv.get_string("hwdec-current").unwrap_or_else(|| "inconnu".into());
+    let video_fps = mpv.get_double("estimated-vf-fps").or_else(|| mpv.get_double("container-fps"));
+    let decoder_drops = mpv.get_i64("decoder-frame-drop-count");
+    let mistimed = mpv.get_i64("mistimed-frame-count");
+    println!(
+        "[pandia-neuf] sonde performance {seconds} s (décodage réel temps réel, sorties nulles, rendu écran non mesuré) : {}",
+        metrics.summary()
+    );
+    println!(
+        "[pandia-neuf] sonde lecture : position {} / durée {} · hwdec-current {hwdec} · vidéo {} img/s estimées · images perdues décodeur {} · en retard {}",
+        position.map(|v| format!("{v:.1} s")).unwrap_or_else(|| "n/d".into()),
+        duration.map(|v| format!("{v:.1} s")).unwrap_or_else(|| "n/d".into()),
+        video_fps.map(|v| format!("{v:.1}")).unwrap_or_else(|| "n/d".into()),
+        decoder_drops.map(|v| v.to_string()).unwrap_or_else(|| "n/d".into()),
+        mistimed.map(|v| v.to_string()).unwrap_or_else(|| "n/d".into()),
+    );
+    mpv.shutdown();
+    // Avancée prouvée, ou fin de fichier atteinte pour un
+    // clip plus court que la sonde (position = durée).
+    let advanced = position.is_some_and(|pos| pos > 0.5);
+    let finished = match (position, duration) {
+        (Some(pos), Some(dur)) => dur > 0.0 && pos >= dur - 0.25,
+        _ => false,
+    };
+    if advanced || finished {
+        Ok(())
+    } else {
+        Err("sonde : la lecture n'a pas avancé (fichier illisible ou décodage bloqué)".into())
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Sonde de performance avant identité Shell, instance
+    // unique et fenêtre : elle ne doit ni ouvrir l'interface
+    // ni transmettre ses arguments à une instance en cours.
+    let raw_args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    if let Some(probe) = parse_perf_probe(&raw_args) {
+        let (seconds, path) = probe?;
+        return run_perf_probe(seconds, &path);
+    }
     // Identité Shell stable (jump_list.rs) avant tout le
     // reste, instance unique et fenêtre comprises : la
     // barre des tâches groupe Pandia et rattache Jump
@@ -3540,6 +3632,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         music_transitions.push(music_timer.borrow_mut().on_close());
                     }
                     PlayerEvent::FrameDrops(d) => {
+                        try_with_mut(&metrics, |m| m.record_frame_drops(d));
                         // Filet stabilité : qualité totale par
                         // défaut, mais si les images tombent en
                         // masse on coupe l'interpolation à chaud
@@ -4194,6 +4287,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             last_win_size = (w, h);
+            // Échantillon RAM/CPU borné (2/s dans metrics.rs),
+            // emprunt court, aucun appel interface dedans.
+            try_with_mut(&metrics, |m| m.sample());
             let metrics_line = metrics.borrow().summary();
             app.set_metrics_line(metrics_line.into());
             // « Tout effacer » armé : désarmé dès que le
@@ -6552,6 +6648,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dispatch_menu: Rc<dyn Fn(String)> = {
         let weak = app.as_weak();
         let wake_dispatch = wake.clone();
+        let metrics_diag = metrics.clone();
         let player = player.clone(); let refresh = refresh_panel.clone();
         let history = history.clone(); let open_path = open_path.clone();
         let playlist = playlist.clone(); let current_path = current_path.clone();
@@ -7469,14 +7566,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "aide.diagnostic" => {
                         // Diagnostic support complet, sans chemin
                         // ni donnée personnelle (module pur).
-                        let (engine_loaded, hwdec_current) =
+                        // Mesures réelles au clic : instantané
+                        // typé + compteurs libmpv relus ici,
+                        // emprunts courts relâchés avant le
+                        // presse-papiers.
+                        let snap = try_with_mut(&metrics_diag, |m| {
+                            m.sample();
+                            m.snapshot()
+                        });
+                        let (engine_loaded, hwdec_current, mpv_perf) =
                             match player.try_borrow() {
                                 Ok(p) => match p.as_ref() {
-                                    Some(m) => (Some(true), m.get_string("hwdec-current")),
-                                    None => (Some(false), None),
+                                    Some(m) => (
+                                        Some(true),
+                                        m.get_string("hwdec-current"),
+                                        Some((
+                                            m.get_i64("frame-drop-count"),
+                                            m.get_i64("decoder-frame-drop-count"),
+                                            m.get_i64("mistimed-frame-count"),
+                                            m.get_double("estimated-vf-fps")
+                                                .or_else(|| m.get_double("container-fps")),
+                                        )),
+                                    ),
+                                    None => (Some(false), None, None),
                                 },
-                                Err(_) => (None, None),
+                                Err(_) => (None, None, None),
                             };
+                        let performance = snap.map(|s| {
+                            let (drops, decoder, mistimed, video_fps) =
+                                mpv_perf.unwrap_or((None, None, None, None));
+                            pandia_neuf::diagnostic::PerfFacts {
+                                uptime_s: s.uptime_s,
+                                renders: s.renders,
+                                render_fps: s.render_fps,
+                                render_avg_ms: s.render_avg_ms,
+                                render_p95_ms: s.render_p95_ms,
+                                render_max_ms: s.render_max_ms,
+                                frame_drops: drops.or(s.frame_drops),
+                                frame_drops_peak: s.frame_drops_peak,
+                                decoder_drops: decoder,
+                                mistimed_frames: mistimed,
+                                video_fps,
+                                ram_mb: s.ram_mb,
+                                ram_peak_mb: s.ram_peak_mb,
+                                cpu_percent: s.cpu_percent,
+                            }
+                        });
                         let installed_copy = std::env::current_exe().ok()
                             .and_then(|exe| {
                                 let local = std::env::var("LOCALAPPDATA")
@@ -7504,7 +7639,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 media_open: state.try_borrow().ok().map(|st| st.has_media),
                                 wake_request: wake_dispatch.try_borrow().ok()
                                     .map(|w| w.current().code().to_string()),
-                                metrics_line: app.get_metrics_line().into(),
+                                performance,
                             },
                             app.get_lang_en());
                         let lang_en = app.get_lang_en();
@@ -9289,7 +9424,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     out.animations = app.get_animations_enabled();
     let _ = out.save_to(&settings_path);
     save_prefs(&prefs);
-    eprintln!("[pandia-neuf] {}", metrics.borrow().summary());
+    try_with_mut(&metrics, |m| m.sample());
+    let perf_line = format!("[pandia-neuf] mesures session : {}", metrics.borrow().summary());
+    eprintln!("{perf_line}");
+    // Journal support : la ligne de mesures y est ajoutée
+    // seulement si le journal existe déjà (activation dans
+    // Réglages > Avancé), jamais créé en douce.
+    let log_path = Settings::data_dir().join("pandia-neuf.log");
+    if log_path.exists() {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&log_path) {
+            let _ = writeln!(f, "{perf_line}");
+        }
+    }
     // Instance principale : mutex libéré proprement, une
     // invocation suivante peut reprendre la place aussitôt.
     drop(primary_guard);
@@ -9316,6 +9463,26 @@ mod tests {
         assert_eq!(recent_path(&history.borrow(), Some(99)), None);
     }
 
+    #[test]
+    fn sonde_performance_arguments_bornes() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(parse_perf_probe(&args(&[])), None);
+        assert_eq!(parse_perf_probe(&args(&["film.mkv"])), None);
+        assert_eq!(
+            parse_perf_probe(&args(&["--perf-probe", "15", "D:/film.mkv"])),
+            Some(Ok((15, "D:/film.mkv".to_string())))
+        );
+        for bad in [
+            vec!["--perf-probe"],
+            vec!["--perf-probe", "0", "film.mkv"],
+            vec!["--perf-probe", "121", "film.mkv"],
+            vec!["--perf-probe", "abc", "film.mkv"],
+            vec!["--perf-probe", "15", "  "],
+            vec!["--perf-probe", "15", "film.mkv", "extra"],
+        ] {
+            assert!(matches!(parse_perf_probe(&args(&bad)), Some(Err(_))), "{bad:?}");
+        }
+    }
     #[test]
     fn try_with_mut_reentrant_ne_panique_pas() {
         // Callback réentrant pendant un emprunt d'écriture :

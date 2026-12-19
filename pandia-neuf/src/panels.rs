@@ -2036,6 +2036,25 @@ impl Preferences {
                     choice_field("interface.theme", "Thème", &["Système", "Clair", "Sombre"], 0),
                     bool_field("interface.animations", "Animations de l'interface", true),
                     bool_field("interface.show_title_bar", "Afficher la barre de titre", true),
+                    // Layout IINA (cahier §5) : densité
+                    // compacte des panneaux et vidéo
+                    // bord à bord, mêmes réglages que le
+                    // panneau rapide Mise en page, un seul
+                    // champ chacun. Compact coupé et
+                    // bord-à-bord activé = comportement
+                    // historique inchangé.
+                    bool_field_help(
+                        "interface.compact_interface",
+                        "Interface compacte",
+                        false,
+                        "Resserre les panneaux latéraux : lignes, textes et onglets plus denses, comme Compact Interface dans IINA.",
+                    ),
+                    bool_field_help(
+                        "interface.edge_to_edge",
+                        "Vidéo bord à bord",
+                        true,
+                        "Activé : la vidéo passe sous le panneau latéral ouvert. Coupé : elle reste contenue hors du panneau, comme Edge-to-Edge Video désactivé dans IINA.",
+                    ),
                 ]),
                 section("Contrôles à l'écran", vec![
                     choice_field("interface.osc_position", "Position des contrôles", &["Flottante", "Dockée en bas", "Dockée en haut"], 0),
@@ -3874,6 +3893,10 @@ mod tests {
         assert_eq!(prefs.field("general.resume_playback").unwrap().as_bool(), Some(true));
         assert_eq!(prefs.field("interface.theme").unwrap().selected_choice_label(), Some("Système"));
         assert_eq!(prefs.field("interface.sidebar_width").unwrap().as_number(), Some(360.0));
+        // Layout IINA : bord-à-bord activé, compact coupé
+        // par défaut (comportement historique inchangé).
+        assert_eq!(prefs.field("interface.edge_to_edge").unwrap().as_bool(), Some(true));
+        assert_eq!(prefs.field("interface.compact_interface").unwrap().as_bool(), Some(false));
         assert_eq!(
             prefs.field("video.hardware_decoding").unwrap().selected_choice_label(),
             Some("Automatique")
@@ -3949,6 +3972,8 @@ mod tests {
         a.field_mut("interface.animations").unwrap().set_bool(false);
         a.field_mut("general.prevent_sleep").unwrap().set_bool(false);
         a.field_mut("interface.sidebar_width").unwrap().set_number(420.0);
+        a.field_mut("interface.edge_to_edge").unwrap().set_bool(false);
+        a.field_mut("interface.compact_interface").unwrap().set_bool(true);
         a.field_mut("general.screenshot_folder").unwrap().set_text("D:\\Mes captures = été\nligne2");
         let mut b = Preferences::new();
         b.deserialize(&a.serialize());
@@ -3956,10 +3981,18 @@ mod tests {
         assert_eq!(b.field("general.prevent_sleep").unwrap().as_bool(), Some(false),
             "réglage veille persisté");
         assert_eq!(b.field("interface.sidebar_width").unwrap().as_number(), Some(420.0));
+        assert_eq!(b.field("interface.edge_to_edge").unwrap().as_bool(), Some(false),
+            "bord-à-bord coupé persisté");
+        assert_eq!(b.field("interface.compact_interface").unwrap().as_bool(), Some(true),
+            "interface compacte persistée");
         assert_eq!(b.field("general.screenshot_folder").unwrap().as_text(), Some("D:\\Mes captures = été\nligne2"));
         let mut c = Preferences::new();
         c.deserialize("interface.animations=nimporte\n");
         assert_eq!(c.field("interface.animations").unwrap().as_bool(), Some(true));
+        // Ancien fichier d'avant le panneau Layout : les
+        // deux champs absents retombent sur leurs défauts.
+        assert_eq!(c.field("interface.edge_to_edge").unwrap().as_bool(), Some(true));
+        assert_eq!(c.field("interface.compact_interface").unwrap().as_bool(), Some(false));
     }
 
     // -- Réglages : conversion mpv ------------------------------------------------

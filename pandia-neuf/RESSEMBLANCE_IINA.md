@@ -1007,3 +1007,20 @@ lecture :
   ≈ 76,95, annoncé **≈ 77 %**. Distribuable suivi
   séparément : environ 69 %, inchangé (morceau
   ressemblance).
+- 19 déc. 2026 soir, panneau Layout IINA local
+  (bord-à-bord vidéo désactivable contenu hors sidebar
+  par marges libmpv, interface compacte densité panneaux
+  pas 29, ajuster fenêtre à la vidéo natif borné écran
+  sidebar contenue point fixe ; compact OSC/menus absent,
+  marge dès ouverture pendant glissement, Fit maximisé
+  non recentré) : **≈ 77 %**, arrondi prudent inchangé.
+  Recalcul sans gonfler, catégories précédentes
+  (visuel 65,5, menus 87, fonctions 95,125,
+  animations 82, sidebars/réglages 72,75,
+  musique/mini 70, lancement 58 ; total ≈ 76,95) :
+  gain plein estimé visuel +3, sidebars/réglages +3,
+  fonctions +0,5, non prouvé PC compté à moitié, soit
+  visuel 67, sidebars/réglages 74,25, fonctions 95,375,
+  total ≈ 77,5, annoncé **≈ 77 %** par prudence.
+  Distribuable suivi séparément : environ 69 %,
+  inchangé (morceau ressemblance).

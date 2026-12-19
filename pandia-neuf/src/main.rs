@@ -1148,6 +1148,110 @@ fn apply_window_size(
         .set_size(slint::LogicalSize::new(size.w, size.h));
 }
 
+/// Contexte + taille native pour « Ajuster la fenêtre à
+/// la vidéo » (Layout IINA) : lecture ponctuelle
+/// `dwidth`/`dheight`, aucun emprunt vivant au retour.
+fn fit_context(
+    app: &App,
+    player: &Rc<RefCell<Option<Mpv>>>,
+    has_media: bool,
+    audio_only: bool,
+    music: bool,
+    mini: bool,
+) -> (pandia_neuf::layout::FitContext, Option<(i64, i64)>) {
+    let dims = display_dims(player);
+    (
+        pandia_neuf::layout::FitContext {
+            has_media,
+            audio_only,
+            has_video: dims.is_some(),
+            music,
+            mini,
+            fullscreen: app.window().is_fullscreen(),
+        },
+        dims,
+    )
+}
+
+/// Ajuste la fenêtre à la vidéo (panneau rapide Mise en
+/// page et menu Vidéo, même chemin) : refus honnête sans
+/// toucher la fenêtre — maximisé compris — hors vidéo
+/// réelle ou en musique/mini/plein écran ; sinon taille
+/// native bornée à l'écran par le modèle pur, sidebar
+/// contenue ajoutée à la largeur totale quand le
+/// bord-à-bord est coupé et le panneau ouvert, position
+/// ramenée dans la zone de travail si l'agrandissement
+/// débordait, maximisé retiré seulement une fois l'action
+/// validée, taille signalée au verrou d'aspect comme
+/// nôtre via `apply_window_size`.
+fn fit_window_to_video(
+    app: &App,
+    player: &Rc<RefCell<Option<Mpv>>>,
+    lock: &Rc<std::cell::Cell<pandia_neuf::aspect_lock::AspectLock>>,
+    has_media: bool,
+    audio_only: bool,
+    music: bool,
+    mini: bool,
+) -> Result<(f32, f32), &'static str> {
+    let (ctx, dims) = fit_context(app, player, has_media, audio_only, music, mini);
+    if let Some(refusal) = pandia_neuf::layout::fit_refusal(ctx) {
+        return Err(refusal);
+    }
+    let Some((video_w, video_h)) = dims else {
+        return Err(
+            "Ajuster la fenêtre à la vidéo : seulement avec une vidéo en cours",
+        );
+    };
+    let bounds = window_bounds(app);
+    let sidebar_setting = if app.get_panel() != 0 && !app.get_edge_to_edge() {
+        Some(app.get_sidebar_w())
+    } else {
+        None
+    };
+    let Some((w, h)) = pandia_neuf::layout::fit_window_size(
+        video_w as f32,
+        video_h as f32,
+        bounds.min_w,
+        bounds.min_h,
+        bounds.max_w,
+        bounds.max_h,
+        sidebar_setting,
+    ) else {
+        return Err(
+            "Ajuster la fenêtre à la vidéo : dimensions de la vidéo inconnues pour le moment",
+        );
+    };
+    let was_maximized = app.window().is_maximized();
+    if was_maximized {
+        app.window().set_maximized(false);
+    } else {
+        // Position seulement si l'agrandissement déborde :
+        // déplacement minimal dans la zone de travail.
+        // Maximisé : la géométrie rapportée est celle de
+        // l'écran, la position restaurée par le système
+        // fera foi, on ne la devine pas.
+        let rect = window_rect(app);
+        let work = work_rect(app);
+        let (x, y) = pandia_neuf::layout::clamp_window_position(
+            rect.x, rect.y, w, h, work.x, work.y, work.w, work.h,
+        );
+        if (x - rect.x).abs() > 0.5 || (y - rect.y).abs() > 0.5 {
+            use slint::winit_030::{winit, WinitWindowAccessor};
+            app.window().with_winit_window(|win| {
+                win.set_outer_position(
+                    winit::dpi::LogicalPosition::new(x, y),
+                );
+            });
+        }
+    }
+    apply_window_size(
+        app,
+        lock,
+        pandia_neuf::aspect_lock::WindowSize::new(w, h),
+    );
+    Ok((w, h))
+}
+
 
 /// Rectangle fenêtre courant pour le mode musique
 /// (music_mode.rs) : position extérieure et taille
@@ -3004,7 +3108,8 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     // Instantané possédé complet, emprunt relâché avant le
     // premier set_* / appel libmpv (anti-réentrance).
     let (animations, light, show_title, osc_pos, hide_cursor, lang_en,
-         sidebar_w, sidebar_left, osc_delay, sc_specs, props, log, osd_text_size) = {
+         sidebar_w, sidebar_left, edge_to_edge, compact_interface,
+         osc_delay, sc_specs, props, log, osd_text_size) = {
         let pr = prefs.borrow();
         let log = if pref_bool(&pr,"advanced.logging",false) {
             Settings::data_dir().join("pandia-neuf.log").to_string_lossy().into_owned()
@@ -3017,6 +3122,8 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
          pref_choice(&pr,"general.language")==2,
          pref_num(&pr,"interface.sidebar_width",360.0) as f32,
          pref_choice(&pr,"interface.sidebar_position")==1,
+         pref_bool(&pr,"interface.edge_to_edge",true),
+         pref_bool(&pr,"interface.compact_interface",false),
          (pref_num(&pr,"interface.osc_hide_delay",3.0)*1000.0) as u64,
          [pref_text(&pr,"shortcuts.play_pause"),
           pref_text(&pr,"shortcuts.fullscreen"),
@@ -3040,6 +3147,8 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
         app.set_sidebar_side_switch(true);
         app.set_sidebar_left(sidebar_left);
     }
+    app.set_edge_to_edge(edge_to_edge);
+    app.set_compact_interface(compact_interface);
     app.set_osd_text_size(osd_text_size);
     osc_delay_ms.set(osc_delay);
     shortcuts.set(CustomShortcuts::from_specs(
@@ -3668,6 +3777,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // du haut, jamais centrée sur les 600) : ratio
         // mémorisé pour n'écrire qu'au changement.
         let mut music_margin_applied = 0.0f64;
+        // Marges latérales libmpv du bord-à-bord coupé
+        // (Layout IINA) : (gauche, droite) appliquées,
+        // écrites seulement au changement, comme la marge
+        // basse musique qu'elles ne touchent pas.
+        let mut edge_margins_applied = (0.0f64, 0.0f64);
         // Heure + batterie plein écran : âge du libellé
         // (relecture 1 s quand la pilule est affichée,
         // immédiate à son apparition) et visibilité du
@@ -4302,6 +4416,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         m.set_double("video-margin-ratio-bottom", desired);
                     }
                     music_margin_applied = desired;
+                }
+            }
+            // Vidéo bord à bord coupée (Layout IINA) :
+            // contenue hors du panneau ouvert par la marge
+            // latérale libmpv du côté du panneau, selon sa
+            // largeur affichée et la fenêtre courantes
+            // (redimensionnement et glisser du bord suivis
+            // au cycle suivant). Réactivé, panneau fermé ou
+            // musique/mini (carré verrouillé, pochette pleine) : marges à zéro. La
+            // marge basse musique ci-dessus est indépendante
+            // et reste telle quelle.
+            {
+                let win_w = logical_window_size(&app).w;
+                let desired = pandia_neuf::layout::edge_to_edge_margins(
+                    app.get_edge_to_edge(),
+                    app.get_panel() != 0,
+                    music_timer.borrow().playlist_expanded()
+                        || music_timer.borrow().is_active()
+                        || music_timer.borrow().is_mini(),
+                    app.get_sidebar_left(),
+                    app.get_sidebar_w(),
+                    pandia_neuf::layout::proportion_k(win_w),
+                    win_w,
+                );
+                if (desired.0 - edge_margins_applied.0).abs() > 0.0005
+                    || (desired.1 - edge_margins_applied.1).abs() > 0.0005
+                {
+                    if let Some(m) = player_timer.borrow().as_ref() {
+                        // Zéro d'abord : un changement de
+                        // côté ne doit jamais montrer une
+                        // image à double marge.
+                        if desired.0 == 0.0 {
+                            m.set_double("video-margin-ratio-left", desired.0);
+                            m.set_double("video-margin-ratio-right", desired.1);
+                        } else {
+                            m.set_double("video-margin-ratio-right", desired.1);
+                            m.set_double("video-margin-ratio-left", desired.0);
+                        }
+                    }
+                    edge_margins_applied = desired;
                 }
             }
             let music_active = music_timer.borrow().is_active();
@@ -5507,10 +5661,57 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 2 => {
                     let q = quick.borrow();
                     let animations = app.get_animations_enabled();
+                    // Panneau Layout IINA (cahier §5) :
+                    // compact, bord-à-bord et ajustement
+                    // fenêtre-vidéo, mêmes réglages/action
+                    // que Réglages Interface et menu Vidéo.
+                    let compact = app.get_compact_interface();
+                    let edge = app.get_edge_to_edge();
+                    let (fit_ctx, fit_dims) = fit_context(
+                        &app, &player,
+                        app.get_has_media(), app.get_audio_only(),
+                        app.get_music_mode(), app.get_mini_mode(),
+                    );
+                    let fit_refusal =
+                        pandia_neuf::layout::fit_refusal(fit_ctx);
                     let items = match tab {
                         0 => vec![
                             panel_value("Thème : Sombre (bleu Pandia)".into(),
                                 "Thème", "Sombre (bleu Pandia)".into(), 3),
+                            panel_row(
+                                format!("Interface compacte : {}", if compact {"activée"} else {"coupée"}),
+                                "Interface compacte".into(),
+                                "Resserre les panneaux latéraux : lignes, textes et onglets plus denses".into(),
+                                if compact { "activée".into() } else { "coupée".into() },
+                                2, true, compact, false, true),
+                            panel_row(
+                                format!("Vidéo bord à bord : {}", if edge {"activée"} else {"coupée"}),
+                                "Vidéo bord à bord".into(),
+                                if edge {
+                                    "La vidéo passe sous le panneau latéral ouvert".into()
+                                } else {
+                                    "La vidéo reste contenue hors du panneau latéral ouvert".into()
+                                },
+                                if edge { "activée".into() } else { "coupée".into() },
+                                2, true, edge, false, true),
+                            panel_row(
+                                match fit_dims {
+                                    Some((w, h)) if fit_refusal.is_none() =>
+                                        format!("Ajuster la fenêtre à la vidéo ({w}×{h})"),
+                                    _ => "Ajuster la fenêtre à la vidéo".into(),
+                                },
+                                "Ajuster la fenêtre à la vidéo".into(),
+                                match (fit_refusal, fit_dims) {
+                                    (Some(refusal), _) => refusal.into(),
+                                    (None, Some((w, h))) => format!(
+                                        "Taille native de la vidéo, {w} par {h}, bornée à l'écran"),
+                                    (None, None) => String::new(),
+                                },
+                                match fit_dims {
+                                    Some((w, h)) => format!("{w}×{h}"),
+                                    None => String::new(),
+                                },
+                                0, false, false, false, fit_refusal.is_none()),
                             panel_row(
                                 format!("Animations : {}", if animations {"activées"} else {"coupées"}),
                                 "Animations".into(), String::new(),
@@ -6715,6 +6916,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let open_path = open_path.clone(); let osc_delay_ms = osc_delay_ms.clone();
         let editing_field = editing_field.clone(); let player_apply = player.clone(); let shortcuts = shortcuts.clone();
         let history_clear_confirm = history_clear_confirm.clone();
+        let state_panel = state.clone();
+        let music_panel = music_mode.clone();
+        let aspect_lock_panel = aspect_lock.clone();
         app.on_panel_item(move |i| {
             let Some(app) = weak.upgrade() else { return };
             let (panel, tab, idx) = (app.get_panel(), app.get_panel_tab(), i.max(0) as usize);
@@ -6764,14 +6968,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 (1, _) => { let chapter=chapters.borrow().chapters().get(idx).cloned(); if let Some(c)=chapter {
                                 if let Some(m)=player.borrow().as_ref() { m.command(&["seek", &format!("{}", c.start_secs), "absolute"]); } } }
-                (2, 0) => { if idx==1 { let v=!app.get_animations_enabled(); app.set_animations_enabled(v);
+                // Panneau Layout IINA : 1 compact, 2
+                // bord-à-bord, 3 ajuster fenêtre-vidéo,
+                // 4 animations, 6 côté sidebar (0 thème et
+                // 5 barre sont des informations). Réglages
+                // persistés puis apply_preferences, comme
+                // Réglages Interface ; l'ajustement passe
+                // par le même chemin que le menu Vidéo,
+                // refus dit en notice, fenêtre intacte.
+                (2, 0) => { match idx {
+                            1 => { let v=!app.get_compact_interface();
+                            if let Some(f)=prefs.borrow_mut().field_mut("interface.compact_interface") { f.set_bool(v); }
+                            save_prefs(&prefs);
+                            apply_preferences(&app,&prefs,&player_apply,&osc_delay_ms,&shortcuts); }
+                            2 => { let v=!app.get_edge_to_edge();
+                            if let Some(f)=prefs.borrow_mut().field_mut("interface.edge_to_edge") { f.set_bool(v); }
+                            save_prefs(&prefs);
+                            apply_preferences(&app,&prefs,&player_apply,&osc_delay_ms,&shortcuts); }
+                            3 => {
+                            let (has_media, audio_only) = {
+                                let st = state_panel.borrow();
+                                (st.has_media, st.audio_only)
+                            };
+                            match fit_window_to_video(
+                                &app, &player, &aspect_lock_panel,
+                                has_media, audio_only,
+                                music_panel.borrow().is_active(),
+                                music_panel.borrow().is_mini(),
+                            ) {
+                                Ok((w, h)) => app.set_notice(format!(
+                                    "Fenêtre ajustée à la vidéo : {}×{}",
+                                    w.round() as i32, h.round() as i32).into()),
+                                Err(refusal) => app.set_notice(refusal.into()),
+                            } }
+                            4 => { let v=!app.get_animations_enabled(); app.set_animations_enabled(v);
                             if let Some(f)=prefs.borrow_mut().field_mut("interface.animations") { f.set_bool(v); }
                             save_prefs(&prefs); }
-                            else if idx==3 { let v=!app.get_sidebar_left();
+                            6 => { let v=!app.get_sidebar_left();
                             app.set_sidebar_side_switch(true);
                             app.set_sidebar_left(v);
                             if let Some(f)=prefs.borrow_mut().field_mut("interface.sidebar_position") { f.set_choice(if v {1} else {0}); }
-                            save_prefs(&prefs); } }
+                            save_prefs(&prefs); }
+                            _ => {} } }
                 (2, 1) => { let mut q=quick.borrow_mut();
                             match idx { 0=>{ let all=pandia_neuf::panels::AspectRatio::ALL; let i=all.iter().position(|a| *a==q.aspect_ratio).unwrap_or(0); q.aspect_ratio=all[(i+1)%all.len()]; } 1=>{ q.rotation=q.rotation.cycle(); }
                                 2=>{ let cur=q.speed(); { let v=if cur>=2.0 {0.5} else {cur*1.25}; q.set_speed(v); } }
@@ -7184,9 +7422,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             // Instantané d'état, emprunt relâché avant libmpv.
-            let (s_has_media, s_paused, s_speed, s_volume) = {
+            let (s_has_media, s_paused, s_speed, s_volume, s_audio_only) = {
                 let s = state.borrow();
-                (s.has_media, s.paused, s.speed, s.volume)
+                (s.has_media, s.paused, s.speed, s.volume, s.audio_only)
             };
             // Contexte réel depuis libmpv : pistes, coches, délais,
             // et libellés réels (langue + titre des pistes, titres
@@ -7361,6 +7599,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 mini: music_menu.borrow().is_mini(),
                 pip: music_menu.borrow().is_mini(),
                 music_mode: music_menu.borrow().is_active(),
+                audio_only: s_audio_only,
+                // Ajustement fenêtre-vidéo : même verdict
+                // pur que le panneau rapide et le dispatch
+                // (taille native connue, hors géométries
+                // verrouillées), grisé sinon.
+                fit_window_available: pandia_neuf::layout::fit_available(
+                    fit_context(
+                        &app, &player, s_has_media, s_audio_only,
+                        music_menu.borrow().is_active(),
+                        music_menu.borrow().is_mini(),
+                    ).0,
+                ),
                 muted, loop_file, loop_playlist,
                 deinterlace, delogo, hide_subtitles: hide_subs,
                 audio_delay_s: audio_delay, subtitle_delay_s: sub_delay,
@@ -8084,6 +8334,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 "Taille verrouillée en mode musique/mini".into());
                         } else {
                             app.window().set_maximized(true);
+                        }
+                    }
+                    // Fit Window to Video (Layout IINA) :
+                    // même chemin que le panneau rapide,
+                    // revérifié au clic, refus en notice
+                    // sans toucher la fenêtre (maximisé
+                    // compris).
+                    "video.ajuster_fenetre_video" => {
+                        let (has_media, audio_only) = {
+                            let st = state.borrow();
+                            (st.has_media, st.audio_only)
+                        };
+                        match fit_window_to_video(
+                            &app, &player, &aspect_lock_dispatch,
+                            has_media, audio_only,
+                            music_dispatch.borrow().is_active(),
+                            music_dispatch.borrow().is_mini(),
+                        ) {
+                            Ok((w, h)) => app.set_notice(format!(
+                                "Fenêtre ajustée à la vidéo : {}×{}",
+                                w.round() as i32, h.round() as i32).into()),
+                            Err(refusal) => app.set_notice(refusal.into()),
                         }
                     }
                     "video.taille_augmenter" | "video.taille_diminuer" => {
@@ -11228,5 +11500,62 @@ mod tests {
         assert_eq!(ui.matches("wrap: word-wrap;\n        }\n        if root.osd-bar-shown").count(), 2,
             "barre OSD hors pilule");
         assert!(ui.contains("root.notice-shown == root.osd-progress-label"));
+    }
+    #[test]
+    fn panneau_layout_iina_cable() {
+        // Garde source du morceau Layout (cahier §5) :
+        // réglages persistés appliqués, lignes rapides
+        // cliquables aux indices affichés, ajustement
+        // fenêtre-vidéo partagé panneau/menu, marges
+        // latérales au changement sans toucher la marge
+        // basse musique.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for requis in [
+            // apply_preferences publie les deux réglages.
+            "pref_bool(&pr,\"interface.edge_to_edge\",true)",
+            "pref_bool(&pr,\"interface.compact_interface\",false)",
+            "app.set_edge_to_edge(edge_to_edge);",
+            "app.set_compact_interface(compact_interface);",
+            // Lignes rapides Layout + indices de clic.
+            "\"Interface compacte\"",
+            "\"Vidéo bord à bord\"",
+            "\"Ajuster la fenêtre à la vidéo\"",
+            "field_mut(\"interface.compact_interface\")",
+            "field_mut(\"interface.edge_to_edge\")",
+            // Même chemin d'ajustement panneau et menu,
+            // id de menu branché au dispatch.
+            "\"video.ajuster_fenetre_video\" => {",
+            "fn fit_window_to_video(",
+            "pandia_neuf::layout::fit_window_size(",
+            "pandia_neuf::layout::fit_refusal(ctx)",
+            "apply_window_size(\n        app,\n        lock,",
+            // Maximisé retiré seulement après validation :
+            // le refus part avant tout set_maximized.
+            "let was_maximized = app.window().is_maximized();",
+            // Marges latérales contenues, écriture au
+            // changement, marge basse musique intacte.
+            "pandia_neuf::layout::edge_to_edge_margins(",
+            "m.set_double(\"video-margin-ratio-left\", desired.0);",
+            "m.set_double(\"video-margin-ratio-right\", desired.1);",
+            "m.set_double(\"video-margin-ratio-bottom\", desired);",
+            "edge_margins_applied = desired;",
+            "music_timer.borrow().playlist_expanded()",
+        ] {
+            assert!(main.contains(requis),
+                    "branchement Layout absent : {requis}");
+        }
+        // Ordre du helper : refus, puis taille, puis
+        // seulement démaximisation et application.
+        let helper = main.find("fn fit_window_to_video(").expect("helper fit");
+        let bloc = &main[helper..(helper + 4200).min(main.len())];
+        let refus = bloc.find("fit_refusal").expect("refus");
+        let taille = bloc.find("fit_window_size").expect("taille");
+        let demax = bloc.find("set_maximized(false)").expect("démaximisation");
+        let applique = bloc.find("apply_window_size").expect("application");
+        assert!(refus < taille && taille < demax && demax < applique,
+                "ordre fit refus/taille/démaximisation/application");
+        // Deux appels du chemin partagé (panneau + menu).
+        assert_eq!(main.matches(concat!("match fit_window", "_to_video(")).count(), 2,
+                   "chemin fit partagé panneau rapide et menu Vidéo");
     }
 }

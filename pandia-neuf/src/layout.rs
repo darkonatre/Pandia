@@ -22,6 +22,108 @@ pub const SETTINGS_H: f32 = 480.0;
 pub const MINI_W: f32 = 300.0;
 const REF_W: f32 = 1512.0;
 
+/// Densité des panneaux latéraux (Layout IINA, cahier §5) :
+/// valeurs normales historiques et valeurs resserrées de
+/// l'interface compacte. Source unique côté Rust ; l'interface
+/// Slint porte les mêmes nombres en formules conditionnelles
+/// sur `compact-interface`, prouvées par les gardes source
+/// des tests ci-dessous. Coupé = actuel strictement inchangé
+/// (ligne 34 + espacement 2 = pas 36, onglets 32).
+pub const PANEL_ROW_H: f32 = 34.0;
+pub const PANEL_ROW_SPACING: f32 = 2.0;
+pub const PANEL_ROW_PITCH: f32 = PANEL_ROW_H + PANEL_ROW_SPACING;
+pub const PANEL_ROW_FONT: f32 = 12.0;
+pub const PANEL_TAB_H: f32 = 32.0;
+pub const PANEL_TAB_FONT: f32 = 11.0;
+pub const PANEL_HEADER_H: f32 = 32.0;
+pub const PANEL_TITLE_FONT: f32 = 14.0;
+pub const PANEL_FOOTER_H: f32 = 30.0;
+pub const PANEL_FOOTER2_H: f32 = 34.0;
+pub const PANEL_FOOTER_FONT: f32 = 12.0;
+pub const PANEL_HOVER_BTN: f32 = 28.0;
+pub const PANEL_PAD_X: f32 = 16.0;
+pub const PANEL_PAD_Y: f32 = 14.0;
+pub const PANEL_LAYOUT_SPACING: f32 = 10.0;
+
+pub const COMPACT_ROW_H: f32 = 28.0;
+pub const COMPACT_ROW_SPACING: f32 = 1.0;
+pub const COMPACT_ROW_PITCH: f32 = COMPACT_ROW_H + COMPACT_ROW_SPACING;
+pub const COMPACT_ROW_FONT: f32 = 11.0;
+pub const COMPACT_TAB_H: f32 = 26.0;
+pub const COMPACT_TAB_FONT: f32 = 10.0;
+pub const COMPACT_HEADER_H: f32 = 26.0;
+pub const COMPACT_TITLE_FONT: f32 = 13.0;
+pub const COMPACT_FOOTER_H: f32 = 26.0;
+pub const COMPACT_FOOTER2_H: f32 = 28.0;
+pub const COMPACT_FOOTER_FONT: f32 = 11.0;
+pub const COMPACT_HOVER_BTN: f32 = 24.0;
+pub const COMPACT_PAD_X: f32 = 12.0;
+pub const COMPACT_PAD_Y: f32 = 10.0;
+pub const COMPACT_LAYOUT_SPACING: f32 = 6.0;
+
+/// Une densité complète de panneau : le pas (`row_pitch`)
+/// est toujours hauteur + espacement, jamais recopié, pour
+/// que contenu défilant, glisser playlist, indicateurs de
+/// dépôt et auto-défilement disent tous la même chose.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelDensity {
+    pub row_h: f32,
+    pub row_spacing: f32,
+    pub row_pitch: f32,
+    pub row_font: f32,
+    pub tab_h: f32,
+    pub tab_font: f32,
+    pub header_h: f32,
+    pub title_font: f32,
+    pub footer_h: f32,
+    pub footer2_h: f32,
+    pub footer_font: f32,
+    pub hover_btn: f32,
+    pub pad_x: f32,
+    pub pad_y: f32,
+    pub layout_spacing: f32,
+}
+
+pub fn panel_density(compact: bool) -> PanelDensity {
+    if compact {
+        PanelDensity {
+            row_h: COMPACT_ROW_H,
+            row_spacing: COMPACT_ROW_SPACING,
+            row_pitch: COMPACT_ROW_PITCH,
+            row_font: COMPACT_ROW_FONT,
+            tab_h: COMPACT_TAB_H,
+            tab_font: COMPACT_TAB_FONT,
+            header_h: COMPACT_HEADER_H,
+            title_font: COMPACT_TITLE_FONT,
+            footer_h: COMPACT_FOOTER_H,
+            footer2_h: COMPACT_FOOTER2_H,
+            footer_font: COMPACT_FOOTER_FONT,
+            hover_btn: COMPACT_HOVER_BTN,
+            pad_x: COMPACT_PAD_X,
+            pad_y: COMPACT_PAD_Y,
+            layout_spacing: COMPACT_LAYOUT_SPACING,
+        }
+    } else {
+        PanelDensity {
+            row_h: PANEL_ROW_H,
+            row_spacing: PANEL_ROW_SPACING,
+            row_pitch: PANEL_ROW_PITCH,
+            row_font: PANEL_ROW_FONT,
+            tab_h: PANEL_TAB_H,
+            tab_font: PANEL_TAB_FONT,
+            header_h: PANEL_HEADER_H,
+            title_font: PANEL_TITLE_FONT,
+            footer_h: PANEL_FOOTER_H,
+            footer2_h: PANEL_FOOTER2_H,
+            footer_font: PANEL_FOOTER_FONT,
+            hover_btn: PANEL_HOVER_BTN,
+            pad_x: PANEL_PAD_X,
+            pad_y: PANEL_PAD_Y,
+            layout_spacing: PANEL_LAYOUT_SPACING,
+        }
+    }
+}
+
 pub fn proportion_k(window_w: f32) -> f32 {
     if !window_w.is_finite() || window_w <= 0.0 {
         return 1.0;
@@ -154,6 +256,202 @@ pub fn osc_physical(window_logical_w: f32, scale: f32) -> (f32, f32) {
 /// respirations flexibles). Vérifié par test.
 pub const OSC_ZONES_SUM: f32 = 108.0 + 120.0 + 96.0 + 24.0;
 
+/// Marges latérales libmpv du bord-à-bord coupé (Layout
+/// IINA, cahier §5) : `(video-margin-ratio-left,
+/// video-margin-ratio-right)`. Bord-à-bord activé (défaut),
+/// panneau fermé ou playlist musique dépliée (liste pleine
+/// largeur sous le carré, aucun côté à réserver) : `(0, 0)`,
+/// la vidéo passe sous le panneau comme jusqu'ici.
+/// Coupé et panneau ouvert : la vidéo est contenue hors du
+/// panneau, la marge du côté du panneau vaut exactement
+/// largeur affichée / largeur fenêtre (même formule que
+/// `sidebar_display_width` : réglage × k plafonné à 90 %),
+/// l'autre côté reste à 0. Fenêtre invalide : `(0, 0)`,
+/// jamais un ratio inventé. La marge basse musique
+/// (`video-margin-ratio-bottom`) n'est pas touchée ici :
+/// les deux réserves se composent côté libmpv.
+pub fn edge_to_edge_margins(
+    edge_to_edge: bool,
+    panel_open: bool,
+    music_expanded: bool,
+    sidebar_left: bool,
+    sidebar_setting: f32,
+    k: f32,
+    window_w: f32,
+) -> (f64, f64) {
+    if edge_to_edge || !panel_open || music_expanded {
+        return (0.0, 0.0);
+    }
+    if !window_w.is_finite() || window_w <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let ratio = f64::from(
+        (sidebar_display_width(sidebar_setting, k, window_w) / window_w)
+            .clamp(0.0, 0.9),
+    );
+    if sidebar_left {
+        (ratio, 0.0)
+    } else {
+        (0.0, ratio)
+    }
+}
+
+/// Contexte d'éligibilité de « Ajuster la fenêtre à la
+/// vidéo » (Fit Window to Video, Layout IINA) : mêmes
+/// conditions pour la ligne du panneau rapide, l'entrée du
+/// menu Vidéo et le refus au clic, jamais trois vérités.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FitContext {
+    pub has_media: bool,
+    /// Audio seul (pochette comprise) : pas de forme de
+    /// film à ajuster, même si libmpv expose une piste
+    /// image de pochette.
+    pub audio_only: bool,
+    /// Taille d'affichage réelle connue (`dwidth`/
+    /// `dheight` libmpv positifs) : sans elle, aucune
+    /// taille native honnête à appliquer.
+    pub has_video: bool,
+    pub music: bool,
+    pub mini: bool,
+    pub fullscreen: bool,
+}
+
+/// Refus honnête de l'ajustement, `None` si l'action peut
+/// partir. L'ordre dit la raison la plus proche de
+/// l'utilisateur (musique/mini/plein écran d'abord, ce sont
+/// des géométries verrouillées, pas des absences de vidéo).
+pub fn fit_refusal(ctx: FitContext) -> Option<&'static str> {
+    if ctx.music {
+        Some("Ajuster la fenêtre à la vidéo : taille verrouillée en mode musique")
+    } else if ctx.mini {
+        Some("Ajuster la fenêtre à la vidéo : taille verrouillée en mini-lecteur")
+    } else if ctx.fullscreen {
+        Some("Ajuster la fenêtre à la vidéo : sortir du plein écran d'abord")
+    } else if !ctx.has_media || ctx.audio_only || !ctx.has_video {
+        Some("Ajuster la fenêtre à la vidéo : seulement avec une vidéo en cours")
+    } else {
+        None
+    }
+}
+
+pub fn fit_available(ctx: FitContext) -> bool {
+    fit_refusal(ctx).is_none()
+}
+
+/// Taille de fenêtre « ajustée à la vidéo » : la zone
+/// vidéo prend la taille native d'affichage
+/// (`dwidth`/`dheight`), bornée à l'écran en gardant le
+/// ratio du film (réduction proportionnelle seulement,
+/// jamais d'agrandissement au-delà du natif, sauf plancher
+/// d'usage ci-dessous). Panneau ouvert et bord-à-bord
+/// coupé (`sidebar_setting = Some(réglage)`) : la largeur
+/// totale ajoute la sidebar affichée à la taille obtenue,
+/// pour que la zone vidéo contenue garde la taille visée ;
+/// bord-à-bord activé ou panneau fermé (`None`) : la
+/// fenêtre vaut la vidéo seule, le panneau recouvre.
+///
+/// La largeur affichée de la sidebar dépend de la fenêtre
+/// finale (réglage × k(fenêtre), plafond 90 %) : on résout
+/// donc le point fixe par itération bornée plutôt que
+/// d'ajouter la largeur d'avant le redimensionnement, qui
+/// laisserait la zone vidéo plus petite que visé dès que
+/// k grandit. Convergence : la sidebar croît au plus de
+/// réglage/1512 par px de fenêtre (< 0,34), contraction
+/// franche ; 16 tours suffisent très largement.
+///
+/// Bornes : `max_w`/`max_h` = écran (l'appelant resserre,
+/// marges système comprises), `min_w`/`min_h` = plancher
+/// d'usage du lecteur (une vidéo minuscule est agrandie
+/// proportionnellement jusqu'au plancher, l'écran gagne
+/// toujours sur le plancher). Vidéo ou bornes invalides :
+/// `None`, l'appelant refuse sans toucher la fenêtre.
+pub fn fit_window_size(
+    video_w: f32,
+    video_h: f32,
+    min_w: f32,
+    min_h: f32,
+    max_w: f32,
+    max_h: f32,
+    sidebar_setting: Option<f32>,
+) -> Option<(f32, f32)> {
+    let plausible = |v: f32| v.is_finite() && v > 0.0 && v <= 32_768.0;
+    if !plausible(video_w) || !plausible(video_h)
+        || !plausible(max_w) || !plausible(max_h)
+    {
+        return None;
+    }
+    let min_w = if plausible(min_w) { min_w.min(max_w) } else { 0.0 };
+    let min_h = if plausible(min_h) { min_h.min(max_h) } else { 0.0 };
+    // Sidebar affichée pour une largeur totale candidate ;
+    // 0 sans réserve latérale.
+    let sidebar_at = |total_w: f32| match sidebar_setting {
+        Some(setting) => {
+            sidebar_display_width(setting, proportion_k(total_w), total_w)
+        }
+        None => 0.0,
+    };
+    let mut total_w = video_w.min(max_w);
+    let mut height = video_h.min(max_h);
+    for _ in 0..16 {
+        let sidebar = sidebar_at(total_w);
+        let avail_w = max_w - sidebar;
+        if avail_w <= 0.0 {
+            return None;
+        }
+        // Échelle du film : native, réduite si l'écran
+        // l'exige, agrandie seulement jusqu'au plancher.
+        let cap = (avail_w / video_w).min(max_h / video_h);
+        let floor = (min_h / video_h)
+            .max(((min_w - sidebar).max(0.0)) / video_w);
+        let scale = 1.0_f32.min(cap).max(floor.min(cap));
+        let next_total = video_w * scale + sidebar;
+        let next_height = video_h * scale;
+        let done = (next_total - total_w).abs() < 0.01
+            && (next_height - height).abs() < 0.01;
+        total_w = next_total;
+        height = next_height;
+        if done {
+            break;
+        }
+    }
+    // Dernier filet bornes, comme le verrou d'aspect :
+    // rester dans l'écran quoi qu'il arrive.
+    Some((
+        total_w.clamp(min_w.max(max_w.min(1.0)), max_w),
+        height.clamp(min_h.max(max_h.min(1.0)), max_h),
+    ))
+}
+
+/// Position fenêtre ramenée dans la zone de travail après
+/// un ajustement qui agrandit : déplacement minimal, la
+/// fenêtre ne bouge que si elle déborderait à droite ou en
+/// bas (ou déjà hors zone à gauche/haut). Fenêtre plus
+/// grande que la zone : ancrée au coin de la zone, le
+/// système borne le reste. Valeurs invalides : position
+/// rendue telle quelle, aucun saut inventé.
+pub fn clamp_window_position(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    work_x: f32,
+    work_y: f32,
+    work_w: f32,
+    work_h: f32,
+) -> (f32, f32) {
+    if ![x, y, w, h, work_x, work_y, work_w, work_h]
+        .iter()
+        .all(|v| v.is_finite())
+        || w <= 0.0 || h <= 0.0 || work_w <= 0.0 || work_h <= 0.0
+    {
+        return (x, y);
+    }
+    (
+        x.clamp(work_x, (work_x + work_w - w).max(work_x)),
+        y.clamp(work_y, (work_y + work_h - h).max(work_y)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,5 +573,246 @@ mod tests {
     fn sidebar_double_clic_retour_360() {
         assert_eq!(sidebar_reset_width(), 360.0);
         assert_eq!(sidebar_reset_width(), SIDEBAR_W);
+    }
+    #[test]
+    fn bord_a_bord_marges_contenues() {
+        // Coupé, panneau droite chez Redouane : marge droite
+        // = affichée 457,2 / 1920, gauche 0. Gauche miroir.
+        let (l, r) = edge_to_edge_margins(false, true, false, false, 360.0, 1.27, 1920.0);
+        assert_eq!(l, 0.0);
+        assert!((r - 457.2 / 1920.0).abs() < 0.0001, "droite {r}");
+        let (l, r) = edge_to_edge_margins(false, true, false, true, 360.0, 1.27, 1920.0);
+        assert!((l - 457.2 / 1920.0).abs() < 0.0001, "gauche {l}");
+        assert_eq!(r, 0.0);
+        // Réactivé, fermé, musique dépliée : zéro des deux
+        // côtés, quel que soit le côté du panneau.
+        for (edge, open, expanded) in
+            [(true, true, false), (false, false, false), (false, true, true)]
+        {
+            assert_eq!(
+                edge_to_edge_margins(edge, open, expanded, true, 360.0, 1.27, 1920.0),
+                (0.0, 0.0)
+            );
+            assert_eq!(
+                edge_to_edge_margins(edge, open, expanded, false, 360.0, 1.27, 1920.0),
+                (0.0, 0.0)
+            );
+        }
+        // Petite fenêtre : plafond 90 % de l'affichage, la
+        // marge suit le plafond, jamais au-delà.
+        let (_, r) = edge_to_edge_margins(false, true, false, false, 500.0, 1.0, 400.0);
+        assert!((r - 0.9).abs() < 0.0001);
+        // Fenêtre invalide ou réglage aberrant : zéro ou
+        // défaut assaini, jamais de ratio inventé.
+        assert_eq!(
+            edge_to_edge_margins(false, true, false, false, 360.0, 1.0, f32::NAN),
+            (0.0, 0.0)
+        );
+        let (_, r) = edge_to_edge_margins(false, true, false, false, f32::NAN, f32::NAN, 1920.0);
+        assert!((r - 360.0 / 1920.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn densite_compacte_coherente_et_normale_inchangee() {
+        let normal = panel_density(false);
+        assert_eq!(normal.row_h, 34.0);
+        assert_eq!(normal.row_pitch, 36.0, "actuel inchangé");
+        assert_eq!(normal.tab_h, 32.0);
+        let compact = panel_density(true);
+        assert_eq!(compact.row_h, 28.0);
+        assert_eq!(compact.row_pitch, 29.0);
+        // Pas = hauteur + espacement des deux côtés, et
+        // tout est réellement resserré, pas un seul champ.
+        for d in [normal, compact] {
+            assert_eq!(d.row_pitch, d.row_h + d.row_spacing);
+        }
+        assert!(compact.row_font < normal.row_font);
+        assert!(compact.tab_h < normal.tab_h);
+        assert!(compact.tab_font < normal.tab_font);
+        assert!(compact.header_h < normal.header_h);
+        assert!(compact.title_font < normal.title_font);
+        assert!(compact.footer_h < normal.footer_h);
+        assert!(compact.footer2_h < normal.footer2_h);
+        assert!(compact.footer_font < normal.footer_font);
+        assert!(compact.hover_btn < normal.hover_btn);
+        assert!(compact.hover_btn <= compact.row_h);
+        assert!(compact.pad_x < normal.pad_x);
+        assert!(compact.pad_y < normal.pad_y);
+        assert!(compact.layout_spacing < normal.layout_spacing);
+    }
+
+    #[test]
+    fn ajuster_fenetre_native_bornee_ecran() {
+        // Native sous l'écran : taille exacte du film.
+        assert_eq!(
+            fit_window_size(1280.0, 720.0, 320.0, 200.0, 1900.0, 1015.0, None),
+            Some((1280.0, 720.0))
+        );
+        // 4K sur écran 1920 borné 1900×1015 : réduction au
+        // ratio, hauteur d'abord ici.
+        let (w, h) = fit_window_size(3840.0, 2160.0, 320.0, 200.0, 1900.0, 1015.0, None)
+            .unwrap();
+        assert!((h - 1015.0).abs() < 0.5, "hauteur {h}");
+        assert!((w / h - 3840.0 / 2160.0).abs() < 0.001);
+        assert!(w <= 1900.0);
+        // Vertical : hauteur bornée, ratio gardé.
+        let (w, h) = fit_window_size(720.0, 1280.0, 320.0, 200.0, 1900.0, 1015.0, None)
+            .unwrap();
+        assert!((h - 1015.0).abs() < 0.5);
+        assert!((w - 571.0).abs() < 1.0, "largeur {w}");
+        // Minuscule : plancher d'usage proportionnel.
+        let (w, h) = fit_window_size(160.0, 90.0, 320.0, 200.0, 1900.0, 1015.0, None)
+            .unwrap();
+        assert!((h - 200.0).abs() < 0.5);
+        assert!(w >= 320.0);
+        // Invalides : refus, aucune taille devinée.
+        for (vw, vh) in [(0.0, 720.0), (1280.0, -1.0), (f32::NAN, 720.0)] {
+            assert_eq!(
+                fit_window_size(vw, vh, 320.0, 200.0, 1900.0, 1015.0, None),
+                None
+            );
+        }
+        assert_eq!(
+            fit_window_size(1280.0, 720.0, 320.0, 200.0, f32::NAN, 1015.0, None),
+            None
+        );
+        // Bornes minuscules : pas de panique de clamp,
+        // l'écran gagne sur le plancher.
+        assert_eq!(
+            fit_window_size(1280.0, 720.0, 320.0, 200.0, 0.5, 0.5, None),
+            Some((0.5, 0.5))
+        );
+    }
+
+    #[test]
+    fn ajuster_fenetre_sidebar_contenue_point_fixe() {
+        // Panneau ouvert bord-à-bord coupé : totale = vidéo
+        // native + sidebar affichée À LA TAILLE FINALE (k
+        // recalculé), donc zone vidéo contenue = native.
+        let (w, h) = fit_window_size(
+            1280.0, 720.0, 320.0, 200.0, 1900.0, 1015.0, Some(360.0),
+        )
+        .unwrap();
+        assert_eq!(h, 720.0);
+        let sidebar = sidebar_display_width(360.0, proportion_k(w), w);
+        assert!((w - sidebar - 1280.0).abs() < 1.0,
+            "totale {w}, sidebar {sidebar}, zone {}", w - sidebar);
+        assert!(w > 1280.0 + 360.0, "k final pris en compte : {w}");
+        // Borné écran avec sidebar : totale dans l'écran,
+        // zone = totale - sidebar finale, ratio du film.
+        let (w, h) = fit_window_size(
+            1920.0, 1080.0, 320.0, 200.0, 1900.0, 1015.0, Some(360.0),
+        )
+        .unwrap();
+        assert!(w <= 1900.0 && h <= 1015.0, "{w}×{h}");
+        let sidebar = sidebar_display_width(360.0, proportion_k(w), w);
+        assert!(((w - sidebar) / h - 1920.0 / 1080.0).abs() < 0.002,
+            "zone {}×{h}", w - sidebar);
+        // Bord-à-bord activé / panneau fermé : pas de
+        // réserve, totale = vidéo seule.
+        assert_eq!(
+            fit_window_size(1280.0, 720.0, 320.0, 200.0, 1900.0, 1015.0, None),
+            Some((1280.0, 720.0))
+        );
+    }
+
+    #[test]
+    fn ajuster_fenetre_refus_honnetes() {
+        let ok = FitContext {
+            has_media: true, audio_only: false, has_video: true,
+            music: false, mini: false, fullscreen: false,
+        };
+        assert!(fit_available(ok));
+        assert_eq!(fit_refusal(ok), None);
+        for ctx in [
+            FitContext { has_media: false, ..ok },
+            FitContext { audio_only: true, ..ok },
+            FitContext { has_video: false, ..ok },
+            FitContext { music: true, ..ok },
+            FitContext { mini: true, ..ok },
+            FitContext { fullscreen: true, ..ok },
+        ] {
+            assert!(!fit_available(ctx), "{ctx:?}");
+            assert!(fit_refusal(ctx).is_some_and(|m| !m.is_empty()));
+        }
+        // Géométrie verrouillée dite avant l'absence vidéo.
+        let ctx = FitContext { music: true, has_media: false, ..ok };
+        assert!(fit_refusal(ctx).unwrap().contains("musique"));
+    }
+
+    #[test]
+    fn ajuster_fenetre_position_dans_zone_travail() {
+        // Tient déjà : aucun déplacement.
+        assert_eq!(
+            clamp_window_position(100.0, 50.0, 1280.0, 720.0, 0.0, 0.0, 1920.0, 1040.0),
+            (100.0, 50.0)
+        );
+        // Déborde à droite/bas : ramenée juste assez.
+        assert_eq!(
+            clamp_window_position(1000.0, 600.0, 1280.0, 720.0, 0.0, 0.0, 1920.0, 1040.0),
+            (640.0, 320.0)
+        );
+        // Second écran (zone décalée) respecté.
+        assert_eq!(
+            clamp_window_position(2000.0, 100.0, 1280.0, 720.0, 1920.0, 0.0, 1920.0, 1040.0),
+            (2000.0, 100.0)
+        );
+        // Plus grande que la zone : coin de la zone.
+        assert_eq!(
+            clamp_window_position(500.0, 500.0, 2500.0, 720.0, 0.0, 0.0, 1920.0, 1040.0),
+            (0.0, 320.0)
+        );
+        assert_eq!(
+            clamp_window_position(f32::NAN, 0.0, 1280.0, 720.0, 0.0, 0.0, 1920.0, 1040.0).1,
+            0.0
+        );
+    }
+
+    #[test]
+    fn garde_ui_layout_densite_et_proprietes() {
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        // Propriétés publiées par Rust, densité dérivée en
+        // formules conditionnelles aux mêmes nombres que le
+        // modèle pur (normal = historique, compact resserré).
+        for requis in [
+            "in-out property <bool> edge-to-edge: true;",
+            "in-out property <bool> compact-interface: false;",
+            "property <length> panel-row-h: root.compact-interface ? 28px : 34px;",
+            "property <length> panel-row-spacing: root.compact-interface ? 1px : 2px;",
+            "property <length> panel-row-pitch: root.panel-row-h + root.panel-row-spacing;",
+            "property <length> panel-row-font: root.compact-interface ? 11px : 12px;",
+            "property <length> panel-tab-h: root.compact-interface ? 26px : 32px;",
+            "property <length> panel-tab-font: root.compact-interface ? 10px : 11px;",
+            // Pas dynamique partout : contenu, glisser,
+            // indicateurs, auto-défilement. Aucun 36 en dur
+            // dans la géométrie des lignes.
+            "content-height: root.panel != 0 ? root.panel-items.length * root.panel-row-pitch : 0px;",
+            "spacing: root.panel-row-spacing;",
+            "height: root.panel-row-h; border-radius: root.compact-interface ? 6px : 8px;",
+            "/ root.panel-row-pitch))",
+            "root.playlist-drag-insert * root.panel-row-pitch",
+            "+ panel-flick.height - root.panel-row-pitch",
+            "root.playlist-drag-from * root.panel-row-pitch",
+        ] {
+            assert!(ui.contains(requis), "garde UI layout absente : {requis}");
+        }
+        assert!(!ui.contains("* 36px"), "pas de ligne encore en dur");
+        assert!(!ui.contains("/ 36px"), "glisser encore en dur");
+        // Câblage Rust : préférences, marges au changement,
+        // marge basse musique intacte à côté.
+        for requis in [
+            "\"interface.edge_to_edge\"",
+            "\"interface.compact_interface\"",
+            "app.set_edge_to_edge(edge_to_edge);",
+            "app.set_compact_interface(compact_interface);",
+            "pandia_neuf::layout::edge_to_edge_margins(",
+            "\"video-margin-ratio-left\"",
+            "\"video-margin-ratio-right\"",
+            "\"video-margin-ratio-bottom\"",
+            "edge_margins_applied",
+        ] {
+            assert!(main.contains(requis), "câblage layout absent : {requis}");
+        }
     }
 }

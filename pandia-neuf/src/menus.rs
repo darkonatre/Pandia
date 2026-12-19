@@ -116,6 +116,13 @@ pub struct MenuContext {
     pub pip: bool,
     /// Mode musique actif (menu Vidéo).
     pub music_mode: bool,
+    /// Audio seul (pochette comprise) : les actions de
+    /// géométrie vidéo n'ont pas de film à viser.
+    pub audio_only: bool,
+    /// « Ajuster la fenêtre à la vidéo » réellement
+    /// possible (layout::fit_available côté appelant :
+    /// vidéo connue, hors musique/mini/plein écran).
+    pub fit_window_available: bool,
     pub loop_ab: bool,
     pub loop_file: bool,
     pub loop_playlist: bool,
@@ -206,6 +213,8 @@ impl Default for MenuContext {
             mini: false,
             pip: false,
             music_mode: false,
+            audio_only: false,
+            fit_window_available: false,
             loop_ab: false,
             loop_file: false,
             loop_playlist: false,
@@ -1279,6 +1288,23 @@ fn menu_video(ctx: &MenuContext, media: bool) -> Menu {
                 .enabled(media && !ctx.music_mode && !ctx.mini),
             MenuItem::new("video.ajuster_ecran", "Ajuster à l’écran")
                 .enabled(media && !ctx.music_mode && !ctx.mini),
+            // Fit Window to Video (Layout IINA, cahier §5) :
+            // même action que le panneau rapide Mise en
+            // page, grisée hors vidéo réelle ou géométrie
+            // verrouillée (musique/mini/plein écran), le
+            // dispatch revérifie et dit le refus.
+            MenuItem::new(
+                "video.ajuster_fenetre_video",
+                "Ajuster la fenêtre à la vidéo",
+            )
+            .enabled(
+                ctx.fit_window_available
+                    && media
+                    && !ctx.audio_only
+                    && !ctx.music_mode
+                    && !ctx.mini
+                    && !ctx.fullscreen,
+            ),
             MenuItem::separator("video.sep.3"),
             MenuItem::new("video.taille_augmenter", "Augmenter la taille")
                 .enabled(media && !ctx.music_mode && !ctx.mini),
@@ -1757,6 +1783,7 @@ mod tests {
             current_subtitle_track: Some(0),
             current_chapter_index: Some(2),
             can_delete_current_file: true,
+            fit_window_available: true,
             ..MenuContext::default()
         }
     }
@@ -2054,6 +2081,35 @@ mod tests {
     }
 
     #[test]
+    fn ajuster_fenetre_video_grise_hors_video_reelle() {
+        // Vidéo connue : activable, libellé Layout IINA.
+        let menus = build_menus(&media_ctx());
+        let entry = item(&menus, "video.ajuster_fenetre_video");
+        assert!(entry.enabled);
+        assert_eq!(entry.label, "Ajuster la fenêtre à la vidéo");
+        assert_eq!(entry.checked, None);
+        // Accueil, audio seul, musique, mini, plein écran,
+        // taille vidéo inconnue : grisé, jamais mort.
+        let menus = build_menus(&MenuContext::default());
+        assert!(!item(&menus, "video.ajuster_fenetre_video").enabled);
+        for mutate in [
+            |c: &mut MenuContext| c.audio_only = true,
+            |c: &mut MenuContext| c.music_mode = true,
+            |c: &mut MenuContext| c.mini = true,
+            |c: &mut MenuContext| c.fullscreen = true,
+            |c: &mut MenuContext| c.fit_window_available = false,
+        ] {
+            let mut ctx = media_ctx();
+            mutate(&mut ctx);
+            let menus = build_menus(&ctx);
+            assert!(
+                !item(&menus, "video.ajuster_fenetre_video").enabled,
+                "{ctx:?}"
+            );
+        }
+    }
+
+    #[test]
     fn rognage_personnalise_video_seulement_et_coche_reelle() {
         // Vidéo en cours : éditeur activable, coche seulement
         // quand le rognage courant est personnalisé.
@@ -2130,6 +2186,7 @@ mod tests {
         for id in [
             "video.taille_moitie", "video.taille_normale",
             "video.taille_double", "video.ajuster_ecran",
+            "video.ajuster_fenetre_video",
             "video.taille_augmenter", "video.taille_diminuer",
             "video.pip", "video.plein_ecran", "video.flotter",
             "fenetre.agrandir", "video.mode_musique",
@@ -2146,6 +2203,7 @@ mod tests {
         for id in [
             "video.taille_moitie", "video.taille_normale",
             "video.taille_double", "video.ajuster_ecran",
+            "video.ajuster_fenetre_video",
             "video.taille_augmenter", "video.taille_diminuer",
             "video.plein_ecran", "video.flotter", "fenetre.agrandir",
         ] {

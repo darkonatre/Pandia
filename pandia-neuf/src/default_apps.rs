@@ -398,7 +398,7 @@ mod tests {
         let ui = include_str!("../ui/app.slint");
         assert!(ui.contains("callback open-default-apps();"));
         assert!(ui.contains(
-            "height: root.panel == 4 && root.panel-tab == 0 ? 58px : 0px;"
+            "height: root.panel == 4 && root.panel-tab == 0 ? (root.compact-interface ? 50px : 58px) : 0px;"
         ));
         assert!(ui.contains(
             "enabled: root.panel == 4 && root.panel-tab == 0;"

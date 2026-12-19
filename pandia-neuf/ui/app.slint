@@ -361,8 +361,8 @@ export component App inherits Window {
     property <bool> playlist-click-ctrl: false;
     property <bool> playlist-click-shift: false;
     // Glisser vertical d'une ligne playlist façon IINA
-    // (playlist_ops.rs : seuil 6 px, pas de ligne 36 px =
-    // 34 + 2). from/target : indices de départ et d'arrivée
+    // (playlist_ops.rs : seuil 6 px, pas de ligne
+    // panel-row-pitch = 34 + 2, compact 28 + 1). from/target : indices de départ et d'arrivée
     // (-1 hors geste) ; dragging ne passe à vrai qu'au
     // seuil franchi, avant c'est encore un clic de lecture.
     // cancelled : Échap pendant le geste, le relâchement
@@ -454,6 +454,44 @@ export component App inherits Window {
     // minuterie la retire ; ouverture/fermeture gardent
     // leur glissement 240 ms du côté choisi.
     in-out property <bool> sidebar-side-switch: false;
+    // Panneau Layout IINA (cahier §5), publiés par Rust
+    // depuis les réglages persistés : vidéo bord à bord
+    // (défaut activé, la vidéo passe sous le panneau ;
+    // coupé, Rust réserve la marge latérale libmpv du côté
+    // du panneau) et interface compacte (défaut coupée,
+    // densité historique ; activée, lignes/fontes/onglets
+    // des panneaux resserrés ci-dessous).
+    in-out property <bool> edge-to-edge: true;
+    in-out property <bool> compact-interface: false;
+    // Densité des panneaux (layout::panel_density) : une
+    // seule source pour hauteur de ligne, espacement et
+    // pas — contenu défilant, glisser playlist, indicateurs
+    // de dépôt et auto-défilement lisent panel-row-pitch,
+    // jamais un 36 en dur. Normal = historique inchangé
+    // (34 + 2 = 36, onglets 32), compact = 28 + 1 = 29.
+    property <length> panel-row-h: root.compact-interface ? 28px : 34px;
+    property <length> panel-row-spacing: root.compact-interface ? 1px : 2px;
+    property <length> panel-row-pitch: root.panel-row-h + root.panel-row-spacing;
+    property <length> panel-row-font: root.compact-interface ? 11px : 12px;
+    property <length> panel-tab-h: root.compact-interface ? 26px : 32px;
+    property <length> panel-tab-font: root.compact-interface ? 10px : 11px;
+    property <length> panel-header-h: root.compact-interface ? 26px : 32px;
+    property <length> panel-title-font: root.compact-interface ? 13px : 14px;
+    property <length> panel-footer-h: root.compact-interface ? 26px : 30px;
+    property <length> panel-footer2-h: root.compact-interface ? 28px : 34px;
+    property <length> panel-footer-font: root.compact-interface ? 11px : 12px;
+    property <length> panel-hover-btn: root.compact-interface ? 24px : 28px;
+    // Marges du panneau : liste musique dépliée un peu
+    // plus serrée qu'en sidebar, compact resserre les deux.
+    property <length> panel-pad-x: root.music-expanded
+        ? (root.compact-interface ? 10px : 12px)
+        : (root.compact-interface ? 12px : 16px);
+    property <length> panel-pad-y: root.music-expanded
+        ? (root.compact-interface ? 8px : 10px)
+        : (root.compact-interface ? 10px : 14px);
+    property <length> panel-layout-spacing: root.music-expanded
+        ? (root.compact-interface ? 6px : 8px)
+        : (root.compact-interface ? 6px : 10px);
     // Largeur affichée et zone vidéo restante, mêmes
     // formules que layout::video_zone côté Rust.
     property <length> sidebar-display-w: min(root.sidebar-w * 1px * root.k, root.width * 0.9);
@@ -868,7 +906,7 @@ export component App inherits Window {
         triggered => { self.running = false; root.tab-slide = 0px; }
     }
     // Auto-défilement du glisser playlist façon IINA :
-    // pointeur maintenu dans les 36 px du bord haut/bas
+    // pointeur maintenu dans un pas de ligne du bord haut/bas
     // de la liste, elle défile par pas de 10 px toutes
     // les 50 ms et la cible est recalculée en
     // coordonnées du contenu (pointeur - viewport), donc
@@ -885,13 +923,13 @@ export component App inherits Window {
             && root.playlist-mode;
         triggered => {
             if (root.playlist-drag-pointer-y
-                    < panel-flick.absolute-position.y + 36px
+                    < panel-flick.absolute-position.y + root.panel-row-pitch
                     && panel-flick.content-y < 0px) {
                 panel-flick.content-y =
                     min(0px, panel-flick.content-y + 10px);
             } else if (root.playlist-drag-pointer-y
                     > panel-flick.absolute-position.y
-                        + panel-flick.height - 36px
+                        + panel-flick.height - root.panel-row-pitch
                     && panel-flick.content-y
                         > panel-flick.height
                             - panel-flick.content-height) {
@@ -906,9 +944,9 @@ export component App inherits Window {
                         (root.playlist-drag-pointer-y
                             - panel-flick.absolute-position.y
                             - panel-flick.content-y
-                            - (root.playlist-drag-from * 36px
+                            - (root.playlist-drag-from * root.panel-row-pitch
                                 + root.playlist-drag-press-offset-y))
-                        / 36px)));
+                        / root.panel-row-pitch)));
         }
     }
     // Re-focus du premier champ des modales rognage/delogo
@@ -2662,24 +2700,24 @@ export component App inherits Window {
             changed mouse-y => { root.pointer-activity(); }
         }
         VerticalLayout {
-            x: root.music-expanded ? 12px : 16px;
-            y: root.music-expanded ? 10px : 14px;
-            width: parent.width - (root.music-expanded ? 24px : 32px);
-            height: parent.height - (root.music-expanded ? 20px : 28px);
-            spacing: root.music-expanded ? 8px : 10px;
+            x: root.panel-pad-x;
+            y: root.panel-pad-y;
+            width: parent.width - root.panel-pad-x * 2;
+            height: parent.height - root.panel-pad-y * 2;
+            spacing: root.panel-layout-spacing;
             // En-tête masqué en liste musique dépliée (la
             // bascule zone basse ferme) : la hauteur 300 va
             // aux onglets playlist/chapitres, à la liste et
             // à sa barre du bas, façon IINA.
             HorizontalLayout {
                 visible: !root.music-expanded;
-                height: root.music-expanded ? 0px : 32px; spacing: 8px;
-                Text { accessible-role: none; text: root.panel-title; font-size: 14px; font-weight: 700; color: white;
+                height: root.music-expanded ? 0px : root.panel-header-h; spacing: root.compact-interface ? 6px : 8px;
+                Text { accessible-role: none; text: root.panel-title; font-size: root.panel-title-font; font-weight: 700; color: white;
                        vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                Rectangle { width: 32px; height: 32px; border-radius: 16px;
+                Rectangle { width: root.panel-header-h; height: root.panel-header-h; border-radius: root.panel-header-h / 2;
                     background: close-touch.has-hover ? #ffffff2e : #ffffff14;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
-                    Text { accessible-role: none; text: "✕"; color: white; font-size: 13px;
+                    Text { accessible-role: none; text: "✕"; color: white; font-size: root.compact-interface ? 11px : 13px;
                            horizontal-alignment: center; vertical-alignment: center; }
                     close-touch := TouchArea {
                         accessible-role: button;
@@ -2693,15 +2731,15 @@ export component App inherits Window {
                 accessible-role: tab-list;
                 accessible-label: root.panel-title;
                 accessible-item-count: root.panel-tabs.length;
-                height: root.panel-tabs.length > 0 ? 32px : 0px; spacing: 6px;
+                height: root.panel-tabs.length > 0 ? root.panel-tab-h : 0px; spacing: root.compact-interface ? 4px : 6px;
                 opacity: root.panel-tabs.length > 0 ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 for tab[i] in root.panel-tabs: Rectangle {
-                    horizontal-stretch: 1; height: 32px; border-radius: 16px;
+                    horizontal-stretch: 1; height: root.panel-tab-h; border-radius: root.panel-tab-h / 2;
                     background: i == root.panel-tab ? #3b9bff : tab-touch.has-hover ? #ffffff26 : #ffffff14;
                     animate background { duration: root.tabs-dur; easing: ease-in-out; }
-                    Text { accessible-role: none; text: tab; font-size: 11px; color: white;
+                    Text { accessible-role: none; text: tab; font-size: root.panel-tab-font; color: white;
                            horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
                     tab-touch := TouchArea {
                         accessible-role: AccessibleRole.tab;
@@ -2734,10 +2772,10 @@ export component App inherits Window {
                 // Tactile : Slint garde le pan tactile, le
                 // réordonnancement au doigt n'est pas promis.
                 mouse-drag-pan-enabled: !root.playlist-mode;
-                content-height: root.panel != 0 ? root.panel-items.length * 36px : 0px;
-                VerticalLayout { alignment: start; spacing: 2px;
+                content-height: root.panel != 0 ? root.panel-items.length * root.panel-row-pitch : 0px;
+                VerticalLayout { alignment: start; spacing: root.panel-row-spacing;
                     for item[i] in root.panel-items: Rectangle {
-                        height: 34px; border-radius: 8px;
+                        height: root.panel-row-h; border-radius: root.compact-interface ? 6px : 8px;
                         // Ligne en cours teintée bleu Pandia,
                         // comme la sélection des menus. Ligne
                         // en cours de glisser : emplacement
@@ -2759,17 +2797,17 @@ export component App inherits Window {
                         if item.header: Text {
                                accessible-role: text;
                                accessible-label: item.accessible-label;
-                               x: 10px;
-                               width: parent.width - 20px;
+                               x: root.compact-interface ? 8px : 10px;
+                               width: parent.width - (root.compact-interface ? 16px : 20px);
                                text: item.label;
-                               font-size: 12px; color: white;
+                               font-size: root.panel-row-font; color: white;
                                vertical-alignment: center; overflow: elide; }
-                        if !item.header: Text { accessible-role: none; x: 10px;
-                               width: parent.width - (root.playlist-mode ? 104px : root.history-mode ? 44px : 20px);
+                        if !item.header: Text { accessible-role: none; x: root.compact-interface ? 8px : 10px;
+                               width: parent.width - (root.playlist-mode ? (root.compact-interface ? 90px : 104px) : root.history-mode ? (root.compact-interface ? 38px : 44px) : (root.compact-interface ? 16px : 20px));
                                text: item.label;
-                               font-size: 12px;
+                               font-size: root.panel-row-font;
                                color: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? #ffffff66
-                                   : item.missing ? #ffffff59 : white;
+                                   : item.missing ? #ffffff59 : item.enabled ? white : #8b98ab;
                                vertical-alignment: center; overflow: elide; }
                         pi-touch := TouchArea {
                             accessible-role: list-item;
@@ -2929,14 +2967,15 @@ export component App inherits Window {
                                     }
                                     if (root.playlist-dragging) {
                                         // Cible : un rang par pas
-                                        // de 36 px (34 + 2),
-                                        // arrondi, borné à la
-                                        // liste. Miroir de
-                                        // playlist_ops
-                                        // drag_target_index.
+                                        // de ligne affiché
+                                        // (panel-row-pitch, 36 ou
+                                        // 29 compact), arrondi,
+                                        // borné à la liste. Miroir
+                                        // de playlist_ops
+                                        // drag_target_index_pitch.
                                         root.playlist-drag-target = max(0,
                                             min(root.panel-items.length - 1,
-                                                i + round((self.mouse-y - self.pressed-y) / 36px)));
+                                                i + round((self.mouse-y - self.pressed-y) / root.panel-row-pitch)));
                                     }
                                 }
                             }
@@ -2976,15 +3015,15 @@ export component App inherits Window {
                         // mortes : le clic grisé ne fait rien
                         // et la ligne reste lisible.
                         if root.playlist-mode: HorizontalLayout {
-                            x: parent.width - 94px; width: 90px;
+                            x: parent.width - (root.compact-interface ? 80px : 94px); width: root.compact-interface ? 76px : 90px;
                             height: parent.height; spacing: 2px;
                             alignment: center;
-                            Rectangle { width: 28px; height: 28px; border-radius: 7px;
+                            Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact-interface ? 6px : 7px;
                                 y: (parent.height - self.height) / 2;
                                 opacity: !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover) ? 1 : 0;
                                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                                 background: up-touch.has-hover && i > 0 ? #ffffff2e : transparent;
-                                Text { accessible-role: none; text: "↑"; font-size: 13px;
+                                Text { accessible-role: none; text: "↑"; font-size: root.compact-interface ? 11px : 13px;
                                        color: i > 0 ? white : #ffffff40;
                                        horizontal-alignment: center; vertical-alignment: center; }
                                 up-touch := TouchArea {
@@ -3008,12 +3047,12 @@ export component App inherits Window {
                                         }
                                     }
                                     clicked => { root.playlist-action("up", i); } } }
-                            Rectangle { width: 28px; height: 28px; border-radius: 7px;
+                            Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact-interface ? 6px : 7px;
                                 y: (parent.height - self.height) / 2;
                                 opacity: !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover) ? 1 : 0;
                                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                                 background: down-touch.has-hover && i + 1 < root.panel-items.length ? #ffffff2e : transparent;
-                                Text { accessible-role: none; text: "↓"; font-size: 13px;
+                                Text { accessible-role: none; text: "↓"; font-size: root.compact-interface ? 11px : 13px;
                                        color: i + 1 < root.panel-items.length ? white : #ffffff40;
                                        horizontal-alignment: center; vertical-alignment: center; }
                                 down-touch := TouchArea {
@@ -3041,12 +3080,12 @@ export component App inherits Window {
                                         }
                                     }
                                     clicked => { root.playlist-action("down", i); } } }
-                            Rectangle { width: 28px; height: 28px; border-radius: 7px;
+                            Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact-interface ? 6px : 7px;
                                 y: (parent.height - self.height) / 2;
                                 opacity: !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover) ? 1 : 0;
                                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                                 background: rm-touch.has-hover ? #ff5a7633 : transparent;
-                                Text { accessible-role: none; text: "✕"; font-size: 12px; color: white;
+                                Text { accessible-role: none; text: "✕"; font-size: root.panel-row-font; color: white;
                                        horizontal-alignment: center; vertical-alignment: center; }
                                 rm-touch := TouchArea {
                                     accessible-role: button;
@@ -3079,13 +3118,13 @@ export component App inherits Window {
                         // mode historique et clic gaté
                         // panel == 3 : aucun overlay invisible.
                         if root.history-mode: Rectangle {
-                            x: parent.width - 34px; width: 28px; height: 28px;
+                            x: parent.width - (root.compact-interface ? 28px : 34px); width: root.panel-hover-btn; height: root.panel-hover-btn;
                             y: (parent.height - self.height) / 2;
                             border-radius: 7px;
                             opacity: pi-touch.has-hover || hist-rm-touch.has-hover ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                             background: hist-rm-touch.has-hover ? #ff5a7633 : transparent;
-                            Text { accessible-role: none; text: "✕"; font-size: 12px; color: white;
+                            Text { accessible-role: none; text: "✕"; font-size: root.panel-row-font; color: white;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             hist-rm-touch := TouchArea {
                                 accessible-role: button;
@@ -3135,11 +3174,12 @@ export component App inherits Window {
                     // saisie ; le second filet ci-dessous
                     // marque le bord bas. Ligne seule :
                     // interligne de la cible comme avant.
-                    y: root.playlist-drag-multi
-                        ? root.playlist-drag-insert * 36px - 2.5px
+                    y: (root.playlist-drag-multi
+                        ? root.playlist-drag-insert * root.panel-row-pitch
                         : root.playlist-drag-target > root.playlist-drag-from
-                        ? root.playlist-drag-target * 36px + 33.5px
-                        : root.playlist-drag-target * 36px - 2.5px;
+                        ? (root.playlist-drag-target + 1) * root.panel-row-pitch
+                        : root.playlist-drag-target * root.panel-row-pitch)
+                        - root.panel-row-spacing / 2 - 1.5px;
                     background: #3b9bff;
                     opacity: root.playlist-drag-outside ? 0.25 : 1;
                 }
@@ -3154,8 +3194,8 @@ export component App inherits Window {
                     x: 2px; width: parent.width - 4px;
                     height: 3px; border-radius: 1.5px;
                     y: (root.playlist-drag-insert
-                        + root.playlist-selection-count - 1) * 36px
-                        + 33.5px;
+                        + root.playlist-selection-count) * root.panel-row-pitch
+                        - root.panel-row-spacing / 2 - 1.5px;
                     background: #3b9bff;
                     opacity: root.playlist-drag-outside ? 0.25 : 1;
                 }
@@ -3168,17 +3208,17 @@ export component App inherits Window {
             // gatés hors playlist : aucun overlay invisible.
             HorizontalLayout {
                 visible: root.playlist-mode;
-                height: root.playlist-mode ? 30px : 0px; spacing: 6px;
+                height: root.playlist-mode ? root.panel-footer-h : 0px; spacing: root.compact-interface ? 4px : 6px;
                 opacity: root.playlist-mode ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                Rectangle { width: 38px; height: 30px; border-radius: 8px;
+                Rectangle { width: 38px; height: root.panel-footer-h; border-radius: root.compact-interface ? 6px : 8px;
                     background: root.playlist-loop-mode != 0 ? #3b9bff
                         : loop-touch.has-hover ? #ffffff26 : #ffffff14;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     Text { accessible-role: none;
                            text: root.playlist-loop-mode == 1 ? "↻¹" : "↻";
-                           font-size: 14px; font-weight: 600;
+                           font-size: root.compact-interface ? 12px : 14px; font-weight: 600;
                            color: white;
                            horizontal-alignment: center; vertical-alignment: center; }
                     loop-touch := TouchArea {
@@ -3196,13 +3236,13 @@ export component App inherits Window {
                         }
                         enabled: root.panel != 0 && root.playlist-mode;
                         clicked => { root.playlist-action("loop", 0); } } }
-                Rectangle { width: 56px; height: 30px; border-radius: 8px;
+                Rectangle { width: 56px; height: root.panel-footer-h; border-radius: root.compact-interface ? 6px : 8px;
                     background: root.playlist-sort-mode == 1 ? #3b9bff
                         : sort-name-touch.has-hover && root.panel-items.length > 1 ? #ffffff26 : #ffffff14;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     Text { accessible-role: none;
                            text: root.lang-en ? "⇅ Name" : "⇅ Nom";
-                           font-size: 12px; font-weight: 600;
+                           font-size: root.panel-footer-font; font-weight: 600;
                            color: root.panel-items.length > 1 ? white : #ffffff40;
                            horizontal-alignment: center; vertical-alignment: center; }
                     sort-name-touch := TouchArea {
@@ -3221,13 +3261,13 @@ export component App inherits Window {
                         enabled: root.panel != 0 && root.playlist-mode
                             && root.panel-items.length > 1;
                         clicked => { root.playlist-action("sort-name", 0); } } }
-                Rectangle { width: 70px; height: 30px; border-radius: 8px;
+                Rectangle { width: 70px; height: root.panel-footer-h; border-radius: root.compact-interface ? 6px : 8px;
                     background: root.playlist-sort-mode == 2 ? #3b9bff
                         : sort-path-touch.has-hover && root.panel-items.length > 1 ? #ffffff26 : #ffffff14;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     Text { accessible-role: none;
                            text: root.lang-en ? "⇅ Path" : "⇅ Chemin";
-                           font-size: 12px; font-weight: 600;
+                           font-size: root.panel-footer-font; font-weight: 600;
                            color: root.panel-items.length > 1 ? white : #ffffff40;
                            horizontal-alignment: center; vertical-alignment: center; }
                     sort-path-touch := TouchArea {
@@ -3246,11 +3286,11 @@ export component App inherits Window {
                         enabled: root.panel != 0 && root.playlist-mode
                             && root.panel-items.length > 1;
                         clicked => { root.playlist-action("sort-path", 0); } } }
-                Rectangle { width: 38px; height: 30px; border-radius: 8px;
+                Rectangle { width: 38px; height: root.panel-footer-h; border-radius: root.compact-interface ? 6px : 8px;
                     background: add-touch.has-hover ? #ffffff26 : #ffffff14;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     Text { accessible-role: none; text: "+";
-                           font-size: 16px; font-weight: 600; color: white;
+                           font-size: root.compact-interface ? 14px : 16px; font-weight: 600; color: white;
                            horizontal-alignment: center; vertical-alignment: center; }
                     add-touch := TouchArea {
                         accessible-role: button;
@@ -3263,11 +3303,11 @@ export component App inherits Window {
                         }
                         enabled: root.panel != 0 && root.playlist-mode;
                         clicked => { root.playlist-action("add", 0); } } }
-                Rectangle { horizontal-stretch: 1; height: 30px;
+                Rectangle { horizontal-stretch: 1; height: root.panel-footer-h;
                     accessible-role: text;
                     accessible-label: root.playlist-total-accessible;
                     Text { accessible-role: none; text: root.playlist-total;
-                           font-size: 11px; color: #ffffff99;
+                           font-size: root.compact-interface ? 10px : 11px; color: #ffffff99;
                            horizontal-alignment: right; vertical-alignment: center;
                            overflow: elide; } }
             }
@@ -3277,16 +3317,16 @@ export component App inherits Window {
             // vider la liste sauf l'élément en cours.
             HorizontalLayout {
                 visible: root.playlist-mode;
-                height: root.playlist-mode ? 34px : 0px; spacing: 8px;
+                height: root.playlist-mode ? root.panel-footer2-h : 0px; spacing: root.compact-interface ? 6px : 8px;
                 opacity: root.playlist-mode ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                Rectangle { horizontal-stretch: 1; height: 34px; border-radius: 9px;
+                Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: root.compact-interface ? 7px : 9px;
                     background: root.playlist-shuffled ? #3b9bff
                         : shuffle-touch.has-hover && root.panel-items.length > 2 ? #ffffff26 : #ffffff14;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     Text { accessible-role: none; text: root.playlist-shuffled ? "⇄  Ordre d’origine" : "⇄  Mélanger";
-                           font-size: 12px; font-weight: 600;
+                           font-size: root.panel-footer-font; font-weight: 600;
                            color: root.panel-items.length > 2 || root.playlist-shuffled ? white : #ffffff40;
                            horizontal-alignment: center; vertical-alignment: center; }
                     shuffle-touch := TouchArea {
@@ -3307,11 +3347,11 @@ export component App inherits Window {
                         enabled: root.panel != 0 && root.playlist-mode
                             && (root.panel-items.length > 2 || root.playlist-shuffled);
                         clicked => { root.playlist-action("shuffle", 0); } } }
-                Rectangle { horizontal-stretch: 1; height: 34px; border-radius: 9px;
+                Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: root.compact-interface ? 7px : 9px;
                     background: clear-touch.has-hover && root.panel-items.length > 1
                         && root.panel-current-index >= 0 ? #ffffff26 : #ffffff14;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
-                    Text { accessible-role: none; text: "Vider sauf en cours"; font-size: 12px;
+                    Text { accessible-role: none; text: "Vider sauf en cours"; font-size: root.panel-footer-font;
                            color: root.panel-items.length > 1 && root.panel-current-index >= 0
                                ? white : #ffffff40;
                            horizontal-alignment: center; vertical-alignment: center; }
@@ -3338,7 +3378,7 @@ export component App inherits Window {
                 // Narrator entend l'état). Retire de la
                 // liste, jamais les fichiers du disque —
                 // même action que la touche Suppr.
-                Rectangle { width: 82px; height: 34px; border-radius: 9px;
+                Rectangle { width: 82px; height: root.panel-footer2-h; border-radius: root.compact-interface ? 7px : 9px;
                     background: remove-sel-touch.has-hover
                         && root.playlist-selection-count > 0 ? #ffffff26 : #ffffff14;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
@@ -3347,7 +3387,7 @@ export component App inherits Window {
                                ? (root.lang-en ? "Remove (" : "Retirer (")
                                    + root.playlist-selection-count + ")"
                                : (root.lang-en ? "Remove" : "Retirer");
-                           font-size: 12px; font-weight: 600;
+                           font-size: root.panel-footer-font; font-weight: 600;
                            color: root.playlist-selection-count > 0
                                ? white : #ffffff40;
                            horizontal-alignment: center; vertical-alignment: center;
@@ -3381,17 +3421,17 @@ export component App inherits Window {
             // Windows, jamais forcé par Pandia.
             VerticalLayout {
                 visible: root.panel == 4 && root.panel-tab == 0;
-                height: root.panel == 4 && root.panel-tab == 0 ? 58px : 0px;
+                height: root.panel == 4 && root.panel-tab == 0 ? (root.compact-interface ? 50px : 58px) : 0px;
                 spacing: 4px;
                 opacity: root.panel == 4 && root.panel-tab == 0 ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                Rectangle { height: 34px; border-radius: 9px;
+                Rectangle { height: root.panel-footer2-h; border-radius: root.compact-interface ? 7px : 9px;
                     background: default-apps-touch.has-hover ? #5caeff : #3b9bff;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     Text { accessible-role: none; text: root.lang-en ? "Choose Pandia as default in Windows…"
                                                : "Choisir Pandia par défaut dans Windows…";
-                           font-size: 12px; font-weight: 600; color: white;
+                           font-size: root.panel-footer-font; font-weight: 600; color: white;
                            horizontal-alignment: center; vertical-alignment: center;
                            overflow: elide; }
                     default-apps-touch := TouchArea {
@@ -3405,7 +3445,7 @@ export component App inherits Window {
                         }
                         enabled: root.panel == 4 && root.panel-tab == 0;
                         clicked => { root.open-default-apps(); } } }
-                Text { height: 20px;
+                Text { height: root.compact-interface ? 18px : 20px;
                        text: root.lang-en ? "Opens Windows Settings > Default apps. Pandia never forces this choice."
                                           : "Ouvre Paramètres Windows > Applications par défaut. Pandia ne force jamais ce choix.";
                        font-size: 10px; color: #93a3b8; wrap: word-wrap;
@@ -3419,16 +3459,16 @@ export component App inherits Window {
             // overlay invisible ne vole les clics.
             HorizontalLayout {
                 visible: root.history-mode;
-                height: root.history-mode ? 34px : 0px; spacing: 8px;
+                height: root.history-mode ? root.panel-footer2-h : 0px; spacing: root.compact-interface ? 6px : 8px;
                 opacity: root.history-mode ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                Rectangle { horizontal-stretch: 1; height: 34px; border-radius: 9px;
+                Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: root.compact-interface ? 7px : 9px;
                     background: root.history-clear-armed ? #ff5a76
                         : hist-clear-touch.has-hover && root.panel-items.length > 0 ? #ffffff26 : #ffffff14;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     Text { accessible-role: none; text: root.history-clear-armed ? "Confirmer l’effacement ?" : "Tout effacer";
-                           font-size: 12px; font-weight: 600;
+                           font-size: root.panel-footer-font; font-weight: 600;
                            color: root.panel-items.length > 0 ? white : #ffffff40;
                            horizontal-alignment: center; vertical-alignment: center; }
                     hist-clear-touch := TouchArea {
@@ -3451,11 +3491,11 @@ export component App inherits Window {
             }
             Text {
                 visible: root.panel-items.length == 0;
-                height: root.panel-items.length == 0 ? 16px : 0px;
+                height: root.panel-items.length == 0 ? (root.compact-interface ? 14px : 16px) : 0px;
                 opacity: root.panel-items.length == 0 ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                text: "Rien ici pour l’instant."; font-size: 12px; color: #93a3b8;
+                text: "Rien ici pour l’instant."; font-size: root.panel-row-font; color: #93a3b8;
                 horizontal-alignment: center; vertical-alignment: center;
             }
         }
@@ -3471,35 +3511,36 @@ export component App inherits Window {
                 && root.playlist-drag-from >= 0
                 && root.playlist-drag-from < root.panel-items.length: Rectangle {
             accessible-role: none;
-            x: 16px; width: parent.width - 32px; height: 34px;
-            y: max(0px, min(parent.height - 34px,
+            x: root.panel-pad-x; width: parent.width - root.panel-pad-x * 2; height: root.panel-row-h;
+            y: max(0px, min(parent.height - root.panel-row-h,
                 root.playlist-drag-pointer-y
                     - parent.absolute-position.y
                     - root.playlist-drag-press-offset-y));
-            border-radius: 8px;
+            border-radius: root.compact-interface ? 6px : 8px;
             background: #1b2740f2;
             border-width: 1px; border-color: #3b9bff;
             opacity: root.playlist-drag-outside ? 0.45 : 0.96;
             // Titre élidé à gauche, compte du bloc réservé à
             // droite : l'élision ne mange jamais le nombre
             // d'éléments déplacés, seule info nouvelle.
-            Text { accessible-role: none; x: 10px;
-                   width: parent.width - (root.playlist-drag-multi ? 96px : 20px);
+            Text { accessible-role: none; x: root.compact-interface ? 8px : 10px;
+                   width: parent.width - (root.playlist-drag-multi ? (root.compact-interface ? 88px : 96px) : (root.compact-interface ? 16px : 20px));
                    text: root.panel-items[root.playlist-drag-from].label;
-                   font-size: 12px; color: white;
+                   font-size: root.panel-row-font; color: white;
                    vertical-alignment: center; overflow: elide; }
             if root.playlist-drag-multi: Text {
                    accessible-role: none;
-                   x: parent.width - 86px; width: 76px;
+                   x: parent.width - (root.compact-interface ? 80px : 86px); width: root.compact-interface ? 72px : 76px;
                    text: root.playlist-selection-count
                        + (root.lang-en ? " items" : " éléments");
-                   font-size: 12px; font-weight: 600; color: #3b9bff;
+                   font-size: root.panel-footer-font; font-weight: 600; color: #3b9bff;
                    horizontal-alignment: right;
                    vertical-alignment: center; }
         }
         // Prise de redimensionnement façon IINA : bande de
         // 12 px sur le bord gauche, à l'intérieur du panneau
-        // (le contenu commence à 16 px, aucun clic playlist/
+        // (le contenu commence au padding, 16 px ou 12 en
+        // compact, aucun clic playlist/
         // historique/réglages volé), curseur ew-resize, filet
         // bleu Pandia au survol et pendant le glisser.
         // Panneau fermé : enabled gaté panel != 0, la sidebar

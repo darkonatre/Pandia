@@ -536,7 +536,7 @@ mod tests {
             "enabled: root.panel == 3 && root.history-mode && (pi-touch.has-hover || hist-rm-touch.has-hover);"
         ));
         assert!(ui.contains("clicked => { root.history-remove(i); }"));
-        assert!(ui.contains("height: root.history-mode ? 34px : 0px;"));
+        assert!(ui.contains("height: root.history-mode ? root.panel-footer2-h : 0px;"));
         assert!(ui.contains(
             "enabled: root.panel == 3 && root.history-mode\n                            && root.panel-items.length > 0;"
         ));

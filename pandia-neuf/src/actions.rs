@@ -474,6 +474,7 @@ pub const MENU_BRANCHEES: &[(&str, Option<&str>)] = &[
     ("sous_titres.taille_diminuer", None),
     ("sous_titres.taille_reinitialiser", None),
     ("video.ajuster_ecran", None),
+    ("video.ajuster_fenetre_video", None),
     ("video.boucler_pistes", None),
     ("video.delogo", None),
     ("video.desentrelacer", None),
@@ -715,6 +716,8 @@ mod menu_registry_tests {
             mini: true,
             pip: true,
             music_mode: true,
+            audio_only: true,
+            fit_window_available: true,
             loop_ab: true,
             loop_file: true,
             loop_playlist: true,
@@ -868,14 +871,17 @@ mod menu_registry_tests {
                 "filtres_sans_media",
                 MenuContext { has_media: false, ..p.clone() },
             ),
-            // Vidéo hors mode musique/mini : seul contexte où
-            // le verrou d'aspect, les tailles, le plein écran
-            // et le zoom sont activables (le contexte plein
-            // est en musique+mini, entrées grisées).
+            // Vidéo hors mode musique/mini/plein écran :
+            // seul contexte où le verrou d'aspect, les
+            // tailles, l'ajustement à la vidéo et le zoom
+            // sont activables (le contexte plein est en
+            // musique+mini+plein écran, entrées grisées).
             (
                 "video_verrou_aspect",
                 MenuContext {
                     music_mode: false,
+                    audio_only: false,
+                    fullscreen: false,
                     mini: false,
                     pip: false,
                     lock_aspect: true,

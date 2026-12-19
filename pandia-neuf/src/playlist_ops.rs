@@ -134,15 +134,18 @@ pub fn plan_reorder(current: &[String], target: &[String]) -> Option<Vec<(usize,
     Some(plan)
 }
 
-/// Hauteur d'une ligne playlist dans la sidebar
-/// (`ui/app.slint`, lignes de 34 px).
-pub const ROW_HEIGHT_PX: f32 = 34.0;
-/// Espacement vertical entre deux lignes playlist
-/// (`ui/app.slint`, `spacing: 2px`).
-pub const ROW_SPACING_PX: f32 = 2.0;
-/// Pas vertical d'une ligne à la suivante : c'est lui
-/// qui convertit un glisser en nombre de rangs.
-pub const ROW_PITCH_PX: f32 = ROW_HEIGHT_PX + ROW_SPACING_PX;
+/// Hauteur d'une ligne playlist dans la sidebar, densité
+/// normale (`layout::panel_density(false)`, 34 px ;
+/// interface compacte : 28 px, pas 29).
+pub const ROW_HEIGHT_PX: f32 = crate::layout::PANEL_ROW_H;
+/// Espacement vertical entre deux lignes playlist, densité
+/// normale (2 px ; compacte : 1 px).
+pub const ROW_SPACING_PX: f32 = crate::layout::PANEL_ROW_SPACING;
+/// Pas vertical d'une ligne à la suivante, densité
+/// normale : c'est lui qui convertit un glisser en nombre
+/// de rangs. En compact, `drag_target_index_pitch` reçoit
+/// le pas resserré, jamais 36 en dur.
+pub const ROW_PITCH_PX: f32 = crate::layout::PANEL_ROW_PITCH;
 /// Seuil de déclenchement du glisser playlist, en px
 /// logiques verticaux : en dessous, c'est encore un clic
 /// (lecture), au-dessus le geste devient un déplacement
@@ -164,10 +167,25 @@ pub fn drag_threshold_crossed(delta_y: f32) -> bool {
 /// Miroir exact de la formule d'indicateur dans
 /// `ui/app.slint` (garde UI dans les tests ci-dessous).
 pub fn drag_target_index(from: usize, delta_y: f32, len: usize) -> Option<usize> {
-    if len == 0 || from >= len || !delta_y.is_finite() {
+    drag_target_index_pitch(from, delta_y, len, ROW_PITCH_PX)
+}
+
+/// Même cible au pas de la densité affichée (interface
+/// compacte : 29 px). Pas invalide (non fini, nul,
+/// négatif) : `None`, aucun rang deviné. Miroir de la
+/// formule `panel-row-pitch` dans `ui/app.slint`.
+pub fn drag_target_index_pitch(
+    from: usize,
+    delta_y: f32,
+    len: usize,
+    pitch_px: f32,
+) -> Option<usize> {
+    if len == 0 || from >= len || !delta_y.is_finite()
+        || !pitch_px.is_finite() || pitch_px <= 0.0
+    {
         return None;
     }
-    let steps = (delta_y / ROW_PITCH_PX).round();
+    let steps = (delta_y / pitch_px).round();
     let steps = steps.clamp(-(from as f32), (len - 1 - from) as f32);
     Some((from as i64 + steps as i64) as usize)
 }
@@ -599,6 +617,18 @@ mod tests {
         assert_eq!(drag_target_index(2, f32::INFINITY, 5), None);
         // Le pas est bien hauteur + espacement des lignes.
         assert_eq!(ROW_PITCH_PX, 36.0);
+        // Interface compacte : même glisser au pas 29,
+        // demi-pas à 14,5 px, bornes identiques.
+        let compact = crate::layout::panel_density(true).row_pitch;
+        assert_eq!(compact, 29.0);
+        assert_eq!(drag_target_index_pitch(2, 14.0, 5, compact), Some(2));
+        assert_eq!(drag_target_index_pitch(2, 15.0, 5, compact), Some(3));
+        assert_eq!(drag_target_index_pitch(2, 29.0, 5, compact), Some(3));
+        assert_eq!(drag_target_index_pitch(2, -29.0, 5, compact), Some(1));
+        assert_eq!(drag_target_index_pitch(2, 10_000.0, 5, compact), Some(4));
+        for pitch in [0.0, -29.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(drag_target_index_pitch(2, 29.0, 5, pitch), None);
+        }
     }
 
     #[test]
@@ -680,10 +710,13 @@ mod tests {
         // chose : seuil, pas de ligne, hauteur/espacement.
         assert!(ui.contains(&format!(">= {}px", DRAG_THRESHOLD_PX as i32)));
         assert!(ui.contains(&format!("<= -{}px", DRAG_THRESHOLD_PX as i32)));
-        assert!(ui.contains(&format!("/ {}px", ROW_PITCH_PX as i32)));
-        assert!(ui.contains(&format!("height: {}px; border-radius: 8px;",
-            ROW_HEIGHT_PX as i32)));
-        assert!(ui.contains("content-height: root.panel != 0 ? root.panel-items.length * 36px : 0px;"));
+        // Pas dynamique selon la densité (36 normal, 29
+        // compact) : aucune formule de ligne en dur.
+        assert!(ui.contains("/ root.panel-row-pitch"));
+        assert!(ui.contains("height: root.panel-row-h;"));
+        assert!(ui.contains("content-height: root.panel != 0 ? root.panel-items.length * root.panel-row-pitch : 0px;"));
+        assert!(!ui.contains("* 36px"), "pas en dur dans le contenu");
+        assert!(!ui.contains("/ 36px"), "pas en dur dans le glisser");
         for requis in [
             "callback playlist-move-to(int, int);",
             // Flickable : pan souris coupé en playlist
@@ -819,8 +852,8 @@ mod tests {
             "root.playlist-drag-rank =",
             "? item.selected-rank : -1;",
             "root.playlist-drag-target - root.playlist-drag-rank",
-            "root.playlist-drag-insert * 36px - 2.5px",
-            "+ root.playlist-selection-count - 1) * 36px",
+            "root.playlist-drag-insert * root.panel-row-pitch",
+            "+ root.playlist-selection-count) * root.panel-row-pitch",
         ] {
             assert!(ui.contains(requis), "garde bord bloc absente : {requis}");
         }
@@ -960,7 +993,7 @@ mod tests {
         let main = include_str!("main.rs").replace("\r\n", "\n");
         // Ligne grisée, champ porté par PanelRow.
         assert!(ui.contains("missing: bool,"));
-        assert!(ui.contains("item.missing ? #ffffff59 : white;"));
+        assert!(ui.contains("item.missing ? #ffffff59 : item.enabled ? white : #8b98ab;"));
         // Aucun envoi libmpv aveugle sur le suivant : les
         // commandes playlist-next/prev ont disparu du
         // code (seuls les commentaires les nomment).

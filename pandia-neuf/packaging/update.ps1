@@ -155,6 +155,24 @@ function Compare-Version([string]$A, [string]$B) {
 
 
 
+
+function Assert-ExeVersionMatches([string]$Exe, [string]$ExpectedVersion) {
+    # Une seule version de verite : celle embarquee dans l'exe
+    # (VERSIONINFO depuis CARGO_PKG_VERSION, lue par l'app dans
+    # A propos et le declencheur de mise a jour) doit concorder
+    # avec la version annoncee du paquet. Sinon manifeste et
+    # registre diraient un numero, l'app un autre, et le menu
+    # de mise a jour validerait un paquet ensuite refuse.
+    $core = ($ExpectedVersion -split '-')[0]
+    $fileVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Exe).FileVersion
+    if (-not $fileVersion -or $fileVersion -notmatch '^(\d+\.\d+\.\d+)') {
+        throw "Version embarquee illisible dans $Exe : paquet refuse, rien modifie."
+    }
+    if ($Matches[1] -ne $core) {
+        throw "Version du paquet ($ExpectedVersion) differente de la version embarquee dans l'executable ($fileVersion) : paquet refuse, rien modifie."
+    }
+}
+
 $UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PandiaNeuf'
 
 function Get-ExpectedUninstallCommands([string]$Dir) {
@@ -610,6 +628,13 @@ if ($versionLine -notmatch '^PandiaNeuf (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
     throw "VERSION.txt illisible : '$versionLine'. Rien modifie."
 }
 $newVersion = $Matches[1]
+# Version de verite unique : l'exe du paquet doit porter la
+# version annoncee, sinon l'app validerait puis ce script
+# refuserait apres fermeture de Pandia.
+$packageExe = Join-Path $SourceDir $ExeName
+if (Test-Path -LiteralPath $packageExe -PathType Leaf) {
+    Assert-ExeVersionMatches $packageExe $newVersion
+}
 if ((Compare-Version $newVersion $installedVersion) -le 0) {
     throw "Refus : paquet $newVersion pas plus recent que l'installe $installedVersion (aucun downgrade silencieux). Rien modifie."
 }

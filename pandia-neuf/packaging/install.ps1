@@ -59,6 +59,24 @@ $PandaPngName = 'panda.png'
 $LicencesName = 'LICENCES.txt'
 
 
+
+function Assert-ExeVersionMatches([string]$Exe, [string]$ExpectedVersion) {
+    # Une seule version de verite : celle embarquee dans l'exe
+    # (VERSIONINFO depuis CARGO_PKG_VERSION, lue par l'app dans
+    # A propos et le declencheur de mise a jour) doit concorder
+    # avec la version annoncee du paquet. Sinon manifeste et
+    # registre diraient un numero, l'app un autre, et le menu
+    # de mise a jour validerait un paquet ensuite refuse.
+    $core = ($ExpectedVersion -split '-')[0]
+    $fileVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Exe).FileVersion
+    if (-not $fileVersion -or $fileVersion -notmatch '^(\d+\.\d+\.\d+)') {
+        throw "Version embarquee illisible dans $Exe : paquet refuse, rien modifie."
+    }
+    if ($Matches[1] -ne $core) {
+        throw "Version du paquet ($ExpectedVersion) differente de la version embarquee dans l'executable ($fileVersion) : paquet refuse, rien modifie."
+    }
+}
+
 $UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PandiaNeuf'
 
 function Get-ExpectedUninstallCommands([string]$Dir) {
@@ -592,6 +610,36 @@ if ($running) {
     Write-Warning 'PandiaNeuf tourne depuis le dossier vise : a fermer avant un -Apply.'
 }
 
+# Version de verite unique, verifiee avant tout plan/copie.
+if ($Version) { Assert-ExeVersionMatches $exeSource $Version }
+# Icone decodee et validee AVANT toute copie : un base64
+# corrompu refuse ici, installation existante intacte, jamais
+# apres ecrasement des binaires.
+$iconBytes = $null
+if ($null -eq $iconSource -and $null -ne $iconB64Source) {
+    $payload = (Get-Content -LiteralPath $iconB64Source |
+        ForEach-Object { $_.Trim() } |
+        Where-Object { $_ -ne '' -and -not $_.StartsWith('#') }) -join ''
+    try { $iconBytes = [Convert]::FromBase64String($payload) }
+    catch { throw "$IconB64Name ne decode pas en base64 valide. Rien modifie." }
+    $iconCount = if ($iconBytes.Length -ge 6) {
+        [System.BitConverter]::ToUInt16($iconBytes, 4) } else { 0 }
+    if ($iconBytes.Length -le 6 -or $iconBytes[0] -ne 0 -or $iconBytes[1] -ne 0 -or
+        $iconBytes[2] -ne 1 -or $iconBytes[3] -ne 0 -or $iconCount -lt 1 -or
+        $iconBytes.Length -lt (6 + 16 * $iconCount)) {
+        throw "$IconB64Name ne decode pas en ICO valide. Rien modifie."
+    }
+    for ($i = 0; $i -lt $iconCount; $i++) {
+        $entry = 6 + 16 * $i
+        $size = [System.BitConverter]::ToUInt32($iconBytes, $entry + 8)
+        $offset = [System.BitConverter]::ToUInt32($iconBytes, $entry + 12)
+        if ($size -lt 1 -or $offset -lt (6 + 16 * $iconCount) -or
+            ([int64]$offset + $size) -gt $iconBytes.Length) {
+            throw "$IconB64Name ICO tronque (entree $i hors fichier). Rien modifie."
+        }
+    }
+}
+
 # --- Plan affiche -----------------------------------------------------
 
 Write-Host "Installation $AppName (par utilisateur, sans administrateur)"
@@ -651,15 +699,9 @@ foreach ($copy in $copies) {
 
 $exeDest = Join-Path $InstallDir $ExeName
 $iconDest = Assert-InsideInstallDir (Join-Path $InstallDir $IconName) $InstallDir
-if (-not (Test-Path -LiteralPath $iconDest -PathType Leaf) -and $null -ne $iconB64Source) {
-    $payload = (Get-Content -LiteralPath $iconB64Source |
-        ForEach-Object { $_.Trim() } |
-        Where-Object { $_ -ne '' -and -not $_.StartsWith('#') }) -join ''
-    $iconBytes = [Convert]::FromBase64String($payload)
-    if ($iconBytes.Length -le 6 -or $iconBytes[0] -ne 0 -or $iconBytes[1] -ne 0 -or
-        $iconBytes[2] -ne 1 -or $iconBytes[3] -ne 0) {
-        throw "$IconB64Name ne decode pas en ICO valide. Rien d'autre modifie."
-    }
+if ($null -ne $iconBytes) {
+    # Octets deja valides avant les copies ; ecrits a chaque
+    # installation pour que l'icone suive le paquet installe.
     [System.IO.File]::WriteAllBytes($iconDest, $iconBytes)
     Write-Host "Icone decodee : $iconDest"
 }

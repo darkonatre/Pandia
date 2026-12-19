@@ -2137,6 +2137,14 @@ mod tests {
                 "package.ps1 ne supprime jamais");
         assert!(package.contains("refus d'ecraser"),
                 "package.ps1 refuse d'écraser");
+        // Version de vérité unique + icône valide dès
+        // l'assemblage (défauts corrigés le 19 déc. 2026).
+        for attendu in ["Assert-ExeVersionMatches",
+                        "version embarquee",
+                        "ne decode pas en ICO valide"] {
+            assert!(package.contains(attendu),
+                    "package.ps1 sans {attendu}");
+        }
     }
     #[test]
     fn installation_verifie_integrite_du_paquet() {
@@ -2153,6 +2161,16 @@ mod tests {
             assert!(install.contains(attendu),
                     "install.ps1 sans {attendu}");
         }
+        for attendu in ["Assert-ExeVersionMatches",
+                        "ne decode pas en ICO valide. Rien modifie"] {
+            assert!(install.contains(attendu),
+                    "install.ps1 sans {attendu}");
+        }
+        // Icône validée avant les copies, jamais après
+        // écrasement des binaires.
+        let icone = install.find("ne decode pas en ICO valide").unwrap();
+        let copies = install.find("Copie : $dest").unwrap();
+        assert!(icone < copies, "icône validée avant copies");
         // La vérification précède le plan et l'application.
         let verif = install.find("Integrite refusee").unwrap();
         let plan = install.find("Plan affiche").unwrap();
@@ -2178,6 +2196,8 @@ mod tests {
             assert!(!update.contains(interdit),
                     "update.ps1 sans réseau : {interdit}");
         }
+        assert!(update.contains("Assert-ExeVersionMatches"),
+                "update.ps1 contrôle la version embarquée");
         // La vérification du paquet précède l'application.
         let verif = update.find("Integrite refusee").unwrap();
         let apply = update.find("Application, rollback").unwrap();

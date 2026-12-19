@@ -132,8 +132,9 @@ try {\n\
       throw 'Pandia ne s''est pas ferme apres 120 s : mise a jour annulee, rien modifie.'\n\
     }\n\
   }\n\
+  $global:LASTEXITCODE = 0\n\
   & $env:PANDIA_UPDATE_SCRIPT -Apply -Yes -Relaunch -SourceDir $env:PANDIA_UPDATE_PACKAGE\n\
-  if ($LASTEXITCODE -ne 0) { throw \"update.ps1 a echoue (code $LASTEXITCODE).\" }\n\
+  if (-not $? -or $LASTEXITCODE -ne 0) { throw \"update.ps1 a echoue (code $LASTEXITCODE).\" }\n\
   Remove-Item -LiteralPath $env:PANDIA_UPDATE_SCRIPT -Force -ErrorAction SilentlyContinue\n\
 } catch {\n\
   Write-Host ''\n\
@@ -212,6 +213,10 @@ mod tests {
             "$env:PANDIA_UPDATE_PACKAGE",
             "AddSeconds(120)",
             "-Apply -Yes -Relaunch",
+            // $LASTEXITCODE vaut $null apres un script sans appel
+            // natif ni exit : sans initialisation, un succes
+            // etait annonce comme un echec (code vide).
+            "$global:LASTEXITCODE = 0",
             "Read-Host",
         ] {
             assert!(HELPER_SCRIPT.contains(attendu), "relais sans {attendu}");

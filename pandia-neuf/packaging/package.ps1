@@ -102,6 +102,50 @@ if ($Zip -and (Test-Path -LiteralPath $ZipPath)) {
     throw "ZIP deja present, refus d'ecraser : $ZipPath"
 }
 
+
+function Assert-ExeVersionMatches([string]$Exe, [string]$ExpectedVersion) {
+    # Une seule version de verite : celle embarquee dans l'exe
+    # (VERSIONINFO depuis CARGO_PKG_VERSION, lue par l'app dans
+    # A propos et le declencheur de mise a jour) doit concorder
+    # avec la version annoncee du paquet. Sinon manifeste et
+    # registre diraient un numero, l'app un autre, et le menu
+    # de mise a jour validerait un paquet ensuite refuse.
+    $core = ($ExpectedVersion -split '-')[0]
+    $fileVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Exe).FileVersion
+    if (-not $fileVersion -or $fileVersion -notmatch '^(\d+\.\d+\.\d+)') {
+        throw "Version embarquee illisible dans $Exe : paquet refuse, rien modifie."
+    }
+    if ($Matches[1] -ne $core) {
+        throw "Version du paquet ($ExpectedVersion) differente de la version embarquee dans l'executable ($fileVersion) : paquet refuse, rien modifie."
+    }
+}
+
+Assert-ExeVersionMatches $ExePath $Version
+# L'icone versionnee en base64 doit decoder en vrai ICO des
+# l'assemblage : un paquet aux empreintes concordantes mais a
+# l'icone corrompue ne doit jamais etre produit.
+$iconPayload = (Get-Content -LiteralPath (Join-Path $ScriptDir 'panda.ico.b64.txt') |
+    ForEach-Object { $_.Trim() } |
+    Where-Object { $_ -ne '' -and -not $_.StartsWith('#') }) -join ''
+try { $iconBytes = [Convert]::FromBase64String($iconPayload) }
+catch { throw "panda.ico.b64.txt ne decode pas en base64 valide : paquet refuse, rien modifie." }
+$iconCount = if ($iconBytes.Length -ge 6) {
+    [System.BitConverter]::ToUInt16($iconBytes, 4) } else { 0 }
+if ($iconBytes.Length -le 6 -or $iconBytes[0] -ne 0 -or $iconBytes[1] -ne 0 -or
+    $iconBytes[2] -ne 1 -or $iconBytes[3] -ne 0 -or $iconCount -lt 1 -or
+    $iconBytes.Length -lt (6 + 16 * $iconCount)) {
+    throw "panda.ico.b64.txt ne decode pas en ICO valide : paquet refuse, rien modifie."
+}
+for ($i = 0; $i -lt $iconCount; $i++) {
+    $entry = 6 + 16 * $i
+    $size = [System.BitConverter]::ToUInt32($iconBytes, $entry + 8)
+    $offset = [System.BitConverter]::ToUInt32($iconBytes, $entry + 12)
+    if ($size -lt 1 -or $offset -lt (6 + 16 * $iconCount) -or
+        ([int64]$offset + $size) -gt $iconBytes.Length) {
+        throw "panda.ico.b64.txt ICO tronque (entree $i hors fichier) : paquet refuse, rien modifie."
+    }
+}
+
 if ($WhatIfPreference) { $Apply = $false }
 $DryRun = -not $Apply
 function Write-Step([string]$Message) {

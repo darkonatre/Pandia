@@ -932,3 +932,25 @@ lecture :
   Distribuable suivi séparément : environ 69 %, inchangé
   (correctif CRLF = réparation des notices, preuve paquet
   chez Redouane encore à faire).
+- 19 déc. 2026 soir, playlist musique dépliée hauteur
+  300 façon IINA locale (fenêtre 300×300 → 300×600,
+  carré pochette + zone basse 72 inchangé en haut,
+  liste pleine largeur dessous glissement 240 ms,
+  onglets playlist/chapitres visibles, mêmes lignes/
+  barre du bas/pied réutilisés, ancrage bas conservé
+  ou grandit vers le bas si place, écran bas borné,
+  mini depuis déplié puis retour déplié, marge vidéo
+  basse libmpv pochette dans le carré ; hauteur fixe,
+  fenêtre instantanée, menus au survol restent) :
+  **≈ 76 %**. Recalcul sans gonfler, catégories
+  précédentes (visuel 63, menus 87, fonctions 94,875,
+  animations 82, sidebars/réglages 71,25,
+  musique/mini 60, lancement 58 ; total ≈ 75,5) :
+  gain plein estimé musique/mini +14 (60 → 74 en
+  valeur pleine de la catégorie, la liste dépliée §8
+  qui manquait après la zone basse ; PiP vrai et
+  redimensionnement liste restent absents), non
+  prouvé PC compté à moitié, soit musique/mini +7
+  (→ 67, +0,35 au total ≈ 75,9), annoncé **≈ 76 %**.
+  Distribuable suivi séparément : environ 69 %,
+  inchangé (morceau ressemblance).

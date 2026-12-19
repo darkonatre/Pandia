@@ -1320,9 +1320,9 @@ fn apply_music_transition(
     };
     match transition.action {
         WindowAction::None => {}
-        WindowAction::MusicSquare(rect) | WindowAction::Mini(rect) => {
-            place(rect, false)
-        }
+        WindowAction::MusicSquare(rect)
+        | WindowAction::MusicPlaylist(rect)
+        | WindowAction::Mini(rect) => place(rect, false),
         WindowAction::Restore { rect, maximized } => place(rect, maximized),
         WindowAction::Welcome => {
             // Accueil recadré dans la zone de travail : un
@@ -1348,13 +1348,14 @@ fn apply_music_transition(
         WindowAction::LeaveFullscreen => app.window().set_fullscreen(false),
         WindowAction::LeaveMaximized => app.window().set_maximized(false),
     }
-    let (active, mini, spec, always_on_top) = {
+    let (active, mini, spec, always_on_top, playlist_expanded) = {
         let music = music.borrow();
         (
             music.is_active(),
             music.is_mini(),
             music.window_spec(),
             music.effective_always_on_top(user_always_on_top),
+            music.playlist_expanded(),
         )
     };
     // Contraintes de la présentation obtenue : carré
@@ -1363,10 +1364,18 @@ fn apply_music_transition(
     // libre (un minimum imposé casserait le retour exact
     // d'une petite fenêtre d'avant).
     if active && !mini && spec.mode == pandia_neuf::install::WindowMode::Music {
+        // Carré 300×300 figé, ou dépliée 300×600 playlist
+        // comprise (hauteur bornée par la zone de travail,
+        // cahier §8) : figée aussi, la liste défile dedans.
+        let music_h = if playlist_expanded {
+            pandia_neuf::music_mode::expanded_height(work_rect(app).h)
+        } else {
+            spec.min_h
+        };
         set_constraints(
             spec.resizable,
-            Some((spec.min_w, spec.min_h)),
-            Some((spec.min_w, spec.min_h)),
+            Some((spec.min_w, music_h)),
+            Some((spec.min_w, music_h)),
         );
     } else if mini {
         set_constraints(spec.resizable, Some((spec.min_w, spec.min_h)), None);
@@ -3546,6 +3555,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // présentation audio pour les tags tardifs).
         let mut music_info_key = String::new();
         let mut music_info_ticks = 0u32;
+        // Marge vidéo basse libmpv appliquée pour la
+        // playlist musique dépliée (pochette dans le carré
+        // du haut, jamais centrée sur les 600) : ratio
+        // mémorisé pour n'écrire qu'au changement.
+        let mut music_margin_applied = 0.0f64;
         // Heure + batterie plein écran : âge du libellé
         // (relecture 1 s quand la pilule est affichée,
         // immédiate à son apparition) et visibilité du
@@ -4137,6 +4151,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     apply_music_transition(
                         &app, &music_timer, transition,
                         always_on_top_timer.get(), &aspect_lock_timer);
+                }
+            }
+            // Playlist musique dépliée (cahier §8) :
+            // réconciliation panneau playlist ouvert/fermé
+            // avec la géométrie 300×600 / 300×300, tous
+            // chemins confondus (menu, raccourci, Échap,
+            // croix) ; le bouton zone basse synchronise en
+            // plus immédiatement au geste.
+            {
+                let ctx = window_context(&app);
+                let transition = music_timer
+                    .borrow_mut()
+                    .sync_playlist(app.get_panel() == 1, &ctx);
+                if transition.action != pandia_neuf::music_mode::WindowAction::None {
+                    apply_music_transition(
+                        &app, &music_timer, transition,
+                        always_on_top_timer.get(), &aspect_lock_timer);
+                }
+            }
+            // Pochette/film dans le carré du haut quand la
+            // liste est dépliée : marge basse libmpv égale à
+            // la part playlist de la fenêtre, remise à zéro
+            // dès le repli ou la sortie musique. Écriture au
+            // changement seulement, aucun emprunt vivant.
+            {
+                let expanded = music_timer.borrow().playlist_expanded()
+                    && music_timer.borrow().is_active()
+                    && !music_timer.borrow().is_mini();
+                let desired = if expanded {
+                    let h = pandia_neuf::music_mode::expanded_height(
+                        work_rect(&app).h) as f64;
+                    ((h - 300.0) / h).clamp(0.0, 0.5)
+                } else {
+                    0.0
+                };
+                if (desired - music_margin_applied).abs() > 0.001 {
+                    if let Some(m) = player_timer.borrow().as_ref() {
+                        m.set_double("video-margin-ratio-bottom", desired);
+                    }
+                    music_margin_applied = desired;
                 }
             }
             let music_active = music_timer.borrow().is_active();
@@ -5528,7 +5582,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.on_tool_clicked(move |name| {
             let Some(app) = weak.upgrade() else { return };
             match name.as_str() {
-                "playlist" => { app.set_panel(if app.get_panel()==1 {0} else {1}); app.set_panel_tab(0); }
+                "playlist" => {
+                    app.set_panel(if app.get_panel()==1 {0} else {1});
+                    app.set_panel_tab(0);
+                    // En musique, déplier/replier tout de suite
+                    // au geste (300×600 / carré, cahier §8) ;
+                    // la minuterie réconcilie les autres chemins.
+                    let ctx = window_context(&app);
+                    let transition = music_tool
+                        .borrow_mut()
+                        .sync_playlist(app.get_panel() == 1, &ctx);
+                    if transition.action
+                        != pandia_neuf::music_mode::WindowAction::None
+                    {
+                        apply_music_transition(
+                            &app, &music_tool, transition,
+                            always_on_top_tool.get(), &aspect_lock_tool);
+                    }
+                }
                 "quick" => { app.set_panel(if app.get_panel()==2 {0} else {2}); app.set_panel_tab(1); }
                 // Mini/PiP (music_mode.rs) : depuis la musique,
                 // suspension 300×200 au même endroit et retour
@@ -5571,7 +5642,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
-        app.on_close_panel(move || { if let Some(app)=weak.upgrade() { app.set_panel(0); } refresh(); });
+        let music_close = music_mode.clone();
+        let always_on_top_close = always_on_top.clone();
+        let aspect_lock_close = aspect_lock.clone();
+        app.on_close_panel(move || {
+            if let Some(app) = weak.upgrade() {
+                app.set_panel(0);
+                // Croix du panneau en musique dépliée :
+                // replier au carré immédiatement.
+                let ctx = window_context(&app);
+                let transition = music_close.borrow_mut().sync_playlist(false, &ctx);
+                if transition.action
+                    != pandia_neuf::music_mode::WindowAction::None
+                {
+                    apply_music_transition(
+                        &app, &music_close, transition,
+                        always_on_top_close.get(), &aspect_lock_close);
+                }
+            }
+            refresh();
+        });
     }
     {
         // Glisser du bord gauche de la sidebar façon IINA :
@@ -10833,6 +10923,12 @@ mod tests {
             "GetMonitorInfoW",
             "Plein écran indisponible en mode musique",
             "\"music-return\" => {",
+            // Playlist dépliée §8 : réconciliation tous
+            // chemins + marge vidéo basse pochette.
+            ".sync_playlist(app.get_panel() == 1, &ctx)",
+            ".sync_playlist(false, &ctx)",
+            "video-margin-ratio-bottom",
+            "WindowAction::MusicPlaylist(rect)",
         ] {
             assert!(main.contains(requis),
                     "branchement musique absent : {requis}");
@@ -10854,6 +10950,14 @@ mod tests {
             "opacity: root.music-mode && !root.music-controls-shown ? 1 : 0;",
             "border-radius: root.music-mode ? 18px * root.k : 0px;",
             "root.tool-clicked(\"music-return\")",
+            // Liste dépliée hauteur 300 sous le carré,
+            // en-tête/onglets masqués, prise sidebar inerte.
+            "property <bool> music-expanded: root.music-mode",
+            "300px * root.k + (1 - root.music-list-slide) * 300px * root.k",
+            "height: root.music-expanded",
+            "property <float> music-list-slide: 0;",
+            "animate music-list-slide { duration: root.sidebar-dur; easing: ease-in; }",
+            "enabled: root.panel != 0 && !root.music-expanded;",
         ] {
             assert!(ui.contains(requis),
                     "interface musique absente : {requis}");

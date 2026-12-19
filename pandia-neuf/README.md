@@ -2481,3 +2481,18 @@ régression testée, empreinte annoncée inchangée.
 586 tests verts en local, windows-gnu OK, ressemblance
 environ 75 %, distribuable environ 69 %. Preuve PC et
 écran chez Redouane en attente.
+
+## 19 déc. 2026 soir — playlist musique dépliée 300, 9,1/10
+Bouton liste du carré musique : fenêtre dépliée
+300×600 façon IINA §8, pochette + zone basse 72 dans
+le carré du haut, playlist hauteur 300 pleine largeur
+dessous (glissement 240 ms, onglets playlist/chapitres,
+mêmes actions/barre du bas/pied que la sidebar),
+re-clic/Échap replie au carré. Ancrage bas conservé ou
+grandit vers le bas si place, écran bas borné, mini
+depuis déplié puis retour déplié, marge vidéo basse
+libmpv pour la pochette. Hauteur fixe et fenêtre
+instantanée assumées. 590 tests verts en local,
+windows-gnu OK, ressemblance environ 76 %,
+distribuable environ 69 %. Preuve PC et écran chez
+Redouane en attente.

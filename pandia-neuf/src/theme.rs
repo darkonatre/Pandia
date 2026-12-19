@@ -206,7 +206,7 @@ mod tests {
                 assert!(
                     (line.contains("root.animations-enabled ?")
                         && line.contains(": 0ms;"))
-                        || line == "property <duration> sidebar-x-dur: root.sidebar-dragging ? 0ms : root.sidebar-dur;",
+                        || line == "property <duration> sidebar-x-dur: root.sidebar-dragging || root.music-expanded ? 0ms : root.sidebar-dur;",
                     "durée non coupable : {line}"
                 );
                 named.push(line.to_string());
@@ -273,7 +273,10 @@ mod tests {
         // La sidebar glisse vraiment : fermée = hors écran à
         // droite, ouverte = à sa place, animée 240 ms.
         assert!(UI.contains(
-            "x: root.panel != 0 ? parent.width - self.width : parent.width;"
+            "x: root.music-expanded ? 0px"
+        ));
+        assert!(UI.contains(
+            ": root.panel != 0 ? parent.width - self.width : parent.width;"
         ));
         assert!(UI.contains("animate x { duration: root.sidebar-x-dur; easing: ease-in; }"));
         // Le contenu du panneau survit à la fermeture le temps
@@ -346,14 +349,14 @@ mod tests {
             "x: root.music-mode || root.osc-docked ? 0px : (parent.width - self.width) / 2;",
             // Haut docké sous titre fin 40 + menus 28 = 68 :
             // à 40 les menus recouvraient le transport.
-            "y: root.music-mode ? parent.height - self.height : root.osc-position == 2 ? 68px * root.k : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;",
+            "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? 68px * root.k : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;",
             "border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;",
             "background: root.music-mode || root.osc-docked ? #10141cf2 : #10141cc7;",
             "opacity: root.has-media && root.osc-shown ? 1 : 0;",
             // Bulle seek : sous la barre dockée haute,
             // au-dessus de la dockée basse/flottante.
             "opacity: root.has-media && root.osc-shown && root.seek-hover-visible",
-            "y: root.music-mode ? parent.height - 72px * root.k - self.height - 10px * root.k",
+            "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - 72px * root.k - self.height - 10px * root.k",
             ": root.osc-position == 2 ? 68px * root.k + 44px * root.k + 10px * root.k",
             ": (root.osc-position == 1 ? parent.height - 44px * root.k : parent.height * 0.9 - 67px * root.k) - self.height - 10px * root.k;",
             // Overlay OSC masqué : flottante seulement, en
@@ -510,11 +513,11 @@ mod tests {
             "callback sidebar-drag-cancelled();",
             "callback sidebar-reset();",
             "property <bool> sidebar-dragging: false;",
-            "property <duration> sidebar-x-dur: root.sidebar-dragging ? 0ms : root.sidebar-dur;",
+            "property <duration> sidebar-x-dur: root.sidebar-dragging || root.music-expanded ? 0ms : root.sidebar-dur;",
             "animate x { duration: root.sidebar-x-dur; easing: ease-in; }",
             "x: 0; y: 0; width: 12px; height: parent.height;",
             "background: #3b9bff;",
-            "opacity: root.panel != 0 && (sidebar-edge-touch.has-hover || root.sidebar-dragging) ? 1 : 0;",
+            "opacity: root.panel != 0 && !root.music-expanded && (sidebar-edge-touch.has-hover || root.sidebar-dragging) ? 1 : 0;",
             "mouse-cursor: ew-resize;",
             "event.button == PointerEventButton.left",
             "event.kind == PointerEventKind.up\n                        && event.button == PointerEventButton.left",
@@ -533,10 +536,10 @@ mod tests {
         // zone de glisser toujours active (overlay invisible).
         let debut = ui.find("sidebar-edge-touch := TouchArea").expect("prise sidebar");
         let zone = &ui[debut..debut + 1200.min(ui.len() - debut)];
-        assert!(zone.contains("enabled: root.panel != 0;"), "prise active panneau fermé");
+        assert!(zone.contains("enabled: root.panel != 0 && !root.music-expanded;"), "prise active panneau fermé ou déplié");
         assert!(!zone.contains("enabled: true"), "prise toujours active");
         assert!(ui.contains(
-            "x: root.panel != 0 ? parent.width - self.width : parent.width;"
+            ": root.panel != 0 ? parent.width - self.width : parent.width;"
         ));
         // Câblage Rust : logique pure, persistance à la fin
         // du geste seulement, restauration si annulation ou

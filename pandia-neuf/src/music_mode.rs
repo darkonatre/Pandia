@@ -54,6 +54,15 @@ pub const MUSIC_SIZE: f32 = crate::install::MINI_W;
 /// Hauteur du mini suspendu depuis la musique (même
 /// 300×200 que le mini/PiP existant).
 pub const MINI_H: f32 = 200.0;
+/// Hauteur de la playlist dépliée sous la zone basse
+/// musique (cahier §8 : bascule playlist, hauteur par
+/// défaut 300). La fenêtre passe de 300×300 à 300×600,
+/// pochette et zone basse gardent le carré du haut, la
+/// liste prend la moitié basse — plus de sidebar
+/// par-dessus le carré.
+pub const MUSIC_PLAYLIST_H: f32 = 300.0;
+/// Hauteur totale fenêtre musique playlist dépliée.
+pub const MUSIC_EXPANDED_H: f32 = MUSIC_SIZE + MUSIC_PLAYLIST_H;
 /// Fenêtre film par défaut quand la musique automatique
 /// venait de l'accueil et qu'un film suit le morceau.
 pub const DEFAULT_VIDEO_W: f32 = 1280.0;
@@ -104,6 +113,16 @@ impl WindowRect {
     fn is_square_music(self) -> bool {
         (self.w - MUSIC_SIZE).abs() <= 2.0 && (self.h - MUSIC_SIZE).abs() <= 2.0
     }
+
+    /// Fenêtre musique playlist dépliée posée : largeur du
+    /// carré, hauteur entre le carré et le total déplié
+    /// (zone de travail basse = total borné par l'écran,
+    /// liste plus courte mais jamais hors écran).
+    fn is_expanded_music(self) -> bool {
+        (self.w - MUSIC_SIZE).abs() <= 2.0
+            && self.h > MUSIC_SIZE + 20.0
+            && self.h <= MUSIC_EXPANDED_H + 2.0
+    }
 }
 
 /// Zone de travail assainie (écran sans barre des tâches) ;
@@ -122,6 +141,38 @@ fn sanitize_work(work: WindowRect) -> WorkRect {
 fn music_rect(work: WindowRect) -> WindowRect {
     let r = music_geometry(sanitize_work(work));
     WindowRect::new(r.x, r.y, r.w, r.h).sanitized()
+}
+
+/// Hauteur totale dépliée bornée par la zone de travail :
+/// 600 si l'écran le permet, sinon toute la hauteur utile
+/// (jamais moins que le carré, la liste prend ce qui reste).
+pub fn expanded_height(work_h: f32) -> f32 {
+    if work_h.is_finite() && work_h > MUSIC_SIZE {
+        MUSIC_EXPANDED_H.min(work_h)
+    } else {
+        MUSIC_EXPANDED_H
+    }
+}
+
+/// Rectangle déplié depuis le carré du haut : la fenêtre
+/// grandit vers le bas si la place existe (pochette
+/// immobile, façon IINA), sinon vers le haut en gardant
+/// le bas du carré (ancrage bas-droite par défaut), borné
+/// dans la zone de travail. Le carré mémorisé devient le
+/// haut du rectangle déplié : replier garde la pochette
+/// où elle est et retire la liste par le bas.
+fn expanded_rect(square: WindowRect, work: WindowRect) -> WindowRect {
+    let work = sanitize_work(work);
+    let square = square.sanitized();
+    let h = expanded_height(work.h);
+    let x = square.x.clamp(work.x, (work.x + work.w - MUSIC_SIZE).max(work.x));
+    let y = if square.y + h <= work.y + work.h {
+        square.y
+    } else {
+        (square.y + MUSIC_SIZE - h).max(work.y)
+    };
+    let y = y.clamp(work.y, (work.y + work.h - h).max(work.y));
+    WindowRect::new(x, y, MUSIC_SIZE, h).sanitized()
 }
 
 /// Recadre un rectangle dans la zone de travail sans
@@ -219,6 +270,9 @@ pub enum WindowAction {
     None,
     /// Poser le carré musique 300×300 à ce rectangle.
     MusicSquare(WindowRect),
+    /// Poser la fenêtre musique dépliée 300×600 (playlist
+    /// hauteur 300 sous le carré, cahier §8) à ce rectangle.
+    MusicPlaylist(WindowRect),
     /// Poser le mini/PiP 300×200 à ce rectangle.
     Mini(WindowRect),
     /// Restaurer exactement ce rectangle, puis re-maximiser
@@ -299,6 +353,11 @@ pub struct MusicMode {
     /// audio : les morceaux suivants restent en grande
     /// fenêtre jusqu'au prochain film ou choix manuel.
     audio_opt_out: bool,
+    /// Playlist dépliée sous le carré (300×600) : survit à
+    /// la suspension mini, meurt à la sortie de musique.
+    /// `music_rect` reste le carré du haut, jamais le
+    /// rectangle déplié entier.
+    playlist_expanded: bool,
 }
 
 impl MusicMode {
@@ -315,6 +374,13 @@ impl MusicMode {
     /// Mini/PiP actif, musique suspendue comprise.
     pub fn is_mini(&self) -> bool {
         self.mini
+    }
+
+    /// Playlist musique dépliée (fenêtre 300×600) : les
+    /// contraintes fenêtre et la marge vidéo basse en
+    /// dépendent côté `main.rs`.
+    pub fn playlist_expanded(&self) -> bool {
+        self.playlist_expanded
     }
 
     /// Premier plan effectif : musique et mini flottent
@@ -361,6 +427,7 @@ impl MusicMode {
         self.mini = false;
         self.mini_saved = None;
         self.audio_opt_out = false;
+        self.playlist_expanded = false;
         self.settled = false;
         self.pending_last_rect = None;
         self.pending_stable = 0;
@@ -401,6 +468,7 @@ impl MusicMode {
         self.mini = false;
         self.mini_saved = None;
         self.pending = false;
+        self.playlist_expanded = false;
         self.settled = false;
         if was_pending {
             // Annulation pendant la sortie plein
@@ -514,6 +582,7 @@ impl MusicMode {
             self.active = false;
             self.origin = None;
             self.pending = false;
+            self.playlist_expanded = false;
             self.settled = false;
             self.mini_saved = Some(match saved {
                 Some(saved) if saved.was_media_window => saved,
@@ -547,6 +616,7 @@ impl MusicMode {
                 self.origin = None;
                 self.saved = None;
                 self.pending = false;
+                self.playlist_expanded = false;
                 self.settled = false;
                 Transition::act(
                     WindowAction::Restore {
@@ -569,14 +639,25 @@ impl MusicMode {
         if self.mini {
             self.mini = false;
             if self.active {
-                let rect = clamp_into(
+                // Retour du mini : carré ou fenêtre dépliée
+                // selon l'état playlist d'avant la suspension.
+                let square = clamp_into(
                     self.music_rect.unwrap_or_else(|| music_rect(ctx.work)),
                     ctx.work,
                 );
-                self.music_rect = Some(rect);
                 self.settled = false;
+                if self.playlist_expanded {
+                    let rect = expanded_rect(square, ctx.work);
+                    self.music_rect =
+                        Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+                    return Transition::act(
+                        WindowAction::MusicPlaylist(rect),
+                        Some("Mode musique"),
+                    );
+                }
+                self.music_rect = Some(square);
                 return Transition::act(
-                    WindowAction::MusicSquare(rect),
+                    WindowAction::MusicSquare(square),
                     Some("Mode musique"),
                 );
             }
@@ -621,6 +702,14 @@ impl MusicMode {
                 let current = ctx.current.sanitized();
                 self.music_rect = Some(current);
                 current
+            } else if ctx.current.is_expanded_music() {
+                // Dépliée déplacée : le carré du haut suit,
+                // le mini part de la pochette.
+                let current = ctx.current.sanitized();
+                let square =
+                    WindowRect::new(current.x, current.y, MUSIC_SIZE, MUSIC_SIZE);
+                self.music_rect = Some(square);
+                square
             } else {
                 self.music_rect.unwrap_or(ctx.current)
             };
@@ -643,6 +732,50 @@ impl MusicMode {
             ctx.work,
         );
         Transition::act(WindowAction::Mini(rect), Some("Mini / PiP 300 — premier plan"))
+    }
+
+    /// Réconcilie la playlist dépliée musique avec le
+    /// panneau playlist ouvert ou fermé (cahier §8) :
+    /// ouvrir déplie la fenêtre à 300×600, fermer la
+    /// replie au carré du haut. Appelée au geste et à
+    /// chaque cycle de minuterie, donc tous les chemins
+    /// (bouton zone basse, menu, raccourci, Échap, croix
+    /// du panneau) convergent. Hors musique, mini suspendu
+    /// ou entrée différée : rien ne bouge, l'état déplié
+    /// survit au mini et le panneau redevient sidebar en
+    /// grande fenêtre.
+    pub fn sync_playlist(&mut self, want_open: bool, ctx: &WindowContext) -> Transition {
+        if !self.active || self.mini || self.pending || ctx.fullscreen || ctx.maximized {
+            return Transition::none();
+        }
+        if want_open == self.playlist_expanded {
+            return Transition::none();
+        }
+        if want_open {
+            let square = if ctx.current.is_square_music() {
+                ctx.current.sanitized()
+            } else {
+                self.music_rect.unwrap_or_else(|| music_rect(ctx.work))
+            };
+            let rect = expanded_rect(square, ctx.work);
+            self.music_rect =
+                Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+            self.playlist_expanded = true;
+            self.settled = false;
+            Transition::act(WindowAction::MusicPlaylist(rect), None)
+        } else {
+            let square = if ctx.current.is_expanded_music() {
+                let current = ctx.current.sanitized();
+                WindowRect::new(current.x, current.y, MUSIC_SIZE, MUSIC_SIZE)
+            } else {
+                self.music_rect.unwrap_or_else(|| music_rect(ctx.work))
+            };
+            let rect = clamp_into(square, ctx.work);
+            self.music_rect = Some(rect);
+            self.playlist_expanded = false;
+            self.settled = false;
+            Transition::act(WindowAction::MusicSquare(rect), None)
+        }
     }
 
     /// Fermeture du média (Fermer, Arrêter, erreur, playlist
@@ -671,6 +804,7 @@ impl MusicMode {
                 self.active = false;
                 self.origin = None;
                 self.pending = false;
+                self.playlist_expanded = false;
                 self.saved = None;
                 return Transition::act(
                     WindowAction::None,
@@ -740,20 +874,32 @@ impl MusicMode {
                 self.settled = false;
                 return Transition::act(WindowAction::LeaveMaximized, None);
             }
-            if ctx.current.is_square_music() {
+            if self.playlist_expanded && ctx.current.is_expanded_music() {
+                // Dépliée posée : suivre ses déplacements, le
+                // carré mémorisé est son haut (pochette).
+                self.settled = true;
+                let current = ctx.current.sanitized();
+                self.music_rect =
+                    Some(WindowRect::new(current.x, current.y, MUSIC_SIZE, MUSIC_SIZE));
+            } else if !self.playlist_expanded && ctx.current.is_square_music() {
                 // Carré posé : suivre ses déplacements pour
                 // que mini et retour partent du bon endroit.
                 self.settled = true;
                 self.music_rect = Some(ctx.current.sanitized());
             } else if self.settled {
-                // Taille changée de l'extérieur alors que le
-                // carré était posé (redimensionnable coupé,
-                // donc geste système) : recadrer une fois.
+                // Taille changée de l'extérieur alors que la
+                // présentation était posée (redimensionnable
+                // coupé, donc geste système) : recadrer une
+                // fois dans la même présentation.
                 self.settled = false;
-                let rect = clamp_into(
-                    self.music_rect.unwrap_or_else(|| music_rect(ctx.work)),
-                    ctx.work,
-                );
+                let square = self.music_rect.unwrap_or_else(|| music_rect(ctx.work));
+                if self.playlist_expanded {
+                    let rect = expanded_rect(square, ctx.work);
+                    self.music_rect =
+                        Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+                    return Transition::act(WindowAction::MusicPlaylist(rect), None);
+                }
+                let rect = clamp_into(square, ctx.work);
                 self.music_rect = Some(rect);
                 return Transition::act(WindowAction::MusicSquare(rect), None);
             }
@@ -1192,5 +1338,91 @@ mod tests {
         assert!(!info.title.contains('\u{0007}'));
         assert!(info.subtitle.chars().count() <= 80 + 3 + 80);
         assert!(!info.subtitle.contains('\u{feff}'));
+    }
+
+    fn expanded(transition: Transition) -> WindowRect {
+        match transition.action {
+            WindowAction::MusicPlaylist(rect) => rect,
+            other => panic!("dépliée attendue, reçu {other:?}"),
+        }
+    }
+
+    #[test]
+    fn playlist_depliee_300x600_ancrage_bas_droit_puis_repli() {
+        let mut music = MusicMode::new();
+        let rect = square(music.toggle_manual(true, false, &ctx(FILM)));
+        // Carré ancré bas-droite : déplier grandit vers le
+        // haut, bas du carré conservé, liste 300 dessous.
+        let open = expanded(music.sync_playlist(true, &ctx(rect)));
+        assert_eq!((open.w, open.h), (300.0, 600.0));
+        assert_eq!(open.x, rect.x);
+        assert_eq!(open.y + open.h, rect.y + rect.h);
+        assert!(music.playlist_expanded());
+        // Réconcilier sans changement : aucun saut.
+        assert_eq!(music.sync_playlist(true, &ctx(open)).action, WindowAction::None);
+        // Replier : carré du haut conservé (pochette immobile).
+        let closed = square(music.sync_playlist(false, &ctx(open)));
+        assert_eq!((closed.x, closed.y, closed.w, closed.h), (open.x, open.y, 300.0, 300.0));
+        assert!(!music.playlist_expanded());
+        // Sortie musique ensuite : retour exact d'origine.
+        let back = music.toggle_manual(true, false, &ctx(closed));
+        assert_eq!(back.action, WindowAction::Restore { rect: FILM, maximized: false });
+    }
+
+    #[test]
+    fn playlist_depliee_grandit_vers_le_bas_si_place() {
+        let mut music = MusicMode::new();
+        let rect = square(music.toggle_manual(true, false, &ctx(FILM)));
+        // Carré déplacé en haut : déplier vers le bas,
+        // pochette immobile.
+        let moved = WindowRect::new(100.0, 50.0, 300.0, 300.0);
+        assert_eq!(music.poll(&ctx(rect)).action, WindowAction::None);
+        assert_eq!(music.poll(&ctx(moved)).action, WindowAction::None);
+        let open = expanded(music.sync_playlist(true, &ctx(moved)));
+        assert_eq!((open.x, open.y, open.w, open.h), (100.0, 50.0, 300.0, 600.0));
+        // Dépliée déplacée puis repliée : carré suit le haut.
+        let open_moved = WindowRect::new(200.0, 80.0, 300.0, 600.0);
+        assert_eq!(music.poll(&ctx(open)).action, WindowAction::None);
+        assert_eq!(music.poll(&ctx(open_moved)).action, WindowAction::None);
+        let closed = square(music.sync_playlist(false, &ctx(open_moved)));
+        assert_eq!((closed.x, closed.y), (200.0, 80.0));
+    }
+
+    #[test]
+    fn playlist_depliee_survit_mini_et_meurt_sortie() {
+        let mut music = MusicMode::new();
+        let rect = square(music.toggle_manual(true, false, &ctx(FILM)));
+        let open = expanded(music.sync_playlist(true, &ctx(rect)));
+        // Mini depuis dépliée : 300×200 au haut, retour déplié.
+        let mini = music.toggle_mini(&ctx(open));
+        match mini.action {
+            WindowAction::Mini(r) => assert_eq!((r.x, r.y, r.w, r.h), (open.x, open.y, 300.0, 200.0)),
+            other => panic!("mini attendu, reçu {other:?}"),
+        }
+        // Réconcilier pendant le mini : rien ne bouge.
+        assert_eq!(music.sync_playlist(false, &ctx(open)).action, WindowAction::None);
+        let back = expanded(music.toggle_mini(&ctx(WindowRect::new(open.x, open.y, 300.0, 200.0))));
+        assert_eq!((back.w, back.h), (300.0, 600.0));
+        // Sortie musique dépliée : retour exact, état oublié.
+        let out = music.toggle_manual(true, false, &ctx(back));
+        assert_eq!(out.action, WindowAction::Restore { rect: FILM, maximized: false });
+        assert!(!music.playlist_expanded());
+        // Hors musique, sync est inerte.
+        assert_eq!(music.sync_playlist(true, &ctx(FILM)).action, WindowAction::None);
+    }
+
+    #[test]
+    fn playlist_depliee_ecran_bas_bornee() {
+        let mut music = MusicMode::new();
+        let rect = square(music.toggle_manual(true, false, &ctx(FILM)));
+        let mut low = ctx(rect);
+        low.work = WindowRect::new(0.0, 0.0, 1280.0, 520.0);
+        let open = expanded(music.sync_playlist(true, &low));
+        // Écran bas : hauteur bornée à la zone, jamais hors écran.
+        assert_eq!(open.h, 520.0);
+        assert!(open.y >= 0.0 && open.y + open.h <= 520.0);
+        assert_eq!(expanded_height(1040.0), 600.0);
+        assert_eq!(expanded_height(520.0), 520.0);
+        assert_eq!(expanded_height(f32::NAN), 600.0);
     }
 }

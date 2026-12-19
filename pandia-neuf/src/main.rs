@@ -5714,7 +5714,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         from, to, after_model.len()).is_none() {
                         return;
                     }
-                    after_model.move_item(from, to);
+                    // Glisser multi-lignes façon IINA :
+                    // saisir une ligne d'une sélection de
+                    // plusieurs déplace tout le bloc (ordre
+                    // relatif gardé, absentes comprises) ;
+                    // saisir hors sélection déplace la
+                    // seule ligne, sélection intacte.
+                    // Dépôt sans changement d'ordre : rien,
+                    // ni modèle ni libmpv.
+                    if after_model.is_selected(from)
+                        && after_model.selected_count() > 1
+                    {
+                        if !after_model.move_selected_to(from, to) {
+                            return;
+                        }
+                        // Annonce du résultat (notice = live
+                        // region) : combien ont bougé, dite
+                        // seulement si libmpv confirme.
+                        notice = Some(if app.get_lang_en() {
+                            format!("{} items moved",
+                                after_model.selected_count())
+                        } else {
+                            format!("{} éléments déplacés",
+                                after_model.selected_count())
+                        });
+                    } else {
+                        after_model.move_item(from, to);
+                    }
                     sync_playlist_reorder(
                         &player, &before, &playlist_paths(&after_model),
                         ExpectedCurrent::for_state(has_media, current),

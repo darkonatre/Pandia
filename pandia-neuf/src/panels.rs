@@ -730,6 +730,68 @@ impl Playlist {
         true
     }
 
+    /// Glisser multi-lignes façon IINA : toute la sélection
+    /// part en bloc, ordre relatif conservé (absentes
+    /// grisées comprises), quand on saisit une ligne
+    /// sélectionnée. `to` est l'indice final visé pour la
+    /// ligne saisie ; le bloc est inséré au plus près
+    /// (borné aux extrémités, la ligne saisie ne peut pas
+    /// dépasser le bord que le bloc atteint). Le courant
+    /// suit son élément par position d'origine, jamais par
+    /// chemin (doublons de casse distincts). Sélection et
+    /// ancre inchangées, ordre d'origine du mélange
+    /// inchangé comme `move_item`. `true` seulement si
+    /// l'ordre a réellement changé : hors limites, ligne
+    /// saisie non sélectionnée, sélection d'un seul ou
+    /// dépôt qui reproduit le même ordre = `false`, liste
+    /// intacte, tri actif conservé. Attention, `to == from`
+    /// n'est pas une identité pour une sélection éparse :
+    /// la ligne saisie gardant son indice, le bloc se
+    /// regroupe autour d'elle (l'UI et `main.rs` filtrent
+    /// ce dépôt, la fonction pure, elle, regroupe).
+    pub fn move_selected_to(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.items.len() || to >= self.items.len()
+            || !self.is_selected(from)
+        {
+            return false;
+        }
+        let selected = self.selected_indices();
+        if selected.len() <= 1 {
+            return false;
+        }
+        let offset = selected.iter().position(|&i| i == from)
+            .expect("ligne saisie sélectionnée vérifiée");
+        let insert = to.saturating_sub(offset)
+            .min(self.items.len() - selected.len());
+        let chosen: std::collections::HashSet<usize> =
+            selected.iter().copied().collect();
+        let mut block: Vec<(usize, PlaylistItem)> = Vec::new();
+        let mut rest: Vec<(usize, PlaylistItem)> = Vec::new();
+        for (index, item) in self.items.drain(..).enumerate() {
+            if chosen.contains(&index) {
+                block.push((index, item));
+            } else {
+                rest.push((index, item));
+            }
+        }
+        let mut reordered = rest;
+        for (k, entry) in block.into_iter().enumerate() {
+            reordered.insert(insert + k, entry);
+        }
+        if reordered.iter().enumerate()
+            .all(|(new, (old, _))| new == *old)
+        {
+            self.items = reordered.into_iter().map(|(_, i)| i).collect();
+            return false;
+        }
+        self.current = self.current.and_then(|cur| {
+            reordered.iter().position(|(old, _)| *old == cur)
+        });
+        self.items = reordered.into_iter().map(|(_, i)| i).collect();
+        self.sort_mode = None;
+        true
+    }
+
     /// Retire tout sauf l'élément courant, qui devient le
     /// seul élément à l'indice 0. L'ordre d'origine du
     /// mélange est filtré de même : dé-mélanger ensuite ne
@@ -2833,6 +2895,99 @@ mod tests {
         p.resync_to(restants, None);
         assert!(!p.has_selection());
         assert_eq!(p.selection_label(false), None);
+    }
+
+    #[test]
+    fn glisser_multi_lignes_bloc_ordre_relatif() {
+        // Sélection non contiguë b+d, saisie b vers le bas :
+        // le bloc atterrit groupé, ordre relatif gardé.
+        let mut p = playlist_of(&["a", "b", "c", "d", "e"]);
+        p.set_current(4); // e en cours, hors sélection
+        p.select_click(1, false, false);
+        p.select_click(3, true, false);
+        assert!(p.move_selected_to(1, 3));
+        assert_eq!(titles(&p), ["a", "c", "e", "b", "d"]);
+        assert_eq!(selected_titles(&p), ["b", "d"]);
+        assert_eq!(p.current_item().unwrap().title, "e");
+        assert_eq!(p.current_index(), Some(2));
+        // Saisie d (2e du bloc) vers le haut : d vise
+        // l'indice 1, le bloc remonte groupé.
+        assert!(p.move_selected_to(4, 1));
+        assert_eq!(titles(&p), ["b", "d", "a", "c", "e"]);
+        assert_eq!(selected_titles(&p), ["b", "d"]);
+        // Borne basse déjà atteinte, puis d vers la fin.
+        assert!(!p.move_selected_to(0, 0));
+        assert!(p.move_selected_to(1, 4));
+        assert_eq!(titles(&p), ["a", "c", "e", "b", "d"]);
+        // Courant dans le bloc : il suit son élément.
+        p.set_current(3); // b
+        assert!(p.move_selected_to(4, 0));
+        assert_eq!(titles(&p), ["b", "d", "a", "c", "e"]);
+        assert_eq!(p.current_index(), Some(0));
+        // Dépôt reproduisant le même ordre : rien ne bouge,
+        // tri actif conservé.
+        p.sort_mode = Some(SortMode::ByName);
+        assert!(!p.move_selected_to(0, 0));
+        assert_eq!(titles(&p), ["b", "d", "a", "c", "e"]);
+        assert_eq!(p.sort_mode(), Some(SortMode::ByName));
+        // Ligne non sélectionnée, hors limites : refus net.
+        assert!(!p.move_selected_to(2, 0));
+        assert!(!p.move_selected_to(9, 0));
+        assert!(!p.move_selected_to(0, 9));
+        assert_eq!(titles(&p), ["b", "d", "a", "c", "e"]);
+        // Sélection d'un seul : pas un glisser de bloc
+        // (move_item garde ce cas), absent grisé en bloc ok.
+        let mut q = playlist_of(&["a", "b", "c"]);
+        let mut absent = item("absent"); absent.missing = true;
+        q.add(absent);
+        q.select_click(0, false, false);
+        assert!(!q.move_selected_to(0, 2));
+        q.select_click(3, true, false); // a + absent
+        assert!(q.move_selected_to(3, 1));
+        assert_eq!(titles(&q), ["a", "absent", "b", "c"]);
+        assert!(q.items()[1].missing);
+        // Tout sélectionné : aucun ordre nouveau possible.
+        q.select_all();
+        assert!(!q.move_selected_to(0, 3));
+        assert_eq!(titles(&q), ["a", "absent", "b", "c"]);
+        // Bloc déjà au bord visé : false, tri conservé —
+        // c'est la garde qui évite toute commande libmpv
+        // inutile (avec la sélection totale ci-dessus).
+        let mut r = playlist_of(&["a", "b", "c", "d"]);
+        r.select_click(0, false, false);
+        r.select_click(1, true, false); // ancre b
+        r.sort_mode = Some(SortMode::ByPath);
+        assert!(!r.move_selected_to(0, 0));
+        assert_eq!(titles(&r), ["a", "b", "c", "d"]);
+        assert_eq!(r.sort_mode(), Some(SortMode::ByPath));
+        // Ancre gardée après déplacement du bloc : le
+        // Maj+clic suivant repart toujours de b.
+        assert!(r.move_selected_to(0, 2));
+        assert_eq!(titles(&r), ["c", "d", "a", "b"]);
+        r.select_click(0, false, true);
+        assert_eq!(selected_titles(&r), ["c", "d", "a", "b"]);
+        // Courant absent grisé dans le bloc, et courant
+        // None : aucun courant inventé ni perdu.
+        let mut t = playlist_of(&["a", "b", "c"]);
+        let mut absent = item("absent"); absent.missing = true;
+        t.add(absent);
+        t.set_current(3);
+        t.select_click(1, false, false);
+        t.select_click(3, true, false);
+        assert!(t.move_selected_to(1, 0));
+        assert_eq!(titles(&t), ["b", "absent", "a", "c"]);
+        assert_eq!(t.current_index(), Some(1));
+        t.clear_current();
+        assert!(t.move_selected_to(0, 3));
+        assert_eq!(t.current_index(), None);
+        // Identité API : sélection éparse saisie à sa place
+        // = regroupement du bloc autour de la ligne saisie
+        // (documenté ci-dessus, filtré par l'UI en vrai).
+        let mut u = playlist_of(&["a", "b", "c", "d", "e"]);
+        u.select_click(1, false, false);
+        u.select_click(3, true, false);
+        assert!(u.move_selected_to(1, 1));
+        assert_eq!(titles(&u), ["a", "b", "d", "c", "e"]);
     }
 
     #[test]

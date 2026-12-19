@@ -687,7 +687,13 @@ mod tests {
             // TouchArea propre.
             "root.playlist-drag-target != root.playlist-drag-from: Rectangle {",
             "background: #3b9bff;\n                    opacity: root.playlist-drag-outside ? 0.25 : 1;",
-            "text: root.panel-items[root.playlist-drag-from].label;",
+            "if root.playlist-drag-multi: Text {",
+            "root.panel-items[root.playlist-drag-from].label;",
+            "text: root.playlist-selection-count",
+            "root.playlist-drag-multi =",
+            "item.selected",
+            "&& root.playlist-selection-count > 1;",
+            "(root.playlist-drag-multi && item.selected)",
             "border-width: 1px; border-color: #3b9bff;",
             // Curseur de saisie en playlist seulement.
             "root.playlist-mode && root.panel-items.length > 1 ? grab : default;",
@@ -728,6 +734,8 @@ mod tests {
             "PlaylistAction::MoveTo { from, to } => {",
             "pandia_neuf::playlist_ops::move_to_target(",
             "after_model.move_item(from, to);",
+            "after_model.move_selected_to(from, to)",
+            "after_model.selected_count() > 1",
         ] {
             assert!(main.contains(requis), "câblage glisser absent : {requis}");
         }

@@ -2060,6 +2060,13 @@ impl Preferences {
                     // comme jusqu'ici.
                     choice_field("interface.sidebar_position", "Position du panneau", &["Droite", "Gauche"], 0),
                     number_field("interface.sidebar_width", "Largeur du panneau", 360.0, 300.0, 500.0, 10.0, "px"),
+                    // Hauteur playlist musique dépliée
+                    // (cahier §8) : même valeur que le glisser
+                    // du bord bas et le curseur accessible,
+                    // un seul réglage. 200 = seuil de masquage
+                    // automatique, affichage borné par l'écran
+                    // sans écraser la valeur.
+                    number_field("interface.music_playlist_height", "Hauteur playlist musique", 300.0, 200.0, 2000.0, 10.0, "px"),
                 ]),
             ]),
             page("video", "Vidéo", vec![

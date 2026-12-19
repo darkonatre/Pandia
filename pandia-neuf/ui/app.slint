@@ -275,21 +275,39 @@ export component App inherits Window {
     init => { root.music-marquee = 1; }
     property <bool> music-cover-hidden: false;
     // Playlist musique dépliée façon IINA (cahier §8) :
-    // panneau playlist ouvert en musique = liste hauteur
-    // 300 sous le carré (fenêtre 300×600 côté Rust), plus
-    // de sidebar par-dessus la pochette. Le verrou garde
-    // la présentation dépliée pendant le fondu de fermeture
+    // panneau playlist ouvert en musique = liste sous le
+    // carré à la hauteur préférée (300 par défaut, tirée
+    // par le bord bas, fenêtre côté Rust), plus de sidebar
+    // par-dessus la pochette. Le verrou garde la
+    // présentation dépliée pendant le fondu de fermeture
     // (240 ms), sinon le panneau sauterait en sidebar
     // pendant que la fenêtre se replie.
     property <bool> music-list-shown: false;
     property <bool> music-expanded: root.music-mode
         && (root.panel == 1 || root.music-list-shown);
+    // Hauteur préférée publiée par Rust (réglage persisté)
+    // pour le curseur accessible de la prise basse ; la
+    // hauteur affichée suit la fenêtre, bornée par l'écran.
+    in-out property <float> music-list-h: 300;
+    // Glisser du bord bas : pendant le geste, animations de
+    // liste coupées (la fenêtre suit le pointeur), prise
+    // rouge si relâcher masquerait la liste (< 200).
+    property <bool> music-list-dragging: false;
+    property <length> music-list-drag-start-y: 0px;
+    // Deltas des deux derniers appuis sur la prise : un
+    // double-clic ne réinitialise que si le premier appui
+    // n'était pas un vrai glisser (déplacement > 4 px),
+    // sinon le geste de hauteur fait foi.
+    property <float> music-list-drag-delta: 0;
+    property <float> music-list-prev-drag-delta: 0;
+    in-out property <bool> music-list-would-hide: false;
     // Glissement de la liste dépliée : 0 = sous la fenêtre,
     // 1 = en place sous le carré, 240 ms ease-in comme les
-    // sidebars IINA (0 ms si Animations coupé). La fenêtre
-    // grandit d'un coup, la liste monte dans sa moitié.
+    // sidebars IINA (0 ms si Animations coupé ou pendant le
+    // glisser du bord bas). La fenêtre grandit d'un coup, la
+    // liste monte de sa propre hauteur.
     property <float> music-list-slide: 0;
-    animate music-list-slide { duration: root.sidebar-dur; easing: ease-in; }
+    animate music-list-slide { duration: root.music-list-dur; easing: ease-in; }
     property <bool> music-controls-shown: !root.music-mode
         || root.osc-visible || root.volume-dragging
         || root.music-volume-open;
@@ -299,6 +317,7 @@ export component App inherits Window {
             root.music-cover-hidden = false;
             root.music-list-shown = false;
             root.music-list-slide = 0;
+            root.music-list-would-hide = false;
         } else if (root.panel == 1) {
             root.music-list-shown = true;
             root.music-list-slide = 1;
@@ -622,6 +641,11 @@ export component App inherits Window {
     // Pendant le glisser du bord, x suit le pointeur sans
     // retard : durée 0, sinon glissement IINA 240 ms.
     property <duration> sidebar-x-dur: root.sidebar-dragging || root.music-expanded || root.sidebar-side-switch ? 0ms : root.sidebar-dur;
+    // Glisser du bord bas playlist musique : glissement de
+    // liste et fondu de la prise coupés pendant le geste,
+    // la fenêtre suit le pointeur sans retard animé.
+    property <duration> music-list-dur: root.music-list-dragging ? 0ms : root.sidebar-dur;
+    property <duration> music-list-edge-dur: root.music-list-dragging ? 0ms : root.controls-dur;
     changed sidebar-left => { sidebar-side-timer.running = true; }
     property <duration> tabs-dur: root.animations-enabled ? 300ms : 0ms;
     property <duration> controls-dur: root.animations-enabled ? 200ms : 0ms;
@@ -1090,6 +1114,24 @@ export component App inherits Window {
     // absolue bornée et persistée côté Rust, comme la fin
     // d'un glisser souris.
     callback sidebar-set-width(float);
+    // Glisser du bord bas de la playlist musique dépliée :
+    // delta vertical du pointeur en px logiques depuis la
+    // prise (positif = plus haute), mesuré en coordonnées
+    // fenêtre, Rust corrige du déplacement d'origine quand
+    // l'ancrage bas monte le haut. Aperçu en direct à
+    // moved sans écriture disque, persistance à ended
+    // seulement, masquage automatique si tirée sous 200,
+    // restauration sans persister à cancelled (Échap ou
+    // annulation système). Double-clic : retour à 300.
+    callback music-list-drag-started();
+    callback music-list-drag-moved(float);
+    callback music-list-drag-ended(float);
+    callback music-list-drag-cancelled();
+    callback music-list-reset();
+    // Curseur accessible de la prise basse : hauteur
+    // absolue bornée et persistée côté Rust, comme la fin
+    // d'un glisser souris.
+    callback music-list-set-height(float);
     callback text-edit-accepted(string);
     callback text-edit-cancelled();
     callback delete-confirmed();
@@ -1138,6 +1180,25 @@ export component App inherits Window {
         width: parent.width; height: parent.height;
         init => { self.focus(); }
         key-pressed(event) => {
+            if (root.music-list-dragging && event.text == Key.Escape) {
+                // Échap pendant le glisser du bord bas de la
+                // playlist musique : le geste est annulé,
+                // hauteur de départ restaurée côté Rust, sans
+                // pause ni fermeture du panneau. Le
+                // relâchement ensuite ne persistera rien
+                // (dragging déjà faux).
+                root.music-list-dragging = false;
+                root.music-list-would-hide = false;
+                root.music-list-drag-cancelled();
+                return accept;
+            }
+            if (root.music-list-dragging) {
+                // Glisser de hauteur en cours : les raccourcis
+                // sont avalés, sinon un changement de panneau
+                // ou de piste coincerait le geste. Échap
+                // ci-dessus reste la sortie.
+                return accept;
+            }
             if (root.playlist-drag-from >= 0 && event.text == Key.Escape) {
                 // Échap pendant l'appui/glisser playlist :
                 // le geste est annulé, indicateur et fantôme
@@ -2568,11 +2629,12 @@ export component App inherits Window {
 
     // Sidebar 360 (300-500 côté réglages) gauche ou droite,
     // pilule, lignes 30/40, glissement 240 ms. En musique,
-    // le panneau playlist devient la liste dépliée hauteur
-    // 300 sous le carré (cahier §8) : pleine largeur,
-    // collée sous la zone basse, filet de séparation en
-    // haut, aucun recouvrement de la pochette. Les autres
-    // panneaux gardent la sidebar par-dessus.
+    // le panneau playlist devient la liste dépliée sous le
+    // carré à la hauteur tirée (cahier §8) : pleine
+    // largeur, collée sous la zone basse, filet de
+    // séparation en haut, aucun recouvrement de la
+    // pochette, prise de hauteur sur le bord bas. Les
+    // autres panneaux gardent la sidebar par-dessus.
     Rectangle {
         visible: root.panel-shown;
         accessible-role: groupbox;
@@ -2582,7 +2644,8 @@ export component App inherits Window {
                 ? (root.panel != 0 ? 0px : -self.width)
                 : (root.panel != 0 ? parent.width - self.width : parent.width);
         y: root.music-expanded
-            ? 300px * root.k + (1 - root.music-list-slide) * 300px * root.k
+            ? 300px * root.k + (1 - root.music-list-slide)
+                * max(0px, parent.height - 300px * root.k)
             : 0px;
         width: root.music-expanded ? parent.width : root.sidebar-display-w;
         height: root.music-expanded
@@ -3510,6 +3573,103 @@ export component App inherits Window {
                 }
                 double-clicked => { root.sidebar-reset(); }
                 changed mouse-x => { if (self.has-hover) { root.pointer-activity(); } }
+            }
+        }
+        // Prise de hauteur de la playlist musique dépliée
+        // façon IINA (cahier §8) : bande de 10 px sur le bord
+        // bas, dans la marge sous le contenu (aucun clic
+        // ligne/barre du bas/pied volé), poignée centrée
+        // visible au repos, curseur ns-resize, bleu Pandia
+        // au survol et pendant le glisser, rouge si relâcher
+        // masquerait la liste (tirée sous 200). Hors liste
+        // dépliée : enabled gaté, zone totalement inerte.
+        // Delta mesuré en coordonnées fenêtre (mouse-y +
+        // absolute-position) : le bord bouge pendant le
+        // glisser, mouse-y seul bouclerait ; Rust corrige du
+        // déplacement d'origine quand l'ancrage bas monte le
+        // haut de la fenêtre.
+        Rectangle {
+            x: 0; y: parent.height - 10px;
+            width: parent.width; height: 10px;
+            Rectangle {
+                // Signal de masquage pas seulement coloré :
+                // la poignée s'élargit aussi sous le seuil.
+                x: (parent.width - self.width) / 2; y: 3px;
+                width: root.music-list-would-hide ? 72px : 48px;
+                height: 4px; border-radius: 2px;
+                background: root.music-list-would-hide ? #ff5a76 : #3b9bff;
+                opacity: root.music-expanded && root.panel == 1
+                    ? (music-list-edge-touch.has-hover
+                        || root.music-list-dragging ? 1 : 0.55)
+                    : 0;
+                animate opacity { duration: root.music-list-edge-dur; easing: ease-in-out; }
+            }
+            music-list-edge-touch := TouchArea {
+                accessible-role: slider;
+                accessible-label: root.lang-en ? "Music playlist height" : "Hauteur de la playlist musique";
+                accessible-value: root.music-list-h;
+                accessible-description: root.music-list-h + (root.lang-en ? " pixels" : " pixels");
+                accessible-value-minimum: 200;
+                accessible-value-maximum: 2000;
+                accessible-value-step: 10;
+                accessible-enabled: root.music-expanded && root.panel == 1;
+                accessible-action-increment => {
+                    if (root.music-expanded && root.panel == 1) { root.music-list-set-height(root.music-list-h + 10); }
+                }
+                accessible-action-decrement => {
+                    if (root.music-expanded && root.panel == 1) { root.music-list-set-height(root.music-list-h - 10); }
+                }
+                accessible-action-default => {
+                    if (root.music-expanded && root.panel == 1) { root.music-list-reset(); }
+                }
+                accessible-action-set-value(value) => {
+                    if (root.music-expanded && root.panel == 1 && value.is-float()) {
+                        root.music-list-set-height(value.to-float());
+                    }
+                }
+                enabled: root.music-expanded && root.panel == 1;
+                mouse-cursor: ns-resize;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down
+                        && event.button == PointerEventButton.left) {
+                        root.music-list-dragging = true;
+                        root.music-list-would-hide = false;
+                        root.music-list-prev-drag-delta = root.music-list-drag-delta;
+                        root.music-list-drag-delta = 0;
+                        root.music-list-drag-start-y = self.mouse-y + self.absolute-position.y;
+                        root.music-list-drag-started();
+                        root.pointer-activity();
+                    } else if (event.kind == PointerEventKind.up
+                        && event.button == PointerEventButton.left
+                        && root.music-list-dragging) {
+                        root.music-list-dragging = false;
+                        root.music-list-would-hide = false;
+                        root.music-list-drag-delta =
+                            (self.mouse-y + self.absolute-position.y
+                                - root.music-list-drag-start-y) / 1px;
+                        root.music-list-drag-ended(root.music-list-drag-delta);
+                    } else if (event.kind == PointerEventKind.cancel
+                        && root.music-list-dragging) {
+                        root.music-list-dragging = false;
+                        root.music-list-would-hide = false;
+                        root.music-list-drag-cancelled();
+                    }
+                }
+                moved => {
+                    if (root.music-list-dragging) {
+                        root.pointer-activity();
+                        root.music-list-drag-moved(
+                            (self.mouse-y + self.absolute-position.y
+                                - root.music-list-drag-start-y) / 1px);
+                    }
+                }
+                double-clicked => {
+                    if (root.music-list-prev-drag-delta <= 4
+                        && root.music-list-prev-drag-delta >= -4) {
+                        root.music-list-reset();
+                    }
+                }
+                changed mouse-y => { if (self.has-hover) { root.pointer-activity(); } }
             }
         }
     }

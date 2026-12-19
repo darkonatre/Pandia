@@ -988,3 +988,22 @@ lecture :
   moitié, soit visuel 65,5, fonctions 95,125, total
   ≈ 76,8, annoncé **≈ 77 %**. Distribuable suivi
   séparément : environ 69 %, inchangé.
+- 19 déc. 2026 soir, hauteur playlist musique
+  redimensionnable façon IINA locale (prise bord bas,
+  aperçu direct plancher 160, bornes 200–zone de travail,
+  ancrage bas conservé, masquage auto sous 200 au
+  relâchement préférence gardée, double-clic retour 300,
+  Échap annule le geste, hauteur persistée réglage +
+  curseur accessible, mini puis retour garde la hauteur,
+  marge pochette suit la hauteur affichée ; fenêtre
+  instantanée à l'ouverture et PiP vrai restent) :
+  **≈ 77 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler, catégories précédentes (visuel 65,5, menus 87,
+  fonctions 95,125, animations 82, sidebars/réglages
+  72,75, musique/mini 67, lancement 58 ; total ≈ 76,8) :
+  gain plein estimé musique/mini +6 (hauteur + masquage
+  §8 qui manquaient après la liste dépliée), non prouvé
+  PC compté à moitié, soit musique/mini 70, total
+  ≈ 76,95, annoncé **≈ 77 %**. Distribuable suivi
+  séparément : environ 69 %, inchangé (morceau
+  ressemblance).

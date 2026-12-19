@@ -35,9 +35,15 @@
 //!   géométrie plein écran n'est jamais mémorisée comme
 //!   « fenêtre d'avant ». Annuler pendant l'attente laisse
 //!   simplement la fenêtre restaurée, sans saut ;
+//! - playlist dépliée sous le carré (cahier §8) : hauteur
+//!   préférée 300 par défaut, tirée par le bord bas entre
+//!   200 et la zone de travail, ancrage bas conservé,
+//!   masquage automatique sous 200 au relâchement sans
+//!   perdre la préférence, Échap annule le geste, double-
+//!   clic retour 300, mini puis retour garde la hauteur ;
 //! - fermeture/arrêt/erreur : retour accueil, tout état
-//!   musique/mini oublié, premier plan rendu au réglage
-//!   utilisateur.
+//!   musique/mini oublié sauf la hauteur préférée (un
+//!   réglage), premier plan rendu au réglage utilisateur.
 //!
 //! La géométrie carrée et les spécifications (premier plan,
 //! redimensionnable, minimums) viennent de
@@ -54,15 +60,64 @@ pub const MUSIC_SIZE: f32 = crate::install::MINI_W;
 /// Hauteur du mini suspendu depuis la musique (même
 /// 300×200 que le mini/PiP existant).
 pub const MINI_H: f32 = 200.0;
-/// Hauteur de la playlist dépliée sous la zone basse
-/// musique (cahier §8 : bascule playlist, hauteur par
-/// défaut 300). La fenêtre passe de 300×300 à 300×600,
+/// Hauteur par défaut de la playlist dépliée sous la zone
+/// basse musique (cahier §8 : bascule playlist, hauteur
+/// par défaut 300). La fenêtre passe de 300×300 à 300×600,
 /// pochette et zone basse gardent le carré du haut, la
-/// liste prend la moitié basse — plus de sidebar
-/// par-dessus le carré.
+/// liste prend le bas — plus de sidebar par-dessus le
+/// carré. La hauteur se tire ensuite par le bord bas
+/// (prise façon IINA), persistée dans le réglage
+/// `interface.music_playlist_height`.
 pub const MUSIC_PLAYLIST_H: f32 = 300.0;
-/// Hauteur totale fenêtre musique playlist dépliée.
+/// Seuil de masquage automatique (cahier §8) : une
+/// playlist tirée sous 200 se replie au carré au
+/// relâchement, la hauteur préférée (≥ 200) est gardée
+/// pour la réouverture. C'est aussi le minimum utile
+/// d'une hauteur préférée ou réglée.
+pub const MUSIC_PLAYLIST_MIN_H: f32 = 200.0;
+/// Plafond absolu d'une hauteur préférée : le vrai plafond
+/// d'affichage reste la zone de travail (carré 300 +
+/// playlist ≤ hauteur utile), ce plafond-ci borne seulement
+/// la valeur persistée, comme la sidebar 300–500.
+pub const MUSIC_PLAYLIST_MAX_H: f32 = 2000.0;
+/// Plancher de l'aperçu pendant le glisser : la liste suit
+/// le pointeur sous le seuil de masquage (signal visuel
+/// côté interface) sans descendre à une hauteur où onglets,
+/// barre du bas et pied se recouvriraient. Au relâchement,
+/// sous 200 = repli, jamais une hauteur persistée < 200.
+pub const MUSIC_PLAYLIST_PREVIEW_MIN_H: f32 = 160.0;
+/// Hauteur totale fenêtre musique playlist dépliée au
+/// défaut (300 + 300).
 pub const MUSIC_EXPANDED_H: f32 = MUSIC_SIZE + MUSIC_PLAYLIST_H;
+
+/// Hauteur préférée assainie : non finie = défaut 300,
+/// sinon bornée [200, 2000] et arrondie au px logique.
+pub fn playlist_height(requested: f32) -> f32 {
+    if requested.is_finite() {
+        requested.round().clamp(MUSIC_PLAYLIST_MIN_H, MUSIC_PLAYLIST_MAX_H)
+    } else {
+        MUSIC_PLAYLIST_H
+    }
+}
+
+/// Hauteur de playlist réellement affichée pour une
+/// préférence et une zone de travail : la préférence,
+/// bornée par la place sous le carré. Écran bas : la liste
+/// prend ce qui reste (même sous 200, état déplié gardé),
+/// la préférence n'est jamais écrasée par l'affichage.
+pub fn displayed_playlist_height(preferred: f32, work_h: f32) -> f32 {
+    let preferred = playlist_height(preferred);
+    if work_h.is_finite() && work_h > MUSIC_SIZE {
+        preferred.min(work_h - MUSIC_SIZE)
+    } else if work_h.is_finite() && work_h > 0.0 {
+        // Zone pas plus haute que le carré : aucun espace
+        // liste honnête, mais l'état déplié survit à un
+        // écran qui grandit ; affichage plancher 0.
+        0.0
+    } else {
+        preferred
+    }
+}
 /// Fenêtre film par défaut quand la musique automatique
 /// venait de l'accueil et qu'un film suit le morceau.
 pub const DEFAULT_VIDEO_W: f32 = 1280.0;
@@ -115,13 +170,14 @@ impl WindowRect {
     }
 
     /// Fenêtre musique playlist dépliée posée : largeur du
-    /// carré, hauteur entre le carré et le total déplié
-    /// (zone de travail basse = total borné par l'écran,
+    /// carré, hauteur au-delà du carré jusqu'au plafond
+    /// préféré (hauteur tirée, zone basse bornée par
+    /// l'écran, aperçu de glisser sous le seuil compris :
     /// liste plus courte mais jamais hors écran).
     fn is_expanded_music(self) -> bool {
         (self.w - MUSIC_SIZE).abs() <= 2.0
             && self.h > MUSIC_SIZE + 20.0
-            && self.h <= MUSIC_EXPANDED_H + 2.0
+            && self.h <= MUSIC_SIZE + MUSIC_PLAYLIST_MAX_H + 2.0
     }
 }
 
@@ -143,15 +199,11 @@ fn music_rect(work: WindowRect) -> WindowRect {
     WindowRect::new(r.x, r.y, r.w, r.h).sanitized()
 }
 
-/// Hauteur totale dépliée bornée par la zone de travail :
-/// 600 si l'écran le permet, sinon toute la hauteur utile
-/// (jamais moins que le carré, la liste prend ce qui reste).
-pub fn expanded_height(work_h: f32) -> f32 {
-    if work_h.is_finite() && work_h > MUSIC_SIZE {
-        MUSIC_EXPANDED_H.min(work_h)
-    } else {
-        MUSIC_EXPANDED_H
-    }
+/// Hauteur totale dépliée pour une hauteur préférée,
+/// bornée par la zone de travail : carré + liste affichée,
+/// jamais moins que le carré, jamais hors écran.
+pub fn expanded_height(work_h: f32, preferred: f32) -> f32 {
+    MUSIC_SIZE + displayed_playlist_height(preferred, work_h)
 }
 
 /// Rectangle déplié depuis le carré du haut : la fenêtre
@@ -161,10 +213,10 @@ pub fn expanded_height(work_h: f32) -> f32 {
 /// dans la zone de travail. Le carré mémorisé devient le
 /// haut du rectangle déplié : replier garde la pochette
 /// où elle est et retire la liste par le bas.
-fn expanded_rect(square: WindowRect, work: WindowRect) -> WindowRect {
+fn expanded_rect(square: WindowRect, work: WindowRect, preferred: f32) -> WindowRect {
     let work = sanitize_work(work);
     let square = square.sanitized();
-    let h = expanded_height(work.h);
+    let h = expanded_height(work.h, preferred);
     let x = square.x.clamp(work.x, (work.x + work.w - MUSIC_SIZE).max(work.x));
     let y = if square.y + h <= work.y + work.h {
         square.y
@@ -172,6 +224,38 @@ fn expanded_rect(square: WindowRect, work: WindowRect) -> WindowRect {
         (square.y + MUSIC_SIZE - h).max(work.y)
     };
     let y = y.clamp(work.y, (work.y + work.h - h).max(work.y));
+    WindowRect::new(x, y, MUSIC_SIZE, h).sanitized()
+}
+
+/// Rectangle déplié pour une hauteur de liste affichée,
+/// depuis le rectangle de départ du geste (glisser, curseur
+/// accessible, double-clic) : le haut reste fixe tant que
+/// le bas tient dans la zone de travail (pochette
+/// immobile) ; au-delà, le bas s'ancre au bas de la zone
+/// et le haut monte — l'ancrage bas par défaut est donc
+/// conservé quand il existe, sans jamais sortir de
+/// l'écran. Réduire inverse exactement le même chemin :
+/// le haut redescend d'abord jusqu'à sa place de départ,
+/// puis le bas remonte. Fonction de la seule hauteur
+/// visée et du départ, aucun état caché, aucun saut.
+fn rect_for_playlist_height(
+    start: WindowRect,
+    shown_h: f32,
+    work: WindowRect,
+) -> WindowRect {
+    let work = sanitize_work(work);
+    let start = start.sanitized();
+    let shown_h = if shown_h.is_finite() {
+        shown_h.clamp(0.0, (work.h - MUSIC_SIZE).max(0.0))
+    } else {
+        displayed_playlist_height(MUSIC_PLAYLIST_H, work.h)
+    };
+    let h = MUSIC_SIZE + shown_h;
+    let x = start.x.clamp(work.x, (work.x + work.w - MUSIC_SIZE).max(work.x));
+    let y = start
+        .y
+        .min(work.y + work.h - h)
+        .clamp(work.y, (work.y + work.h - h).max(work.y));
     WindowRect::new(x, y, MUSIC_SIZE, h).sanitized()
 }
 
@@ -270,8 +354,8 @@ pub enum WindowAction {
     None,
     /// Poser le carré musique 300×300 à ce rectangle.
     MusicSquare(WindowRect),
-    /// Poser la fenêtre musique dépliée 300×600 (playlist
-    /// hauteur 300 sous le carré, cahier §8) à ce rectangle.
+    /// Poser la fenêtre musique dépliée (carré 300 + liste
+    /// à la hauteur affichée sous le carré, cahier §8).
     MusicPlaylist(WindowRect),
     /// Poser le mini/PiP 300×200 à ce rectangle.
     Mini(WindowRect),
@@ -318,8 +402,51 @@ pub struct WindowContext {
     pub minimized: bool,
 }
 
+/// Glisser du bord bas de la playlist dépliée en cours :
+/// rectangle et hauteur affichée au moment de la prise.
+/// Le delta pointeur est mesuré en coordonnées fenêtre par
+/// l'interface ; quand le bas ancré fait monter le haut de
+/// la fenêtre pendant le geste, le modèle corrige du
+/// déplacement de l'origine, sinon le delta gonflerait
+/// tout seul jusqu'au plafond.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PlaylistDrag {
+    start_rect: WindowRect,
+    start_shown_h: f32,
+}
+
+/// Résultat d'un geste de hauteur playlist (glisser,
+/// curseur accessible, double-clic) : transition fenêtre à
+/// appliquer, hauteur préférée à persister dans le réglage
+/// si le geste la change (jamais pendant l'aperçu), et
+/// fermeture du panneau playlist à synchroniser côté
+/// interface quand le masquage automatique replie la liste
+/// (sinon la réconciliation rouvrirait aussitôt).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlaylistHeightResult {
+    pub transition: Transition,
+    pub persist: Option<f32>,
+    pub close_panel: bool,
+    /// Pendant l'aperçu : relâcher maintenant masquerait la
+    /// liste (tirée sous 200 en rétrécissant). L'interface
+    /// le signale sur la prise, le geste reste réversible
+    /// tant que le bouton est tenu.
+    pub would_hide: bool,
+}
+
+impl PlaylistHeightResult {
+    fn none() -> Self {
+        Self {
+            transition: Transition::none(),
+            persist: None,
+            close_panel: false,
+            would_hide: false,
+        }
+    }
+}
+
 /// État musique + mini/PiP de la fenêtre unique.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct MusicMode {
     active: bool,
     origin: Option<Origin>,
@@ -353,11 +480,49 @@ pub struct MusicMode {
     /// audio : les morceaux suivants restent en grande
     /// fenêtre jusqu'au prochain film ou choix manuel.
     audio_opt_out: bool,
-    /// Playlist dépliée sous le carré (300×600) : survit à
-    /// la suspension mini, meurt à la sortie de musique.
+    /// Playlist dépliée sous le carré : survit à la
+    /// suspension mini, meurt à la sortie de musique.
     /// `music_rect` reste le carré du haut, jamais le
     /// rectangle déplié entier.
     playlist_expanded: bool,
+    /// Hauteur préférée de la liste (réglage persisté,
+    /// 200–2000, défaut 300) : survit à la sortie de
+    /// musique et à la fermeture du média, restaurée au
+    /// prochain dépliage. L'affichage la borne par l'écran
+    /// sans jamais l'écraser.
+    playlist_h: f32,
+    /// Hauteur de liste réellement affichée (aperçu de
+    /// glisser compris) : contraintes fenêtre et marge
+    /// vidéo basse libmpv la suivent, pas la préférence,
+    /// sinon un aperçu serait ramené de force à la hauteur
+    /// préférée par le système.
+    playlist_shown_h: f32,
+    /// Glisser du bord bas en cours, None hors geste.
+    playlist_drag: Option<PlaylistDrag>,
+}
+
+impl Default for MusicMode {
+    fn default() -> Self {
+        Self {
+            active: false,
+            origin: None,
+            saved: None,
+            music_rect: None,
+            settled: false,
+            mini: false,
+            mini_saved: None,
+            pending: false,
+            pending_stage: 0,
+            pending_polls: 0,
+            pending_last_rect: None,
+            pending_stable: 0,
+            audio_opt_out: false,
+            playlist_expanded: false,
+            playlist_h: MUSIC_PLAYLIST_H,
+            playlist_shown_h: MUSIC_PLAYLIST_H,
+            playlist_drag: None,
+        }
+    }
 }
 
 impl MusicMode {
@@ -376,11 +541,51 @@ impl MusicMode {
         self.mini
     }
 
-    /// Playlist musique dépliée (fenêtre 300×600) : les
-    /// contraintes fenêtre et la marge vidéo basse en
-    /// dépendent côté `main.rs`.
+    /// Playlist musique dépliée : les contraintes fenêtre
+    /// et la marge vidéo basse en dépendent côté `main.rs`.
     pub fn playlist_expanded(&self) -> bool {
         self.playlist_expanded
+    }
+
+    /// Hauteur préférée de la liste (valeur du réglage).
+    pub fn playlist_height(&self) -> f32 {
+        self.playlist_h
+    }
+
+    /// Hauteur de liste affichée, aperçu de glisser compris.
+    pub fn playlist_shown_height(&self) -> f32 {
+        self.playlist_shown_h
+    }
+
+    /// Glisser du bord bas en cours : l'interface coupe ses
+    /// animations de liste et le modèle refuse les
+    /// réconciliations qui lutteraient contre le geste.
+    pub fn playlist_dragging(&self) -> bool {
+        self.playlist_drag.is_some()
+    }
+
+    /// Alimente la hauteur préférée depuis le réglage
+    /// persisté (démarrage, édition dans les Réglages).
+    /// Assainie ici, jamais appliquée en plein glisser : le
+    /// geste en cours garde sa hauteur de départ et son
+    /// résultat persisté fera foi.
+    pub fn set_playlist_height_pref(&mut self, height: f32) {
+        if self.playlist_drag.is_none() {
+            self.playlist_h = playlist_height(height);
+        }
+    }
+
+    /// Part basse de la fenêtre à réserver à la liste pour
+    /// libmpv (`video-margin-ratio-bottom`) : la pochette
+    /// reste dans le carré du haut quelle que soit la
+    /// hauteur tirée. 0 hors dépliée.
+    pub fn playlist_margin_ratio(&self) -> f32 {
+        if self.active && !self.mini && self.playlist_expanded {
+            let total = MUSIC_SIZE + self.playlist_shown_h.max(0.0);
+            (self.playlist_shown_h.max(0.0) / total).clamp(0.0, 0.95)
+        } else {
+            0.0
+        }
     }
 
     /// Premier plan effectif : musique et mini flottent
@@ -428,6 +633,7 @@ impl MusicMode {
         self.mini_saved = None;
         self.audio_opt_out = false;
         self.playlist_expanded = false;
+        self.playlist_drag = None;
         self.settled = false;
         self.pending_last_rect = None;
         self.pending_stable = 0;
@@ -469,6 +675,7 @@ impl MusicMode {
         self.mini_saved = None;
         self.pending = false;
         self.playlist_expanded = false;
+        self.playlist_drag = None;
         self.settled = false;
         if was_pending {
             // Annulation pendant la sortie plein
@@ -583,6 +790,7 @@ impl MusicMode {
             self.origin = None;
             self.pending = false;
             self.playlist_expanded = false;
+            self.playlist_drag = None;
             self.settled = false;
             self.mini_saved = Some(match saved {
                 Some(saved) if saved.was_media_window => saved,
@@ -617,6 +825,7 @@ impl MusicMode {
                 self.saved = None;
                 self.pending = false;
                 self.playlist_expanded = false;
+                self.playlist_drag = None;
                 self.settled = false;
                 Transition::act(
                     WindowAction::Restore {
@@ -647,7 +856,8 @@ impl MusicMode {
                 );
                 self.settled = false;
                 if self.playlist_expanded {
-                    let rect = expanded_rect(square, ctx.work);
+                    let rect = expanded_rect(square, ctx.work, self.playlist_h);
+                    self.playlist_shown_h = rect.h - MUSIC_SIZE;
                     self.music_rect =
                         Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
                     return Transition::act(
@@ -692,6 +902,7 @@ impl MusicMode {
             );
         }
         self.mini = true;
+        self.playlist_drag = None;
         if self.active {
             // Suspension : le carré exact est gardé dans
             // music_rect, le mini part de son coin. Position
@@ -736,7 +947,8 @@ impl MusicMode {
 
     /// Réconcilie la playlist dépliée musique avec le
     /// panneau playlist ouvert ou fermé (cahier §8) :
-    /// ouvrir déplie la fenêtre à 300×600, fermer la
+    /// ouvrir déplie la fenêtre à la hauteur préférée
+    /// (300 par défaut), fermer la
     /// replie au carré du haut. Appelée au geste et à
     /// chaque cycle de minuterie, donc tous les chemins
     /// (bouton zone basse, menu, raccourci, Échap, croix
@@ -745,7 +957,12 @@ impl MusicMode {
     /// survit au mini et le panneau redevient sidebar en
     /// grande fenêtre.
     pub fn sync_playlist(&mut self, want_open: bool, ctx: &WindowContext) -> Transition {
-        if !self.active || self.mini || self.pending || ctx.fullscreen || ctx.maximized {
+        if !self.active || self.mini || self.pending || ctx.fullscreen || ctx.maximized
+            || self.playlist_drag.is_some()
+        {
+            // Glisser du bord bas en cours : la réconciliation
+            // ne lutte pas contre le geste, son résultat
+            // (hauteur ou masquage) fera foi au relâchement.
             return Transition::none();
         }
         if want_open == self.playlist_expanded {
@@ -757,7 +974,8 @@ impl MusicMode {
             } else {
                 self.music_rect.unwrap_or_else(|| music_rect(ctx.work))
             };
-            let rect = expanded_rect(square, ctx.work);
+            let rect = expanded_rect(square, ctx.work, self.playlist_h);
+            self.playlist_shown_h = rect.h - MUSIC_SIZE;
             self.music_rect =
                 Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
             self.playlist_expanded = true;
@@ -773,16 +991,285 @@ impl MusicMode {
             let rect = clamp_into(square, ctx.work);
             self.music_rect = Some(rect);
             self.playlist_expanded = false;
+            self.playlist_drag = None;
             self.settled = false;
             Transition::act(WindowAction::MusicSquare(rect), None)
         }
     }
 
+    /// Rectangle déplié de départ d'un geste de hauteur :
+    /// le rectangle réel si la fenêtre dépliée est posée,
+    /// sinon le carré mémorisé augmenté de la hauteur
+    /// affichée connue (jamais une géométrie inventée).
+    fn expanded_start_rect(&self, ctx: &WindowContext) -> WindowRect {
+        if ctx.current.is_expanded_music() {
+            ctx.current.sanitized()
+        } else {
+            let square = self.music_rect.unwrap_or_else(|| music_rect(ctx.work));
+            WindowRect::new(
+                square.x,
+                square.y,
+                MUSIC_SIZE,
+                MUSIC_SIZE + self.playlist_shown_h.max(0.0),
+            )
+        }
+    }
+
+    /// Plafond de hauteur affichée dans cette zone de
+    /// travail : la place sous le carré, bornée aussi par
+    /// le plafond de préférence.
+    fn playlist_shown_cap(&self, work: WindowRect) -> f32 {
+        let work = sanitize_work(work);
+        (work.h - MUSIC_SIZE).clamp(0.0, MUSIC_PLAYLIST_MAX_H)
+    }
+
+    /// Début du glisser du bord bas de la liste dépliée.
+    /// Refusé (faux) hors présentation dépliée posée : la
+    /// prise interface est gatée de la même façon, double
+    /// garde sans état fantôme.
+    pub fn begin_playlist_drag(&mut self, ctx: &WindowContext) -> bool {
+        if !self.active
+            || self.mini
+            || self.pending
+            || !self.playlist_expanded
+            || ctx.fullscreen
+            || ctx.maximized
+            || ctx.minimized
+            || !ctx.current.is_expanded_music()
+        {
+            self.playlist_drag = None;
+            return false;
+        }
+        let start_rect = ctx.current.sanitized();
+        let start_shown_h = (start_rect.h - MUSIC_SIZE)
+            .round()
+            .clamp(0.0, MUSIC_PLAYLIST_MAX_H);
+        self.playlist_shown_h = start_shown_h;
+        self.playlist_drag = Some(PlaylistDrag { start_rect, start_shown_h });
+        true
+    }
+
+    /// Hauteur visée par le pointeur pendant le glisser,
+    /// avant bornes : hauteur de départ + déplacement écran
+    /// du pointeur. Le delta interface est en coordonnées
+    /// fenêtre ; si l'ancrage bas a fait monter l'origine
+    /// de la fenêtre depuis la prise, on rajoute ce
+    /// déplacement, sinon le delta gonflerait tout seul.
+    fn playlist_drag_desired(
+        &self,
+        drag: PlaylistDrag,
+        delta_window: f32,
+        ctx: &WindowContext,
+    ) -> Option<(f32, f32)> {
+        if !delta_window.is_finite() || !ctx.current.y.is_finite() {
+            return None;
+        }
+        let delta_screen = delta_window + (ctx.current.y - drag.start_rect.y);
+        if !delta_screen.is_finite() {
+            return None;
+        }
+        Some(((drag.start_shown_h + delta_screen).round(), delta_screen))
+    }
+
+    /// Aperçu du glisser : la fenêtre suit le pointeur en
+    /// direct, bornée [plancher d'aperçu, zone de travail],
+    /// ancrage bas conservé quand le bas tient dans l'écran
+    /// (voir `rect_for_playlist_height`). Rien n'est
+    /// persisté pendant l'aperçu ; sous le seuil de
+    /// masquage, `would_hide` signale le repli au
+    /// relâchement, réversible en remontant le pointeur.
+    pub fn drag_playlist_to(
+        &mut self,
+        delta_window: f32,
+        ctx: &WindowContext,
+    ) -> PlaylistHeightResult {
+        let Some(drag) = self.playlist_drag else {
+            return PlaylistHeightResult::none();
+        };
+        let Some((desired, delta_screen)) =
+            self.playlist_drag_desired(drag, delta_window, ctx)
+        else {
+            return PlaylistHeightResult::none();
+        };
+        let would_hide = desired < MUSIC_PLAYLIST_MIN_H && delta_screen < 0.0;
+        let floor = MUSIC_PLAYLIST_PREVIEW_MIN_H.min(drag.start_shown_h);
+        let preview = desired.clamp(floor, self.playlist_shown_cap(ctx.work).max(floor));
+        if (preview - self.playlist_shown_h).abs() < 0.5 {
+            return PlaylistHeightResult { would_hide, ..PlaylistHeightResult::none() };
+        }
+        let rect = rect_for_playlist_height(drag.start_rect, preview, ctx.work);
+        self.playlist_shown_h = rect.h - MUSIC_SIZE;
+        self.music_rect =
+            Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+        PlaylistHeightResult {
+            transition: Transition::act(WindowAction::MusicPlaylist(rect), None),
+            persist: None,
+            close_panel: false,
+            would_hide,
+        }
+    }
+
+    /// Fin du glisser au relâchement. Tirée sous 200 en
+    /// rétrécissant : masquage automatique façon IINA,
+    /// repli propre au carré du haut (pochette immobile),
+    /// panneau à fermer côté interface, hauteur préférée
+    /// gardée pour la réouverture. Sinon la hauteur visée,
+    /// bornée par la zone de travail, devient la préférence
+    /// persistée — sauf écran trop bas pour afficher la
+    /// préférence entière : le geste ne change alors que
+    /// l'affichage de session, la préférence d'un écran plus
+    /// grand n'est pas écrasée par un affichage borné. Un
+    /// simple clic sans déplacement ne change rien, même
+    /// sur écran bas où la liste affichée fait moins de 200.
+    pub fn end_playlist_drag(
+        &mut self,
+        delta_window: f32,
+        ctx: &WindowContext,
+    ) -> PlaylistHeightResult {
+        let Some(drag) = self.playlist_drag.take() else {
+            return PlaylistHeightResult::none();
+        };
+        let Some((desired, delta_screen)) =
+            self.playlist_drag_desired(drag, delta_window, ctx)
+        else {
+            // Delta aberrant : retour à la hauteur de départ,
+            // rien de persisté, jamais une géométrie devinée.
+            let rect =
+                rect_for_playlist_height(drag.start_rect, drag.start_shown_h, ctx.work);
+            self.playlist_shown_h = rect.h - MUSIC_SIZE;
+            self.music_rect =
+                Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+            return PlaylistHeightResult {
+                transition: Transition::act(WindowAction::MusicPlaylist(rect), None),
+                ..PlaylistHeightResult::none()
+            };
+        };
+        if desired < MUSIC_PLAYLIST_MIN_H && delta_screen < 0.0 {
+            self.playlist_expanded = false;
+            self.playlist_shown_h = self.playlist_h;
+            self.settled = false;
+            let square = self
+                .music_rect
+                .unwrap_or_else(|| {
+                    WindowRect::new(
+                        drag.start_rect.x,
+                        drag.start_rect.y,
+                        MUSIC_SIZE,
+                        MUSIC_SIZE,
+                    )
+                });
+            let rect = clamp_into(square, ctx.work);
+            self.music_rect = Some(rect);
+            return PlaylistHeightResult {
+                transition: Transition::act(
+                    WindowAction::MusicSquare(rect),
+                    Some("Playlist masquée"),
+                ),
+                persist: None,
+                close_panel: true,
+                would_hide: false,
+            };
+        }
+        let cap = self.playlist_shown_cap(ctx.work);
+        let shown = if cap >= MUSIC_PLAYLIST_MIN_H {
+            desired.clamp(MUSIC_PLAYLIST_MIN_H, cap)
+        } else {
+            desired.clamp(MUSIC_PLAYLIST_PREVIEW_MIN_H.min(cap), cap)
+        };
+        let rect = rect_for_playlist_height(drag.start_rect, shown, ctx.work);
+        self.playlist_shown_h = rect.h - MUSIC_SIZE;
+        self.music_rect =
+            Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+        self.settled = false;
+        let persist = if self.playlist_h <= cap + 0.5
+            && shown >= MUSIC_PLAYLIST_MIN_H
+            && (shown - self.playlist_h).abs() >= 0.5
+        {
+            self.playlist_h = shown;
+            Some(shown)
+        } else {
+            None
+        };
+        PlaylistHeightResult {
+            transition: Transition::act(WindowAction::MusicPlaylist(rect), None),
+            persist,
+            close_panel: false,
+            would_hide: false,
+        }
+    }
+
+    /// Annulation du glisser (Échap pendant le geste,
+    /// annulation système) : retour exact au rectangle de
+    /// départ, préférence inchangée, ni pause ni fermeture
+    /// de panneau — l'interface avale Échap pour ce seul
+    /// niveau, comme l'appui playlist.
+    pub fn cancel_playlist_drag(&mut self, ctx: &WindowContext) -> Transition {
+        let Some(drag) = self.playlist_drag.take() else {
+            return Transition::none();
+        };
+        let rect =
+            rect_for_playlist_height(drag.start_rect, drag.start_shown_h, ctx.work);
+        self.playlist_shown_h = rect.h - MUSIC_SIZE;
+        self.music_rect =
+            Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+        self.settled = false;
+        Transition::act(WindowAction::MusicPlaylist(rect), None)
+    }
+
+    /// Hauteur explicite (curseur accessible Narrator,
+    /// valeur du réglage appliquée en direct) : bornée
+    /// [200, 2000], persistée telle quelle même si l'écran
+    /// actuel l'affiche plus courte, fenêtre dépliée
+    /// redimensionnée avec le même ancrage que le glisser.
+    pub fn set_playlist_height(
+        &mut self,
+        requested: f32,
+        ctx: &WindowContext,
+    ) -> PlaylistHeightResult {
+        let height = playlist_height(requested);
+        self.playlist_h = height;
+        self.playlist_drag = None;
+        if !self.active || self.mini || !self.playlist_expanded {
+            return PlaylistHeightResult {
+                persist: Some(height),
+                ..PlaylistHeightResult::none()
+            };
+        }
+        let start = self.expanded_start_rect(ctx);
+        let shown = displayed_playlist_height(height, sanitize_work(ctx.work).h);
+        let rect = rect_for_playlist_height(start, shown, ctx.work);
+        self.playlist_shown_h = rect.h - MUSIC_SIZE;
+        self.music_rect =
+            Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+        self.settled = false;
+        PlaylistHeightResult {
+            transition: Transition::act(WindowAction::MusicPlaylist(rect), None),
+            persist: Some(height),
+            close_panel: false,
+            would_hide: false,
+        }
+    }
+
+    /// Double-clic sur la prise (ou action par défaut du
+    /// curseur accessible) : retour à la hauteur IINA de
+    /// départ, 300, persistée.
+    pub fn reset_playlist_height(
+        &mut self,
+        ctx: &WindowContext,
+    ) -> PlaylistHeightResult {
+        self.set_playlist_height(MUSIC_PLAYLIST_H, ctx)
+    }
+
     /// Fermeture du média (Fermer, Arrêter, erreur, playlist
     /// vidée) : retour accueil, aucun état musique/mini ne
-    /// survit pour piéger l'ouverture suivante.
+    /// survit pour piéger l'ouverture suivante. Seule la
+    /// hauteur préférée de la liste survit : c'est un
+    /// réglage, pas un état de présentation.
     pub fn on_close(&mut self) -> Transition {
+        let playlist_h = self.playlist_h;
         *self = Self::default();
+        self.playlist_h = playlist_h;
+        self.playlist_shown_h = playlist_h;
         Transition::act(WindowAction::Welcome, None)
     }
 
@@ -805,6 +1292,7 @@ impl MusicMode {
                 self.origin = None;
                 self.pending = false;
                 self.playlist_expanded = false;
+                self.playlist_drag = None;
                 self.saved = None;
                 return Transition::act(
                     WindowAction::None,
@@ -879,6 +1367,9 @@ impl MusicMode {
                 // carré mémorisé est son haut (pochette).
                 self.settled = true;
                 let current = ctx.current.sanitized();
+                self.playlist_shown_h = (current.h - MUSIC_SIZE)
+                    .round()
+                    .clamp(0.0, MUSIC_PLAYLIST_MAX_H);
                 self.music_rect =
                     Some(WindowRect::new(current.x, current.y, MUSIC_SIZE, MUSIC_SIZE));
             } else if !self.playlist_expanded && ctx.current.is_square_music() {
@@ -886,7 +1377,7 @@ impl MusicMode {
                 // que mini et retour partent du bon endroit.
                 self.settled = true;
                 self.music_rect = Some(ctx.current.sanitized());
-            } else if self.settled {
+            } else if self.settled && self.playlist_drag.is_none() {
                 // Taille changée de l'extérieur alors que la
                 // présentation était posée (redimensionnable
                 // coupé, donc geste système) : recadrer une
@@ -894,7 +1385,8 @@ impl MusicMode {
                 self.settled = false;
                 let square = self.music_rect.unwrap_or_else(|| music_rect(ctx.work));
                 if self.playlist_expanded {
-                    let rect = expanded_rect(square, ctx.work);
+                    let rect = expanded_rect(square, ctx.work, self.playlist_h);
+                    self.playlist_shown_h = rect.h - MUSIC_SIZE;
                     self.music_rect =
                         Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
                     return Transition::act(WindowAction::MusicPlaylist(rect), None);
@@ -1421,8 +1913,314 @@ mod tests {
         // Écran bas : hauteur bornée à la zone, jamais hors écran.
         assert_eq!(open.h, 520.0);
         assert!(open.y >= 0.0 && open.y + open.h <= 520.0);
-        assert_eq!(expanded_height(1040.0), 600.0);
-        assert_eq!(expanded_height(520.0), 520.0);
-        assert_eq!(expanded_height(f32::NAN), 600.0);
+        assert_eq!(expanded_height(1040.0, 300.0), 600.0);
+        assert_eq!(expanded_height(520.0, 300.0), 520.0);
+        assert_eq!(expanded_height(f32::NAN, 300.0), 600.0);
+        assert_eq!(expanded_height(1040.0, 450.0), 750.0);
+        assert_eq!(expanded_height(1040.0, 5000.0), 1040.0);
+    }
+
+    /// Musique dépliée au défaut, ancrée bas-droite :
+    /// carré (1604,724), dépliée (1604,424,300,600).
+    fn expanded_music() -> (MusicMode, WindowRect) {
+        let mut music = MusicMode::new();
+        let rect = square(music.toggle_manual(true, false, &ctx(FILM)));
+        let open = expanded(music.sync_playlist(true, &ctx(rect)));
+        (music, open)
+    }
+
+    #[test]
+    fn hauteur_playlist_bornes_et_assainissement() {
+        assert_eq!(playlist_height(300.0), 300.0);
+        assert_eq!(playlist_height(50.0), 200.0);
+        assert_eq!(playlist_height(5000.0), 2000.0);
+        assert_eq!(playlist_height(f32::NAN), 300.0);
+        assert_eq!(playlist_height(f32::INFINITY), 300.0);
+        assert_eq!(displayed_playlist_height(450.0, 1040.0), 450.0);
+        assert_eq!(displayed_playlist_height(450.0, 520.0), 220.0);
+        assert_eq!(displayed_playlist_height(450.0, f32::NAN), 450.0);
+    }
+
+    #[test]
+    fn glisser_bas_grandit_ancrage_bas_puis_persiste() {
+        let (mut music, open) = expanded_music();
+        assert_eq!((open.x, open.y, open.h), (1604.0, 424.0, 600.0));
+        assert!(music.begin_playlist_drag(&ctx(open)));
+        // Tirer de 140 vers le bas : le bas resterait sous
+        // l'écran, donc il s'ancre au bas de la zone (1040)
+        // et le haut monte de 124 seulement (600+140=740,
+        // 1040-740=300). Aperçu sans persistance.
+        let preview = music.drag_playlist_to(140.0, &ctx(open));
+        let rect = expanded(preview.transition);
+        assert_eq!((rect.y, rect.h), (300.0, 740.0));
+        assert_eq!(rect.y + rect.h, WORK.h);
+        assert_eq!(preview.persist, None);
+        assert!(!preview.would_hide);
+        assert_eq!(music.playlist_shown_height(), 440.0);
+        assert_eq!(music.playlist_height(), 300.0);
+        // Relâcher au même point : 440 devient la préférence.
+        // Le delta interface est mesuré depuis la fenêtre
+        // montée (origine 300 au lieu de 424) : 264 en
+        // coordonnées fenêtre = 140 écran, correction du
+        // modèle, pas de gonflement.
+        let end = music.end_playlist_drag(264.0, &ctx(rect));
+        let rect = expanded(end.transition);
+        assert_eq!((rect.y, rect.h), (300.0, 740.0));
+        assert_eq!(end.persist, Some(440.0));
+        assert_eq!(music.playlist_height(), 440.0);
+        assert!(!music.playlist_dragging());
+        // Replier puis redéplier : hauteur restaurée.
+        let closed = square(music.sync_playlist(false, &ctx(rect)));
+        let reopened = expanded(music.sync_playlist(true, &ctx(closed)));
+        assert_eq!(reopened.h, 740.0);
+        assert_eq!(reopened.y, closed.y);
+        assert_eq!(reopened.y + reopened.h, WORK.h);
+    }
+
+    #[test]
+    fn glisser_haut_fixe_quand_place_en_bas() {
+        let (mut music, open) = expanded_music();
+        // Dépliée déplacée en haut d'écran : tirer grandit
+        // vers le bas, pochette immobile.
+        let moved = WindowRect::new(100.0, 50.0, 300.0, 600.0);
+        assert_eq!(music.poll(&ctx(open)).action, WindowAction::None);
+        assert_eq!(music.poll(&ctx(moved)).action, WindowAction::None);
+        assert!(music.begin_playlist_drag(&ctx(moved)));
+        let end = music.end_playlist_drag(100.0, &ctx(moved));
+        let rect = expanded(end.transition);
+        assert_eq!((rect.x, rect.y, rect.h), (100.0, 50.0, 700.0));
+        assert_eq!(end.persist, Some(400.0));
+        // Réduire depuis là : haut toujours fixe.
+        assert!(music.begin_playlist_drag(&ctx(rect)));
+        let end = music.end_playlist_drag(-150.0, &ctx(rect));
+        let rect = expanded(end.transition);
+        assert_eq!((rect.y, rect.h), (50.0, 550.0));
+        assert_eq!(end.persist, Some(250.0));
+    }
+
+    #[test]
+    fn glisser_plafond_zone_travail() {
+        let (mut music, open) = expanded_music();
+        assert!(music.begin_playlist_drag(&ctx(open)));
+        let end = music.end_playlist_drag(10_000.0, &ctx(open));
+        let rect = expanded(end.transition);
+        // Toute la zone de travail, jamais au-delà.
+        assert_eq!((rect.y, rect.h), (0.0, WORK.h));
+        assert_eq!(end.persist, Some(WORK.h - MUSIC_SIZE));
+    }
+
+    #[test]
+    fn glisser_sous_200_masque_et_garde_preference() {
+        let (mut music, open) = expanded_music();
+        music.set_playlist_height_pref(380.0);
+        // Préférence 380 mais affichage encore 300 : le
+        // geste part de l'affiché, le masquage garde 380.
+        assert!(music.begin_playlist_drag(&ctx(open)));
+        let preview = music.drag_playlist_to(-120.0, &ctx(open));
+        assert!(preview.would_hide);
+        let rect = expanded(preview.transition);
+        // Aperçu plancher 180 visé (300-120), haut fixe.
+        assert_eq!((rect.y, rect.h), (open.y, 480.0));
+        assert_eq!(preview.persist, None);
+        let end = music.end_playlist_drag(-120.0, &ctx(rect));
+        let closed = square(end.transition);
+        assert_eq!((closed.x, closed.y, closed.h), (open.x, open.y, 300.0));
+        assert!(end.close_panel);
+        assert_eq!(end.persist, None);
+        assert!(!music.playlist_expanded());
+        assert_eq!(music.playlist_height(), 380.0);
+        // Réouverture : la préférence gardée revient.
+        let reopened = expanded(music.sync_playlist(true, &ctx(closed)));
+        assert_eq!(reopened.h, 680.0);
+    }
+
+    #[test]
+    fn glisser_sous_200_puis_remonter_ne_masque_pas() {
+        let (mut music, open) = expanded_music();
+        assert!(music.begin_playlist_drag(&ctx(open)));
+        let preview = music.drag_playlist_to(-150.0, &ctx(open));
+        assert!(preview.would_hide);
+        // Plancher d'aperçu 160 : la liste ne s'écrase pas.
+        assert_eq!(expanded(preview.transition).h, 460.0);
+        let preview = music.drag_playlist_to(-50.0, &ctx(open));
+        assert!(!preview.would_hide);
+        let end = music.end_playlist_drag(-50.0, &ctx(open));
+        assert!(!end.close_panel);
+        assert_eq!(end.persist, Some(250.0));
+        assert!(music.playlist_expanded());
+    }
+
+    #[test]
+    fn echap_annule_le_glisser_sans_persister() {
+        let (mut music, open) = expanded_music();
+        assert!(music.begin_playlist_drag(&ctx(open)));
+        let preview = music.drag_playlist_to(140.0, &ctx(open));
+        let rect = expanded(preview.transition);
+        let back = expanded(music.cancel_playlist_drag(&ctx(rect)));
+        assert_eq!(back, open);
+        assert_eq!(music.playlist_height(), 300.0);
+        assert_eq!(music.playlist_shown_height(), 300.0);
+        assert!(music.playlist_expanded());
+        // Relâchement après Échap : aucun geste fantôme.
+        let end = music.end_playlist_drag(140.0, &ctx(open));
+        assert_eq!(end.transition.action, WindowAction::None);
+        assert_eq!(end.persist, None);
+    }
+
+    #[test]
+    fn clic_simple_sans_deplacement_ne_change_rien() {
+        let (mut music, open) = expanded_music();
+        assert!(music.begin_playlist_drag(&ctx(open)));
+        let end = music.end_playlist_drag(0.0, &ctx(open));
+        assert_eq!(expanded(end.transition), open);
+        assert_eq!(end.persist, None);
+        assert!(!end.close_panel);
+    }
+
+    #[test]
+    fn double_clic_et_curseur_accessible() {
+        let (mut music, open) = expanded_music();
+        // Curseur accessible : valeur absolue bornée.
+        let set = music.set_playlist_height(420.0, &ctx(open));
+        let rect = expanded(set.transition);
+        assert_eq!(rect.h, 720.0);
+        assert_eq!(rect.y + rect.h, WORK.h);
+        assert_eq!(set.persist, Some(420.0));
+        let set = music.set_playlist_height(50.0, &ctx(rect));
+        assert_eq!(expanded(set.transition).h, 500.0);
+        assert_eq!(set.persist, Some(200.0));
+        // Double-clic : retour 300.
+        let reset = music.reset_playlist_height(&ctx(rect));
+        assert_eq!(expanded(reset.transition).h, 600.0);
+        assert_eq!(reset.persist, Some(300.0));
+        assert_eq!(music.playlist_height(), 300.0);
+    }
+
+    #[test]
+    fn hauteur_survit_mini_sortie_et_fermeture() {
+        let (mut music, open) = expanded_music();
+        let set = music.set_playlist_height(440.0, &ctx(open));
+        let rect = expanded(set.transition);
+        // Mini depuis déplié puis retour : même hauteur.
+        music.toggle_mini(&ctx(rect));
+        let back = expanded(music.toggle_mini(&ctx(WindowRect::new(
+            rect.x, rect.y, 300.0, 200.0,
+        ))));
+        assert_eq!(back.h, 740.0);
+        // Sortie musique : retour exact fenêtre principale.
+        let out = music.toggle_manual(true, false, &ctx(back));
+        assert_eq!(out.action, WindowAction::Restore { rect: FILM, maximized: false });
+        assert_eq!(music.playlist_height(), 440.0);
+        // Fermeture média : préférence gardée, état oublié.
+        music.on_close();
+        assert_eq!(music.playlist_height(), 440.0);
+        assert!(!music.is_active() && !music.playlist_expanded());
+    }
+
+    #[test]
+    fn ecran_bas_preference_non_ecrasee() {
+        let mut music = MusicMode::new();
+        music.set_playlist_height_pref(450.0);
+        let rect = square(music.toggle_manual(true, false, &ctx(FILM)));
+        let mut low = ctx(rect);
+        low.work = WindowRect::new(0.0, 0.0, 1280.0, 520.0);
+        let open = expanded(music.sync_playlist(true, &low));
+        // Affichage borné 220, préférence 450 intacte.
+        assert_eq!(open.h, 520.0);
+        assert_eq!(music.playlist_shown_height(), 220.0);
+        assert_eq!(music.playlist_height(), 450.0);
+        // Glisser sur écran bas : session seulement.
+        let mut low_open = ctx(open);
+        low_open.work = low.work;
+        assert!(music.begin_playlist_drag(&low_open));
+        let end = music.end_playlist_drag(-20.0, &low_open);
+        assert_eq!(expanded(end.transition).h, 500.0);
+        assert_eq!(end.persist, None);
+        assert_eq!(music.playlist_height(), 450.0);
+        // Marge vidéo basse suit l'affiché, pas la préférence.
+        assert!((music.playlist_margin_ratio() - 200.0 / 500.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn marge_video_basse_suit_hauteur_affichee() {
+        let (mut music, open) = expanded_music();
+        assert!((music.playlist_margin_ratio() - 0.5).abs() < 0.001);
+        let set = music.set_playlist_height(740.0, &ctx(open));
+        expanded(set.transition);
+        // 740/1040 : au-delà de l'ancien plafond 0,5, la
+        // pochette reste dans le carré du haut.
+        assert!((music.playlist_margin_ratio() - 740.0 / 1040.0).abs() < 0.001);
+        let rect = WindowRect::new(open.x, 0.0, 300.0, 1040.0);
+        square(music.sync_playlist(false, &ctx(rect)));
+        assert_eq!(music.playlist_margin_ratio(), 0.0);
+    }
+
+    #[test]
+    fn glisser_ancrage_bas_continu_aller_retour() {
+        // Franchissement de la limite écran dans les deux
+        // sens pendant le même geste : aucun saut, retour
+        // exact au rectangle de départ en revenant au delta 0.
+        let (mut music, open) = expanded_music();
+        assert!(music.begin_playlist_drag(&ctx(open)));
+        let grown = expanded(music.drag_playlist_to(140.0, &ctx(open)).transition);
+        assert_eq!((grown.y, grown.h), (300.0, 740.0));
+        // Delta fenêtre corrigé de l'origine montée (424->300).
+        let back = expanded(music.drag_playlist_to(124.0, &ctx(grown)).transition);
+        assert_eq!(back, open);
+        // Origine revenue à sa place : delta fenêtre 0.
+        let end = music.end_playlist_drag(0.0, &ctx(back));
+        assert_eq!(expanded(end.transition), open);
+        assert_eq!(end.persist, None);
+    }
+
+    #[test]
+    fn echap_apres_seuil_masquage_restaure_tout() {
+        let (mut music, open) = expanded_music();
+        assert!(music.begin_playlist_drag(&ctx(open)));
+        let preview = music.drag_playlist_to(-150.0, &ctx(open));
+        assert!(preview.would_hide);
+        let rect = expanded(preview.transition);
+        let back = expanded(music.cancel_playlist_drag(&ctx(rect)));
+        assert_eq!(back, open);
+        assert!(music.playlist_expanded());
+        assert_eq!(music.playlist_height(), 300.0);
+        assert_eq!(music.playlist_shown_height(), 300.0);
+    }
+
+    #[test]
+    fn ecran_bas_agrandir_sous_200_ne_masque_pas() {
+        // Liste affichée 150 par l'écran, préférence 300 :
+        // agrandir (ou cliquer) ne masque jamais, seul un
+        // rétrécissement volontaire sous le seuil masque.
+        let mut music = MusicMode::new();
+        let rect = square(music.toggle_manual(true, false, &ctx(FILM)));
+        let mut low = ctx(rect);
+        low.work = WindowRect::new(0.0, 0.0, 1280.0, 450.0);
+        let open = expanded(music.sync_playlist(true, &low));
+        assert_eq!(open.h, 450.0);
+        let mut low_open = ctx(open);
+        low_open.work = low.work;
+        assert!(music.begin_playlist_drag(&low_open));
+        let end = music.end_playlist_drag(30.0, &low_open);
+        assert!(!end.close_panel);
+        assert!(music.playlist_expanded());
+        assert_eq!(music.playlist_height(), 300.0);
+    }
+
+    #[test]
+    fn glisser_refuse_hors_depliee_et_reconciliation_figee() {
+        let mut music = MusicMode::new();
+        let rect = square(music.toggle_manual(true, false, &ctx(FILM)));
+        // Carré replié : pas de prise.
+        assert!(!music.begin_playlist_drag(&ctx(rect)));
+        let open = expanded(music.sync_playlist(true, &ctx(rect)));
+        assert!(music.begin_playlist_drag(&ctx(open)));
+        // Réconciliation pendant le geste : inerte.
+        assert_eq!(music.sync_playlist(false, &ctx(open)).action, WindowAction::None);
+        assert!(music.playlist_expanded());
+        // Delta aberrant à la fin : retour départ, rien persisté.
+        let end = music.end_playlist_drag(f32::NAN, &ctx(open));
+        assert_eq!(expanded(end.transition), open);
+        assert_eq!(end.persist, None);
     }
 }

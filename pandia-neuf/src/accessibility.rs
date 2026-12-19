@@ -86,6 +86,9 @@ mod tests {
             "accessible-item-selectable: root.playlist-mode;",
             "accessible-label: root.lang-en ? \"Sidebar width\"",
             "root.sidebar-set-width(root.sidebar-w + 10)",
+            // Prise bas playlist musique : curseur nommé.
+            "accessible-label: root.lang-en ? \"Music playlist height\"",
+            "root.music-list-set-height(root.music-list-h + 10)",
             // Modales : champs nommés, unités radio, boutons.
             "accessible-role: text-input;",
             "accessible-role: radio-group;",
@@ -139,6 +142,7 @@ mod tests {
             "app.set_pos_secs(pos_secs);",
             "app.set_dur_secs(dur_secs);",
             "app.on_sidebar_set_width(move |width| {",
+            "app.on_music_list_set_height(move |height| {",
         ] {
             assert!(MAIN.contains(needle), "alimentation Rust absente : {needle}");
         }

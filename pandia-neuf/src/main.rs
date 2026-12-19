@@ -1348,7 +1348,7 @@ fn apply_music_transition(
         WindowAction::LeaveFullscreen => app.window().set_fullscreen(false),
         WindowAction::LeaveMaximized => app.window().set_maximized(false),
     }
-    let (active, mini, spec, always_on_top, playlist_expanded) = {
+    let (active, mini, spec, always_on_top, playlist_expanded, shown_h, pref_h) = {
         let music = music.borrow();
         (
             music.is_active(),
@@ -1356,6 +1356,8 @@ fn apply_music_transition(
             music.window_spec(),
             music.effective_always_on_top(user_always_on_top),
             music.playlist_expanded(),
+            music.playlist_shown_height(),
+            music.playlist_height(),
         )
     };
     // Contraintes de la présentation obtenue : carré
@@ -1364,11 +1366,13 @@ fn apply_music_transition(
     // libre (un minimum imposé casserait le retour exact
     // d'une petite fenêtre d'avant).
     if active && !mini && spec.mode == pandia_neuf::install::WindowMode::Music {
-        // Carré 300×300 figé, ou dépliée 300×600 playlist
-        // comprise (hauteur bornée par la zone de travail,
-        // cahier §8) : figée aussi, la liste défile dedans.
+        // Carré 300×300 figé, ou dépliée à la hauteur de
+        // liste affichée (tirée par le bord bas, aperçu de
+        // glisser compris, cahier §8) : figée aussi à cette
+        // hauteur exacte, sinon le système ramènerait
+        // l'aperçu à la hauteur préférée en plein geste.
         let music_h = if playlist_expanded {
-            pandia_neuf::music_mode::expanded_height(work_rect(app).h)
+            pandia_neuf::music_mode::MUSIC_SIZE + shown_h.max(0.0)
         } else {
             spec.min_h
         };
@@ -1385,6 +1389,9 @@ fn apply_music_transition(
     set_always_on_top(app, always_on_top);
     app.set_music_mode(active);
     app.set_mini_mode(mini);
+    // Curseur accessible de la prise basse : toujours la
+    // hauteur préférée du modèle, jamais une copie figée.
+    app.set_music_list_h(pref_h);
     if let Some(notice) = transition.notice {
         app.set_notice(notice.into());
     }
@@ -2377,6 +2384,58 @@ fn persist_sidebar_width(app: &App, prefs: &Rc<RefCell<Preferences>>, width: f32
         f.set_number(width as f64);
     }
     save_prefs(prefs);
+}
+
+/// Persiste une hauteur de playlist musique issue du
+/// glisser, du double-clic ou du curseur accessible :
+/// réglage `interface.music_playlist_height`, affichage du
+/// curseur accessible immédiat, écriture disque une seule
+/// fois par geste et seulement si la valeur change.
+fn persist_music_playlist_height(
+    app: &App,
+    prefs: &Rc<RefCell<Preferences>>,
+    height: f32,
+) {
+    let height = pandia_neuf::music_mode::playlist_height(height);
+    app.set_music_list_h(height);
+    let current = pref_num(&prefs.borrow(), "interface.music_playlist_height", 300.0);
+    if (current - height as f64).abs() < 0.5 {
+        return;
+    }
+    if let Some(f) = prefs.borrow_mut().field_mut("interface.music_playlist_height") {
+        f.set_number(height as f64);
+    }
+    save_prefs(prefs);
+}
+
+/// Applique le résultat d'un geste de hauteur playlist
+/// (music_mode.rs) : masquage automatique = panneau fermé
+/// d'abord (sinon la réconciliation de la minuterie
+/// rouvrirait la liste), persistance si le geste change la
+/// préférence, transition fenêtre, signal « relâcher
+/// masquerait » sur la prise. Aucun emprunt ne traverse un
+/// appel interface : le résultat est possédé.
+#[allow(clippy::too_many_arguments)]
+fn apply_music_list_result(
+    app: &App,
+    music: &Rc<RefCell<pandia_neuf::music_mode::MusicMode>>,
+    prefs: &Rc<RefCell<Preferences>>,
+    result: pandia_neuf::music_mode::PlaylistHeightResult,
+    user_always_on_top: bool,
+    lock: &Rc<std::cell::Cell<pandia_neuf::aspect_lock::AspectLock>>,
+) {
+    app.set_music_list_would_hide(result.would_hide);
+    if result.close_panel {
+        app.set_panel(0);
+    }
+    if let Some(height) = result.persist {
+        persist_music_playlist_height(app, prefs, height);
+    }
+    if result.transition.action != pandia_neuf::music_mode::WindowAction::None
+        || result.transition.notice.is_some()
+    {
+        apply_music_transition(app, music, result.transition, user_always_on_top, lock);
+    }
 }
 
 /// Applique un choix Audio > Périphérique de sortie :
@@ -3462,6 +3521,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.set_volume(settings.volume as f32);
     apply_preferences(&app,&prefs,&player,&osc_delay_ms,&shortcuts);
+    // Hauteur playlist musique restaurée du réglage
+    // persisté : le premier dépliage la retrouve, le
+    // curseur accessible l'annonce.
+    {
+        let pref_h = pref_num(&prefs.borrow(), "interface.music_playlist_height", 300.0) as f32;
+        music_mode.borrow_mut().set_playlist_height_pref(pref_h);
+        app.set_music_list_h(music_mode.borrow().playlist_height());
+    }
     // Notice de relecture des filtres enregistrés (lignes
     // rejetées, en-tête inconnu…) : affichée une fois,
     // après l'éventuelle notice libmpv qu'elle complète au
@@ -4196,12 +4263,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             // Playlist musique dépliée (cahier §8) :
+            // hauteur préférée relue du réglage (édition dans
+            // les Réglages prise en compte au prochain
+            // dépliage, jamais en plein glisser), puis
             // réconciliation panneau playlist ouvert/fermé
-            // avec la géométrie 300×600 / 300×300, tous
-            // chemins confondus (menu, raccourci, Échap,
-            // croix) ; le bouton zone basse synchronise en
-            // plus immédiatement au geste.
+            // avec la géométrie dépliée/carré, tous chemins
+            // confondus (menu, raccourci, Échap, croix) ; le
+            // bouton zone basse synchronise en plus
+            // immédiatement au geste.
             {
+                let pref_h = pref_num(
+                    &prefs_timer.borrow(),
+                    "interface.music_playlist_height",
+                    300.0,
+                ) as f32;
+                music_timer.borrow_mut().set_playlist_height_pref(pref_h);
                 let ctx = window_context(&app);
                 let transition = music_timer
                     .borrow_mut()
@@ -4214,20 +4290,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             // Pochette/film dans le carré du haut quand la
             // liste est dépliée : marge basse libmpv égale à
-            // la part playlist de la fenêtre, remise à zéro
-            // dès le repli ou la sortie musique. Écriture au
+            // la part playlist affichée de la fenêtre
+            // (hauteur tirée et aperçu compris, au-delà de
+            // l'ancien plafond moitié), remise à zéro dès le
+            // repli ou la sortie musique. Écriture au
             // changement seulement, aucun emprunt vivant.
             {
-                let expanded = music_timer.borrow().playlist_expanded()
-                    && music_timer.borrow().is_active()
-                    && !music_timer.borrow().is_mini();
-                let desired = if expanded {
-                    let h = pandia_neuf::music_mode::expanded_height(
-                        work_rect(&app).h) as f64;
-                    ((h - 300.0) / h).clamp(0.0, 0.5)
-                } else {
-                    0.0
-                };
+                let desired = music_timer.borrow().playlist_margin_ratio() as f64;
                 if (desired - music_margin_applied).abs() > 0.001 {
                     if let Some(m) = player_timer.borrow().as_ref() {
                         m.set_double("video-margin-ratio-bottom", desired);
@@ -5639,7 +5708,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_panel(if app.get_panel()==1 {0} else {1});
                     app.set_panel_tab(0);
                     // En musique, déplier/replier tout de suite
-                    // au geste (300×600 / carré, cahier §8) ;
+                    // au geste (hauteur préférée / carré, §8) ;
                     // la minuterie réconcilie les autres chemins.
                     let ctx = window_context(&app);
                     let transition = music_tool
@@ -5800,6 +5869,101 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 app.set_sidebar_w(width);
             }
+        });
+    }
+    {
+        // Glisser du bord bas de la playlist musique
+        // dépliée façon IINA (cahier §8) : logique pure
+        // music_mode.rs (bornes 200–zone de travail, ancrage
+        // bas, masquage auto sous 200 au relâchement,
+        // préférence gardée). Aperçu en direct à moved sans
+        // écrire le disque, persistance à ended seulement,
+        // restauration sans persister si Échap/annulation.
+        // Double-clic = retour 300, curseur accessible =
+        // même hauteur absolue. Sélection et lecture de la
+        // liste ne sont jamais touchées par le geste.
+        let weak = app.as_weak();
+        let music_drag = music_mode.clone();
+        app.on_music_list_drag_started(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let ctx = window_context(&app);
+            music_drag.borrow_mut().begin_playlist_drag(&ctx);
+        });
+        let weak = app.as_weak();
+        let music_drag = music_mode.clone();
+        let prefs_drag = prefs.clone();
+        let always_on_top_drag = always_on_top.clone();
+        let aspect_lock_drag = aspect_lock.clone();
+        app.on_music_list_drag_moved(move |delta| {
+            let Some(app) = weak.upgrade() else { return };
+            let ctx = window_context(&app);
+            let result = music_drag.borrow_mut().drag_playlist_to(delta, &ctx);
+            apply_music_list_result(
+                &app, &music_drag, &prefs_drag, result,
+                always_on_top_drag.get(), &aspect_lock_drag);
+        });
+        let weak = app.as_weak();
+        let music_drag = music_mode.clone();
+        let prefs_drag = prefs.clone();
+        let always_on_top_drag = always_on_top.clone();
+        let aspect_lock_drag = aspect_lock.clone();
+        let refresh = refresh_panel.clone();
+        app.on_music_list_drag_ended(move |delta| {
+            let Some(app) = weak.upgrade() else { return };
+            let ctx = window_context(&app);
+            let result = music_drag.borrow_mut().end_playlist_drag(delta, &ctx);
+            let changed = result.persist.is_some() || result.close_panel;
+            apply_music_list_result(
+                &app, &music_drag, &prefs_drag, result,
+                always_on_top_drag.get(), &aspect_lock_drag);
+            if changed { refresh(); }
+        });
+        let weak = app.as_weak();
+        let music_drag = music_mode.clone();
+        let always_on_top_drag = always_on_top.clone();
+        let aspect_lock_drag = aspect_lock.clone();
+        app.on_music_list_drag_cancelled(move || {
+            let Some(app) = weak.upgrade() else { return };
+            app.set_music_list_would_hide(false);
+            let ctx = window_context(&app);
+            let transition = music_drag.borrow_mut().cancel_playlist_drag(&ctx);
+            if transition.action != pandia_neuf::music_mode::WindowAction::None {
+                apply_music_transition(
+                    &app, &music_drag, transition,
+                    always_on_top_drag.get(), &aspect_lock_drag);
+            }
+        });
+        let weak = app.as_weak();
+        let music_drag = music_mode.clone();
+        let prefs_drag = prefs.clone();
+        let always_on_top_drag = always_on_top.clone();
+        let aspect_lock_drag = aspect_lock.clone();
+        let refresh = refresh_panel.clone();
+        app.on_music_list_reset(move || {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_panel() != 1 { return; }
+            let ctx = window_context(&app);
+            let result = music_drag.borrow_mut().reset_playlist_height(&ctx);
+            apply_music_list_result(
+                &app, &music_drag, &prefs_drag, result,
+                always_on_top_drag.get(), &aspect_lock_drag);
+            refresh();
+        });
+        let weak = app.as_weak();
+        let music_drag = music_mode.clone();
+        let prefs_drag = prefs.clone();
+        let always_on_top_drag = always_on_top.clone();
+        let aspect_lock_drag = aspect_lock.clone();
+        let refresh = refresh_panel.clone();
+        app.on_music_list_set_height(move |height| {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_panel() != 1 || !height.is_finite() { return; }
+            let ctx = window_context(&app);
+            let result = music_drag.borrow_mut().set_playlist_height(height, &ctx);
+            apply_music_list_result(
+                &app, &music_drag, &prefs_drag, result,
+                always_on_top_drag.get(), &aspect_lock_drag);
+            refresh();
         });
     }
     {
@@ -11002,6 +11166,15 @@ mod tests {
             ".sync_playlist(false, &ctx)",
             "video-margin-ratio-bottom",
             "WindowAction::MusicPlaylist(rect)",
+            // Hauteur playlist tirée : geste, persistance,
+            // masquage panneau fermé d'abord, marge affichée.
+            ".begin_playlist_drag(&ctx)",
+            ".drag_playlist_to(delta, &ctx)",
+            ".end_playlist_drag(delta, &ctx)",
+            ".cancel_playlist_drag(&ctx)",
+            "interface.music_playlist_height",
+            "app.set_panel(0);",
+            "playlist_margin_ratio()",
         ] {
             assert!(main.contains(requis),
                     "branchement musique absent : {requis}");
@@ -11023,13 +11196,22 @@ mod tests {
             "opacity: root.music-mode && !root.music-controls-shown ? 1 : 0;",
             "border-radius: root.music-mode ? 18px * root.k : 0px;",
             "root.tool-clicked(\"music-return\")",
-            // Liste dépliée hauteur 300 sous le carré,
+            // Liste dépliée sous le carré à hauteur tirée,
             // en-tête/onglets masqués, prise sidebar inerte.
             "property <bool> music-expanded: root.music-mode",
-            "300px * root.k + (1 - root.music-list-slide) * 300px * root.k",
+            "max(0px, parent.height - 300px * root.k)",
             "height: root.music-expanded",
             "property <float> music-list-slide: 0;",
-            "animate music-list-slide { duration: root.sidebar-dur; easing: ease-in; }",
+            "animate music-list-slide { duration: root.music-list-dur; easing: ease-in; }",
+            // Prise bas hauteur playlist : glisser, double-
+            // clic, curseur accessible, Échap annule.
+            "callback music-list-drag-started();",
+            "callback music-list-drag-ended(float);",
+            "callback music-list-reset();",
+            "callback music-list-set-height(float);",
+            "mouse-cursor: ns-resize;",
+            "root.music-list-would-hide ? #ff5a76 : #3b9bff",
+            "enabled: root.music-expanded && root.panel == 1;",
             "enabled: root.panel != 0 && !root.music-expanded;",
         ] {
             assert!(ui.contains(requis),

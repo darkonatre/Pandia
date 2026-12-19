@@ -200,13 +200,16 @@ mod tests {
         for line in UI.lines() {
             let line = line.trim();
             if line.starts_with("property <duration>") {
-                // sidebar-x-dur dérive de sidebar-dur (déjà
-                // coupable) et tombe à 0 pendant le glisser du
-                // bord : coupable par chaîne, pas littérale.
+                // sidebar-x-dur et music-list-*-dur dérivent
+                // de durées déjà coupables et tombent à 0
+                // pendant leur glisser : coupables par chaîne,
+                // pas littérales.
                 assert!(
                     (line.contains("root.animations-enabled ?")
                         && line.contains(": 0ms;"))
-                        || line == "property <duration> sidebar-x-dur: root.sidebar-dragging || root.music-expanded || root.sidebar-side-switch ? 0ms : root.sidebar-dur;",
+                        || line == "property <duration> sidebar-x-dur: root.sidebar-dragging || root.music-expanded || root.sidebar-side-switch ? 0ms : root.sidebar-dur;"
+                        || line == "property <duration> music-list-dur: root.music-list-dragging ? 0ms : root.sidebar-dur;"
+                        || line == "property <duration> music-list-edge-dur: root.music-list-dragging ? 0ms : root.controls-dur;",
                     "durée non coupable : {line}"
                 );
                 named.push(line.to_string());
@@ -221,7 +224,7 @@ mod tests {
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 7, "durées UI : {named:?}"); // + défilement titre musique 6 s
+        assert_eq!(named.len(), 9, "durées UI : {named:?}"); // + titre musique 6 s, glisser hauteur liste
         // Aucun `animate` en durée littérale : tous passent par
         // une propriété *-dur coupable. Exceptions 0 ms : l'OSD
         // asymétrique relevé (entrée immédiate, sortie 500 ms

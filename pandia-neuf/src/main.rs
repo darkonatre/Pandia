@@ -1470,52 +1470,115 @@ fn playlist_paths(pl: &Playlist) -> Vec<String> {
         .collect()
 }
 
+/// Cette lettre de lecteur est-elle un partage réseau
+/// mappé (NAS monté en `Z:`) ? Windows :
+/// `GetDriveTypeW` + verdict conservateur
+/// `drive_type_is_network`, appel local
+/// sans trafic réseau, résultat caché 30 s par lettre
+/// (un mappage peut apparaître/disparaître en session).
+/// Hors Windows : jamais, les UNC restent reconnus par
+/// leur forme.
+fn drive_is_remote(letter: char) -> bool {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static CACHE: RefCell<HashMap<char, (bool, std::time::Instant)>> =
+            RefCell::new(HashMap::new());
+    }
+    let now = std::time::Instant::now();
+    if let Some(remote) = CACHE.with(|cache| {
+        cache.borrow().get(&letter).and_then(|(remote, at)| {
+            (now.duration_since(*at)
+                < std::time::Duration::from_secs(30))
+                .then_some(*remote)
+        })
+    }) {
+        return remote;
+    }
+    #[cfg(windows)]
+    let remote = {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetDriveTypeW(root: *const u16) -> u32;
+        }
+        let root: Vec<u16> = format!("{letter}:\\")
+            .encode_utf16().chain(std::iter::once(0)).collect();
+        // Verdict conservateur pur : distant, inconnu ou
+        // sans racine (lettre mappée déconnectée) partent
+        // en arrière-plan, jamais sur le thread interface.
+        pandia_neuf::launch::drive_type_is_network(
+            unsafe { GetDriveTypeW(root.as_ptr()) })
+    };
+    #[cfg(not(windows))]
+    let remote = false;
+    CACHE.with(|cache| {
+        cache.borrow_mut().insert(letter, (remote, now));
+    });
+    remote
+}
+
 /// Revérifie les entrées déjà grisées à l'affichage :
 /// fichier restauré = dégrisé sans attendre le clic.
 /// Budgets séparés et curseurs tournants (plan pur
 /// `plan_missing_recheck`) : 100 locaux max par affichage
 /// mais en rotation, donc une playlist de 500 absents est
 /// entièrement revérifiée en quelques affichages au lieu
-/// de toujours re-contrôler les 100 premiers. Les UNC
-/// (NAS muet = blocage long) partent sur un thread
-/// d'arrière-plan borné (8 en vol max, dédoublonnés),
-/// résultats appliqués au prochain affichage par chemin —
-/// jamais d'attente sur le thread interface. Une
-/// disparition depuis l'ajout reste détectée au clic et
-/// au suivant/précédent, qui revérifient toujours. Une
+/// de toujours re-contrôler les 100 premiers. Les chemins
+/// réseau (UNC ou lettre mappée sur un NAS, serveur muet
+/// = blocage long) partent sur des threads d'arrière-plan
+/// bornés par la garde pure `NetworkRecheckGate` : 8 en
+/// vol max dédoublonnés, timeout 10 s libérant les slots
+/// (thread pendu compté zombie, plafond 16 avant de
+/// fermer les lancements), refroidissement 60 s par
+/// chemin expiré, générations pour qu'un résultat tardif
+/// n'écrase jamais un contrôle plus récent. Résultats
+/// appliqués au prochain affichage par chemin — jamais
+/// d'attente sur le thread interface. Une disparition
+/// depuis l'ajout reste détectée au clic et au
+/// suivant/précédent, qui revérifient toujours. Une
 /// adresse réseau n'est jamais absente, une liste
 /// imbriquée grisée reste un repère non lisible.
 fn recheck_missing_flags(pl: &mut Playlist) {
+    use pandia_neuf::launch::{
+        is_network_path, NetworkRecheckGate, NetworkRecheckOutcome,
+    };
     use std::cell::RefCell;
-    use std::collections::HashSet;
     use std::sync::mpsc::{channel, Receiver, Sender};
+    // (chemin, génération, absent, instant du contrôle)
+    type NetworkResult = (String, u64, bool, std::time::Instant);
     thread_local! {
         static CURSORS: RefCell<(usize, usize)> =
             const { RefCell::new((0, 0)) };
-        static UNC_TX: RefCell<Option<Sender<(String, bool, std::time::Instant)>>> =
+        static NETWORK_TX: RefCell<Option<Sender<NetworkResult>>> =
             const { RefCell::new(None) };
-        static UNC_RX: RefCell<Option<Receiver<(String, bool, std::time::Instant)>>> =
+        static NETWORK_RX: RefCell<Option<Receiver<NetworkResult>>> =
             const { RefCell::new(None) };
-        static UNC_IN_FLIGHT: RefCell<HashSet<String>> =
-            RefCell::new(HashSet::new());
+        static NETWORK_GATE: RefCell<NetworkRecheckGate> =
+            RefCell::new(NetworkRecheckGate::default());
     }
-    // Résultats UNC arrivés : appliqués par chemin (l'index
-    // a pu bouger), seulement si l'entrée est toujours là
-    // et toujours grisée — un réimport plus frais gagne.
-    UNC_RX.with(|rx| {
+    let now = std::time::Instant::now();
+    // Résultats réseau arrivés : appliqués par chemin
+    // (l'index a pu bouger), seulement si la génération
+    // est fraîche, l'entrée toujours là et toujours
+    // grisée — un réimport plus frais gagne. Un zombie
+    // revenu tard est jeté sans toucher le slot actuel.
+    NETWORK_RX.with(|rx| {
         let mut rx = rx.borrow_mut();
         if rx.is_none() {
             let (tx, new_rx) = channel();
-            UNC_TX.with(|slot| *slot.borrow_mut() = Some(tx));
+            NETWORK_TX.with(|slot| *slot.borrow_mut() = Some(tx));
             *rx = Some(new_rx);
         }
         if let Some(receiver) = rx.as_ref() {
-            while let Ok((path, missing, checked_at)) =
+            while let Ok((path, generation, missing, checked_at)) =
                 receiver.try_recv()
             {
-                UNC_IN_FLIGHT.with(|set| {
-                    set.borrow_mut().remove(&path);
+                let outcome = NETWORK_GATE.with(|gate| {
+                    gate.borrow_mut().finish(&path, generation)
                 });
+                if outcome != NetworkRecheckOutcome::Fresh {
+                    continue;
+                }
                 // Résultat périmé (affichage rouvert des
                 // heures après le contrôle) : jeté, la
                 // revérification repartira proprement.
@@ -1533,54 +1596,77 @@ fn recheck_missing_flags(pl: &mut Playlist) {
             }
         }
     });
-    // Budget UNC net des contrôles déjà en vol, et
-    // chemins en vol exclus du plan : le curseur ne saute
-    // jamais une entrée qui n'a pas été lancée.
-    let in_flight: HashSet<String> =
-        UNC_IN_FLIGHT.with(|set| set.borrow().clone());
-    let unc_budget = 8usize.saturating_sub(in_flight.len());
-    let entries: Vec<(bool, String)> = pl.items().iter()
+    // Timeout : les slots des contrôles pendus sur un
+    // serveur muet sont libérés avant de planifier.
+    NETWORK_GATE.with(|gate| {
+        gate.borrow_mut().expire(now);
+    });
+    // Budget réseau net des contrôles en vol et des
+    // zombies, chemins bloqués (en vol ou en
+    // refroidissement) exclus du plan : le curseur ne
+    // saute jamais une entrée qui n'a pas été lancée.
+    // Classification réseau d'abord (FFI local par lettre,
+    // caché), hors de tout emprunt de la garde.
+    let mut entries: Vec<(bool, String, bool)> = pl.items().iter()
         .map(|it| {
             let path = it.path.to_string_lossy().into_owned();
-            (it.missing && !in_flight.contains(&path), path)
+            let network = is_network_path(&path, drive_is_remote);
+            (it.missing, path, network)
         })
         .collect();
-    let refs: Vec<(bool, &str)> = entries.iter()
-        .map(|(m, p)| (*m, p.as_str())).collect();
-    let (local_cursor, unc_cursor) = CURSORS.with(|c| *c.borrow());
+    let network_budget = NETWORK_GATE.with(|gate| {
+        let gate = gate.borrow();
+        for entry in &mut entries {
+            if entry.2 && gate.is_blocked(&entry.1, now) {
+                entry.0 = false;
+            }
+        }
+        gate.budget()
+    });
+    let refs: Vec<(bool, &str, bool)> = entries.iter()
+        .map(|(m, p, network)| (*m, p.as_str(), *network)).collect();
+    let (local_cursor, network_cursor) = CURSORS.with(|c| *c.borrow());
     let plan = pandia_neuf::launch::plan_missing_recheck(
-        &refs, local_cursor, unc_cursor, 100, unc_budget);
+        &refs, local_cursor, network_cursor, 100, network_budget);
     CURSORS.with(|c| {
-        *c.borrow_mut() = (plan.next_local_cursor, plan.next_unc_cursor);
+        *c.borrow_mut() =
+            (plan.next_local_cursor, plan.next_network_cursor);
     });
     for i in plan.local {
         let missing = !std::path::Path::new(&entries[i].1).is_file();
         pl.set_missing(i, missing);
     }
-    for i in plan.unc {
+    for i in plan.network {
         let path = entries[i].1.clone();
-        let fresh = UNC_IN_FLIGHT.with(|set| {
-            let mut set = set.borrow_mut();
-            set.len() < 8 && set.insert(path.clone())
+        // Réservation dans la garde, puis spawn hors de
+        // tout emprunt ; spawn raté = annulation propre.
+        let generation = NETWORK_GATE.with(|gate| {
+            gate.borrow_mut().begin(&path, now)
         });
-        if !fresh {
+        let Some(generation) = generation else {
             continue;
-        }
-        let tx = UNC_TX.with(|slot| slot.borrow().clone());
-        if let Some(tx) = tx {
-            let spawned = std::thread::Builder::new()
-                .name("pandia-unc-recheck".into())
+        };
+        let tx = NETWORK_TX.with(|slot| slot.borrow().clone());
+        let spawned = tx.and_then(|tx| {
+            let path = path.clone();
+            std::thread::Builder::new()
+                .name("pandia-network-recheck".into())
                 .spawn(move || {
                     let missing =
                         !std::path::Path::new(&path).is_file();
                     let _ = tx.send((
-                        path, missing, std::time::Instant::now()));
-                });
-            if spawned.is_err() {
-                UNC_IN_FLIGHT.with(|set| {
-                    set.borrow_mut().remove(&entries[i].1);
-                });
-            }
+                        path,
+                        generation,
+                        missing,
+                        std::time::Instant::now(),
+                    ));
+                })
+                .ok()
+        });
+        if spawned.is_none() {
+            NETWORK_GATE.with(|gate| {
+                gate.borrow_mut().cancel(&path, generation);
+            });
         }
     }
 }

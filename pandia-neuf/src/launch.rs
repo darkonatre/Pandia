@@ -147,7 +147,224 @@ pub fn is_local_missing(
 /// sidebar) le sautent ; l'import et le clic, eux,
 /// vérifient toujours.
 pub fn is_unc_path(path: &str) -> bool {
+    // Forme étendue `\\?\UNC\serveur\…` comprise ;
+    // `\\?\C:\…` est un chemin local étendu, pas un UNC.
+    if let Some(rest) = path.strip_prefix("\\\\?\\") {
+        return rest.len() >= 4
+            && rest[..4].eq_ignore_ascii_case("UNC\\");
+    }
     path.starts_with("\\\\") || path.starts_with("//")
+}
+
+/// Lettre d'un chemin Windows enraciné (`Z:\\…` ou
+/// `Z:/…`), en majuscule. `Z:relatif` (relatif au
+/// dossier courant du lecteur Z) et les chemins sans
+/// lettre rendent `None` : seuls les chemins enracinés
+/// désignent sans ambiguïté un lecteur à interroger.
+pub fn drive_letter_root(path: &str) -> Option<char> {
+    // Préfixe étendu `\\?\Z:\…` : la lettre suit.
+    let path = path.strip_prefix("\\\\?\\").unwrap_or(path);
+    let mut chars = path.chars();
+    let letter = chars.next()?;
+    if !letter.is_ascii_alphabetic()
+        || chars.next() != Some(':')
+        || !matches!(chars.next(), Some('\\') | Some('/'))
+    {
+        return None;
+    }
+    Some(letter.to_ascii_uppercase())
+}
+
+/// Chemin réseau au sens revérification : UNC, ou lettre
+/// de lecteur mappée sur un partage (NAS monté en `Z:`),
+/// dont l'existence peut bloquer aussi longtemps qu'un
+/// UNC si le serveur est muet. `is_remote_drive` est
+/// injecté (Windows : `GetDriveTypeW` = `DRIVE_REMOTE`)
+/// pour garder la logique pure et testable.
+pub fn is_network_path(
+    path: &str,
+    is_remote_drive: impl Fn(char) -> bool,
+) -> bool {
+    is_unc_path(path)
+        || drive_letter_root(path).is_some_and(is_remote_drive)
+}
+
+/// Verdict `GetDriveTypeW` (winbase.h) → chemin réseau ?
+/// Conservateur : `DRIVE_REMOTE` (4) bien sûr, mais aussi
+/// `DRIVE_NO_ROOT_DIR` (1) et `DRIVE_UNKNOWN` (0) — une
+/// lettre mappée dont le NAS est tombé ou la session SMB
+/// expirée peut répondre « pas de racine » au lieu de
+/// « distant », et la classer locale enverrait le contrôle
+/// d'existence sur le thread interface, exactement le
+/// blocage à éviter. Une lettre sans aucun lecteur part
+/// donc aussi en arrière-plan : son contrôle échoue vite,
+/// sans conséquence. Seuls les types locaux connus
+/// (amovible 2, fixe 3, CD-ROM 5, RAM 6) restent locaux.
+pub fn drive_type_is_network(drive_type: u32) -> bool {
+    !matches!(drive_type, 2 | 3 | 5 | 6)
+}
+
+/// Bornes de la revérification réseau en arrière-plan.
+/// Un contrôle qui dépasse le timeout libère son slot
+/// (le NAS muet ne bloque plus les 8 places pour
+/// toujours), mais son thread, lui, peut rester pendu
+/// dans l'appel système : il devient un « zombie »
+/// compté, et au-delà du plafond aucun nouveau contrôle
+/// réseau ne part tant qu'un zombie n'est pas revenu —
+/// sinon chaque affichage empilerait des threads pendus
+/// sans fin. Le chemin expiré attend en plus un
+/// refroidissement avant d'être re-contrôlé, pour ne pas
+/// marteler un serveur muet à chaque affichage.
+pub const NETWORK_RECHECK_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(10);
+pub const NETWORK_RECHECK_COOLDOWN: std::time::Duration =
+    std::time::Duration::from_secs(60);
+pub const MAX_NETWORK_RECHECK_IN_FLIGHT: usize = 8;
+pub const MAX_NETWORK_RECHECK_ZOMBIES: usize = 16;
+/// Amnistie d'un zombie : passé ce délai, son thread est
+/// présumé ne jamais revenir (appel système pendu) et il
+/// cesse de compter contre le plafond — sinon 16 threads
+/// pendus fermeraient les revérifications réseau pour
+/// toute la session, NAS revenu ou non. Le prix est borné :
+/// au pire 16 threads pendus de plus par tranche
+/// d'amnistie, et un zombie amnistié qui reviendrait quand
+/// même est simplement inconnu (résultat jeté).
+pub const NETWORK_RECHECK_ZOMBIE_AMNESTY: std::time::Duration =
+    std::time::Duration::from_secs(180);
+
+/// Issue d'un contrôle réseau revenu : frais (slot
+/// toujours à lui, résultat applicable), zombie (slot
+/// déjà expiré, résultat à jeter sans toucher un
+/// éventuel contrôle plus récent du même chemin), ou
+/// inconnu (jamais lancé ici, résultat à jeter).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkRecheckOutcome {
+    Fresh,
+    Zombie,
+    Unknown,
+}
+
+/// Garde pure des contrôles réseau en vol : slots bornés,
+/// expiration au timeout, refroidissement par chemin,
+/// plafond de zombies, générations pour qu'un résultat
+/// tardif ne libère ni n'écrase jamais un contrôle plus
+/// récent du même chemin. Aucun thread ni IO ici :
+/// l'appelant lance les contrôles hors de tout emprunt
+/// et rapporte `(chemin, génération)` à leur retour.
+#[derive(Clone, Debug, Default)]
+pub struct NetworkRecheckGate {
+    in_flight: std::collections::HashMap<String, (u64, std::time::Instant)>,
+    zombies: std::collections::HashMap<(String, u64), std::time::Instant>,
+    cooldown_until: std::collections::HashMap<String, std::time::Instant>,
+    next_generation: u64,
+}
+
+impl NetworkRecheckGate {
+    /// Expire les contrôles plus vieux que le timeout :
+    /// slots libérés, threads comptés zombies, chemins
+    /// en refroidissement. Rend les chemins expirés.
+    /// Purge aussi les refroidissements écoulés pour que
+    /// la table ne grossisse pas sans fin.
+    pub fn expire(&mut self, now: std::time::Instant) -> Vec<String> {
+        self.cooldown_until.retain(|_, until| *until > now);
+        // Amnistie : les zombies trop vieux ne comptent
+        // plus contre le plafond (voir la constante).
+        self.zombies.retain(|_, since| {
+            now.checked_duration_since(*since)
+                .is_some_and(|age| age < NETWORK_RECHECK_ZOMBIE_AMNESTY)
+        });
+        let expired: Vec<String> = self.in_flight.iter()
+            .filter(|(_, (_, started))| {
+                now.checked_duration_since(*started)
+                    .is_some_and(|age| age >= NETWORK_RECHECK_TIMEOUT)
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in &expired {
+            if let Some((generation, _)) = self.in_flight.remove(path) {
+                self.zombies.insert((path.clone(), generation), now);
+                self.cooldown_until.insert(
+                    path.clone(), now + NETWORK_RECHECK_COOLDOWN);
+            }
+        }
+        expired
+    }
+
+    /// Nombre de nouveaux contrôles lançables maintenant :
+    /// slots libres, mais zéro si les zombies ont atteint
+    /// le plafond (threads pendus bornés, pas d'empilement).
+    pub fn budget(&self) -> usize {
+        if self.zombies.len() >= MAX_NETWORK_RECHECK_ZOMBIES {
+            0
+        } else {
+            MAX_NETWORK_RECHECK_IN_FLIGHT
+                .saturating_sub(self.in_flight.len())
+        }
+    }
+
+    /// Ce chemin est-il déjà en vol ou en refroidissement ?
+    pub fn is_blocked(&self, path: &str, now: std::time::Instant) -> bool {
+        self.in_flight.contains_key(path)
+            || self.cooldown_until.get(path)
+                .is_some_and(|until| *until > now)
+    }
+
+    /// Réserve un slot pour ce chemin et rend sa
+    /// génération, ou `None` si bloqué / budget épuisé.
+    pub fn begin(
+        &mut self,
+        path: &str,
+        now: std::time::Instant,
+    ) -> Option<u64> {
+        if self.budget() == 0 || self.is_blocked(path, now) {
+            return None;
+        }
+        self.next_generation += 1;
+        let generation = self.next_generation;
+        self.in_flight
+            .insert(path.to_string(), (generation, now));
+        Some(generation)
+    }
+
+    /// Annule une réservation dont le thread n'a pas pu
+    /// démarrer : slot libéré sans zombie ni
+    /// refroidissement (rien n'a été tenté).
+    pub fn cancel(&mut self, path: &str, generation: u64) {
+        if self.in_flight.get(path)
+            .is_some_and(|(g, _)| *g == generation)
+        {
+            self.in_flight.remove(path);
+        }
+    }
+
+    /// Un contrôle est revenu : tranche frais / zombie /
+    /// inconnu par génération, libère ce qui doit l'être.
+    pub fn finish(
+        &mut self,
+        path: &str,
+        generation: u64,
+    ) -> NetworkRecheckOutcome {
+        if self.in_flight.get(path)
+            .is_some_and(|(g, _)| *g == generation)
+        {
+            self.in_flight.remove(path);
+            NetworkRecheckOutcome::Fresh
+        } else if self.zombies
+            .remove(&(path.to_string(), generation)).is_some()
+        {
+            NetworkRecheckOutcome::Zombie
+        } else {
+            NetworkRecheckOutcome::Unknown
+        }
+    }
+
+    pub fn in_flight_len(&self) -> usize {
+        self.in_flight.len()
+    }
+
+    pub fn zombie_len(&self) -> usize {
+        self.zombies.len()
+    }
 }
 
 /// Entrée de playlist non lisible en l'état : média local
@@ -168,31 +385,33 @@ pub fn is_unplayable_local(
 }
 
 /// Plan de revérification des entrées grisées : budgets
-/// séparés local/UNC et curseurs tournants, pour qu'une
+/// séparés local/réseau et curseurs tournants, pour qu'une
 /// playlist de plus de 100 absents soit entièrement
 /// revérifiée en plusieurs affichages au lieu de toujours
-/// re-contrôler les 100 premiers. Les UNC partent en
-/// arrière-plan (budget petit), jamais sur le thread
-/// interface. Logique pure : `entries` = (grisée, chemin).
+/// re-contrôler les 100 premiers. Les chemins réseau
+/// (UNC ou lettre mappée, classés par l'appelant via
+/// `is_network_path`) partent en arrière-plan (budget
+/// petit), jamais sur le thread interface. Logique pure :
+/// `entries` = (grisée, chemin, réseau).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MissingRecheckPlan {
     pub local: Vec<usize>,
-    pub unc: Vec<usize>,
+    pub network: Vec<usize>,
     pub next_local_cursor: usize,
-    pub next_unc_cursor: usize,
+    pub next_network_cursor: usize,
 }
 
 pub fn plan_missing_recheck(
-    entries: &[(bool, &str)],
+    entries: &[(bool, &str, bool)],
     local_cursor: usize,
-    unc_cursor: usize,
+    network_cursor: usize,
     local_budget: usize,
-    unc_budget: usize,
+    network_budget: usize,
 ) -> MissingRecheckPlan {
     let n = entries.len();
     let mut plan = MissingRecheckPlan {
         next_local_cursor: if n == 0 { 0 } else { local_cursor % n },
-        next_unc_cursor: if n == 0 { 0 } else { unc_cursor % n },
+        next_network_cursor: if n == 0 { 0 } else { network_cursor % n },
         ..Default::default()
     };
     if n == 0 {
@@ -207,8 +426,8 @@ pub fn plan_missing_recheck(
             break;
         }
         let i = (local_cursor + step) % n;
-        let (missing, path) = entries[i];
-        if missing && !is_stream_url(path) && !is_unc_path(path)
+        let (missing, path, network) = entries[i];
+        if missing && !network && !is_stream_url(path)
             && !is_playlist_path(std::path::Path::new(path))
         {
             plan.local.push(i);
@@ -216,16 +435,16 @@ pub fn plan_missing_recheck(
         }
     }
     for step in 0..n {
-        if plan.unc.len() >= unc_budget {
+        if plan.network.len() >= network_budget {
             break;
         }
-        let i = (unc_cursor + step) % n;
-        let (missing, path) = entries[i];
-        if missing && is_unc_path(path)
+        let i = (network_cursor + step) % n;
+        let (missing, path, network) = entries[i];
+        if missing && network
             && !is_playlist_path(std::path::Path::new(path))
         {
-            plan.unc.push(i);
-            plan.next_unc_cursor = (i + 1) % n;
+            plan.network.push(i);
+            plan.next_network_cursor = (i + 1) % n;
         }
     }
     plan
@@ -1848,19 +2067,19 @@ mod tests {
         owned.push((false, "D:\\Films\\present.mkv".into()));
         owned.push((true, "https://exemple.test/flux".into()));
         owned.push((true, "D:\\Films\\perdue.m3u".into()));
-        let refs: Vec<(bool, &str)> = owned.iter()
-            .map(|(m, p)| (*m, p.as_str())).collect();
+        let refs: Vec<(bool, &str, bool)> = owned.iter()
+            .map(|(m, p)| (*m, p.as_str(), is_unc_path(p))).collect();
         let mut seen_local = std::collections::HashSet::new();
         let mut seen_unc = std::collections::HashSet::new();
         let (mut lc, mut uc) = (0usize, 0usize);
         for _ in 0..4 {
             let plan = plan_missing_recheck(&refs, lc, uc, 100, 8);
             assert!(plan.local.len() <= 100);
-            assert!(plan.unc.len() <= 8);
+            assert!(plan.network.len() <= 8);
             seen_local.extend(plan.local.iter().copied());
-            seen_unc.extend(plan.unc.iter().copied());
+            seen_unc.extend(plan.network.iter().copied());
             lc = plan.next_local_cursor;
-            uc = plan.next_unc_cursor;
+            uc = plan.next_network_cursor;
         }
         // Rotation complète : aucun absent affamé, présents,
         // flux et liste-repère jamais revérifiés.
@@ -1868,9 +2087,186 @@ mod tests {
         assert_eq!(seen_unc.len(), 20);
         // Budgets nuls et liste vide : plan vide, pas de panique.
         let vide = plan_missing_recheck(&[], 5, 5, 100, 8);
-        assert!(vide.local.is_empty() && vide.unc.is_empty());
+        assert!(vide.local.is_empty() && vide.network.is_empty());
         let zero = plan_missing_recheck(&refs, 0, 0, 0, 0);
-        assert!(zero.local.is_empty() && zero.unc.is_empty());
+        assert!(zero.local.is_empty() && zero.network.is_empty());
+    }
+
+    #[test]
+    fn lettre_mappee_classee_reseau_pas_locale() {
+        // Z: mappé sur un NAS, D: local : seul Z part en
+        // arrière-plan, jamais sur le thread interface.
+        let remote = |letter: char| letter == 'Z';
+        assert_eq!(drive_letter_root("Z:\\Films\\ep1.mkv"), Some('Z'));
+        assert_eq!(drive_letter_root("z:/Films/ep1.mkv"), Some('Z'));
+        assert_eq!(drive_letter_root("Z:relatif.mkv"), None);
+        assert_eq!(drive_letter_root("\\\\nas\\films\\ep1.mkv"), None);
+        assert!(is_network_path("Z:\\Films\\ep1.mkv", remote));
+        assert!(!is_network_path("D:\\Films\\ep1.mkv", remote));
+        assert!(is_network_path("\\\\nas\\films\\ep1.mkv", remote));
+        let entries = [
+            (true, "Z:\\Films\\ep1.mkv", true),
+            (true, "D:\\Films\\ep2.mkv", false),
+        ];
+        let plan = plan_missing_recheck(&entries, 0, 0, 100, 8);
+        assert_eq!(plan.network, vec![0]);
+        assert_eq!(plan.local, vec![1]);
+    }
+
+    #[test]
+    fn garde_reseau_timeout_libere_slots_sans_empiler() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let mut gate = NetworkRecheckGate::default();
+        // 8 slots pleins : le 9e contrôle est refusé.
+        let mut generations = Vec::new();
+        for i in 0..MAX_NETWORK_RECHECK_IN_FLIGHT {
+            generations.push(
+                gate.begin(&format!("\\\\nas\\ep{i}.mkv"), t0)
+                    .expect("slot libre"));
+        }
+        assert_eq!(gate.budget(), 0);
+        assert!(gate.begin("\\\\nas\\autre.mkv", t0).is_none());
+        // Avant le timeout, rien n'expire.
+        assert!(gate.expire(
+            t0 + NETWORK_RECHECK_TIMEOUT - Duration::from_secs(1))
+            .is_empty());
+        assert_eq!(gate.in_flight_len(), 8);
+        // Au timeout : slots libérés, threads zombies,
+        // chemins en refroidissement (pas de re-contrôle
+        // immédiat du même NAS muet).
+        let t1 = t0 + NETWORK_RECHECK_TIMEOUT;
+        assert_eq!(gate.expire(t1).len(), 8);
+        assert_eq!(gate.in_flight_len(), 0);
+        assert_eq!(gate.zombie_len(), 8);
+        assert!(gate.is_blocked("\\\\nas\\ep0.mkv", t1));
+        assert!(gate.begin("\\\\nas\\ep0.mkv", t1).is_none());
+        // Un autre chemin peut repartir : les slots sont
+        // bien libérés malgré le NAS muet.
+        let fresh = gate.begin("\\\\autre\\ep.mkv", t1)
+            .expect("slot libéré par le timeout");
+        assert_eq!(
+            gate.finish("\\\\autre\\ep.mkv", fresh),
+            NetworkRecheckOutcome::Fresh);
+        // Le zombie revient tard : résultat jeté, zombie
+        // décompté, refroidissement toujours actif.
+        assert_eq!(
+            gate.finish("\\\\nas\\ep0.mkv", generations[0]),
+            NetworkRecheckOutcome::Zombie);
+        assert_eq!(gate.zombie_len(), 7);
+        assert!(gate.is_blocked("\\\\nas\\ep0.mkv", t1));
+        // Refroidissement écoulé : re-contrôle possible, et
+        // un second retour du même zombie est inconnu.
+        let t2 = t1 + NETWORK_RECHECK_COOLDOWN;
+        assert!(!gate.is_blocked("\\\\nas\\ep0.mkv", t2));
+        assert_eq!(
+            gate.finish("\\\\nas\\ep0.mkv", generations[0]),
+            NetworkRecheckOutcome::Unknown);
+        let again = gate.begin("\\\\nas\\ep0.mkv", t2)
+            .expect("re-contrôle après refroidissement");
+        assert_ne!(again, generations[0]);
+    }
+
+    #[test]
+    fn garde_reseau_plafond_zombies_et_generation() {
+        use std::time::Instant;
+        let t0 = Instant::now();
+        let mut gate = NetworkRecheckGate::default();
+        // Deux vagues expirées = plafond de zombies :
+        // plus aucun contrôle réseau ne part tant qu'un
+        // zombie n'est pas revenu (threads pendus bornés).
+        for wave in 0..2 {
+            for i in 0..MAX_NETWORK_RECHECK_IN_FLIGHT {
+                gate.begin(
+                    &format!("\\\\nas{wave}\\ep{i}.mkv"), t0)
+                    .expect("slot libre");
+            }
+            gate.expire(t0 + NETWORK_RECHECK_TIMEOUT);
+        }
+        assert_eq!(gate.zombie_len(), MAX_NETWORK_RECHECK_ZOMBIES);
+        assert_eq!(gate.budget(), 0);
+        let t1 = t0 + NETWORK_RECHECK_TIMEOUT
+            + NETWORK_RECHECK_COOLDOWN;
+        gate.expire(t1);
+        assert!(gate.begin("\\\\neuf\\ep.mkv", t1).is_none());
+        // Un zombie revient : un slot de lancement rouvre.
+        // (Génération 1 = premier contrôle de la 1re vague.)
+        assert_eq!(
+            gate.finish("\\\\nas0\\ep0.mkv", 1),
+            NetworkRecheckOutcome::Zombie);
+        assert!(gate.budget() > 0);
+        // Annulation d'un spawn raté : slot libéré, ni
+        // zombie ni refroidissement.
+        let generation = gate.begin("\\\\neuf\\ep.mkv", t1)
+            .expect("budget rouvert");
+        gate.cancel("\\\\neuf\\ep.mkv", generation);
+        assert!(!gate.is_blocked("\\\\neuf\\ep.mkv", t1));
+        assert_eq!(gate.in_flight_len(), 0);
+    }
+
+    #[test]
+    fn garde_reseau_amnistie_zombies_jamais_revenus() {
+        use std::time::Instant;
+        let t0 = Instant::now();
+        let mut gate = NetworkRecheckGate::default();
+        // Plafond de zombies atteint, aucun thread ne
+        // revient jamais : sans amnistie, les
+        // revérifications réseau seraient fermées pour
+        // toute la session.
+        for wave in 0..2 {
+            for i in 0..MAX_NETWORK_RECHECK_IN_FLIGHT {
+                gate.begin(
+                    &format!("\\\\nas{wave}\\ep{i}.mkv"), t0)
+                    .expect("slot libre");
+            }
+            gate.expire(t0 + NETWORK_RECHECK_TIMEOUT);
+        }
+        assert_eq!(gate.budget(), 0);
+        // Amnistie écoulée : budget rouvert, et le zombie
+        // amnistié qui reviendrait est inconnu, sans
+        // toucher un contrôle plus récent du même chemin.
+        let t1 = t0 + NETWORK_RECHECK_TIMEOUT
+            + NETWORK_RECHECK_ZOMBIE_AMNESTY;
+        gate.expire(t1);
+        assert_eq!(gate.zombie_len(), 0);
+        assert!(gate.budget() > 0);
+        let fresh = gate.begin("\\\\nas0\\ep0.mkv", t1)
+            .expect("budget rouvert par l'amnistie");
+        assert_eq!(
+            gate.finish("\\\\nas0\\ep0.mkv", 1),
+            NetworkRecheckOutcome::Unknown);
+        assert_eq!(gate.in_flight_len(), 1);
+        assert_eq!(
+            gate.finish("\\\\nas0\\ep0.mkv", fresh),
+            NetworkRecheckOutcome::Fresh);
+    }
+
+    #[test]
+    fn chemins_etendus_classes_correctement() {
+        let remote = |letter: char| letter == 'Z';
+        // UNC étendu : réseau. Lettre étendue mappée :
+        // réseau. Lettre étendue locale : locale, pas
+        // envoyée en arrière-plan par erreur.
+        assert!(is_unc_path("\\\\?\\UNC\\nas\\films\\ep1.mkv"));
+        assert!(is_network_path("\\\\?\\UNC\\nas\\films\\ep1.mkv", remote));
+        assert_eq!(drive_letter_root("\\\\?\\Z:\\Films\\ep1.mkv"), Some('Z'));
+        assert!(is_network_path("\\\\?\\Z:\\Films\\ep1.mkv", remote));
+        assert!(!is_unc_path("\\\\?\\C:\\Films\\ep1.mkv"));
+        assert!(!is_network_path("\\\\?\\C:\\Films\\ep1.mkv", remote));
+    }
+
+    #[test]
+    fn verdict_type_lecteur_conservateur() {
+        // Distant, inconnu et sans racine (lettre mappée
+        // déconnectée, NAS tombé) : arrière-plan. Types
+        // locaux connus : thread interface.
+        assert!(drive_type_is_network(4)); // DRIVE_REMOTE
+        assert!(drive_type_is_network(1)); // DRIVE_NO_ROOT_DIR
+        assert!(drive_type_is_network(0)); // DRIVE_UNKNOWN
+        assert!(!drive_type_is_network(2)); // amovible
+        assert!(!drive_type_is_network(3)); // fixe
+        assert!(!drive_type_is_network(5)); // CD-ROM
+        assert!(!drive_type_is_network(6)); // RAM
     }
 
 }

@@ -367,7 +367,10 @@ export component App inherits Window {
     // autre valeur retombe en flottante, jamais en barre
     // invisible aux zones actives.
     property <bool> osc-docked: root.osc-position == 1 || root.osc-position == 2;
-    property <bool> osc-shown: root.osc-visible || root.osc-docked;
+    property <bool> volume-dragging: false;
+    // Drag volume en cours (même immobile, bouton tenu) :
+    // la barre reste éveillée jusqu'au relâchement.
+    property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging;
     // Largeur réelle de la barre (dockée resserrée sidebar
     // ouverte, cahier §5) : source unique pour la barre et
     // les seuils compacts ci-dessous. Mêmes seuils côté
@@ -1523,13 +1526,28 @@ export component App inherits Window {
                 }
                 vol-touch := TouchArea {
                     enabled: root.has-media && root.osc-shown && root.osc-volume-shown;
+                    // Glisser le volume garde la barre éveillée :
+                    // sans pointer-activity, l'auto-masquage
+                    // coupait le geste en plein drag.
                     clicked => {
+                        root.pointer-activity();
                         root.set-volume(max(0, min(130, self.mouse-x / self.width * 100)));
                     }
                     moved => {
+                        root.pointer-activity();
                         if (self.pressed) {
                             root.set-volume(max(0, min(130, self.mouse-x / self.width * 100)));
                         }
+                    }
+                    changed mouse-x => {
+                        if (self.has-hover) { root.pointer-activity(); }
+                    }
+                    changed mouse-y => {
+                        if (self.has-hover) { root.pointer-activity(); }
+                    }
+                    changed pressed => {
+                        root.volume-dragging = self.pressed;
+                        root.pointer-activity();
                     }
                 }
             }
@@ -1692,7 +1710,9 @@ export component App inherits Window {
     // OSD : notice sous le titre, rayon 16. IINA relevé :
     // apparition immédiate, sortie en fondu 500 ms.
     Rectangle {
-        opacity: root.has-media && root.notice != "" ? 1 : 0;
+        opacity: root.has-media && root.notice != "" && !(root.crop-open
+            || root.delogo-open || root.delete-open || root.text-edit-open
+            || root.url-open || root.inspector-open || root.about-open) ? 1 : 0;
         animate opacity { duration: root.notice != "" ? 0ms : root.osd-out-dur; easing: ease-in-out; }
         x: (parent.width - self.width) / 2;
         // Dockée haute : sous la barre permanente, pas sur
@@ -3251,6 +3271,30 @@ export component App inherits Window {
                     }
                 }
             }
+        }
+    }
+    // Notice au-dessus des modales : l'OSD normal est sous
+    // les modales (rognage, delogo, À propos…), un refus de
+    // dépôt y serait invisible et lu comme « dépôt cassé ».
+    // Même pilule, aucun TouchArea : les clics traversent.
+    Rectangle {
+        opacity: root.notice != "" && (root.crop-open || root.delogo-open
+            || root.delete-open || root.text-edit-open || root.url-open
+            || root.inspector-open || root.about-open) ? 1 : 0;
+        animate opacity { duration: root.notice != "" ? 0ms : root.osd-out-dur; easing: ease-in-out; }
+        x: (parent.width - self.width) / 2;
+        y: 48px * root.k;
+        width: min(parent.width - 64px, 560px * root.k);
+        height: max(44px, root.osd-text-size * 2.4px) * root.k;
+        border-radius: 16px * root.k;
+        background: #10141ce8;
+        Text {
+            text: root.notice-shown;
+            font-size: root.osd-text-size * 1px * root.k;
+            color: white;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
         }
     }
     // Mesures prototype (coin bas-gauche, discret)

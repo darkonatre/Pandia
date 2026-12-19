@@ -81,6 +81,32 @@ pub fn dedup_key(item: &str) -> String {
     }
 }
 
+/// Modales qui bloquent un dépôt de fichiers : déposer un
+/// film pendant l'édition du rognage/delogo changeait le
+/// média sous la session, puis Annuler/Échap réécrivait le
+/// rognage de l'ancien film sur le nouveau. Même danger
+/// sous confirmation de suppression, édition de texte,
+/// adresse, inspecteur et À propos : le dépôt est refusé
+/// franchement, jamais mis en file en silence. Les menus
+/// ouverts ne bloquent pas (ils se ferment au dépôt).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ModalState {
+    pub crop: bool,
+    pub delogo: bool,
+    pub delete: bool,
+    pub text_edit: bool,
+    pub url: bool,
+    pub inspector: bool,
+    pub about: bool,
+}
+
+impl ModalState {
+    pub fn blocks_drop(&self) -> bool {
+        self.crop || self.delogo || self.delete || self.text_edit
+            || self.url || self.inspector || self.about
+    }
+}
+
 /// Premier élément à jouer + reste à mettre en file, ou `None`
 /// si rien d'ouvrable. Le premier gagne toujours : c'est celui
 /// que l'utilisateur a désigné en premier.
@@ -490,5 +516,21 @@ mod tests {
         assert_eq!(batch.take(), (v(&["D:/a.mkv", "D:/b.mkv"]), 0));
         assert!(batch.is_empty());
         assert!(!batch.due(99_999));
+    }
+
+    #[test]
+    fn depot_bloque_sous_modale() {
+        assert!(!ModalState::default().blocks_drop());
+        for state in [
+            ModalState { crop: true, ..Default::default() },
+            ModalState { delogo: true, ..Default::default() },
+            ModalState { delete: true, ..Default::default() },
+            ModalState { text_edit: true, ..Default::default() },
+            ModalState { url: true, ..Default::default() },
+            ModalState { inspector: true, ..Default::default() },
+            ModalState { about: true, ..Default::default() },
+        ] {
+            assert!(state.blocks_drop(), "{state:?}");
+        }
     }
 }

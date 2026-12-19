@@ -315,7 +315,7 @@ mod tests {
         let ui = UI.replace("\r\n", "\n");
         for requis in [
             "property <bool> osc-docked: root.osc-position == 1 || root.osc-position == 2;",
-            "property <bool> osc-shown: root.osc-visible || root.osc-docked;",
+            "property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging;",
             // Largeur réelle unique (dockée resserrée
             // sidebar ouverte) + seuils compacts rangée
             // unique, mêmes constantes côté Rust.

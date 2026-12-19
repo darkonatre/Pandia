@@ -104,7 +104,7 @@ impl CustomShortcuts {
                     let default = parse_binding(DEFAULTS[i].1).expect("défaut valide");
                     if accepted.iter().any(|a| conflicts(a, &default)) {
                         // Collision secondaire : première touche F libre.
-                        (2..=12)
+                        (2..=12).filter(|n| *n != 10)
                             .map(|n| Binding { key: Key::F(n), ctrl: false, shift: false, alt: false })
                             .find(|b| !accepted.iter().any(|a| conflicts(a, b)))
                             .unwrap_or(default)
@@ -255,6 +255,15 @@ fn is_reserved(binding: &Binding) -> bool {
     if binding.key == Key::Escape || binding.key == Key::F(1) {
         return true;
     }
+    // F10 (et Maj+F10) ouvre la barre de menus au clavier
+    // dans main.rs, avant la résolution des raccourcis :
+    // un raccourci personnalisé F10 serait accepté dans les
+    // Réglages puis mort en silence. Réservé, refus clair.
+    // Ctrl+F10 / Alt+F10 restent libres (menu fermé ;
+    // menu ouvert, ils le ferment d'abord, comme toute touche).
+    if binding.key == Key::F(10) && !binding.ctrl && !binding.alt {
+        return true;
+    }
     if !binding.ctrl || binding.alt {
         return false;
     }
@@ -277,7 +286,7 @@ pub fn validate_spec(spec: &str) -> Result<Binding, &'static str> {
         return Err("Ctrl+Alt sert à taper des caractères (AltGr) : choisis une autre combinaison");
     }
     if is_reserved(&binding) {
-        return Err("Raccourci réservé aux menus (Ctrl+O, Ctrl+Q, Échap, F1…) : choisis-en un autre");
+        return Err("Raccourci réservé aux menus (Ctrl+O, Ctrl+Q, Échap, F1, F10…) : choisis-en un autre");
     }
     Ok(binding)
 }
@@ -506,10 +515,18 @@ mod tests {
         assert!(validate_spec("Ctrl+Alt+P").is_err());
         assert!(validate_spec("Ctrl+G").is_ok());
         assert!(validate_spec("Maj+Ctrl+G").is_err());
-        for reserved in ["Ctrl+O", "Ctrl+Q", "Échap", "F1", "Maj+Ctrl+S"] {
+        for reserved in ["Ctrl+O", "Ctrl+Q", "Échap", "F1", "F10", "Maj+F10", "Maj+Ctrl+S"] {
             assert!(validate_spec(reserved).is_err(), "{reserved}");
         }
         assert!(validate_spec("n'importe quoi").is_err());
+        // Ctrl+F10 n'est pas intercepté par les menus : libre.
+        assert!(validate_spec("Ctrl+F10").is_ok());
+        // Ancien fichier de réglages avec F10 : repli sur le
+        // défaut, jamais une touche morte en silence.
+        let custom = CustomShortcuts::from_specs(
+            ["F10", "F", "Maj+Droite", "Maj+Gauche",
+             "PageDown", "PageUp", "M", "S"]);
+        assert_eq!(custom.play_pause.key, Key::Space);
         let n = parse_binding("N").unwrap();
         assert!(conflicts(&n, &parse_binding("Maj+N").unwrap()));
         assert!(conflicts(&n, &parse_binding("n").unwrap()));

@@ -2564,6 +2564,22 @@ fn sync_media_keys(
     }
 }
 
+/// État des modales, source unique pour les gardes qui
+/// refusent un changement de média sous édition (dépôt,
+/// instance unique) : une future modale s'ajoute ici et
+/// dans `ModalState`, pas dans chaque liste recopiée.
+fn modal_state(app: &App) -> pandia_neuf::launch::ModalState {
+    pandia_neuf::launch::ModalState {
+        crop: app.get_crop_open(),
+        delogo: app.get_delogo_open(),
+        delete: app.get_delete_open(),
+        text_edit: app.get_text_edit_open(),
+        url: app.get_url_open(),
+        inspector: app.get_inspector_open(),
+        about: app.get_about_open(),
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Instance unique façon IINA, avant fenêtre, réglages et
     // historique : si Pandia tourne déjà, cette invocation lui
@@ -2620,7 +2636,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pending_saved_filter: Rc<RefCell<Option<(FilterKind, String)>>> =
         Rc::new(RefCell::new(None));
     let current_path: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
-    let pending_resume: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
+    // Reprise attachée à l'identité du média + péremption
+    // (resume.rs) : un loadfile échoué ne laisse plus une
+    // position armée pour le média suivant.
+    let pending_resume: Rc<RefCell<Option<pandia_neuf::resume::PendingResume>>> =
+        Rc::new(RefCell::new(None));
     // Suppression en attente de confirmation (candidat et
     // identité du fichier figés à l'ouverture de la modale,
     // revérifiés à la confirmation : fichier en cours
@@ -2983,13 +3003,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         chapter_ticks_duration = 0.0;
                         has_media_ui = Some(true);
                         notice = Some(String::new());
-                        let at = resume_timer.borrow_mut().take();
-                        if let Some(at) = at {
-                            resume_seek = Some(at);
-                            if osd_settings(&prefs_timer.borrow())
-                                .should_show(pandia_neuf::osd_settings::OsdCategory::Start) {
-                                notice = Some(format!("Reprise à {}", pandia_neuf::fmt_time(at)));
-                            }
+                        // Reprise : décision différée (resume.rs)
+                        // après stabilisation Path/PlaylistPos,
+                        // identité vérifiée — jamais de seek sur
+                        // un autre média que celui visé.
+                        if let Some(pending) =
+                            resume_timer.borrow_mut().as_mut()
+                        {
+                            pending.mark_loaded(Instant::now());
                         }
                         // Notice prioritaire (échec de corbeille
                         // puis reprise) : elle remplace le
@@ -3042,6 +3063,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         use pandia_neuf::events::EndFileReason;
                         match reason {
                             EndFileReason::Eof => {
+                                // Pas d'effacement de reprise ici :
+                                // EndFile de l'ancien média arrive
+                                // après l'armement du nouveau
+                                // (loadfile replace) et effacerait
+                                // une reprise légitime. Identité +
+                                // péremption (resume.rs) tranchent.
                                 let (cur, len) = {
                                     let pl = playlist_timer.borrow();
                                     (pl.current_index(), pl.len())
@@ -3060,6 +3087,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     PlayerEvent::Error(e) => {
                         // Une notice de reprise en attente ne
                         // doit pas resurgir sur un autre film.
+                        // La reprise armée, elle, est tranchée
+                        // par identité/péremption : un Error
+                        // tardif de l'ancien média ne doit pas
+                        // effacer celle du nouveau.
                         *notice_timer.borrow_mut() = None;
                         state.borrow_mut().close_media();
                         has_media_ui = Some(false);
@@ -3302,6 +3333,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     };
                     app.set_chapter_fractions(
                         slint::ModelRc::new(slint::VecModel::from(fractions)));
+                }
+            }
+            // Décision de reprise (resume.rs) : identité du
+            // média courant vérifiée après stabilisation.
+            {
+                use pandia_neuf::resume::ResumeDecision;
+                let current = current_timer.borrow().clone();
+                let decision = resume_timer.borrow().as_ref()
+                    .map(|pending| pending.decision(&current, Instant::now()));
+                match decision {
+                    Some(ResumeDecision::Seek(at)) => {
+                        *resume_timer.borrow_mut() = None;
+                        resume_seek = Some(at);
+                        if notice.as_deref().is_none_or(|n| n.is_empty())
+                            && osd_settings(&prefs_timer.borrow()).should_show(
+                                pandia_neuf::osd_settings::OsdCategory::Start)
+                        {
+                            notice = Some(format!(
+                                "Reprise à {}", pandia_neuf::fmt_time(at)));
+                        }
+                    }
+                    Some(ResumeDecision::Discard) => {
+                        *resume_timer.borrow_mut() = None;
+                    }
+                    _ => {}
                 }
             }
             // Effets libmpv, aucun emprunt d'état vivant.
@@ -3835,7 +3891,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let resume = if resume_enabled {
                 history.borrow().find(&key).and_then(|r| r.resume_at())
             } else { None };
-            *pending_resume.borrow_mut() = resume;
+            *pending_resume.borrow_mut() = resume.and_then(|at| {
+                pandia_neuf::resume::PendingResume::arm(&key, at, Instant::now())
+            });
             *current_path.borrow_mut() = key.clone();
             if record {
                 let snapshot = {
@@ -4017,6 +4075,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let aspect_lock_url = aspect_lock.clone();
         let music_url = music_mode.clone();
         let always_on_top_url = always_on_top.clone();
+        let current_url = current_path.clone();
+        let resume_url = pending_resume.clone();
         let weak_url = app.as_weak();
         app.on_open_url(move |url| {
             let url = url.trim().to_string();
@@ -4029,6 +4089,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             // Adresse audio (.mp3…) : même carré automatique
             // qu'un fichier local ; flux vidéo : film.
+            // Nouvelle adresse = nouveau média : aucune
+            // reprise armée pour un autre fichier ne doit
+            // seeker ce flux, et l'identité courante suit.
+            *resume_url.borrow_mut() = None;
+            *current_url.borrow_mut() = url.clone();
             let had_media = state.borrow().has_media;
             let audio = is_audio(std::path::Path::new(&url));
             state.borrow_mut().open_media(url.clone(), audio);
@@ -6985,8 +7050,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_notice(e.message().to_string().into());
                     return;
                 }
-                *pending_resume.borrow_mut() =
-                    if position > 1.0 { Some(position) } else { None };
+                *pending_resume.borrow_mut() = if position > 1.0 {
+                    pandia_neuf::resume::PendingResume::arm(
+                        &candidate.path, position, Instant::now())
+                } else { None };
                 *pending_notice.borrow_mut() =
                     Some(format!("{} Lecture reprise.", e.message()));
                 if let Err(recovery) = rebuild_mpv_playlist(
@@ -7654,6 +7721,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mut plan = pandia_neuf::launch::classify_dropped(expanded);
                 plan.ignored += scan_ignored + batch_dropped;
                 let Some(app) = weak.upgrade() else { return };
+                // Dépôt sous modale : refusé franchement
+                // (launch::ModalState) — changer de média sous
+                // rognage/delogo/suppression corrompait la
+                // session en cours à l'annulation.
+                let modal = modal_state(&app);
+                if modal.blocks_drop() {
+                    app.set_notice(
+                        "Fermez d'abord la fenêtre ouverte pour déposer un fichier".into());
+                    return;
+                }
                 if plan.media.is_empty() && plan.subtitles.is_empty() {
                     app.set_notice(
                         "Rien d'ouvrable dans ce dépôt (ni film, ni sous-titres)".into());
@@ -7697,7 +7774,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.window().on_winit_window_event(move |_window, event| {
             match event {
                 winit::event::WindowEvent::HoveredFile(_) => {
-                    if let Some(app) = weak.upgrade() { app.set_drop_hover(true); }
+                    if let Some(app) = weak.upgrade() {
+                        let modal = modal_state(&app);
+                        if !modal.blocks_drop() {
+                            app.set_drop_hover(true);
+                        }
+                    }
                 }
                 winit::event::WindowEvent::HoveredFileCancelled => {
                     if let Some(app) = weak.upgrade() { app.set_drop_hover(false); }
@@ -7832,13 +7914,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if !RENDER_SETTLED.load(Ordering::Acquire) {
                     return;
                 }
-                if app.get_text_edit_open()
-                    || app.get_crop_open()
-                    || app.get_delogo_open()
-                    || app.get_delete_open()
-                    || app.get_inspector_open()
-                    || app.get_url_open()
-                {
+                if modal_state(&app).blocks_drop() {
                     return;
                 }
                 let requests =
@@ -8248,6 +8324,35 @@ mod tests {
         assert!(!mpv.contains("RefCell"), "RefCell dans la liaison libmpv");
         assert!(!mpv.contains("Rc<"), "Rc dans la liaison libmpv");
         assert!(mpv.contains("SyncSender<PlayerEvent>"));
+    }
+
+    #[test]
+    fn transitions_media_fiables_cablees() {
+        // Quatre défauts réels corrigés ensemble : reprise
+        // sans identité (seek sur le média suivant après un
+        // loadfile échoué), dépôt sous modale rognage/delogo
+        // (annulation réécrivant l'ancien film sur le
+        // nouveau), F10 personnalisé mort en silence, drag
+        // volume tué par l'auto-masquage OSC.
+        let main = include_str!("main.rs");
+        for requis in [
+            "PendingResume::arm(&key, at, Instant::now())",
+            "pending.mark_loaded(Instant::now())",
+            "ResumeDecision::Seek(at)",
+            "ResumeDecision::Discard",
+            "modal.blocks_drop()",
+            "Fermez d'abord la fenêtre ouverte pour déposer un fichier",
+        ] {
+            assert!(main.contains(requis), "garde transition absente : {requis}");
+        }
+        let ui = include_str!("../ui/app.slint");
+        let vol = ui.find("vol-touch := TouchArea").expect("volume");
+        let zone = &ui[vol..vol + 900.min(ui.len() - vol)];
+        assert!(zone.matches("root.pointer-activity();").count() >= 3,
+            "drag volume sans pointer-activity");
+        let shortcuts = include_str!("shortcuts.rs");
+        assert!(shortcuts.contains("binding.key == Key::F(10)"),
+            "F10 non réservé");
     }
 
     #[test]

@@ -171,22 +171,87 @@ fn disarm_history_clear(
     app.set_history_clear_armed(false);
 }
 
-/// Garde la taille de la fenêtre historique pour le
-/// prochain lancement (bornée, history.rs). Échec dit
-/// en journal seulement : ne jamais bloquer une
-/// fermeture pour une taille.
-fn save_history_window_size(window: &HistoryWindow) {
+/// Garde taille et position de la fenêtre historique
+/// pour le prochain lancement (bornées, history.rs :
+/// la fenêtre rouvre où on l'a laissée, ramenée dans
+/// l'écran le plus proche si celui-ci a disparu).
+/// Maximisée ou réduite : géométrie précédente gardée
+/// telle quelle (celle de l'écran entier ou du réduit
+/// n'est pas celle à rouvrir). Position illisible :
+/// ancienne position conservée, taille quand même
+/// gardée. Échec dit en journal seulement : ne jamais
+/// bloquer une fermeture pour une géométrie.
+fn save_history_window_geometry(window: &HistoryWindow) {
+    if window.window().is_maximized()
+        || window.window().is_minimized()
+    {
+        return;
+    }
+    use slint::winit_030::WinitWindowAccessor;
     let size = window.window().size();
     let scale = window.window().scale_factor().max(0.1);
-    let kept = pandia_neuf::history::HistoryWindowSize::clamped(
+    let position = window
+        .window()
+        .with_winit_window(|w| w.outer_position().ok())
+        .flatten();
+    let previous = pandia_neuf::history::HistoryWindowGeometry::load_from(
+        &pandia_neuf::history::HistoryWindowGeometry::file(),
+    );
+    let (x, y) = match position {
+        Some(pos) => (
+            Some(pos.x as f32 / scale),
+            Some(pos.y as f32 / scale),
+        ),
+        None => (previous.x, previous.y),
+    };
+    let kept = pandia_neuf::history::HistoryWindowGeometry::clamped(
         size.width as f32 / scale,
         size.height as f32 / scale,
+        x,
+        y,
     );
     if let Err(e) = kept.save_to(
-        &pandia_neuf::history::HistoryWindowSize::file(),
+        &pandia_neuf::history::HistoryWindowGeometry::file(),
     ) {
-        eprintln!("[pandia-neuf] taille fenêtre historique non gardée : {e}");
+        eprintln!("[pandia-neuf] géométrie fenêtre historique non gardée : {e}");
     }
+}
+
+/// Pose la position gardée de la fenêtre historique,
+/// bornée à la zone de travail de l'écran le plus proche
+/// de cette position (écran débranché = ramenée visible
+/// sur l'écran restant le plus proche, jamais perdue).
+/// `false` si la fenêtre système n'existe pas encore
+/// (avant premier affichage) : l'appelant réessaie après
+/// `show`. Sans position gardée, rien à poser (`true`).
+fn restore_history_window_position(
+    window: &HistoryWindow,
+    kept: pandia_neuf::history::HistoryWindowGeometry,
+) -> bool {
+    use slint::winit_030::{winit, WinitWindowAccessor};
+    let (Some(x), Some(y)) = (kept.x, kept.y) else {
+        return true;
+    };
+    let scale = window.window().scale_factor().max(0.1);
+    let work = work_rect_near(
+        scale,
+        x + kept.w / 2.0,
+        y + kept.h / 2.0,
+        monitor_rect(window.window(), scale),
+    );
+    let Some((x, y)) =
+        kept.restore_position(work.x, work.y, work.w, work.h)
+    else {
+        return true;
+    };
+    window
+        .window()
+        .with_winit_window(|w| {
+            w.set_outer_position(
+                winit::dpi::LogicalPosition::new(x, y),
+            );
+        })
+        .is_some()
 }
 
 fn recent_path(history: &History, index: Option<usize>) -> Option<String> {
@@ -1387,19 +1452,61 @@ fn window_rect_known(app: &App) -> Option<pandia_neuf::music_mode::WindowRect> {
 }
 
 /// Zone de travail de l'écran de la fenêtre (sans barre
-/// des tâches) en pixels logiques. Sous Windows :
-/// `MonitorFromPoint` au centre de la fenêtre puis
-/// `GetMonitorInfoW` (`rcWork`) — le moniteur réel de la
-/// fenêtre, pas seulement le principal
-/// (`SPI_GETWORKAREA` ne connaît que lui : un film sur le
-/// second écran verrait le carré musique sauter sur le
-/// premier). Replis : moniteur winit courant, puis
-/// 1920×1080 (le modèle pur borne ensuite, jamais de
-/// fenêtre perdue).
+/// des tâches) en pixels logiques.
 fn work_rect(app: &App) -> pandia_neuf::music_mode::WindowRect {
+    let scale = app.window().scale_factor().max(0.1);
+    let current = window_rect(app);
+    work_rect_near(
+        scale,
+        current.x + current.w / 2.0,
+        current.y + current.h / 2.0,
+        monitor_rect(app.window(), scale),
+    )
+}
+
+/// Rectangle de l'écran courant d'une fenêtre (winit),
+/// en pixels logiques ; `None` si inconnu. Repli de
+/// `work_rect_near` hors Windows ou si l'API échoue.
+fn monitor_rect(
+    window: &slint::Window,
+    scale: f32,
+) -> Option<pandia_neuf::music_mode::WindowRect> {
     use pandia_neuf::music_mode::WindowRect;
     use slint::winit_030::WinitWindowAccessor;
-    let scale = app.window().scale_factor().max(0.1);
+    let monitor = window
+        .with_winit_window(|w| w.current_monitor())
+        .flatten()?;
+    let pos = monitor.position();
+    let size = monitor.size();
+    if size.width == 0 || size.height == 0 {
+        return None;
+    }
+    Some(WindowRect::new(
+        pos.x as f32 / scale,
+        pos.y as f32 / scale,
+        size.width as f32 / scale,
+        size.height as f32 / scale,
+    ))
+}
+
+/// Zone de travail (sans barre des tâches) de l'écran le
+/// plus proche d'un point logique, en pixels logiques.
+/// Sous Windows : `MonitorFromPoint` au point puis
+/// `GetMonitorInfoW` (`rcWork`) — l'écran réel du point,
+/// pas seulement le principal (`SPI_GETWORKAREA` ne
+/// connaît que lui : un film sur le second écran verrait
+/// le carré musique sauter sur le premier, et une
+/// position gardée sur un écran débranché doit retomber
+/// sur l'écran restant le plus proche). Replis : écran
+/// courant fourni, puis 1920×1080 à l'origine (le modèle
+/// pur borne ensuite, jamais de fenêtre perdue).
+fn work_rect_near(
+    scale: f32,
+    center_x: f32,
+    center_y: f32,
+    fallback: Option<pandia_neuf::music_mode::WindowRect>,
+) -> pandia_neuf::music_mode::WindowRect {
+    use pandia_neuf::music_mode::WindowRect;
     #[cfg(target_os = "windows")]
     {
         #[repr(C)]
@@ -1433,14 +1540,12 @@ fn work_rect(app: &App) -> pandia_neuf::music_mode::WindowRect {
                 info: *mut MonitorInfo,
             ) -> i32;
         }
-        let current = window_rect(app);
-        // Centre physique de la fenêtre ; réduit, la position
-        // système est fausse mais le moniteur le plus proche
-        // (DEFAULTTONEAREST = 2) reste un repli honnête, la
-        // capture différée recalculera à la restauration.
+        // Centre physique visé ; réduit ou écran disparu,
+        // le moniteur le plus proche (DEFAULTTONEAREST = 2)
+        // reste un repli honnête.
         let point = WinPoint {
-            x: ((current.x + current.w / 2.0) * scale) as i32,
-            y: ((current.y + current.h / 2.0) * scale) as i32,
+            x: (center_x * scale) as i32,
+            y: (center_y * scale) as i32,
         };
         let monitor = unsafe { MonitorFromPoint(point, 2) };
         if !monitor.is_null() {
@@ -1462,22 +1567,9 @@ fn work_rect(app: &App) -> pandia_neuf::music_mode::WindowRect {
             }
         }
     }
-    if let Some(Some(monitor)) = app
-        .window()
-        .with_winit_window(|w| w.current_monitor())
-    {
-        let pos = monitor.position();
-        let size = monitor.size();
-        if size.width > 0 && size.height > 0 {
-            return WindowRect::new(
-                pos.x as f32 / scale,
-                pos.y as f32 / scale,
-                size.width as f32 / scale,
-                size.height as f32 / scale,
-            );
-        }
-    }
-    WindowRect::new(0.0, 0.0, 1920.0, 1080.0)
+    #[cfg(not(target_os = "windows"))]
+    let _ = (scale, center_x, center_y);
+    fallback.unwrap_or_else(|| WindowRect::new(0.0, 0.0, 1920.0, 1080.0))
 }
 
 /// Contexte fenêtre complet pour une décision musique/mini.
@@ -4013,10 +4105,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // masque aussi puis quitte proprement (sinon la
     // boucle d'événements survivrait à la lecture).
     let history_window = HistoryWindow::new()?;
+    // Taille et position gardées (history.rs) : taille
+    // posée tout de suite, position à la première
+    // ouverture (la fenêtre système peut ne pas exister
+    // avant le premier affichage), bornée à l'écran le
+    // plus proche. Ensuite la fenêtre masquée garde sa
+    // place toute seule dans la session.
+    let history_geometry = Rc::new(std::cell::Cell::new(
+        pandia_neuf::history::HistoryWindowGeometry::load_from(
+            &pandia_neuf::history::HistoryWindowGeometry::file(),
+        ),
+    ));
+    let history_position_restored =
+        Rc::new(std::cell::Cell::new(false));
     {
-        let kept = pandia_neuf::history::HistoryWindowSize::load_from(
-            &pandia_neuf::history::HistoryWindowSize::file(),
-        );
+        let kept = history_geometry.get();
         history_window.window().set_size(slint::LogicalSize::new(
             kept.w, kept.h,
         ));
@@ -4024,10 +4127,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let weak_window = history_window.as_weak();
         let open_flag = history_window_open.clone();
+        let position_restored = history_position_restored.clone();
         app.window().on_close_requested(move || {
             open_flag.set(false);
             if let Some(window) = weak_window.upgrade() {
-                save_history_window_size(&window);
+                // Jamais ouverte de la session : ne pas
+                // écraser la géométrie gardée par celle
+                // d'une fenêtre jamais affichée (position
+                // système par défaut, pas celle de
+                // l'utilisateur).
+                if position_restored.get() {
+                    save_history_window_geometry(&window);
+                }
                 let _ = window.hide();
             }
             let _ = slint::quit_event_loop();
@@ -4042,7 +4153,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         history_window.window().on_close_requested(move || {
             open_flag.set(false);
             if let Some(window) = weak_window.upgrade() {
-                save_history_window_size(&window);
+                save_history_window_geometry(&window);
             }
             if let Some(app) = weak.upgrade() {
                 disarm_history_clear(&app, &clear_confirm);
@@ -6632,17 +6743,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak_window = history_window.as_weak();
         let open_flag = history_window_open.clone();
         let refresh = refresh_panel.clone();
+        let geometry = history_geometry.clone();
+        let position_restored = history_position_restored.clone();
         Rc::new(move || {
             let Some(window) = weak_window.upgrade() else {
                 return;
             };
             open_flag.set(true);
             refresh();
+            // Première ouverture : position gardée posée
+            // avant affichage si la fenêtre système existe
+            // déjà, sinon juste après (saut unique, jamais
+            // ensuite : la fenêtre masquée garde sa place).
+            if !position_restored.get()
+                && restore_history_window_position(
+                    &window, geometry.get())
+            {
+                position_restored.set(true);
+            }
             if let Err(e) = window.show() {
                 open_flag.set(false);
                 eprintln!(
                     "[pandia-neuf] fenêtre historique : {e}");
                 return;
+            }
+            if !position_restored.get() {
+                restore_history_window_position(
+                    &window, geometry.get());
+                position_restored.set(true);
             }
             {
                 use slint::winit_030::WinitWindowAccessor;
@@ -8334,7 +8462,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     window.set_clear_armed(false);
-                    save_history_window_size(&window);
+                    save_history_window_geometry(&window);
                     let _ = window.hide();
                 }
             });

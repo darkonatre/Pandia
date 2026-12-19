@@ -6,10 +6,13 @@
 //! lecture ; le schéma 1 reste lu (date inconnue = 0, jamais
 //! de fausse date affichée).
 //!
-//! Dates : secondes Unix, jours calculés en UTC. C'est une
-//! approximation assumée (pas de dépendance fuseau horaire) :
-//! près de minuit, « aujourd'hui »/« hier » peuvent différer
-//! d'un jour de l'heure locale, sans autre conséquence.
+//! Dates : secondes Unix, jours calculés en heure locale
+//! du système (règles d'heure d'été de la date concernée,
+//! via l'API système, sans dépendance fuseau) : un film lu
+//! à 00 h 30 heure locale est « aujourd'hui », pas la
+//! veille en UTC. Si l'heure locale est illisible pour un
+//! horodatage, repli jour UTC pour celui-ci seulement
+//! (ancien comportement, jamais de fausse date inventée).
 
 use std::path::{Path, PathBuf};
 
@@ -69,12 +72,161 @@ fn civil_from_days(days: i128) -> (i128, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// Inverse de `civil_from_days` (Hinnant) : numéro de jour
+/// depuis 1970-01-01 d'une date civile. Entrées hors
+/// bornes ramenées par l'arithmétique large, aucun panic.
+fn days_from_civil(year: i128, month: u32, day: u32) -> i128 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400; // [0, 399]
+    let mp = if month > 2 { month - 3 } else { month + 9 } as i128;
+    let doy = (153 * mp + 2) / 5 + day as i128 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Jour local d'un horodatage sous un décalage fixe donné
+/// (secondes à l'est de UTC) : modèle pur des tests, le
+/// vrai décalage vient de l'API système date par date
+/// (heure d'été comprise).
+pub fn local_day_with_offset(unix: i64, offset_secs: i64) -> i128 {
+    (unix as i128 + offset_secs as i128).div_euclid(86_400)
+}
+
+fn utc_day(unix: i64) -> i128 {
+    (unix as i128).div_euclid(86_400)
+}
+
+/// Jour civil local d'un horodatage Unix, règles du fuseau
+/// système à cette date (heure d'été comprise) :
+/// `SystemTimeToTzSpecificLocalTime` sous Windows,
+/// `localtime_r` sous Unix. `None` si illisible ou hors
+/// des bornes de l'API (l'appelant retombe alors sur le
+/// jour UTC, ancien comportement).
+pub fn local_day_number(unix: i64) -> Option<i128> {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        #[derive(Clone, Copy, Default)]
+        struct SystemTime {
+            year: u16,
+            month: u16,
+            day_of_week: u16,
+            day: u16,
+            hour: u16,
+            minute: u16,
+            second: u16,
+            milliseconds: u16,
+        }
+        #[repr(C)]
+        #[derive(Clone, Copy, Default)]
+        struct FileTime {
+            low: u32,
+            high: u32,
+        }
+        extern "system" {
+            fn FileTimeToSystemTime(
+                file_time: *const FileTime,
+                system_time: *mut SystemTime,
+            ) -> i32;
+            fn SystemTimeToTzSpecificLocalTime(
+                zone: *const std::ffi::c_void,
+                universal: *const SystemTime,
+                local: *mut SystemTime,
+            ) -> i32;
+        }
+        // FILETIME : tranches de 100 ns depuis 1601-01-01.
+        let ticks = (unix as i128 + 11_644_473_600) * 10_000_000;
+        if !(0..=i64::MAX as i128).contains(&ticks) {
+            return None;
+        }
+        let ticks = ticks as u64;
+        let file_time = FileTime {
+            low: ticks as u32,
+            high: (ticks >> 32) as u32,
+        };
+        let mut universal = SystemTime::default();
+        // Sûr : structures locales de la bonne taille, les
+        // API ne font que les remplir ; zone nulle = fuseau
+        // système courant, règles de la date convertie.
+        if unsafe {
+            FileTimeToSystemTime(&file_time, &mut universal)
+        } == 0
+        {
+            return None;
+        }
+        let mut local = SystemTime::default();
+        if unsafe {
+            SystemTimeToTzSpecificLocalTime(
+                std::ptr::null(),
+                &universal,
+                &mut local,
+            )
+        } == 0
+        {
+            return None;
+        }
+        if local.year == 0
+            || !(1..=12).contains(&local.month)
+            || !(1..=31).contains(&local.day)
+        {
+            return None;
+        }
+        Some(days_from_civil(
+            i128::from(local.year),
+            u32::from(local.month),
+            u32::from(local.day),
+        ))
+    }
+    #[cfg(unix)]
+    {
+        // Sûr : pointeurs vers des variables locales
+        // vivantes, `localtime_r` est la variante
+        // réentrante, types du crate libc (forme exacte
+        // de la plateforme).
+        unsafe {
+            let time = unix as libc::time_t;
+            if time as i64 != unix {
+                return None;
+            }
+            let mut tm: libc::tm = std::mem::zeroed();
+            if libc::localtime_r(&time, &mut tm).is_null() {
+                return None;
+            }
+            let month = u32::try_from(tm.tm_mon + 1).ok()?;
+            let day = u32::try_from(tm.tm_mday).ok()?;
+            if !(1..=12).contains(&month)
+                || !(1..=31).contains(&day)
+            {
+                return None;
+            }
+            Some(days_from_civil(
+                i128::from(tm.tm_year) + 1900,
+                month,
+                day,
+            ))
+        }
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = unix;
+        None
+    }
+}
+
+/// Jour affiché d'un horodatage : local si lisible, sinon
+/// UTC (repli honnête, jamais de date inventée).
+fn display_day(unix: i64) -> i128 {
+    local_day_number(unix).unwrap_or_else(|| utc_day(unix))
+}
+
 /// Libellé de date de lecture, pur et testable (`now`
 /// injecté) : « aujourd'hui », « hier », « il y a N jours »
-/// jusqu'à 29 jours, puis « JJ/MM/AAAA » (UTC, voir en-tête).
-/// `None` si la date est inconnue (0), négative, ou dans un
-/// jour futur (horloge fausse / fichier corrompu : on
-/// n'affiche pas de fausse date plutôt que d'inventer).
+/// jusqu'à 29 jours, puis « JJ/MM/AAAA », en jours locaux
+/// du système. `None` si la date est inconnue (0),
+/// négative, ou dans un jour futur local (horloge fausse /
+/// fichier corrompu : on n'affiche pas de fausse date
+/// plutôt que d'inventer).
 pub fn played_label(played_at: i64, now: i64) -> Option<String> {
     played_label_lang(played_at, now, false)
 }
@@ -85,8 +237,35 @@ pub fn played_label_lang(played_at: i64, now: i64, en: bool) -> Option<String> {
     if played_at <= 0 || now <= 0 {
         return None;
     }
-    let day = |t: i64| (t as i128).div_euclid(86_400);
-    let diff = day(now) - day(played_at);
+    played_label_days(display_day(played_at), display_day(now), en)
+}
+
+/// Même libellé sous décalages fixes injectés (tests,
+/// modèle pur) : le décalage de la lecture et celui de
+/// maintenant peuvent différer (changement d'heure entre
+/// les deux), chacun est appliqué à sa propre date.
+pub fn played_label_with_offsets(
+    played_at: i64,
+    now: i64,
+    en: bool,
+    played_offset_secs: i64,
+    now_offset_secs: i64,
+) -> Option<String> {
+    if played_at <= 0 || now <= 0 {
+        return None;
+    }
+    played_label_days(
+        local_day_with_offset(played_at, played_offset_secs),
+        local_day_with_offset(now, now_offset_secs),
+        en,
+    )
+}
+
+/// Cœur pur du libellé, en numéros de jour déjà locaux :
+/// la date exacte (> 29 jours) est la date civile du jour
+/// local de lecture, pas celle du jour UTC.
+fn played_label_days(played_day: i128, now_day: i128, en: bool) -> Option<String> {
+    let diff = now_day - played_day;
     match diff {
         d if d < 0 => None,
         0 => Some(if en { "today" } else { "aujourd'hui" }.into()),
@@ -97,7 +276,7 @@ pub fn played_label_lang(played_at: i64, now: i64, en: bool) -> Option<String> {
             format!("il y a {diff} jours")
         }),
         _ => {
-            let (y, m, d) = civil_from_days(day(played_at));
+            let (y, m, d) = civil_from_days(played_day);
             Some(if en {
                 format!("{y:04}-{m:02}-{d:02}")
             } else {
@@ -217,9 +396,9 @@ impl Recent {
 
 /// Groupe de date du panneau Historique façon IINA
 /// (cahier §4 : groupes par date, recherche nom/chemin,
-/// tout développer/replier). Jours UTC comme
-/// `played_label` : près de minuit, le groupe peut différer
-/// d'un jour de l'heure locale, sans autre conséquence.
+/// tout développer/replier). Jours locaux comme
+/// `played_label` : le groupe et le libellé « Lu le »
+/// disent toujours le même jour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryGroup {
     Today,
@@ -259,8 +438,12 @@ impl HistoryGroup {
         if played_at <= 0 || now <= 0 {
             return HistoryGroup::Undated;
         }
-        let day = |t: i64| (t as i128).div_euclid(86_400);
-        match day(now) - day(played_at) {
+        Self::of_days(display_day(played_at), display_day(now))
+    }
+
+    /// Cœur pur, en numéros de jour déjà locaux (tests).
+    fn of_days(played_day: i128, now_day: i128) -> HistoryGroup {
+        match now_day - played_day {
             d if d < 0 => HistoryGroup::Undated,
             0 => HistoryGroup::Today,
             1 => HistoryGroup::Yesterday,
@@ -545,34 +728,91 @@ impl RecentSearches {
     }
 }
 
-/// Taille de la fenêtre historique gardée entre les
-/// lancements (position non gardée : l'écran peut
-/// changer, la fenêtre rouvre là où le système la
-/// pose). Bornée au minimum cahier et à un plafond
-/// large, valeurs aberrantes ramenées dans les bornes.
+/// Taille et position de la fenêtre historique gardées
+/// entre les lancements (cahier §4 : la fenêtre rouvre où
+/// on l'a laissée). Taille bornée au minimum cahier et à
+/// un plafond large ; position logique bornée à un bureau
+/// virtuel très large (±32 768, multi-écrans compris),
+/// valeurs aberrantes = position oubliée (le système pose
+/// la fenêtre) sans perdre la taille. À la réouverture,
+/// `restore_position` ramène la fenêtre entièrement dans
+/// la zone de travail de l'écran le plus proche : un écran
+/// débranché ne laisse jamais la fenêtre hors de portée.
+/// Schéma 1 (taille seule, anciens fichiers) relu sans
+/// perte ; schéma 2 ajoute la position.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HistoryWindowSize {
+pub struct HistoryWindowGeometry {
     pub w: f32,
     pub h: f32,
+    pub x: Option<f32>,
+    pub y: Option<f32>,
 }
 
-impl Default for HistoryWindowSize {
+/// Ancien nom (taille seule) gardé pour les appels
+/// existants : même type, position en plus.
+pub type HistoryWindowSize = HistoryWindowGeometry;
+
+impl Default for HistoryWindowGeometry {
     fn default() -> Self {
-        Self { w: HISTORY_WINDOW_W, h: HISTORY_WINDOW_H }
+        Self {
+            w: HISTORY_WINDOW_W,
+            h: HISTORY_WINDOW_H,
+            x: None,
+            y: None,
+        }
     }
 }
 
-impl HistoryWindowSize {
-    pub fn clamped(w: f32, h: f32) -> Self {
+impl HistoryWindowGeometry {
+    /// Géométrie assainie : taille bornée, position gardée
+    /// seulement si les deux coordonnées sont finies et
+    /// dans le bureau virtuel plausible.
+    pub fn clamped(w: f32, h: f32, x: Option<f32>, y: Option<f32>) -> Self {
         let bound = |v: f32, min: f32, max: f32, fallback: f32| {
             if v.is_finite() { v.clamp(min, max) } else { fallback }
+        };
+        let sane = |v: Option<f32>| {
+            v.filter(|v| v.is_finite() && v.abs() <= 32_768.0)
+        };
+        let (x, y) = match (sane(x), sane(y)) {
+            (Some(x), Some(y)) => (Some(x), Some(y)),
+            _ => (None, None),
         };
         Self {
             w: bound(w, HISTORY_WINDOW_MIN_W, 3840.0,
                      HISTORY_WINDOW_W),
             h: bound(h, HISTORY_WINDOW_MIN_H, 2160.0,
                      HISTORY_WINDOW_H),
+            x,
+            y,
         }
+    }
+
+    /// Position de réouverture bornée à une zone de travail
+    /// (écran le plus proche de la position gardée, choisi
+    /// par l'appelant) : fenêtre entièrement visible, ou
+    /// coin de la zone si elle est plus grande qu'elle.
+    /// `None` sans position gardée. Réutilise le bornage
+    /// fenêtre existant, aucun doublon de règle.
+    pub fn restore_position(
+        &self,
+        work_x: f32,
+        work_y: f32,
+        work_w: f32,
+        work_h: f32,
+    ) -> Option<(f32, f32)> {
+        let (x, y) = (self.x?, self.y?);
+        if ![work_x, work_y, work_w, work_h]
+            .iter()
+            .all(|v| v.is_finite())
+            || work_w <= 0.0
+            || work_h <= 0.0
+        {
+            return None;
+        }
+        Some(crate::layout::clamp_window_position(
+            x, y, self.w, self.h, work_x, work_y, work_w, work_h,
+        ))
     }
 
     pub fn file() -> PathBuf {
@@ -581,29 +821,43 @@ impl HistoryWindowSize {
     }
 
     fn serialize(&self) -> String {
-        format!("schema=1\n{}\t{}\n", self.w, self.h)
+        match (self.x, self.y) {
+            (Some(x), Some(y)) => {
+                format!("schema=2\n{}\t{}\t{}\t{}\n", self.w, self.h, x, y)
+            }
+            // Sans position, l'ancien schéma suffit et reste
+            // relu par les anciennes versions.
+            _ => format!("schema=1\n{}\t{}\n", self.w, self.h),
+        }
     }
 
-    fn parse(text: &str) -> HistoryWindowSize {
+    fn parse(text: &str) -> HistoryWindowGeometry {
         for line in text.lines() {
             if line.starts_with("schema=") {
                 continue;
             }
-            let mut fields = line.split('\t');
-            if let (Some(w), Some(h)) =
-                (fields.next(), fields.next())
-            {
-                if let (Ok(w), Ok(h)) =
-                    (w.trim().parse(), h.trim().parse())
-                {
-                    return Self::clamped(w, h);
-                }
+            let fields: Vec<&str> = line.split('\t').collect();
+            if fields.len() < 2 {
+                continue;
             }
+            let (Ok(w), Ok(h)) = (
+                fields[0].trim().parse::<f32>(),
+                fields[1].trim().parse::<f32>(),
+            ) else {
+                continue;
+            };
+            // Position schéma 2 : illisible ou absente =
+            // taille gardée, position oubliée, jamais un
+            // rejet de toute la géométrie.
+            let pos = |i: usize| {
+                fields.get(i).and_then(|v| v.trim().parse::<f32>().ok())
+            };
+            return Self::clamped(w, h, pos(2), pos(3));
         }
         Self::default()
     }
 
-    pub fn load_from(path: &Path) -> HistoryWindowSize {
+    pub fn load_from(path: &Path) -> HistoryWindowGeometry {
         std::fs::read_to_string(path)
             .map(|t| Self::parse(&t))
             .unwrap_or_default()
@@ -900,10 +1154,12 @@ mod tests {
         assert_eq!(played_label(NOW - DAY, NOW).as_deref(), Some("hier"));
         assert_eq!(played_label(NOW - 2 * DAY, NOW).as_deref(), Some("il y a 2 jours"));
         assert_eq!(played_label(NOW - 29 * DAY, NOW).as_deref(), Some("il y a 29 jours"));
-        // À 30 jours, la date exacte prend le relais.
-        assert_eq!(played_label(NOW - 30 * DAY, NOW).as_deref(), Some("18/11/2026"));
+        // À 30 jours, la date exacte prend le relais
+        // (décalage nul injecté : déterministe quel que soit
+        // le fuseau de la machine de test).
+        assert_eq!(played_label_with_offsets(NOW - 30 * DAY, NOW, false, 0, 0).as_deref(), Some("18/11/2026"));
         // Jour bissextile, conversion civile exacte.
-        assert_eq!(played_label(1_709_208_000, NOW).as_deref(), Some("29/02/2024"));
+        assert_eq!(played_label_with_offsets(1_709_208_000, NOW, false, 0, 0).as_deref(), Some("29/02/2024"));
         // Futur (jour suivant et au-delà) et inconnue : rien.
         assert_eq!(played_label(NOW + DAY, NOW), None);
         assert_eq!(played_label(0, NOW), None);
@@ -913,6 +1169,65 @@ mod tests {
         h.touch_at(r"D:\Films\A.mkv", "Film A", false, NOW);
         h.update_progress(r"D:\Films\A.mkv", 42.0, 100.0);
         assert_eq!(h.recents[0].panel_label(NOW), "Film A · 42 % · aujourd'hui");
+    }
+
+    #[test]
+    fn dates_en_heure_locale_pas_utc() {
+        // NOW = 18 déc. 2026, 12 h UTC. Cas qui tranche à
+        // Paris (+1) : lu le 18 déc. 23 h 30 UTC = 19 déc.
+        // 00 h 30 locale, vu le 19 déc. 00 h 30 UTC =
+        // 01 h 30 locale : même jour local « aujourd'hui »,
+        // veille en UTC (ancien calcul).
+        let paris = 3_600;
+        let played = NOW + 11 * 3_600 + 1_800; // 18 déc. 23 h 30 UTC
+        let now = NOW + 12 * 3_600 + 1_800; // 19 déc. 00 h 30 UTC
+        assert_eq!(
+            played_label_with_offsets(played, now, false, paris, paris)
+                .as_deref(),
+            Some("aujourd'hui"));
+        assert_eq!(
+            played_label_with_offsets(played, now, false, 0, 0)
+                .as_deref(),
+            Some("hier"));
+        // Groupe et libellé disent le même jour local.
+        assert_eq!(
+            HistoryGroup::of_days(
+                local_day_with_offset(played, paris),
+                local_day_with_offset(now, paris)),
+            HistoryGroup::Today);
+        // À l'ouest (UTC-5), lecture 01 h UTC = veille
+        // 20 h locale : « hier » local, « aujourd'hui » UTC.
+        let played = NOW - 11 * 3_600; // 18 déc. 01 h UTC
+        assert_eq!(
+            played_label_with_offsets(played, NOW, false, -5 * 3_600, -5 * 3_600)
+                .as_deref(),
+            Some("hier"));
+        // Changement d'heure entre lecture et maintenant :
+        // décalage d'été (+2) à la lecture, d'hiver (+1)
+        // ensuite, chacun appliqué à sa date.
+        let played = NOW - 40 * DAY + 22 * 3_600 + 1_800;
+        // Date exacte locale vérifiée par le jour civil du
+        // modèle pur (décalage de la lecture, pas celui
+        // de maintenant).
+        let label = played_label_with_offsets(
+            played, NOW, false, 2 * 3_600, paris);
+        let (y, m, d) = civil_from_days(
+            local_day_with_offset(played, 2 * 3_600));
+        assert_eq!(label, Some(format!("{d:02}/{m:02}/{y:04}")));
+        // Conversion civile aller-retour exacte, bissextile
+        // et avant 1970 compris.
+        for (y, m, d) in [(2026, 12, 19), (2024, 2, 29), (1970, 1, 1), (1960, 7, 4)] {
+            assert_eq!(civil_from_days(days_from_civil(y, m, d)), (y, m, d));
+        }
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        // Jour local système lisible pour un horodatage
+        // réel, à au plus un jour du jour UTC (tout fuseau
+        // terrestre), jamais un panic aux extrêmes.
+        let local = local_day_number(NOW).expect("jour local lisible");
+        assert!((local - utc_day(NOW)).abs() <= 1);
+        let _ = local_day_number(i64::MAX);
+        let _ = local_day_number(i64::MIN);
+        assert_eq!(played_label(i64::MAX, NOW), None);
     }
 
     #[test]
@@ -1215,7 +1530,7 @@ mod tests {
         assert_eq!(r.played_column(NOW, true), "yesterday");
         r.played_at = 0;
         assert_eq!(r.played_column(NOW, false), "\u{2014}");
-        assert_eq!(played_label_lang(NOW - 30 * DAY, NOW, true)
+        assert_eq!(played_label_with_offsets(NOW - 30 * DAY, NOW, true, 0, 0)
             .as_deref(), Some("2026-11-18"));
         // Entrée réelle → ligne affichée, en-têtes compris ;
         // entrée filtrée/repliée absente = None.
@@ -1231,17 +1546,47 @@ mod tests {
             HistoryGrouping::Date, false);
         assert_eq!(display_row(&rows, 1), None);
         // Taille fenêtre gardée, bornée, aberrante assainie.
-        assert_eq!(HistoryWindowSize::default(),
-            HistoryWindowSize { w: 800.0, h: 600.0 });
-        assert_eq!(HistoryWindowSize::clamped(100.0, 99999.0),
-            HistoryWindowSize { w: 400.0, h: 2160.0 });
-        assert_eq!(HistoryWindowSize::clamped(f32::NAN, f32::INFINITY),
-            HistoryWindowSize::default());
+        assert_eq!(HistoryWindowGeometry::default(),
+            HistoryWindowGeometry { w: 800.0, h: 600.0, x: None, y: None });
+        assert_eq!(HistoryWindowGeometry::clamped(100.0, 99999.0, None, None),
+            HistoryWindowGeometry { w: 400.0, h: 2160.0, x: None, y: None });
+        assert_eq!(HistoryWindowGeometry::clamped(f32::NAN, f32::INFINITY, Some(f32::NAN), Some(10.0)),
+            HistoryWindowGeometry::default());
+        // Schéma 1 relu sans perte, position absente.
         assert_eq!(
-            HistoryWindowSize::parse("schema=1\n1024\t768\n"),
-            HistoryWindowSize { w: 1024.0, h: 768.0 });
-        assert_eq!(HistoryWindowSize::parse("nimporte"),
-            HistoryWindowSize::default());
+            HistoryWindowGeometry::parse("schema=1\n1024\t768\n"),
+            HistoryWindowGeometry { w: 1024.0, h: 768.0, x: None, y: None });
+        assert_eq!(HistoryWindowGeometry::parse("nimporte"),
+            HistoryWindowGeometry::default());
+        // Schéma 2 : position gardée, aller-retour exact,
+        // coordonnées négatives (écran à gauche) comprises.
+        let kept = HistoryWindowGeometry::clamped(
+            1024.0, 768.0, Some(-1500.0), Some(120.0));
+        assert_eq!(HistoryWindowGeometry::parse(&kept.serialize()), kept);
+        assert!(kept.serialize().starts_with("schema=2\n"));
+        // Position illisible ou hors bureau virtuel : taille
+        // gardée, position oubliée, jamais tout rejeté.
+        assert_eq!(
+            HistoryWindowGeometry::parse("schema=2\n1024\t768\nimporte\t10\n"),
+            HistoryWindowGeometry { w: 1024.0, h: 768.0, x: None, y: None });
+        assert_eq!(
+            HistoryWindowGeometry::clamped(800.0, 600.0, Some(99999.0), Some(0.0)).x,
+            None);
+        // Réouverture bornée : dans la zone = inchangée,
+        // écran débranché (zone du plus proche) = ramenée
+        // entièrement visible, plus grande que la zone =
+        // coin de la zone, sans position = None.
+        let on_second = HistoryWindowGeometry::clamped(
+            800.0, 600.0, Some(2100.0), Some(100.0));
+        assert_eq!(on_second.restore_position(1920.0, 0.0, 1920.0, 1040.0),
+            Some((2100.0, 100.0)));
+        assert_eq!(on_second.restore_position(0.0, 0.0, 1920.0, 1040.0),
+            Some((1120.0, 100.0)));
+        assert_eq!(on_second.restore_position(0.0, 0.0, 640.0, 480.0),
+            Some((0.0, 0.0)));
+        assert_eq!(HistoryWindowGeometry::default()
+            .restore_position(0.0, 0.0, 1920.0, 1040.0), None);
+        assert_eq!(on_second.restore_position(0.0, 0.0, f32::NAN, 1040.0), None);
         // Géométrie cahier §4.
         assert_eq!(
             (HISTORY_WINDOW_W, HISTORY_WINDOW_H,
@@ -1288,6 +1633,12 @@ mod tests {
             "arm_delete_confirmation(",
             "history_trash_enabled(",
             "RowAction::Trash",
+            // Position gardée bornée multi-écran, dates
+            // locales : branchements réels, pas seulement
+            // le modèle pur.
+            "save_history_window_geometry(",
+            "restore_history_window_position(",
+            "work_rect_near(",
         ] {
             assert!(main.contains(requis),
                     "branchement fenêtre historique absent : {requis}");

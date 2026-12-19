@@ -1180,3 +1180,19 @@ lecture :
   total ≈ 79,8, annoncé **≈ 80 %**. Distribuable
   suivi séparément : environ 69 %, inchangé
   (morceau ressemblance).
+- 19 déc. 2026 soir, dates historique en heure
+  locale + position fenêtre historique gardée bornée
+  multi-écran (schéma 2, schéma 1 relu, écran
+  débranché ramené visible, maximisé/réduit et
+  jamais-ouverte sans écrasement ; DPI mixte, saut
+  première ouverture possible, panneau latéral et
+  preuve écran restent) : **≈ 80 %**, arrondi prudent
+  inchangé. Recalcul sans gonfler, catégories
+  précédentes (visuel 71, menus 87,5, fonctions
+  95,375, animations 85, sidebars/réglages 78,75,
+  musique/mini 75, lancement 58 ; total ≈ 79,8) :
+  gain plein estimé sidebars/réglages +1, non prouvé
+  PC compté à moitié, soit sidebars/réglages 79,25,
+  total ≈ 79,9, annoncé **≈ 80 %**. Distribuable
+  suivi séparément : environ 69 %, inchangé
+  (morceau ressemblance).

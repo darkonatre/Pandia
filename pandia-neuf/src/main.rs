@@ -2909,7 +2909,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     // Instantané possédé complet, emprunt relâché avant le
     // premier set_* / appel libmpv (anti-réentrance).
     let (animations, light, show_title, osc_pos, hide_cursor, lang_en,
-         sidebar_w, osc_delay, sc_specs, props, log, osd_text_size) = {
+         sidebar_w, sidebar_left, osc_delay, sc_specs, props, log, osd_text_size) = {
         let pr = prefs.borrow();
         let log = if pref_bool(&pr,"advanced.logging",false) {
             Settings::data_dir().join("pandia-neuf.log").to_string_lossy().into_owned()
@@ -2921,6 +2921,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
          pref_bool(&pr,"interface.hide_cursor",true),
          pref_choice(&pr,"general.language")==2,
          pref_num(&pr,"interface.sidebar_width",360.0) as f32,
+         pref_choice(&pr,"interface.sidebar_position")==1,
          (pref_num(&pr,"interface.osc_hide_delay",3.0)*1000.0) as u64,
          [pref_text(&pr,"shortcuts.play_pause"),
           pref_text(&pr,"shortcuts.fullscreen"),
@@ -2940,6 +2941,10 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     app.set_lang_en(lang_en);
     app.set_home_line(pandia_neuf::about::home_line(lang_en).into());
     app.set_sidebar_w(sidebar_w);
+    if app.get_sidebar_left() != sidebar_left {
+        app.set_sidebar_side_switch(true);
+        app.set_sidebar_left(sidebar_left);
+    }
     app.set_osd_text_size(osd_text_size);
     osc_delay_ms.set(osc_delay);
     shortcuts.set(CustomShortcuts::from_specs(
@@ -5158,20 +5163,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     let window_w = app.window().size().width as f32
                         / app.window().scale_factor().max(0.1);
-                    // Dockée + sidebar ouverte : la barre se
-                    // resserre à la zone vidéo restante, la
-                    // bulle vise cette piste-là (x depuis le
-                    // bord gauche, inchangé).
-                    let osc_area_w = pandia_neuf::seek_preview::osc_area_width(
-                        window_w,
-                        app.get_sidebar_w(),
-                        app.get_k(),
-                        matches!(app.get_osc_position(), 1 | 2),
-                        app.get_panel() != 0,
-                    );
+                    // Sidebar ouverte : la barre (dockée
+                    // pleine zone, flottante centrée dedans)
+                    // vise la zone vidéo restante, décalée
+                    // si le panneau est à gauche ; la bulle
+                    // suit la même zone (layout::video_zone).
+                    let (zone_x, zone_w) =
+                        pandia_neuf::layout::video_zone(
+                            window_w,
+                            app.get_sidebar_w(),
+                            app.get_k(),
+                            app.get_panel() != 0,
+                            app.get_sidebar_left(),
+                        );
                     let (bubble_x, bubble_w) =
-                        pandia_neuf::seek_preview::bubble_geometry(
-                            osc_area_w,
+                        pandia_neuf::seek_preview::bubble_geometry_at(
+                            zone_x,
+                            zone_w,
                             app.get_k(),
                             p.fraction,
                             // Même définition que l'UI :
@@ -5401,9 +5409,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             panel_value("Barre : flottante".into(),
                                 "Barre", "flottante".into(), 3),
                             panel_value(
-                                format!("Sidebar : droite {}", app.get_sidebar_w() as i32),
+                                format!("Sidebar : {} {}",
+                                    if app.get_sidebar_left() { "gauche" } else { "droite" },
+                                    app.get_sidebar_w() as i32),
                                 "Sidebar",
-                                format!("droite, {} pixels", app.get_sidebar_w() as i32), 4),
+                                format!("{}, {} pixels — clic pour changer de côté",
+                                    if app.get_sidebar_left() { "gauche" } else { "droite" },
+                                    app.get_sidebar_w() as i32), 4),
                         ],
                         1 => vec![
                             panel_value(format!("Format d'image : {}", q.aspect_ratio.label()),
@@ -5664,7 +5676,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
-        // Glisser du bord gauche de la sidebar façon IINA :
+        // Glisser du bord libre de la sidebar façon IINA :
         // logique pure layout::sidebar_drag_width (bornes
         // 300-500, conversion k, plafond 90 % sans
         // écrasement, carré musique inerte). Affichage en
@@ -5687,8 +5699,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(app) = weak.upgrade() else { return };
             let Some(start) = drag.get() else { return };
             if app.get_panel() == 0 { return; }
-            app.set_sidebar_w(pandia_neuf::layout::sidebar_drag_width(
-                start, delta, app.get_k(), window_logical_w(&app)));
+            app.set_sidebar_w(pandia_neuf::layout::sidebar_drag_width_side(
+                start, delta, app.get_k(), window_logical_w(&app),
+                app.get_sidebar_left()));
         });
         let weak = app.as_weak(); let drag = sidebar_drag.clone();
         let prefs_end = prefs.clone(); let refresh = refresh_panel.clone();
@@ -5696,8 +5709,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(app) = weak.upgrade() else { return };
             let Some(start) = drag.take() else { return };
             if app.get_panel() == 0 { app.set_sidebar_w(start); return; }
-            let width = pandia_neuf::layout::sidebar_drag_width(
-                start, delta, app.get_k(), window_logical_w(&app));
+            let width = pandia_neuf::layout::sidebar_drag_width_side(
+                start, delta, app.get_k(), window_logical_w(&app),
+                app.get_sidebar_left());
             if width != start {
                 persist_sidebar_width(&app, &prefs_end, width);
                 refresh();
@@ -6547,6 +6561,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 if let Some(m)=player.borrow().as_ref() { m.command(&["seek", &format!("{}", c.start_secs), "absolute"]); } } }
                 (2, 0) => { if idx==1 { let v=!app.get_animations_enabled(); app.set_animations_enabled(v);
                             if let Some(f)=prefs.borrow_mut().field_mut("interface.animations") { f.set_bool(v); }
+                            save_prefs(&prefs); }
+                            else if idx==3 { let v=!app.get_sidebar_left();
+                            app.set_sidebar_side_switch(true);
+                            app.set_sidebar_left(v);
+                            if let Some(f)=prefs.borrow_mut().field_mut("interface.sidebar_position") { f.set_choice(if v {1} else {0}); }
                             save_prefs(&prefs); } }
                 (2, 1) => { let mut q=quick.borrow_mut();
                             match idx { 0=>{ let all=pandia_neuf::panels::AspectRatio::ALL; let i=all.iter().position(|a| *a==q.aspect_ratio).unwrap_or(0); q.aspect_ratio=all[(i+1)%all.len()]; } 1=>{ q.rotation=q.rotation.cycle(); }

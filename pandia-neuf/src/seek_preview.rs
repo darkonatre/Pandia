@@ -51,33 +51,27 @@ fn docked_track_geometry_pt(osc_w: f32, k: f32) -> (f32, f32) {
     }
 }
 
-/// Largeur de la zone OSC : fenêtre entière, sauf dockée
-/// avec sidebar ouverte où la barre se resserre à la zone
-/// vidéo restante (même formule que `ui/app.slint` :
-/// sidebar `min(sidebar_w × k, 90 % fenêtre)`). Entrées
-/// invalides ramenées à des valeurs sûres, jamais négatif.
-pub fn osc_area_width(
-    window_w: f32,
-    sidebar_w: f32,
-    k: f32,
-    docked: bool,
-    panel_open: bool,
-) -> f32 {
-    let window_w = if window_w.is_finite() { window_w.max(0.0) } else { 0.0 };
-    if !docked || !panel_open {
-        return window_w;
-    }
-    let sidebar_w = if sidebar_w.is_finite() { sidebar_w.max(0.0) } else { 0.0 };
-    let k = if k.is_finite() && k > 0.0 { k } else { 1.0 };
-    (window_w - (sidebar_w * k).min(window_w * 0.9)).max(0.0)
-}
-
 /// Position et largeur de la bulle, centrée sur le curseur
 /// et bornée dans la zone OSC (`window_w` = largeur de
-/// cette zone, voir `osc_area_width`), y compris fenêtre très
+/// cette zone, voir `layout::video_zone`), y compris fenêtre très
 /// étroite. Entrées invalides ramenées à des valeurs sûres :
 /// jamais de largeur négative, jamais hors fenêtre.
 pub fn bubble_geometry(window_w: f32, k: f32, fraction: f32, docked: bool) -> (f32, f32) {
+    bubble_geometry_at(0.0, window_w, k, fraction, docked)
+}
+
+/// Même bulle, zone OSC décalée : sidebar à gauche
+/// ouverte, la zone vidéo (et la barre, dockée ou
+/// flottante centrée dedans) commence après le panneau.
+/// `area_x` invalide ramené à 0, jamais de bulle négative.
+pub fn bubble_geometry_at(
+    area_x: f32,
+    window_w: f32,
+    k: f32,
+    fraction: f32,
+    docked: bool,
+) -> (f32, f32) {
+    let area_x = if area_x.is_finite() { area_x.max(0.0) } else { 0.0 };
     let window_w = if window_w.is_finite() { window_w.max(0.0) } else { 0.0 };
     let k = if k.is_finite() && k > 0.0 { k } else { 1.0 };
     let fraction = if fraction.is_finite() {
@@ -104,7 +98,7 @@ pub fn bubble_geometry(window_w: f32, k: f32, fraction: f32, docked: bool) -> (f
     let center = track_x + fraction * track_w;
     let max_x = (window_w - bubble_w - BUBBLE_EDGE_MARGIN).max(BUBBLE_EDGE_MARGIN);
     let x = (center - bubble_w / 2.0).clamp(BUBBLE_EDGE_MARGIN, max_x);
-    (x, bubble_w)
+    (area_x + x, bubble_w)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -340,16 +334,22 @@ mod tests {
     }
 
     #[test]
-    fn zone_osc_resserree_sidebar_ouverte_en_dockee() {
-        // Fenêtre de Redouane 1920, k 1,27, sidebar 360 :
-        // zone = 1920 − 457,2 ; flottante ou panneau fermé
-        // = fenêtre entière ; sidebar énorme bornée à 90 %.
-        assert!((osc_area_width(1920.0, 360.0, 1.27, true, true) - 1462.8).abs() < 0.01);
-        assert_eq!(osc_area_width(1920.0, 360.0, 1.27, false, true), 1920.0);
-        assert_eq!(osc_area_width(1920.0, 360.0, 1.27, true, false), 1920.0);
-        assert!((osc_area_width(400.0, 360.0, 1.27, true, true) - 40.0).abs() < 0.01);
-        assert_eq!(osc_area_width(f32::NAN, f32::NAN, f32::NAN, true, true), 0.0);
-        assert!(osc_area_width(1920.0, f32::NAN, f32::NAN, true, true) >= 0.0);
+    fn bulle_zone_decalee_sidebar_gauche() {
+        // Sidebar gauche 457,2 chez Redouane : la bulle
+        // suit la piste décalée, jamais sous le panneau,
+        // dockée comme flottante centrée dans la zone.
+        for docked in [true, false] {
+            let (x0, w0) = bubble_geometry(1462.8, 1.27, 0.5, docked);
+            let (x, w) = bubble_geometry_at(457.2, 1462.8, 1.27, 0.5, docked);
+            assert!((x - (457.2 + x0)).abs() < 0.01);
+            assert_eq!(w, w0);
+            assert!(x >= 457.2);
+            assert!(x + w <= 1920.0 - BUBBLE_EDGE_MARGIN + 0.01);
+        }
+        // Décalage invalide ramené à 0.
+        assert_eq!(
+            bubble_geometry_at(f32::NAN, 1920.0, 1.27, 0.5, false),
+            bubble_geometry(1920.0, 1.27, 0.5, false));
     }
 
     #[test]

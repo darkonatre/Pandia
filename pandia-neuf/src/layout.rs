@@ -74,6 +74,23 @@ pub fn sidebar_display_width(setting: f32, k: f32, window_w: f32) -> f32 {
 /// à l'écran (carré musique 300) : glisser inerte, valeur
 /// de départ rendue telle quelle, rien d'invisible persisté.
 pub fn sidebar_drag_width(start: f32, delta_px: f32, k: f32, window_w: f32) -> f32 {
+    sidebar_drag_width_side(start, delta_px, k, window_w, false)
+}
+
+/// Même glisser, sidebar à gauche façon IINA (panneau
+/// Layout, position gauche/droite) : le bord libre est à
+/// droite du panneau, tirer vers la droite élargit — signe
+/// du delta inversé, toutes les autres bornes identiques
+/// (conversion k, plafond 90 % sans écrasement, carré
+/// musique inerte).
+pub fn sidebar_drag_width_side(
+    start: f32,
+    delta_px: f32,
+    k: f32,
+    window_w: f32,
+    left: bool,
+) -> f32 {
+    let delta_px = if left { -delta_px } else { delta_px };
     let start = sidebar_width(start);
     if !delta_px.is_finite() || !window_w.is_finite() || window_w <= 0.0 {
         return start;
@@ -85,6 +102,34 @@ pub fn sidebar_drag_width(start: f32, delta_px: f32, k: f32, window_w: f32) -> f
     }
     let upper = cap.min(SIDEBAR_MAX).max(start);
     (start - delta_px / k).round().clamp(SIDEBAR_MIN, upper)
+}
+
+/// Zone vidéo restante sidebar ouverte : (x, largeur) en
+/// px logiques. Droite : la zone part de 0 et se resserre ;
+/// gauche : elle commence après le panneau. Fermée ou
+/// fenêtre invalide : fenêtre entière (0 si invalide).
+/// Même formule d'affichage que l'interface
+/// (`min(réglage × k, 90 % fenêtre)`), source unique pour
+/// OSC dockée/flottante, bulle seek et heure plein écran.
+pub fn video_zone(
+    window_w: f32,
+    sidebar_setting: f32,
+    k: f32,
+    panel_open: bool,
+    left: bool,
+) -> (f32, f32) {
+    if !window_w.is_finite() || window_w <= 0.0 {
+        return (0.0, 0.0);
+    }
+    if !panel_open {
+        return (0.0, window_w);
+    }
+    let sidebar = sidebar_display_width(sidebar_setting, k, window_w);
+    if left {
+        (sidebar, (window_w - sidebar).max(0.0))
+    } else {
+        (0.0, (window_w - sidebar).max(0.0))
+    }
 }
 
 /// Double-clic sur le bord : retour à la largeur IINA de
@@ -196,6 +241,35 @@ mod tests {
         assert_eq!(sidebar_drag_width(420.0, -50.0, 1.0, 0.0), 420.0);
         assert_eq!(sidebar_drag_width(420.0, -50.0, 1.0, f32::NAN), 420.0);
         assert_eq!(sidebar_display_width(420.0, 1.0, f32::NAN), 0.0);
+    }
+    #[test]
+    fn sidebar_gauche_glisser_miroir() {
+        // Gauche : tirer le bord droit vers la droite
+        // élargit, vers la gauche rétrécit, mêmes bornes.
+        assert_eq!(sidebar_drag_width_side(360.0, 127.0, 1.27, 1920.0, true), 460.0);
+        assert_eq!(sidebar_drag_width_side(360.0, -63.5, 1.27, 1920.0, true), 310.0);
+        assert_eq!(sidebar_drag_width_side(360.0, 10_000.0, 1.27, 1920.0, true), 500.0);
+        assert_eq!(sidebar_drag_width_side(360.0, -10_000.0, 1.27, 1920.0, true), 300.0);
+        // Droite inchangée, plafond fenêtre et inerte
+        // musique identiques des deux côtés.
+        assert_eq!(sidebar_drag_width_side(360.0, -127.0, 1.27, 1920.0, false), 460.0);
+        assert_eq!(sidebar_drag_width_side(360.0, 500.0, 1.0, 500.0, true), 450.0);
+        assert_eq!(sidebar_drag_width_side(460.0, -100.0, 1.0, 300.0, true), 460.0);
+        assert_eq!(sidebar_drag_width_side(420.0, 50.0, 1.0, f32::NAN, true), 420.0);
+    }
+    #[test]
+    fn zone_video_sidebar_gauche_droite() {
+        // Chez Redouane 1920, k 1,27, sidebar 360 : affichée
+        // 457,2 ; zone 1 462,8 des deux côtés, x miroir.
+        let (x, w) = video_zone(1920.0, 360.0, 1.27, true, false);
+        assert_eq!(x, 0.0); assert!((w - 1462.8).abs() < 0.1);
+        let (x, w) = video_zone(1920.0, 360.0, 1.27, true, true);
+        assert!((x - 457.2).abs() < 0.1); assert!((w - 1462.8).abs() < 0.1);
+        // Fermée : fenêtre entière, côté indifférent.
+        assert_eq!(video_zone(1920.0, 360.0, 1.27, false, true), (0.0, 1920.0));
+        // Petite fenêtre : plafond 90 %, zone jamais négative.
+        assert_eq!(video_zone(400.0, 500.0, 1.0, true, true), (360.0, 40.0));
+        assert_eq!(video_zone(f32::NAN, 360.0, 1.0, true, true), (0.0, 0.0));
     }
     #[test]
     fn sidebar_double_clic_retour_360() {

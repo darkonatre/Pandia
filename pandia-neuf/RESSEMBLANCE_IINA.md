@@ -954,3 +954,22 @@ lecture :
   (→ 67, +0,35 au total ≈ 75,9), annoncé **≈ 76 %**.
   Distribuable suivi séparément : environ 69 %,
   inchangé (morceau ressemblance).
+- 19 déc. 2026 soir, position sidebar gauche/droite
+  façon IINA locale (réglage persisté défaut droite,
+  clic réglages rapides bascule en saut direct,
+  glissement 240 ms du côté choisi, prise bord libre
+  glisser miroir 300–500 plafond 90 %, OSC dockée et
+  flottante centrée dans la zone vidéo restante, bulle
+  seek et heure plein écran mirées, musique dépliée
+  pleine largeur inchangée ; un seul panneau, pas de
+  position par type ni deux sidebars simultanées) :
+  **≈ 76 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler, catégories précédentes (visuel 63, menus 87,
+  fonctions 94,875, animations 82, sidebars/réglages
+  71,25, musique/mini 67, lancement 58 ; total ≈ 75,9) :
+  gain plein estimé visuel +2 (flottante recentrée zone)
+  et sidebars/réglages +3 (position Layout), non prouvé
+  PC compté à moitié, soit visuel 64, sidebars/réglages
+  72,75, total ≈ 76,4, annoncé **≈ 76 %** par prudence.
+  Distribuable suivi séparément : environ 69 %,
+  inchangé (morceau ressemblance).

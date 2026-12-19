@@ -2051,6 +2051,12 @@ impl Preferences {
                     number_field("interface.osd_text_size", "Taille du texte des messages", 14.0, 10.0, 24.0, 1.0, "px"),
                 ]),
                 section("Panneau latéral", vec![
+                    // Position gauche/droite du panneau
+                    // Layout IINA (cahier §5) : un seul
+                    // panneau partagé chez Pandia, donc un
+                    // seul choix honnête, défaut droite
+                    // comme jusqu'ici.
+                    choice_field("interface.sidebar_position", "Position du panneau", &["Droite", "Gauche"], 0),
                     number_field("interface.sidebar_width", "Largeur du panneau", 360.0, 300.0, 500.0, 10.0, "px"),
                 ]),
             ]),

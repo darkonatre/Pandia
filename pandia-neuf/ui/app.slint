@@ -416,7 +416,23 @@ export component App inherits Window {
     in-out property <length> menu-sub-y: 68px;
     in-out property <bool> mini-mode: false;
     in-out property <float> sidebar-w: 360;
-    // Glisser du bord gauche de la sidebar (layout.rs
+    // Position du panneau façon IINA Layout (cahier §5) :
+    // false = droite (défaut historique), true = gauche.
+    // Un seul panneau partagé, un seul choix. La liste
+    // musique dépliée pleine largeur ignore le côté.
+    in-out property <bool> sidebar-left: false;
+    // Bascule de côté panneau ouvert : posée par Rust
+    // avant le changement, elle coupe le glissement x le
+    // temps du saut (pas de traversée d'écran), puis la
+    // minuterie la retire ; ouverture/fermeture gardent
+    // leur glissement 240 ms du côté choisi.
+    in-out property <bool> sidebar-side-switch: false;
+    // Largeur affichée et zone vidéo restante, mêmes
+    // formules que layout::video_zone côté Rust.
+    property <length> sidebar-display-w: min(root.sidebar-w * 1px * root.k, root.width * 0.9);
+    property <length> video-zone-x: root.panel != 0 && !root.music-expanded && root.sidebar-left ? root.sidebar-display-w : 0px;
+    property <length> video-zone-w: root.panel != 0 && !root.music-expanded ? root.width - root.sidebar-display-w : root.width;
+    // Glisser du bord libre de la sidebar (layout.rs
     // sidebar_drag_width) : pendant le glisser, le
     // glissement d'ouverture 240 ms est coupé, sinon la
     // largeur suivrait le pointeur avec un retard animé.
@@ -561,7 +577,7 @@ export component App inherits Window {
     // ouverte, cahier §5) : source unique pour la barre et
     // les seuils compacts ci-dessous. Mêmes seuils côté
     // Rust (seek_preview.rs) pour la bulle seek.
-    property <length> osc-w: root.music-mode ? root.width : root.osc-docked ? root.width - (root.panel != 0 ? min(root.sidebar-w * 1px * root.k, root.width * 0.9) : 0px) : min(460px * root.k, root.width - 32px);
+    property <length> osc-w: root.music-mode ? root.width : root.osc-docked ? root.video-zone-w : max(0px, min(460px * root.k, root.video-zone-w - 32px));
     // Rangée unique dockée très étroite (mini, sidebar) :
     // le volume puis les outils se retirent (opacité 0 et
     // zones coupées, jamais invisibles actifs) pour laisser
@@ -597,7 +613,8 @@ export component App inherits Window {
     property <duration> sidebar-dur: root.animations-enabled ? 240ms : 0ms;
     // Pendant le glisser du bord, x suit le pointeur sans
     // retard : durée 0, sinon glissement IINA 240 ms.
-    property <duration> sidebar-x-dur: root.sidebar-dragging || root.music-expanded ? 0ms : root.sidebar-dur;
+    property <duration> sidebar-x-dur: root.sidebar-dragging || root.music-expanded || root.sidebar-side-switch ? 0ms : root.sidebar-dur;
+    changed sidebar-left => { sidebar-side-timer.running = true; }
     property <duration> tabs-dur: root.animations-enabled ? 300ms : 0ms;
     property <duration> controls-dur: root.animations-enabled ? 200ms : 0ms;
     property <duration> osd-out-dur: root.animations-enabled ? 500ms : 0ms;
@@ -808,6 +825,10 @@ export component App inherits Window {
             tab-slide-timer.running = true;
         }
         root.prev-panel-tab = root.panel-tab;
+    }
+    sidebar-side-timer := Timer {
+        interval: 1ms; running: false;
+        triggered => { self.running = false; root.sidebar-side-switch = false; }
     }
     tab-slide-timer := Timer {
         interval: 1ms; running: false;
@@ -1649,7 +1670,7 @@ export component App inherits Window {
         // Musique : zone basse 72 pleine largeur collée au
         // bas, pochette/panda au-dessus (cahier §8).
         height: root.music-mode ? 72px * root.k : root.osc-docked ? 44px * root.k : 67px * root.k;
-        x: root.music-mode || root.osc-docked ? 0px : (parent.width - self.width) / 2;
+        x: root.music-mode ? 0px : root.video-zone-x + (root.video-zone-w - self.width) / 2;
         y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? 68px * root.k : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;
         border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;
         background: root.music-mode || root.osc-docked ? #10141cf2 : #10141cc7;
@@ -2499,8 +2520,7 @@ export component App inherits Window {
         // grand fond vide.
         width: min(parent.width - 32px, fs-label.preferred-width + 24px * root.k);
         height: 28px * root.k;
-        x: parent.width - self.width - 16px * root.k
-            - (root.panel != 0 ? min(root.sidebar-w * 1px * root.k, parent.width * 0.9) : 0px);
+        x: root.video-zone-x + root.video-zone-w - self.width - 16px * root.k;
         y: root.osc-position == 2 ? 122px * root.k : 76px * root.k;
         border-radius: 14px * root.k;
         background: #10141cc7;
@@ -2519,7 +2539,7 @@ export component App inherits Window {
         }
     }
 
-    // Sidebar droite 360 (300-500 côté réglages), onglets en
+    // Sidebar 360 (300-500 côté réglages) gauche ou droite,
     // pilule, lignes 30/40, glissement 240 ms. En musique,
     // le panneau playlist devient la liste dépliée hauteur
     // 300 sous le carré (cahier §8) : pleine largeur,
@@ -2531,12 +2551,13 @@ export component App inherits Window {
         accessible-role: groupbox;
         accessible-label: root.panel-title;
         x: root.music-expanded ? 0px
-            : root.panel != 0 ? parent.width - self.width : parent.width;
+            : root.sidebar-left
+                ? (root.panel != 0 ? 0px : -self.width)
+                : (root.panel != 0 ? parent.width - self.width : parent.width);
         y: root.music-expanded
             ? 300px * root.k + (1 - root.music-list-slide) * 300px * root.k
             : 0px;
-        width: root.music-expanded ? parent.width
-            : min(root.sidebar-w * 1px * root.k, parent.width * 0.9);
+        width: root.music-expanded ? parent.width : root.sidebar-display-w;
         height: root.music-expanded
             ? max(0px, parent.height - 300px * root.k) : parent.height;
         background: #141a24f2;
@@ -3392,15 +3413,17 @@ export component App inherits Window {
         // historique/réglages volé), curseur ew-resize, filet
         // bleu Pandia au survol et pendant le glisser.
         // Panneau fermé : enabled gaté panel != 0, la sidebar
-        // est hors écran à droite, zone totalement inerte
+        // est hors écran de son côté, zone totalement inerte
         // (leçon overlay invisible). Delta mesuré en
         // coordonnées fenêtre (mouse-x + absolute-position) :
         // le bord bouge pendant le glisser, mouse-x seul
         // bouclerait sur lui-même.
         Rectangle {
-            x: 0; y: 0; width: 12px; height: parent.height;
+            x: root.sidebar-left && !root.music-expanded ? parent.width - 12px : 0;
+            y: 0; width: 12px; height: parent.height;
             Rectangle {
-                x: 0; y: 0; width: 3px; height: parent.height;
+                x: root.sidebar-left && !root.music-expanded ? 9px : 0;
+                y: 0; width: 3px; height: parent.height;
                 background: #3b9bff;
                 opacity: root.panel != 0 && !root.music-expanded && (sidebar-edge-touch.has-hover || root.sidebar-dragging) ? 1 : 0;
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
@@ -3476,16 +3499,17 @@ export component App inherits Window {
             if (event.kind == PointerEventKind.down
                 && event.button == PointerEventButton.right) {
                 // Menu de ligne ouvert : clic droit dans la
-                // sidebar (zone droite) ou sans média =
+                // sidebar (zone du panneau) ou sans média =
                 // fermer seulement, le clic droit suivant
                 // ouvre la ligne visée ; sur la vidéo avec
                 // un média, le menu vidéo prend le relais.
                 if (root.menu-row-context
                         && (!root.has-media
-                            || self.mouse-x + self.absolute-position.x
-                                > root.width
-                                    - min(root.sidebar-w * 1px * root.k,
-                                          root.width * 0.9))) {
+                            || (root.sidebar-left
+                                ? self.mouse-x + self.absolute-position.x
+                                    < root.sidebar-display-w
+                                : self.mouse-x + self.absolute-position.x
+                                    > root.width - root.sidebar-display-w))) {
                     root.menu-close();
                 } else {
                     root.video-context-menu(

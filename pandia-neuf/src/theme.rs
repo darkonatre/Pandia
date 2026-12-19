@@ -206,7 +206,7 @@ mod tests {
                 assert!(
                     (line.contains("root.animations-enabled ?")
                         && line.contains(": 0ms;"))
-                        || line == "property <duration> sidebar-x-dur: root.sidebar-dragging || root.music-expanded ? 0ms : root.sidebar-dur;",
+                        || line == "property <duration> sidebar-x-dur: root.sidebar-dragging || root.music-expanded || root.sidebar-side-switch ? 0ms : root.sidebar-dur;",
                     "durée non coupable : {line}"
                 );
                 named.push(line.to_string());
@@ -276,7 +276,10 @@ mod tests {
             "x: root.music-expanded ? 0px"
         ));
         assert!(UI.contains(
-            ": root.panel != 0 ? parent.width - self.width : parent.width;"
+            ": (root.panel != 0 ? parent.width - self.width : parent.width);"
+        ));
+        assert!(UI.contains(
+            "? (root.panel != 0 ? 0px : -self.width)"
         ));
         assert!(UI.contains("animate x { duration: root.sidebar-x-dur; easing: ease-in; }"));
         // Le contenu du panneau survit à la fermeture le temps
@@ -322,7 +325,7 @@ mod tests {
             // Largeur réelle unique (dockée resserrée
             // sidebar ouverte) + seuils compacts rangée
             // unique, mêmes constantes côté Rust.
-            "property <length> osc-w: root.music-mode ? root.width : root.osc-docked ? root.width - (root.panel != 0 ? min(root.sidebar-w * 1px * root.k, root.width * 0.9) : 0px) : min(460px * root.k, root.width - 32px);",
+            "property <length> osc-w: root.music-mode ? root.width : root.osc-docked ? root.video-zone-w : max(0px, min(460px * root.k, root.video-zone-w - 32px));",
             "property <bool> osc-volume-shown: root.music-mode ? root.music-volume-open : (!root.osc-docked || root.osc-w >= 700px * root.k);",
             "property <bool> osc-tools-shown: !root.music-mode && (!root.osc-docked || root.osc-w >= 560px * root.k);",
             "property <bool> osc-labels-shown: !root.osc-docked || root.osc-w >= 360px * root.k;",
@@ -346,7 +349,7 @@ mod tests {
             "opacity: root.osc-volume-shown ? 1 : 0;",
             "opacity: root.osc-tools-shown ? 1 : 0;",
             "opacity: root.osc-labels-shown ? 1 : 0;",
-            "x: root.music-mode || root.osc-docked ? 0px : (parent.width - self.width) / 2;",
+            "x: root.music-mode ? 0px : root.video-zone-x + (root.video-zone-w - self.width) / 2;",
             // Haut docké sous titre fin 40 + menus 28 = 68 :
             // à 40 les menus recouvraient le transport.
             "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? 68px * root.k : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;",
@@ -404,7 +407,8 @@ mod tests {
         // piste pleine largeur dans seek_preview.
         let main = include_str!("main.rs").replace("\r\n", "\n");
         assert!(main.contains("matches!(app.get_osc_position(), 1 | 2)"));
-        assert!(main.contains("pandia_neuf::seek_preview::osc_area_width("));
+        assert!(main.contains("pandia_neuf::layout::video_zone("));
+        assert!(main.contains("pandia_neuf::seek_preview::bubble_geometry_at("));
         let seek = include_str!("seek_preview.rs").replace("\r\n", "\n");
         assert!(seek.contains("let osc_w = if docked {"));
         // Constantes piste dockée identiques des deux côtés.
@@ -513,9 +517,9 @@ mod tests {
             "callback sidebar-drag-cancelled();",
             "callback sidebar-reset();",
             "property <bool> sidebar-dragging: false;",
-            "property <duration> sidebar-x-dur: root.sidebar-dragging || root.music-expanded ? 0ms : root.sidebar-dur;",
+            "property <duration> sidebar-x-dur: root.sidebar-dragging || root.music-expanded || root.sidebar-side-switch ? 0ms : root.sidebar-dur;",
             "animate x { duration: root.sidebar-x-dur; easing: ease-in; }",
-            "x: 0; y: 0; width: 12px; height: parent.height;",
+            "x: root.sidebar-left && !root.music-expanded ? parent.width - 12px : 0;",
             "background: #3b9bff;",
             "opacity: root.panel != 0 && !root.music-expanded && (sidebar-edge-touch.has-hover || root.sidebar-dragging) ? 1 : 0;",
             "mouse-cursor: ew-resize;",
@@ -532,15 +536,17 @@ mod tests {
             assert!(ui.contains(requis), "garde glisser sidebar absente : {requis}");
         }
         // Zone inerte panneau fermé : enabled gaté, et la
-        // sidebar fermée reste hors écran à droite. Aucune
+        // sidebar fermée reste hors écran de son côté. Aucune
         // zone de glisser toujours active (overlay invisible).
         let debut = ui.find("sidebar-edge-touch := TouchArea").expect("prise sidebar");
         let zone = &ui[debut..debut + 1200.min(ui.len() - debut)];
         assert!(zone.contains("enabled: root.panel != 0 && !root.music-expanded;"), "prise active panneau fermé ou déplié");
         assert!(!zone.contains("enabled: true"), "prise toujours active");
         assert!(ui.contains(
-            ": root.panel != 0 ? parent.width - self.width : parent.width;"
+            ": (root.panel != 0 ? parent.width - self.width : parent.width);"
         ));
+        assert!(ui.contains("? (root.panel != 0 ? 0px : -self.width)"));
+        assert!(ui.contains("in-out property <bool> sidebar-left: false;"));
         // Câblage Rust : logique pure, persistance à la fin
         // du geste seulement, restauration si annulation ou
         // panneau fermé, réglage existant réutilisé.
@@ -551,11 +557,12 @@ mod tests {
             "app.on_sidebar_drag_ended(",
             "app.on_sidebar_drag_cancelled(",
             "app.on_sidebar_reset(",
-            "pandia_neuf::layout::sidebar_drag_width(",
+            "pandia_neuf::layout::sidebar_drag_width_side(",
             "pandia_neuf::layout::sidebar_reset_width()",
             "persist_sidebar_width(&app, &prefs_end, width);",
             "if app.get_panel() == 0 { app.set_sidebar_w(start); return; }",
-            "format!(\"Sidebar : droite {}\", app.get_sidebar_w() as i32)",
+            "if app.get_sidebar_left() { \"gauche\" } else { \"droite\" }",
+            "interface.sidebar_position",
         ] {
             assert!(main.contains(requis), "câblage glisser absent : {requis}");
         }

@@ -908,3 +908,27 @@ lecture :
   68 % → 69 % (+1, notices Rust joignables au paquet ;
   restent canal réseau, signature, licence produit à
   choisir, provenance libmpv/FFmpeg, preuve autre PC).
+- 19 déc. 2026 après-midi, zone basse musique façon IINA
+  locale + correctif empreinte CRLF (pochette/panda en zone
+  haute, zone basse permanente 72 pleine largeur : titre
+  gras 13 défilant si trop long + artiste 11 au repos,
+  contrôles au survol fondu 200 ms — haut-parleur 24,
+  transport 28, bascules 18 playlist/pochette/retour —,
+  progression et temps toujours visibles, volume en pilule
+  popover rayon 18 curseur + valeur fermable Échap,
+  pochette masquable seulement si réelle, retour exact ;
+  playlist encore en sidebar par-dessus, pas la liste
+  dépliée hauteur 300 du cahier §8, menus Windows au
+  survol conservés ; empreinte Cargo.lock normalisée
+  CRLF/CR → LF des deux côtés + eol=lf, régression testée) :
+  **≈ 75 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler, catégories précédentes (visuel 63, menus 87,
+  fonctions 94,875, animations 82, sidebars/réglages 71,25,
+  musique/mini 52, lancement 58 ; total ≈ 75,1) : gain plein
+  estimé musique/mini +16 (52 → 68, la zone basse §8 qui
+  manquait ; liste dépliée et menus restent), non prouvé PC
+  compté à moitié, soit musique/mini +8 (→ 60, +0,4 au
+  total ≈ 75,5), annoncé **≈ 75 %** par prudence.
+  Distribuable suivi séparément : environ 69 %, inchangé
+  (correctif CRLF = réparation des notices, preuve paquet
+  chez Redouane encore à faire).

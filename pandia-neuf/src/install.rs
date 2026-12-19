@@ -1506,6 +1506,34 @@ pub fn centered_rect(work: Rect, w: f32, h: f32) -> Rect {
     )
 }
 
+/// Empreinte FNV-1a 64 du `Cargo.lock`, fins de ligne
+/// normalisées CRLF/CR → LF avant calcul : un checkout
+/// Windows (`autocrlf`) ne change pas les dépendances, il
+/// ne doit ni faire échouer le test de garde des notices
+/// ni changer l'empreinte annoncée. Même règle côté
+/// générateur (`packaging/generer-notices.py`) et
+/// `.gitattributes` (`Cargo.lock text eol=lf`) : les trois
+/// voies donnent la même empreinte pour le même verrou.
+pub fn empreinte_verrou(verrou: &[u8]) -> String {
+    let mut empreinte: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut i = 0;
+    while i < verrou.len() {
+        let octet = if verrou[i] == b'\r' {
+            // CRLF ou CR seul : un seul LF compté.
+            if verrou.get(i + 1) == Some(&b'\n') {
+                i += 1;
+            }
+            b'\n'
+        } else {
+            verrou[i]
+        };
+        empreinte ^= u64::from(octet);
+        empreinte = empreinte.wrapping_mul(0x0000_0100_0000_01b3);
+        i += 1;
+    }
+    format!("{empreinte:016x}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2526,12 +2554,8 @@ mod tests {
                 "Empreinte Cargo.lock (FNV-1a 64) : "))
             .expect("empreinte Cargo.lock annoncee")
             .trim();
-        let mut empreinte: u64 = 0xcbf2_9ce4_8422_2325;
-        for octet in include_bytes!("../Cargo.lock") {
-            empreinte ^= u64::from(*octet);
-            empreinte = empreinte.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        assert_eq!(format!("{empreinte:016x}"), empreinte_annoncee,
+        assert_eq!(empreinte_verrou(include_bytes!("../Cargo.lock")),
+                   empreinte_annoncee,
                    "dependances changees : regenerer NOTICES-TIERS.txt");
         for (script, contenu) in [
             ("install.ps1", install),
@@ -2550,6 +2574,39 @@ mod tests {
         assert!(build.contains("VERSIONINFO"), "VERSIONINFO Windows");
         assert!(build.contains("CARGO_PKG_VERSION"), "version source unique");
         assert!(build.contains("ProductName"), "nom produit Pandia");
+    }
+    #[test]
+    fn empreinte_verrou_insensible_aux_fins_de_ligne() {
+        // Régression 19 déc. 2026 chez Redouane : le même
+        // Cargo.lock en CRLF (checkout Windows) donnait une
+        // autre empreinte brute et faisait échouer le test
+        // des notices alors que rien n'avait dérivé.
+        let lf = b"[[package]]\nname = \"x\"\n";
+        let crlf = b"[[package]]\r\nname = \"x\"\r\n";
+        let cr = b"[[package]]\rname = \"x\"\r";
+        assert_eq!(empreinte_verrou(lf), empreinte_verrou(crlf));
+        assert_eq!(empreinte_verrou(lf), empreinte_verrou(cr));
+        // Un vrai changement de contenu change toujours
+        // l'empreinte : la normalisation ne masque rien.
+        assert_ne!(empreinte_verrou(lf),
+                   empreinte_verrou(b"[[package]]\nname = \"y\"\n"));
+        // Le verrou réel converti en CRLF garde l'empreinte
+        // annoncée dans les notices.
+        // Partir du contenu normalisé : chez Redouane le
+        // fichier peut encore être en CRLF après le pull
+        // (le nouvel eol=lf ne réécrit pas tout seul un
+        // fichier inchangé), convertir aveuglément
+        // donnerait CRCRLF.
+        let verrou = include_bytes!("../Cargo.lock");
+        let mut crlf_reel = Vec::with_capacity(verrou.len() * 2);
+        for octet in verrou.iter().filter(|o| **o != b'\r') {
+            if *octet == b'\n' {
+                crlf_reel.push(b'\r');
+            }
+            crlf_reel.push(*octet);
+        }
+        assert_eq!(empreinte_verrou(&crlf_reel),
+                   empreinte_verrou(verrou));
     }
     #[test]
     fn paquet_distribuable_liste_blanche_et_empreintes() {

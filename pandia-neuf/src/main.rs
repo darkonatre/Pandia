@@ -5522,6 +5522,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
         let music_tool = music_mode.clone();
+        let state_tool = state.clone();
         let always_on_top_tool = always_on_top.clone();
         let aspect_lock_tool = aspect_lock.clone();
         app.on_tool_clicked(move |name| {
@@ -5540,6 +5541,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     apply_music_transition(
                         &app, &music_tool, transition,
                         always_on_top_tool.get(), &aspect_lock_tool);
+                }
+                // Retour fenêtre principale depuis la zone
+                // basse musique (cahier §8) : même bascule
+                // complète que le menu Vidéo > Mode musique,
+                // retour exact taille/position ; inerte hors
+                // musique, jamais une entrée surprise.
+                "music-return" => {
+                    if music_tool.borrow().is_active() {
+                        let (has_media, audio) = {
+                            let s = state_tool.borrow();
+                            (s.has_media, s.audio_only)
+                        };
+                        let ctx = window_context(&app);
+                        let transition = music_tool.borrow_mut()
+                            .toggle_manual(has_media, audio, &ctx);
+                        apply_music_transition(
+                            &app, &music_tool, transition,
+                            always_on_top_tool.get(),
+                            &aspect_lock_tool);
+                        app.set_audio_only(
+                            audio || music_tool.borrow().is_active());
+                    }
                 }
                 _ => {}
             }
@@ -10809,6 +10832,7 @@ mod tests {
             "track-list/{i}/albumart",
             "GetMonitorInfoW",
             "Plein écran indisponible en mode musique",
+            "\"music-return\" => {",
         ] {
             assert!(main.contains(requis),
                     "branchement musique absent : {requis}");
@@ -10821,8 +10845,15 @@ mod tests {
             "in-out property <string> music-title:",
             "in-out property <string> music-subtitle:",
             "in-out property <bool> music-cover: false;",
-            "root.music-cover ? transparent : #10141c",
-            "!root.music-mode && (!root.osc-docked",
+            "root.music-cover && !root.music-cover-hidden ? transparent : #10141c",
+            // Zone basse 72 façon IINA : titre/artiste au
+            // repos, contrôles au survol, pilule volume
+            // rayon 18, bascules playlist/pochette/retour.
+            "height: root.music-mode ? 72px * root.k",
+            "property <bool> music-controls-shown:",
+            "opacity: root.music-mode && !root.music-controls-shown ? 1 : 0;",
+            "border-radius: root.music-mode ? 18px * root.k : 0px;",
+            "root.tool-clicked(\"music-return\")",
         ] {
             assert!(ui.contains(requis),
                     "interface musique absente : {requis}");

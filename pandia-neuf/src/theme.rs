@@ -221,7 +221,7 @@ mod tests {
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 6, "durées UI : {named:?}");
+        assert_eq!(named.len(), 7, "durées UI : {named:?}"); // + défilement titre musique 6 s
         // Aucun `animate` en durée littérale : tous passent par
         // une propriété *-dur coupable. Exceptions 0 ms : l'OSD
         // asymétrique relevé (entrée immédiate, sortie 500 ms
@@ -315,18 +315,18 @@ mod tests {
         let ui = UI.replace("\r\n", "\n");
         for requis in [
             "property <bool> osc-docked: root.osc-position == 1 || root.osc-position == 2;",
-            "property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging;",
+            "property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging || root.music-mode;",
             // Largeur réelle unique (dockée resserrée
             // sidebar ouverte) + seuils compacts rangée
             // unique, mêmes constantes côté Rust.
-            "property <length> osc-w: root.osc-docked ? root.width - (root.panel != 0 ? min(root.sidebar-w * 1px * root.k, root.width * 0.9) : 0px) : min(460px * root.k, root.width - 32px);",
-            "property <bool> osc-volume-shown: !root.music-mode && (!root.osc-docked || root.osc-w >= 700px * root.k);",
+            "property <length> osc-w: root.music-mode ? root.width : root.osc-docked ? root.width - (root.panel != 0 ? min(root.sidebar-w * 1px * root.k, root.width * 0.9) : 0px) : min(460px * root.k, root.width - 32px);",
+            "property <bool> osc-volume-shown: root.music-mode ? root.music-volume-open : (!root.osc-docked || root.osc-w >= 700px * root.k);",
             "property <bool> osc-tools-shown: !root.music-mode && (!root.osc-docked || root.osc-w >= 560px * root.k);",
             "property <bool> osc-labels-shown: !root.osc-docked || root.osc-w >= 360px * root.k;",
             "width: root.osc-w;",
             // Dockée rangée unique 44, flottante deux
             // rangées 67 inchangées.
-            "height: root.osc-docked ? 44px * root.k : 67px * root.k;",
+            "height: root.music-mode ? 72px * root.k : root.osc-docked ? 44px * root.k : 67px * root.k;",
             // Rangée unique dockée, ordre IINA : transport
             // à gauche, temps, piste 194, durée, volume,
             // outils collés à droite ; flottante aux
@@ -338,27 +338,28 @@ mod tests {
             "x: root.osc-docked ? (root.osc-labels-shown ? 194px : 140px) * root.k : 66px * root.k;",
             "width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 480px : root.osc-tools-shown ? 364px : root.osc-labels-shown ? 260px : 152px) * root.k) : parent.width - 132px * root.k;",
             "x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 278px : root.osc-tools-shown ? 162px : 58px) * root.k : parent.width - 58px * root.k;",
-            "x: root.osc-docked ? parent.width - 224px * root.k : 12px * root.k;",
+            "x: root.music-mode ? 8px * root.k : root.osc-docked ? parent.width - 224px * root.k : 12px * root.k;",
             "x: parent.width - 108px * root.k;",
             "opacity: root.osc-volume-shown ? 1 : 0;",
             "opacity: root.osc-tools-shown ? 1 : 0;",
             "opacity: root.osc-labels-shown ? 1 : 0;",
-            "x: root.osc-docked ? 0px : (parent.width - self.width) / 2;",
+            "x: root.music-mode || root.osc-docked ? 0px : (parent.width - self.width) / 2;",
             // Haut docké sous titre fin 40 + menus 28 = 68 :
             // à 40 les menus recouvraient le transport.
-            "y: root.osc-position == 2 ? 68px * root.k : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;",
-            "border-radius: root.osc-docked ? 0px : 12px * root.k;",
-            "background: root.osc-docked ? #10141cf2 : #10141cc7;",
+            "y: root.music-mode ? parent.height - self.height : root.osc-position == 2 ? 68px * root.k : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;",
+            "border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;",
+            "background: root.music-mode || root.osc-docked ? #10141cf2 : #10141cc7;",
             "opacity: root.has-media && root.osc-shown ? 1 : 0;",
             // Bulle seek : sous la barre dockée haute,
             // au-dessus de la dockée basse/flottante.
             "opacity: root.has-media && root.osc-shown && root.seek-hover-visible",
-            "y: root.osc-position == 2 ? 68px * root.k + 44px * root.k + 10px * root.k",
+            "y: root.music-mode ? parent.height - 72px * root.k - self.height - 10px * root.k",
+            ": root.osc-position == 2 ? 68px * root.k + 44px * root.k + 10px * root.k",
             ": (root.osc-position == 1 ? parent.height - 44px * root.k : parent.height * 0.9 - 67px * root.k) - self.height - 10px * root.k;",
             // Overlay OSC masqué : flottante seulement, en
             // docké les vraies zones répondent (aucune zone
             // invisible active, leçon overlay).
-            "if root.has-media && !root.osc-visible && !root.osc-docked: TouchArea {",
+            "if root.has-media && !root.osc-visible && !root.osc-docked && !root.music-mode: TouchArea {",
             // Titre fin et barre de menus auto-masqués en
             // flottante/dockée bas ; permanents en dockée
             // haute (sinon trou de 68 × k au-dessus d'elle).
@@ -377,8 +378,16 @@ mod tests {
         // retirés en dockée étroite ont en plus leur zone
         // coupée : jamais invisibles actifs. Aucune ne
         // doit rester branchée sur osc-visible seul.
-        // 5 zones souris + 4 miroirs accessibles (transport x3 + seek).
-        assert_eq!(ui.matches("enabled: root.has-media && root.osc-shown;").count(), 9);
+        // Fond + seek souris + 4 miroirs accessibles
+        // (transport x3 + seek) ; le transport souris exige
+        // en plus les contrôles musique visibles au survol,
+        // sinon trois zones invisibles avaleraient les clics
+        // sur le titre au repos (cahier §8).
+        assert_eq!(ui.matches("enabled: root.has-media && root.osc-shown;").count(), 6);
+        assert_eq!(
+            ui.matches("enabled: root.has-media && root.osc-shown && root.music-controls-shown;").count(),
+            3 // transport souris, miroirs Narrator plus larges
+        );
         assert_eq!(
             ui.matches("enabled: root.has-media && root.osc-shown && root.osc-volume-shown;").count(),
             2 // zone souris + miroir accessible

@@ -2467,3 +2467,17 @@ documentée. 475 tests verts, windows-gnu 0 warning,
 audit conseil 9,0/10, ressemblance ≈ 74 %,
 distribuable environ 60 %. Preuve overlay sur le PC
 de Redouane en attente.
+
+## 19 déc. 2026 après-midi — zone basse musique + correctif CRLF, 9,0/10
+Zone basse 72 pleine largeur façon IINA §8 dans le carré
+musique : titre défilant/artiste au repos, contrôles au
+survol (haut-parleur, transport 28, bascules playlist/
+pochette/retour), progression permanente, volume en
+pilule popover rayon 18 fermable Échap. Playlist encore
+en sidebar, liste dépliée 300 à venir. Correctif joint :
+empreinte Cargo.lock des notices normalisée CRLF/CR → LF
+(test Rust + générateur + `.gitattributes` eol=lf),
+régression testée, empreinte annoncée inchangée.
+586 tests verts en local, windows-gnu OK, ressemblance
+environ 75 %, distribuable environ 69 %. Preuve PC et
+écran chez Redouane en attente.

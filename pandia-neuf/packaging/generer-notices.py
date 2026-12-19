@@ -220,7 +220,14 @@ def main():
     # Empreinte FNV-1a 64 du Cargo.lock : le test de garde la
     # recalcule, donc tout changement de dependances sans
     # regeneration fait echouer les tests au lieu de deriver.
+    # Normalisation CRLF/CR -> LF avant empreinte : un
+    # checkout Windows (autocrlf) ne change pas les
+    # dependances, il ne doit pas faire echouer le test de
+    # garde ni changer l'empreinte annoncee. Meme regle
+    # cote Rust (install::empreinte_verrou) et .gitattributes
+    # (Cargo.lock eol=lf).
     verrou = open(os.path.join(RACINE, "Cargo.lock"), "rb").read()
+    verrou = verrou.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
     empreinte = 0xCBF29CE484222325
     for octet in verrou:
         empreinte ^= octet

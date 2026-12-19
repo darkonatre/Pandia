@@ -251,6 +251,30 @@ export component App inherits Window {
     // elle est rendue par libmpv sous l'interface, le fond
     // devient transparent et le panda se retire.
     in-out property <bool> music-cover: false;
+    // Zone basse musique façon IINA (cahier §8) : au repos
+    // titre/artiste, au survol les contrôles remplacent le
+    // titre (fondu 200 ms), volume en pilule popover rayon
+    // 18 ouverte par le haut-parleur, pochette masquable
+    // (panda détouré à la place). État d'affichage local à
+    // la fenêtre, remis à zéro en quittant la musique.
+    property <bool> music-volume-open: false;
+    // Titre défilant façon IINA (cahier §8) : 0..1 en aller-
+    // retour lent, seulement si le titre dépasse la zone
+    // (voir le clip ci-dessous) et si les animations sont
+    // activées ; sinon titre centré ou élidé au repos.
+    property <float> music-marquee: 0;
+    animate music-marquee { duration: root.music-marquee-dur; iteration-count: -1; direction: alternate; easing: ease-in-out; }
+    init => { root.music-marquee = 1; }
+    property <bool> music-cover-hidden: false;
+    property <bool> music-controls-shown: !root.music-mode
+        || root.osc-visible || root.volume-dragging
+        || root.music-volume-open;
+    changed music-mode => {
+        if (!root.music-mode) {
+            root.music-volume-open = false;
+            root.music-cover-hidden = false;
+        }
+    }
     in-out property <bool> drop-hover: false;
     in-out property <[string]> recent-titles: [];
     in-out property <string> resume-label: "";
@@ -509,22 +533,23 @@ export component App inherits Window {
     property <bool> volume-dragging: false;
     // Drag volume en cours (même immobile, bouton tenu) :
     // la barre reste éveillée jusqu'au relâchement.
-    property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging;
+    // En musique la zone basse 72 est permanente (titre au
+    // repos) : seuls les contrôles dedans suivent le survol.
+    property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging || root.music-mode;
     // Largeur réelle de la barre (dockée resserrée sidebar
     // ouverte, cahier §5) : source unique pour la barre et
     // les seuils compacts ci-dessous. Mêmes seuils côté
     // Rust (seek_preview.rs) pour la bulle seek.
-    property <length> osc-w: root.osc-docked ? root.width - (root.panel != 0 ? min(root.sidebar-w * 1px * root.k, root.width * 0.9) : 0px) : min(460px * root.k, root.width - 32px);
+    property <length> osc-w: root.music-mode ? root.width : root.osc-docked ? root.width - (root.panel != 0 ? min(root.sidebar-w * 1px * root.k, root.width * 0.9) : 0px) : min(460px * root.k, root.width - 32px);
     // Rangée unique dockée très étroite (mini, sidebar) :
     // le volume puis les outils se retirent (opacité 0 et
     // zones coupées, jamais invisibles actifs) pour laisser
     // une timeline utilisable ; menus et clavier gardent
     // l'accès à ces fonctions. En flottante, toujours là.
-    // Barre compacte musique (carré 300) : volume et outils
-    // se retirent comme en dockée étroite, transport et
-    // timeline gardent toute la place ; menus et clavier
-    // gardent l'accès (playlist, mini, volume).
-    property <bool> osc-volume-shown: !root.music-mode && (!root.osc-docked || root.osc-w >= 700px * root.k);
+    // Musique : le volume vit dans la pilule popover du
+    // cahier §8, ouverte par le haut-parleur de la zone
+    // basse ; fermée, elle est invisible et inerte.
+    property <bool> osc-volume-shown: root.music-mode ? root.music-volume-open : (!root.osc-docked || root.osc-w >= 700px * root.k);
     property <bool> osc-tools-shown: !root.music-mode && (!root.osc-docked || root.osc-w >= 560px * root.k);
     // Encore plus étroite (petite fenêtre + sidebar) : les
     // étiquettes temps/durée se retirent aussi, sinon la
@@ -555,6 +580,9 @@ export component App inherits Window {
     property <duration> tabs-dur: root.animations-enabled ? 300ms : 0ms;
     property <duration> controls-dur: root.animations-enabled ? 200ms : 0ms;
     property <duration> osd-out-dur: root.animations-enabled ? 500ms : 0ms;
+    // Défilement titre musique : coupé avec les animations,
+    // hors musique et dès que les contrôles remplacent le titre.
+    property <duration> music-marquee-dur: root.animations-enabled ? (root.music-mode && !root.music-controls-shown ? 6000ms : 0ms) : 0ms;
     // Texte retenu pendant le fondu de sortie (OSD 500 ms,
     // reprise accueil) : sans lui, le texte disparaîtrait
     // d'un coup dès la fermeture, fondu vide.
@@ -1067,6 +1095,13 @@ export component App inherits Window {
                 root.playlist-drag-suppress-click = true;
                 return accept;
             }
+            if (root.music-volume-open && event.text == Key.Escape) {
+                // Échap ferme d'abord la pilule volume
+                // musique, un seul niveau, sans pause ni
+                // sortie du mode musique.
+                root.music-volume-open = false;
+                return accept;
+            }
             if (root.playlist-dragging) {
                 // Glisser réel en cours : les raccourcis sont
                 // avalés, sinon un changement de piste ou de
@@ -1426,20 +1461,25 @@ export component App inherits Window {
         accessible-description: root.music-subtitle;
         opacity: root.has-media && root.audio-only ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
-        background: root.music-cover ? transparent : #10141c;
+        background: root.music-cover && !root.music-cover-hidden ? transparent : #10141c;
         Image {
             accessible-role: none;
-            opacity: root.music-cover ? 0 : 1;
+            opacity: root.music-cover && !root.music-cover-hidden ? 0 : 1;
             animate opacity { duration: root.fade-dur; easing: ease-in-out; }
             source: @image-url("../../rust/assets/panda_transparent.png");
             width: root.music-mode ? 148px : min(360px, parent.width * 0.42, parent.height * 0.5);
             height: self.width;
             x: (parent.width - self.width) / 2;
-            y: root.music-mode ? 76px * root.k
+            // Musique : panda centré dans la zone pochette,
+            // au-dessus de la zone basse 72 (cahier §8).
+            y: root.music-mode ? (parent.height - 72px * root.k - self.height) / 2
                 : (parent.height - self.height) / 2 - 40px * root.k;
             image-fit: contain;
         }
         Rectangle {
+            // En musique le titre vit dans la zone basse 72,
+            // pas dans ce bloc (grande fenêtre audio seule).
+            visible: !root.music-mode;
             x: 16px;
             width: parent.width - 32px;
             y: root.osc-position == 1 ? parent.height - 44px * root.k - self.height - 10px
@@ -1579,11 +1619,13 @@ export component App inherits Window {
         accessible-role: groupbox;
         accessible-label: root.lang-en ? "Playback controls" : "Contrôles de lecture";
         width: root.osc-w;
-        height: root.osc-docked ? 44px * root.k : 67px * root.k;
-        x: root.osc-docked ? 0px : (parent.width - self.width) / 2;
-        y: root.osc-position == 2 ? 68px * root.k : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;
-        border-radius: root.osc-docked ? 0px : 12px * root.k;
-        background: root.osc-docked ? #10141cf2 : #10141cc7;
+        // Musique : zone basse 72 pleine largeur collée au
+        // bas, pochette/panda au-dessus (cahier §8).
+        height: root.music-mode ? 72px * root.k : root.osc-docked ? 44px * root.k : 67px * root.k;
+        x: root.music-mode || root.osc-docked ? 0px : (parent.width - self.width) / 2;
+        y: root.music-mode ? parent.height - self.height : root.osc-position == 2 ? 68px * root.k : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;
+        border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;
+        background: root.music-mode || root.osc-docked ? #10141cf2 : #10141cc7;
         border-width: 1px;
         border-color: #ffffff2e;
         opacity: root.has-media && root.osc-shown ? 1 : 0;
@@ -1604,9 +1646,11 @@ export component App inherits Window {
             x: root.osc-docked ? 12px * root.k
                 : root.music-mode ? (parent.width - 120px * root.k) / 2
                 : (parent.width - 108px * root.k) / 2;
-            y: root.osc-docked ? 7px * root.k : 8px * root.k;
+            y: root.music-mode ? 4px * root.k : root.osc-docked ? 7px * root.k : 8px * root.k;
             width: 120px * root.k;
-            height: 30px * root.k;
+            height: root.music-mode ? 28px * root.k : 30px * root.k;
+            opacity: root.music-controls-shown ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             spacing: 24px * root.k;
             Rectangle {
                 width: 24px * root.k;
@@ -1625,7 +1669,7 @@ export component App inherits Window {
                     accessible-label: root.lang-en ? "Previous" : "Précédent";
                     accessible-enabled: root.has-media && root.osc-shown;
                     accessible-action-default => { if (root.has-media && root.osc-shown) { self.clicked(); } }
-                    enabled: root.has-media && root.osc-shown; clicked => { root.key-action("prev"); } }
+                    enabled: root.has-media && root.osc-shown && root.music-controls-shown; clicked => { root.key-action("prev"); } }
             }
             Rectangle {
                 width: 24px * root.k;
@@ -1662,7 +1706,7 @@ export component App inherits Window {
                         : (root.lang-en ? "Pause" : "Pause");
                     accessible-enabled: root.has-media && root.osc-shown;
                     accessible-action-default => { if (root.has-media && root.osc-shown) { self.clicked(); } }
-                    enabled: root.has-media && root.osc-shown; clicked => { fs.focus(); root.toggle-pause(); } }
+                    enabled: root.has-media && root.osc-shown && root.music-controls-shown; clicked => { fs.focus(); root.toggle-pause(); } }
             }
             Rectangle {
                 width: 24px * root.k;
@@ -1681,7 +1725,183 @@ export component App inherits Window {
                     accessible-label: root.lang-en ? "Next" : "Suivant";
                     accessible-enabled: root.has-media && root.osc-shown;
                     accessible-action-default => { if (root.has-media && root.osc-shown) { self.clicked(); } }
-                    enabled: root.has-media && root.osc-shown; clicked => { root.key-action("next"); } }
+                    enabled: root.has-media && root.osc-shown && root.music-controls-shown; clicked => { root.key-action("next"); } }
+            }
+        }
+
+        // Zone basse musique au repos : titre gras 13 et
+        // artiste-album 11 secondaire, remplacés au survol
+        // par les contrôles (fondu 200 ms, cahier §8/§11).
+        // Aucune TouchArea : le survol traverse vers le fond
+        // de la barre, qui réveille les contrôles.
+        Rectangle {
+            visible: root.music-mode;
+            clip: true;
+            x: 12px * root.k; width: parent.width - 24px * root.k;
+            y: root.music-subtitle == "" ? 9px * root.k : 2px * root.k;
+            height: 18px * root.k;
+            opacity: root.music-mode && !root.music-controls-shown ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            music-title-text := Text {
+                accessible-role: none;
+                // Tient dans la zone : centré. Trop long :
+                // défile lentement d'un bord à l'autre
+                // (aller-retour 6 s), jamais coupé en silence.
+                x: self.preferred-width <= parent.width
+                    ? (parent.width - self.preferred-width) / 2
+                    : -(self.preferred-width - parent.width)
+                        * (root.animations-enabled ? root.music-marquee : 0);
+                width: self.preferred-width;
+                height: parent.height;
+                text: root.music-title != "" ? root.music-title : root.media-title;
+                font-size: 13px * root.k; font-weight: 700; color: white;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            accessible-role: none;
+            visible: root.music-mode && root.music-subtitle != "";
+            x: 12px * root.k; width: parent.width - 24px * root.k;
+            y: 20px * root.k; height: 14px * root.k;
+            opacity: root.music-mode && !root.music-controls-shown ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            text: root.music-subtitle;
+            font-size: 11px * root.k; color: #93a3b8;
+            horizontal-alignment: center; vertical-alignment: center;
+            overflow: elide;
+        }
+        // Haut-parleur musique 24 : ouvre/ferme la pilule
+        // volume popover (rayon 18) au-dessus de la zone.
+        Rectangle {
+            visible: root.music-mode;
+            x: 8px * root.k; y: 4px * root.k;
+            width: 24px * root.k; height: 28px * root.k;
+            border-radius: 12px * root.k;
+            background: root.music-volume-open || music-speaker-touch.has-hover ? #ffffff1f : transparent;
+            animate background { duration: root.controls-dur; easing: ease-in-out; }
+            opacity: root.music-controls-shown ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            Path {
+                x: 2px * root.k;
+                y: (parent.height - 16px * root.k) / 2;
+                width: 20px * root.k; height: 16px * root.k;
+                viewbox-width: 20; viewbox-height: 16;
+                fill: white; stroke: white; stroke-width: 1.4px;
+                commands: "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11 M 14.5 3.5 Q 18 8 14.5 12.5";
+            }
+            music-speaker-touch := TouchArea {
+                accessible-role: button;
+                accessible-label: "Volume";
+                accessible-expandable: true;
+                accessible-expanded: root.music-volume-open;
+                accessible-enabled: root.has-media && root.music-mode;
+                accessible-action-default => {
+                    if (root.has-media && root.music-mode) { self.clicked(); }
+                }
+                enabled: root.has-media && root.music-mode && root.music-controls-shown;
+                clicked => {
+                    root.pointer-activity();
+                    root.music-volume-open = !root.music-volume-open;
+                }
+            }
+        }
+        // Bascules musique 18 dans des cibles 24 : playlist,
+        // pochette, retour fenêtre principale (cahier §8).
+        HorizontalLayout {
+            visible: root.music-mode;
+            x: parent.width - 88px * root.k; y: 4px * root.k;
+            width: 80px * root.k; height: 28px * root.k;
+            spacing: 4px * root.k;
+            opacity: root.music-controls-shown ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            Rectangle {
+                width: 24px * root.k; height: parent.height;
+                border-radius: 12px * root.k;
+                background: root.panel == 1 || music-list-touch.has-hover ? #ffffff1f : transparent;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                Path {
+                    x: 3px * root.k; y: (parent.height - 14px * root.k) / 2;
+                    width: 18px * root.k; height: 14px * root.k;
+                    viewbox-width: 16; viewbox-height: 14;
+                    stroke: white; stroke-width: 1.8px;
+                    commands: "M 1 2 L 15 2 M 1 7 L 15 7 M 1 12 L 9 12";
+                }
+                music-list-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.lang-en ? "Playlist and chapters" : "Playlist et chapitres";
+                    accessible-expandable: true;
+                    accessible-expanded: root.panel == 1;
+                    accessible-enabled: root.has-media && root.music-mode;
+                    accessible-action-default => {
+                        if (root.has-media && root.music-mode) { self.clicked(); }
+                    }
+                    enabled: root.has-media && root.music-mode && root.music-controls-shown;
+                    clicked => { root.tool-clicked("playlist"); }
+                }
+            }
+            Rectangle {
+                width: 24px * root.k; height: parent.height;
+                border-radius: 12px * root.k;
+                background: root.music-cover-hidden || music-cover-touch.has-hover ? #ffffff1f : transparent;
+                opacity: root.music-cover ? 1 : 0.35;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                Rectangle {
+                    x: 3px * root.k; y: (parent.height - 14px * root.k) / 2;
+                    width: 18px * root.k; height: 14px * root.k;
+                    border-width: 1.5px; border-color: white; border-radius: 2px;
+                    Rectangle {
+                        x: 3px * root.k; y: 3px * root.k;
+                        width: 4px * root.k; height: 4px * root.k;
+                        border-radius: 2px * root.k; background: white;
+                    }
+                    Path {
+                        x: 2px * root.k; y: 6px * root.k;
+                        width: 14px * root.k; height: 6px * root.k;
+                        viewbox-width: 14; viewbox-height: 6;
+                        stroke: white; stroke-width: 1.4px;
+                        commands: "M 0 6 L 5 1 L 9 4 L 11 2 L 14 6";
+                    }
+                }
+                music-cover-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.music-cover-hidden
+                        ? (root.lang-en ? "Show artwork" : "Afficher la pochette")
+                        : (root.lang-en ? "Hide artwork" : "Masquer la pochette");
+                    accessible-checkable: true;
+                    accessible-checked: root.music-cover-hidden;
+                    accessible-enabled: root.has-media && root.music-mode && root.music-cover;
+                    accessible-action-default => {
+                        if (root.has-media && root.music-mode && root.music-cover) { self.clicked(); }
+                    }
+                    enabled: root.has-media && root.music-mode && root.music-cover && root.music-controls-shown;
+                    clicked => {
+                        root.pointer-activity();
+                        root.music-cover-hidden = !root.music-cover-hidden;
+                    }
+                }
+            }
+            Rectangle {
+                width: 24px * root.k; height: parent.height;
+                border-radius: 12px * root.k;
+                background: music-return-touch.has-hover ? #ffffff1f : transparent;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                Path {
+                    x: 3px * root.k; y: (parent.height - 16px * root.k) / 2;
+                    width: 18px * root.k; height: 16px * root.k;
+                    viewbox-width: 16; viewbox-height: 16;
+                    stroke: white; stroke-width: 1.8px;
+                    commands: "M 1 6 L 1 1 L 6 1 M 10 1 L 15 1 L 15 6 M 15 10 L 15 15 L 10 15 M 6 15 L 1 15 L 1 10";
+                }
+                music-return-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.lang-en ? "Back to main window" : "Retour à la fenêtre principale";
+                    accessible-enabled: root.has-media && root.music-mode;
+                    accessible-action-default => {
+                        if (root.has-media && root.music-mode) { self.clicked(); }
+                    }
+                    enabled: root.has-media && root.music-mode && root.music-controls-shown;
+                    clicked => { root.tool-clicked("music-return"); }
+                }
             }
         }
 
@@ -1871,16 +2091,35 @@ export component App inherits Window {
             }
         }
 
-        // Volume : pastille + piste 70 × k
+        // Volume : pastille + piste 70 × k ; en musique,
+        // pilule popover rayon 18 au-dessus de la zone
+        // basse, curseur + valeur (cahier §8). Même curseur,
+        // aucun doublon : seule la géométrie change.
         Rectangle {
             visible: root.osc-volume-shown;
-            x: root.osc-docked ? parent.width - 224px * root.k : 12px * root.k;
-            y: root.osc-docked ? 7px * root.k : 8px * root.k;
-            width: 108px * root.k;
-            height: 30px * root.k;
+            x: root.music-mode ? 8px * root.k : root.osc-docked ? parent.width - 224px * root.k : 12px * root.k;
+            y: root.music-mode ? -44px * root.k : root.osc-docked ? 7px * root.k : 8px * root.k;
+            width: root.music-mode ? 184px * root.k : 108px * root.k;
+            height: root.music-mode ? 36px * root.k : 30px * root.k;
+            border-radius: root.music-mode ? 18px * root.k : 0px;
+            background: root.music-mode ? #10141ce6 : transparent;
+            border-width: root.music-mode ? 1px : 0px;
+            border-color: #ffffff2e;
             opacity: root.osc-volume-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            // Fond bloquant de la pilule : un clic dans son
+            // rembourrage ne doit pas pauser à travers.
+            TouchArea {
+                enabled: root.music-mode && root.music-volume-open;
+                changed mouse-x => {
+                    if (self.has-hover) { root.pointer-activity(); }
+                }
+                changed mouse-y => {
+                    if (self.has-hover) { root.pointer-activity(); }
+                }
+            }
             Path {
+                visible: !root.music-mode;
                 x: 2px * root.k;
                 y: (parent.height - 16px * root.k) / 2;
                 width: 20px * root.k;
@@ -1893,9 +2132,9 @@ export component App inherits Window {
                 stroke-width: 1.4px;
             }
             Rectangle {
-                x: 30px * root.k;
+                x: root.music-mode ? 14px * root.k : 30px * root.k;
                 y: (parent.height - 4px * root.k) / 2;
-                width: 70px * root.k;
+                width: root.music-mode ? 110px * root.k : 70px * root.k;
                 height: 4px * root.k;
                 border-radius: 2px * root.k;
                 background: #ffffff33;
@@ -1967,6 +2206,18 @@ export component App inherits Window {
                         root.pointer-activity();
                     }
                 }
+            }
+            Text {
+                accessible-role: none;
+                visible: root.music-mode;
+                x: 132px * root.k; width: 44px * root.k;
+                height: parent.height;
+                text: root.volume + " %";
+                font-size: 11px * root.k;
+                font-family: "Consolas, DejaVu Sans Mono, monospace";
+                color: white;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
 
@@ -2099,7 +2350,8 @@ export component App inherits Window {
         width: root.seek-hover-width;
         height: (root.seek-hover-chapter == "" ? 34px : 50px) * root.k;
         x: root.seek-hover-x;
-        y: root.osc-position == 2 ? 68px * root.k + 44px * root.k + 10px * root.k
+        y: root.music-mode ? parent.height - 72px * root.k - self.height - 10px * root.k
+            : root.osc-position == 2 ? 68px * root.k + 44px * root.k + 10px * root.k
             : (root.osc-position == 1 ? parent.height - 44px * root.k : parent.height * 0.9 - 67px * root.k) - self.height - 10px * root.k;
         border-radius: 10px * root.k;
         background: #10141ce6;
@@ -2140,7 +2392,7 @@ export component App inherits Window {
     // doivent pas voler les clics vidéo. En docké la barre
     // est toujours visible et ses vraies zones répondent,
     // donc aucun overlay ici (leçon overlay invisible).
-    if root.has-media && !root.osc-visible && !root.osc-docked: TouchArea {
+    if root.has-media && !root.osc-visible && !root.osc-docked && !root.music-mode: TouchArea {
         x: (parent.width - min(460px * root.k, parent.width - 32px)) / 2;
         y: parent.height * 0.9 - 67px * root.k;
         width: min(460px * root.k, parent.width - 32px);

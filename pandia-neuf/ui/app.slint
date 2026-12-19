@@ -258,6 +258,17 @@ export component App inherits Window {
     // IINA. L'état vient du modèle Rust, jamais deviné ici.
     in-out property <bool> playlist-mode: false;
     in-out property <bool> playlist-shuffled: false;
+    // Barre du bas playlist façon IINA : boucle exclusive
+    // 0 éteinte / 1 fichier / 2 liste (mode unique partagé
+    // avec les menus Lecture, panels::LoopMode) et
+    // étiquette éléments + durée totale honnête, composées
+    // côté Rust, jamais devinées ici.
+    in-out property <int> playlist-loop-mode: 0;
+    in-out property <string> playlist-total: "";
+    in-out property <string> playlist-total-accessible: "";
+    // Tri actif 0 aucun / 1 nom / 2 chemin (panels::SortMode,
+    // éteint dès que l'ordre change autrement).
+    in-out property <int> playlist-sort-mode: 0;
     in-out property <int> panel-current-index: -1;
     // Glisser vertical d'une ligne playlist façon IINA
     // (playlist_ops.rs : seuil 6 px, pas de ligne 36 px =
@@ -906,7 +917,8 @@ export component App inherits Window {
     callback panel-item(int);
     callback panel-tab-clicked(int);
     // Action playlist : "up"/"down"/"remove" + indice de
-    // ligne, "shuffle"/"clear" + 0. Décodée et validée
+    // ligne, "shuffle"/"clear"/"sort-name"/"sort-path"/
+    // "loop"/"add" + 0. Décodée et validée
     // côté Rust (playlist_ops::PlaylistAction).
     callback playlist-action(string, int);
     // Dépôt du glisser playlist : indice de départ et
@@ -2625,6 +2637,116 @@ export component App inherits Window {
                     opacity: root.playlist-drag-outside ? 0.25 : 1;
                 }
                 }
+            }
+            // Barre du bas playlist façon IINA (cahier §6) :
+            // boucle cyclique exclusive, tri par nom, tri par
+            // chemin, ajouter des fichiers en file, durée
+            // totale honnête à droite. Hauteur 0 et clics
+            // gatés hors playlist : aucun overlay invisible.
+            HorizontalLayout {
+                visible: root.playlist-mode;
+                height: root.playlist-mode ? 30px : 0px; spacing: 6px;
+                opacity: root.playlist-mode ? 1 : 0;
+                animate height { duration: root.controls-dur; easing: ease-in-out; }
+                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                Rectangle { width: 38px; height: 30px; border-radius: 8px;
+                    background: root.playlist-loop-mode != 0 ? #3b9bff
+                        : loop-touch.has-hover ? #ffffff26 : #ffffff14;
+                    animate background { duration: root.controls-dur; easing: ease-in-out; }
+                    Text { accessible-role: none;
+                           text: root.playlist-loop-mode == 1 ? "↻¹" : "↻";
+                           font-size: 14px; font-weight: 600;
+                           color: white;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    loop-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.playlist-loop-mode == 1
+                            ? (root.lang-en ? "Loop: current file. Activate for loop playlist" : "Boucle : fichier en cours. Activer pour boucler la playlist")
+                            : root.playlist-loop-mode == 2
+                            ? (root.lang-en ? "Loop: playlist. Activate to turn off" : "Boucle : playlist. Activer pour désactiver")
+                            : (root.lang-en ? "Loop: off. Activate for loop current file" : "Boucle : désactivée. Activer pour boucler le fichier en cours");
+                        accessible-checkable: true;
+                        accessible-checked: root.playlist-loop-mode != 0;
+                        accessible-enabled: root.panel != 0 && root.playlist-mode;
+                        accessible-action-default => {
+                            if (root.panel != 0 && root.playlist-mode) { self.clicked(); }
+                        }
+                        enabled: root.panel != 0 && root.playlist-mode;
+                        clicked => { root.playlist-action("loop", 0); } } }
+                Rectangle { width: 56px; height: 30px; border-radius: 8px;
+                    background: root.playlist-sort-mode == 1 ? #3b9bff
+                        : sort-name-touch.has-hover && root.panel-items.length > 1 ? #ffffff26 : #ffffff14;
+                    animate background { duration: root.controls-dur; easing: ease-in-out; }
+                    Text { accessible-role: none;
+                           text: root.lang-en ? "⇅ Name" : "⇅ Nom";
+                           font-size: 12px; font-weight: 600;
+                           color: root.panel-items.length > 1 ? white : #ffffff40;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    sort-name-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.playlist-sort-mode == 1
+                            ? (root.lang-en ? "Playlist sorted by name" : "Playlist triée par nom")
+                            : (root.lang-en ? "Sort playlist by name" : "Trier la playlist par nom");
+                        accessible-checkable: true;
+                        accessible-checked: root.playlist-sort-mode == 1;
+                        accessible-enabled: root.panel != 0 && root.playlist-mode
+                            && root.panel-items.length > 1;
+                        accessible-action-default => {
+                            if (root.panel != 0 && root.playlist-mode
+                                    && root.panel-items.length > 1) { self.clicked(); }
+                        }
+                        enabled: root.panel != 0 && root.playlist-mode
+                            && root.panel-items.length > 1;
+                        clicked => { root.playlist-action("sort-name", 0); } } }
+                Rectangle { width: 70px; height: 30px; border-radius: 8px;
+                    background: root.playlist-sort-mode == 2 ? #3b9bff
+                        : sort-path-touch.has-hover && root.panel-items.length > 1 ? #ffffff26 : #ffffff14;
+                    animate background { duration: root.controls-dur; easing: ease-in-out; }
+                    Text { accessible-role: none;
+                           text: root.lang-en ? "⇅ Path" : "⇅ Chemin";
+                           font-size: 12px; font-weight: 600;
+                           color: root.panel-items.length > 1 ? white : #ffffff40;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    sort-path-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.playlist-sort-mode == 2
+                            ? (root.lang-en ? "Playlist sorted by path" : "Playlist triée par chemin")
+                            : (root.lang-en ? "Sort playlist by path" : "Trier la playlist par chemin");
+                        accessible-checkable: true;
+                        accessible-checked: root.playlist-sort-mode == 2;
+                        accessible-enabled: root.panel != 0 && root.playlist-mode
+                            && root.panel-items.length > 1;
+                        accessible-action-default => {
+                            if (root.panel != 0 && root.playlist-mode
+                                    && root.panel-items.length > 1) { self.clicked(); }
+                        }
+                        enabled: root.panel != 0 && root.playlist-mode
+                            && root.panel-items.length > 1;
+                        clicked => { root.playlist-action("sort-path", 0); } } }
+                Rectangle { width: 38px; height: 30px; border-radius: 8px;
+                    background: add-touch.has-hover ? #ffffff26 : #ffffff14;
+                    animate background { duration: root.controls-dur; easing: ease-in-out; }
+                    Text { accessible-role: none; text: "+";
+                           font-size: 16px; font-weight: 600; color: white;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    add-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.lang-en
+                            ? "Add files to playlist"
+                            : "Ajouter des fichiers à la playlist";
+                        accessible-enabled: root.panel != 0 && root.playlist-mode;
+                        accessible-action-default => {
+                            if (root.panel != 0 && root.playlist-mode) { self.clicked(); }
+                        }
+                        enabled: root.panel != 0 && root.playlist-mode;
+                        clicked => { root.playlist-action("add", 0); } } }
+                Rectangle { horizontal-stretch: 1; height: 30px;
+                    accessible-role: text;
+                    accessible-label: root.playlist-total-accessible;
+                    Text { accessible-role: none; text: root.playlist-total;
+                           font-size: 11px; color: #ffffff99;
+                           horizontal-alignment: right; vertical-alignment: center;
+                           overflow: elide; } }
             }
             // Pied de sidebar playlist façon IINA :
             // mélanger (l'élément en cours reste à sa

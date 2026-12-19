@@ -86,6 +86,32 @@ impl LoopMode {
         }
     }
 
+    /// Mode déduit des propriétés mpv relues (`inf` ou non).
+    /// Les deux à `inf` ne devraient plus arriver (boucle
+    /// exclusive façon IINA, menus et pied de playlist
+    /// partagent ce mode unique) : le fichier gagne, c'est
+    /// lui qui décide de l'enchaînement réel de libmpv.
+    pub fn from_mpv(loop_file_inf: bool, loop_playlist_inf: bool) -> LoopMode {
+        if loop_file_inf {
+            LoopMode::File
+        } else if loop_playlist_inf {
+            LoopMode::Playlist
+        } else {
+            LoopMode::Off
+        }
+    }
+
+    /// Bascule d'un menu Boucle : cliquer le mode déjà actif
+    /// l'éteint, cliquer l'autre le remplace (jamais les
+    /// deux boucles en même temps).
+    pub fn toggled(self, target: LoopMode) -> LoopMode {
+        if self == target {
+            LoopMode::Off
+        } else {
+            target
+        }
+    }
+
     /// Valeurs des propriétés mpv `loop-file` / `loop-playlist`.
     pub fn mpv_properties(self) -> [(&'static str, &'static str); 2] {
         match self {
@@ -116,6 +142,66 @@ impl SplitMix64 {
     }
 }
 
+/// Tri actif de la playlist (indicateur du pied façon
+/// IINA) : `None` dès que l'ordre change autrement que
+/// par ce tri (ajout, déplacement, mélange, resync), pour
+/// ne jamais afficher « trié par nom » sur une liste qui
+/// ne l'est plus. Un retrait seul garde le tri : l'ordre
+/// restant est toujours trié.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortMode {
+    ByName,
+    ByPath,
+}
+
+/// Clé de tri naturel : casse et accents latins ignorés,
+/// suites de chiffres comparées en nombre (2 avant 10,
+/// zéros de tête sans effet). Encodage en chaîne pour un
+/// tri lexicographique simple : un nombre devient
+/// `\u{1}` + longueur (10 chiffres) + chiffres sans zéros,
+/// donc plus court = plus petit à longueur égale près.
+fn natural_sort_key(text: &str) -> String {
+    fn fold(c: char) -> Option<&'static str> {
+        Some(match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => "a",
+            'ç' => "c",
+            'è' | 'é' | 'ê' | 'ë' => "e",
+            'ì' | 'í' | 'î' | 'ï' => "i",
+            'ñ' => "n",
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' => "o",
+            'ù' | 'ú' | 'û' | 'ü' => "u",
+            'ý' | 'ÿ' => "y",
+            'æ' => "ae",
+            'œ' => "oe",
+            'ß' => "ss",
+            _ => return None,
+        })
+    }
+    let mut key = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_ascii_digit() {
+            let mut digits = String::new();
+            digits.push(c);
+            while chars.peek().is_some_and(|n| n.is_ascii_digit()) {
+                digits.push(chars.next().expect("peeked"));
+            }
+            let trimmed = digits.trim_start_matches('0');
+            let trimmed = if trimmed.is_empty() { "0" } else { trimmed };
+            key.push('\u{1}');
+            key.push_str(&format!("{:010}{trimmed}", trimmed.len()));
+        } else {
+            for lower in c.to_lowercase() {
+                match fold(lower) {
+                    Some(folded) => key.push_str(folded),
+                    None => key.push(lower),
+                }
+            }
+        }
+    }
+    key
+}
+
 /// Playlist du lecteur.
 ///
 /// Invariants :
@@ -135,6 +221,8 @@ pub struct Playlist {
     loop_mode: LoopMode,
     /// Ordre d'origine (chemins) avant mélange, `Some` si mélangée.
     original_order: Option<Vec<PathBuf>>,
+    /// Tri actif affiché au pied, voir [`SortMode`].
+    sort_mode: Option<SortMode>,
 }
 
 impl Playlist {
@@ -223,6 +311,10 @@ impl Playlist {
         self.original_order.is_some()
     }
 
+    pub fn sort_mode(&self) -> Option<SortMode> {
+        self.sort_mode
+    }
+
     /// Ajoute un élément en fin de liste. Renvoie `false` (sans rien
     /// changer) si le chemin est déjà présent.
     pub fn add(&mut self, item: PlaylistItem) -> bool {
@@ -233,6 +325,7 @@ impl Playlist {
             original.push(item.path.clone());
         }
         self.items.push(item);
+        self.sort_mode = None;
         true
     }
 
@@ -275,6 +368,11 @@ impl Playlist {
                 && !item.title.trim().is_empty()
             {
                 existing.title = item.title;
+                // Un titre qui change peut casser un tri
+                // par nom : l'indicateur ne ment pas.
+                if self.sort_mode == Some(SortMode::ByName) {
+                    self.sort_mode = None;
+                }
             }
             if existing.duration_secs.is_none() {
                 existing.duration_secs = item.duration_secs;
@@ -374,6 +472,7 @@ impl Playlist {
         }
         let item = self.items.remove(from);
         self.items.insert(to, item);
+        self.sort_mode = None;
         self.current = self.current.map(|cur| {
             if cur == from {
                 to
@@ -405,6 +504,7 @@ impl Playlist {
         }
         self.items = vec![current];
         self.current = Some(0);
+        self.sort_mode = None;
         true
     }
 
@@ -423,6 +523,7 @@ impl Playlist {
         }
         self.items = items;
         self.current = current.filter(|i| *i < self.items.len());
+        self.sort_mode = None;
     }
 
     /// Vide la liste et annule le mélange. Le mode de boucle, qui est une
@@ -431,6 +532,7 @@ impl Playlist {
         self.items.clear();
         self.current = None;
         self.original_order = None;
+        self.sort_mode = None;
     }
 
     /// Durée totale des éléments dont la durée est connue, en secondes.
@@ -442,6 +544,107 @@ impl Playlist {
         self.items.iter().all(|i| i.duration_secs.is_some())
     }
 
+    /// Étiquette du pied de playlist façon IINA : nombre
+    /// d'éléments et durée totale. Une durée inconnue n'est
+    /// jamais inventée : le total devient un plancher dit
+    /// comme tel (« ≥ » + nombre d'inconnues), et sans
+    /// aucune durée connue il n'y a pas de total du tout.
+    pub fn total_duration_label(&self, en: bool) -> String {
+        let n = self.items.len();
+        let items = if en {
+            if n == 1 { "1 item".to_string() } else { format!("{n} items") }
+        } else if n <= 1 {
+            format!("{n} élément")
+        } else {
+            format!("{n} éléments")
+        };
+        let unknown = self.items.iter().filter(|i| i.duration_secs.is_none()).count();
+        if n == 0 {
+            return items;
+        }
+        if unknown == n {
+            return if en {
+                format!("{items} · duration unknown")
+            } else {
+                format!("{items} · durée inconnue")
+            };
+        }
+        let total = crate::fmt_time(self.known_total_duration_secs());
+        if unknown == 0 {
+            format!("{items} · {total}")
+        } else {
+            // Pied étroit (sidebar 300) : le « ≥ » dit le
+            // plancher, le détail des inconnues part dans
+            // l'étiquette accessible complète.
+            format!("{n} · ≥ {total}")
+        }
+    }
+
+    /// Version complète de l'étiquette pour Narrator :
+    /// même honnêteté, inconnues comptées en toutes lettres.
+    pub fn total_duration_label_full(&self, en: bool) -> String {
+        let unknown = self.items.iter().filter(|i| i.duration_secs.is_none()).count();
+        let short = self.total_duration_label(en);
+        if unknown == 0 || unknown == self.items.len() {
+            return short;
+        }
+        if en {
+            format!("{short}, {unknown} unknown duration(s)")
+        } else {
+            format!("{short}, {unknown} durée(s) inconnue(s)")
+        }
+    }
+
+    /// Trie par titre affiché, ordre naturel (épisode 2
+    /// avant épisode 10, casse et accents ignorés), départage
+    /// par chemin. Renvoie `true` si l'ordre a changé.
+    pub fn sort_by_name(&mut self) -> bool {
+        self.sort_by_key(SortMode::ByName, |item| {
+            (natural_sort_key(&item.title), natural_sort_key(&item.path.to_string_lossy()))
+        })
+    }
+
+    /// Trie par chemin complet, même ordre naturel.
+    /// Renvoie `true` si l'ordre a changé.
+    pub fn sort_by_path(&mut self) -> bool {
+        self.sort_by_key(SortMode::ByPath, |item| {
+            (natural_sort_key(&item.path.to_string_lossy()), natural_sort_key(&item.title))
+        })
+    }
+
+    /// Tri stable par position : le courant suit son élément
+    /// (jamais un chemin, les doublons de titre restent
+    /// distincts), les absentes grisées sont triées comme
+    /// les autres. Un tri qui change l'ordre devient le
+    /// nouvel ordre de référence : l'instantané d'avant
+    /// mélange est abandonné, « Ordre d'origine » ne doit
+    /// pas ressusciter un ordre que l'utilisateur vient de
+    /// remplacer. Sans changement, rien n'est touché.
+    fn sort_by_key<K: Ord>(&mut self, mode: SortMode, key: impl Fn(&PlaylistItem) -> K) -> bool {
+        // Clés calculées une fois par élément, jamais
+        // recalculées à chaque comparaison du tri.
+        let keys: Vec<K> = self.items.iter().map(&key).collect();
+        let mut order: Vec<usize> = (0..self.items.len()).collect();
+        order.sort_by(|&a, &b| keys[a].cmp(&keys[b]).then(a.cmp(&b)));
+        if order.iter().enumerate().all(|(pos, &old)| pos == old) {
+            // Déjà dans cet ordre : l'indicateur dit vrai.
+            self.sort_mode = Some(mode);
+            return false;
+        }
+        let old = std::mem::take(&mut self.items);
+        self.current = self
+            .current
+            .and_then(|cur| order.iter().position(|&old_idx| old_idx == cur));
+        let mut slots: Vec<Option<PlaylistItem>> = old.into_iter().map(Some).collect();
+        self.items = order
+            .into_iter()
+            .map(|old_idx| slots[old_idx].take().expect("permutation"))
+            .collect();
+        self.original_order = None;
+        self.sort_mode = Some(mode);
+        true
+    }
+
     /// Mélange la liste de façon déterministe à partir de `seed`.
     ///
     /// L'élément courant reste à sa position (la lecture en cours n'est pas
@@ -449,6 +652,7 @@ impl Playlist {
     /// liste déjà mélangée remélange l'ordre affiché sans écraser l'ordre
     /// d'origine mémorisé.
     pub fn shuffle(&mut self, seed: u64) {
+        self.sort_mode = None;
         if self.original_order.is_none() {
             self.original_order = Some(self.items.iter().map(|i| i.path.clone()).collect());
         }
@@ -498,6 +702,7 @@ impl Playlist {
         restored.extend(pool.into_iter().flatten());
         self.items = restored;
         self.current = current_path.and_then(|p| self.items.iter().position(|i| i.path == p));
+        self.sort_mode = None;
         true
     }
 
@@ -2293,6 +2498,103 @@ mod tests {
         assert_eq!(it.title, "piste");
         assert_eq!(it.duration_secs, None);
         assert_eq!(PlaylistItem::new("/a/b.mkv", "B", Some(f64::NAN)).duration_secs, None);
+    }
+
+    #[test]
+    fn tri_nom_naturel_accents_et_courant_suit() {
+        let mut p = Playlist::from_items([
+            PlaylistItem::new("/films/ep10.mkv", "Épisode 10", Some(60.0)),
+            PlaylistItem::new("/films/ep2.mkv", "episode 2", Some(60.0)),
+            PlaylistItem::new("/films/ep1.mkv", "ÉPISODE 01", Some(60.0)),
+            PlaylistItem::new("/films/autre.mkv", "À part", Some(60.0)),
+        ]);
+        assert!(p.set_current(0)); // Épisode 10
+        assert!(p.sort_by_name(), "ordre changé");
+        assert_eq!(titles(&p), ["À part", "ÉPISODE 01", "episode 2", "Épisode 10"]);
+        assert_eq!(p.current_item().unwrap().title, "Épisode 10");
+        assert_eq!(p.current_index(), Some(3));
+        assert!(!p.sort_by_name(), "déjà triée : rien ne bouge");
+    }
+
+    #[test]
+    fn tri_chemin_et_tri_remplace_le_melange() {
+        let mut p = Playlist::from_items([
+            PlaylistItem::new("D:\\B\\film.mkv", "Même titre", None),
+            PlaylistItem::new("D:\\A\\film.mkv", "Même titre", None),
+            PlaylistItem::new("D:\\A\\autre.mkv", "Zzz", None),
+        ]);
+        p.shuffle(42);
+        assert!(p.is_shuffled());
+        assert!(p.sort_by_path());
+        let paths: Vec<String> = p
+            .items()
+            .iter()
+            .map(|i| i.path.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(paths, ["D:\\A\\autre.mkv", "D:\\A\\film.mkv", "D:\\B\\film.mkv"]);
+        assert!(!p.is_shuffled(), "le tri devient l'ordre de référence");
+        assert!(!p.unshuffle(), "plus d'ordre d'avant mélange à restaurer");
+    }
+
+    #[test]
+    fn indicateur_tri_ne_ment_jamais() {
+        let mut p = playlist_of(&["b", "a", "c"]);
+        assert_eq!(p.sort_mode(), None);
+        assert!(p.sort_by_name());
+        assert_eq!(p.sort_mode(), Some(SortMode::ByName));
+        // Retrait seul : l'ordre restant est toujours trié.
+        assert!(p.remove(0).is_some());
+        assert_eq!(p.sort_mode(), Some(SortMode::ByName));
+        // Ajout en fin : plus triée, indicateur éteint.
+        assert!(p.add(item("d")));
+        assert_eq!(p.sort_mode(), None);
+        // Déjà triée par chemin : indicateur posé quand même.
+        let mut q = playlist_of(&["a", "b"]);
+        assert!(!q.sort_by_path());
+        assert_eq!(q.sort_mode(), Some(SortMode::ByPath));
+        // Déplacement manuel : indicateur éteint.
+        assert!(q.move_item(0, 1));
+        assert_eq!(q.sort_mode(), None);
+    }
+
+    #[test]
+    fn etiquette_duree_totale_honnete() {
+        let vide = Playlist::new();
+        assert_eq!(vide.total_duration_label(false), "0 élément");
+        let mut p = Playlist::from_items([
+            PlaylistItem::new("/a.mkv", "A", Some(3661.0)),
+            PlaylistItem::new("/b.mkv", "B", Some(59.0)),
+        ]);
+        assert_eq!(p.total_duration_label(false), "2 éléments · 1:02:00");
+        assert_eq!(p.total_duration_label(true), "2 items · 1:02:00");
+        assert!(p.add(PlaylistItem::new("/c.mkv", "C", None)));
+        assert_eq!(
+            p.total_duration_label(false),
+            "3 · ≥ 1:02:00",
+            "plancher dit, jamais un total inventé"
+        );
+        assert_eq!(
+            p.total_duration_label_full(false),
+            "3 · ≥ 1:02:00, 1 durée(s) inconnue(s)"
+        );
+        let inconnues = Playlist::from_items([PlaylistItem::new("/x.mkv", "X", None)]);
+        assert_eq!(inconnues.total_duration_label(false), "1 élément · durée inconnue");
+    }
+
+    #[test]
+    fn boucle_exclusive_menus_et_mpv() {
+        assert_eq!(LoopMode::from_mpv(false, false), LoopMode::Off);
+        assert_eq!(LoopMode::from_mpv(true, false), LoopMode::File);
+        assert_eq!(LoopMode::from_mpv(false, true), LoopMode::Playlist);
+        assert_eq!(LoopMode::from_mpv(true, true), LoopMode::File);
+        // Cliquer le mode actif l'éteint, l'autre le remplace.
+        assert_eq!(LoopMode::File.toggled(LoopMode::File), LoopMode::Off);
+        assert_eq!(LoopMode::File.toggled(LoopMode::Playlist), LoopMode::Playlist);
+        assert_eq!(LoopMode::Off.toggled(LoopMode::Playlist), LoopMode::Playlist);
+        // Cycle du pied de playlist : éteinte → fichier → liste.
+        assert_eq!(LoopMode::Off.cycle(), LoopMode::File);
+        assert_eq!(LoopMode::File.cycle(), LoopMode::Playlist);
+        assert_eq!(LoopMode::Playlist.cycle(), LoopMode::Off);
     }
 
     #[test]

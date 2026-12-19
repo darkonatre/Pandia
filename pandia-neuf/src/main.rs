@@ -1970,6 +1970,59 @@ fn sync_playlist_reorder(
     verify_playlist_after(m, before, target, current_before, current_after)
 }
 
+/// Mode de boucle réellement posé dans libmpv, relu tel
+/// quel (`None` sans lecteur). Source de vérité au moment
+/// de basculer : le modèle peut être en retard si un menu
+/// a changé la boucle entre-temps.
+fn read_loop_mode(
+    player: &Rc<RefCell<Option<Mpv>>>,
+) -> Option<pandia_neuf::panels::LoopMode> {
+    let player_ref = player.borrow();
+    let m = player_ref.as_ref()?;
+    Some(pandia_neuf::panels::LoopMode::from_mpv(
+        m.get_string("loop-file").as_deref() == Some("inf"),
+        m.get_string("loop-playlist").as_deref() == Some("inf"),
+    ))
+}
+
+/// Pose un mode de boucle exclusif façon IINA dans libmpv
+/// (`loop-file`/`loop-playlist`, jamais les deux), relit
+/// les deux propriétés et ne valide que si elles disent
+/// exactement le mode demandé. Échec : retour arrière
+/// vers le mode relu avant, lui aussi revérifié ; si même
+/// le retour arrière échoue, le message le dit sans
+/// prétendre un état. Sans lecteur, le modèle fait foi.
+fn apply_loop_mode(
+    player: &Rc<RefCell<Option<Mpv>>>,
+    mode: pandia_neuf::panels::LoopMode,
+) -> Result<(), String> {
+    let player_ref = player.borrow();
+    let Some(m) = player_ref.as_ref() else {
+        return Ok(());
+    };
+    let read = |m: &Mpv| {
+        pandia_neuf::panels::LoopMode::from_mpv(
+            m.get_string("loop-file").as_deref() == Some("inf"),
+            m.get_string("loop-playlist").as_deref() == Some("inf"),
+        )
+    };
+    let before = read(m);
+    let pose = |m: &Mpv, target: pandia_neuf::panels::LoopMode| {
+        target
+            .mpv_properties()
+            .iter()
+            .all(|(name, value)| m.set_string(name, value) >= 0)
+    };
+    if pose(m, mode) && read(m) == mode {
+        return Ok(());
+    }
+    if pose(m, before) && read(m) == before {
+        Err("Boucle refusée par le lecteur : mode précédent conservé.".into())
+    } else {
+        Err("Boucle incertaine : vérifie les coches du menu Lecture.".into())
+    }
+}
+
 /// Retire un élément de la playlist libmpv, relecture de
 /// contrôle à la clé. Cas de l'élément en cours pendant
 /// la lecture : `play_after` est l'indice cible du
@@ -5293,11 +5346,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let pl = playlist.borrow();
                 app.set_playlist_mode(true);
                 app.set_playlist_shuffled(pl.is_shuffled());
+                app.set_playlist_loop_mode(match pl.loop_mode() {
+                    pandia_neuf::panels::LoopMode::Off => 0,
+                    pandia_neuf::panels::LoopMode::File => 1,
+                    pandia_neuf::panels::LoopMode::Playlist => 2,
+                });
+                app.set_playlist_total(
+                    pl.total_duration_label(app.get_lang_en()).into());
+                app.set_playlist_total_accessible(
+                    pl.total_duration_label_full(app.get_lang_en()).into());
+                app.set_playlist_sort_mode(match pl.sort_mode() {
+                    None => 0,
+                    Some(pandia_neuf::panels::SortMode::ByName) => 1,
+                    Some(pandia_neuf::panels::SortMode::ByPath) => 2,
+                });
                 app.set_panel_current_index(
                     pl.current_index().map(|i| i as i32).unwrap_or(-1));
             } else {
                 app.set_playlist_mode(false);
                 app.set_playlist_shuffled(false);
+                app.set_playlist_loop_mode(0);
+                app.set_playlist_total("".into());
+                app.set_playlist_total_accessible("".into());
+                app.set_playlist_sort_mode(0);
                 app.set_panel_current_index(-1);
             }
             // Actions historique seulement sur son panneau :
@@ -5458,6 +5529,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // synchronisation, pas une seconde implémentation.
         use pandia_neuf::playlist_ops::PlaylistAction;
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
+        let playlist_outer = playlist.clone();
         let playlist = playlist.clone(); let player = player.clone();
         let state = state.clone(); let current_path = current_path.clone();
         let music_playlist = music_mode.clone();
@@ -5632,6 +5704,88 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         current.unwrap_or(0),
                         ExpectedCurrent::for_state(has_media, current))
                 }
+                PlaylistAction::SortByName | PlaylistAction::SortByPath => {
+                    // Barre du bas playlist façon IINA : tri
+                    // naturel, courant suivi par position,
+                    // même synchronisation libmpv relue que
+                    // monter/descendre/glisser. Déjà triée =
+                    // notice honnête, aucun ordre touché.
+                    if after_model.len() < 2 {
+                        app.set_notice(
+                            "Il faut au moins 2 éléments pour trier".into());
+                        return;
+                    }
+                    let by_name = matches!(action, PlaylistAction::SortByName);
+                    let changed = if by_name {
+                        after_model.sort_by_name()
+                    } else {
+                        after_model.sort_by_path()
+                    };
+                    if !changed {
+                        // Ordre inchangé mais indicateur de
+                        // tri posé par le modèle : le valider
+                        // et rafraîchir, sinon le bouton actif
+                        // ne s'allumerait jamais sur une liste
+                        // déjà triée.
+                        *playlist.borrow_mut() = after_model;
+                        app.set_notice(if by_name {
+                            "Playlist déjà triée par nom".into()
+                        } else {
+                            "Playlist déjà triée par chemin".into()
+                        });
+                        refresh();
+                        return;
+                    }
+                    let base = if by_name {
+                        "Playlist triée par nom — lecture en cours inchangée"
+                    } else {
+                        "Playlist triée par chemin — lecture en cours inchangée"
+                    };
+                    notice = Some(if before_model.is_shuffled() {
+                        format!("{base} · ordre mélangé remplacé")
+                    } else {
+                        base.into()
+                    });
+                    sync_playlist_reorder(
+                        &player, &before, &playlist_paths(&after_model),
+                        ExpectedCurrent::for_state(has_media, current),
+                        ExpectedCurrent::for_state(
+                            has_media, after_model.current_index()))
+                }
+                PlaylistAction::CycleLoop => {
+                    // Boucle exclusive façon IINA, mode relu
+                    // dans libmpv avant de tourner (un menu a
+                    // pu le changer), posé puis revérifié ;
+                    // refus = modèle jeté, ancien mode gardé.
+                    if let Some(real) = read_loop_mode(&player) {
+                        after_model.set_loop_mode(real);
+                    }
+                    let mode = after_model.cycle_loop_mode();
+                    notice = Some(match (mode, app.get_lang_en()) {
+                        (pandia_neuf::panels::LoopMode::Off, false) => {
+                            "Boucle désactivée".into()
+                        }
+                        (pandia_neuf::panels::LoopMode::Off, true) => {
+                            "Loop off".into()
+                        }
+                        (pandia_neuf::panels::LoopMode::File, false) => {
+                            "Boucler le fichier en cours".into()
+                        }
+                        (pandia_neuf::panels::LoopMode::File, true) => {
+                            "Loop current file".into()
+                        }
+                        (pandia_neuf::panels::LoopMode::Playlist, false) => {
+                            "Boucler la playlist".into()
+                        }
+                        (pandia_neuf::panels::LoopMode::Playlist, true) => {
+                            "Loop playlist".into()
+                        }
+                    });
+                    match apply_loop_mode(&player, mode) {
+                        Ok(()) => PlaylistSync::Applied,
+                        Err(message) => PlaylistSync::Refused(message),
+                    }
+                }
             };
             match sync {
                 PlaylistSync::Applied => {
@@ -5729,7 +5883,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         {
             let handle = handle_playlist_action.clone();
+            let weak_add = app.as_weak();
+            let playlist_add = playlist_outer.clone();
+            let queue_add = queue_items.clone();
+            let open_add = open_launch_items.clone();
+            let refresh_add = refresh_panel.clone();
             app.on_playlist_action(move |action, index| {
+                // Ajouter (barre du bas façon IINA) : dialogue
+                // fichiers, listes .m3u/.pls dépliées comme à
+                // l'ouverture. Liste non vide = file d'attente
+                // sans voler la lecture ; liste vide = le
+                // premier joue. Doublons déjà en liste : dits,
+                // jamais un silence.
+                if action.as_str() == "add" && index == 0 {
+                    let Some(app) = weak_add.upgrade() else { return };
+                    if app.get_panel() != 1 || app.get_panel_tab() != 0 {
+                        return;
+                    }
+                    let mut extensions: Vec<&str> =
+                        pandia_neuf::launch::MEDIA_EXTENSIONS.to_vec();
+                    extensions.extend(pandia_neuf::launch::PLAYLIST_EXTENSIONS);
+                    let Some(paths) = rfd::FileDialog::new()
+                        .add_filter("Médias", &extensions)
+                        .pick_files()
+                    else {
+                        return;
+                    };
+                    let (expanded, _ignored) =
+                        pandia_neuf::launch::expand_playlist_items(
+                            paths.iter().map(|p| {
+                                pandia_neuf::launch::LaunchItem::new(
+                                    p.to_string_lossy().into_owned())
+                            }).collect(),
+                            |item| std::path::Path::new(item).is_file(),
+                        );
+                    let items = pandia_neuf::launch::launch_items(expanded);
+                    if items.is_empty() {
+                        app.set_notice(
+                            "Aucun média lisible dans la sélection : rien ajouté.".into());
+                        return;
+                    }
+                    if playlist_add.borrow().is_empty() {
+                        open_add(items);
+                    } else {
+                        let before_len = playlist_add.borrow().len();
+                        queue_add(items);
+                        if playlist_add.borrow().len() == before_len {
+                            app.set_notice(
+                                "Déjà dans la playlist : rien ajouté.".into());
+                        }
+                    }
+                    refresh_add();
+                    return;
+                }
                 if let Some(action) =
                     PlaylistAction::parse(action.as_str(), index) {
                     handle(action);
@@ -7092,8 +7298,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     "lecture.boucle_ab" => { cmd(&["ab-loop"]); }
-                    "lecture.boucle_fichier" => { cmd(&["cycle", "loop-file"]); }
-                    "lecture.boucle_playlist" => { cmd(&["cycle", "loop-playlist"]); }
+                    // Boucle exclusive façon IINA : menus et
+                    // pied de playlist partagent un seul mode
+                    // (jamais loop-file + loop-playlist ensemble,
+                    // l'ancien cycle indépendant laissait le
+                    // modèle croire « éteinte » pendant que
+                    // libmpv bouclait). Mode relu dans libmpv,
+                    // bascule, pose revérifiée, modèle aligné.
+                    "lecture.boucle_fichier" | "lecture.boucle_playlist" => {
+                        let target = if id.as_str() == "lecture.boucle_fichier" {
+                            pandia_neuf::panels::LoopMode::File
+                        } else {
+                            pandia_neuf::panels::LoopMode::Playlist
+                        };
+                        let current = read_loop_mode(&player)
+                            .unwrap_or_else(|| playlist.borrow().loop_mode());
+                        let mode = current.toggled(target);
+                        match apply_loop_mode(&player, mode) {
+                            Ok(()) => {
+                                playlist.borrow_mut().set_loop_mode(mode);
+                                app.set_notice(match mode {
+                                    pandia_neuf::panels::LoopMode::Off => {
+                                        "Boucle désactivée".into()
+                                    }
+                                    pandia_neuf::panels::LoopMode::File => {
+                                        "Boucler le fichier en cours".into()
+                                    }
+                                    pandia_neuf::panels::LoopMode::Playlist => {
+                                        "Boucler la playlist".into()
+                                    }
+                                });
+                            }
+                            Err(message) => app.set_notice(message.into()),
+                        }
+                        refresh();
+                    }
                     "lecture.panneau_playlist" => {
                         app.set_panel(1); app.set_panel_tab(0); refresh();
                     }
@@ -10080,6 +10319,50 @@ mod tests {
                 "version recopiée en dur dans main.rs");
         assert!(!ui.contains(version_figee),
                 "version recopiée en dur dans app.slint");
+    }
+
+    #[test]
+    fn barre_bas_playlist_boucle_tri_ajout_duree_cables() {
+        // Barre du bas playlist façon IINA : boucle
+        // exclusive partagée menus/pied (plus de cycle
+        // loop-file/loop-playlist indépendant qui laissait
+        // le modèle en retard sur libmpv), tri nom/chemin
+        // synchronisé comme le glisser, ajout en file,
+        // durée totale composée côté Rust. CRLF Windows
+        // normalisé avant recherche de motifs.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for requis in [
+            "fn apply_loop_mode(",
+            "fn read_loop_mode(",
+            "current.toggled(target)",
+            "PlaylistAction::SortByName | PlaylistAction::SortByPath",
+            "PlaylistAction::CycleLoop",
+            "action.as_str() == \"add\"",
+            "set_playlist_loop_mode",
+            "set_playlist_total",
+        ] {
+            assert!(main.contains(requis),
+                    "branchement barre playlist absent : {requis}");
+        }
+        assert!(
+            !main.contains(concat!("\"cycle\", \"loop-", "file\"")),
+            "ancien cycle boucle fichier indépendant revenu");
+        assert!(
+            !main.contains(concat!("\"cycle\", \"loop-", "playlist\"")),
+            "ancien cycle boucle playlist indépendant revenu");
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        for requis in [
+            "in-out property <int> playlist-loop-mode: 0;",
+            "in-out property <string> playlist-total: \"\";",
+            "root.playlist-action(\"loop\", 0)",
+            "root.playlist-action(\"sort-name\", 0)",
+            "root.playlist-action(\"sort-path\", 0)",
+            "root.playlist-action(\"add\", 0)",
+            "enabled: root.panel != 0 && root.playlist-mode;",
+        ] {
+            assert!(ui.contains(requis),
+                    "interface barre playlist absente : {requis}");
+        }
     }
 
     #[test]

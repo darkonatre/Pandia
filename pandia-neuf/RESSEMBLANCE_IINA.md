@@ -830,3 +830,32 @@ lecture :
   réussit, pas compté d'avance. Limites : Jump List
   visuelle à l'œil de Redouane, retrait par élément
   Windows non branché, identité FileLoaded indirecte.
+- 19 déc. 2026 après-midi, barre du bas playlist complète
+  façon IINA locale (boucle exclusive éteinte/fichier/liste
+  partagée menus Lecture et pied de playlist, mode relu
+  dans libmpv et pose revérifiée avec retour arrière —
+  corrige l'ancien cycle indépendant qui laissait le
+  modèle croire la boucle éteinte ; tri par nom/chemin
+  naturel accents pliés et 2 avant 10, synchronisé libmpv
+  comme le glisser, indicateur de tri actif qui s'éteint
+  dès que l'ordre change autrement ; ajouter des fichiers
+  en file sans voler la lecture, doublons dits ; durée
+  totale honnête plancher « ≥ » si inconnues partielles,
+  « durée inconnue » si aucune ; mélanger/vider inchangés ;
+  pas de sélection multiple donc pas de bouton Retirer au
+  pied, retrait par survol/contextuel) : **≈ 75 %**.
+  Recalcul sans gonfler, à partir des catégories
+  précédentes (visuel 63, menus 87, fonctions 94,5,
+  animations 82, sidebars/réglages 69,5, musique/mini 52,
+  lancement 58 ; total ≈ 74,7) : barre du bas, gain plein
+  estimé sidebars/réglages +2 (69,5 → 71,5, la barre du
+  bas du cahier §6 qui manquait à la sidebar playlist ;
+  sélection/retirer au pied toujours absents) et fonctions
+  +0,5 (94,5 → 95, boucle enfin cohérente menus/pied/
+  suivant-précédent et tri/ajout réels), non prouvé PC
+  compté à moitié, soit sidebars/réglages +1 (→ 70,5) et
+  fonctions +0,25 (→ 94,75). Détail pondéré : 63×25 +
+  87×15 + 94,75×20 + 82×10 + 70,5×15 + 52×5 + 58×10 =
+  7 492,5/100 ≈ 74,9, annoncé **≈ 75 %**. Distribuable
+  suivi séparément : environ 68 %, inchangé (morceau
+  ressemblance, pas distribution).

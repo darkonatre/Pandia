@@ -222,6 +222,14 @@ pub enum PlaylistAction {
     ToggleShuffle,
     /// Retirer tout sauf l'élément en cours.
     ClearExceptCurrent,
+    /// Trier par titre affiché, ordre naturel (barre du
+    /// bas playlist façon IINA).
+    SortByName,
+    /// Trier par chemin complet, ordre naturel.
+    SortByPath,
+    /// Boucle cyclique éteinte → fichier → liste, mode
+    /// unique partagé avec les menus Lecture.
+    CycleLoop,
 }
 
 impl PlaylistAction {
@@ -237,6 +245,12 @@ impl PlaylistAction {
             // arbitraire signale une interface mal câblée.
             "shuffle" if index == 0 => Some(Self::ToggleShuffle),
             "clear" if index == 0 => Some(Self::ClearExceptCurrent),
+            "sort-name" if index == 0 => Some(Self::SortByName),
+            "sort-path" if index == 0 => Some(Self::SortByPath),
+            "loop" if index == 0 => Some(Self::CycleLoop),
+            // "add" n'a pas sa place ici : il ouvre un
+            // dialogue de fichiers, l'appelant l'intercepte
+            // avant décodage comme le glisser.
             // "move-to" n'a pas sa place ici : un seul
             // indice ne peut pas porter from et to, et on
             // ne devine jamais la moitié manquante. Le
@@ -793,6 +807,24 @@ mod tests {
         );
         assert_eq!(PlaylistAction::parse("shuffle", 2), None);
         assert_eq!(PlaylistAction::parse("clear", 1), None);
+        assert_eq!(
+            PlaylistAction::parse("sort-name", 0),
+            Some(PlaylistAction::SortByName)
+        );
+        assert_eq!(
+            PlaylistAction::parse("sort-path", 0),
+            Some(PlaylistAction::SortByPath)
+        );
+        assert_eq!(
+            PlaylistAction::parse("loop", 0),
+            Some(PlaylistAction::CycleLoop)
+        );
+        assert_eq!(PlaylistAction::parse("loop", 1), None);
+        assert_eq!(
+            PlaylistAction::parse("add", 0),
+            None,
+            "ajout intercepté par l'appelant, jamais décodé ici"
+        );
         assert_eq!(PlaylistAction::parse("delete-file", 0), None);
         assert_eq!(PlaylistAction::parse("up", -1), None);
     }

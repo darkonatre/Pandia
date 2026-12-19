@@ -224,14 +224,61 @@ impl HistoryGroup {
     }
 }
 
+/// Mode de regroupement du panneau Historique façon
+/// IINA (cahier §4 : groupes par date ou par
+/// dossier/site).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryGrouping {
+    Date,
+    FolderSite,
+}
+
+/// Dossier parent ou site d'une entrée, pour le
+/// regroupement : URL = hôte seul (jamais identifiants
+/// ni chemin complet), chemin local/UNC = dossier
+/// parent complet (deux dossiers de même nom à des
+/// endroits différents ne fusionnent pas), sans parent
+/// = libellé honnête. Pur, aucun accès disque.
+pub fn folder_site_label(path: &str, en: bool) -> String {
+    let path = path.trim();
+    if let Some((scheme, rest)) = path.split_once("://") {
+        let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or("");
+        let host = authority.rsplit('@').next().unwrap_or("");
+        if !host.is_empty() && !scheme.is_empty() {
+            // Schéma gardé : http et https du même hôte
+            // restent deux sites distincts, identifiants
+            // d'URL jamais affichés.
+            return format!("{}://{host}", scheme.to_lowercase());
+        }
+    }
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    match trimmed.rfind(['/', '\\']) {
+        Some(pos) => {
+            let parent = &trimmed[..pos];
+            if parent.is_empty() {
+                trimmed[..=pos].to_string()
+            } else if parent.len() == 2 && parent.as_bytes()[1] == b':' {
+                format!("{parent}\\")
+            } else {
+                parent.to_string()
+            }
+        }
+        None => if en { "No folder" } else { "Sans dossier" }.to_string(),
+    }
+}
+
 /// Ligne affichée du panneau Historique : en-tête de groupe
 /// repliable ou entrée, par indice d'origine dans
 /// `recents` (le clic, le retrait et le clic droit visent
 /// toujours la vraie entrée, même filtrée/repliée).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// `key` identifie le groupe dans les deux modes
+/// (`date:today`, `folder:<dossier plié>`) pour que le
+/// repli d'un mode ne replie jamais l'autre.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HistoryRow {
     Header {
-        group: HistoryGroup,
+        key: String,
+        label: String,
         count: usize,
         collapsed: bool,
     },
@@ -243,16 +290,20 @@ pub enum HistoryRow {
 /// Lignes du panneau Historique : recherche (tous les mots
 /// doivent se retrouver, casse et accents ignorés, dans le
 /// titre ou le chemin, comme IINA) puis groupes par date
-/// dans l'ordre Aujourd'hui → Sans date, ordre d'origine
-/// gardé dans chaque groupe. Un groupe replié ne montre
-/// que son en-tête ; une recherche en cours déplie tout
-/// (les résultats ne doivent jamais être cachés par un
-/// repli oublié). Groupe sans résultat : pas d'en-tête.
+/// (Aujourd'hui → Sans date) ou par dossier/site (ordre
+/// de première apparition = plus récent d'abord), ordre
+/// d'origine gardé dans chaque groupe. Un groupe replié
+/// ne montre que son en-tête ; une recherche en cours
+/// déplie tout (les résultats ne doivent jamais être
+/// cachés par un repli oublié). Groupe sans résultat :
+/// pas d'en-tête.
 pub fn history_rows(
     recents: &[Recent],
     query: &str,
     now: i64,
-    collapsed: &[HistoryGroup],
+    collapsed: &[String],
+    grouping: HistoryGrouping,
+    en: bool,
 ) -> Vec<HistoryRow> {
     let tokens: Vec<String> = query
         .split_whitespace()
@@ -269,24 +320,58 @@ pub fn history_rows(
         tokens.iter().all(|t| haystack.contains(t.as_str()))
     };
     let searching = !tokens.is_empty();
-    let mut rows = Vec::new();
-    for group in HistoryGroup::ALL {
-        let indices: Vec<usize> = recents
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| {
-                HistoryGroup::of(r.played_at, now) == group
-                    && matches(r)
-            })
-            .map(|(i, _)| i)
-            .collect();
-        if indices.is_empty() {
-            continue;
+    // (clé, libellé, indices) dans l'ordre d'affichage.
+    let mut groups: Vec<(String, String, Vec<usize>)> = Vec::new();
+    let push = |groups: &mut Vec<(String, String, Vec<usize>)>,
+                    key: String, label: String, index: usize| {
+        if let Some(g) = groups.iter_mut().find(|g| g.0 == key) {
+            g.2.push(index);
+        } else {
+            groups.push((key, label, vec![index]));
         }
+    };
+    match grouping {
+        HistoryGrouping::Date => {
+            for group in HistoryGroup::ALL {
+                let key = format!("date:{}", match group {
+                    HistoryGroup::Today => "today",
+                    HistoryGroup::Yesterday => "yesterday",
+                    HistoryGroup::Last7Days => "last7",
+                    HistoryGroup::Earlier => "earlier",
+                    HistoryGroup::Undated => "undated",
+                });
+                for (i, r) in recents.iter().enumerate() {
+                    if HistoryGroup::of(r.played_at, now) == group
+                        && matches(r)
+                    {
+                        push(&mut groups, key.clone(),
+                             group.label(en).to_string(), i);
+                    }
+                }
+            }
+        }
+        HistoryGrouping::FolderSite => {
+            for (i, r) in recents.iter().enumerate() {
+                if !matches(r) {
+                    continue;
+                }
+                let label = folder_site_label(&r.path, en);
+                // Clé casse/séparateurs seulement : même
+                // dossier Windows fusionné, mais Café et
+                // Cafe restent distincts (accents gardés).
+                let key = format!("folder:{}",
+                    label.replace('\\', "/").to_lowercase());
+                push(&mut groups, key, label, i);
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    for (key, label, indices) in groups {
         let is_collapsed =
-            !searching && collapsed.contains(&group);
+            !searching && collapsed.contains(&key);
         rows.push(HistoryRow::Header {
-            group,
+            key,
+            label,
             count: indices.len(),
             collapsed: is_collapsed,
         });
@@ -687,6 +772,19 @@ mod tests {
         assert!(main.contains("if app.get_panel() != 3 {"));
         assert!(main.contains("history_clear_confirm.get().disarm()")
             || main.contains("confirm.disarm()"));
+        // Groupes dossier/site : basculeur gaté, callback
+        // dédié, réglage unique persisté des deux côtés.
+        assert!(ui.contains("callback history-grouping(bool);"));
+        assert!(ui.contains("clicked => { root.history-grouping(true); }"));
+        assert!(ui.contains("accessible-item-selected: root.history-group-folder;"));
+        assert!(main.contains("app.on_history_grouping"));
+        assert!(main.contains("interface.history_grouping"));
+    }
+
+    fn header(key: &str, label: &str, count: usize, collapsed: bool) -> HistoryRow {
+        HistoryRow::Header {
+            key: key.into(), label: label.into(), count, collapsed,
+        }
     }
 
     fn recent(path: &str, title: &str, played_at: i64) -> Recent {
@@ -710,19 +808,19 @@ mod tests {
             recent(r"D:\Films\E.mkv", "E", 0),
             recent(r"D:\Films\F.mkv", "F", NOW + DAY),
         ];
-        let rows = history_rows(&recents, "", NOW, &[]);
+        let rows = history_rows(&recents, "", NOW, &[], HistoryGrouping::Date, false);
         assert_eq!(
             rows,
             vec![
-                HistoryRow::Header { group: HistoryGroup::Today, count: 1, collapsed: false },
+                header("date:today", "Aujourd'hui", 1, false),
                 HistoryRow::Entry { index: 0 },
-                HistoryRow::Header { group: HistoryGroup::Yesterday, count: 1, collapsed: false },
+                header("date:yesterday", "Hier", 1, false),
                 HistoryRow::Entry { index: 1 },
-                HistoryRow::Header { group: HistoryGroup::Last7Days, count: 1, collapsed: false },
+                header("date:last7", "7 derniers jours", 1, false),
                 HistoryRow::Entry { index: 2 },
-                HistoryRow::Header { group: HistoryGroup::Earlier, count: 1, collapsed: false },
+                header("date:earlier", "Plus tôt", 1, false),
                 HistoryRow::Entry { index: 3 },
-                HistoryRow::Header { group: HistoryGroup::Undated, count: 2, collapsed: false },
+                header("date:undated", "Sans date", 2, false),
                 HistoryRow::Entry { index: 4 },
                 HistoryRow::Entry { index: 5 },
             ]
@@ -738,17 +836,17 @@ mod tests {
             recent(r"D:\Séries\Hiver.mkv", "Hiver", NOW - DAY),
         ];
         // Accents et casse ignorés, titre ou chemin.
-        let rows = history_rows(&recents, "ETE paris", NOW, &[]);
+        let rows = history_rows(&recents, "ETE paris", NOW, &[], HistoryGrouping::Date, false);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1], HistoryRow::Entry { index: 0 });
-        let rows = history_rows(&recents, "series hiver", NOW, &[]);
+        let rows = history_rows(&recents, "series hiver", NOW, &[], HistoryGrouping::Date, false);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1], HistoryRow::Entry { index: 1 });
         // Tous les mots exigés ; aucun résultat = aucune ligne.
-        assert!(history_rows(&recents, "été hiver", NOW, &[]).is_empty());
-        assert!(history_rows(&recents, "introuvable", NOW, &[]).is_empty());
+        assert!(history_rows(&recents, "été hiver", NOW, &[], HistoryGrouping::Date, false).is_empty());
+        assert!(history_rows(&recents, "introuvable", NOW, &[], HistoryGrouping::Date, false).is_empty());
         // Espaces seuls = pas de recherche.
-        assert_eq!(history_rows(&recents, "   ", NOW, &[]).len(), 4);
+        assert_eq!(history_rows(&recents, "   ", NOW, &[], HistoryGrouping::Date, false).len(), 4);
     }
 
     #[test]
@@ -758,24 +856,76 @@ mod tests {
             recent(r"D:\B.mkv", "B", NOW - DAY),
         ];
         let rows = history_rows(
-            &recents, "", NOW, &[HistoryGroup::Yesterday]);
+            &recents, "", NOW, &["date:yesterday".to_string()], HistoryGrouping::Date, false);
         assert_eq!(
             rows,
             vec![
-                HistoryRow::Header { group: HistoryGroup::Today, count: 1, collapsed: false },
+                header("date:today", "Aujourd'hui", 1, false),
                 HistoryRow::Entry { index: 0 },
-                HistoryRow::Header { group: HistoryGroup::Yesterday, count: 1, collapsed: true },
+                header("date:yesterday", "Hier", 1, true),
             ]
         );
         // Recherche : le repli ne cache jamais un résultat.
         let rows = history_rows(
-            &recents, "b", NOW, &[HistoryGroup::Yesterday]);
+            &recents, "b", NOW, &["date:yesterday".to_string()], HistoryGrouping::Date, false);
         assert_eq!(
             rows,
             vec![
-                HistoryRow::Header { group: HistoryGroup::Yesterday, count: 1, collapsed: false },
+                header("date:yesterday", "Hier", 1, false),
                 HistoryRow::Entry { index: 1 },
             ]
         );
+    }
+    #[test]
+    fn historique_groupes_par_dossier_et_site() {
+        let recents = vec![
+            recent(r"D:\Films\A.mkv", "A", NOW),
+            recent("https://user:secret@videos.example:8443/x/B.mp4", "B", NOW),
+            recent("d:/films/C.mkv", "C", NOW - DAY),
+            recent(r"\\NAS\Partage\Séries\D.mkv", "D", NOW),
+            recent(r"E:\Séries\E.mkv", "E", NOW),
+            recent("F.mkv", "F", NOW),
+            recent(r"C:\G.mkv", "G", NOW),
+        ];
+        let rows = history_rows(&recents, "", NOW, &[],
+            HistoryGrouping::FolderSite, false);
+        // Ordre de première apparition ; casse/séparateurs
+        // Windows fusionnés ; site = hôte seul, aucun
+        // identifiant ; Séries NAS et E: distincts.
+        assert_eq!(rows[0], header("folder:d:/films", r"D:\Films", 2, false));
+        assert_eq!(rows[1], HistoryRow::Entry { index: 0 });
+        assert_eq!(rows[2], HistoryRow::Entry { index: 2 });
+        assert_eq!(rows[3], header("folder:https://videos.example:8443", "https://videos.example:8443", 1, false));
+        assert!(matches!(&rows[5], HistoryRow::Header { label, count: 1, .. }
+            if label == r"\\NAS\Partage\Séries"));
+        assert!(matches!(&rows[7], HistoryRow::Header { label, .. }
+            if label == r"E:\Séries"));
+        assert!(matches!(&rows[9], HistoryRow::Header { label, .. }
+            if label == "Sans dossier"));
+        assert!(matches!(&rows[11], HistoryRow::Header { label, .. }
+            if label == r"C:\"));
+        // Repli dossier : clé propre, recherche déplie,
+        // repli date sans effet sur ce mode.
+        let rows = history_rows(&recents, "", NOW,
+            &["folder:d:/films".to_string(), "date:today".to_string()],
+            HistoryGrouping::FolderSite, false);
+        assert_eq!(rows[0], header("folder:d:/films", r"D:\Films", 2, true));
+        assert_eq!(rows[1], header("folder:https://videos.example:8443", "https://videos.example:8443", 1, false));
+        let rows = history_rows(&recents, "films c.mkv", NOW,
+            &["folder:d:/films".to_string()],
+            HistoryGrouping::FolderSite, false);
+        assert_eq!(rows[0], header("folder:d:/films", "d:/films", 1, false));
+        assert_eq!(folder_site_label("https://example.com", true), "https://example.com");
+        assert_ne!(folder_site_label("http://example.com/a", true),
+            folder_site_label("https://example.com/a", true));
+        assert_eq!(folder_site_label("", true), "No folder");
+        // Accents distincts = dossiers distincts.
+        let recents = vec![
+            recent(r"D:\Café\A.mkv", "A", NOW),
+            recent(r"D:\Cafe\B.mkv", "B", NOW),
+        ];
+        let rows = history_rows(&recents, "", NOW, &[],
+            HistoryGrouping::FolderSite, false);
+        assert_eq!(rows.len(), 4);
     }
 }

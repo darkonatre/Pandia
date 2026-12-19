@@ -437,6 +437,9 @@ export component App inherits Window {
     // recherche sans résultat.
     in-out property <string> history-query: "";
     in-out property <int> history-count: 0;
+    // Groupes historique façon IINA : false = par date,
+    // true = par dossier/site (réglage persisté côté Rust).
+    in-out property <bool> history-group-folder: false;
     in-out property <bool> menu-open: false;
     in-out property <int> menu-family-index: -1;
     in-out property <string> menu-title: "";
@@ -1234,6 +1237,9 @@ export component App inherits Window {
     // Tout développer (true) / tout replier (false) les
     // groupes de date, façon IINA.
     callback history-expand-all(bool);
+    // Bascule groupes historique date (false) /
+    // dossier-site (true), persistée côté Rust.
+    callback history-grouping(bool);
     // Réglages > Général : ouvrir les Applications par
     // défaut Windows pour choisir Pandia (jamais forcé,
     // default_apps.rs). Rust ouvre et dit le résultat.
@@ -3042,6 +3048,71 @@ export component App inherits Window {
                             history-search.focus();
                         } }
                 }
+            }
+            // Basculeur groupes historique façon IINA :
+            // Date | Dossier/site, pilule segmentée sous
+            // la recherche, actif en bleu Pandia. Hauteur
+            // 0 et clics gatés hors historique.
+            HorizontalLayout {
+                visible: root.history-mode;
+                height: root.history-mode
+                    ? (root.compact-interface ? 24px : 28px) : 0px;
+                opacity: root.history-mode ? 1 : 0;
+                animate height { duration: root.controls-dur; easing: ease-in-out; }
+                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                spacing: 4px;
+                Rectangle {
+                    horizontal-stretch: 1; height: parent.height;
+                    border-radius: self.height / 2;
+                    background: !root.history-group-folder
+                        ? #3b9bff : #ffffff14;
+                    animate background { duration: root.controls-dur; easing: ease-in-out; }
+                    Text { accessible-role: none;
+                           text: "Date";
+                           font-size: root.panel-footer-font; font-weight: 600;
+                           color: white;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    hist-group-date-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.lang-en
+                            ? "Group history by date"
+                            : "Grouper l’historique par date";
+                        accessible-item-selectable: true;
+                        accessible-item-selected: !root.history-group-folder;
+                        accessible-enabled: root.panel == 3 && root.history-mode;
+                        accessible-action-default => {
+                            if (root.panel == 3 && root.history-mode) {
+                                self.clicked();
+                            }
+                        }
+                        enabled: root.panel == 3 && root.history-mode;
+                        clicked => { root.history-grouping(false); } } }
+                Rectangle {
+                    horizontal-stretch: 1; height: parent.height;
+                    border-radius: self.height / 2;
+                    background: root.history-group-folder
+                        ? #3b9bff : #ffffff14;
+                    animate background { duration: root.controls-dur; easing: ease-in-out; }
+                    Text { accessible-role: none;
+                           text: root.lang-en ? "Folder/site" : "Dossier/site";
+                           font-size: root.panel-footer-font; font-weight: 600;
+                           color: white;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    hist-group-folder-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.lang-en
+                            ? "Group history by folder or site"
+                            : "Grouper l’historique par dossier ou site";
+                        accessible-item-selectable: true;
+                        accessible-item-selected: root.history-group-folder;
+                        accessible-enabled: root.panel == 3 && root.history-mode;
+                        accessible-action-default => {
+                            if (root.panel == 3 && root.history-mode) {
+                                self.clicked();
+                            }
+                        }
+                        enabled: root.panel == 3 && root.history-mode;
+                        clicked => { root.history-grouping(true); } } }
             }
             Rectangle {
                 vertical-stretch: 1; clip: true;

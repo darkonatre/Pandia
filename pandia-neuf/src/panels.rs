@@ -2103,6 +2103,11 @@ impl Preferences {
                     choice_field("interface.sidebar_position_settings", "Position sidebar Réglages", &["Droite", "Gauche"], 0),
                     choice_field("interface.sidebar_position_playlist", "Position sidebar Playlist/Chapitres", &["Droite", "Gauche"], 0),
                     number_field("interface.sidebar_width", "Largeur du panneau", 360.0, 300.0, 500.0, 10.0, "px"),
+                    // Groupes historique façon IINA
+                    // (cahier §4) : même valeur que le
+                    // basculeur Date / Dossier du panneau
+                    // Historique, un seul réglage.
+                    choice_field("interface.history_grouping", "Groupes de l'historique", &["Par date", "Par dossier/site"], 0),
                     // Hauteur playlist musique dépliée
                     // (cahier §8) : même valeur que le glisser
                     // du bord bas et le curseur accessible,

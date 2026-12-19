@@ -3444,7 +3444,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     // premier set_* / appel libmpv (anti-réentrance).
     let (animations, light, show_title, osc_pos, hide_cursor, lang_en,
          sidebar_w, sidebar_settings_left, sidebar_playlist_left,
-         edge_to_edge, compact_interface,
+         edge_to_edge, compact_interface, history_group_folder,
          osc_delay, osc_center, osc_bottom, sc_specs, props, log, osd_text_size) = {
         let pr = prefs.borrow();
         let log = if pref_bool(&pr,"advanced.logging",false) {
@@ -3463,6 +3463,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
              pandia_neuf::layout::SidebarKind::PlaylistChapters))==1,
          pref_bool(&pr,"interface.edge_to_edge",true),
          pref_bool(&pr,"interface.compact_interface",false),
+         pref_choice(&pr,"interface.history_grouping")==1,
          (pref_num(&pr,"interface.osc_hide_delay",3.0)*1000.0) as u64,
          pref_num(&pr,"interface.osc_center_x",50.0) as f32 / 100.0,
          pref_num(&pr,"interface.osc_bottom_y",90.0) as f32 / 100.0,
@@ -3512,6 +3513,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     });
     app.set_edge_to_edge(edge_to_edge);
     app.set_compact_interface(compact_interface);
+    app.set_history_group_folder(history_group_folder);
     app.set_osd_text_size(osd_text_size);
     osc_delay_ms.set(osc_delay);
     shortcuts.set(CustomShortcuts::from_specs(
@@ -3825,9 +3827,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // entrée même filtrée ou repliée.
     let history_query: Rc<RefCell<String>> =
         Rc::new(RefCell::new(String::new()));
-    let history_collapsed: Rc<
-        RefCell<Vec<pandia_neuf::history::HistoryGroup>>,
-    > = Rc::new(RefCell::new(Vec::new()));
+    // Clés de groupes repliés, préfixées par mode
+    // (date:/folder:) : replier un dossier ne replie
+    // jamais une date, et inversement.
+    let history_collapsed: Rc<RefCell<Vec<String>>> =
+        Rc::new(RefCell::new(Vec::new()));
     let history_row_map: Rc<
         RefCell<Vec<pandia_neuf::history::HistoryRow>>,
     > = Rc::new(RefCell::new(Vec::new()));
@@ -6200,19 +6204,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let hist = history.borrow();
                     let history_count =
                         hist.recents.len() as i32;
+                    let grouping = if app.get_history_group_folder() {
+                        pandia_neuf::history::HistoryGrouping::FolderSite
+                    } else {
+                        pandia_neuf::history::HistoryGrouping::Date
+                    };
                     let rows = pandia_neuf::history::history_rows(
                         &hist.recents,
                         &history_query.borrow(),
                         now,
                         &history_collapsed.borrow(),
+                        grouping,
+                        en,
                     );
                     let items = rows.iter().map(|row| {
                         use pandia_neuf::history::HistoryRow;
-                        match *row {
+                        match row {
                             HistoryRow::Header {
-                                group, count, collapsed,
+                                label, count, collapsed, ..
                             } => {
-                                let label = group.label(en);
+                                let (label, count, collapsed) =
+                                    (label.as_str(), *count, *collapsed);
                                 panel_row(
                                     format!(
                                         "{} {label} · {count}",
@@ -6249,7 +6261,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     1, false, false, true, true)
                             }
                             HistoryRow::Entry { index } => {
-                                let r = &hist.recents[index];
+                                let r = &hist.recents[*index];
                                 let label = r.panel_label(now);
                                 let title = if r.title.is_empty() {
                                     r.path.clone()
@@ -7481,17 +7493,74 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
         let history_collapsed = history_collapsed.clone();
         let history_clear_confirm = history_clear_confirm.clone();
+        let history = history.clone();
         app.on_history_expand_all(move |expand| {
             let Some(app) = weak.upgrade() else { return };
             if app.get_panel() != 3 {
                 return;
             }
             disarm_history_clear(&app, &history_clear_confirm);
-            *history_collapsed.borrow_mut() = if expand {
-                Vec::new()
+            if expand {
+                // Déplier le mode courant seulement : le
+                // repli de l'autre mode est gardé.
+                let prefix = if app.get_history_group_folder() {
+                    "folder:"
+                } else {
+                    "date:"
+                };
+                history_collapsed.borrow_mut()
+                    .retain(|k| !k.starts_with(prefix));
             } else {
-                pandia_neuf::history::HistoryGroup::ALL.to_vec()
-            };
+                // Tout replier = clés réelles du mode
+                // courant, recherche ignorée.
+                let grouping = if app.get_history_group_folder() {
+                    pandia_neuf::history::HistoryGrouping::FolderSite
+                } else {
+                    pandia_neuf::history::HistoryGrouping::Date
+                };
+                let keys: Vec<String> =
+                    pandia_neuf::history::history_rows(
+                        &history.borrow().recents, "",
+                        pandia_neuf::history::now_unix(), &[],
+                        grouping, app.get_lang_en())
+                    .into_iter()
+                    .filter_map(|row| match row {
+                        pandia_neuf::history::HistoryRow::Header {
+                            key, ..
+                        } => Some(key),
+                        _ => None,
+                    })
+                    .collect();
+                let mut collapsed = history_collapsed.borrow_mut();
+                for key in keys {
+                    if !collapsed.contains(&key) {
+                        collapsed.push(key);
+                    }
+                }
+            }
+            refresh();
+        });
+    }
+    {
+        // Bascule groupes historique Date / Dossier-site
+        // façon IINA : même réglage que Réglages >
+        // Interface, persisté, repli de chaque mode gardé.
+        let weak = app.as_weak(); let refresh = refresh_panel.clone();
+        let prefs = prefs.clone();
+        let history_clear_confirm = history_clear_confirm.clone();
+        app.on_history_grouping(move |folder| {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_panel() != 3 {
+                return;
+            }
+            disarm_history_clear(&app, &history_clear_confirm);
+            app.set_history_group_folder(folder);
+            if let Some(f) = prefs.borrow_mut()
+                .field_mut("interface.history_grouping")
+            {
+                f.set_choice(if folder { 1 } else { 0 });
+            }
+            save_prefs(&prefs);
             refresh();
         });
     }
@@ -7636,17 +7705,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // en-tête de groupe = replier/déplier
                             // sans toucher à la lecture.
                             disarm_history_clear(&app, &history_clear_confirm);
-                            match history_row_map.borrow().get(idx).copied() {
-                                Some(pandia_neuf::history::HistoryRow::Header { group, .. }) => {
+                            match history_row_map.borrow().get(idx).cloned() {
+                                Some(pandia_neuf::history::HistoryRow::Header { key, .. }) => {
                                     let mut collapsed =
                                         history_collapsed.borrow_mut();
                                     if let Some(pos) = collapsed
                                         .iter()
-                                        .position(|g| *g == group)
+                                        .position(|k| *k == key)
                                     {
                                         collapsed.remove(pos);
                                     } else {
-                                        collapsed.push(group);
+                                        collapsed.push(key);
                                     }
                                 }
                                 Some(pandia_neuf::history::HistoryRow::Entry { index }) => {

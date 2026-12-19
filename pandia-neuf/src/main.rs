@@ -3890,6 +3890,97 @@ fn modal_state(app: &App) -> pandia_neuf::launch::ModalState {
     }
 }
 
+/// Ouverture d'un dépôt de fichiers ou d'un collage
+/// presse-papiers façon IINA : même chemin exact dans
+/// les deux cas (scan de dossier borné globalement,
+/// listes dépliées, premier média en lecture, reste en
+/// file, sous-titres seuls sur le film en cours ou en
+/// attente du FileLoaded, ignorés annoncés). `source`
+/// nomme le geste dans les notices (« ce dépôt » /
+/// « ce collage »), `extra_ignored` porte les écartés
+/// déjà comptés par l'analyse du texte collé.
+#[allow(clippy::too_many_arguments)]
+fn open_dropped_or_pasted(
+    app: &App,
+    items: Vec<String>,
+    extra_ignored: usize,
+    source: &str,
+    open_launch_items: &Rc<dyn Fn(Vec<pandia_neuf::launch::LaunchItem>)>,
+    player: &Rc<RefCell<Option<Mpv>>>,
+    track_store: &Rc<RefCell<TrackChoices>>,
+    current_path: &Rc<RefCell<String>>,
+    pending_drop_subtitles: &Rc<RefCell<(Vec<String>, Option<Instant>)>>,
+) {
+    // Sous modale : refusé franchement (launch::ModalState)
+    // — changer de média sous rognage/delogo/suppression
+    // corrompait la session en cours à l'annulation.
+    if modal_state(app).blocks_drop() {
+        app.set_notice(
+            "Fermez d'abord la fenêtre ouverte pour ouvrir un fichier".into());
+        return;
+    }
+    let mut scan_budget = 5000usize;
+    let mut expanded: Vec<pandia_neuf::launch::LaunchItem> = Vec::new();
+    let mut scan_ignored = 0usize;
+    for item in &items {
+        let (paths, ignored) =
+            pandia_neuf::launch::expand_dropped_path(
+                std::path::Path::new(item), &mut scan_budget);
+        expanded.extend(paths);
+        scan_ignored += ignored;
+    }
+    let mut plan = pandia_neuf::launch::classify_dropped(expanded);
+    plan.ignored += scan_ignored + extra_ignored;
+    if plan.media.is_empty() && plan.subtitles.is_empty() {
+        app.set_notice(format!(
+            "Rien d'ouvrable dans {source} (ni film, ni sous-titres)").into());
+        return;
+    }
+    if plan.media.is_empty() {
+        // Sous-titres seuls : sur le film en cours.
+        if !app.get_has_media() {
+            app.set_notice(
+                "Ouvrez d'abord un film pour y ajouter ces sous-titres".into());
+            return;
+        }
+        let path = current_path.borrow().clone();
+        let added = match player.borrow().as_ref() {
+            Some(m) => add_subtitle_files(
+                m, track_store, &path, &plan.subtitles),
+            None => 0,
+        };
+        app.set_notice(if added > 0 {
+            "Sous-titres ajoutés au film".into()
+        } else {
+            "Fichier de sous-titres refusé".into()
+        });
+        return;
+    }
+    if !plan.subtitles.is_empty() {
+        let mut pending = pending_drop_subtitles.borrow_mut();
+        pending.0.extend(plan.subtitles.iter().cloned());
+        pending.1 = Some(Instant::now());
+    }
+    // Ignorés annoncés, jamais comptés en silence :
+    // surplus de listes d'un dossier, non-médias,
+    // doublons, prose collée. La notice de file posée
+    // par l'ouverture est gardée et complétée.
+    let ignored = plan.ignored;
+    let notice_before = app.get_notice().to_string();
+    open_launch_items(plan.media);
+    if ignored > 0 {
+        let current = app.get_notice().to_string();
+        let suffix = format!(
+            "{ignored} élément(s) ignoré(s) dans {source}");
+        app.set_notice(if current.is_empty()
+            || current == notice_before {
+            suffix
+        } else {
+            format!("{current} · {suffix}")
+        }.into());
+    }
+}
+
 
 /// Sonde de performance en ligne de commande :
 /// `--perf-probe <secondes 1..120> <fichier>` décode le
@@ -9463,6 +9554,115 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // lue par le diagnostic.
     let wake = Rc::new(RefCell::new(
         pandia_neuf::power::WakeGuard::new()));
+    // Coller façon IINA (clipboard.rs) : fichiers copiés
+    // dans l'Explorateur, chemins ou adresse copiés en
+    // texte, ouverts par le même chemin qu'un dépôt.
+    // Lecture ET analyse hors thread interface
+    // (presse-papiers tenu par un autre programme, outil
+    // Unix lent, sonde d'existence d'un dossier réseau),
+    // résultat repris par minuterie sur le thread
+    // interface, état des modales revérifié à l'arrivée :
+    // un collage ne change jamais le média sous une
+    // édition ouverte entre-temps.
+    enum PasteOutcome {
+        Items(Vec<String>, usize),
+        Nothing,
+        Empty,
+        Unavailable,
+    }
+    let (paste_tx, paste_rx) =
+        std::sync::mpsc::channel::<PasteOutcome>();
+    let _paste_timer = {
+        let weak = app.as_weak();
+        let open_launch_items = open_launch_items.clone();
+        let player = player.clone();
+        let track_store = track_store.clone();
+        let current_path = current_path.clone();
+        let pending_drop_subtitles = pending_drop_subtitles.clone();
+        let timer = Rc::new(slint::Timer::default());
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(50),
+            move || {
+                while let Ok(outcome) = paste_rx.try_recv() {
+                    let Some(app) = weak.upgrade() else { return };
+                    let en = app.get_lang_en();
+                    match outcome {
+                        PasteOutcome::Items(items, ignored) => {
+                            open_dropped_or_pasted(
+                                &app, items, ignored, "ce collage",
+                                &open_launch_items, &player,
+                                &track_store, &current_path,
+                                &pending_drop_subtitles);
+                        }
+                        PasteOutcome::Nothing => {
+                            app.set_notice(if en {
+                                "Nothing openable in the clipboard (no film, no address)".into()
+                            } else {
+                                "Rien d'ouvrable dans le presse-papiers (ni film, ni adresse)".into()
+                            });
+                        }
+                        PasteOutcome::Empty => {
+                            app.set_notice(if en {
+                                "Clipboard is empty: nothing to paste".into()
+                            } else {
+                                "Presse-papiers vide : rien à coller".into()
+                            });
+                        }
+                        PasteOutcome::Unavailable => {
+                            app.set_notice(if en {
+                                "Clipboard unreadable right now".into()
+                            } else {
+                                "Presse-papiers illisible pour le moment".into()
+                            });
+                        }
+                    }
+                }
+            },
+        );
+        timer
+    };
+    let paste_clipboard: Rc<dyn Fn()> = {
+        let weak = app.as_weak();
+        Rc::new(move || {
+            if let Some(app) = weak.upgrade() {
+                if modal_state(&app).blocks_drop() {
+                    app.set_notice(
+                        "Fermez d'abord la fenêtre ouverte pour coller".into());
+                    return;
+                }
+            }
+            let tx = paste_tx.clone();
+            std::thread::spawn(move || {
+                use pandia_neuf::clipboard::ClipboardContent;
+                let outcome = match pandia_neuf::clipboard::read_clipboard() {
+                    ClipboardContent::Files(files, ignored) => {
+                        PasteOutcome::Items(files, ignored)
+                    }
+                    ClipboardContent::Text(text) => {
+                        let base = std::env::current_dir()
+                            .unwrap_or_default();
+                        let parsed =
+                            pandia_neuf::clipboard::parse_pasted_text(
+                                &text, &base,
+                                |p| std::path::Path::new(p).exists(),
+                                |p| std::path::Path::new(p).is_dir());
+                        if parsed.items.is_empty() {
+                            PasteOutcome::Nothing
+                        } else {
+                            PasteOutcome::Items(parsed.items, parsed.ignored)
+                        }
+                    }
+                    ClipboardContent::Empty => PasteOutcome::Empty,
+                    ClipboardContent::Unavailable => {
+                        PasteOutcome::Unavailable
+                    }
+                };
+                let _ = tx.send(outcome);
+            });
+        })
+    };
+
     let dispatch_menu: Rc<dyn Fn(String)> = {
         let weak = app.as_weak();
         let wake_dispatch = wake.clone();
@@ -9485,6 +9685,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_clear_confirm = history_clear_confirm.clone();
         let open_history_window = open_history_window.clone();
         let history_searches = history_searches.clone();
+        let paste_clipboard = paste_clipboard.clone();
         Rc::new(move |id: String| {
             let Some(app) = weak.upgrade() else { return };
             use pandia_neuf::actions::{
@@ -9685,6 +9886,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "pandia.masquer" => app.window().set_minimized(true),
                     "pandia.quitter" => { let _ = slint::quit_event_loop(); }
+                    // Édition
+                    "edition.coller" => paste_clipboard(),
                     // Fichier
                     "fichier.ouvrir" => app.invoke_open_file(),
                     "fichier.ouvrir_nouvelle_fenetre" => pick_and_spawn_new_window(&app),
@@ -11635,6 +11838,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let playlist_sel = playlist.clone();
         let refresh_sel = refresh_panel.clone();
         let open_history_window = open_history_window.clone();
+        let paste_clipboard = paste_clipboard.clone();
         app.on_key_event(move |key, ctrl, shift, alt, meta| {
             let Some(app) = weak_key.upgrade() else { return false };
             if meta {
@@ -11809,11 +12013,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
         app.on_key_action(move |name| {
             let Some(app) = weak.upgrade() else { return };
-            if !app.get_has_media() && !matches!(name.as_str(), "fullscreen"|"open"|"open-new-window"|"settings"|"history"|"playlist"|"escape"|"quit"|"close"|"help"|"logs"|"minimize"|"video-filters"|"audio-filters"|"inspector") {
+            if !app.get_has_media() && !matches!(name.as_str(), "fullscreen"|"open"|"open-new-window"|"paste"|"settings"|"history"|"playlist"|"escape"|"quit"|"close"|"help"|"logs"|"minimize"|"video-filters"|"audio-filters"|"inspector") {
                 return;
             }
             match name.as_str() {
                 "open" => app.invoke_open_file(),
+                // Coller façon IINA, accueil compris.
+                "paste" => paste_clipboard(),
                 // Raccourcis affichés dans les menus (Ctrl+…).
                 "open-new-window" => pick_and_spawn_new_window(&app),
                 "quit" => { let _ = slint::quit_event_loop(); }
@@ -11998,79 +12204,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     b.take()
                 };
-                // Scan des dossiers borné globalement pour
-                // tout le dépôt, pas par dossier.
-                let mut scan_budget = 5000usize;
-                let mut expanded: Vec<pandia_neuf::launch::LaunchItem> = Vec::new();
-                let mut scan_ignored = 0usize;
-                for item in &items {
-                    let (paths, ignored) =
-                        pandia_neuf::launch::expand_dropped_path(
-                            std::path::Path::new(item), &mut scan_budget);
-                    expanded.extend(paths);
-                    scan_ignored += ignored;
-                }
-                let mut plan = pandia_neuf::launch::classify_dropped(expanded);
-                plan.ignored += scan_ignored + batch_dropped;
                 let Some(app) = weak.upgrade() else { return };
-                // Dépôt sous modale : refusé franchement
-                // (launch::ModalState) — changer de média sous
-                // rognage/delogo/suppression corrompait la
-                // session en cours à l'annulation.
-                let modal = modal_state(&app);
-                if modal.blocks_drop() {
-                    app.set_notice(
-                        "Fermez d'abord la fenêtre ouverte pour déposer un fichier".into());
-                    return;
-                }
-                if plan.media.is_empty() && plan.subtitles.is_empty() {
-                    app.set_notice(
-                        "Rien d'ouvrable dans ce dépôt (ni film, ni sous-titres)".into());
-                    return;
-                }
-                if plan.media.is_empty() {
-                    // Sous-titres seuls : sur le film en cours.
-                    if !app.get_has_media() {
-                        app.set_notice(
-                            "Ouvrez d'abord un film pour y ajouter ces sous-titres".into());
-                        return;
-                    }
-                    let path = current_path.borrow().clone();
-                    let added = match player.borrow().as_ref() {
-                        Some(m) => add_subtitle_files(
-                            m, &track_store, &path, &plan.subtitles),
-                        None => 0,
-                    };
-                    app.set_notice(if added > 0 {
-                        "Sous-titres déposés ajoutés".into()
-                    } else {
-                        "Fichier de sous-titres refusé".into()
-                    });
-                    return;
-                }
-                if !plan.subtitles.is_empty() {
-                    let mut pending = pending_drop_subtitles.borrow_mut();
-                    pending.0.extend(plan.subtitles.iter().cloned());
-                    pending.1 = Some(Instant::now());
-                }
-                // Ignorés annoncés, jamais comptés en silence :
-                // surplus de listes d'un dossier, non-médias,
-                // doublons. La notice de file posée par
-                // l'ouverture est gardée et complétée.
-                let ignored = plan.ignored;
-                let notice_before = app.get_notice().to_string();
-                open_launch_items(plan.media);
-                if ignored > 0 {
-                    let current = app.get_notice().to_string();
-                    let suffix = format!(
-                        "{ignored} élément(s) ignoré(s) dans ce dépôt");
-                    app.set_notice(if current.is_empty()
-                        || current == notice_before {
-                        suffix
-                    } else {
-                        format!("{current} · {suffix}")
-                    }.into());
-                }
+                open_dropped_or_pasted(
+                    &app, items, batch_dropped, "ce dépôt",
+                    &open_launch_items, &player, &track_store,
+                    &current_path, &pending_drop_subtitles);
             })
         };
         *flush_slot.borrow_mut() = Some(Rc::downgrade(&flush));

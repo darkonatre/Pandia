@@ -4,6 +4,7 @@
 pub mod about;
 pub mod accessibility;
 pub mod atomic_write;
+pub mod clipboard;
 pub mod actions;
 pub mod aspect_lock;
 pub mod context_menu;

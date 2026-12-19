@@ -970,8 +970,12 @@ fn menu_fichier(ctx: &MenuContext) -> Menu {
     )
 }
 
-/// Édition : standard macOS, hors périmètre Pandia (pas de champ
-/// texte à éditer) — documenté et entièrement grisé.
+/// Édition : standard macOS. Coller est réel façon IINA
+/// (fichiers/chemins/adresse du presse-papiers ouverts
+/// comme un dépôt, clipboard.rs) ; le reste suppose un
+/// champ texte focalisé et reste grisé honnêtement —
+/// dans un champ, Ctrl+C/X/V/A gardent leur sens texte
+/// natif, hors menu.
 fn menu_edition() -> Menu {
     let item = |id: &str, label: &str| MenuItem::new(id, label).enabled(false);
     Menu::new(
@@ -983,7 +987,7 @@ fn menu_edition() -> Menu {
             MenuItem::separator("edition.sep.1"),
             item("edition.couper", "Couper").shortcut("Ctrl+X"),
             item("edition.copier", "Copier").shortcut("Ctrl+C"),
-            item("edition.coller", "Coller").shortcut("Ctrl+V"),
+            MenuItem::new("edition.coller", "Coller").shortcut("Ctrl+V"),
             item("edition.supprimer", "Supprimer"),
             item("edition.tout_selectionner", "Tout sélectionner").shortcut("Ctrl+A"),
             MenuItem::separator("edition.sep.2"),
@@ -2001,11 +2005,20 @@ mod tests {
     #[test]
     fn edition_et_plugin_grises_honnetement() {
         let menus = build_menus(&media_ctx());
+        // Coller est la seule entrée Édition réelle
+        // (presse-papiers façon IINA), même sans média :
+        // c'est le geste d'accueil. Tout le reste du menu
+        // Édition et le menu Plugin restent grisés.
+        assert!(item(&menus, "edition.coller").enabled);
+        let sans_media = build_menus(&MenuContext::default());
+        assert!(item(&sans_media, "edition.coller").enabled);
         for menu_id in ["edition", "plugin"] {
             let menu = menus.iter().find(|menu| menu.id == menu_id).unwrap();
             fn assert_disabled(items: &[MenuItem]) {
                 for item in items {
-                    assert!(!item.enabled, "{} devrait être grisé", item.id);
+                    if item.id != "edition.coller" {
+                        assert!(!item.enabled, "{} devrait être grisé", item.id);
+                    }
                     assert_disabled(&item.submenu);
                 }
             }

@@ -1210,3 +1210,19 @@ lecture :
   à moitié, soit visuel 71,75, total ≈ 80,1, annoncé
   **≈ 80 %**. Distribuable suivi séparément : environ
   69 %, inchangé (morceau ressemblance).
+- 20 déc. 2026, coller presse-papiers local
+  (Édition > Coller + Ctrl+V façon IINA : fichiers
+  Explorateur CF_HDROP, chemins/adresse texte, même
+  chemin qu'un dépôt, bornes et ignorés annoncés,
+  modales revérifiées ; ANSI historique avec perte,
+  menu pendant recherche focalisée et preuve écran
+  restent) : **≈ 80 %**, arrondi prudent inchangé.
+  Recalcul sans gonfler, catégories précédentes
+  (visuel 71,75, menus 87,5, fonctions 95,375,
+  animations 85, sidebars/réglages 79,25,
+  musique/mini 75, lancement 58 ; total ≈ 80,1) :
+  gains pleins estimés visuel +0,5 et menus +1, non
+  prouvé PC comptés à moitié, soit visuel 72 et
+  menus 88, total ≈ 80,2, annoncé **≈ 80 %**.
+  Distribuable suivi séparément : environ 69 %,
+  inchangé (morceau ressemblance).

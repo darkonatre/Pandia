@@ -271,7 +271,7 @@ fn is_reserved(binding: &Binding) -> bool {
     // (Ctrl+G seul est libre : seul Maj+Ctrl+G est pris).
     match binding.key {
         Key::Char('g') => binding.shift,
-        Key::Char(c) => "oqwmilhjsf,".contains(c),
+        Key::Char(c) => "oqwmilhjsf,v".contains(c),
         _ => false,
     }
 }
@@ -324,6 +324,11 @@ pub fn resolve(event: &KeyEvent, custom: &CustomShortcuts) -> Option<&'static st
             Key::Char('f') => Some(if event.shift { "video-filters" } else { "fullscreen" }),
             Key::Char('g') if event.shift => Some("audio-filters"),
             Key::Char(',') => Some("settings"),
+            // Coller façon IINA : ouvre le contenu du
+            // presse-papiers. Dans un champ texte, la
+            // touche est consommée par le champ avant
+            // d'arriver ici (collage texte natif gardé).
+            Key::Char('v') if !event.shift => Some("paste"),
             _ => None,
         };
         if reserved.is_some() {

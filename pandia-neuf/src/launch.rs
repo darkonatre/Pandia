@@ -712,7 +712,11 @@ fn percent_decode(text: &str) -> String {
 /// absolu tel quel, chemin relatif joint au dossier de la
 /// liste (jamais au dossier courant, qui peut différer).
 /// Tout autre schéma (`ftp://`, `javascript:`…) est refusé.
-fn resolve_playlist_entry(entry: &str, base_dir: &std::path::Path) -> Option<String> {
+/// Résout une entrée tapée/collée/d'une liste : adresse de
+/// flux telle quelle, `file://` décodé (UNC compris),
+/// relatif joint au dossier de base, schéma étranger
+/// refusé. Partagée listes, champ adresse et collage.
+pub fn resolve_playlist_entry(entry: &str, base_dir: &std::path::Path) -> Option<String> {
     let entry = entry.trim();
     if entry.is_empty() {
         return None;

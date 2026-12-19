@@ -169,6 +169,138 @@ impl Recent {
     }
 }
 
+/// Groupe de date du panneau Historique façon IINA
+/// (cahier §4 : groupes par date, recherche nom/chemin,
+/// tout développer/replier). Jours UTC comme
+/// `played_label` : près de minuit, le groupe peut différer
+/// d'un jour de l'heure locale, sans autre conséquence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryGroup {
+    Today,
+    Yesterday,
+    Last7Days,
+    Earlier,
+    /// Date inconnue (schéma 1), négative ou future
+    /// (horloge fausse) : jamais une fausse date affichée.
+    Undated,
+}
+
+impl HistoryGroup {
+    pub const ALL: [HistoryGroup; 5] = [
+        HistoryGroup::Today,
+        HistoryGroup::Yesterday,
+        HistoryGroup::Last7Days,
+        HistoryGroup::Earlier,
+        HistoryGroup::Undated,
+    ];
+
+    pub fn label(self, en: bool) -> &'static str {
+        match (self, en) {
+            (HistoryGroup::Today, false) => "Aujourd'hui",
+            (HistoryGroup::Today, true) => "Today",
+            (HistoryGroup::Yesterday, false) => "Hier",
+            (HistoryGroup::Yesterday, true) => "Yesterday",
+            (HistoryGroup::Last7Days, false) => "7 derniers jours",
+            (HistoryGroup::Last7Days, true) => "Last 7 days",
+            (HistoryGroup::Earlier, false) => "Plus tôt",
+            (HistoryGroup::Earlier, true) => "Earlier",
+            (HistoryGroup::Undated, false) => "Sans date",
+            (HistoryGroup::Undated, true) => "Undated",
+        }
+    }
+
+    fn of(played_at: i64, now: i64) -> HistoryGroup {
+        if played_at <= 0 || now <= 0 {
+            return HistoryGroup::Undated;
+        }
+        let day = |t: i64| (t as i128).div_euclid(86_400);
+        match day(now) - day(played_at) {
+            d if d < 0 => HistoryGroup::Undated,
+            0 => HistoryGroup::Today,
+            1 => HistoryGroup::Yesterday,
+            2..=7 => HistoryGroup::Last7Days,
+            _ => HistoryGroup::Earlier,
+        }
+    }
+}
+
+/// Ligne affichée du panneau Historique : en-tête de groupe
+/// repliable ou entrée, par indice d'origine dans
+/// `recents` (le clic, le retrait et le clic droit visent
+/// toujours la vraie entrée, même filtrée/repliée).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryRow {
+    Header {
+        group: HistoryGroup,
+        count: usize,
+        collapsed: bool,
+    },
+    Entry {
+        index: usize,
+    },
+}
+
+/// Lignes du panneau Historique : recherche (tous les mots
+/// doivent se retrouver, casse et accents ignorés, dans le
+/// titre ou le chemin, comme IINA) puis groupes par date
+/// dans l'ordre Aujourd'hui → Sans date, ordre d'origine
+/// gardé dans chaque groupe. Un groupe replié ne montre
+/// que son en-tête ; une recherche en cours déplie tout
+/// (les résultats ne doivent jamais être cachés par un
+/// repli oublié). Groupe sans résultat : pas d'en-tête.
+pub fn history_rows(
+    recents: &[Recent],
+    query: &str,
+    now: i64,
+    collapsed: &[HistoryGroup],
+) -> Vec<HistoryRow> {
+    let tokens: Vec<String> = query
+        .split_whitespace()
+        .map(crate::panels::fold_text)
+        .filter(|t| !t.is_empty())
+        .collect();
+    let matches = |r: &Recent| {
+        if tokens.is_empty() {
+            return true;
+        }
+        let haystack = crate::panels::fold_text(
+            &format!("{} {}", r.title, r.path),
+        );
+        tokens.iter().all(|t| haystack.contains(t.as_str()))
+    };
+    let searching = !tokens.is_empty();
+    let mut rows = Vec::new();
+    for group in HistoryGroup::ALL {
+        let indices: Vec<usize> = recents
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                HistoryGroup::of(r.played_at, now) == group
+                    && matches(r)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if indices.is_empty() {
+            continue;
+        }
+        let is_collapsed =
+            !searching && collapsed.contains(&group);
+        rows.push(HistoryRow::Header {
+            group,
+            count: indices.len(),
+            collapsed: is_collapsed,
+        });
+        if !is_collapsed {
+            rows.extend(
+                indices
+                    .into_iter()
+                    .map(|index| HistoryRow::Entry { index }),
+            );
+        }
+    }
+    rows
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct History {
     pub recents: Vec<Recent>,
@@ -531,14 +663,20 @@ mod tests {
         assert!(ui.contains("in-out property <bool> history-clear-armed: false;"));
         assert!(ui.contains("callback history-remove(int);"));
         assert!(ui.contains("callback history-clear();"));
-        assert!(ui.contains("if root.history-mode: Rectangle {"));
+        assert!(ui.contains("if root.history-mode && !item.header: Rectangle {"));
         assert!(ui.contains(
             "enabled: root.panel == 3 && root.history-mode && (pi-touch.has-hover || hist-rm-touch.has-hover);"
         ));
         assert!(ui.contains("clicked => { root.history-remove(i); }"));
         assert!(ui.contains("height: root.history-mode ? root.panel-footer2-h : 0px;"));
         assert!(ui.contains(
-            "enabled: root.panel == 3 && root.history-mode\n                            && root.panel-items.length > 0;"
+            "enabled: root.panel == 3 && root.history-mode\n                            && root.history-count > 0;"
+        ));
+        // Recherche historique : champ gaté panneau 3,
+        // callback dédié, aucun champ invisible actif.
+        assert!(ui.contains("callback history-query-changed(string);"));
+        assert!(ui.contains(
+            "enabled: root.panel == 3 && root.history-mode;\n                    x: 14px;"
         ));
         assert!(ui.contains("clicked => { root.history-clear(); }"));
         assert!(ui.contains("root.history-clear-armed ? \"Confirmer l’effacement ?\" : \"Tout effacer\""));
@@ -549,5 +687,95 @@ mod tests {
         assert!(main.contains("if app.get_panel() != 3 {"));
         assert!(main.contains("history_clear_confirm.get().disarm()")
             || main.contains("confirm.disarm()"));
+    }
+
+    fn recent(path: &str, title: &str, played_at: i64) -> Recent {
+        Recent {
+            path: path.into(),
+            title: title.into(),
+            position_s: 0.0,
+            duration_s: 0.0,
+            audio_only: false,
+            played_at,
+        }
+    }
+
+    #[test]
+    fn historique_groupes_par_date_et_sans_date() {
+        let recents = vec![
+            recent(r"D:\Films\A.mkv", "A", NOW),
+            recent(r"D:\Films\B.mkv", "B", NOW - DAY),
+            recent(r"D:\Films\C.mkv", "C", NOW - 7 * DAY),
+            recent(r"D:\Films\D.mkv", "D", NOW - 8 * DAY),
+            recent(r"D:\Films\E.mkv", "E", 0),
+            recent(r"D:\Films\F.mkv", "F", NOW + DAY),
+        ];
+        let rows = history_rows(&recents, "", NOW, &[]);
+        assert_eq!(
+            rows,
+            vec![
+                HistoryRow::Header { group: HistoryGroup::Today, count: 1, collapsed: false },
+                HistoryRow::Entry { index: 0 },
+                HistoryRow::Header { group: HistoryGroup::Yesterday, count: 1, collapsed: false },
+                HistoryRow::Entry { index: 1 },
+                HistoryRow::Header { group: HistoryGroup::Last7Days, count: 1, collapsed: false },
+                HistoryRow::Entry { index: 2 },
+                HistoryRow::Header { group: HistoryGroup::Earlier, count: 1, collapsed: false },
+                HistoryRow::Entry { index: 3 },
+                HistoryRow::Header { group: HistoryGroup::Undated, count: 2, collapsed: false },
+                HistoryRow::Entry { index: 4 },
+                HistoryRow::Entry { index: 5 },
+            ]
+        );
+        assert_eq!(HistoryGroup::Today.label(false), "Aujourd'hui");
+        assert_eq!(HistoryGroup::Last7Days.label(true), "Last 7 days");
+    }
+
+    #[test]
+    fn historique_recherche_accents_casse_chemin_et_mots() {
+        let recents = vec![
+            recent(r"D:\Films\Été à Paris.mkv", "Été à Paris", NOW),
+            recent(r"D:\Séries\Hiver.mkv", "Hiver", NOW - DAY),
+        ];
+        // Accents et casse ignorés, titre ou chemin.
+        let rows = history_rows(&recents, "ETE paris", NOW, &[]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1], HistoryRow::Entry { index: 0 });
+        let rows = history_rows(&recents, "series hiver", NOW, &[]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1], HistoryRow::Entry { index: 1 });
+        // Tous les mots exigés ; aucun résultat = aucune ligne.
+        assert!(history_rows(&recents, "été hiver", NOW, &[]).is_empty());
+        assert!(history_rows(&recents, "introuvable", NOW, &[]).is_empty());
+        // Espaces seuls = pas de recherche.
+        assert_eq!(history_rows(&recents, "   ", NOW, &[]).len(), 4);
+    }
+
+    #[test]
+    fn historique_groupe_replie_et_recherche_deplie() {
+        let recents = vec![
+            recent(r"D:\A.mkv", "A", NOW),
+            recent(r"D:\B.mkv", "B", NOW - DAY),
+        ];
+        let rows = history_rows(
+            &recents, "", NOW, &[HistoryGroup::Yesterday]);
+        assert_eq!(
+            rows,
+            vec![
+                HistoryRow::Header { group: HistoryGroup::Today, count: 1, collapsed: false },
+                HistoryRow::Entry { index: 0 },
+                HistoryRow::Header { group: HistoryGroup::Yesterday, count: 1, collapsed: true },
+            ]
+        );
+        // Recherche : le repli ne cache jamais un résultat.
+        let rows = history_rows(
+            &recents, "b", NOW, &[HistoryGroup::Yesterday]);
+        assert_eq!(
+            rows,
+            vec![
+                HistoryRow::Header { group: HistoryGroup::Yesterday, count: 1, collapsed: false },
+                HistoryRow::Entry { index: 1 },
+            ]
+        );
     }
 }

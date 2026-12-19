@@ -429,6 +429,14 @@ export component App inherits Window {
     // fermé ou autre panneau affiché.
     in-out property <bool> history-mode: false;
     in-out property <bool> history-clear-armed: false;
+    // Recherche historique façon IINA (cahier §4) : champ
+    // visible seulement panneau Historique, texte gardé
+    // ici, filtrage/groupes côté Rust (history.rs).
+    // history-count = entrées réelles (pas les lignes
+    // affichées) : « Tout effacer » reste actif même
+    // recherche sans résultat.
+    in-out property <string> history-query: "";
+    in-out property <int> history-count: 0;
     in-out property <bool> menu-open: false;
     in-out property <int> menu-family-index: -1;
     in-out property <string> menu-title: "";
@@ -1222,6 +1230,10 @@ export component App inherits Window {
     // efface ; logique et délai côté Rust, history.rs).
     callback history-remove(int);
     callback history-clear();
+    callback history-query-changed(string);
+    // Tout développer (true) / tout replier (false) les
+    // groupes de date, façon IINA.
+    callback history-expand-all(bool);
     // Réglages > Général : ouvrir les Applications par
     // défaut Windows pour choisir Pandia (jamais forcé,
     // default_apps.rs). Rust ouvre et dit le résultat.
@@ -2934,6 +2946,103 @@ export component App inherits Window {
                         enabled: root.panel != 0; clicked => { root.panel-tab-clicked(i); } }
                 }
             }
+            // Recherche historique façon IINA : pilule sous
+            // l'en-tête, seulement panneau Historique
+            // (hauteur 0 et champ désactivé ailleurs, aucun
+            // overlay invisible). Échap vide la recherche
+            // puis rend le focus au lecteur, Entrée rend le
+            // focus sans fermer ; la frappe ne déclenche
+            // aucun raccourci lecteur (champ focalisé).
+            Rectangle {
+                visible: root.history-mode;
+                height: root.history-mode
+                    ? (root.compact-interface ? 28px : 32px) : 0px;
+                opacity: root.history-mode ? 1 : 0;
+                animate height { duration: root.controls-dur; easing: ease-in-out; }
+                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                border-radius: self.height / 2;
+                background: #ffffff14;
+                border-width: 1px;
+                border-color: history-search.has-focus
+                    ? #3b9bff : #ffffff2e;
+                animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+                Text {
+                    accessible-role: none;
+                    visible: root.history-query == "";
+                    x: 14px; width: parent.width - 52px;
+                    text: root.lang-en
+                        ? "Search history…" : "Rechercher dans l’historique…";
+                    font-size: root.panel-row-font;
+                    color: #93a3b8;
+                    vertical-alignment: center; overflow: elide;
+                }
+                history-search := TextInput {
+                    accessible-role: text-input;
+                    accessible-label: root.lang-en
+                        ? "Search history" : "Rechercher dans l’historique";
+                    accessible-value: self.text;
+                    accessible-enabled: root.panel == 3
+                        && root.history-mode;
+                    enabled: root.panel == 3 && root.history-mode;
+                    x: 14px;
+                    width: parent.width - 52px;
+                    height: parent.height;
+                    text <=> root.history-query;
+                    font-size: root.panel-row-font;
+                    color: white;
+                    vertical-alignment: center;
+                    single-line: true;
+                    edited => { root.history-query-changed(self.text); }
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) {
+                            if (root.history-query != "") {
+                                root.history-query = "";
+                                root.history-query-changed("");
+                            } else {
+                                fs.focus();
+                            }
+                            return accept;
+                        }
+                        if (event.text == Key.Return) {
+                            fs.focus();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+                if root.history-query != "": Rectangle {
+                    x: parent.width - 34px;
+                    width: 26px; height: 26px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 13px;
+                    background: hist-clear-query-touch.has-hover
+                        ? #ffffff2e : transparent;
+                    Text { accessible-role: none; text: "✕";
+                           color: white;
+                           font-size: root.panel-row-font;
+                           horizontal-alignment: center;
+                           vertical-alignment: center; }
+                    hist-clear-query-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.lang-en
+                            ? "Clear search" : "Effacer la recherche";
+                        accessible-enabled: root.panel == 3
+                            && root.history-mode;
+                        accessible-action-default => {
+                            if (root.panel == 3
+                                    && root.history-mode) {
+                                self.clicked();
+                            }
+                        }
+                        enabled: root.panel == 3
+                            && root.history-mode;
+                        clicked => {
+                            root.history-query = "";
+                            root.history-query-changed("");
+                            history-search.focus();
+                        } }
+                }
+            }
             Rectangle {
                 vertical-stretch: 1; clip: true;
                 panel-flick := Flickable {
@@ -3004,7 +3113,9 @@ export component App inherits Window {
                             accessible-item-index: i;
                             accessible-item-count: root.panel-items.length;
                             accessible-action-default => {
-                                if (root.panel != 0 && item.enabled && !item.header) {
+                                if (root.panel != 0 && item.enabled
+                                        && (!item.header
+                                            || root.history-mode)) {
                                     root.panel-item(i);
                                 }
                             }
@@ -3298,7 +3409,7 @@ export component App inherits Window {
                         // le disque. Instancié seulement en
                         // mode historique et clic gaté
                         // panel == 3 : aucun overlay invisible.
-                        if root.history-mode: Rectangle {
+                        if root.history-mode && !item.header: Rectangle {
                             x: parent.width - (root.compact-interface ? 28px : 34px); width: root.panel-hover-btn; height: root.panel-hover-btn;
                             y: (parent.height - self.height) / 2;
                             border-radius: 7px;
@@ -3644,13 +3755,61 @@ export component App inherits Window {
                 opacity: root.history-mode ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                Rectangle { width: root.compact-interface ? 74px : 84px; height: root.panel-footer2-h; border-radius: root.compact-interface ? 7px : 9px;
+                    background: hist-expand-touch.has-hover && root.history-count > 0 ? #ffffff26 : #ffffff14;
+                    animate background { duration: root.controls-dur; easing: ease-in-out; }
+                    Text { accessible-role: none;
+                           text: root.lang-en ? "Expand all" : "Tout déplier";
+                           font-size: root.panel-footer-font; font-weight: 600;
+                           color: root.history-count > 0 ? white : #ffffff40;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    hist-expand-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.lang-en
+                            ? "Expand all history groups"
+                            : "Déplier tous les groupes de l’historique";
+                        accessible-enabled: root.panel == 3 && root.history-mode
+                            && root.history-count > 0;
+                        accessible-action-default => {
+                            if (root.panel == 3 && root.history-mode
+                                    && root.history-count > 0) {
+                                self.clicked();
+                            }
+                        }
+                        enabled: root.panel == 3 && root.history-mode
+                            && root.history-count > 0;
+                        clicked => { root.history-expand-all(true); } } }
+                Rectangle { width: root.compact-interface ? 74px : 84px; height: root.panel-footer2-h; border-radius: root.compact-interface ? 7px : 9px;
+                    background: hist-collapse-touch.has-hover && root.history-count > 0 ? #ffffff26 : #ffffff14;
+                    animate background { duration: root.controls-dur; easing: ease-in-out; }
+                    Text { accessible-role: none;
+                           text: root.lang-en ? "Collapse all" : "Tout replier";
+                           font-size: root.panel-footer-font; font-weight: 600;
+                           color: root.history-count > 0 ? white : #ffffff40;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    hist-collapse-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.lang-en
+                            ? "Collapse all history groups"
+                            : "Replier tous les groupes de l’historique";
+                        accessible-enabled: root.panel == 3 && root.history-mode
+                            && root.history-count > 0;
+                        accessible-action-default => {
+                            if (root.panel == 3 && root.history-mode
+                                    && root.history-count > 0) {
+                                self.clicked();
+                            }
+                        }
+                        enabled: root.panel == 3 && root.history-mode
+                            && root.history-count > 0;
+                        clicked => { root.history-expand-all(false); } } }
                 Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: root.compact-interface ? 7px : 9px;
                     background: root.history-clear-armed ? #ff5a76
-                        : hist-clear-touch.has-hover && root.panel-items.length > 0 ? #ffffff26 : #ffffff14;
+                        : hist-clear-touch.has-hover && root.history-count > 0 ? #ffffff26 : #ffffff14;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     Text { accessible-role: none; text: root.history-clear-armed ? "Confirmer l’effacement ?" : "Tout effacer";
                            font-size: root.panel-footer-font; font-weight: 600;
-                           color: root.panel-items.length > 0 ? white : #ffffff40;
+                           color: root.history-count > 0 ? white : #ffffff40;
                            horizontal-alignment: center; vertical-alignment: center; }
                     hist-clear-touch := TouchArea {
                         accessible-role: button;
@@ -3659,15 +3818,15 @@ export component App inherits Window {
                                             : "Confirmer l’effacement de l’historique ?")
                             : (root.lang-en ? "Clear history" : "Tout effacer l’historique");
                         accessible-enabled: root.panel == 3 && root.history-mode
-                            && root.panel-items.length > 0;
+                            && root.history-count > 0;
                         accessible-action-default => {
                             if (root.panel == 3 && root.history-mode
-                                    && root.panel-items.length > 0) {
+                                    && root.history-count > 0) {
                                 self.clicked();
                             }
                         }
                         enabled: root.panel == 3 && root.history-mode
-                            && root.panel-items.length > 0;
+                            && root.history-count > 0;
                         clicked => { root.history-clear(); } } }
             }
             Text {
@@ -3676,7 +3835,11 @@ export component App inherits Window {
                 opacity: root.panel-items.length == 0 ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                text: "Rien ici pour l’instant."; font-size: root.panel-row-font; color: #93a3b8;
+                text: root.history-mode && root.history-query != ""
+                    ? (root.lang-en ? "No history matches this search."
+                                    : "Aucun historique ne correspond à cette recherche.")
+                    : "Rien ici pour l’instant.";
+                font-size: root.panel-row-font; color: #93a3b8;
                 horizontal-alignment: center; vertical-alignment: center;
             }
         }

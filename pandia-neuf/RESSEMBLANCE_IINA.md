@@ -1121,3 +1121,17 @@ lecture :
   visuel 71, total ≈ 79,3, annoncé **≈ 79 %**. Distribuable
   suivi séparément : environ 69 %, inchangé (morceau
   ressemblance).
+- 19 déc. 2026 soir, historique recherche + groupes
+  par date locale (pilule recherche accents/casse,
+  groupes repliables + compte, tout déplier/replier,
+  carte lignes→entrée ; fenêtre séparée/colonnes et
+  groupes par dossier restent, preuve écran absente) :
+  **≈ 79 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler, catégories précédentes (visuel 71, menus
+  87,5, fonctions 95,375, animations 85,
+  sidebars/réglages 75,25, musique/mini 75,
+  lancement 58 ; total ≈ 79,3) : gain plein estimé
+  sidebars/réglages +2, non prouvé PC compté à moitié,
+  soit sidebars/réglages 76,25, total ≈ 79,45, annoncé
+  **≈ 79 %**. Distribuable suivi séparément : environ
+  69 %, inchangé (morceau ressemblance).

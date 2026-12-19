@@ -3818,6 +3818,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     > = Rc::new(std::cell::Cell::new(
         pandia_neuf::history::ClearConfirm::new(),
     ));
+    // Recherche + groupes par date du panneau Historique
+    // façon IINA (history.rs) : requête, groupes repliés et
+    // carte lignes affichées → entrées réelles, pour que
+    // clic, retrait et clic droit visent toujours la bonne
+    // entrée même filtrée ou repliée.
+    let history_query: Rc<RefCell<String>> =
+        Rc::new(RefCell::new(String::new()));
+    let history_collapsed: Rc<
+        RefCell<Vec<pandia_neuf::history::HistoryGroup>>,
+    > = Rc::new(RefCell::new(Vec::new()));
+    let history_row_map: Rc<
+        RefCell<Vec<pandia_neuf::history::HistoryRow>>,
+    > = Rc::new(RefCell::new(Vec::new()));
     let track_store = Rc::new(RefCell::new(
         TrackChoices::load_from(&TrackChoices::file())));
     // Filtres enregistrés relus au lancement (saved-filters.txt,
@@ -5905,6 +5918,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let prefs = prefs.clone(); let history = history.clone();
         let chapters = chapters.clone(); let player = player.clone();
         let history_clear_confirm = history_clear_confirm.clone();
+        let history_query = history_query.clone();
+        let history_collapsed = history_collapsed.clone();
+        let history_row_map = history_row_map.clone();
         Rc::new(move || {
             let Some(app) = weak.upgrade() else { return };
             let panel = app.get_panel(); let tab = app.get_panel_tab();
@@ -6174,16 +6190,83 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     };
                     ("Réglages rapides", vec!["Mise en page".into(),"Vidéo".into(),"Audio".into(),"Sous-titres".into()], items)
                 }
-                3 => ("Historique", vec![],
-                      history.borrow().recents.iter().map(|r| {
-                          let label = r.panel_label(
-                              pandia_neuf::history::now_unix());
-                          let title = if r.title.is_empty() {
-                              r.path.clone()
-                          } else { r.title.clone() };
-                          panel_action(label.clone(), title, label,
-                                       format!("{:.0} %", r.progress() * 100.0))
-                      }).collect()),
+                3 => {
+                    // Recherche + groupes par date façon
+                    // IINA (history.rs) : en-têtes repliables
+                    // (▸/▾ + compte), entrées par indice
+                    // d'origine dans la carte de lignes.
+                    let en = app.get_lang_en();
+                    let now = pandia_neuf::history::now_unix();
+                    let hist = history.borrow();
+                    let history_count =
+                        hist.recents.len() as i32;
+                    let rows = pandia_neuf::history::history_rows(
+                        &hist.recents,
+                        &history_query.borrow(),
+                        now,
+                        &history_collapsed.borrow(),
+                    );
+                    let items = rows.iter().map(|row| {
+                        use pandia_neuf::history::HistoryRow;
+                        match *row {
+                            HistoryRow::Header {
+                                group, count, collapsed,
+                            } => {
+                                let label = group.label(en);
+                                panel_row(
+                                    format!(
+                                        "{} {label} · {count}",
+                                        if collapsed {
+                                            "\u{25b8}"
+                                        } else {
+                                            "\u{25be}"
+                                        }),
+                                    format!(
+                                        "{label}, {count} {}",
+                                        if en {
+                                            if count > 1 {
+                                                "items"
+                                            } else {
+                                                "item"
+                                            }
+                                        } else if count > 1 {
+                                            "éléments"
+                                        } else {
+                                            "élément"
+                                        }),
+                                    if en {
+                                        if collapsed {
+                                            "Collapsed group, activate to expand"
+                                        } else {
+                                            "Expanded group, activate to collapse"
+                                        }
+                                    } else if collapsed {
+                                        "Groupe replié, activer pour déplier"
+                                    } else {
+                                        "Groupe déplié, activer pour replier"
+                                    }.into(),
+                                    count.to_string(),
+                                    1, false, false, true, true)
+                            }
+                            HistoryRow::Entry { index } => {
+                                let r = &hist.recents[index];
+                                let label = r.panel_label(now);
+                                let title = if r.title.is_empty() {
+                                    r.path.clone()
+                                } else { r.title.clone() };
+                                panel_action(
+                                    label.clone(), title, label,
+                                    format!(
+                                        "{:.0} %",
+                                        r.progress() * 100.0))
+                            }
+                        }
+                    }).collect();
+                    drop(hist);
+                    app.set_history_count(history_count);
+                    *history_row_map.borrow_mut() = rows;
+                    ("Historique", vec![], items)
+                }
                 4 => {
                     let pr = prefs.borrow();
                     let tabs: Vec<String> = pr.pages.iter().map(|pg| pg.title.to_string()).collect();
@@ -7275,6 +7358,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
         let history = history.clone(); let history_path = history_path.clone();
         let history_clear_confirm = history_clear_confirm.clone();
+        let history_row_map = history_row_map.clone();
         app.on_history_remove(move |index| {
             let Some(app) = weak.upgrade() else { return };
             // Callback périmé après fermeture/changement de
@@ -7282,7 +7366,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if app.get_panel() != 3 {
                 return;
             }
-            let Ok(index) = usize::try_from(index) else { return };
+            let Ok(row) = usize::try_from(index) else { return };
+            // Ligne affichée → entrée réelle (groupes et
+            // recherche décalent les indices) ; en-tête de
+            // groupe : rien à retirer.
+            let index = match history_row_map.borrow().get(row) {
+                Some(pandia_neuf::history::HistoryRow::Entry {
+                    index,
+                }) => *index,
+                _ => return,
+            };
             // Le contexte change : un « Tout effacer » armé
             // ne doit pas survivre au retrait d'une entrée.
             disarm_history_clear(&app, &history_clear_confirm);
@@ -7362,12 +7455,55 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
+        // Recherche historique façon IINA : chaque frappe
+        // refiltre (groupes dépliés pendant la recherche,
+        // history.rs) ; un « Tout effacer » armé ne survit
+        // pas au changement de contexte. Hors panneau
+        // Historique, callback périmé ignoré.
+        let weak = app.as_weak(); let refresh = refresh_panel.clone();
+        let history_query = history_query.clone();
+        let history_clear_confirm = history_clear_confirm.clone();
+        app.on_history_query_changed(move |query| {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_panel() != 3 {
+                return;
+            }
+            disarm_history_clear(&app, &history_clear_confirm);
+            *history_query.borrow_mut() = query.to_string();
+            refresh();
+        });
+    }
+    {
+        // Tout développer/replier les groupes de date de
+        // l'historique, façon IINA. Pendant une recherche
+        // les groupes restent dépliés à l'écran ; l'état
+        // choisi s'applique au retour sans recherche.
+        let weak = app.as_weak(); let refresh = refresh_panel.clone();
+        let history_collapsed = history_collapsed.clone();
+        let history_clear_confirm = history_clear_confirm.clone();
+        app.on_history_expand_all(move |expand| {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_panel() != 3 {
+                return;
+            }
+            disarm_history_clear(&app, &history_clear_confirm);
+            *history_collapsed.borrow_mut() = if expand {
+                Vec::new()
+            } else {
+                pandia_neuf::history::HistoryGroup::ALL.to_vec()
+            };
+            refresh();
+        });
+    }
+    {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
         let playlist = playlist.clone(); let quick = quick.clone(); let prefs = prefs.clone();
         let history = history.clone(); let player = player.clone(); let chapters = chapters.clone();
         let open_path = open_path.clone(); let osc_delay_ms = osc_delay_ms.clone();
         let editing_field = editing_field.clone(); let player_apply = player.clone(); let shortcuts = shortcuts.clone();
         let history_clear_confirm = history_clear_confirm.clone();
+        let history_row_map = history_row_map.clone();
+        let history_collapsed = history_collapsed.clone();
         let state_panel = state.clone();
         let music_panel = music_mode.clone();
         let aspect_lock_panel = aspect_lock.clone();
@@ -7496,8 +7632,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } }
                 (3, _) => { // Ouvrir une ligne désarme un
                             // « Tout effacer » en attente.
+                            // Ligne affichée → entrée réelle ;
+                            // en-tête de groupe = replier/déplier
+                            // sans toucher à la lecture.
                             disarm_history_clear(&app, &history_clear_confirm);
-                            let path=recent_path(&history.borrow(), Some(idx)); if let Some(path)=path { open_path(std::path::PathBuf::from(path)); } }
+                            match history_row_map.borrow().get(idx).copied() {
+                                Some(pandia_neuf::history::HistoryRow::Header { group, .. }) => {
+                                    let mut collapsed =
+                                        history_collapsed.borrow_mut();
+                                    if let Some(pos) = collapsed
+                                        .iter()
+                                        .position(|g| *g == group)
+                                    {
+                                        collapsed.remove(pos);
+                                    } else {
+                                        collapsed.push(group);
+                                    }
+                                }
+                                Some(pandia_neuf::history::HistoryRow::Entry { index }) => {
+                                    let path = recent_path(
+                                        &history.borrow(),
+                                        Some(index));
+                                    if let Some(path) = path {
+                                        open_path(
+                                            std::path::PathBuf::from(path));
+                                    }
+                                }
+                                None => {}
+                            } }
                 (4, _) => { // bascule/cycle le champ cliqué (lignes sections ignorées)
                             // Effets interface collectés, appliqués
                             // emprunt relâché (anti-réentrance).
@@ -7789,6 +7951,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let row_target = row_target.clone();
         let playlist = playlist.clone();
         let history = history.clone();
+        let history_row_map = history_row_map.clone();
         let refresh_panel = refresh_panel.clone();
         app.on_row_context_menu(move |index, x, y| {
             let Some(app) = weak.upgrade() else { return };
@@ -7809,6 +7972,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             };
             let Ok(index) = usize::try_from(index) else { return };
+            // Historique : ligne affichée → entrée réelle
+            // (groupes/recherche) ; en-tête de groupe =
+            // aucun menu de ligne.
+            let index = if kind
+                == pandia_neuf::context_menu::RowKind::History
+            {
+                match history_row_map.borrow().get(index) {
+                    Some(
+                        pandia_neuf::history::HistoryRow::Entry {
+                            index,
+                        },
+                    ) => *index,
+                    _ => return,
+                }
+            } else {
+                index
+            };
             let snapshot = row_snapshot(
                 kind,
                 &playlist.borrow(),

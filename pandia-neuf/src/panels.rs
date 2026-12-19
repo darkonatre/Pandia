@@ -160,7 +160,10 @@ pub enum SortMode {
 /// tri lexicographique simple : un nombre devient
 /// `\u{1}` + longueur (10 chiffres) + chiffres sans zéros,
 /// donc plus court = plus petit à longueur égale près.
-fn natural_sort_key(text: &str) -> String {
+/// Minuscules + accents latins pliés (é→e, œ→oe), partagé
+/// tri naturel playlist et recherche historique : une seule
+/// table, aucun doublon qui diverge.
+pub(crate) fn fold_text(text: &str) -> String {
     fn fold(c: char) -> Option<&'static str> {
         Some(match c {
             'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => "a",
@@ -177,6 +180,19 @@ fn natural_sort_key(text: &str) -> String {
             _ => return None,
         })
     }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        for lower in c.to_lowercase() {
+            match fold(lower) {
+                Some(folded) => out.push_str(folded),
+                None => out.push(lower),
+            }
+        }
+    }
+    out
+}
+
+fn natural_sort_key(text: &str) -> String {
     let mut key = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -191,12 +207,7 @@ fn natural_sort_key(text: &str) -> String {
             key.push('\u{1}');
             key.push_str(&format!("{:010}{trimmed}", trimmed.len()));
         } else {
-            for lower in c.to_lowercase() {
-                match fold(lower) {
-                    Some(folded) => key.push_str(folded),
-                    None => key.push(lower),
-                }
-            }
+            key.push_str(&fold_text(&c.to_string()));
         }
     }
     key

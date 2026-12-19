@@ -1492,9 +1492,9 @@ fn recheck_missing_flags(pl: &mut Playlist) {
     thread_local! {
         static CURSORS: RefCell<(usize, usize)> =
             const { RefCell::new((0, 0)) };
-        static UNC_TX: RefCell<Option<Sender<(String, bool)>>> =
+        static UNC_TX: RefCell<Option<Sender<(String, bool, std::time::Instant)>>> =
             const { RefCell::new(None) };
-        static UNC_RX: RefCell<Option<Receiver<(String, bool)>>> =
+        static UNC_RX: RefCell<Option<Receiver<(String, bool, std::time::Instant)>>> =
             const { RefCell::new(None) };
         static UNC_IN_FLIGHT: RefCell<HashSet<String>> =
             RefCell::new(HashSet::new());
@@ -1510,10 +1510,20 @@ fn recheck_missing_flags(pl: &mut Playlist) {
             *rx = Some(new_rx);
         }
         if let Some(receiver) = rx.as_ref() {
-            while let Ok((path, missing)) = receiver.try_recv() {
+            while let Ok((path, missing, checked_at)) =
+                receiver.try_recv()
+            {
                 UNC_IN_FLIGHT.with(|set| {
                     set.borrow_mut().remove(&path);
                 });
+                // Résultat périmé (affichage rouvert des
+                // heures après le contrôle) : jeté, la
+                // revérification repartira proprement.
+                if checked_at.elapsed()
+                    > std::time::Duration::from_secs(30)
+                {
+                    continue;
+                }
                 if let Some(i) = pl.items().iter().position(|it| {
                     it.missing
                         && it.path.to_string_lossy() == path
@@ -1523,14 +1533,23 @@ fn recheck_missing_flags(pl: &mut Playlist) {
             }
         }
     });
+    // Budget UNC net des contrôles déjà en vol, et
+    // chemins en vol exclus du plan : le curseur ne saute
+    // jamais une entrée qui n'a pas été lancée.
+    let in_flight: HashSet<String> =
+        UNC_IN_FLIGHT.with(|set| set.borrow().clone());
+    let unc_budget = 8usize.saturating_sub(in_flight.len());
     let entries: Vec<(bool, String)> = pl.items().iter()
-        .map(|it| (it.missing, it.path.to_string_lossy().into_owned()))
+        .map(|it| {
+            let path = it.path.to_string_lossy().into_owned();
+            (it.missing && !in_flight.contains(&path), path)
+        })
         .collect();
     let refs: Vec<(bool, &str)> = entries.iter()
         .map(|(m, p)| (*m, p.as_str())).collect();
     let (local_cursor, unc_cursor) = CURSORS.with(|c| *c.borrow());
     let plan = pandia_neuf::launch::plan_missing_recheck(
-        &refs, local_cursor, unc_cursor, 100, 8);
+        &refs, local_cursor, unc_cursor, 100, unc_budget);
     CURSORS.with(|c| {
         *c.borrow_mut() = (plan.next_local_cursor, plan.next_unc_cursor);
     });
@@ -1549,11 +1568,19 @@ fn recheck_missing_flags(pl: &mut Playlist) {
         }
         let tx = UNC_TX.with(|slot| slot.borrow().clone());
         if let Some(tx) = tx {
-            std::thread::spawn(move || {
-                let missing =
-                    !std::path::Path::new(&path).is_file();
-                let _ = tx.send((path, missing));
-            });
+            let spawned = std::thread::Builder::new()
+                .name("pandia-unc-recheck".into())
+                .spawn(move || {
+                    let missing =
+                        !std::path::Path::new(&path).is_file();
+                    let _ = tx.send((
+                        path, missing, std::time::Instant::now()));
+                });
+            if spawned.is_err() {
+                UNC_IN_FLIGHT.with(|set| {
+                    set.borrow_mut().remove(&entries[i].1);
+                });
+            }
         }
     }
 }

@@ -224,6 +224,53 @@ impl ChromeDensity {
     }
 }
 
+/// Chrome haut (titre fin + barre de menus Windows) en
+/// mode musique façon IINA (cahier §8 : boutons macOS
+/// masqués, pochette pleine zone au-dessus des 72 du bas).
+/// Le survol ordinaire de la pochette ne fait plus surgir
+/// titre/menus sur l'image : ils ne reviennent que si le
+/// pointeur touche le bord haut (révélation type barre de
+/// menus macOS) ou si un menu de famille est ouvert (F10,
+/// clic sur une famille révélée) — le menu contextuel
+/// clic droit, lui, ne ressuscite pas la barre. Hors
+/// musique, rien ne change. Même formule en Slint
+/// (`chrome-wanted`), prouvée par la garde source.
+pub fn music_chrome_wanted(
+    music_mode: bool,
+    revealed: bool,
+    menu_family_open: bool,
+) -> bool {
+    !music_mode || revealed || menu_family_open
+}
+
+/// Bande du bord haut qui révèle le chrome musique
+/// (px logiques × k) et seuil bas qui le referme :
+/// hystérésis volontaire — révélé, le chrome tient tant
+/// que le pointeur reste dans titre + menus + 8 de marge
+/// (76 = 40 + 28 + 8, densité normale ; en compact la
+/// barre fait 24, la marge absorbe l'écart), sinon il se
+/// refermerait dès la descente vers une famille.
+pub const MUSIC_CHROME_REVEAL_Y: f32 = 8.0;
+pub const MUSIC_CHROME_HIDE_Y: f32 = 76.0;
+
+/// Nouvel état de révélation selon le Y du pointeur
+/// (px logiques fenêtre) : bord haut = révélé, sous le
+/// chrome = refermé, entre les deux = état gardé.
+/// Y aberrant = état gardé, jamais un basculement inventé.
+pub fn music_chrome_reveal_update(revealed: bool, mouse_y: f32, k: f32) -> bool {
+    if !mouse_y.is_finite() {
+        return revealed;
+    }
+    let k = sidebar_k(k);
+    if mouse_y <= MUSIC_CHROME_REVEAL_Y * k {
+        true
+    } else if mouse_y > MUSIC_CHROME_HIDE_Y * k {
+        false
+    } else {
+        revealed
+    }
+}
+
 pub fn proportion_k(window_w: f32) -> f32 {
     if !window_w.is_finite() || window_w <= 0.0 {
         return 1.0;
@@ -918,6 +965,77 @@ mod tests {
         ] {
             assert!(main.contains(requis), "câblage chrome absent : {requis}");
         }
+    }
+
+    #[test]
+    fn chrome_musique_masque_sauf_bord_haut_ou_menu_famille() {
+        // Hors musique : chrome toujours voulu, inchangé.
+        for revealed in [false, true] {
+            for menu in [false, true] {
+                assert!(music_chrome_wanted(false, revealed, menu));
+            }
+        }
+        // Musique au repos / survol pochette : masqué.
+        assert!(!music_chrome_wanted(true, false, false));
+        // Bord haut révélé ou menu de famille (F10) : là.
+        assert!(music_chrome_wanted(true, true, false));
+        assert!(music_chrome_wanted(true, false, true));
+        assert!(music_chrome_wanted(true, true, true));
+        // Hystérésis : bord haut révèle, sous le chrome
+        // referme, entre les deux l'état tient (descente
+        // vers une famille sans clignotement).
+        assert!(music_chrome_reveal_update(false, 0.0, 1.0));
+        assert!(music_chrome_reveal_update(false, 8.0, 1.0));
+        assert!(!music_chrome_reveal_update(false, 8.1, 1.0));
+        assert!(music_chrome_reveal_update(true, 68.0, 1.0));
+        assert!(music_chrome_reveal_update(true, 76.0, 1.0));
+        assert!(!music_chrome_reveal_update(true, 76.1, 1.0));
+        assert!(!music_chrome_reveal_update(false, 200.0, 1.0));
+        // Seuils × k, k aberrant assaini, Y aberrant = gardé.
+        assert!(music_chrome_reveal_update(false, 10.0, 1.27));
+        assert!(!music_chrome_reveal_update(false, 10.2, 1.27));
+        assert!(music_chrome_reveal_update(true, 96.0, 1.27));
+        assert!(!music_chrome_reveal_update(true, 97.0, 1.27));
+        assert!(music_chrome_reveal_update(true, f32::NAN, 1.0));
+        assert!(!music_chrome_reveal_update(false, f32::NAN, f32::NAN));
+        assert!(music_chrome_reveal_update(false, 8.0, f32::NAN));
+    }
+
+    #[test]
+    fn garde_ui_chrome_musique_bord_haut() {
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for requis in [
+            "property <bool> music-chrome-revealed: false;",
+            "property <bool> chrome-wanted: !root.music-mode",
+            "|| root.music-chrome-revealed",
+            "|| (root.menu-open && !root.menu-context);",
+            "root.music-chrome-revealed = false;",
+            "&& root.chrome-wanted",
+            "property <bool> menu-bar-wanted: root.chrome-wanted",
+            "if (root.panel != 0) { root.music-chrome-revealed = false; }",
+            "y: root.music-mode ? 0px : 40px * root.k;",
+            "height: root.music-mode ? parent.height",
+            "&& self.mouse-y > 76px * root.k) {",
+            "if (root.music-mode && self.mouse-y <= 8px * root.k)",
+            "root.music-chrome-revealed = true;",
+            "property <length> osd-y: root.music-mode",
+            "? (root.chrome-wanted ? 76px : 8px) * root.k",
+            "opacity: root.chrome-wanted && (root.osc-visible || !root.has-media || root.osc-position == 2) ? 1 : 0;",
+            "enabled: root.chrome-wanted && (root.osc-visible || !root.has-media || root.osc-position == 2);",
+        ] {
+            assert!(ui.contains(requis),
+                "garde UI chrome musique absente : {requis}");
+        }
+        // Les deux pilules OSD (normale + modale) lisent la
+        // même position dérivée, aucune recopie 48 en dur.
+        assert_eq!(ui.matches("y: root.osd-y;").count(), 2);
+        assert!(!ui.contains("y: 48px * root.k;"),
+            "OSD encore calé sous un titre absent en musique");
+        // Aide : le geste bord haut / F10 est dit, deux fois
+        // (menu Aide et touche aide), jamais un geste secret.
+        assert_eq!(main.matches(
+            "F10 menus (musique : bord haut de la fenêtre)").count(), 2);
     }
 
     #[test]

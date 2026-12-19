@@ -1046,3 +1046,18 @@ lecture :
   74,25 → 75,25 compté à moitié, recalcul
   ≈ 77,9, annoncé **≈ 78 %** inchangé à l'arrondi
   prudent. Distribuable ≈ 69 % inchangé.
+- 19 déc. 2026 soir, musique sans titre/menus au survol
+  façon IINA locale (cahier §8 boutons masqués : pochette
+  pleine zone, titre/menus révélés bord haut 8 × k avec
+  hystérésis 76 × k ou menu famille F10, contextuel sans
+  barre, OSD 8/76 animé, aide du geste ; fenêtre
+  instantanée et PiP vrai restent) : **≈ 78 %**, arrondi
+  prudent inchangé. Recalcul sans gonfler, catégories
+  précédentes (visuel 68, menus 87,5, fonctions 95,375,
+  animations 82, sidebars/réglages 75,25, musique/mini 70,
+  lancement 58 ; total ≈ 77,9) : gain plein estimé
+  musique/mini +6 (limite menus au survol fermée) et
+  visuel +2 (pochette pleine), non prouvé PC compté à
+  moitié, soit musique/mini 73, visuel 69, total ≈ 78,3,
+  annoncé **≈ 78 %** par prudence. Distribuable suivi
+  séparément : environ 69 %, inchangé.

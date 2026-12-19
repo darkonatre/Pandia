@@ -299,8 +299,64 @@ fn reg(key: String, value_name: Option<&str>, value: String) -> RegistryEntry {
     }
 }
 
+/// Plan d'enregistrement minimal toujours posé à
+/// l'installation (visibilité Jump List sans forcer
+/// les associations) : `HKCU\Software\Classes\
+/// Applications\PandiaNeuf.exe` avec `FriendlyAppName`,
+/// `DefaultIcon` et `shell\open\command`, SANS
+/// `SupportedTypes` ni `NoOpenWith` quand les
+/// associations ne sont pas demandées — conditions
+/// Microsoft pour que `SHAddToRecentDocs` enregistre
+/// automatiquement le type lu pour Pandia, par
+/// utilisateur, sans `UserChoice` ni défaut forcé.
+/// Avec associations demandées, `SupportedTypes`
+/// déclare tous les types proposés. Propriété stricte
+/// côté scripts : clé étrangère/partielle = refus
+/// avant modification, snapshot/restauration en échec,
+/// mise à jour/rollback synchronisent, désinstallation
+/// retire seulement si la clé est à nous.
+pub fn applications_registration_plan(
+    exe_path: &str,
+    icon_path: &str,
+    with_supported_types: bool,
+) -> Option<Vec<RegistryEntry>> {
+    let command = open_command(exe_path)?;
+    if icon_path.contains('"') || icon_path.contains('\0') {
+        return None;
+    }
+    let app = format!(r"Software\Classes\Applications\{EXE_NAME}");
+    let mut out = vec![
+        reg(
+            app.clone(),
+            Some("FriendlyAppName"),
+            DISPLAY_NAME.into(),
+        ),
+        reg(
+            format!(r"{app}\DefaultIcon"),
+            None,
+            format!("\"{icon_path}\",0"),
+        ),
+        reg(
+            format!(r"{app}\shell\open\command"),
+            None,
+            command,
+        ),
+    ];
+    if with_supported_types {
+        for a in ASSOCIATIONS {
+            out.push(reg(
+                format!(r"{app}\SupportedTypes"),
+                Some(a.extension),
+                String::new(),
+            ));
+        }
+    }
+    Some(out)
+}
+
 /// Plan d'enregistrement « Ouvrir avec » + capacités, en
-/// données. Ce qu'il ne contient volontairement pas :
+/// données (opt-in `-RegisterAssociations`). Ce qu'il
+/// ne contient volontairement pas :
 /// `…\Explorer\FileExts\…\UserChoice` (le défaut de
 /// l'utilisateur, protégé par Windows) et tout `HKLM`.
 /// L'utilisateur choisit Pandia par défaut, ou non, dans
@@ -330,20 +386,12 @@ pub fn registry_plan(exe_path: &str, icon_path: &str) -> Option<Vec<RegistryEntr
             command.clone(),
         ));
     }
-    // « Ouvrir avec » par exécutable + types supportés.
-    let app = format!(r"Software\Classes\Applications\{EXE_NAME}");
-    out.push(reg(
-        format!(r"{app}\shell\open\command"),
-        None,
-        command,
-    ));
-    for a in ASSOCIATIONS {
-        out.push(reg(
-            format!(r"{app}\SupportedTypes"),
-            Some(a.extension),
-            String::new(),
-        ));
-    }
+    // « Ouvrir avec » par exécutable : même
+    // enregistrement Applications que le plan par
+    // défaut, plus SupportedTypes (opt-in).
+    out.extend(applications_registration_plan(
+        exe_path, icon_path, true,
+    )?);
     // Capacités : c'est ce qui fait apparaître Pandia dans
     // Paramètres > Applications par défaut, choix à l'humain.
     let caps = format!(r"Software\{APP_NAME}\Capabilities");
@@ -410,9 +458,22 @@ pub struct InstallFile {
 pub enum InstallStep {
     /// Vérifier les sources avant de toucher quoi que ce soit.
     VerifySources,
+    /// Préflight COM raccourcis (temporaire unique,
+    /// AppUserModelID posé/relu, nettoyé) avant toute
+    /// copie quand des raccourcis sont demandés : échec
+    /// = refus avant modification.
+    PreflightShortcuts,
     CreateInstallDir,
     CopyFiles,
     CreateShortcuts,
+    /// Toujours : clé `Applications\PandiaNeuf.exe`
+    /// minimale (FriendlyAppName, DefaultIcon,
+    /// shell\open\command, sans SupportedTypes ni
+    /// NoOpenWith hors opt-in) pour la visibilité Jump
+    /// List par enregistrement automatique Microsoft,
+    /// sans forcer les associations. Propriété stricte
+    /// vérifiée avant toute copie.
+    RegisterApplicationsKey,
     /// Uniquement si l'utilisateur le demande (`-RegisterAssociations`).
     RegisterOpenWithOptIn,
     WriteManifest,
@@ -426,6 +487,15 @@ pub enum InstallStep {
 pub struct InstallPlan {
     pub app_name: &'static str,
     pub display_name: &'static str,
+    /// AppUserModelID posé sur les raccourcis installés
+    /// (propriété shell `System.AppUserModel.ID`), égal à
+    /// celui du processus (`jump_list.rs`) : Jump List,
+    /// récents et épinglage se rattachent à Pandia
+    /// installé. Mise à jour/rollback reposent
+    /// l'identifiant sur les raccourcis existants
+    /// appartenant à Pandia (cible vérifiée) sans les
+    /// recréer, désinstallation les retire comme avant.
+    pub app_user_model_id: &'static str,
     /// Jamais d'élévation : tout vit sous le profil utilisateur.
     pub requires_admin: bool,
     pub install_dir_template: &'static str,
@@ -470,9 +540,11 @@ const INSTALL_FILES: &[InstallFile] = &[
 
 const INSTALL_STEPS: &[InstallStep] = &[
     InstallStep::VerifySources,
+    InstallStep::PreflightShortcuts,
     InstallStep::CreateInstallDir,
     InstallStep::CopyFiles,
     InstallStep::CreateShortcuts,
+    InstallStep::RegisterApplicationsKey,
     InstallStep::RegisterOpenWithOptIn,
     InstallStep::WriteManifest,
     InstallStep::RegisterInstalledApp,
@@ -482,6 +554,7 @@ pub fn install_plan() -> InstallPlan {
     InstallPlan {
         app_name: APP_NAME,
         display_name: DISPLAY_NAME,
+        app_user_model_id: crate::jump_list::APP_USER_MODEL_ID,
         requires_admin: false,
         install_dir_template: r"%LOCALAPPDATA%\Programs\PandiaNeuf",
         data_dir_template: r"%APPDATA%\PandiaNeuf",
@@ -1567,6 +1640,46 @@ mod tests {
                 && e.value == "PandiaNeuf.Video"
         }));
         assert_eq!(registry_plan("relatif.exe", icon), None);
+        // Plan par défaut (sans associations) : clé
+        // Applications minimale exacte, ni SupportedTypes
+        // ni NoOpenWith — enregistrement automatique
+        // Microsoft possible, aucun défaut forcé.
+        let minimal =
+            applications_registration_plan(exe, icon, false).unwrap();
+        assert_eq!(minimal.len(), 3);
+        assert!(minimal.iter().all(|e| e.hive == "HKCU"
+            && e.key.starts_with(
+                r"Software\Classes\Applications\PandiaNeuf.exe"
+            )
+            && !e.key.contains("SupportedTypes")
+            && e.value_name.as_deref() != Some("NoOpenWith")
+            && !e.key.to_ascii_lowercase().contains("userchoice")));
+        assert!(minimal.iter().any(|e| {
+            e.key == r"Software\Classes\Applications\PandiaNeuf.exe"
+                && e.value_name.as_deref() == Some("FriendlyAppName")
+                && e.value == "Pandia"
+        }));
+        assert!(minimal.iter().any(|e| {
+            e.key.ends_with(r"Applications\PandiaNeuf.exe\DefaultIcon")
+                && e.value == format!("\"{icon}\",0")
+        }));
+        assert!(minimal.iter().any(|e| {
+            e.key
+                .ends_with(r"Applications\PandiaNeuf.exe\shell\open\command")
+                && e.value == format!("\"{exe}\" \"%1\"")
+        }));
+        // Avec associations : SupportedTypes complet en plus.
+        let full =
+            applications_registration_plan(exe, icon, true).unwrap();
+        assert_eq!(full.len(), 3 + ASSOCIATIONS.len());
+        assert!(full.iter().any(|e| {
+            e.key.ends_with(r"SupportedTypes")
+                && e.value_name.as_deref() == Some(".mkv")
+        }));
+        assert_eq!(
+            applications_registration_plan("relatif.exe", icon, false),
+            None
+        );
     }
 
     // --- Installation ----------------------------------------
@@ -1595,8 +1708,17 @@ mod tests {
         assert!(plan.shortcuts.iter().all(|s| s.icon_file == ICON_FILE
             && s.target_file == EXE_NAME
             && s.path_template.ends_with("PandiaNeuf.lnk")));
+        // Identité Shell des raccourcis = celle du processus.
+        assert_eq!(
+            plan.app_user_model_id,
+            crate::jump_list::APP_USER_MODEL_ID
+        );
+        assert!(crate::jump_list::valid_app_user_model_id(
+            plan.app_user_model_id
+        ));
         // Sources vérifiées avant toute copie, associations en opt-in.
         assert_eq!(plan.steps.first(), Some(&InstallStep::VerifySources));
+        assert!(plan.steps.contains(&InstallStep::RegisterApplicationsKey));
         assert!(plan.steps.contains(&InstallStep::RegisterOpenWithOptIn));
     }
 
@@ -1705,6 +1827,50 @@ mod tests {
     }
 
     #[test]
+    fn extensions_recentes_et_associations_alignees() {
+        // Garde cohérence récents/associations : tout type
+        // proposé dans « Ouvrir avec »/SupportedTypes
+        // (vidéo/audio, .3gp compris) est un média
+        // ouvrable qui alimente les récents Shell, et
+        // réciproquement ; les listes de lecture sont
+        // l'écart voulu (dépliées, jamais un récent
+        // média), alignées elles aussi. Les trois scripts
+        // déclarent les mêmes extensions que cette source.
+        use std::collections::BTreeSet;
+        let media_assoc: BTreeSet<&str> = ASSOCIATIONS
+            .iter()
+            .filter(|a| a.kind != MediaKind::Playlist)
+            .map(|a| a.extension.trim_start_matches('.'))
+            .collect();
+        let media_launch: BTreeSet<&str> =
+            crate::launch::MEDIA_EXTENSIONS.iter().copied().collect();
+        assert_eq!(media_assoc, media_launch,
+            "associations vidéo/audio != MEDIA_EXTENSIONS (récents)");
+        let playlist_assoc: BTreeSet<&str> = ASSOCIATIONS
+            .iter()
+            .filter(|a| a.kind == MediaKind::Playlist)
+            .map(|a| a.extension.trim_start_matches('.'))
+            .collect();
+        let playlist_launch: BTreeSet<&str> =
+            crate::launch::PLAYLIST_EXTENSIONS.iter().copied().collect();
+        assert_eq!(playlist_assoc, playlist_launch,
+            "associations playlist != PLAYLIST_EXTENSIONS");
+        for script in [
+            include_str!("../packaging/install.ps1"),
+            include_str!("../packaging/update.ps1"),
+            include_str!("../packaging/uninstall.ps1"),
+        ] {
+            for assoc in ASSOCIATIONS {
+                assert!(
+                    script.contains(&format!("'{}'", assoc.extension)),
+                    "script sans l'extension {}",
+                    assoc.extension
+                );
+            }
+        }
+    }
+
+    #[test]
     fn scripts_synchronisent_entree_applications_installees() {
         // Garde distribuable : même clé HKCU dans les trois
         // scripts, version/taille synchronisées à la mise à
@@ -1735,6 +1901,191 @@ mod tests {
         assert!(uninstall.contains("Test-InstalledAppEntryOurs"));
         assert!(uninstall.contains("entree Applications installees"));
         assert!(uninstall.contains("elle ne pointe plus vers notre installation"));
+    }
+
+    #[test]
+    fn scripts_cle_applications_jump_list_et_proprietes() {
+        // Garde Jump List sans associations forcées :
+        // clé Applications par défaut sans SupportedTypes
+        // ni NoOpenWith, propriété stricte/snapshot dans
+        // install+update, sync update/rollback, retrait
+        // désinstallation seulement si nôtre, aucun
+        // UserChoice écrit nulle part.
+        let install = include_str!("../packaging/install.ps1");
+        let update = include_str!("../packaging/update.ps1");
+        let uninstall = include_str!("../packaging/uninstall.ps1");
+        for script in [install, update, uninstall] {
+            assert!(script.contains(
+                r"HKCU:\Software\Classes\Applications\$ExeName"
+            ));
+            assert!(
+                !script.contains(r"FileExts\"),
+                "UserChoice/FileExts écrit par un script"
+            );
+        }
+        for script in [install, update] {
+            for needle in [
+                "function Assert-ApplicationsKeyOwnership",
+                "function Get-RegistryTreeSnapshot",
+                "function Restore-RegistryTreeSnapshot",
+                "function Write-ApplicationsRegistration",
+                "FriendlyAppName",
+                "DefaultIcon",
+                "NoOpenWith present",
+                "SupportedTypes partiel",
+                "registre restaure",
+                "sans SupportedTypes ni NoOpenWith",
+            ] {
+                assert!(script.contains(needle), "script sans {needle}");
+            }
+        }
+        // Install : propriété vérifiée et annoncée en
+        // dry-run, écriture toujours (associations ou
+        // non, SupportedTypes seulement si demandées).
+        assert!(install.contains(
+            "Assert-ApplicationsKeyOwnership $InstallDir $RegisterAssociations.IsPresent"
+        ));
+        assert!(install.contains(
+            "Write-ApplicationsRegistration $InstallDir $iconPath $RegisterAssociations.IsPresent"
+        ));
+        let ownership_at = install
+            .find("Assert-ApplicationsKeyOwnership $InstallDir")
+            .unwrap();
+        let copy_at = install
+            .find("Copy-Item -LiteralPath $copy.Source")
+            .unwrap();
+        assert!(ownership_at < copy_at, "propriété avant copies");
+        // Raccourcis existants : cible exacte ou refus
+        // avant modification ; sonde destinations bornée
+        // avant copies ; préflight COM gardé.
+        for needle in [
+            "function Assert-ExistingShortcutOwnership",
+            "jamais ecrase",
+            "function Test-DestinationWritable",
+            "PandiaNeuf-probe-",
+            "Test-DestinationWritable $InstallDir",
+            "function Test-ShortcutAppIdPreflight",
+        ] {
+            assert!(install.contains(needle), "install.ps1 sans {needle}");
+        }
+        let probe_at = install
+            .find("Test-DestinationWritable $InstallDir")
+            .unwrap();
+        assert!(probe_at < copy_at, "sonde avant copies");
+        // Update/rollback : sync sans ajouter de types,
+        // propriété refusée avant modification.
+        assert!(update.contains(
+            "function Sync-ApplicationsRegistration"
+        ));
+        assert!(update.contains(
+            "Write-ApplicationsRegistration $Dir $iconPath $false"
+        ));
+        assert!(update.contains(
+            "Assert-ApplicationsKeyOwnership $InstallDir $false"
+        ));
+        assert_eq!(
+            update.matches("Sync-ApplicationsRegistration $InstallDir")
+                .count(),
+            2,
+            "sync mise à jour + rollback (Restore-Backup)"
+        );
+        // Désinstallation : retrait seulement si nôtre,
+        // revérifié avant suppression.
+        assert!(uninstall.contains("function Test-ApplicationsKeyOurs"));
+        assert!(uninstall.contains(
+            "elle n'est pas exactement la notre"
+        ));
+        assert!(uninstall.contains(
+            "elle a change pendant la confirmation"
+        ));
+        // Désinstallation, propriété stricte complète :
+        // raccourcis à cible exacte seulement (étranger/
+        // relatif/illisible/lien conservé et signalé),
+        // ProgID/capacités/RegisteredApplications à
+        // inventaire exact seulement, plan dry-run qui
+        // annonce retraits et conservés, plus aucun
+        // contrôle aveugle par sous-chaîne de commande.
+        for needle in [
+            "function Get-ShortcutVerdict",
+            "cible relative rejetee",
+            "lien (reparse point)",
+            "function Test-ProgIdOurs",
+            "function Test-CapabilitiesOurs",
+            "function Test-RegisteredApplicationsOurs",
+            "Conserve (pas exactement a nous, jamais retire)",
+            "change pendant la confirmation",
+        ] {
+            assert!(uninstall.contains(needle),
+                "uninstall.ps1 sans {needle}");
+        }
+        assert!(
+            !uninstall.contains("IndexOf($ExeDest"),
+            "uninstall.ps1 : propriété ProgID par sous-chaîne aveugle"
+        );
+        // Install opt-in : propriété ProgID/capacités/
+        // RegisteredApplications refusée avant les copies,
+        // snapshot/restauration de chaque arbre touché.
+        for needle in [
+            "function Assert-AssociationsOwnership",
+            "function Write-AssociationsRegistration",
+            "Write-AssociationsRegistration $InstallDir $iconPath",
+            "Associations echouees, registre restaure",
+            "extension inconnue",
+        ] {
+            assert!(install.contains(needle),
+                "install.ps1 sans {needle}");
+        }
+        let assoc_at = install
+            .find("Assert-AssociationsOwnership $InstallDir")
+            .unwrap();
+        assert!(assoc_at < copy_at,
+            "propriété associations avant copies");
+        // Message SupportedTypes exact selon l'état relu :
+        // absent, vide conservé, complet conservé.
+        for script in [install, update] {
+            for needle in [
+                "SupportedTypes vide preexistant conserve tel quel",
+                "SupportedTypes complet preexistant conserve tel quel",
+                "aucun SupportedTypes preexistant",
+            ] {
+                assert!(script.contains(needle),
+                    "script sans message exact {needle}");
+            }
+        }
+        // Update : cible relative rejetée explicitement,
+        // sonde destination des raccourcis à réparer avant
+        // modification (rollback et mise à jour).
+        for needle in [
+            "function Test-DestinationWritable",
+            "function Test-ShortcutRepairDestinations",
+            "PandiaNeuf-probe-",
+            "cible relative/illisible ou etrangere",
+            "IsPathRooted($target)",
+        ] {
+            assert!(update.contains(needle),
+                "update.ps1 sans {needle}");
+        }
+        assert_eq!(
+            update.matches("Test-ShortcutRepairDestinations $InstallDir")
+                .count(),
+            2,
+            "sonde raccourcis : rollback + mise à jour"
+        );
+        let probe_at = update
+            .find("Test-ShortcutRepairDestinations $InstallDir")
+            .unwrap();
+        let restore_at = update
+            .find("$restoredVersion = Restore-Backup")
+            .unwrap();
+        assert!(probe_at < restore_at, "sonde avant rollback");
+        let probe2_at = update
+            .rfind("Test-ShortcutRepairDestinations $InstallDir")
+            .unwrap();
+        let backup_at = update
+            .find("New-Item -ItemType Directory -Path $backupDir")
+            .unwrap();
+        assert!(probe2_at < backup_at,
+            "sonde avant sauvegarde/copies de mise à jour");
     }
 
     // --- Versions et canal -----------------------------------

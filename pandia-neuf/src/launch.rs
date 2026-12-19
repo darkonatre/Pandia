@@ -116,9 +116,19 @@ fn playlist_duration(raw: &str) -> Option<f64> {
         .then_some(value)
 }
 
+/// Médias ouvrables, alignés exactement sur les
+/// associations Windows proposées (`install::ASSOCIATIONS`,
+/// familles vidéo/audio) : un type enregistré dans
+/// « Ouvrir avec »/SupportedTypes (`.3gp` compris) doit
+/// s'ouvrir au double-clic et alimenter les récents
+/// Shell, jamais être écarté ici. Les listes
+/// `.m3u`/`.m3u8`/`.pls` sont à part
+/// (`PLAYLIST_EXTENSIONS`, dépliées, jamais un média).
+/// Égalité des listes gardée par test
+/// (`install::tests::extensions_recentes_et_associations_alignees`).
 pub const MEDIA_EXTENSIONS: &[&str] = &[
     "mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv",
-    "mp3", "flac", "ogg", "oga", "m4a", "wav", "opus", "aac", "wma",
+    "3gp", "mp3", "flac", "ogg", "oga", "m4a", "wav", "opus", "aac", "wma",
 ];
 
 /// Une adresse réseau ouvrable telle quelle (http/https/rtsp/rtmp).

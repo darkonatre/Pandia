@@ -1343,6 +1343,25 @@ fn bool_field(id: &'static str, label: &'static str, default: bool) -> SettingFi
     SettingField::new(id, label, SettingKind::Bool, SettingValue::Bool(default), Scope::InScope, None)
 }
 
+/// Booléen avec aide affichée sous le libellé (description
+/// de ligne du panneau) : pour les réglages dont l'effet
+/// dépasse Pandia et doit être dit avant de cocher.
+fn bool_field_help(
+    id: &'static str,
+    label: &'static str,
+    default: bool,
+    help: &'static str,
+) -> SettingField {
+    SettingField::new(
+        id,
+        label,
+        SettingKind::Bool,
+        SettingValue::Bool(default),
+        Scope::InScope,
+        Some(help),
+    )
+}
+
 fn choice_field(
     id: &'static str,
     label: &'static str,
@@ -1423,7 +1442,18 @@ impl Preferences {
                     bool_field("general.prevent_sleep", "Empêcher la veille pendant la lecture", true),
                 ]),
                 section("Fichiers", vec![
-                    bool_field("general.record_history", "Enregistrer l'historique de lecture", true),
+                    // Transparence Jump List (jump_list.rs) :
+                    // l'historique alimente aussi Windows, et
+                    // couper/effacer ici ne retire pas les
+                    // entrées Windows déjà ajoutées. Aucun
+                    // réglage doublon : celui-ci gouverne les
+                    // deux, dit dans l'aide.
+                    bool_field_help(
+                        "general.record_history",
+                        "Enregistrer l'historique de lecture",
+                        true,
+                        "Alimente aussi le dossier Récents global de Windows et la Jump List de Pandia (médias locaux et réseau local/NAS réellement lus, jamais en mode portable). Un clic dans la Jump List relance Pandia ; un clic dans le dossier Récents suit l'association Windows du type de fichier, pas forcément Pandia. Couper ce réglage ou effacer l'historique Pandia n'efface pas les entrées Windows déjà ajoutées : retirez-les par clic droit sur la Jump List ou dans les réglages Windows.",
+                    ),
                     text_field("general.screenshot_folder", "Dossier des captures d'écran", ""),
                     choice_field("general.language", "Langue", &["Système", "Français", "English"], 0),
                 ]),
@@ -2779,6 +2809,35 @@ mod tests {
         }
         assert_eq!(ids.len(), prefs.field_count());
         assert!(prefs.modified_field_ids().is_empty());
+    }
+
+    #[test]
+    fn historique_transparence_recents_windows() {
+        // Un seul réglage historique, aide qui dit
+        // l'alimentation des Récents/Jump List Windows
+        // et la non-rétroactivité de couper/effacer.
+        let prefs = Preferences::new();
+        let matches: Vec<_> = prefs
+            .pages
+            .iter()
+            .flat_map(|page| page.fields())
+            .filter(|field| field.id == "general.record_history")
+            .collect();
+        assert_eq!(matches.len(), 1, "aucun réglage doublon");
+        let help = matches[0].help.expect("aide historique présente");
+        for needle in [
+            "dossier Récents global de Windows",
+            "Jump List de Pandia",
+            "réseau local/NAS",
+            "mode portable",
+            "clic dans la Jump List relance Pandia",
+            "clic dans le dossier Récents suit l'association Windows du type de fichier, pas forcément Pandia",
+            "n'efface pas les entrées Windows déjà ajoutées",
+            "clic droit",
+            "réglages Windows",
+        ] {
+            assert!(help.contains(needle), "aide sans « {needle} »");
+        }
     }
 
     #[test]

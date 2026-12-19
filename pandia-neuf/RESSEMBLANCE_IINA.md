@@ -808,3 +808,25 @@ lecture :
   non prouvé PC compté à moitié, soit fonctions
   +0,25 (94,25 → 94,5, +0,05 au total ≈ 74,8).
   Distribuable suivi séparément : environ 64 % → 65 %.
+- 19 déc. 2026 après-midi, identité Shell / Jump List
+  Windows (AppUserModelID stable processus + raccourcis
+  installés, récents Windows seulement pour un média
+  local confirmé chargé et historique activé, jamais en
+  portable ; effacement par élément impossible côté
+  Windows, limite dite) : **≈ 74 %**, arrondi prudent
+  inchangé (équivalent Dock/récents, gain pondéré
+  inférieur à 0,1 et non prouvé PC). Distribuable suivi
+  séparément : environ 66 %, inchangé tant que
+  re-audit du conseil et preuve PC absents (+1
+  seulement ensuite, conditionnel, pas compté).
+- 19 déc. 2026 après-midi, Jump List finalisée après
+  trois tours de corrections : re-audits du conseil
+  arbitrés 9,2 et 9,2, note du morceau **9,2/10**,
+  561 tests verts en local (541 bibliothèque + 20
+  binaire), ressemblance **≈ 74 %** inchangée à
+  l'arrondi prudent. Distribuable suivi séparément :
+  environ **66 % avant preuve PC** ; +1 conditionnel
+  (67 %) seulement si la preuve PC en profil isolé
+  réussit, pas compté d'avance. Limites : Jump List
+  visuelle à l'œil de Redouane, retrait par élément
+  Windows non branché, identité FileLoaded indirecte.

@@ -2944,6 +2944,19 @@ fn modal_state(app: &App) -> pandia_neuf::launch::ModalState {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Identité Shell stable (jump_list.rs) avant tout le
+    // reste, instance unique et fenêtre comprises : la
+    // barre des tâches groupe Pandia et rattache Jump
+    // List/récents au raccourci installé portant le même
+    // AppUserModelID. Mode de données déterminé d'abord
+    // (lecture bornée du marqueur portable, aucune
+    // interface) : portable/surcharge pose une identité
+    // distincte, jamais celle de l'installé. Échec non
+    // bloquant journalisé et mémorisé : il interdira
+    // tout ajout aux Récents Windows de la session.
+    let data_mode = Settings::data_dir_and_mode().1;
+    let shell_identity_ok =
+        pandia_neuf::jump_list::set_app_user_model_id(data_mode);
     // Instance unique façon IINA, avant fenêtre, réglages et
     // historique : si Pandia tourne déjà, cette invocation lui
     // transmet ses fichiers/adresses (ou un simple retour au
@@ -3310,6 +3323,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             pandia_neuf::inspector::InspectorSnapshot,
         )> = None;
         let mut aspect_refresh_tries = 0u32;
+        // Récents Windows / Jump List (jump_list.rs) :
+        // confirmation différée du chargement, doublon
+        // consécutif sauté, réglage historique relu à la
+        // décision. Session seulement, aucun chemin loggé.
+        // Mode portable/surcharge : aucun ajout aux Récents
+        // Windows (ils vivent dans le profil de l'hôte).
+        // Échec de pose d'identité au démarrage : aucun
+        // ajout non plus (jump_list.rs). Mode et verdict
+        // figés pour le processus, comme le dossier de
+        // données (settings.rs).
+        let mut recent_tracker =
+            pandia_neuf::jump_list::RecentTracker::with_shell_allowed(
+                pandia_neuf::jump_list::recents_allowed(
+                    data_mode, shell_identity_ok));
+        // Retour du worker Shell borné (jump_list.rs) :
+        // l'ajout tourne hors thread interface (NAS pendu
+        // sans gel UI, un en vol + un en file), le tick
+        // draine les retours et marque les clés réussies.
+        let (recent_done_tx, recent_done_rx) =
+            std::sync::mpsc::channel::<
+                pandia_neuf::jump_list::RecentCompletion>();
         // Minuterie d'interface 100 ms : elle ne lit que le
         // canal d'événements (aucun polling libmpv) et met à
         // jour la ligne de mesures du prototype.
@@ -3353,6 +3387,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if !t.is_empty() { state.borrow_mut().title = t; }
                     }
                     PlayerEvent::FileLoaded => {
+                        // Média réellement chargé : armer
+                        // l'ajout aux récents Windows sur
+                        // l'identité courante, tranché après
+                        // stabilisation (jump_list.rs) —
+                        // jamais une simple tentative.
+                        recent_tracker.on_file_loaded(
+                            &current_timer.borrow().clone(),
+                            Instant::now());
                         let (subs, at) = std::mem::take(
                             &mut *drop_subtitles_timer.borrow_mut());
                         dropped_subtitles = match at {
@@ -3478,6 +3520,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     PlayerEvent::Error(e) => {
+                        // Chargement qui n'a pas tenu : aucun
+                        // ajout aux récents Windows.
+                        recent_tracker.on_error();
                         // Une notice de reprise en attente ne
                         // doit pas resurgir sur un autre film.
                         // La reprise armée, elle, est tranchée
@@ -3732,6 +3777,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     };
                     app.set_chapter_fractions(
                         slint::ModelRc::new(slint::VecModel::from(fractions)));
+                }
+            }
+            // Récents Windows / Jump List (jump_list.rs) :
+            // ajout seulement si le chargement confirmé est
+            // toujours le média courant après stabilisation
+            // et si l'historique est activé à cet instant.
+            // Dispatch hors thread interface sur le worker
+            // borné, retours drainés ici ; historique coupé
+            // = attente en file jetée. Aucun emprunt vivant
+            // pendant le dispatch.
+            {
+                let current = current_timer.borrow().clone();
+                let has_media = state.borrow().has_media;
+                let record = pref_bool(
+                    &prefs_timer.borrow(),
+                    "general.record_history", true);
+                if !record {
+                    recent_tracker.cancel_queued();
+                }
+                pandia_neuf::jump_list::drain_recent_completions(
+                    &mut recent_tracker,
+                    &recent_done_rx,
+                    &recent_done_tx);
+                if let Some(job) = recent_tracker.poll(
+                    &current, has_media, record, Instant::now())
+                {
+                    pandia_neuf::jump_list::dispatch_recent_job(
+                        &mut recent_tracker, job, &recent_done_tx);
                 }
             }
             // Décision de reprise (resume.rs) : identité du

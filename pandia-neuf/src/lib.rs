@@ -18,6 +18,7 @@ pub mod fullscreen_status;
 pub mod history;
 pub mod inspector;
 pub mod install;
+pub mod jump_list;
 pub mod launch;
 pub mod media_keys;
 pub mod menu_nav;

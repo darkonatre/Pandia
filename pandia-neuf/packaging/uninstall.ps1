@@ -7,9 +7,16 @@
     - SANS -Apply : dry-run, il affiche ce qui serait retire et ne
       touche a rien.
     - AVEC -Apply : demande confirmation (sauf -Yes), puis retire
-      uniquement : les raccourcis PandiaNeuf.lnk (Bureau + Menu
-      demarrer), les cles HKCU creees par install.ps1 si elles
-      pointent encore vers notre executable, et les fichiers connus
+      uniquement, propriete stricte verifiee et reverifiee avant
+      chaque retrait : les raccourcis PandiaNeuf.lnk (Bureau +
+      Menu demarrer) dont la cible lue est exactement
+      l'executable installe (etranger, relatif, illisible ou lien
+      = conserve et signale, jamais retire), les cles HKCU creees
+      par install.ps1 seulement si leur inventaire est exactement
+      le notre (ProgID, capacites, RegisteredApplications, cle
+      Applications : valeur/sous-cle inconnue ou commande
+      etrangere = conservee et signalee, aucune suppression
+      recursive aveugle), et les fichiers connus
       (liste blanche + manifeste) dans
       %LOCALAPPDATA%\Programs\PandiaNeuf.
     - Aucune suppression hors du dossier PandiaNeuf : chaque cible
@@ -21,6 +28,10 @@
       avec une confirmation tapee supplementaire.
     - N'arrete aucun processus : si PandiaNeuf tourne depuis le
       dossier vise, il refuse et demande de le fermer.
+    - Cle Applications (Jump List) retiree seulement si elle
+      est exactement la notre (commande/icone/nom/types
+      verifies) et sans -KeepAssociations ; etrangere ou
+      partielle incoherente = laissee intacte.
     - Ne touche ni a l'ancien Pandia, ni a UserChoice/HKLM : si
       l'utilisateur avait choisi Pandia par defaut, Windows
       proposera un autre lecteur a la prochaine ouverture.
@@ -52,6 +63,21 @@ $ErrorActionPreference = 'Stop'
 $AppName = 'PandiaNeuf'
 $ExeName = 'PandiaNeuf.exe'
 $UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PandiaNeuf'
+$ApplicationsKey = "HKCU:\Software\Classes\Applications\$ExeName"
+# Types connus (validation de propriete seulement, aligne
+# sur install.ps1/install.rs, .3gp compris).
+$VideoExts = @('.mkv', '.mp4', '.m4v', '.avi', '.mov', '.webm',
+    '.wmv', '.flv', '.ts', '.m2ts', '.mpg', '.mpeg', '.3gp')
+$AudioExts = @('.mp3', '.flac', '.ogg', '.oga', '.m4a', '.wav',
+    '.opus', '.aac', '.wma')
+$PlaylistExts = @('.m3u', '.m3u8', '.pls')
+$AssociationExts = @($VideoExts + $AudioExts + $PlaylistExts)
+# Familles ProgID exactement comme install.ps1 les ecrit.
+$AssociationFamilies = @(
+    @{ ProgId = 'PandiaNeuf.Video';    Desc = 'Video Pandia';            Exts = $VideoExts }
+    @{ ProgId = 'PandiaNeuf.Audio';    Desc = 'Audio Pandia';            Exts = $AudioExts }
+    @{ ProgId = 'PandiaNeuf.Playlist'; Desc = 'Liste de lecture Pandia'; Exts = $PlaylistExts }
+)
 
 # Fichiers connus pouvant etre retires du dossier d'installation.
 # Tout autre fichier present bloque le retrait du dossier (il est
@@ -148,41 +174,378 @@ if (Test-Path -LiteralPath $InstallDir -PathType Container) {
 
 $desktopDir = [System.Environment]::GetFolderPath('Desktop')
 $programsDir = [System.Environment]::GetFolderPath('Programs')
-$shortcuts = @()
+$shortcutCandidates = @()
 foreach ($dir in @($desktopDir, $programsDir)) {
     if ($dir) {
         $candidate = Join-Path $dir 'PandiaNeuf.lnk'
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-            $shortcuts += $candidate
+        if (Test-Path -LiteralPath $candidate) {
+            $shortcutCandidates += $candidate
         }
     }
 }
 
-# Cles HKCU a retirer, seulement si elles pointent encore vers
-# notre executable (sinon elles ne nous appartiennent plus).
+function Test-ApplicationsKeyOurs {
+    # Retrait seulement si la cle Applications est
+    # exactement la notre (meme propriete stricte
+    # qu'install/update, en verdict booleen) : commande
+    # exacte vers l'executable installe, FriendlyAppName
+    # et icone a nous si presents, SupportedTypes de
+    # types connus seulement, aucune valeur/sous-cle
+    # inconnue, aucun NoOpenWith. Etrangere ou partielle
+    # incoherente = laissee intacte.
+    if (-not (Test-Path $ApplicationsKey)) { return $false }
+    try {
+        $expectedCommand = '"' + $ExeDest + '" "%1"'
+        $expectedIcons = @(
+            ('"' + (Join-Path $InstallDir 'panda.ico') + '",0'),
+            ('"' + $ExeDest + '",0'))
+        $root = Get-Item $ApplicationsKey
+        foreach ($name in @($root.GetSubKeyNames())) {
+            if ($name -notin @('DefaultIcon', 'shell',
+                    'SupportedTypes')) { return $false }
+        }
+        foreach ($name in @($root.GetValueNames())) {
+            if ($name -ne 'FriendlyAppName') { return $false }
+        }
+        if (@($root.GetValueNames()) -contains 'FriendlyAppName') {
+            if ($root.GetValueKind('FriendlyAppName') -ne
+                    [Microsoft.Win32.RegistryValueKind]::String -or
+                    [string]$root.GetValue('FriendlyAppName') -ine
+                        'Pandia') { return $false }
+        }
+        if (Test-Path "$ApplicationsKey\DefaultIcon") {
+            $icon = Get-Item "$ApplicationsKey\DefaultIcon"
+            if (@($icon.GetSubKeyNames()).Count -gt 0) {
+                return $false
+            }
+            foreach ($name in @($icon.GetValueNames())) {
+                if ($name -ne '') { return $false }
+            }
+            if (@($icon.GetValueNames()) -contains '') {
+                if ($icon.GetValueKind('') -ne
+                        [Microsoft.Win32.RegistryValueKind]::String -or
+                        [string]$icon.GetValue('') -notin
+                            $expectedIcons) { return $false }
+            }
+        }
+        if (Test-Path "$ApplicationsKey\shell") {
+            $shell = Get-Item "$ApplicationsKey\shell"
+            foreach ($name in @($shell.GetSubKeyNames())) {
+                if ($name -ne 'open') { return $false }
+            }
+            if (@($shell.GetValueNames()).Count -gt 0) {
+                return $false
+            }
+        }
+        if (Test-Path "$ApplicationsKey\shell\open") {
+            $open = Get-Item "$ApplicationsKey\shell\open"
+            foreach ($name in @($open.GetSubKeyNames())) {
+                if ($name -ne 'command') { return $false }
+            }
+            foreach ($name in @($open.GetValueNames())) {
+                if ($name -ne 'FriendlyAppName') { return $false }
+            }
+            if (@($open.GetValueNames()) -contains
+                    'FriendlyAppName') {
+                if ($open.GetValueKind('FriendlyAppName') -ne
+                        [Microsoft.Win32.RegistryValueKind]::String -or
+                        [string]$open.GetValue('FriendlyAppName') -ine
+                            'Pandia') { return $false }
+            }
+        }
+        if (-not (Test-Path "$ApplicationsKey\shell\open\command")) {
+            return $false
+        }
+        $command = Get-Item "$ApplicationsKey\shell\open\command"
+        if (@($command.GetSubKeyNames()).Count -gt 0) {
+            return $false
+        }
+        foreach ($name in @($command.GetValueNames())) {
+            if ($name -ne '') { return $false }
+        }
+        if (@($command.GetValueNames()) -notcontains '' -or
+                $command.GetValueKind('') -ne
+                    [Microsoft.Win32.RegistryValueKind]::String -or
+                [string]$command.GetValue('') -ine
+                    $expectedCommand) { return $false }
+        if (Test-Path "$ApplicationsKey\SupportedTypes") {
+            $types = Get-Item "$ApplicationsKey\SupportedTypes"
+            if (@($types.GetSubKeyNames()).Count -gt 0) {
+                return $false
+            }
+            foreach ($name in @($types.GetValueNames())) {
+                if ($name -notin $AssociationExts -or
+                        $types.GetValueKind($name) -ne
+                            [Microsoft.Win32.RegistryValueKind]::String -or
+                        [string]$types.GetValue($name) -ne '') {
+                    return $false
+                }
+            }
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Get-ShortcutVerdict([string]$ShortcutPath) {
+    # Propriete stricte d'un raccourci : retire seulement
+    # si fichier regulier (jamais un lien reparse, jamais
+    # un dossier) dont la cible lue est exactement
+    # l'executable installe. Etranger, cible relative
+    # (jamais resolue contre le dossier courant), vide ou
+    # illisible = conserve et signale, pas retire.
+    if ((Split-Path -Leaf $ShortcutPath) -ine 'PandiaNeuf.lnk') {
+        return @{ Ours = $false; Reason = 'nom inattendu' }
+    }
+    try {
+        $item = Get-Item -LiteralPath $ShortcutPath -Force `
+            -ErrorAction Stop
+    } catch {
+        return @{ Ours = $false; Reason = 'illisible' }
+    }
+    if ($item.Attributes -band
+            [System.IO.FileAttributes]::ReparsePoint) {
+        return @{ Ours = $false; Reason = 'lien (reparse point)' }
+    }
+    if (-not (Test-Path -LiteralPath $ShortcutPath -PathType Leaf)) {
+        return @{ Ours = $false; Reason = "n'est pas un fichier" }
+    }
+    try {
+        $shell = New-Object -ComObject WScript.Shell
+        $target = $shell.CreateShortcut($ShortcutPath).TargetPath
+    } catch {
+        return @{ Ours = $false; Reason = 'cible illisible' }
+    }
+    if ([string]::IsNullOrWhiteSpace($target)) {
+        return @{ Ours = $false; Reason = 'sans cible lisible' }
+    }
+    $targetExpanded =
+        [System.Environment]::ExpandEnvironmentVariables($target)
+    if (-not [System.IO.Path]::IsPathRooted($targetExpanded)) {
+        return @{ Ours = $false; Reason = 'cible relative rejetee' }
+    }
+    try {
+        $targetFull = [System.IO.Path]::GetFullPath($targetExpanded)
+    } catch {
+        return @{ Ours = $false; Reason = 'cible illisible' }
+    }
+    $exeFull = [System.IO.Path]::GetFullPath($ExeDest)
+    if ($targetFull -ine $exeFull) {
+        return @{ Ours = $false;
+                  Reason = "cible etrangere ($targetFull)" }
+    }
+    return @{ Ours = $true; Reason = 'cible exacte installee' }
+}
+
+function Test-RegistryValueExact($Item, [string]$Name,
+        [string[]]$AllowedValues) {
+    if (@($Item.GetValueNames()) -notcontains $Name) {
+        return $false
+    }
+    return ($Item.GetValueKind($Name) -eq
+            [Microsoft.Win32.RegistryValueKind]::String -and
+        [string]$Item.GetValue($Name) -in $AllowedValues)
+}
+
+function Test-ProgIdOurs($Family) {
+    # Inventaire exact du ProgID ecrit par install.ps1 :
+    # description, icone, FriendlyAppName et commande
+    # exacte vers l'executable installe (commande
+    # requise : sans elle, rien ne prouve que la cle est
+    # a nous), aucune valeur/sous-cle inconnue. Sinon
+    # conservee et signalee, jamais supprimee en aveugle.
+    $key = "HKCU:\Software\Classes\$($Family.ProgId)"
+    if (-not (Test-Path $key)) { return $false }
+    try {
+        $expectedCommand = '"' + $ExeDest + '" "%1"'
+        $expectedIcons = @(
+            ('"' + (Join-Path $InstallDir 'panda.ico') + '",0'),
+            ('"' + $ExeDest + '",0'))
+        $root = Get-Item $key
+        foreach ($name in @($root.GetSubKeyNames())) {
+            if ($name -notin @('DefaultIcon', 'shell')) {
+                return $false
+            }
+        }
+        foreach ($name in @($root.GetValueNames())) {
+            if ($name -ne '') { return $false }
+        }
+        if (@($root.GetValueNames()) -contains '' -and
+                -not (Test-RegistryValueExact $root '' `
+                    @($Family.Desc))) { return $false }
+        if (Test-Path "$key\DefaultIcon") {
+            $icon = Get-Item "$key\DefaultIcon"
+            if (@($icon.GetSubKeyNames()).Count -gt 0) {
+                return $false
+            }
+            foreach ($name in @($icon.GetValueNames())) {
+                if ($name -ne '') { return $false }
+            }
+            if (@($icon.GetValueNames()) -contains '' -and
+                    -not (Test-RegistryValueExact $icon '' `
+                        $expectedIcons)) { return $false }
+        }
+        if (Test-Path "$key\shell") {
+            $shell = Get-Item "$key\shell"
+            foreach ($name in @($shell.GetSubKeyNames())) {
+                if ($name -ne 'open') { return $false }
+            }
+            if (@($shell.GetValueNames()).Count -gt 0) {
+                return $false
+            }
+        }
+        if (Test-Path "$key\shell\open") {
+            $open = Get-Item "$key\shell\open"
+            foreach ($name in @($open.GetSubKeyNames())) {
+                if ($name -ne 'command') { return $false }
+            }
+            foreach ($name in @($open.GetValueNames())) {
+                if ($name -ne 'FriendlyAppName') { return $false }
+            }
+            if (@($open.GetValueNames()) -contains
+                    'FriendlyAppName' -and
+                    -not (Test-RegistryValueExact $open `
+                        'FriendlyAppName' @('Pandia'))) {
+                return $false
+            }
+        }
+        if (-not (Test-Path "$key\shell\open\command")) {
+            return $false
+        }
+        $command = Get-Item "$key\shell\open\command"
+        if (@($command.GetSubKeyNames()).Count -gt 0) {
+            return $false
+        }
+        foreach ($name in @($command.GetValueNames())) {
+            if ($name -ne '') { return $false }
+        }
+        return (Test-RegistryValueExact $command '' `
+            @($expectedCommand))
+    } catch {
+        return $false
+    }
+}
+
+function Test-CapabilitiesOurs {
+    # Inventaire exact de HKCU\Software\PandiaNeuf ecrit
+    # par install.ps1 (capacites seulement) :
+    # ApplicationName exact requis, description exacte si
+    # presente, FileAssociations limitee aux extensions
+    # connues pointant vers le bon ProgID, aucune
+    # valeur/sous-cle inconnue. Sinon conservee et
+    # signalee, jamais supprimee recursivement en aveugle.
+    $rootKey = "HKCU:\Software\$AppName"
+    $capsKey = "$rootKey\Capabilities"
+    if (-not (Test-Path $capsKey)) { return $false }
+    try {
+        $root = Get-Item $rootKey
+        foreach ($name in @($root.GetSubKeyNames())) {
+            if ($name -ne 'Capabilities') { return $false }
+        }
+        if (@($root.GetValueNames()).Count -gt 0) { return $false }
+        $caps = Get-Item $capsKey
+        foreach ($name in @($caps.GetSubKeyNames())) {
+            if ($name -ne 'FileAssociations') { return $false }
+        }
+        foreach ($name in @($caps.GetValueNames())) {
+            if ($name -notin @('ApplicationName',
+                    'ApplicationDescription')) { return $false }
+        }
+        if (-not (Test-RegistryValueExact $caps `
+                'ApplicationName' @('Pandia'))) { return $false }
+        if (@($caps.GetValueNames()) -contains
+                'ApplicationDescription' -and
+                -not (Test-RegistryValueExact $caps `
+                    'ApplicationDescription' `
+                    @('Lecteur multimedia Pandia'))) {
+            return $false
+        }
+        if (Test-Path "$capsKey\FileAssociations") {
+            $assoc = Get-Item "$capsKey\FileAssociations"
+            if (@($assoc.GetSubKeyNames()).Count -gt 0) {
+                return $false
+            }
+            foreach ($name in @($assoc.GetValueNames())) {
+                $family = $AssociationFamilies |
+                    Where-Object { $name -in $_.Exts } |
+                    Select-Object -First 1
+                if ($null -eq $family -or
+                        -not (Test-RegistryValueExact $assoc `
+                            $name @($family.ProgId))) {
+                    return $false
+                }
+            }
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Test-RegisteredApplicationsOurs {
+    # Notre valeur seulement (cle partagee) : type String
+    # et chemin de capacites exact, sinon etrangere.
+    $regApps = 'HKCU:\Software\RegisteredApplications'
+    if (-not (Test-Path $regApps)) { return $false }
+    try {
+        $item = Get-Item $regApps
+        return (Test-RegistryValueExact $item $AppName `
+            @("Software\$AppName\Capabilities"))
+    } catch {
+        return $false
+    }
+}
+
+# Inventaire avant plan (dry-run compris) : ce qui est
+# exactement a nous sera retire, tout le reste est
+# conserve et signale nommement, jamais en silence.
+$conserved = @()
+$shortcutsToRemove = @()
+foreach ($candidate in $shortcutCandidates) {
+    $verdict = Get-ShortcutVerdict $candidate
+    if ($verdict.Ours) {
+        $shortcutsToRemove += $candidate
+    } else {
+        $conserved += "raccourci $candidate ($($verdict.Reason))"
+    }
+}
 $registryKeys = @()
+$registeredAppToRemove = $false
 if (-not $KeepAssociations) {
-    foreach ($progId in @('PandiaNeuf.Video', 'PandiaNeuf.Audio', 'PandiaNeuf.Playlist')) {
-        $key = "HKCU:\Software\Classes\$progId"
-        $commandKey = "$key\shell\open\command"
-        if (Test-Path $commandKey) {
-            $command = (Get-Item $commandKey).GetValue('')
-            if ($command -and $command.IndexOf($ExeDest, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+    foreach ($family in $AssociationFamilies) {
+        $key = "HKCU:\Software\Classes\$($family.ProgId)"
+        if (Test-Path $key) {
+            if (Test-ProgIdOurs $family) {
                 $registryKeys += $key
             } else {
-                Write-Warning "Cle $key laissee : elle ne pointe plus vers $ExeDest."
+                $conserved += "cle $key (inventaire pas exactement le notre)"
             }
         }
     }
-    $appKey = "HKCU:\Software\Classes\Applications\$ExeName"
-    if (Test-Path "$appKey\shell\open\command") {
-        $command = (Get-Item "$appKey\shell\open\command").GetValue('')
-        if ($command -and $command.IndexOf($ExeDest, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-            $registryKeys += $appKey
+    if (Test-Path $ApplicationsKey) {
+        if (Test-ApplicationsKeyOurs) {
+            $registryKeys += $ApplicationsKey
+        } else {
+            $conserved += "cle $ApplicationsKey (elle n'est pas exactement la notre : commande/icone/nom/types verifies)"
         }
     }
     if (Test-Path "HKCU:\Software\$AppName") {
-        $registryKeys += "HKCU:\Software\$AppName"
+        if (Test-CapabilitiesOurs) {
+            $registryKeys += "HKCU:\Software\$AppName"
+        } else {
+            $conserved += "cle HKCU:\Software\$AppName (capacites pas exactement les notres)"
+        }
+    }
+    $regApps = 'HKCU:\Software\RegisteredApplications'
+    if ((Test-Path $regApps) -and
+            @((Get-Item $regApps).GetValueNames()) -contains
+                $AppName) {
+        if (Test-RegisteredApplicationsOurs) {
+            $registeredAppToRemove = $true
+        } else {
+            $conserved += "valeur $AppName de $regApps (ne vise pas nos capacites)"
+        }
     }
 }
 
@@ -255,13 +618,23 @@ if ($running) {
 
 Write-Host "Desinstallation $AppName"
 Write-Host "  Dossier : $InstallDir"
-foreach ($shortcut in $shortcuts) { Write-Step "Retirer le raccourci $shortcut" }
-foreach ($key in $registryKeys) { Write-Step "Retirer la cle $key" }
+foreach ($shortcut in $shortcutsToRemove) {
+    Write-Step "Retirer le raccourci $shortcut (cible exacte verifiee : $ExeDest)"
+}
+foreach ($key in $registryKeys) {
+    Write-Step "Retirer la cle $key (inventaire exactement le notre, verifie)"
+}
+if ($registeredAppToRemove) {
+    Write-Step "Retirer la valeur $AppName de HKCU:\Software\RegisteredApplications (vise exactement nos capacites, verifie)"
+}
+if ($KeepAssociations) {
+    Write-Host '  Associations conservees a la demande (-KeepAssociations) : ProgID, capacites, RegisteredApplications et cle Applications intouches.'
+}
+foreach ($item in $conserved) {
+    Write-Warning "Conserve (pas exactement a nous, jamais retire) : $item"
+}
 if ($installedAppKeyToRemove) {
     Write-Step "Retirer l'entree Applications installees $installedAppKeyToRemove"
-}
-if (-not $KeepAssociations) {
-    Write-Step "Retirer la valeur $AppName de HKCU:\Software\RegisteredApplications (si elle vise nos capacites)"
 }
 foreach ($name in $filesToRemove) {
     $path = Join-Path $InstallDir $name
@@ -297,9 +670,13 @@ if ($PurgeData -and -not $Yes) {
 
 # --- Application ------------------------------------------------------
 
-foreach ($shortcut in $shortcuts) {
-    if ((Split-Path -Leaf $shortcut) -ine 'PandiaNeuf.lnk') {
-        throw "Refus : raccourci inattendu '$shortcut'."
+foreach ($shortcut in $shortcutsToRemove) {
+    # Reverifier immediatement avant retrait : la cible a
+    # pu changer pendant la confirmation.
+    $verdict = Get-ShortcutVerdict $shortcut
+    if (-not $verdict.Ours) {
+        Write-Warning "Raccourci conserve ($($verdict.Reason), change pendant la confirmation ?) : $shortcut"
+        continue
     }
     Remove-Item -LiteralPath $shortcut -Force
     Write-Host "Raccourci retire : $shortcut"
@@ -320,17 +697,35 @@ foreach ($key in $registryKeys) {
     if ($key -notlike 'HKCU:\Software\*') {
         throw "Refus : cle inattendue '$key'."
     }
+    # Reverifier l'inventaire exact immediatement avant
+    # retrait, chaque cle selon sa regle de propriete.
+    $stillOurs = $false
+    if ($key -eq $ApplicationsKey) {
+        $stillOurs = Test-ApplicationsKeyOurs
+    } elseif ($key -eq "HKCU:\Software\$AppName") {
+        $stillOurs = Test-CapabilitiesOurs
+    } else {
+        foreach ($family in $AssociationFamilies) {
+            if ($key -eq
+                    "HKCU:\Software\Classes\$($family.ProgId)") {
+                $stillOurs = Test-ProgIdOurs $family
+            }
+        }
+    }
+    if (-not $stillOurs) {
+        Write-Warning "Cle $key conservee : elle a change pendant la confirmation (inventaire plus exactement le notre)."
+        continue
+    }
     Remove-Item -Path $key -Recurse -Force
     Write-Host "Cle retiree : $key"
 }
-if (-not $KeepAssociations) {
+if ($registeredAppToRemove) {
     $regApps = 'HKCU:\Software\RegisteredApplications'
-    if (Test-Path $regApps) {
-        $value = (Get-Item $regApps).GetValue($AppName)
-        if ($value -eq "Software\$AppName\Capabilities") {
-            Remove-ItemProperty -Path $regApps -Name $AppName -Force
-            Write-Host "Valeur $AppName retiree de RegisteredApplications."
-        }
+    if (Test-RegisteredApplicationsOurs) {
+        Remove-ItemProperty -Path $regApps -Name $AppName -Force
+        Write-Host "Valeur $AppName retiree de RegisteredApplications."
+    } else {
+        Write-Warning "Valeur $AppName de $regApps conservee : elle a change pendant la confirmation."
     }
 }
 

@@ -21,6 +21,23 @@
     - -Rollback : restaure la sauvegarde la plus recente
       (.update-backup-*) et remet le manifeste a son ancienne
       version. La sauvegarde est conservee.
+    - Migration identite Shell : les raccourcis Bureau/Menu
+      demarrer existants PandiaNeuf.lnk dont la cible verifiee
+      est l'executable installe recoivent (ou retrouvent)
+      l'AppUserModelID stable Pandia.PandiaNeuf, pose et relu,
+      sans etre recrees. Raccourci absent, lien, ou cible
+      etrangere : intouche, signale. Aucun scan du profil,
+      aucun epinglage inconnu touche : un epinglage barre des
+      taches d'avant cette identite se desepingle/reepingle a
+      la main apres la premiere mise a jour qui la pose.
+    - Cle Applications (Jump List) synchronisee a la mise a
+      jour et au rollback : chemin/icone a jour, sans jamais
+      ajouter de SupportedTypes (un SupportedTypes vide ou
+      complet deja enregistre est conserve tel quel, aucun
+      type ajoute ni retire, message exact selon l'etat
+      relu) ni NoOpenWith, aucun
+      UserChoice. Cle etrangere/partielle = refus avant
+      modification, snapshot/restauration en echec.
     - -Relaunch : relance PandiaNeuf apres une mise a jour reussie.
     - Ne supprime rien hors le staging de cette mise a jour
       (fichiers connus verifies un a un). N'arrete aucun
@@ -73,6 +90,378 @@ $PackageNames = @($ExeName, 'libmpv-2.dll', 'install.ps1',
 # Fichiers du paquet copies dans l'installation.
 $CopyNames = @($ExeName, 'libmpv-2.dll', 'uninstall.ps1',
     'update.ps1', 'LICENCES.txt')
+
+# Identite Shell stable (jump_list.rs cote application,
+# install.ps1 cote raccourcis) : meme AppUserModelID sur
+# processus et raccourcis Bureau/Menu demarrer.
+$AppUserModelId = 'Pandia.PandiaNeuf'
+$ApplicationsKey = "HKCU:\Software\Classes\Applications\$ExeName"
+# Extensions proposees, alignees sur install.ps1/install.rs :
+# validation du SupportedTypes existant seulement, la mise a
+# jour n'enregistre jamais d'associations nouvelles.
+$AssociationExts = @('.mkv', '.mp4', '.m4v', '.avi', '.mov',
+    '.webm', '.wmv', '.flv', '.ts', '.m2ts', '.mpg', '.mpeg',
+    '.3gp', '.mp3', '.flac', '.ogg', '.oga', '.m4a', '.wav',
+    '.opus', '.aac', '.wma', '.m3u', '.m3u8', '.pls')
+
+function Initialize-ShortcutAppIdHelper {
+    # Meme aide COM bornee qu'install.ps1 (scripts
+    # autonomes : install.ps1 n'est pas installe, l'aide
+    # est donc dupliquee ici, code fixe, aucun parametre
+    # interpole, chemins passes en arguments).
+    if ('PandiaNeufShell.ShortcutAppId' -as [type]) { return }
+    $code = @'
+using System;
+using System.Runtime.InteropServices;
+
+namespace PandiaNeufShell
+{
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    class ShellLink { }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown),
+     Guid("0000010B-0000-0000-C000-000000000046")]
+    interface IPersistFile
+    {
+        void GetClassID(out Guid classId);
+        [PreserveSig] int IsDirty();
+        void Load([MarshalAs(UnmanagedType.LPWStr)] string fileName, uint mode);
+        void Save([MarshalAs(UnmanagedType.LPWStr)] string fileName, bool remember);
+        void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string fileName);
+        void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string fileName);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PropertyKey
+    {
+        public Guid fmtid;
+        public uint pid;
+    }
+
+    // Contrat x64 : PROPVARIANT fait 24 octets
+    // (vt offset 0, reserves, union 16 octets a
+    // l'offset 8). Une taille de 16 tronquerait la structure
+    // passee a IPropertyStore/PropVariantClear.
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    struct PropVariant
+    {
+        [FieldOffset(0)] public ushort vt;
+        [FieldOffset(8)] public IntPtr pwszVal;
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown),
+     Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+    interface IPropertyStore
+    {
+        void GetCount(out uint count);
+        void GetAt(uint index, out PropertyKey key);
+        void GetValue(ref PropertyKey key, out PropVariant value);
+        void SetValue(ref PropertyKey key, ref PropVariant value);
+        void Commit();
+    }
+
+    public static class ShortcutAppId
+    {
+        // PKEY_AppUserModel_ID = System.AppUserModel.ID,
+        // GUID documente par Microsoft, pid 5.
+        static PropertyKey AppIdKey()
+        {
+            PropertyKey key;
+            key.fmtid = new Guid("9F4C2855-9F79-4E39-A8AB-E1D42DE1D5F3");
+            key.pid = 5;
+            return key;
+        }
+
+        [DllImport("ole32.dll")]
+        static extern int PropVariantClear(ref PropVariant value);
+
+        public static void Set(string path, string appId)
+        {
+            object link = new ShellLink();
+            try
+            {
+                IPersistFile file = (IPersistFile)link;
+                file.Load(path, 2);
+                IPropertyStore store = (IPropertyStore)link;
+                PropertyKey key = AppIdKey();
+                PropVariant value = new PropVariant();
+                value.vt = 31; // VT_LPWSTR
+                value.pwszVal = Marshal.StringToCoTaskMemUni(appId);
+                try
+                {
+                    store.SetValue(ref key, ref value);
+                    store.Commit();
+                }
+                finally
+                {
+                    Marshal.FreeCoTaskMem(value.pwszVal);
+                }
+                file.Save(path, true);
+            }
+            finally
+            {
+                Marshal.FinalReleaseComObject(link);
+            }
+            string readBack = Get(path);
+            if (!string.Equals(readBack, appId, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "AppUserModelID relu different de celui demande sur " + path);
+            }
+        }
+
+        public static string Get(string path)
+        {
+            object link = new ShellLink();
+            try
+            {
+                IPersistFile file = (IPersistFile)link;
+                file.Load(path, 0);
+                IPropertyStore store = (IPropertyStore)link;
+                PropertyKey key = AppIdKey();
+                PropVariant value;
+                store.GetValue(ref key, out value);
+                try
+                {
+                    if (value.vt != 31 || value.pwszVal == IntPtr.Zero)
+                    {
+                        return null;
+                    }
+                    return Marshal.PtrToStringUni(value.pwszVal);
+                }
+                finally
+                {
+                    PropVariantClear(ref value);
+                }
+            }
+            finally
+            {
+                Marshal.FinalReleaseComObject(link);
+            }
+        }
+    }
+}
+'@
+    Add-Type -TypeDefinition $code -Language CSharp -ErrorAction Stop
+}
+
+function Get-ShortcutCandidates {
+    # Deux emplacements exacts, aucun scan du profil :
+    # Bureau et Menu demarrer de l'utilisateur courant.
+    $candidates = @()
+    foreach ($folder in @('Desktop', 'Programs')) {
+        $dir = [System.Environment]::GetFolderPath($folder)
+        if ($dir) {
+            $candidates += Join-Path $dir 'PandiaNeuf.lnk'
+        }
+    }
+    return $candidates
+}
+
+function Test-ShortcutBelongsToPandia([string]$ShortcutPath,
+        [string]$InstallDir) {
+    # Appartenance prouvee, jamais supposee : fichier
+    # regulier (lien reparse refuse), cible lue par
+    # WScript.Shell egale exactement a l'executable
+    # installe. Cible relative rejetee explicitement
+    # (jamais resolue contre le dossier courant, qui
+    # pourrait la faire coincider par hasard). Tout le
+    # reste est etranger : intouche, signale.
+    if (-not (Test-Path -LiteralPath $ShortcutPath -PathType Leaf)) {
+        return $false
+    }
+    $item = Get-Item -LiteralPath $ShortcutPath -Force
+    if ($item.Attributes -band
+            [System.IO.FileAttributes]::ReparsePoint) {
+        return $false
+    }
+    try {
+        $shell = New-Object -ComObject WScript.Shell
+        $target = $shell.CreateShortcut($ShortcutPath).TargetPath
+        if ([string]::IsNullOrWhiteSpace($target)) { return $false }
+        $target = [System.Environment]::ExpandEnvironmentVariables(
+            $target)
+        if (-not [System.IO.Path]::IsPathRooted($target)) {
+            return $false
+        }
+        $targetFull = [System.IO.Path]::GetFullPath($target)
+        $exeFull = [System.IO.Path]::GetFullPath(
+            (Join-Path $InstallDir $ExeName))
+        return ($targetFull -ieq $exeFull)
+    } catch {
+        return $false
+    }
+}
+
+function Test-ShortcutAppIdPreflight([string]$TargetExe) {
+    # Meme preflight borne qu'install.ps1 : raccourci
+    # temporaire unique, identifiant pose et relu,
+    # nettoyage du seul temporaire cree. Echec = refus
+    # avant modification.
+    Initialize-ShortcutAppIdHelper
+    $tempRoot = [System.IO.Path]::GetFullPath(
+        [System.IO.Path]::GetTempPath()).TrimEnd('\')
+    $dirName = 'PandiaNeuf-preflight-' +
+        [System.Guid]::NewGuid().ToString('N')
+    $dir = Join-Path $tempRoot $dirName
+    $shortcut = Join-Path $dir 'PandiaNeuf-preflight.lnk'
+    $createdDir = $false
+    try {
+        New-Item -ItemType Directory -Path $dir -ErrorAction Stop |
+            Out-Null
+        $createdDir = $true
+        $shell = New-Object -ComObject WScript.Shell
+        $link = $shell.CreateShortcut($shortcut)
+        $link.TargetPath = $TargetExe
+        $link.WorkingDirectory = $dir
+        $link.IconLocation = "$TargetExe,0"
+        $link.Description = 'Preflight PandiaNeuf'
+        $link.Save()
+        [PandiaNeufShell.ShortcutAppId]::Set(
+            $shortcut, $AppUserModelId)
+    } catch {
+        throw "Preflight raccourcis (COM/AppUserModelID) echoue avant toute modification, operation refusee : $($_.Exception.Message)"
+    } finally {
+        try {
+            if ($createdDir -and
+                    (Split-Path -Parent $shortcut) -ieq $dir -and
+                    (Split-Path -Leaf $shortcut) -ieq
+                        'PandiaNeuf-preflight.lnk' -and
+                    (Test-Path -LiteralPath $shortcut -PathType Leaf)) {
+                Remove-Item -LiteralPath $shortcut -Force `
+                    -ErrorAction Stop
+            }
+            if ($createdDir -and
+                    (Split-Path -Parent $dir) -ieq $tempRoot -and
+                    (Split-Path -Leaf $dir) -eq $dirName -and
+                    (Test-Path -LiteralPath $dir -PathType Container) -and
+                    @(Get-ChildItem -LiteralPath $dir -Force).Count -eq 0) {
+                Remove-Item -LiteralPath $dir -Force -ErrorAction Stop
+            }
+        } catch {
+            Write-Warning "Preflight : temporaire conserve ($dir) : $($_.Exception.Message)"
+        }
+    }
+}
+
+function Repair-ShortcutAppUserModelIds([string]$InstallDir) {
+    # Migration : repose l'identite sur les raccourcis
+    # existants appartenant a Pandia (cible verifiee),
+    # sans les recreer (cible, icone, arguments et
+    # epinglages derives intouches) et sans toucher un
+    # raccourci absent, lien ou etranger, signale.
+    foreach ($shortcut in Get-ShortcutCandidates) {
+        if (-not (Test-Path -LiteralPath $shortcut)) {
+            continue
+        }
+        if (-not (Test-ShortcutBelongsToPandia $shortcut $InstallDir)) {
+            Write-Warning "Raccourci intouche (lien, cible relative/illisible ou etrangere a Pandia installe) : $shortcut"
+            continue
+        }
+        Initialize-ShortcutAppIdHelper
+        [PandiaNeufShell.ShortcutAppId]::Set(
+            $shortcut, $AppUserModelId)
+        Write-Host "AppUserModelID $AppUserModelId repose et relu : $shortcut"
+    }
+}
+
+function Test-AnyShortcutToRepair([string]$InstallDir) {
+    foreach ($shortcut in Get-ShortcutCandidates) {
+        if (Test-ShortcutBelongsToPandia $shortcut $InstallDir) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Test-DestinationWritable([string]$Dir, [string]$Label,
+        [bool]$AllowMissingDir) {
+    # Sonde bornee avant reparation de raccourci : un
+    # temporaire unique cree puis supprime exactement
+    # dans chaque dossier destination demande (ou son
+    # ancetre existant le plus proche si le dossier
+    # n'existe pas encore), pour refuser avant
+    # modification si OneDrive, une ACL ou l'acces
+    # controle aux dossiers (CFA) bloquerait l'ecriture
+    # reelle. Echec de creation ou de nettoyage = refus
+    # avant modification.
+    if (-not $AllowMissingDir -and
+            -not (Test-Path -LiteralPath $Dir -PathType Container)) {
+        throw "Refus : dossier destination absent pour $Label ($Dir). Rien modifie."
+    }
+    $probeDir = $Dir
+    while ($probeDir -and
+            -not (Test-Path -LiteralPath $probeDir -PathType Container)) {
+        $parent = Split-Path -Parent $probeDir
+        if (-not $parent -or $parent -ieq $probeDir) { break }
+        $probeDir = $parent
+    }
+    if (-not $probeDir -or
+            -not (Test-Path -LiteralPath $probeDir -PathType Container)) {
+        throw "Refus : dossier destination introuvable pour $Label ($Dir). Rien modifie."
+    }
+    $name = 'PandiaNeuf-probe-' +
+        [System.Guid]::NewGuid().ToString('N') + '.tmp'
+    $probe = Join-Path $probeDir $name
+    $created = $false
+    try {
+        $stream = [System.IO.File]::Open($probe,
+            [System.IO.FileMode]::CreateNew,
+            [System.IO.FileAccess]::Write,
+            [System.IO.FileShare]::None)
+        try {
+            $created = $true
+            $stream.WriteByte(0)
+            $stream.Flush()
+        } finally {
+            $stream.Dispose()
+        }
+    } catch {
+        if ($created -and
+                (Split-Path -Parent $probe) -ieq $probeDir -and
+                (Split-Path -Leaf $probe) -eq $name -and
+                (Test-Path -LiteralPath $probe -PathType Leaf)) {
+            try { Remove-Item -LiteralPath $probe -Force `
+                    -ErrorAction Stop } catch { }
+        }
+        throw "Refus : destination non inscriptible pour $Label ($probeDir, OneDrive/ACL/acces controle ?) : $($_.Exception.Message) Rien modifie."
+    }
+    # Nettoyage exact du seul temporaire cree ci-dessus.
+    if ((Split-Path -Parent $probe) -ine $probeDir -or
+            (Split-Path -Leaf $probe) -ne $name) {
+        throw "Refus : sonde destination incoherente ($probe). Rien modifie."
+    }
+    try {
+        Remove-Item -LiteralPath $probe -Force -ErrorAction Stop
+    } catch {
+        throw "Refus : temporaire de sonde non nettoye ($probe) : $($_.Exception.Message) Rien modifie."
+    }
+    Write-Host "Sonde destination OK : $Label ($probeDir, temporaire unique cree et supprime)."
+}
+
+
+function Test-ShortcutRepairDestinations([string]$InstallDir) {
+    # Sonde destination avant modification, seulement
+    # pour les dossiers des raccourcis reellement a
+    # reparer (cible verifiee a nous) : un Bureau/Menu
+    # bloque (OneDrive/ACL/acces controle) refuse avant
+    # la mise a jour/le rollback, pas apres les copies.
+    # Dossier absent refuse (le raccourci a reparer y est,
+    # son dossier existe donc ou a disparu entre-temps).
+    $probedDirs = @{}
+    foreach ($shortcut in Get-ShortcutCandidates) {
+        if (-not (Test-ShortcutBelongsToPandia $shortcut `
+                $InstallDir)) {
+            continue
+        }
+        $shortcutDir = Split-Path -Parent $shortcut
+        if (-not $probedDirs.ContainsKey($shortcutDir)) {
+            $probedDirs[$shortcutDir] = $true
+            Test-DestinationWritable $shortcutDir `
+                "raccourci $shortcut" $false
+        }
+    }
+}
 
 if ($WhatIfPreference) { $Apply = $false }
 $DryRun = -not $Apply
@@ -421,6 +810,293 @@ function Remove-InstalledAppEntryIfOurs([string]$Dir) {
     Write-Warning 'Entree Applications installees retiree : la version restauree ne contient pas uninstall.ps1.'
 }
 
+# --- Cle Applications (Jump List sans associations forcees) --
+# HKCU\Software\Classes\Applications\PandiaNeuf.exe est
+# enregistree par defaut a l'installation (FriendlyAppName,
+# DefaultIcon, shell\open\command) SANS SupportedTypes ni
+# NoOpenWith quand les associations ne sont pas demandees :
+# conditions Microsoft pour que SHAddToRecentDocs enregistre
+# automatiquement le type lu pour Pandia, par utilisateur,
+# sans UserChoice ni defaut force. Avec -RegisterAssociations,
+# SupportedTypes declare tous les types proposes ; un
+# SupportedTypes vide ou complet deja present est conserve
+# tel quel (aucun type ajoute ni retire, message exact
+# selon l'etat relu) par une reinstallation/mise a jour
+# sans associations ; un partiel est refuse hors opt-in.
+# Propriete stricte, comme l'entree Applications installees :
+# toute valeur/sous-cle presente doit etre exactement la
+# notre (commande, icone, nom, types connus), sinon refus
+# franc AVANT modification, jamais d'ecrasement d'une cle
+# etrangere ou partielle incoherente. Les pieces manquantes
+# d'une cle par ailleurs a nous sont completees (migration
+# des anciennes installations). Snapshot recursif avant
+# ecriture, restauration en cas d'echec.
+
+function Assert-ApplicationsSubKeys($Item, [string[]]$Allowed,
+        [string]$What) {
+    foreach ($name in @($Item.GetSubKeyNames())) {
+        if ($name -notin $Allowed) {
+            throw "Refus : sous-cle inconnue '$name' dans $What (cle Applications PandiaNeuf.exe etrangere ou partielle). Rien modifie."
+        }
+    }
+}
+
+function Assert-ApplicationsValueNames($Item, [string[]]$Allowed,
+        [string]$What) {
+    foreach ($name in @($Item.GetValueNames())) {
+        if ($name -ieq 'NoOpenWith') {
+            throw "Refus : NoOpenWith present dans $What : il bloquerait la Jump List, cle laissee intacte. Rien modifie."
+        }
+        if ($name -notin $Allowed) {
+            throw "Refus : valeur inconnue '$name' dans $What (cle Applications PandiaNeuf.exe etrangere ou partielle). Rien modifie."
+        }
+    }
+}
+
+function Assert-ApplicationsValue($Item, [string]$Name,
+        [string[]]$AllowedValues, [string]$What) {
+    if (@($Item.GetValueNames()) -notcontains $Name) { return }
+    if ($Item.GetValueKind($Name) -ne
+            [Microsoft.Win32.RegistryValueKind]::String) {
+        throw "Refus : valeur $Name de type inattendu dans $What. Rien modifie."
+    }
+    if ([string]$Item.GetValue($Name) -notin $AllowedValues) {
+        throw "Refus : valeur $Name inattendue dans $What (cle Applications PandiaNeuf.exe etrangere). Rien modifie."
+    }
+}
+
+function Get-ApplicationsExpectedCommand([string]$Dir) {
+    return '"' + (Join-Path $Dir $ExeName) + '" "%1"'
+}
+
+function Assert-ApplicationsKeyOwnership([string]$Dir,
+        [bool]$WithSupportedTypes) {
+    if (-not (Test-Path $ApplicationsKey)) { return }
+    $expectedIcons = @(
+        ('"' + (Join-Path $Dir 'panda.ico') + '",0'),
+        ('"' + (Join-Path $Dir $ExeName) + '",0'))
+    $root = Get-Item $ApplicationsKey
+    Assert-ApplicationsSubKeys $root `
+        @('DefaultIcon', 'shell', 'SupportedTypes') $ApplicationsKey
+    Assert-ApplicationsValueNames $root @('FriendlyAppName') `
+        $ApplicationsKey
+    Assert-ApplicationsValue $root 'FriendlyAppName' @('Pandia') `
+        $ApplicationsKey
+    if (Test-Path "$ApplicationsKey\DefaultIcon") {
+        $icon = Get-Item "$ApplicationsKey\DefaultIcon"
+        Assert-ApplicationsSubKeys $icon @() 'DefaultIcon'
+        Assert-ApplicationsValueNames $icon @('') 'DefaultIcon'
+        Assert-ApplicationsValue $icon '' $expectedIcons 'DefaultIcon'
+    }
+    if (Test-Path "$ApplicationsKey\shell") {
+        $shell = Get-Item "$ApplicationsKey\shell"
+        Assert-ApplicationsSubKeys $shell @('open') 'shell'
+        Assert-ApplicationsValueNames $shell @() 'shell'
+    }
+    if (Test-Path "$ApplicationsKey\shell\open") {
+        $open = Get-Item "$ApplicationsKey\shell\open"
+        Assert-ApplicationsSubKeys $open @('command') 'shell\open'
+        Assert-ApplicationsValueNames $open @('FriendlyAppName') `
+            'shell\open'
+        Assert-ApplicationsValue $open 'FriendlyAppName' `
+            @('Pandia') 'shell\open'
+    }
+    if (Test-Path "$ApplicationsKey\shell\open\command") {
+        $command = Get-Item "$ApplicationsKey\shell\open\command"
+        Assert-ApplicationsSubKeys $command @() 'shell\open\command'
+        Assert-ApplicationsValueNames $command @('') `
+            'shell\open\command'
+        Assert-ApplicationsValue $command '' `
+            @(Get-ApplicationsExpectedCommand $Dir) `
+            'shell\open\command'
+    }
+    if (Test-Path "$ApplicationsKey\SupportedTypes") {
+        $types = Get-Item "$ApplicationsKey\SupportedTypes"
+        Assert-ApplicationsSubKeys $types @() 'SupportedTypes'
+        foreach ($name in @($types.GetValueNames())) {
+            if ($name -notin $AssociationExts) {
+                throw "Refus : type inconnu '$name' dans SupportedTypes (cle Applications PandiaNeuf.exe etrangere). Rien modifie."
+            }
+            Assert-ApplicationsValue $types $name @('') `
+                'SupportedTypes'
+        }
+        $count = @($types.GetValueNames()).Count
+        if ($count -gt 0 -and $count -ne $AssociationExts.Count -and
+                -not $WithSupportedTypes) {
+            throw "Refus : SupportedTypes partiel ($count types) sans -RegisterAssociations : relancer install.ps1 avec -RegisterAssociations pour le completer, ou retirer la cle a la main. Rien modifie."
+        }
+    }
+}
+
+function Get-RegistryTreeSnapshot([string]$Path) {
+    if (-not (Test-Path $Path)) {
+        return @{ Exists = $false; Values = @(); Children = @{} }
+    }
+    $item = Get-Item $Path
+    $values = @()
+    foreach ($name in @($item.GetValueNames())) {
+        $value = $item.GetValue($name, $null,
+            [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        if ($value -is [byte[]]) { $value = [byte[]]$value.Clone() }
+        if ($value -is [string[]]) { $value = [string[]]$value.Clone() }
+        $values += @{ Name = $name; Kind = $item.GetValueKind($name);
+                      Value = $value }
+    }
+    $children = @{}
+    foreach ($name in @($item.GetSubKeyNames())) {
+        $children[$name] = Get-RegistryTreeSnapshot "$Path\$name"
+    }
+    return @{ Exists = $true; Values = $values; Children = $children }
+}
+
+function Restore-RegistryTreeSnapshot([string]$Path, $Snapshot) {
+    if (-not $Snapshot.Exists) {
+        if (Test-Path $Path) {
+            Remove-Item -Path $Path -Recurse -Force -ErrorAction Stop
+        }
+        return
+    }
+    New-Item -Path $Path -Force -ErrorAction Stop | Out-Null
+    $item = Get-Item $Path
+    $snapshotNames = @($Snapshot.Values |
+        ForEach-Object { $_.Name })
+    foreach ($name in @($item.GetValueNames())) {
+        if ($name -notin $snapshotNames) {
+            if ($name -eq '') {
+                $item.DeleteValue('', $false)
+            } else {
+                Remove-ItemProperty -Path $Path -Name $name `
+                    -Force -ErrorAction Stop
+            }
+        }
+    }
+    foreach ($entry in $Snapshot.Values) {
+        if ($entry.Name -eq '') {
+            if ($entry.Kind -ne
+                    [Microsoft.Win32.RegistryValueKind]::String) {
+                throw "Valeur par defaut non restaurable dans $Path : $($entry.Kind)"
+            }
+            Set-Item -Path $Path -Value $entry.Value `
+                -ErrorAction Stop
+        } else {
+            $type = switch ($entry.Kind) {
+                ([Microsoft.Win32.RegistryValueKind]::String) { 'String' }
+                ([Microsoft.Win32.RegistryValueKind]::ExpandString) { 'ExpandString' }
+                ([Microsoft.Win32.RegistryValueKind]::Binary) { 'Binary' }
+                ([Microsoft.Win32.RegistryValueKind]::DWord) { 'DWord' }
+                ([Microsoft.Win32.RegistryValueKind]::MultiString) { 'MultiString' }
+                ([Microsoft.Win32.RegistryValueKind]::QWord) { 'QWord' }
+                default { throw "Type registre non restaurable : $($entry.Kind)" }
+            }
+            New-ItemProperty -Path $Path -Name $entry.Name `
+                -Value $entry.Value -PropertyType $type -Force `
+                -ErrorAction Stop | Out-Null
+        }
+    }
+    foreach ($name in @($item.GetSubKeyNames())) {
+        if (-not $Snapshot.Children.ContainsKey($name)) {
+            Remove-Item -Path "$Path\$name" -Recurse -Force `
+                -ErrorAction Stop
+        }
+    }
+    foreach ($name in $Snapshot.Children.Keys) {
+        Restore-RegistryTreeSnapshot "$Path\$name" `
+            $Snapshot.Children[$name]
+    }
+}
+
+function Write-ApplicationsRegistration([string]$Dir,
+        [string]$IconPath, [bool]$WithSupportedTypes) {
+    Assert-ApplicationsKeyOwnership $Dir $WithSupportedTypes
+    $snapshot = Get-RegistryTreeSnapshot $ApplicationsKey
+    $iconValue = '"' + $IconPath + '",0'
+    $commandValue = Get-ApplicationsExpectedCommand $Dir
+    try {
+        # Reverifier au plus pres de l'ecriture (meme
+        # limite que l'entree Applications installees :
+        # pas de verrou registre entre processus du meme
+        # compte, mais aucune cle deja etrangere au
+        # moment du controle n'est ecrasee).
+        Assert-ApplicationsKeyOwnership $Dir $WithSupportedTypes
+        New-Item -Path "$ApplicationsKey\DefaultIcon" -Force `
+            -ErrorAction Stop | Out-Null
+        New-Item -Path "$ApplicationsKey\shell\open\command" -Force `
+            -ErrorAction Stop | Out-Null
+        New-ItemProperty -Path $ApplicationsKey `
+            -Name 'FriendlyAppName' -Value 'Pandia' `
+            -PropertyType String -Force -ErrorAction Stop | Out-Null
+        Set-Item -Path "$ApplicationsKey\DefaultIcon" `
+            -Value $iconValue -ErrorAction Stop
+        Set-Item -Path "$ApplicationsKey\shell\open\command" `
+            -Value $commandValue -ErrorAction Stop
+        if ($WithSupportedTypes) {
+            New-Item -Path "$ApplicationsKey\SupportedTypes" -Force `
+                -ErrorAction Stop | Out-Null
+            foreach ($ext in $AssociationExts) {
+                New-ItemProperty `
+                    -Path "$ApplicationsKey\SupportedTypes" `
+                    -Name $ext -Value '' -PropertyType String `
+                    -Force -ErrorAction Stop | Out-Null
+            }
+        }
+        # Relecture de controle exacte.
+        Assert-ApplicationsKeyOwnership $Dir $WithSupportedTypes
+        $root = Get-Item $ApplicationsKey
+        if ([string]$root.GetValue('FriendlyAppName') -cne 'Pandia' -or
+                [string](Get-Item "$ApplicationsKey\DefaultIcon").GetValue('') -ine $iconValue -or
+                [string](Get-Item "$ApplicationsKey\shell\open\command").GetValue('') -ine $commandValue) {
+            throw 'Relecture de la cle Applications differente de l''ecriture.'
+        }
+        if ($WithSupportedTypes) {
+            $types = Get-Item "$ApplicationsKey\SupportedTypes"
+            if (@($types.GetValueNames()).Count -ne
+                    $AssociationExts.Count) {
+                throw 'SupportedTypes relu incomplet.'
+            }
+        } elseif (-not $snapshot.Children.ContainsKey(
+                'SupportedTypes') -and
+                (Test-Path "$ApplicationsKey\SupportedTypes")) {
+            throw 'SupportedTypes cree sans associations demandees.'
+        }
+    } catch {
+        $failure = $_.Exception.Message
+        try {
+            Restore-RegistryTreeSnapshot $ApplicationsKey $snapshot
+        } catch {
+            throw "Cle Applications echouee ($failure) ET restauration registre echouee ($($_.Exception.Message))."
+        }
+        throw "Cle Applications echouee, registre restaure : $failure"
+    }
+    if ($WithSupportedTypes) {
+        Write-Host 'Cle Applications synchronisee avec SupportedTypes complet (associations demandees, aucun defaut force).'
+    } elseif ($snapshot.Children.ContainsKey('SupportedTypes')) {
+        $priorTypes = @($snapshot.Children['SupportedTypes'].Values).Count
+        if ($priorTypes -eq 0) {
+            Write-Host 'Cle Applications synchronisee, SupportedTypes vide preexistant conserve tel quel (aucun type ajoute ni retire, aucun NoOpenWith, aucun defaut force).'
+        } else {
+            Write-Host "Cle Applications synchronisee, SupportedTypes complet preexistant conserve tel quel ($priorTypes types, aucun ajoute ni retire, aucun NoOpenWith, aucun defaut force)."
+        }
+    } else {
+        Write-Host 'Cle Applications synchronisee sans SupportedTypes ni NoOpenWith (aucun SupportedTypes preexistant : Jump List par enregistrement automatique Microsoft, aucun defaut force).'
+    }
+}
+
+function Sync-ApplicationsRegistration([string]$Dir) {
+    # Synchronise le chemin de la cle Applications
+    # (migration des anciennes installations sans cle
+    # minimale, icone a jour) sans jamais ajouter de
+    # SupportedTypes : un SupportedTypes vide ou complet
+    # deja enregistre est conserve tel quel, un partiel
+    # refuse avant modification
+    # (Assert-ApplicationsKeyOwnership, appele aussi en
+    # amont de l'operation).
+    $iconPath = Join-Path $Dir 'panda.ico'
+    if (-not (Test-Path -LiteralPath $iconPath -PathType Leaf)) {
+        $iconPath = Join-Path $Dir $ExeName
+    }
+    Write-ApplicationsRegistration $Dir $iconPath $false
+}
+
 function Read-ManifestVersion([string]$InstallDir) {
     $manifest = Join-Path $InstallDir 'install-manifest.txt'
     if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
@@ -516,6 +1192,7 @@ function Restore-Backup([string]$BackupDir, [string]$InstallDir) {
     } else {
         Remove-InstalledAppEntryIfOurs $InstallDir
     }
+    Sync-ApplicationsRegistration $InstallDir
     return $version
 }
 
@@ -531,6 +1208,7 @@ if (-not (Test-Path -LiteralPath $InstallDir -PathType Container)) {
 }
 Assert-NotReparsePoint $InstallDir
 Assert-UninstallEntryOwnership $InstallDir
+Assert-ApplicationsKeyOwnership $InstallDir $false
 # Le script ne se remplace jamais lui-meme pendant son execution :
 # lancer la copie du paquet, pas celle installee.
 if ($PSCommandPath) {
@@ -589,6 +1267,8 @@ if ($Rollback) {
     Write-Host "Rollback $AppName (version installee $installedVersion)"
     Write-Step "Restaurer la sauvegarde $backupDir (conservee apres restauration)"
     Write-Step "Synchroniser l'entree Applications installees sur la version restauree"
+    Write-Step "Reposer l'AppUserModelID $AppUserModelId sur les raccourcis Bureau/Menu existants appartenant a Pandia (cible verifiee, jamais recrees ; sonde d'ecriture bornee des dossiers raccourcis et preflight COM avant modification si un raccourci est a reparer)"
+    Write-Step "Synchroniser la cle Applications $ApplicationsKey (chemin/icone, sans ajouter de SupportedTypes ni NoOpenWith, aucun defaut force, SupportedTypes vide/complet preexistant conserve tel quel ; cle etrangere/partielle refusee avant modification)"
     if ($DryRun) {
         Write-Host 'Dry-run termine : rien n''a ete modifie. Relancer avec -Apply -Rollback.'
         return
@@ -597,7 +1277,12 @@ if ($Rollback) {
         Write-Host 'Annule : rien n''a ete modifie.'
         return
     }
+    if (Test-AnyShortcutToRepair $InstallDir) {
+        Test-ShortcutRepairDestinations $InstallDir
+        Test-ShortcutAppIdPreflight (Join-Path $InstallDir $ExeName)
+    }
     $restoredVersion = Restore-Backup $backupDir $InstallDir
+    Repair-ShortcutAppUserModelIds $InstallDir
     Write-Host "Rollback termine : version $restoredVersion restauree."
     if ($Relaunch) {
         Start-Process -FilePath (Join-Path $InstallDir $ExeName) `
@@ -718,6 +1403,8 @@ Write-Step "Sauvegarder l'installe dans $backupDir"
 Write-Step "Copier le paquet en staging $stagingDir et reverifier les empreintes"
 Write-Step "Remplacer les fichiers connus dans $InstallDir, verifier, mettre a jour le manifeste"
 Write-Step "Synchroniser l'entree Applications installees sur $newVersion (version, taille, icone, desinstallation)"
+Write-Step "Reposer l'AppUserModelID $AppUserModelId sur les raccourcis Bureau/Menu existants appartenant a Pandia (cible verifiee, jamais recrees ; sonde d'ecriture bornee des dossiers raccourcis et preflight COM avant modification si un raccourci est a reparer)"
+Write-Step "Synchroniser la cle Applications $ApplicationsKey (chemin/icone, sans ajouter de SupportedTypes ni NoOpenWith, aucun defaut force, SupportedTypes vide/complet preexistant conserve tel quel ; cle etrangere/partielle refusee avant modification)"
 Write-Host '  Tout echec apres la sauvegarde declenche un rollback automatique.'
 if ($DryRun) {
     Write-Host 'Dry-run termine : rien n''a ete modifie. Relancer avec -Apply.'
@@ -726,6 +1413,14 @@ if ($DryRun) {
 if (-not (Confirm-Action "Mettre a jour $AppName $installedVersion -> $newVersion ?")) {
     Write-Host 'Annule : rien n''a ete modifie.'
     return
+}
+
+# Preflight COM avant toute modification, seulement si
+# un raccourci existant appartenant a Pandia devra
+# recevoir l'identite : echec = refus, rien modifie.
+if (Test-AnyShortcutToRepair $InstallDir) {
+    Test-ShortcutRepairDestinations $InstallDir
+    Test-ShortcutAppIdPreflight (Join-Path $InstallDir $ExeName)
 }
 
 # --- Application, rollback automatique sur echec ------------------------
@@ -812,6 +1507,13 @@ try {
     }
     Write-Manifest $InstallDir $newVersion $installedFiles
     Sync-InstalledAppEntry $InstallDir $newVersion
+    # Migration identite : raccourcis existants a nous
+    # seulement, jamais recrees. Echec ici = rollback
+    # des fichiers ci-dessous (l'identite deja posee sur
+    # un raccourci est inoffensive pour l'ancienne
+    # version : meme identifiant stable).
+    Repair-ShortcutAppUserModelIds $InstallDir
+    Sync-ApplicationsRegistration $InstallDir
 
     # Nettoyage borne du staging de cette mise a jour seulement.
     # Un echec ici ne rollback pas une mise a jour deja verifiee :

@@ -32,6 +32,10 @@ paquet et installation depuis le paquet restent à prouver.
   « Ouvrir avec » et Paramètres > Applications par défaut.
   Aucun `UserChoice`, aucun `HKLM` : le lecteur par défaut reste
   le choix de l'utilisateur dans les réglages Windows.
+  Propriété stricte avant les copies : ProgID, capacités ou
+  valeur `RegisteredApplications` étrangers = refus avant
+  modification ; snapshot récursif avant écriture et
+  restauration en cas d'échec.
   Depuis l'app, Réglages > Général > « Choisir Pandia par
   défaut dans Windows… » ouvre cette page (ciblée sur
   Pandia quand l'enregistrement opt-in existe, page
@@ -47,6 +51,65 @@ paquet et installation depuis le paquet restent à prouver.
   seulement si elle vise encore notre dossier/script exact.
   Une entrée étrangère ou contradictoire n'est ni écrasée ni
   retirée. Aucun `HKLM`, aucun droit administrateur.
+- **Identité Shell / Jump List** : les raccourcis Bureau et
+  Menu démarrer portent l'AppUserModelID stable
+  `Pandia.PandiaNeuf` (propriété `System.AppUserModel.ID`,
+  posée puis relue par `install.ps1` après un préflight COM
+  borné avant toute copie : raccourci temporaire unique,
+  identifiant posé/relu, temporaire nettoyé, échec = refus
+  avant modification), le même que le processus pose au
+  démarrage (`src/jump_list.rs`) : fenêtre, épinglage, Jump
+  List et Récents Windows se rattachent à Pandia installé.
+  Un média réellement chargé (local ou réseau local/NAS) est
+  ajouté en attribution explicite à cet identifiant
+  (`SHARD_APPIDINFOIDLIST`, PIDL + AppID) seulement si
+  l'historique de lecture est activé — l'aide du réglage le
+  dit — jamais en mode portable (identité distincte
+  `Pandia.PandiaNeuf.Portable`, aucun ajout) et jamais si la
+  pose d'identité du processus a échoué. Effet Windows
+  documenté : listes Récents/Fréquents de la Jump List
+  associée mises à jour ET raccourci ajouté au dossier
+  Récents de l'utilisateur. Cliquer un récent de la Jump
+  List relance l'application associée ; cliquer le raccourci
+  du dossier Récents suit l'association du type de fichier.
+  Visibilité sans associations forcées : l'installation par
+  défaut enregistre `HKCU\Software\Classes\Applications\
+  PandiaNeuf.exe` (`FriendlyAppName`, `DefaultIcon`,
+  `shell\open\command`) sans `SupportedTypes` ni
+  `NoOpenWith`, conditions Microsoft pour que
+  `SHAddToRecentDocs` enregistre automatiquement le type lu
+  pour Pandia (aucun `UserChoice`) ; avec
+  `-RegisterAssociations`, `SupportedTypes` et les capacités
+  déclarent les types (`.3gp` compris, alignés sur les médias
+  ouvrables qui alimentent les récents ; les listes
+  `.m3u`/`.m3u8`/`.pls` sont l'écart voulu, dépliées jamais
+  ajoutées comme média). Un `SupportedTypes` vide ou complet
+  déjà enregistré est conservé tel quel sans opt-in, message
+  exact selon l'état relu ; un partiel est refusé hors opt-in.
+  Propriété stricte de cette clé
+  (étrangère/partielle = refus avant modification,
+  snapshot/restauration en échec), synchronisée par
+  update/rollback, retirée à la désinstallation seulement si
+  elle est à nous. L'ajout Shell tourne hors thread
+  interface sur un worker borné (un en vol, dernier seul en
+  file, COM STA) : un NAS pendu ne gèle pas l'UI. Un
+  raccourci `PandiaNeuf.lnk` existant à cible étrangère ou
+  illisible fait refuser l'installation avant modification,
+  et une sonde d'écriture bornée (temporaire unique créé et
+  supprimé dans chaque dossier destination demandé) refuse
+  avant copies si OneDrive/ACL/CFA bloque. Limites dites : effacer
+  l'historique Pandia ou couper le réglage n'efface pas les
+  entrées Windows déjà ajoutées (retrait par clic droit sur
+  la Jump List ou réglages Windows, effacement global
+  refusé). Migration : réinstallation et mise à
+  jour/rollback reposent l'identifiant sur les raccourcis
+  Bureau/Menu existants dont la cible vérifiée est
+  l'exécutable installé (cible relative rejetée
+  explicitement), sans les recréer ni scanner le profil,
+  après sonde d'écriture bornée des dossiers raccourcis à
+  réparer et préflight COM, avant modification ; un épinglage barre des tâches d'avant cette
+  identité se désépingle puis se réépingle à la main après
+  la première installation/mise à jour qui la pose.
 - **libmpv embarquée** : `libmpv-2.dll` obligatoire à côté de
   l'exécutable (premier candidat cherché par `src/mpv.rs`).
 - **Icône panda** : `panda.ico.b64.txt` versionné ici (détouré,
@@ -74,7 +137,11 @@ vide ne suffit pas), les données restent dans
 créer ou retirer le marqueur puis relancer change
 d'emplacement, les anciennes données restent où elles sont.
 Le diagnostic copiable (Aide) dit « Données : portables »
-sans jamais inclure le chemin.
+sans jamais inclure le chemin. La fenêtre porte alors
+l'identité Shell distincte `Pandia.PandiaNeuf.Portable`
+(pas de regroupement/épinglage partagé avec l'installé)
+et aucun média n'est ajouté aux Récents/Jump List
+Windows de l'hôte.
 
 ## Installer
 
@@ -107,9 +174,14 @@ script cherche à côté de lui-même, dans le dossier parent et dans
 .\uninstall.ps1 -Apply -PurgeData
 ```
 
-Retire les raccourcis, l'entrée Applications installées et les
-clés `HKCU` créées (seulement si elles pointent encore vers
-notre installation) et les fichiers connus du
+Retire les raccourcis dont la cible lue est exactement
+l'exécutable installé (étranger, relatif, illisible ou lien =
+conservé et signalé), l'entrée Applications installées et les
+clés `HKCU` créées seulement si leur inventaire est exactement
+le nôtre (ProgID, capacités, `RegisteredApplications`, clé
+Applications ; sinon conservées et signalées, aucune
+suppression récursive aveugle, plan dry-run explicite) et les
+fichiers connus du
 dossier d'installation. Les données `%APPDATA%\PandiaNeuf`
 (réglages, historique) restent sauf `-PurgeData`. Astuce : lancer
 la copie du script depuis `packaging\` plutôt que celle installée,

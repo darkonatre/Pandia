@@ -41,6 +41,13 @@
 //!   masquage automatique sous 200 au relâchement sans
 //!   perdre la préférence, Échap annule le geste, double-
 //!   clic retour 300, mini puis retour garde la hauteur ;
+//! - fenêtre animée façon IINA : entrée musique, dépliage/
+//!   repli playlist, mini et retour glissent en 240 ms
+//!   ease-in-out (durée du glissement sidebar relevée au
+//!   cahier, courbe d'adaptation Windows nommée, la durée
+//!   système macOS du cadre n'étant pas écrite) ; le
+//!   glisser du bord, le recadrage externe et l'accueil
+//!   restent instantanés, réglage Animations coupé aussi ;
 //! - fermeture/arrêt/erreur : retour accueil, tout état
 //!   musique/mini oublié sauf la hauteur préférée (un
 //!   réglage), premier plan rendu au réglage utilisateur.
@@ -89,6 +96,65 @@ pub const MUSIC_PLAYLIST_PREVIEW_MIN_H: f32 = 160.0;
 /// Hauteur totale fenêtre musique playlist dépliée au
 /// défaut (300 + 300).
 pub const MUSIC_EXPANDED_H: f32 = MUSIC_SIZE + MUSIC_PLAYLIST_H;
+/// Durée du glissement de fenêtre musique/mini : 240 ms,
+/// la durée relevée au cahier pour le glissement sidebar
+/// IINA (la durée système macOS du cadre de fenêtre n'est
+/// pas écrite, adaptation Windows nommée, pas une valeur
+/// IINA inventée). Même durée que le glissement interne
+/// de la liste dépliée : fenêtre et liste bougent ensemble.
+pub const WINDOW_ANIM_MS: u64 = 240;
+
+/// Rectangle intermédiaire du glissement de fenêtre à
+/// `elapsed_ms` : interpolation ease-in-out (smoothstep,
+/// départ et arrivée doux) de la position et de la taille,
+/// départ exact à 0, arrivée exacte à [`WINDOW_ANIM_MS`]
+/// et au-delà, jamais de dépassement. Entrées non finies
+/// assainies comme les autres géométries du module.
+pub fn animated_rect(from: WindowRect, to: WindowRect, elapsed_ms: u64) -> WindowRect {
+    if elapsed_ms == 0 {
+        return from.sanitized();
+    }
+    if elapsed_ms >= WINDOW_ANIM_MS {
+        return to.sanitized();
+    }
+    let from = from.sanitized();
+    let to = to.sanitized();
+    let t = elapsed_ms as f32 / WINDOW_ANIM_MS as f32;
+    let eased = t * t * (3.0 - 2.0 * t);
+    let lerp = |a: f32, b: f32| a + (b - a) * eased;
+    WindowRect::new(
+        lerp(from.x, to.x),
+        lerp(from.y, to.y),
+        lerp(from.w, to.w),
+        lerp(from.h, to.h),
+    )
+}
+
+/// Faut-il glisser plutôt que poser d'un coup ? Non si le
+/// réglage Animations est coupé, si l'arrivée ou le départ
+/// passe par maximisé/plein écran/réduit (le système y
+/// décide de la géométrie, un glissement y lutterait), ou
+/// si la fenêtre est déjà à destination (aucun mouvement
+/// inventé pour un recadrage sans effet).
+pub fn should_animate_window(
+    from: WindowRect,
+    to: WindowRect,
+    animations_enabled: bool,
+    target_maximized: bool,
+    fullscreen: bool,
+    maximized: bool,
+    minimized: bool,
+) -> bool {
+    if !animations_enabled || target_maximized || fullscreen || maximized || minimized {
+        return false;
+    }
+    let from = from.sanitized();
+    let to = to.sanitized();
+    (from.x - to.x).abs() > 1.0
+        || (from.y - to.y).abs() > 1.0
+        || (from.w - to.w).abs() > 1.0
+        || (from.h - to.h).abs() > 1.0
+}
 
 /// Hauteur préférée assainie : non finie = défaut 300,
 /// sinon bornée [200, 2000] et arrondie au px logique.
@@ -380,14 +446,25 @@ pub enum WindowAction {
 pub struct Transition {
     pub action: WindowAction,
     pub notice: Option<&'static str>,
+    /// Glissement de fenêtre façon IINA (240 ms) plutôt que
+    /// pose instantanée : vrai pour les bascules discrètes
+    /// (entrée/sortie musique, dépliage/repli, mini, hauteur
+    /// explicite), faux pour ce qui suit déjà le pointeur
+    /// (aperçu du glisser), le recadrage externe et
+    /// l'accueil. Le réglage Animations et les états
+    /// système tranchent ensuite dans `main.rs`.
+    pub animate: bool,
 }
 
 impl Transition {
     fn none() -> Self {
-        Self { action: WindowAction::None, notice: None }
+        Self { action: WindowAction::None, notice: None, animate: false }
     }
     fn act(action: WindowAction, notice: Option<&'static str>) -> Self {
-        Self { action, notice }
+        Self { action, notice, animate: false }
+    }
+    fn act_animated(action: WindowAction, notice: Option<&'static str>) -> Self {
+        Self { action, notice, animate: true }
     }
 }
 
@@ -661,7 +738,7 @@ impl MusicMode {
         self.pending = false;
         let rect = music_rect(ctx.work);
         self.music_rect = Some(rect);
-        Transition::act(WindowAction::MusicSquare(rect), notice)
+        Transition::act_animated(WindowAction::MusicSquare(rect), notice)
     }
 
     /// Sortie de musique vers la fenêtre mémorisée exacte
@@ -685,14 +762,14 @@ impl MusicMode {
             return Transition::act(WindowAction::None, notice);
         }
         match saved {
-            Some(saved) => Transition::act(
+            Some(saved) => Transition::act_animated(
                 WindowAction::Restore {
                     rect: clamp_into(saved.rect, ctx.work),
                     maximized: saved.maximized,
                 },
                 notice,
             ),
-            None => Transition::act(
+            None => Transition::act_animated(
                 WindowAction::Restore {
                     rect: default_video_rect(ctx.current, ctx.work),
                     maximized: false,
@@ -827,7 +904,7 @@ impl MusicMode {
                 self.playlist_expanded = false;
                 self.playlist_drag = None;
                 self.settled = false;
-                Transition::act(
+                Transition::act_animated(
                     WindowAction::Restore {
                         rect: default_video_rect(around, ctx.work),
                         maximized: false,
@@ -860,27 +937,27 @@ impl MusicMode {
                     self.playlist_shown_h = rect.h - MUSIC_SIZE;
                     self.music_rect =
                         Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
-                    return Transition::act(
+                    return Transition::act_animated(
                         WindowAction::MusicPlaylist(rect),
                         Some("Mode musique"),
                     );
                 }
                 self.music_rect = Some(square);
-                return Transition::act(
+                return Transition::act_animated(
                     WindowAction::MusicSquare(square),
                     Some("Mode musique"),
                 );
             }
             let saved = self.mini_saved.take();
             return match saved {
-                Some(saved) => Transition::act(
+                Some(saved) => Transition::act_animated(
                     WindowAction::Restore {
                         rect: clamp_into(saved.rect, ctx.work),
                         maximized: saved.maximized,
                     },
                     None,
                 ),
-                None => Transition::act(
+                None => Transition::act_animated(
                     WindowAction::Restore {
                         rect: default_video_rect(ctx.current, ctx.work),
                         maximized: false,
@@ -928,7 +1005,7 @@ impl MusicMode {
                 WindowRect::new(square.x, square.y, MUSIC_SIZE, MINI_H),
                 ctx.work,
             );
-            return Transition::act(
+            return Transition::act_animated(
                 WindowAction::Mini(rect),
                 Some("Mini / PiP 300 — premier plan"),
             );
@@ -942,7 +1019,7 @@ impl MusicMode {
             WindowRect::new(ctx.current.x, ctx.current.y, MUSIC_SIZE, MINI_H),
             ctx.work,
         );
-        Transition::act(WindowAction::Mini(rect), Some("Mini / PiP 300 — premier plan"))
+        Transition::act_animated(WindowAction::Mini(rect), Some("Mini / PiP 300 — premier plan"))
     }
 
     /// Réconcilie la playlist dépliée musique avec le
@@ -980,7 +1057,7 @@ impl MusicMode {
                 Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
             self.playlist_expanded = true;
             self.settled = false;
-            Transition::act(WindowAction::MusicPlaylist(rect), None)
+            Transition::act_animated(WindowAction::MusicPlaylist(rect), None)
         } else {
             let square = if ctx.current.is_expanded_music() {
                 let current = ctx.current.sanitized();
@@ -993,7 +1070,7 @@ impl MusicMode {
             self.playlist_expanded = false;
             self.playlist_drag = None;
             self.settled = false;
-            Transition::act(WindowAction::MusicSquare(rect), None)
+            Transition::act_animated(WindowAction::MusicSquare(rect), None)
         }
     }
 
@@ -1140,7 +1217,7 @@ impl MusicMode {
             self.music_rect =
                 Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
             return PlaylistHeightResult {
-                transition: Transition::act(WindowAction::MusicPlaylist(rect), None),
+                transition: Transition::act_animated(WindowAction::MusicPlaylist(rect), None),
                 ..PlaylistHeightResult::none()
             };
         };
@@ -1161,7 +1238,7 @@ impl MusicMode {
             let rect = clamp_into(square, ctx.work);
             self.music_rect = Some(rect);
             return PlaylistHeightResult {
-                transition: Transition::act(
+                transition: Transition::act_animated(
                     WindowAction::MusicSquare(rect),
                     Some("Playlist masquée"),
                 ),
@@ -1191,7 +1268,7 @@ impl MusicMode {
             None
         };
         PlaylistHeightResult {
-            transition: Transition::act(WindowAction::MusicPlaylist(rect), None),
+            transition: Transition::act_animated(WindowAction::MusicPlaylist(rect), None),
             persist,
             close_panel: false,
             would_hide: false,
@@ -1213,7 +1290,7 @@ impl MusicMode {
         self.music_rect =
             Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
         self.settled = false;
-        Transition::act(WindowAction::MusicPlaylist(rect), None)
+        Transition::act_animated(WindowAction::MusicPlaylist(rect), None)
     }
 
     /// Hauteur explicite (curseur accessible Narrator,
@@ -1243,7 +1320,7 @@ impl MusicMode {
             Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
         self.settled = false;
         PlaylistHeightResult {
-            transition: Transition::act(WindowAction::MusicPlaylist(rect), None),
+            transition: Transition::act_animated(WindowAction::MusicPlaylist(rect), None),
             persist: Some(height),
             close_panel: false,
             would_hide: false,
@@ -1348,7 +1425,7 @@ impl MusicMode {
             self.settled = false;
             let rect = music_rect(ctx.work);
             self.music_rect = Some(rect);
-            return Transition::act(WindowAction::MusicSquare(rect), None);
+            return Transition::act_animated(WindowAction::MusicSquare(rect), None);
         }
         if self.active && !self.mini {
             if ctx.fullscreen {
@@ -2222,5 +2299,80 @@ mod tests {
         let end = music.end_playlist_drag(f32::NAN, &ctx(open));
         assert_eq!(expanded(end.transition), open);
         assert_eq!(end.persist, None);
+    }
+
+    #[test]
+    fn glissement_fenetre_bornes_exactes_et_monotone() {
+        // Entrée musique film -> carré : départ et arrivée
+        // exacts, milieu à mi-chemin (smoothstep symétrique),
+        // progression monotone sans dépassement, au-delà de
+        // la durée arrivée tenue.
+        let square = WindowRect::new(1604.0, 724.0, 300.0, 300.0);
+        assert_eq!(animated_rect(FILM, square, 0), FILM);
+        assert_eq!(animated_rect(FILM, square, WINDOW_ANIM_MS), square);
+        assert_eq!(animated_rect(FILM, square, WINDOW_ANIM_MS * 4), square);
+        let mid = animated_rect(FILM, square, WINDOW_ANIM_MS / 2);
+        assert!((mid.x - (FILM.x + square.x) / 2.0).abs() < 0.01);
+        assert!((mid.w - (FILM.w + square.w) / 2.0).abs() < 0.01);
+        let mut last_w = FILM.w;
+        for ms in (0..=WINDOW_ANIM_MS).step_by(16) {
+            let r = animated_rect(FILM, square, ms);
+            assert!(r.w <= last_w + 0.01 && r.w >= square.w - 0.01, "ms {ms}");
+            assert!(r.h >= square.h - 0.01 && r.h <= FILM.h + 0.01, "ms {ms}");
+            last_w = r.w;
+        }
+        // Dépliage playlist : seule la hauteur grandit, le
+        // haut (pochette) ne bouge pas quand la place existe.
+        let open = WindowRect::new(square.x, square.y - 300.0, 300.0, 600.0);
+        let r = animated_rect(square, open, WINDOW_ANIM_MS / 3);
+        assert_eq!((r.x, r.w), (square.x, 300.0));
+        assert!(r.h > 300.0 && r.h < 600.0);
+        // Entrées aberrantes assainies, jamais NaN propagé.
+        let bad = animated_rect(
+            WindowRect::new(f32::NAN, f32::INFINITY, -5.0, 0.0),
+            square,
+            WINDOW_ANIM_MS / 2,
+        );
+        assert!(bad.x.is_finite() && bad.y.is_finite() && bad.w >= 80.0 && bad.h >= 80.0);
+    }
+
+    #[test]
+    fn glissement_fenetre_refuse_quand_systeme_ou_reglage() {
+        let square = WindowRect::new(1604.0, 724.0, 300.0, 300.0);
+        assert!(should_animate_window(FILM, square, true, false, false, false, false));
+        // Animations coupées, arrivée/départ maximisé, plein
+        // écran, réduit : pose instantanée comme avant.
+        assert!(!should_animate_window(FILM, square, false, false, false, false, false));
+        assert!(!should_animate_window(FILM, square, true, true, false, false, false));
+        assert!(!should_animate_window(FILM, square, true, false, true, false, false));
+        assert!(!should_animate_window(FILM, square, true, false, false, true, false));
+        assert!(!should_animate_window(FILM, square, true, false, false, false, true));
+        // Déjà à destination : aucun mouvement inventé.
+        assert!(!should_animate_window(square, square, true, false, false, false, false));
+    }
+
+    #[test]
+    fn bascules_discretes_animees_glisser_instantane() {
+        // Entrée, dépliage, repli, mini, retour : glissés.
+        // Aperçu du glisser du bord et accueil : instantanés.
+        let mut music = MusicMode::new();
+        let enter = music.toggle_manual(true, false, &ctx(FILM));
+        assert!(enter.animate);
+        let rect = square(enter);
+        let open_t = music.sync_playlist(true, &ctx(rect));
+        assert!(open_t.animate);
+        let open = expanded(open_t);
+        assert!(music.begin_playlist_drag(&ctx(open)));
+        let preview = music.drag_playlist_to(-40.0, &ctx(open));
+        assert!(!preview.transition.animate, "aperçu du glisser instantané");
+        let cancel = music.cancel_playlist_drag(&ctx(open));
+        assert!(cancel.animate);
+        let close_t = music.sync_playlist(false, &ctx(open));
+        assert!(close_t.animate);
+        let mini = music.toggle_mini(&ctx(rect));
+        assert!(mini.animate);
+        let back = music.toggle_mini(&ctx(WindowRect::new(rect.x, rect.y, 300.0, 200.0)));
+        assert!(back.animate);
+        assert!(!music.on_close().animate, "accueil instantané");
     }
 }

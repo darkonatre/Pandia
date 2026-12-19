@@ -1386,75 +1386,62 @@ fn window_context(app: &App) -> pandia_neuf::music_mode::WindowContext {
     }
 }
 
-/// Applique une transition musique/mini décidée par le
-/// modèle pur : géométrie d'abord (contraintes relâchées le
-/// temps du déplacement, sinon le système refuse), puis
-/// contraintes et premier plan de la présentation obtenue,
-/// propriétés d'interface et notice. Le verrou d'aspect est
-/// prévenu de chaque taille posée par nous.
-fn apply_music_transition(
+/// Contraintes fenêtre (redimensionnable, minimums,
+/// maximums) posées sur la fenêtre winit sous-jacente.
+fn set_window_constraints(
+    app: &App,
+    resizable: bool,
+    min: Option<(f32, f32)>,
+    max: Option<(f32, f32)>,
+) {
+    use slint::winit_030::{winit, WinitWindowAccessor};
+    app.window().with_winit_window(|w| {
+        w.set_resizable(resizable);
+        w.set_min_inner_size(min.map(|(w, h)| winit::dpi::LogicalSize::new(w, h)));
+        w.set_max_inner_size(max.map(|(w, h)| winit::dpi::LogicalSize::new(w, h)));
+    });
+}
+
+/// Pose un rectangle fenêtre (position extérieure + taille
+/// intérieure), taille signalée au verrou d'aspect comme
+/// nôtre. Contraintes et maximisé sont l'affaire de
+/// l'appelant : pendant un glissement, les contraintes
+/// restent relâchées jusqu'à l'arrivée.
+fn place_window_rect(
+    app: &App,
+    lock: &Rc<std::cell::Cell<pandia_neuf::aspect_lock::AspectLock>>,
+    rect: pandia_neuf::music_mode::WindowRect,
+) {
+    use slint::winit_030::{winit, WinitWindowAccessor};
+    app.window().with_winit_window(|w| {
+        w.set_outer_position(winit::dpi::LogicalPosition::new(rect.x, rect.y));
+    });
+    apply_window_size(
+        app,
+        lock,
+        pandia_neuf::aspect_lock::WindowSize::new(rect.w, rect.h),
+    );
+}
+
+/// Contraintes + premier plan de la présentation musique/
+/// mini obtenue, lus dans le modèle pur : carré musique
+/// figé à 300 (spécification install.rs) ou dépliée figée
+/// à la hauteur de liste affichée (tirée par le bord bas,
+/// aperçu de glisser compris, cahier §8 — sinon le système
+/// ramènerait l'aperçu à la hauteur préférée en plein
+/// geste), mini libre au-dessus de son minimum, normale
+/// entièrement libre (un minimum imposé casserait le
+/// retour exact d'une petite fenêtre d'avant). Rend
+/// (musique active, mini, hauteur préférée) pour les
+/// propriétés d'interface. Pendant un glissement de
+/// fenêtre, appelée seulement à l'arrivée : posées avant,
+/// les contraintes figées ramèneraient la fenêtre d'un
+/// coup et tueraient l'animation.
+fn apply_music_constraints(
     app: &App,
     music: &Rc<RefCell<pandia_neuf::music_mode::MusicMode>>,
-    transition: pandia_neuf::music_mode::Transition,
     user_always_on_top: bool,
-    lock: &Rc<std::cell::Cell<pandia_neuf::aspect_lock::AspectLock>>,
-) {
-    use pandia_neuf::music_mode::WindowAction;
-    use slint::winit_030::{winit, WinitWindowAccessor};
-    let set_constraints = |resizable: bool, min: Option<(f32, f32)>, max: Option<(f32, f32)>| {
-        app.window().with_winit_window(|w| {
-            w.set_resizable(resizable);
-            w.set_min_inner_size(min.map(|(w, h)| winit::dpi::LogicalSize::new(w, h)));
-            w.set_max_inner_size(max.map(|(w, h)| winit::dpi::LogicalSize::new(w, h)));
-        });
-    };
-    let place = |rect: pandia_neuf::music_mode::WindowRect, maximized: bool| {
-        set_constraints(true, None, None);
-        if app.window().is_maximized() {
-            app.window().set_maximized(false);
-        }
-        app.window().with_winit_window(|w| {
-            w.set_outer_position(winit::dpi::LogicalPosition::new(rect.x, rect.y));
-        });
-        apply_window_size(
-            app,
-            lock,
-            pandia_neuf::aspect_lock::WindowSize::new(rect.w, rect.h),
-        );
-        if maximized {
-            app.window().set_maximized(true);
-        }
-    };
-    match transition.action {
-        WindowAction::None => {}
-        WindowAction::MusicSquare(rect)
-        | WindowAction::MusicPlaylist(rect)
-        | WindowAction::Mini(rect) => place(rect, false),
-        WindowAction::Restore { rect, maximized } => place(rect, maximized),
-        WindowAction::Welcome => {
-            // Accueil recadré dans la zone de travail : un
-            // carré musique ancré bas-droite ne doit pas
-            // rouvrir l'accueil à moitié hors écran.
-            let work = work_rect(app);
-            let current = window_rect(app);
-            let rect = pandia_neuf::music_mode::WindowRect::new(
-                current
-                    .x
-                    .clamp(work.x, (work.x + work.w - pandia_neuf::layout::WELCOME_W).max(work.x)),
-                current
-                    .y
-                    .clamp(work.y, (work.y + work.h - pandia_neuf::layout::WELCOME_H).max(work.y)),
-                pandia_neuf::layout::WELCOME_W,
-                pandia_neuf::layout::WELCOME_H,
-            );
-            if app.window().is_fullscreen() {
-                app.window().set_fullscreen(false);
-            }
-            place(rect, false);
-        }
-        WindowAction::LeaveFullscreen => app.window().set_fullscreen(false),
-        WindowAction::LeaveMaximized => app.window().set_maximized(false),
-    }
+) -> (bool, bool, f32) {
     let (active, mini, spec, always_on_top, playlist_expanded, shown_h, pref_h) = {
         let music = music.borrow();
         (
@@ -1467,38 +1454,250 @@ fn apply_music_transition(
             music.playlist_height(),
         )
     };
-    // Contraintes de la présentation obtenue : carré
-    // musique figé à 300 (spécification install.rs), mini
-    // libre au-dessus de son minimum, normale entièrement
-    // libre (un minimum imposé casserait le retour exact
-    // d'une petite fenêtre d'avant).
     if active && !mini && spec.mode == pandia_neuf::install::WindowMode::Music {
-        // Carré 300×300 figé, ou dépliée à la hauteur de
-        // liste affichée (tirée par le bord bas, aperçu de
-        // glisser compris, cahier §8) : figée aussi à cette
-        // hauteur exacte, sinon le système ramènerait
-        // l'aperçu à la hauteur préférée en plein geste.
         let music_h = if playlist_expanded {
             pandia_neuf::music_mode::MUSIC_SIZE + shown_h.max(0.0)
         } else {
             spec.min_h
         };
-        set_constraints(
+        set_window_constraints(
+            app,
             spec.resizable,
             Some((spec.min_w, music_h)),
             Some((spec.min_w, music_h)),
         );
     } else if mini {
-        set_constraints(spec.resizable, Some((spec.min_w, spec.min_h)), None);
+        set_window_constraints(app, spec.resizable, Some((spec.min_w, spec.min_h)), None);
     } else {
-        set_constraints(true, None, None);
+        set_window_constraints(app, true, None, None);
     }
     set_always_on_top(app, always_on_top);
-    app.set_music_mode(active);
-    app.set_mini_mode(mini);
-    // Curseur accessible de la prise basse : toujours la
-    // hauteur préférée du modèle, jamais une copie figée.
-    app.set_music_list_h(pref_h);
+    (active, mini, pref_h)
+}
+
+/// Glissement de fenêtre musique/mini façon IINA : une
+/// seule minuterie d'interface (16 ms, ~15 pas sur
+/// 240 ms), génération pour qu'un glissement remplacé ou
+/// annulé ne pose plus jamais un rectangle périmé.
+struct WindowAnimation {
+    timer: slint::Timer,
+    generation: u64,
+    running: bool,
+}
+
+thread_local! {
+    static WINDOW_ANIMATION: RefCell<WindowAnimation> = RefCell::new(WindowAnimation {
+        timer: slint::Timer::default(),
+        generation: 0,
+        running: false,
+    });
+}
+
+/// Un glissement de fenêtre est-il en cours ? Le poll de
+/// suivi musique (100 ms) le laisse finir : observer un
+/// rectangle intermédiaire corromprait la hauteur de liste
+/// affichée ou déclencherait un recadrage qui lutterait
+/// contre l'animation.
+fn window_animation_running() -> bool {
+    WINDOW_ANIMATION.with(|anim| anim.try_borrow().is_ok_and(|anim| anim.running))
+}
+
+/// Annule le glissement en cours (pose instantanée,
+/// accueil, geste utilisateur : le plus récent gagne).
+fn cancel_window_animation() {
+    WINDOW_ANIMATION.with(|anim| {
+        if let Ok(mut anim) = anim.try_borrow_mut() {
+            anim.generation = anim.generation.wrapping_add(1);
+            anim.running = false;
+            anim.timer.stop();
+        }
+    });
+}
+
+/// Lance le glissement `from` -> `to` (240 ms ease-in-out,
+/// modèle pur `animated_rect`) : contraintes relâchées
+/// pendant le trajet, rectangle exact et contraintes de la
+/// présentation posés à l'arrivée. Un nouveau glissement
+/// ou une pose instantanée le remplace depuis la position
+/// courante, jamais de saut arrière.
+fn start_window_animation(
+    app: &App,
+    music: &Rc<RefCell<pandia_neuf::music_mode::MusicMode>>,
+    lock: &Rc<std::cell::Cell<pandia_neuf::aspect_lock::AspectLock>>,
+    user_always_on_top: bool,
+    from: pandia_neuf::music_mode::WindowRect,
+    to: pandia_neuf::music_mode::WindowRect,
+) {
+    set_window_constraints(app, true, None, None);
+    let weak = app.as_weak();
+    let music = music.clone();
+    let lock = lock.clone();
+    let started = std::time::Instant::now();
+    WINDOW_ANIMATION.with(|anim| {
+        let mut anim = anim.borrow_mut();
+        anim.generation = anim.generation.wrapping_add(1);
+        let generation = anim.generation;
+        anim.running = true;
+        anim.timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(16),
+            move || {
+                let current = WINDOW_ANIMATION.with(|anim| {
+                    anim.try_borrow()
+                        .is_ok_and(|anim| anim.running && anim.generation == generation)
+                });
+                if !current {
+                    return;
+                }
+                let Some(app) = weak.upgrade() else {
+                    cancel_window_animation();
+                    return;
+                };
+                if app.window().is_fullscreen()
+                    || app.window().is_maximized()
+                    || app.window().is_minimized()
+                {
+                    // Plein écran/maximisé/réduit forcé pendant
+                    // le trajet : le système reprend la main,
+                    // le glissement s'arrête sans lutter et les
+                    // contraintes de la présentation reviennent.
+                    cancel_window_animation();
+                    apply_music_constraints(&app, &music, user_always_on_top);
+                    return;
+                }
+                let elapsed = started.elapsed().as_millis() as u64;
+                let rect = pandia_neuf::music_mode::animated_rect(from, to, elapsed);
+                place_window_rect(&app, &lock, rect);
+                if elapsed >= pandia_neuf::music_mode::WINDOW_ANIM_MS {
+                    // Arrivée exacte déjà posée ci-dessus
+                    // (animated_rect rend `to`), contraintes
+                    // de la présentation maintenant seulement.
+                    cancel_window_animation();
+                    apply_music_constraints(&app, &music, user_always_on_top);
+                }
+            },
+        );
+    });
+}
+
+/// Applique une transition musique/mini décidée par le
+/// modèle pur : bascule discrète marquée `animate` =
+/// glissement de fenêtre 240 ms façon IINA (contraintes
+/// différées à l'arrivée, propriétés d'interface et
+/// premier plan immédiats pour que le contenu suive),
+/// sinon pose instantanée comme avant (glisser du bord,
+/// accueil, réglage Animations coupé, maximisé/plein
+/// écran/réduit). Le verrou d'aspect est prévenu de
+/// chaque taille posée par nous, pas intermédiaires
+/// compris.
+fn apply_music_transition(
+    app: &App,
+    music: &Rc<RefCell<pandia_neuf::music_mode::MusicMode>>,
+    transition: pandia_neuf::music_mode::Transition,
+    user_always_on_top: bool,
+    lock: &Rc<std::cell::Cell<pandia_neuf::aspect_lock::AspectLock>>,
+) {
+    use pandia_neuf::music_mode::WindowAction;
+    let place = |rect: pandia_neuf::music_mode::WindowRect, maximized: bool| {
+        cancel_window_animation();
+        set_window_constraints(app, true, None, None);
+        if app.window().is_maximized() {
+            app.window().set_maximized(false);
+        }
+        place_window_rect(app, lock, rect);
+        if maximized {
+            app.window().set_maximized(true);
+        }
+    };
+    // Destination géométrique éventuelle et son maximisé.
+    let target = match transition.action {
+        WindowAction::MusicSquare(rect)
+        | WindowAction::MusicPlaylist(rect)
+        | WindowAction::Mini(rect) => Some((rect, false)),
+        WindowAction::Restore { rect, maximized } => Some((rect, maximized)),
+        _ => None,
+    };
+    let mut animating = false;
+    if let Some((rect, maximized)) = target {
+        let from = window_rect(app);
+        if transition.animate
+            && pandia_neuf::music_mode::should_animate_window(
+                from,
+                rect,
+                app.get_animations_enabled(),
+                maximized,
+                app.window().is_fullscreen(),
+                app.window().is_maximized(),
+                app.window().is_minimized(),
+            )
+        {
+            start_window_animation(app, music, lock, user_always_on_top, from, rect);
+            animating = true;
+        } else {
+            place(rect, maximized);
+        }
+    } else {
+        match transition.action {
+            WindowAction::None => {}
+            WindowAction::Welcome => {
+                // Accueil recadré dans la zone de travail : un
+                // carré musique ancré bas-droite ne doit pas
+                // rouvrir l'accueil à moitié hors écran.
+                let work = work_rect(app);
+                let current = window_rect(app);
+                let rect = pandia_neuf::music_mode::WindowRect::new(
+                    current
+                        .x
+                        .clamp(work.x, (work.x + work.w - pandia_neuf::layout::WELCOME_W).max(work.x)),
+                    current
+                        .y
+                        .clamp(work.y, (work.y + work.h - pandia_neuf::layout::WELCOME_H).max(work.y)),
+                    pandia_neuf::layout::WELCOME_W,
+                    pandia_neuf::layout::WELCOME_H,
+                );
+                if app.window().is_fullscreen() {
+                    app.window().set_fullscreen(false);
+                }
+                place(rect, false);
+            }
+            WindowAction::LeaveFullscreen => {
+                cancel_window_animation();
+                app.window().set_fullscreen(false);
+            }
+            WindowAction::LeaveMaximized => {
+                cancel_window_animation();
+                app.window().set_maximized(false);
+            }
+            _ => unreachable!("destination géométrique traitée ci-dessus"),
+        }
+    }
+    if animating || (transition.action == WindowAction::None && window_animation_running()) {
+        // Glissement en cours : premier plan et propriétés
+        // d'interface immédiats, contraintes figées
+        // différées à l'arrivée (start_window_animation).
+        // Une transition sans action (notice) pendant le
+        // glissement ne doit pas non plus les reposer.
+        let (active, mini, always_on_top, pref_h) = {
+            let music = music.borrow();
+            (
+                music.is_active(),
+                music.is_mini(),
+                music.effective_always_on_top(user_always_on_top),
+                music.playlist_height(),
+            )
+        };
+        set_always_on_top(app, always_on_top);
+        app.set_music_mode(active);
+        app.set_mini_mode(mini);
+        app.set_music_list_h(pref_h);
+    } else {
+        let (active, mini, pref_h) = apply_music_constraints(app, music, user_always_on_top);
+        app.set_music_mode(active);
+        app.set_mini_mode(mini);
+        // Curseur accessible de la prise basse : toujours la
+        // hauteur préférée du modèle, jamais une copie figée.
+        app.set_music_list_h(pref_h);
+    }
     if let Some(notice) = transition.notice {
         app.set_notice(notice.into());
     }
@@ -4388,7 +4587,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &app, &music_timer, transition,
                     always_on_top_timer.get(), &aspect_lock_timer);
             }
-            {
+            // Glissement de fenêtre en cours : le poll attend
+            // l'arrivée, un rectangle intermédiaire observé
+            // corromprait la hauteur affichée ou lutterait
+            // contre l'animation (240 ms, au plus 3 cycles).
+            if !window_animation_running() {
                 let ctx = window_context(&app);
                 let transition = music_timer.borrow_mut().poll(&ctx);
                 if transition.action != pandia_neuf::music_mode::WindowAction::None
@@ -11498,6 +11701,14 @@ mod tests {
             "interface.music_playlist_height",
             "app.set_panel(0);",
             "playlist_margin_ratio()",
+            // Fenêtre musique animée : glissement 240 ms,
+            // contraintes différées, poll suspendu pendant.
+            "fn start_window_animation(",
+            "pandia_neuf::music_mode::animated_rect(from, to, elapsed)",
+            "pandia_neuf::music_mode::should_animate_window(",
+            "app.get_animations_enabled()",
+            "if !window_animation_running() {",
+            "cancel_window_animation();",
         ] {
             assert!(main.contains(requis),
                     "branchement musique absent : {requis}");

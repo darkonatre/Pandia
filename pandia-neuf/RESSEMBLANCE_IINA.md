@@ -1076,3 +1076,20 @@ lecture :
   musique/mini 74, total ≈ 78,5, annoncé **≈ 78 %** par
   prudence. Distribuable suivi séparément : environ
   69 %, inchangé (morceau ressemblance).
+- 19 déc. 2026 soir, fenêtre musique animée locale
+  (entrée/dépliage/repli/mini/retour glissent 240 ms
+  ease-in-out, durée sidebar du cahier, courbe adaptation
+  Windows nommée ; glisser du bord, recadrage externe et
+  accueil instantanés, Animations coupées = instantané,
+  contraintes à l'arrivée exacte, poll suspendu pendant,
+  plein écran forcé annule ; déplacement manuel pendant
+  les 240 ms écrasé, morph contenu à valider à l'œil) :
+  **≈ 79 %**. Recalcul sans gonfler, catégories
+  précédentes (visuel 69,5, menus 87,5, fonctions 95,375,
+  animations 82, sidebars/réglages 75,25, musique/mini 74,
+  lancement 58 ; total ≈ 78,6) : gain plein estimé
+  animations +4 et musique/mini +2, non prouvé PC compté
+  à moitié, soit animations 84, musique/mini 75, total
+  ≈ 78,8, annoncé **≈ 79 %**. Distribuable suivi
+  séparément : environ 69 %, inchangé (morceau
+  ressemblance).

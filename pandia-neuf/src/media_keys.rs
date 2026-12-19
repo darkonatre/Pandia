@@ -22,9 +22,12 @@
 //!
 //! Limites honnêtes : `RegisterHotKey` est global par
 //! nature — média ouvert dans Pandia, la touche va à
-//! Pandia même si un autre lecteur est au premier plan
-//! (l'arbitrage fin façon SMTC/Now Playing n'est pas
-//! branché) ; si un autre programme a déjà enregistré
+//! Pandia même si un autre lecteur est au premier plan.
+//! Depuis le branchement SMTC (`smtc.rs`), ces hotkeys
+//! ne sont que le repli quand l'overlay système est
+//! indisponible : SMTC actif, ils sont désinscrits et
+//! Windows arbitre entre lecteurs (anti double
+//! bascule). Si un autre programme a déjà enregistré
 //! une touche, celle-ci reste à lui, les autres
 //! marchent, la notice le dit et un nouvel essai a lieu
 //! toutes les 5 s tant que le média reste ouvert (deux

@@ -2452,3 +2452,18 @@ Manus Lite 4 → 9,0 après correctifs réels, Cohere 9.
 464 tests verts, ressemblance environ 74 % inchangée,
 distribuable environ 58 % → 59 %. Preuve Paramètres
 Windows sur le PC de Redouane en attente.
+
+## 19 déc. 2026 nuit — SMTC / Now Playing Windows, 9,0/10
+Overlay média système Windows façon IINA
+(`src/smtc.rs`, FFI WinRT directe sans dépendance) :
+titre/artiste/album des métadonnées, état
+lecture/pause, position/durée, boutons
+play/pause/suivant/précédent/stop vers les actions
+existantes. SMTC actif = hotkeys globaux désinscrits
+(anti double bascule, arbitrage Windows) ; SMTC
+indisponible = repli touches média ; sans média =
+désactivé. Pochette overlay absente, limite
+documentée. 475 tests verts, windows-gnu 0 warning,
+audit conseil 9,0/10, ressemblance ≈ 74 %,
+distribuable environ 60 %. Preuve overlay sur le PC
+de Redouane en attente.

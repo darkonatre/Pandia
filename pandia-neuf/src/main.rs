@@ -2427,6 +2427,51 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
         m.set_string("log-file",&log);
     }
 }
+/// HWND de la fenêtre principale pour SMTC
+/// (smtc.rs), via winit ; 0 hors Windows ou fenêtre
+/// pas encore créée — l'initialisation SMTC attend
+/// alors un cycle suivant, sans rien prétendre.
+fn window_hwnd(app: &App) -> isize {
+    #[cfg(windows)]
+    {
+        use slint::winit_030::{winit, WinitWindowAccessor};
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        app.window()
+            .with_winit_window(|w| {
+                w.window_handle().ok().and_then(|handle| match handle.as_raw() {
+                    RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
+                    _ => None,
+                })
+            })
+            .flatten()
+            .unwrap_or(0)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        0
+    }
+}
+
+/// Tags titre/artiste/album du média courant pour
+/// l'overlay SMTC, lus dans libmpv
+/// (`metadata/by-key/…`) au changement de fichier
+/// puis toutes les 5 s (tags tardifs), jamais en
+/// polling serré. Emprunt déjà pris ou libmpv absent :
+/// tags vides, le titre d'état fera foi.
+fn collect_smtc_tags(
+    player: &Rc<RefCell<Option<Mpv>>>,
+) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
+    let Ok(player) = player.try_borrow() else {
+        return (None, None, None, None);
+    };
+    let Some(m) = player.as_ref() else {
+        return (None, None, None, None);
+    };
+    let tag = |name: &str| m.get_string(&format!("metadata/by-key/{name}"));
+    (tag("title"), tag("artist"), tag("album_artist"), tag("album"))
+}
+
 /// Synchronise l'enregistrement des touches média avec
 /// la présence d'un média (media_keys.rs) : enregistre
 /// à l'ouverture, désinscrit à la fermeture — sans
@@ -7857,16 +7902,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let media_keys = Rc::new(RefCell::new(
         pandia_neuf::media_keys::MediaKeys::start(media_key_tx),
     ));
+    // Now Playing Windows SMTC (smtc.rs) : overlay
+    // système titre/artiste/état/position et boutons
+    // routés vers les mêmes actions. SMTC actif, les
+    // hotkeys globaux sont désinscrits (anti double
+    // bascule, arbitrage Windows) ; SMTC indisponible,
+    // repli hotkeys. Sans média, les deux sont éteints.
+    let (smtc_tx, smtc_rx) =
+        std::sync::mpsc::sync_channel::<pandia_neuf::smtc::SmtcButton>(16);
+    let smtc = Rc::new(RefCell::new(pandia_neuf::smtc::Smtc::new(smtc_tx)));
     let _media_keys_timer = {
         let weak = app.as_weak();
         let state = state.clone();
         let dispatch_menu = dispatch_menu.clone();
         let media_keys = media_keys.clone();
+        let smtc = smtc.clone();
+        let player_smtc = player.clone();
+        let current_smtc = current_path.clone();
         let mut last_desired = false;
         let mut last_attempt: Option<Instant> = None;
         let mut attempt_seq: Option<u64> = None;
         let mut last_noticed: Vec<pandia_neuf::media_keys::MediaKey> = Vec::new();
         let mut unavailable_noticed = false;
+        let mut smtc_tag_key = String::new();
+        let mut smtc_tags: (
+            Option<String>, Option<String>, Option<String>, Option<String>,
+        ) = (None, None, None, None);
+        let mut smtc_tag_ticks: u32 = 0;
         let timer = Rc::new(slint::Timer::default());
         timer.start(
             slint::TimerMode::Repeated,
@@ -7876,16 +7938,81 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // État déjà emprunté (callback réentrant) :
                 // reporter ce cycle sans consommer le canal,
                 // aucune touche perdue ni panique.
-                let Ok(has_media) =
-                    state.try_borrow().map(|s| s.has_media)
+                let Ok((has_media, paused, title, audio_only, pos_s, dur_s, speed)) =
+                    state.try_borrow().map(|s| {
+                        (s.has_media, s.paused, s.title.clone(), s.audio_only,
+                         s.position_s, s.duration_s, s.speed)
+                    })
                 else {
                     return;
                 };
+                // Tags SMTC au changement de fichier puis
+                // toutes les 5 s (100 cycles de 50 ms).
+                if has_media {
+                    smtc_tag_ticks += 1;
+                    let key = format!(
+                        "{}\n{}", current_smtc.borrow().clone(), title);
+                    if key != smtc_tag_key || smtc_tag_ticks >= 100 {
+                        smtc_tag_key = key;
+                        smtc_tag_ticks = 0;
+                        smtc_tags = collect_smtc_tags(&player_smtc);
+                    }
+                } else {
+                    smtc_tag_key.clear();
+                    smtc_tag_ticks = 0;
+                    smtc_tags = (None, None, None, None);
+                }
+                let now_playing = has_media.then(|| {
+                    pandia_neuf::smtc::NowPlaying::compose(
+                        &title,
+                        smtc_tags.0.as_deref(),
+                        smtc_tags.1.as_deref(),
+                        smtc_tags.2.as_deref(),
+                        smtc_tags.3.as_deref(),
+                        audio_only, paused, pos_s, dur_s, speed,
+                    )
+                });
+                // Aucun emprunt vivant pendant l'appel
+                // WinRT ni pendant les dispatchs suivants.
+                let smtc_active = smtc
+                    .borrow_mut()
+                    .sync(window_hwnd(&app), now_playing.as_ref());
+                let owner =
+                    pandia_neuf::smtc::keys_owner(has_media, smtc_active);
                 sync_media_keys(
-                    &app, &media_keys, has_media, &mut last_desired,
+                    &app, &media_keys,
+                    owner == pandia_neuf::smtc::KeysOwner::Hotkeys,
+                    &mut last_desired,
                     &mut last_attempt, &mut attempt_seq, &mut last_noticed,
                     &mut unavailable_noticed,
                 );
+                // Boutons de l'overlay système : même
+                // décision pure que les touches média
+                // (modales protégées, stop = fermer),
+                // Play/Pause absolus traduits sans
+                // bascule inverse.
+                while let Ok(button) = smtc_rx.try_recv() {
+                    let Ok((has_media, paused)) = state
+                        .try_borrow()
+                        .map(|s| (s.has_media, s.paused))
+                    else {
+                        return;
+                    };
+                    let modal_blocking = app.get_text_edit_open()
+                        || app.get_crop_open()
+                        || app.get_delogo_open()
+                        || app.get_delete_open()
+                        || app.get_url_open();
+                    if let Some(key) =
+                        pandia_neuf::smtc::button_key(button, paused)
+                    {
+                        if let Some(id) = pandia_neuf::media_keys::decision(
+                            key, has_media, modal_blocking,
+                        ) {
+                            dispatch_menu(id.to_string());
+                        }
+                    }
+                }
                 while let Ok(key) = media_key_rx.try_recv() {
                     let Ok(has_media) =
                         state.try_borrow().map(|s| s.has_media)
@@ -7909,8 +8036,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Ok(has_media) =
                     state.try_borrow().map(|s| s.has_media)
                 {
+                    if !has_media {
+                        // Stop/fermeture dans la file :
+                        // overlay éteint dès ce cycle.
+                        smtc.borrow_mut().sync(window_hwnd(&app), None);
+                    }
+                    let owner = pandia_neuf::smtc::keys_owner(
+                        has_media, smtc.borrow().active());
                     sync_media_keys(
-                        &app, &media_keys, has_media, &mut last_desired,
+                        &app, &media_keys,
+                        owner == pandia_neuf::smtc::KeysOwner::Hotkeys,
+                        &mut last_desired,
                         &mut last_attempt, &mut attempt_seq, &mut last_noticed,
                     &mut unavailable_noticed,
                     );
@@ -7929,6 +8065,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Touches média libérées en premier, même si la
     // boucle a rendu une erreur : aucun vol de touche
     // pendant les sauvegardes de fermeture.
+    smtc.borrow_mut().shutdown();
     media_keys.borrow_mut().shutdown();
     run_result?;
 

@@ -704,3 +704,18 @@ lecture :
   copie hors thread UI bornée) : **≈ 74 %**, arrondi
   prudent inchangé (support, pas un écran IINA).
   Distribuable suivi séparément : environ 57 % → 58 %.
+- 19 déc. 2026 nuit, SMTC / Now Playing Windows façon
+  IINA (overlay système titre/artiste/album, état,
+  position/durée, boutons play/pause/suivant/
+  précédent/stop vers actions existantes, arbitrage
+  Windows avec hotkeys désinscrits anti double
+  bascule et repli hotkeys si SMTC indisponible,
+  désactivé sans média ; pochette overlay absente,
+  limite documentée) : **≈ 74 %**, arrondi prudent
+  inchangé. Recalcul : fonctions 93, gain plein
+  estimé +0,5 (93 → 93,5, l'arbitrage Now Playing
+  qui manquait aux touches média ; pochette overlay
+  toujours absente), non prouvé PC compté à moitié,
+  soit fonctions +0,25 (93 → 93,25, +0,05 au total
+  ≈ 74,5). Distribuable suivi séparément : environ
+  60 % inchangé.

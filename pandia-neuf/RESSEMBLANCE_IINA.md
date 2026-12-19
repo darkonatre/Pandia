@@ -1024,3 +1024,18 @@ lecture :
   total ≈ 77,5, annoncé **≈ 77 %** par prudence.
   Distribuable suivi séparément : environ 69 %,
   inchangé (morceau ressemblance).
+- 19 déc. 2026 soir, interface compacte complète OSC +
+  menus locale (flottante 67 → 60, dockée 44 → 38, barre
+  de menus 28 → 24, ligne de menu 30 → 26, deltas
+  paddings cahier haut −4 bas −3, propriétés dérivées
+  uniques, constantes 67/68 supprimées, modèle pur
+  `chrome_density` ; musique 72 et pilule OSD non
+  resserrées) : **≈ 78 %**. Recalcul sans gonfler,
+  catégories précédentes (visuel 67, menus 87, fonctions
+  95,375, animations 82, sidebars/réglages 74,25,
+  musique/mini 70, lancement 58 ; total ≈ 77,5) : gain
+  plein estimé visuel +2 et menus +1, non prouvé PC
+  compté à moitié, soit visuel 68, menus 87,5, total
+  ≈ 77,8, annoncé **≈ 78 %**. Distribuable suivi
+  séparément : environ 69 %, inchangé (morceau
+  ressemblance).

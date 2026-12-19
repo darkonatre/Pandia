@@ -335,7 +335,7 @@ mod tests {
             "width: root.osc-w;",
             // Dockée rangée unique 44, flottante deux
             // rangées 67 inchangées.
-            "height: root.music-mode ? 72px * root.k : root.osc-docked ? 44px * root.k : 67px * root.k;",
+            "height: root.music-mode ? 72px * root.k : root.osc-docked ? root.osc-dock-h : root.osc-float-h;",
             // Rangée unique dockée, ordre IINA : transport
             // à gauche, temps, piste 194, durée, volume,
             // outils collés à droite ; flottante aux
@@ -355,7 +355,7 @@ mod tests {
             "x: root.music-mode ? 0px : root.video-zone-x + (root.video-zone-w - self.width) / 2;",
             // Haut docké sous titre fin 40 + menus 28 = 68 :
             // à 40 les menus recouvraient le transport.
-            "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? 68px * root.k : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;",
+            "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;",
             "border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;",
             "background: root.music-mode || root.osc-docked ? #10141cf2 : #10141cc7;",
             "opacity: root.has-media && root.osc-shown ? 1 : 0;",
@@ -363,8 +363,8 @@ mod tests {
             // au-dessus de la dockée basse/flottante.
             "opacity: root.has-media && root.osc-shown && root.seek-hover-visible",
             "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - 72px * root.k - self.height - 10px * root.k",
-            ": root.osc-position == 2 ? 68px * root.k + 44px * root.k + 10px * root.k",
-            ": (root.osc-position == 1 ? parent.height - 44px * root.k : parent.height * 0.9 - 67px * root.k) - self.height - 10px * root.k;",
+            ": root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k",
+            ": (root.osc-position == 1 ? parent.height - root.osc-dock-h : parent.height * 0.9 - root.osc-float-h) - self.height - 10px * root.k;",
             // Overlay OSC masqué : flottante seulement, en
             // docké les vraies zones répondent (aucune zone
             // invisible active, leçon overlay).
@@ -376,7 +376,7 @@ mod tests {
             "opacity: root.osc-visible || !root.has-media || root.osc-position == 2 ? 1 : 0;",
             "enabled: root.osc-visible || !root.has-media || root.osc-position == 2;",
             // OSD sous la dockée haute permanente.
-            "y: root.osc-position == 2 ? 122px * root.k : 48px * root.k;",
+            "y: root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k : 48px * root.k;",
         ] {
             assert!(ui.contains(requis), "garde OSC docké absente : {requis}");
         }
@@ -493,7 +493,7 @@ mod tests {
         // barre pour une famille, 68/28 × k dans publish_menu ;
         // au point du clic droit borné pour le contextuel).
         assert!(ui.contains("x: root.menu-x; y: root.menu-y;"));
-        assert!(main.contains("68.0 * k") && main.contains("28.0 * k"));
+        assert!(main.contains("chrome.osc_top_y() * k") && main.contains("chrome.menu_bar_h * k"));
         assert!(main.contains("clamp_context_position"));
         assert!(ui.contains("animate height { duration: root.controls-dur; easing: ease-in-out; }"));
         // Push du contenu d'onglet 300 ms directionnel, coupé

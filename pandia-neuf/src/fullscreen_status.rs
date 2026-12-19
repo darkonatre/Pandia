@@ -280,7 +280,7 @@ mod tests {
             "fondu animations absent"
         );
         assert!(
-            pilule.contains("root.osc-position == 2 ? 122px * root.k : 76px * root.k"),
+            pilule.contains("root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k : root.osc-top-y + 8px * root.k"),
             "dockée haute recouverte"
         );
         assert!(

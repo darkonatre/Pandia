@@ -2047,7 +2047,7 @@ impl Preferences {
                         "interface.compact_interface",
                         "Interface compacte",
                         false,
-                        "Resserre les panneaux latéraux : lignes, textes et onglets plus denses, comme Compact Interface dans IINA.",
+                        "Resserre panneaux latéraux, barre de contrôle et menus : lignes, textes et onglets plus denses, comme Compact Interface dans IINA.",
                     ),
                     bool_field_help(
                         "interface.edge_to_edge",

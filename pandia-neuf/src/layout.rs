@@ -124,6 +124,106 @@ pub fn panel_density(compact: bool) -> PanelDensity {
     }
 }
 
+/// Densité OSC + menus de l'interface compacte (cahier
+/// §5/§6 : Compact Interface = densité ancienne, paddings
+/// OSC haut 14 → 10 et bas 8 → 5 dans le code IINA). Les
+/// deltas du cahier (−4 haut, −3 bas) sont appliqués à la
+/// géométrie Pandia actuelle, déjà plus serrée que le
+/// relevé (transport à y 8) : glyphes et zones inchangés,
+/// seuls les respirations verticales et les hauteurs de
+/// rangées de menu se resserrent. Coupé = historique
+/// strictement inchangé (flottante 67, dockée 44, barre de
+/// menus 28, ligne de menu 30). Source unique côté Rust ;
+/// Slint porte les mêmes nombres en propriétés dérivées de
+/// `compact-interface`, prouvées par les gardes source.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChromeDensity {
+    /// Hauteur OSC flottante (deux rangées).
+    pub osc_float_h: f32,
+    /// Hauteur OSC dockée (rangée unique).
+    pub osc_dock_h: f32,
+    /// Y de la rangée transport/outils/volume, flottante.
+    pub osc_row_y: f32,
+    /// Y de la rangée transport/outils/volume, dockée.
+    pub osc_dock_row_y: f32,
+    /// Hauteur de la rangée progression/temps.
+    pub osc_seek_h: f32,
+    /// Marge basse sous la rangée progression, flottante.
+    pub osc_pad_bottom: f32,
+    /// Y de la rangée progression, dockée.
+    pub osc_dock_seek_y: f32,
+    /// Hauteur de la barre de menus Pandia.
+    pub menu_bar_h: f32,
+    /// Fonte des libellés de la barre de menus.
+    pub menu_bar_font: f32,
+    /// Hauteur d'une ligne de menu déroulant/contextuel.
+    pub menu_row_h: f32,
+    /// Fonte d'une ligne de menu.
+    pub menu_row_font: f32,
+    /// Hauteur de l'en-tête titre d'un panneau de menu.
+    pub menu_header_h: f32,
+    /// Fonte du titre d'un panneau de menu.
+    pub menu_title_font: f32,
+}
+
+pub fn chrome_density(compact: bool) -> ChromeDensity {
+    if compact {
+        ChromeDensity {
+            osc_float_h: 60.0,
+            osc_dock_h: 38.0,
+            osc_row_y: 4.0,
+            osc_dock_row_y: 4.0,
+            osc_seek_h: 16.0,
+            osc_pad_bottom: 5.0,
+            osc_dock_seek_y: 11.0,
+            menu_bar_h: 24.0,
+            menu_bar_font: 11.0,
+            menu_row_h: 26.0,
+            menu_row_font: 11.0,
+            menu_header_h: 20.0,
+            menu_title_font: 12.0,
+        }
+    } else {
+        ChromeDensity {
+            osc_float_h: OSC_H,
+            osc_dock_h: 44.0,
+            osc_row_y: 8.0,
+            osc_dock_row_y: 7.0,
+            osc_seek_h: 16.0,
+            osc_pad_bottom: 8.0,
+            osc_dock_seek_y: 14.0,
+            menu_bar_h: 28.0,
+            menu_bar_font: 12.0,
+            menu_row_h: 30.0,
+            menu_row_font: 12.0,
+            menu_header_h: 24.0,
+            menu_title_font: 13.0,
+        }
+    }
+}
+
+impl ChromeDensity {
+    /// Y du haut de l'OSC dockée en haut : titre fin 40 +
+    /// barre de menus, jamais un 68 recopié qui survivrait
+    /// au resserrement de la barre.
+    pub fn osc_top_y(&self) -> f32 {
+        TITLE_H + self.menu_bar_h
+    }
+
+    /// Hauteur totale d'un panneau de menu : marge haute 8
+    /// + en-tête + espacement 2 + lignes × k + marge basse
+    /// 8. Même formule que `MenuPanel` en Slint.
+    pub fn menu_panel_h(&self, rows: usize, k: f32) -> f32 {
+        16.0 + self.menu_header_h + 2.0 + rows as f32 * self.menu_row_h * sidebar_k(k)
+    }
+
+    /// Y de la rangée progression dans l'OSC flottante :
+    /// hauteur − marge basse − rangée, jamais recopié.
+    pub fn osc_seek_y(&self) -> f32 {
+        self.osc_float_h - self.osc_pad_bottom - self.osc_seek_h
+    }
+}
+
 pub fn proportion_k(window_w: f32) -> f32 {
     if !window_w.is_finite() || window_w <= 0.0 {
         return 1.0;
@@ -639,6 +739,109 @@ mod tests {
         assert!(compact.pad_x < normal.pad_x);
         assert!(compact.pad_y < normal.pad_y);
         assert!(compact.layout_spacing < normal.layout_spacing);
+    }
+
+    #[test]
+    fn densite_chrome_compacte_coherente_et_normale_inchangee() {
+        let normal = chrome_density(false);
+        // Historique strictement inchangé, coupé.
+        assert_eq!(normal.osc_float_h, 67.0);
+        assert_eq!(normal.osc_dock_h, 44.0);
+        assert_eq!(normal.osc_row_y, 8.0);
+        assert_eq!(normal.osc_dock_row_y, 7.0);
+        assert_eq!(normal.menu_bar_h, 28.0);
+        assert_eq!(normal.menu_row_h, 30.0);
+        assert_eq!(normal.osc_top_y(), 68.0);
+        assert_eq!(normal.menu_panel_h(5, 1.0), 42.0 + 5.0 * 30.0);
+        assert_eq!(normal.osc_seek_y(), 43.0);
+        let compact = chrome_density(true);
+        // Deltas du cahier appliqués : haut −4, bas −3,
+        // dockée −6, tout est resserré sauf la rangée
+        // progression (cible tactile/glyphe gardée).
+        assert_eq!(compact.osc_float_h, 60.0);
+        assert_eq!(compact.osc_dock_h, 38.0);
+        assert_eq!(normal.osc_row_y - compact.osc_row_y, 4.0);
+        assert_eq!(normal.osc_pad_bottom - compact.osc_pad_bottom, 3.0);
+        assert_eq!(compact.osc_seek_h, normal.osc_seek_h);
+        assert!(compact.menu_bar_h < normal.menu_bar_h);
+        assert!(compact.menu_bar_font < normal.menu_bar_font);
+        assert!(compact.menu_row_h < normal.menu_row_h);
+        assert!(compact.menu_row_font < normal.menu_row_font);
+        assert!(compact.menu_header_h < normal.menu_header_h);
+        assert!(compact.menu_title_font < normal.menu_title_font);
+        assert_eq!(compact.osc_top_y(), 64.0);
+        assert_eq!(compact.menu_panel_h(5, 1.0), 38.0 + 5.0 * 26.0);
+        assert_eq!(compact.osc_seek_y(), 39.0);
+        // Cohérence interne des deux densités : la rangée
+        // transport (30) tient dans la dockée, la rangée
+        // progression finit exactement à la marge basse,
+        // aucun chevauchement transport/progression.
+        for d in [normal, compact] {
+            assert!(d.osc_dock_row_y + 30.0 <= d.osc_dock_h);
+            assert_eq!(d.osc_seek_y() + d.osc_seek_h + d.osc_pad_bottom,
+                d.osc_float_h);
+            assert!(d.osc_row_y + 30.0 <= d.osc_seek_y(),
+                "transport et progression se touchent");
+            assert!(d.osc_dock_seek_y + d.osc_seek_h <= d.osc_dock_h);
+            // k aberrant assaini, jamais de hauteur inventée.
+            assert_eq!(d.menu_panel_h(0, f32::NAN),
+                18.0 + d.menu_header_h);
+        }
+    }
+
+    #[test]
+    fn garde_ui_chrome_compact_sans_constante_orpheline() {
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        // Propriétés dérivées uniques : toutes les positions
+        // qui dépendaient de 67/44/68/28 en dur passent par
+        // elles, aux mêmes nombres que le modèle pur.
+        for requis in [
+            "property <length> osc-float-h: (root.compact-interface ? 60px : 67px) * root.k;",
+            "property <length> osc-dock-h: (root.compact-interface ? 38px : 44px) * root.k;",
+            "property <length> menu-bar-h: (root.compact-interface ? 24px : 28px) * root.k;",
+            "property <length> osc-top-y: 40px * root.k + root.menu-bar-h;",
+            "height: root.music-mode ? 72px * root.k : root.osc-docked ? root.osc-dock-h : root.osc-float-h;",
+            "root.osc-position == 2 ? root.osc-top-y",
+            "parent.height * 0.9 - root.osc-float-h - self.height - 10px",
+            "parent.height - root.osc-dock-h - self.height - 10px",
+            "root.osc-top-y + root.osc-dock-h + 10px * root.k",
+            "(root.osc-position == 1 ? parent.height - root.osc-dock-h : parent.height * 0.9 - root.osc-float-h)",
+            "y: parent.height * 0.9 - root.osc-float-h;",
+            "height: root.osc-float-h;",
+            "height: root.menu-bar-h;",
+            // MenuPanel reçoit la densité, lignes et en-tête
+            // resserrés, hauteur dérivée jamais recopiée.
+            "in property <bool> compact: false;",
+            "property <length> row-h: (root.compact ? 26px : 30px) * root.k;",
+            "height: min(root.panel-max-height, (root.compact ? 38px : 42px) + root.items.length * root.row-h);",
+            "content-height: root.open ? root.items.length * root.row-h : 0px;",
+            "compact: root.compact-interface;",
+        ] {
+            assert!(ui.contains(requis), "garde UI chrome absente : {requis}");
+        }
+        // Plus aucune constante orpheline de l'ancienne
+        // géométrie dans les positions dépendantes.
+        // (Le −44 de la pilule volume musique et la largeur
+        // 44 du libellé vitesse sont d'autres géométries,
+        // hors densité OSC.)
+        for interdit in ["67px * root.k", "68px * root.k",
+            "osc-docked ? 44px", "height - 44px"] {
+            assert!(!ui.contains(interdit),
+                "constante orpheline encore présente : {interdit}");
+        }
+        // Câblage Rust : géométrie des menus depuis le
+        // modèle pur, plus de 42/30/68 recopiés.
+        for requis in [
+            "pandia_neuf::layout::chrome_density(app.get_compact_interface())",
+            "chrome.menu_panel_h(root_len, k)",
+            "chrome.menu_panel_h(sub_len, k)",
+            "chrome.osc_top_y() * k",
+            "chrome.menu_bar_h * k",
+            "parent_row as f32 * chrome.menu_row_h * k",
+        ] {
+            assert!(main.contains(requis), "câblage chrome absent : {requis}");
+        }
     }
 
     #[test]

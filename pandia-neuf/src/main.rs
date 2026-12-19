@@ -370,9 +370,12 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
     } else {
         (340.0 * k).min(((win_w - 28.0) / 2.0).max(120.0))
     };
+    // Densité chrome (compact OSC/menus) : même modèle pur
+    // que les propriétés Slint, aucune constante recopiée.
+    let chrome = pandia_neuf::layout::chrome_density(app.get_compact_interface());
     let root_len = view.rows.len();
-    let root_h = (42.0 + root_len as f32 * 30.0 * k)
-        .min((win_h - 16.0).max(42.0));
+    let root_h = chrome.menu_panel_h(root_len, k)
+        .min((win_h - 16.0).max(chrome.menu_panel_h(0, k)));
     // Famille : sous la barre. Contextuel : au point du clic
     // droit, borné dans la fenêtre (context_menu.rs).
     let (root_x, root_y) = match (view.context, view.anchor) {
@@ -380,7 +383,7 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
             pandia_neuf::context_menu::clamp_context_position(
                 win_w, win_h, click_x, click_y, panel_w, root_h, 8.0)
         }
-        _ => (12.0 * k, if app.get_has_media() { 68.0 * k } else { 28.0 * k }),
+        _ => (12.0 * k, if app.get_has_media() { chrome.osc_top_y() * k } else { chrome.menu_bar_h * k }),
     };
     app.set_menu_x(root_x);
     app.set_menu_y(root_y);
@@ -401,9 +404,9 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
             // fenêtre est étroite, bornée dans la fenêtre.
             // Le parent est le panneau publié ci-dessus :
             // barre de menus ou point du clic droit.
-            let panel_h = (42.0 + sub_len as f32 * 30.0 * k)
-                .min((win_h - 16.0).max(42.0));
-            let desired_y = root_y + parent_row as f32 * 30.0 * k - scroll_root;
+            let panel_h = chrome.menu_panel_h(sub_len, k)
+                .min((win_h - 16.0).max(chrome.menu_panel_h(0, k)));
+            let desired_y = root_y + parent_row as f32 * chrome.menu_row_h * k - scroll_root;
             let (x, y) = pandia_neuf::menu_nav::cascade_position(
                 win_w, win_h, root_x, panel_w, desired_y,
                 panel_w, panel_h, 8.0);
@@ -5681,7 +5684,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             panel_row(
                                 format!("Interface compacte : {}", if compact {"activée"} else {"coupée"}),
                                 "Interface compacte".into(),
-                                "Resserre les panneaux latéraux : lignes, textes et onglets plus denses".into(),
+                                "Resserre panneaux, barre de contrôle et menus".into(),
                                 if compact { "activée".into() } else { "coupée".into() },
                                 2, true, compact, false, true),
                             panel_row(

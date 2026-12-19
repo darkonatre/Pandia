@@ -85,6 +85,11 @@ component MenuPanel inherits Rectangle {
     in property <bool> animate-position: true;
     in property <int> expanded-index: -1;
     in property <float> k: 1.0;
+    // Interface compacte (cahier §5) : lignes 30 → 26,
+    // en-tête 24 → 20, fontes −1, mêmes nombres que
+    // layout::chrome_density côté Rust.
+    in property <bool> compact: false;
+    property <length> row-h: (root.compact ? 26px : 30px) * root.k;
     in property <duration> controls-dur: 200ms;
     in property <length> panel-max-height: 600px;
     callback hovered(int);
@@ -92,7 +97,7 @@ component MenuPanel inherits Rectangle {
     callback scrolled(float);
     callback activity();
 
-    height: min(root.panel-max-height, 42px + root.items.length * 30px * root.k);
+    height: min(root.panel-max-height, (root.compact ? 38px : 42px) + root.items.length * root.row-h);
     border-radius: 12px;
     background: #171d28f2;
     border-width: 1px;
@@ -113,7 +118,7 @@ component MenuPanel inherits Rectangle {
     // comme les menus natifs).
     changed selected => {
         if (root.open && root.selected >= 0) {
-            let row = 30px * root.k;
+            let row = root.row-h;
             let top = root.selected * row;
             if (top < -flick.content-y) {
                 flick.scroll-to({ x: 0px, y: top }, ScrollBehavior.instant);
@@ -136,14 +141,14 @@ component MenuPanel inherits Rectangle {
     VerticalLayout {
         x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px; spacing: 2px;
         HorizontalLayout {
-            height: 24px; spacing: 6px; alignment: start;
+            height: root.compact ? 20px : 24px; spacing: 6px; alignment: start;
             if root.show-panda: Image {
                 accessible-role: none;
                 source: @image-url("../../rust/assets/panda_transparent.png");
                 width: 22px; height: 22px;
                 image-fit: contain;
             }
-            Text { accessible-role: none; text: root.title; font-size: 13px; font-weight: 700; color: #3b9bff; vertical-alignment: center; }
+            Text { accessible-role: none; text: root.title; font-size: root.compact ? 12px : 13px; font-weight: 700; color: #3b9bff; vertical-alignment: center; }
         }
         flick := Flickable {
             accessible-role: list;
@@ -152,11 +157,11 @@ component MenuPanel inherits Rectangle {
             accessible-delegate-focus: root.selected;
             vertical-stretch: 1;
             interactive: root.open;
-            content-height: root.open ? root.items.length * 30px * root.k : 0px;
+            content-height: root.open ? root.items.length * root.row-h : 0px;
             changed content-y => { root.scrolled(-self.content-y / 1px); }
             VerticalLayout { alignment: start;
                 for item[i] in root.items: Rectangle {
-                    height: 30px * root.k; border-radius: 6px;
+                    height: root.row-h; border-radius: 6px;
                     // Surbrillance de sélection instantanée,
                     // comme les listes natives macOS ; souris
                     // et clavier partagent la même sélection.
@@ -169,7 +174,7 @@ component MenuPanel inherits Rectangle {
                     if !item.separator: Text {
                         accessible-role: none;
                         x: 10px; width: parent.width - 20px; text: item.label;
-                        font-size: 12px * root.k;
+                        font-size: (root.compact ? 11px : 12px) * root.k;
                         color: item.enabled ? white : #8b98ab;
                         vertical-alignment: center; overflow: elide;
                     }
@@ -481,6 +486,20 @@ export component App inherits Window {
     property <length> panel-footer2-h: root.compact-interface ? 28px : 34px;
     property <length> panel-footer-font: root.compact-interface ? 11px : 12px;
     property <length> panel-hover-btn: root.compact-interface ? 24px : 28px;
+    // Densité OSC + menus (layout::chrome_density, cahier
+    // §5/§6) : compact resserre les respirations verticales
+    // (deltas IINA haut −4, bas −3) et les rangées de menu,
+    // glyphes inchangés. Toutes les positions qui dépendaient
+    // de 67/44/68/28 en dur lisent ces propriétés, jamais
+    // une constante recopiée. Normal = historique inchangé.
+    property <length> osc-float-h: (root.compact-interface ? 60px : 67px) * root.k;
+    property <length> osc-dock-h: (root.compact-interface ? 38px : 44px) * root.k;
+    property <length> menu-bar-h: (root.compact-interface ? 24px : 28px) * root.k;
+    property <length> osc-top-y: 40px * root.k + root.menu-bar-h;
+    property <length> osc-row-y: (root.compact-interface ? 4px : 8px) * root.k;
+    property <length> osc-dock-row-y: (root.compact-interface ? 4px : 7px) * root.k;
+    property <length> osc-seek-y: root.osc-float-h - (root.compact-interface ? 21px : 24px) * root.k;
+    property <length> osc-dock-seek-y: (root.compact-interface ? 11px : 14px) * root.k;
     // Marges du panneau : liste musique dépliée un peu
     // plus serrée qu'en sidebar, compact resserre les deux.
     property <length> panel-pad-x: root.music-expanded
@@ -1638,9 +1657,9 @@ export component App inherits Window {
             visible: !root.music-mode;
             x: 16px;
             width: parent.width - 32px;
-            y: root.osc-position == 1 ? parent.height - 44px * root.k - self.height - 10px
+            y: root.osc-position == 1 ? parent.height - root.osc-dock-h - self.height - 10px
                 : root.osc-position == 2 ? parent.height - self.height - 16px
-                : parent.height * 0.9 - 67px * root.k - self.height - 10px;
+                : parent.height * 0.9 - root.osc-float-h - self.height - 10px;
             height: root.music-subtitle == "" ? 26px : 46px;
             animate height { duration: root.controls-dur; easing: ease-in-out; }
             border-radius: 10px;
@@ -1777,9 +1796,9 @@ export component App inherits Window {
         width: root.osc-w;
         // Musique : zone basse 72 pleine largeur collée au
         // bas, pochette/panda au-dessus (cahier §8).
-        height: root.music-mode ? 72px * root.k : root.osc-docked ? 44px * root.k : 67px * root.k;
+        height: root.music-mode ? 72px * root.k : root.osc-docked ? root.osc-dock-h : root.osc-float-h;
         x: root.music-mode ? 0px : root.video-zone-x + (root.video-zone-w - self.width) / 2;
-        y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? 68px * root.k : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;
+        y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;
         border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;
         background: root.music-mode || root.osc-docked ? #10141cf2 : #10141cc7;
         border-width: 1px;
@@ -1802,7 +1821,7 @@ export component App inherits Window {
             x: root.osc-docked ? 12px * root.k
                 : root.music-mode ? (parent.width - 120px * root.k) / 2
                 : (parent.width - 108px * root.k) / 2;
-            y: root.music-mode ? 4px * root.k : root.osc-docked ? 7px * root.k : 8px * root.k;
+            y: root.music-mode ? 4px * root.k : root.osc-docked ? root.osc-dock-row-y : root.osc-row-y;
             width: 120px * root.k;
             height: root.music-mode ? 28px * root.k : 30px * root.k;
             opacity: root.music-controls-shown ? 1 : 0;
@@ -2065,7 +2084,7 @@ export component App inherits Window {
             accessible-role: none;
             visible: root.osc-labels-shown;
             x: root.osc-docked ? 140px * root.k : 12px * root.k;
-            y: root.osc-docked ? 14px * root.k : parent.height - 24px * root.k;
+            y: root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
             width: 46px * root.k;
             height: 16px * root.k;
             opacity: root.osc-labels-shown ? 1 : 0;
@@ -2086,7 +2105,7 @@ export component App inherits Window {
             // mêmes constantes côté Rust pour la bulle
             // seek. Jamais négative.
             x: root.osc-docked ? (root.osc-labels-shown ? 194px : 140px) * root.k : 66px * root.k;
-            y: root.osc-docked ? 14px * root.k : parent.height - 24px * root.k;
+            y: root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
             width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 480px : root.osc-tools-shown ? 364px : root.osc-labels-shown ? 260px : 152px) * root.k) : parent.width - 132px * root.k;
             height: 16px * root.k;
             Rectangle {
@@ -2216,7 +2235,7 @@ export component App inherits Window {
         Rectangle {
             visible: root.osc-labels-shown;
             x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 278px : root.osc-tools-shown ? 162px : 58px) * root.k : parent.width - 58px * root.k;
-            y: root.osc-docked ? 14px * root.k : parent.height - 24px * root.k;
+            y: root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
             width: 46px * root.k;
             height: 16px * root.k;
             opacity: root.osc-labels-shown ? 1 : 0;
@@ -2254,7 +2273,7 @@ export component App inherits Window {
         Rectangle {
             visible: root.osc-volume-shown;
             x: root.music-mode ? 8px * root.k : root.osc-docked ? parent.width - 224px * root.k : 12px * root.k;
-            y: root.music-mode ? -44px * root.k : root.osc-docked ? 7px * root.k : 8px * root.k;
+            y: root.music-mode ? -44px * root.k : root.osc-docked ? root.osc-dock-row-y : root.osc-row-y;
             width: root.music-mode ? 184px * root.k : 108px * root.k;
             height: root.music-mode ? 36px * root.k : 30px * root.k;
             border-radius: root.music-mode ? 18px * root.k : 0px;
@@ -2383,7 +2402,7 @@ export component App inherits Window {
         HorizontalLayout {
             visible: root.osc-tools-shown;
             x: parent.width - 108px * root.k;
-            y: root.osc-docked ? 7px * root.k : 8px * root.k;
+            y: root.osc-docked ? root.osc-dock-row-y : root.osc-row-y;
             width: 96px * root.k;
             height: 30px * root.k;
             opacity: root.osc-tools-shown ? 1 : 0;
@@ -2507,8 +2526,8 @@ export component App inherits Window {
         height: (root.seek-hover-chapter == "" ? 34px : 50px) * root.k;
         x: root.seek-hover-x;
         y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - 72px * root.k - self.height - 10px * root.k
-            : root.osc-position == 2 ? 68px * root.k + 44px * root.k + 10px * root.k
-            : (root.osc-position == 1 ? parent.height - 44px * root.k : parent.height * 0.9 - 67px * root.k) - self.height - 10px * root.k;
+            : root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k
+            : (root.osc-position == 1 ? parent.height - root.osc-dock-h : parent.height * 0.9 - root.osc-float-h) - self.height - 10px * root.k;
         border-radius: 10px * root.k;
         background: #10141ce6;
         border-width: 1px;
@@ -2550,9 +2569,9 @@ export component App inherits Window {
     // donc aucun overlay ici (leçon overlay invisible).
     if root.has-media && !root.osc-visible && !root.osc-docked && !root.music-mode: TouchArea {
         x: (parent.width - min(460px * root.k, parent.width - 32px)) / 2;
-        y: parent.height * 0.9 - 67px * root.k;
+        y: parent.height * 0.9 - root.osc-float-h;
         width: min(460px * root.k, parent.width - 32px);
-        height: 67px * root.k;
+        height: root.osc-float-h;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down
                 && event.button == PointerEventButton.right) {
@@ -2584,7 +2603,7 @@ export component App inherits Window {
         x: (parent.width - self.width) / 2;
         // Dockée haute : sous la barre permanente, pas sur
         // le titre/menus/transport.
-        y: root.osc-position == 2 ? 122px * root.k : 48px * root.k;
+        y: root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k : 48px * root.k;
         width: min(parent.width - 64px, 560px * root.k);
         height: (max(44px, root.osd-text-size * 2.4px) + (root.osd-bar-shown ? 14px : 0px)) * root.k;
         border-radius: 16px * root.k;
@@ -2647,7 +2666,7 @@ export component App inherits Window {
         width: min(parent.width - 32px, fs-label.preferred-width + 24px * root.k);
         height: 28px * root.k;
         x: root.video-zone-x + root.video-zone-w - self.width - 16px * root.k;
-        y: root.osc-position == 2 ? 122px * root.k : 76px * root.k;
+        y: root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k : root.osc-top-y + 8px * root.k;
         border-radius: 14px * root.k;
         background: #10141cc7;
         border-width: 1px;
@@ -3762,7 +3781,7 @@ export component App inherits Window {
         accessible-label: "Menu";
         opacity: root.osc-visible || !root.has-media || root.osc-position == 2 ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
-        x: 0; y: root.has-media ? 40px * root.k : 0px; width: parent.width; height: 28px * root.k;
+        x: 0; y: root.has-media ? 40px * root.k : 0px; width: parent.width; height: root.menu-bar-h;
         background: #10141c99;
         HorizontalLayout {
             x: root.music-mode ? 4px : 12px * root.k;
@@ -3784,7 +3803,7 @@ export component App inherits Window {
                               "Aud", "S.-t", "Plug", "Fen", "Aide"][i]
                            : fam;
                        width: parent.width;
-                       font-size: root.music-mode ? 10px : 12px * root.k; color: white;
+                       font-size: root.music-mode ? 10px : (root.compact-interface ? 11px : 12px) * root.k; color: white;
                        horizontal-alignment: center; vertical-alignment: center;
                        overflow: elide; }
                 fam-touch := TouchArea {
@@ -3836,6 +3855,7 @@ export component App inherits Window {
         expanded-index: root.menu-sub-open ? root.menu-selected : -1;
         animate-position: !root.menu-context;
         k: root.k;
+        compact: root.compact-interface;
         controls-dur: root.controls-dur;
         hovered(i) => { root.menu-hover(0, i); }
         clicked-item(i) => { root.menu-item(0, i); }
@@ -3854,6 +3874,7 @@ export component App inherits Window {
         shown: root.menu-shown;
         expanded-index: -1;
         k: root.k;
+        compact: root.compact-interface;
         controls-dur: root.controls-dur;
         hovered(i) => { root.menu-hover(1, i); }
         clicked-item(i) => { root.menu-item(1, i); }

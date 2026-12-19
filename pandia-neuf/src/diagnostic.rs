@@ -15,6 +15,9 @@ pub struct Facts {
     pub arch: String,
     /// `None` = indéterminable (hors Windows, exe illisible).
     pub installed_copy: Option<bool>,
+    /// Code d'origine des données : "portable", "profile" ou
+    /// "override" (liste blanche ici, jamais un chemin).
+    pub data_mode: Option<String>,
     /// `None` = emprunt indisponible, pas « absent ».
     pub engine_loaded: Option<bool>,
     /// Valeur brute `hwdec-current` de libmpv, assainie ici.
@@ -86,6 +89,10 @@ pub fn report(facts: &Facts, lang_en: bool) -> String {
     let arch = clean(&facts.arch).unwrap_or_else(|| "?".into());
     let hwdec = facts.hwdec_current.as_deref().and_then(clean_hwdec);
     let metrics = clean_metrics(&facts.metrics_line);
+    let data_mode = facts.data_mode.as_deref().and_then(|m| match m {
+        "portable" | "profile" | "override" => Some(m),
+        _ => None,
+    });
     if lang_en {
         let installed = match facts.installed_copy {
             Some(true) => "installed copy",
@@ -96,10 +103,17 @@ pub fn report(facts: &Facts, lang_en: bool) -> String {
         let hwdec = hwdec.as_deref().unwrap_or("unknown");
         let media = match facts.media_open { Some(true) => "yes", Some(false) => "no", None => "unknown" };
         let metrics = metrics.as_deref().unwrap_or("n/a");
+        let data = match data_mode {
+            Some("portable") => "portable (beside the executable)",
+            Some("profile") => "user profile",
+            Some("override") => "explicit override",
+            _ => "unknown",
+        };
         format!(
             "Pandia {version} diagnostic\n\
              System: {os} ({arch})\n\
              Copy: {installed}\n\
+             Data: {data}\n\
              libmpv engine: {engine}\n\
              Hardware decoding (hwdec-current): {hwdec}\n\
              Media open: {media}\n\
@@ -116,10 +130,17 @@ pub fn report(facts: &Facts, lang_en: bool) -> String {
         let hwdec = hwdec.as_deref().unwrap_or("inconnu");
         let media = match facts.media_open { Some(true) => "oui", Some(false) => "non", None => "inconnu" };
         let metrics = metrics.as_deref().unwrap_or("n/d");
+        let data = match data_mode {
+            Some("portable") => "portables (à côté de l'exécutable)",
+            Some("profile") => "profil utilisateur",
+            Some("override") => "surcharge explicite",
+            _ => "inconnu",
+        };
         format!(
             "Diagnostic Pandia {version}\n\
              Système : {os} ({arch})\n\
              Copie : {installed}\n\
+             Données : {data}\n\
              Moteur libmpv : {engine}\n\
              Décodage matériel (hwdec-current) : {hwdec}\n\
              Média ouvert : {media}\n\
@@ -139,6 +160,7 @@ mod tests {
             os: "windows".into(),
             arch: "x86_64".into(),
             installed_copy: Some(true),
+            data_mode: Some("portable".into()),
             engine_loaded: Some(true),
             hwdec_current: Some("d3d11va".into()),
             media_open: Some(true),
@@ -152,6 +174,7 @@ mod tests {
         assert!(r.contains("Diagnostic Pandia 0.1.0"));
         assert!(r.contains("windows (x86_64)"));
         assert!(r.contains("copie installée"));
+        assert!(r.contains("Données : portables"));
         assert!(r.contains("Moteur libmpv : chargé"));
         assert!(r.contains("d3d11va"));
         assert!(r.contains("Média ouvert : oui"));
@@ -194,7 +217,7 @@ mod tests {
         assert!(r.contains("Diagnostic Pandia ?"));
         assert!(r.contains("Copie : inconnu"));
         assert!(!r.contains("no\ninjecte"));
-        assert_eq!(r.lines().count(), 8);
+        assert_eq!(r.lines().count(), 9);
     }
     #[test]
     fn hwdec_hors_liste_devient_autre_sans_fuite() {

@@ -42,20 +42,124 @@ fn unesc(s: &str) -> String {
     out
 }
 
+/// Origine du dossier de données, pour le diagnostic support
+/// (jamais le chemin lui-même dans un rapport copiable).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataMode {
+    /// `PANDIA_NEUF_DATA` explicite (tests/support).
+    Override,
+    /// Marqueur `portable.txt` valide à côté de l'exécutable :
+    /// données dans `PandiaNeufData` à côté de l'exécutable
+    /// (clé USB / autre PC, rien dans le profil Windows).
+    Portable,
+    /// Profil utilisateur habituel.
+    Profile,
+}
+
+pub const PORTABLE_MARKER: &str = "portable.txt";
+pub const PORTABLE_DATA_DIR: &str = "PandiaNeufData";
+/// Contenu exigé du marqueur (première ligne, casse libre) :
+/// un fichier vide ou accidentel ne bascule jamais les données.
+pub const PORTABLE_MARKER_TEXT: &str = "Pandia portable";
+
+/// Valide le contenu du marqueur portable (pur, testable).
+pub fn portable_marker_valid(content: &str) -> bool {
+    content
+        .lines()
+        .next()
+        .map(|l| l.trim().eq_ignore_ascii_case(PORTABLE_MARKER_TEXT))
+        .unwrap_or(false)
+}
+
+/// Résolution pure du dossier de données. Priorité :
+/// surcharge explicite non vide > portable > profil.
+/// Une surcharge vide/blanche est ignorée (jamais un chemin
+/// relatif accidentel dans le dossier courant).
+pub fn resolve_data_dir(
+    override_dir: Option<&str>,
+    exe_dir: Option<&Path>,
+    portable_marker_ok: bool,
+    appdata: Option<&str>,
+    home: Option<&str>,
+) -> (PathBuf, DataMode) {
+    if let Some(x) = override_dir.map(str::trim).filter(|x| !x.is_empty()) {
+        return (PathBuf::from(x), DataMode::Override);
+    }
+    if portable_marker_ok {
+        if let Some(dir) = exe_dir {
+            return (dir.join(PORTABLE_DATA_DIR), DataMode::Portable);
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = appdata.map(str::trim).filter(|x| !x.is_empty()) {
+            return (PathBuf::from(appdata).join("PandiaNeuf"), DataMode::Profile);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = appdata;
+    let home = home.map(str::trim).filter(|x| !x.is_empty()).unwrap_or(".");
+    (
+        PathBuf::from(home).join(".local/share/pandia-neuf"),
+        DataMode::Profile,
+    )
+}
+
 impl Settings {
+    /// Dossier de données + origine. Le marqueur portable est
+    /// relu à chaque appel (fichier régulier seulement, lecture
+    /// bornée) : créer/retirer `portable.txt` puis relancer
+    /// suffit, aucune migration silencieuse des anciennes
+    /// données n'est faite.
+    pub fn data_dir_and_mode() -> (PathBuf, DataMode) {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf));
+        let marker_ok = exe_dir.as_deref().is_some_and(|dir| {
+            let marker = dir.join(PORTABLE_MARKER);
+            // Fichier régulier, jamais un lien (reparse refusé
+            // comme dans le packaging), lecture bornée à
+            // 256 octets : un marqueur géant ne charge rien.
+            std::fs::symlink_metadata(&marker)
+                .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
+                && std::fs::File::open(&marker)
+                    .and_then(|f| {
+                        use std::io::Read;
+                        let mut bytes = Vec::new();
+                        f.take(256).read_to_end(&mut bytes).map(|_| bytes)
+                    })
+                    .map(|bytes| {
+                        portable_marker_valid(&String::from_utf8_lossy(&bytes))
+                    })
+                    .unwrap_or(false)
+        });
+        resolve_data_dir(
+            std::env::var("PANDIA_NEUF_DATA").ok().as_deref(),
+            exe_dir.as_deref(),
+            marker_ok,
+            std::env::var("APPDATA").ok().as_deref(),
+            std::env::var("HOME").ok().as_deref(),
+        )
+    }
+
+    /// Le dossier de données est-il créable et inscriptible ?
+    /// Sonde bornée par processus, retirée aussitôt. Sert à
+    /// annoncer un mode portable non inscriptible au lieu de
+    /// perdre les réglages en silence (jamais de repli profil
+    /// silencieux après un choix portable explicite).
+    pub fn data_dir_writable(dir: &Path) -> bool {
+        if std::fs::create_dir_all(dir).is_err() {
+            return false;
+        }
+        let probe = dir.join(format!(".pandia-write-probe-{}", std::process::id()));
+        let ok = std::fs::write(&probe, b"ok").is_ok();
+        let _ = std::fs::remove_file(&probe);
+        ok
+    }
+
     pub fn data_dir() -> PathBuf {
         // Identité séparée : jamais le dossier de l'ancien.
-        if let Ok(x) = std::env::var("PANDIA_NEUF_DATA") {
-            return PathBuf::from(x);
-        }
-        #[cfg(windows)]
-        {
-            if let Ok(appdata) = std::env::var("APPDATA") {
-                return PathBuf::from(appdata).join("PandiaNeuf");
-            }
-        }
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-        PathBuf::from(home).join(".local/share/pandia-neuf")
+        Self::data_dir_and_mode().0
     }
 
     fn serialize(&self) -> String {
@@ -116,6 +220,40 @@ mod tests {
         assert!(!path.with_extension("tmp").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn portable_prioritaire_sur_profil_mais_pas_sur_surcharge() {
+        let exe = Path::new("/cle/Pandia");
+        let (dir, mode) = resolve_data_dir(None, Some(exe), true, Some("/appdata"), Some("/home/u"));
+        assert_eq!(mode, DataMode::Portable);
+        assert_eq!(dir, exe.join(PORTABLE_DATA_DIR));
+        let (dir, mode) =
+            resolve_data_dir(Some(" /tmp/x "), Some(exe), true, None, None);
+        assert_eq!((dir, mode), (PathBuf::from("/tmp/x"), DataMode::Override));
+    }
+
+    #[test]
+    fn surcharge_vide_et_marqueur_invalide_retombent_profil() {
+        let exe = Path::new("/cle/Pandia");
+        let (_, mode) = resolve_data_dir(Some("  "), Some(exe), false, None, Some("/home/u"));
+        assert_eq!(mode, DataMode::Profile);
+        assert!(portable_marker_valid("Pandia portable\n"));
+        assert!(portable_marker_valid("  pandia PORTABLE  \r\nsuite"));
+        assert!(!portable_marker_valid(""));
+        assert!(!portable_marker_valid("portable"));
+        assert!(!portable_marker_valid("\nPandia portable"));
+    }
+
+    #[test]
+    fn sonde_ecriture_dossier_donnees() {
+        let dir = std::env::temp_dir().join("pandia-neuf-test-writable");
+        assert!(Settings::data_dir_writable(&dir));
+        assert!(!dir.join(format!(".pandia-write-probe-{}", std::process::id())).exists());
+        let file = dir.join("pas-un-dossier");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(!Settings::data_dir_writable(&file.join("sous")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn corruption_recuperee() {
         let s = Settings::parse("nimporte quoi\nvolume=9999\n");

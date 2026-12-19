@@ -59,6 +59,20 @@ paquet et installation depuis le paquet restent à prouver.
   dossier d'installation pour les raccourcis et associations.
   `panda.png` optionnel est copié s'il est présent.
 
+## Mode portable (clé USB / autre PC)
+
+Avant le premier lancement, créer à côté de `PandiaNeuf.exe`
+un fichier `portable.txt` dont la première ligne est
+`Pandia portable`. Réglages, historique et journaux iront
+alors dans `PandiaNeufData` à côté de l'exécutable, rien
+dans le profil Windows. Sans ce marqueur valide (un fichier
+vide ne suffit pas), les données restent dans
+`%APPDATA%\PandiaNeuf`. Aucune migration automatique :
+créer ou retirer le marqueur puis relancer change
+d'emplacement, les anciennes données restent où elles sont.
+Le diagnostic copiable (Aide) dit « Données : portables »
+sans jamais inclure le chemin.
+
 ## Installer
 
 ```powershell

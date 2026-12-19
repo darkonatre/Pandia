@@ -2752,6 +2752,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_notice(format!("{existing} · {notice}").into());
         }
     }
+    // Données non inscriptibles (portable sur support protégé,
+    // profil verrouillé) : dit franchement, aucun repli
+    // silencieux vers un autre emplacement.
+    {
+        let (data_dir, data_mode) = Settings::data_dir_and_mode();
+        if !Settings::data_dir_writable(&data_dir) {
+            let notice = match data_mode {
+                pandia_neuf::settings::DataMode::Portable =>
+                    "Mode portable : dossier de données non inscriptible, réglages et historique ne seront pas conservés",
+                _ =>
+                    "Dossier de données non inscriptible : réglages et historique ne seront pas conservés",
+            };
+            let existing = app.get_notice().to_string();
+            if existing.is_empty() {
+                app.set_notice(notice.into());
+            } else {
+                app.set_notice(format!("{existing} · {notice}").into());
+            }
+        }
+    }
     { // Utilitaires au démarrage + vérification bibliothèque.
         // Valeurs extraites puis emprunt relâché avant toute
         // E/S et tout appel interface (anti-réentrance).
@@ -6321,6 +6341,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 os: std::env::consts::OS.into(),
                                 arch: std::env::consts::ARCH.into(),
                                 installed_copy,
+                                data_mode: Some(match Settings::data_dir_and_mode().1 {
+                                    pandia_neuf::settings::DataMode::Portable => "portable",
+                                    pandia_neuf::settings::DataMode::Profile => "profile",
+                                    pandia_neuf::settings::DataMode::Override => "override",
+                                }.into()),
                                 engine_loaded,
                                 hwdec_current,
                                 media_open: state.try_borrow().ok().map(|st| st.has_media),

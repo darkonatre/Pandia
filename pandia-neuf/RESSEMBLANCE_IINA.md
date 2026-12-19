@@ -1061,3 +1061,18 @@ lecture :
   moitié, soit musique/mini 73, visuel 69, total ≈ 78,3,
   annoncé **≈ 78 %** par prudence. Distribuable suivi
   séparément : environ 69 %, inchangé.
+- 19 déc. 2026 soir, compact musique + pilule OSD
+  locale (zone basse 72 → 65 deltas −4/−3, marge basse
+  13 → 10, contrôles/textes inchangés, pilule OSD
+  44 → 38 défaut et 58 → 49 avec barre, texte choisi
+  gardé, propriétés dérivées uniques, normal inchangé ;
+  gap titre→seek 5 et preuve écran restent) : **≈ 78 %**,
+  arrondi prudent inchangé. Recalcul sans gonfler,
+  catégories précédentes (visuel 69, menus 87,5,
+  fonctions 95,375, animations 82, sidebars/réglages
+  75,25, musique/mini 73, lancement 58 ; total ≈ 78,3) :
+  gain plein estimé visuel +1 et musique/mini +2, non
+  prouvé PC compté à moitié, soit visuel 69,5,
+  musique/mini 74, total ≈ 78,5, annoncé **≈ 78 %** par
+  prudence. Distribuable suivi séparément : environ
+  69 %, inchangé (morceau ressemblance).

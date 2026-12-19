@@ -11514,7 +11514,7 @@ mod tests {
             // Zone basse 72 façon IINA : titre/artiste au
             // repos, contrôles au survol, pilule volume
             // rayon 18, bascules playlist/pochette/retour.
-            "height: root.music-mode ? 72px * root.k",
+            "height: root.music-mode ? root.music-bottom-h",
             "property <bool> music-controls-shown:",
             "opacity: root.music-mode && !root.music-controls-shown ? 1 : 0;",
             "border-radius: root.music-mode ? 18px * root.k : 0px;",

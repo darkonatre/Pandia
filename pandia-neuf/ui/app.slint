@@ -531,6 +531,13 @@ export component App inherits Window {
     property <length> osc-dock-row-y: (root.compact-interface ? 4px : 7px) * root.k;
     property <length> osc-seek-y: root.osc-float-h - (root.compact-interface ? 21px : 24px) * root.k;
     property <length> osc-dock-seek-y: (root.compact-interface ? 11px : 14px) * root.k;
+    // Zone basse musique + pilule OSD (même modèle pur) :
+    // compact −7 sur la zone (72 → 65, pochette révélée
+    // d'autant, progression déjà à osc-seek-y compact) et
+    // respiration OSD resserrée sans toucher à la taille
+    // de texte choisie. Normal = historique inchangé.
+    property <length> music-bottom-h: (root.compact-interface ? 65px : 72px) * root.k;
+    property <length> osd-pill-h: (max(root.compact-interface ? 38px : 44px, root.osd-text-size * (root.compact-interface ? 2.0px : 2.4px)) + (root.osd-bar-shown ? (root.compact-interface ? 11px : 14px) : 0px)) * root.k;
     // Marges du panneau : liste musique dépliée un peu
     // plus serrée qu'en sidebar, compact resserre les deux.
     property <length> panel-pad-x: root.music-expanded
@@ -695,7 +702,7 @@ export component App inherits Window {
     property <bool> volume-dragging: false;
     // Drag volume en cours (même immobile, bouton tenu) :
     // la barre reste éveillée jusqu'au relâchement.
-    // En musique la zone basse 72 est permanente (titre au
+    // En musique la zone basse 72/65 est permanente (titre au
     // repos) : seuls les contrôles dedans suivent le survol.
     property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging || root.music-mode;
     // Largeur réelle de la barre (dockée resserrée sidebar
@@ -1698,13 +1705,13 @@ export component App inherits Window {
             height: self.width;
             x: (parent.width - self.width) / 2;
             // Musique : panda centré dans la zone pochette,
-            // au-dessus de la zone basse 72 (cahier §8).
-            y: root.music-mode ? ((root.music-expanded ? 300px * root.k : parent.height) - 72px * root.k - self.height) / 2
+            // au-dessus de la zone basse 72/65 (cahier §8).
+            y: root.music-mode ? ((root.music-expanded ? 300px * root.k : parent.height) - root.music-bottom-h - self.height) / 2
                 : (parent.height - self.height) / 2 - 40px * root.k;
             image-fit: contain;
         }
         Rectangle {
-            // En musique le titre vit dans la zone basse 72,
+            // En musique le titre vit dans la zone basse 72/65,
             // pas dans ce bloc (grande fenêtre audio seule).
             visible: !root.music-mode;
             x: 16px;
@@ -1865,9 +1872,9 @@ export component App inherits Window {
         accessible-role: groupbox;
         accessible-label: root.lang-en ? "Playback controls" : "Contrôles de lecture";
         width: root.osc-w;
-        // Musique : zone basse 72 pleine largeur collée au
+        // Musique : zone basse 72/65 pleine largeur collée au
         // bas, pochette/panda au-dessus (cahier §8).
-        height: root.music-mode ? 72px * root.k : root.osc-docked ? root.osc-dock-h : root.osc-float-h;
+        height: root.music-mode ? root.music-bottom-h : root.osc-docked ? root.osc-dock-h : root.osc-float-h;
         x: root.music-mode ? 0px : root.video-zone-x + (root.video-zone-w - self.width) / 2;
         y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : parent.height * 0.9 - self.height;
         border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;
@@ -2596,7 +2603,7 @@ export component App inherits Window {
         width: root.seek-hover-width;
         height: (root.seek-hover-chapter == "" ? 34px : 50px) * root.k;
         x: root.seek-hover-x;
-        y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - 72px * root.k - self.height - 10px * root.k
+        y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - root.music-bottom-h - self.height - 10px * root.k
             : root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k
             : (root.osc-position == 1 ? parent.height - root.osc-dock-h : parent.height * 0.9 - root.osc-float-h) - self.height - 10px * root.k;
         border-radius: 10px * root.k;
@@ -2677,7 +2684,7 @@ export component App inherits Window {
         y: root.osd-y;
         animate y { duration: root.controls-dur; easing: ease-in-out; }
         width: min(parent.width - 64px, 560px * root.k);
-        height: (max(44px, root.osd-text-size * 2.4px) + (root.osd-bar-shown ? 14px : 0px)) * root.k;
+        height: root.osd-pill-h;
         border-radius: 16px * root.k;
         background: #10141cc7;
         Text {
@@ -5012,7 +5019,7 @@ export component App inherits Window {
         y: root.osd-y;
         animate y { duration: root.controls-dur; easing: ease-in-out; }
         width: min(parent.width - 64px, 560px * root.k);
-        height: (max(44px, root.osd-text-size * 2.4px) + (root.osd-bar-shown ? 14px : 0px)) * root.k;
+        height: root.osd-pill-h;
         border-radius: 16px * root.k;
         background: #10141ce8;
         Text {

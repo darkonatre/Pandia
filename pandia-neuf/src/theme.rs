@@ -335,7 +335,7 @@ mod tests {
             "width: root.osc-w;",
             // Dockée rangée unique 44, flottante deux
             // rangées 67 inchangées.
-            "height: root.music-mode ? 72px * root.k : root.osc-docked ? root.osc-dock-h : root.osc-float-h;",
+            "height: root.music-mode ? root.music-bottom-h : root.osc-docked ? root.osc-dock-h : root.osc-float-h;",
             // Rangée unique dockée, ordre IINA : transport
             // à gauche, temps, piste 194, durée, volume,
             // outils collés à droite ; flottante aux
@@ -362,7 +362,7 @@ mod tests {
             // Bulle seek : sous la barre dockée haute,
             // au-dessus de la dockée basse/flottante.
             "opacity: root.has-media && root.osc-shown && root.seek-hover-visible",
-            "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - 72px * root.k - self.height - 10px * root.k",
+            "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - root.music-bottom-h - self.height - 10px * root.k",
             ": root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k",
             ": (root.osc-position == 1 ? parent.height - root.osc-dock-h : parent.height * 0.9 - root.osc-float-h) - self.height - 10px * root.k;",
             // Overlay OSC masqué : flottante seulement, en

@@ -164,6 +164,19 @@ pub struct ChromeDensity {
     pub menu_header_h: f32,
     /// Fonte du titre d'un panneau de menu.
     pub menu_title_font: f32,
+    /// Hauteur de la zone basse musique (cahier §8 : 72
+    /// normal ; compact −7 = deltas haut −4 / bas −3, la
+    /// rangée progression suit déjà `osc_seek_y`).
+    pub music_bottom_h: f32,
+    /// Hauteur minimale de la pilule OSD (cahier §9).
+    pub osd_pill_min_h: f32,
+    /// Facteur hauteur/texte de la pilule OSD : la taille
+    /// de texte choisie par l'utilisateur ne change pas,
+    /// seule la respiration verticale se resserre.
+    pub osd_pill_text_factor: f32,
+    /// Hauteur ajoutée à la pilule quand la barre de
+    /// progression OSD est montrée.
+    pub osd_bar_extra_h: f32,
 }
 
 pub fn chrome_density(compact: bool) -> ChromeDensity {
@@ -182,6 +195,10 @@ pub fn chrome_density(compact: bool) -> ChromeDensity {
             menu_row_font: 11.0,
             menu_header_h: 20.0,
             menu_title_font: 12.0,
+            music_bottom_h: 65.0,
+            osd_pill_min_h: 38.0,
+            osd_pill_text_factor: 2.0,
+            osd_bar_extra_h: 11.0,
         }
     } else {
         ChromeDensity {
@@ -198,6 +215,10 @@ pub fn chrome_density(compact: bool) -> ChromeDensity {
             menu_row_font: 12.0,
             menu_header_h: 24.0,
             menu_title_font: 13.0,
+            music_bottom_h: 72.0,
+            osd_pill_min_h: 44.0,
+            osd_pill_text_factor: 2.4,
+            osd_bar_extra_h: 14.0,
         }
     }
 }
@@ -221,6 +242,26 @@ impl ChromeDensity {
     /// hauteur − marge basse − rangée, jamais recopié.
     pub fn osc_seek_y(&self) -> f32 {
         self.osc_float_h - self.osc_pad_bottom - self.osc_seek_h
+    }
+
+    /// Hauteur de la pilule OSD pour une taille de texte
+    /// (réglage 10–24, assaini) : même formule que la
+    /// propriété `osd-pill-h` en Slint, jamais recopiée.
+    pub fn osd_pill_h(&self, text_size: f32, bar_shown: bool) -> f32 {
+        let text = if text_size.is_finite() {
+            text_size.clamp(10.0, 24.0)
+        } else {
+            14.0
+        };
+        (text * self.osd_pill_text_factor).max(self.osd_pill_min_h)
+            + if bar_shown { self.osd_bar_extra_h } else { 0.0 }
+    }
+
+    /// Marge sous la rangée progression dans la zone
+    /// basse musique : 13 normal, 10 compact (delta bas
+    /// −3 du cahier), jamais négative.
+    pub fn music_bottom_pad(&self) -> f32 {
+        (self.music_bottom_h - self.osc_seek_y() - self.osc_seek_h).max(0.0)
     }
 }
 
@@ -877,6 +918,10 @@ mod tests {
         assert_eq!(normal.osc_top_y(), 68.0);
         assert_eq!(normal.menu_panel_h(5, 1.0), 42.0 + 5.0 * 30.0);
         assert_eq!(normal.osc_seek_y(), 43.0);
+        assert_eq!(normal.music_bottom_h, 72.0);
+        assert_eq!(normal.music_bottom_pad(), 13.0);
+        assert_eq!(normal.osd_pill_h(14.0, false), 44.0);
+        assert_eq!(normal.osd_pill_h(14.0, true), 58.0);
         let compact = chrome_density(true);
         // Deltas du cahier appliqués : haut −4, bas −3,
         // dockée −6, tout est resserré sauf la rangée
@@ -895,6 +940,19 @@ mod tests {
         assert_eq!(compact.osc_top_y(), 64.0);
         assert_eq!(compact.menu_panel_h(5, 1.0), 38.0 + 5.0 * 26.0);
         assert_eq!(compact.osc_seek_y(), 39.0);
+        // Zone basse musique et pilule OSD resserrées :
+        // −7 (deltas −4/−3), marge basse 13 → 10, pilule
+        // défaut 44 → 38 (58 → 49 avec barre), texte choisi
+        // gardé aux extrêmes du réglage.
+        assert_eq!(compact.music_bottom_h, 65.0);
+        assert_eq!(normal.music_bottom_h - compact.music_bottom_h, 7.0);
+        assert_eq!(compact.music_bottom_pad(), 10.0);
+        assert_eq!(compact.osd_pill_h(14.0, false), 38.0);
+        assert_eq!(compact.osd_pill_h(14.0, true), 49.0);
+        assert_eq!(compact.osd_pill_h(24.0, true), 59.0);
+        assert_eq!(normal.osd_pill_h(24.0, true), 24.0 * 2.4 + 14.0);
+        assert_eq!(compact.osd_pill_h(f32::NAN, false), 38.0);
+        assert_eq!(compact.osd_pill_h(99.0, false), 48.0);
         // Cohérence interne des deux densités : la rangée
         // transport (30) tient dans la dockée, la rangée
         // progression finit exactement à la marge basse,
@@ -924,7 +982,10 @@ mod tests {
             "property <length> osc-dock-h: (root.compact-interface ? 38px : 44px) * root.k;",
             "property <length> menu-bar-h: (root.compact-interface ? 24px : 28px) * root.k;",
             "property <length> osc-top-y: 40px * root.k + root.menu-bar-h;",
-            "height: root.music-mode ? 72px * root.k : root.osc-docked ? root.osc-dock-h : root.osc-float-h;",
+            "property <length> music-bottom-h: (root.compact-interface ? 65px : 72px) * root.k;",
+            "height: root.music-mode ? root.music-bottom-h : root.osc-docked ? root.osc-dock-h : root.osc-float-h;",
+            "property <length> osd-pill-h: (max(root.compact-interface ? 38px : 44px, root.osd-text-size * (root.compact-interface ? 2.0px : 2.4px)) + (root.osd-bar-shown ? (root.compact-interface ? 11px : 14px) : 0px)) * root.k;",
+            "height: root.osd-pill-h;",
             "root.osc-position == 2 ? root.osc-top-y",
             "parent.height * 0.9 - root.osc-float-h - self.height - 10px",
             "parent.height - root.osc-dock-h - self.height - 10px",
@@ -949,10 +1010,17 @@ mod tests {
         // 44 du libellé vitesse sont d'autres géométries,
         // hors densité OSC.)
         for interdit in ["67px * root.k", "68px * root.k",
-            "osc-docked ? 44px", "height - 44px"] {
+            "osc-docked ? 44px", "height - 44px",
+            "72px * root.k - self.height",
+            "max(44px, root.osd-text-size"] {
             assert!(!ui.contains(interdit),
                 "constante orpheline encore présente : {interdit}");
         }
+        // Comptage, pas seulement présence : les deux
+        // pilules OSD et les trois usages de la zone basse
+        // musique lisent la propriété dérivée unique.
+        assert_eq!(ui.matches("height: root.osd-pill-h;").count(), 2);
+        assert_eq!(ui.matches("root.music-bottom-h").count(), 3);
         // Câblage Rust : géométrie des menus depuis le
         // modèle pur, plus de 42/30/68 recopiés.
         for requis in [

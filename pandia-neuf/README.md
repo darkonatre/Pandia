@@ -2439,3 +2439,16 @@ inchangée à l'arrondi prudent (lancement +0,5 compté à
 moitié), distribuable environ 56 % → 57 %. Ancien Pandia
 intact, bleu et panda détouré inchangés, aucun asset
 Apple/IINA.
+
+## 19 déc. 2026 nuit — entrée Applications installées, 9,0/10, distribuable environ 59 %
+Entrée HKCU `Uninstall\PandiaNeuf` synchronisée à
+l'installation, la mise à jour et le rollback : version
+réelle, icône panda, taille mesurée, date, désinstallation
+exacte, aucun éditeur inventé, aucun HKLM/admin. Propriété
+stricte (nom/dossier/commandes/types), entrée étrangère ou
+partielle jamais écrasée ni retirée, snapshot registre
+restauré si écriture échoue. Audit conseil plusieurs tours,
+Manus Lite 4 → 9,0 après correctifs réels, Cohere 9.
+464 tests verts, ressemblance environ 74 % inchangée,
+distribuable environ 58 % → 59 %. Preuve Paramètres
+Windows sur le PC de Redouane en attente.

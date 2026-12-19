@@ -37,6 +37,16 @@ paquet et installation depuis le paquet restent à prouver.
   Pandia quand l'enregistrement opt-in existe, page
   générale en repli) ; sans `-RegisterAssociations`,
   Pandia n'y apparaît pas et la notice le dit.
+- **Applications installées Windows** : l'installation écrit
+  sous `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\PandiaNeuf`
+  le nom, la version réelle, le dossier, l'icône panda, la
+  taille mesurée des fichiers connus, la date et la commande
+  de désinstallation (`NoModify`/`NoRepair`, aucun éditeur
+  inventé). `update.ps1` synchronise version/taille à la mise
+  à jour et au rollback ; `uninstall.ps1` retire l'entrée
+  seulement si elle vise encore notre dossier/script exact.
+  Une entrée étrangère ou contradictoire n'est ni écrasée ni
+  retirée. Aucun `HKLM`, aucun droit administrateur.
 - **libmpv embarquée** : `libmpv-2.dll` obligatoire à côté de
   l'exécutable (premier candidat cherché par `src/mpv.rs`).
 - **Icône panda** : `panda.ico.b64.txt` versionné ici (détouré,
@@ -80,8 +90,9 @@ script cherche à côté de lui-même, dans le dossier parent et dans
 .\uninstall.ps1 -Apply -PurgeData
 ```
 
-Retire les raccourcis, les clés `HKCU` créées (seulement si elles
-pointent encore vers notre exécutable) et les fichiers connus du
+Retire les raccourcis, l'entrée Applications installées et les
+clés `HKCU` créées (seulement si elles pointent encore vers
+notre installation) et les fichiers connus du
 dossier d'installation. Les données `%APPDATA%\PandiaNeuf`
 (réglages, historique) restent sauf `-PurgeData`. Astuce : lancer
 la copie du script depuis `packaging\` plutôt que celle installée,

@@ -42,6 +42,12 @@ pub const LIBMPV_DLL: &str = "libmpv-2.dll";
 /// paquet ; `panda.png` est la source détourée existante).
 pub const ICON_FILE: &str = "panda.ico";
 pub const PANDA_PNG: &str = "panda.png";
+/// Entrée « Applications installées » de Windows, par
+/// utilisateur : c'est elle qui donne nom, version, icône,
+/// taille et bouton Désinstaller dans Paramètres. Toujours
+/// `HKCU`, jamais `HKLM`, donc aucun droit administrateur.
+pub const UNINSTALL_REGISTRY_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PandiaNeuf";
 /// Bleu Pandia, aligné sur `theme::BLUE`.
 pub const BLUE: u32 = 0x3b9bff;
 /// Largeur du mini-lecteur, alignée sur `layout::MINI_W`.
@@ -410,6 +416,10 @@ pub enum InstallStep {
     /// Uniquement si l'utilisateur le demande (`-RegisterAssociations`).
     RegisterOpenWithOptIn,
     WriteManifest,
+    /// Entrée Paramètres > Applications installées (HKCU),
+    /// synchronisée à l'installation, à la mise à jour et au
+    /// rollback, retirée à la désinstallation.
+    RegisterInstalledApp,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -465,6 +475,7 @@ const INSTALL_STEPS: &[InstallStep] = &[
     InstallStep::CreateShortcuts,
     InstallStep::RegisterOpenWithOptIn,
     InstallStep::WriteManifest,
+    InstallStep::RegisterInstalledApp,
 ];
 
 pub fn install_plan() -> InstallPlan {
@@ -494,6 +505,79 @@ pub fn install_plan() -> InstallPlan {
         ],
         steps: INSTALL_STEPS,
     }
+}
+
+/// Entrée « Applications installées » en données pures.
+/// `estimated_size_kb` est la taille réelle des fichiers
+/// connus installés, mesurée par le script ; aucun éditeur
+/// n'est inventé tant que la licence/identité de distribution
+/// n'est pas choisie.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstalledAppEntry {
+    pub hive: &'static str,
+    pub key: &'static str,
+    pub display_name: &'static str,
+    pub display_version: String,
+    pub install_location: String,
+    pub display_icon: String,
+    pub uninstall_string: String,
+    pub quiet_uninstall_string: String,
+    pub estimated_size_kb: u32,
+    pub no_modify: bool,
+    pub no_repair: bool,
+}
+
+/// Construit l'entrée seulement pour le dossier exact
+/// `…\Programs\PandiaNeuf`, une version semver valide, une
+/// taille non nulle et le vrai `powershell.exe` système.
+/// Les chemins sont cités : espaces et accents ne cassent
+/// pas la commande de désinstallation.
+pub fn installed_app_entry(
+    install_dir: &str,
+    powershell_path: &str,
+    icon_path: &str,
+    version: &str,
+    estimated_size_kb: u32,
+) -> Option<InstalledAppEntry> {
+    let install_dir = normalize_win_path(install_dir);
+    if install_dir.contains('"')
+        || install_dir.contains('\0')
+        || has_parent_segment(&install_dir)
+        || !install_dir
+            .to_ascii_lowercase()
+            .ends_with(r"\programs\pandianeuf")
+        || !(install_dir.contains(":\\") || install_dir.starts_with("\\\\"))
+        || !valid_exe_path(powershell_path)
+        || !powershell_path
+            .to_ascii_lowercase()
+            .ends_with(r"\powershell.exe")
+        || estimated_size_kb == 0
+        || icon_path.contains('"')
+        || icon_path.contains('\0')
+        || !is_path_inside(icon_path, &install_dir)
+        || !(icon_path.to_ascii_lowercase().ends_with(".ico")
+            || icon_path.to_ascii_lowercase().ends_with(".exe"))
+    {
+        return None;
+    }
+    let version = Version::parse(version)?;
+    let uninstall_script = format!(r"{install_dir}\uninstall.ps1");
+    let command = format!(
+        "\"{powershell_path}\" -NoProfile -ExecutionPolicy Bypass -File \"{uninstall_script}\" -Apply"
+    );
+    Some(InstalledAppEntry {
+        hive: "HKCU",
+        key: UNINSTALL_REGISTRY_KEY,
+        display_name: APP_NAME,
+        display_version: version.to_string(),
+        install_location: install_dir.clone(),
+        display_icon: format!("\"{}\",0", normalize_win_path(icon_path)),
+        quiet_uninstall_string: format!("{command} -Yes"),
+        uninstall_string: command,
+        estimated_size_kb,
+        no_modify: true,
+        no_repair: true,
+    })
 }
 
 /// Normalise un chemin Windows pour comparaison : `/` -> `\`,
@@ -610,6 +694,13 @@ pub fn uninstall_plan() -> UninstallPlan {
         hive: "HKCU",
         key: r"Software\RegisteredApplications".into(),
         value_name: Some(APP_NAME.into()),
+    });
+    // L'entrée Applications installées part toujours, même si
+    // l'utilisateur garde les associations « Ouvrir avec ».
+    removals.push(RegistryRemoval {
+        hive: "HKCU",
+        key: UNINSTALL_REGISTRY_KEY.into(),
+        value_name: None,
     });
     UninstallPlan {
         remove_shortcuts: true,
@@ -1563,6 +1654,87 @@ mod tests {
             .registry_removals
             .iter()
             .all(|r| !r.key.to_ascii_lowercase().contains("userchoice")));
+    }
+
+    #[test]
+    fn entree_applications_installees_hkcu_et_commande_citee() {
+        let dir = r"C:\Users\Léa\AppData\Local\Programs\PandiaNeuf";
+        let ps = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+        let entry = installed_app_entry(dir, ps, &format!(r"{dir}\panda.ico"), "0.2.0-beta.1", 136_000).unwrap();
+        assert_eq!(entry.hive, "HKCU");
+        assert_eq!(entry.key, UNINSTALL_REGISTRY_KEY);
+        assert_eq!(entry.display_name, "PandiaNeuf");
+        assert_eq!(entry.display_version, "0.2.0-beta.1");
+        assert_eq!(entry.install_location, dir);
+        assert!(entry.display_icon.ends_with("\\panda.ico\",0"));
+        assert!(entry.uninstall_string.contains(&format!("\"{ps}\"")));
+        assert!(entry
+            .uninstall_string
+            .contains(&format!("\"{dir}\\uninstall.ps1\" -Apply")));
+        assert!(entry.quiet_uninstall_string.ends_with(" -Yes"));
+        assert!(entry.no_modify && entry.no_repair);
+        assert!(install_plan()
+            .steps
+            .contains(&InstallStep::RegisterInstalledApp));
+        assert!(uninstall_plan()
+            .registry_removals
+            .iter()
+            .any(|r| r.key == UNINSTALL_REGISTRY_KEY && r.value_name.is_none()));
+        // Refus : autre dossier, PowerShell inventé, version ou
+        // taille invalides, guillemet piégé.
+        assert!(installed_app_entry(r"C:\Program Files\PandiaNeuf", ps, r"C:\Program Files\PandiaNeuf\panda.ico", "0.2.0", 1).is_none());
+        assert!(installed_app_entry(dir, r"C:\tmp\powershell.exe.evil", &format!(r"{dir}\panda.ico"), "0.2.0", 1).is_none());
+        assert!(installed_app_entry(dir, ps, &format!(r"{dir}\panda.ico"), "pas-une-version", 1).is_none());
+        assert!(installed_app_entry(dir, ps, &format!(r"{dir}\panda.ico"), "0.2.0", 0).is_none());
+        assert!(installed_app_entry(
+            "C:\\Users\\x\"\\Programs\\PandiaNeuf",
+            ps,
+            r"C:\Users\x\AppData\Local\Programs\PandiaNeuf\panda.ico",
+            "0.2.0",
+            1
+        )
+        .is_none());
+        assert!(installed_app_entry(
+            dir,
+            ps,
+            r"C:\ailleurs\panda.ico",
+            "0.2.0",
+            1
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn scripts_synchronisent_entree_applications_installees() {
+        // Garde distribuable : même clé HKCU dans les trois
+        // scripts, version/taille synchronisées à la mise à
+        // jour et au rollback, retrait seulement si l'entrée
+        // pointe encore vers notre installation.
+        let install = include_str!("../packaging/install.ps1");
+        let update = include_str!("../packaging/update.ps1");
+        let uninstall = include_str!("../packaging/uninstall.ps1");
+        for script in [install, update, uninstall] {
+            assert!(script.contains(
+                r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PandiaNeuf"
+            ));
+            assert!(!script.contains(
+                r"HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
+            ));
+        }
+        for attendu in ["DisplayName", "DisplayVersion", "InstallLocation",
+                        "DisplayIcon", "UninstallString",
+                        "QuietUninstallString", "EstimatedSize",
+                        "NoModify", "NoRepair", "InstallDate"] {
+            assert!(install.contains(attendu), "install.ps1 sans {attendu}");
+            assert!(update.contains(attendu), "update.ps1 sans {attendu}");
+        }
+        assert!(update.contains("Sync-InstalledAppEntry $InstallDir $newVersion"));
+        assert!(update.contains("Sync-InstalledAppEntry $InstallDir $version"));
+        assert!(install.contains("Restore-UninstallEntrySnapshot"));
+        assert!(update.contains("Restore-UninstallEntrySnapshot"));
+        assert!(uninstall.contains("Test-InstalledAppEntryOurs"));
+        assert!(uninstall.contains("entree Applications installees"));
+        assert!(uninstall.contains("elle ne pointe plus vers notre installation"));
     }
 
     // --- Versions et canal -----------------------------------

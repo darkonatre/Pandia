@@ -51,6 +51,7 @@ $ErrorActionPreference = 'Stop'
 
 $AppName = 'PandiaNeuf'
 $ExeName = 'PandiaNeuf.exe'
+$UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PandiaNeuf'
 
 # Fichiers connus pouvant etre retires du dossier d'installation.
 # Tout autre fichier present bloque le retrait du dossier (il est
@@ -185,6 +186,59 @@ if (-not $KeepAssociations) {
     }
 }
 
+# Entree Applications installees : retiree seulement si nom,
+# dossier et commande complete concordent exactement, types
+# registre compris. Partielle ou etrangere = laissee intacte.
+function Test-InstalledAppEntryOurs {
+    if (-not (Test-Path $UninstallKey)) { return $false }
+    $entry = Get-Item $UninstallKey
+    if (@($entry.GetSubKeyNames()).Count -gt 0) { return $false }
+    $knownValues = @('DisplayName', 'DisplayVersion',
+        'InstallLocation', 'DisplayIcon', 'UninstallString',
+        'QuietUninstallString', 'Comments', 'InstallDate',
+        'EstimatedSize', 'VersionMajor', 'VersionMinor',
+        'NoModify', 'NoRepair')
+    foreach ($valueName in $entry.GetValueNames()) {
+        if ($valueName -notin $knownValues) { return $false }
+    }
+    foreach ($name in @('DisplayName', 'InstallLocation',
+            'UninstallString', 'QuietUninstallString')) {
+        if ($entry.GetValueNames() -notcontains $name -or
+                $entry.GetValueKind($name) -ne
+                    [Microsoft.Win32.RegistryValueKind]::String) {
+            return $false
+        }
+    }
+    if ($entry.GetValue('DisplayName') -notin @($AppName, 'Pandia')) {
+        return $false
+    }
+    $location = [string]$entry.GetValue('InstallLocation')
+    if (-not [System.IO.Path]::IsPathRooted($location) -or
+            [System.IO.Path]::GetFullPath($location).TrimEnd('\') -ine
+                $InstallDir.TrimEnd('\')) {
+        return $false
+    }
+    $powershell = Join-Path $env:SystemRoot `
+        'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if (-not (Test-Path -LiteralPath $powershell -PathType Leaf)) {
+        return $false
+    }
+    $script = Join-Path $InstallDir 'uninstall.ps1'
+    $command = '"' + $powershell +
+        '" -NoProfile -ExecutionPolicy Bypass -File "' +
+        $script + '" -Apply'
+    return ([string]$entry.GetValue('UninstallString') -ieq $command -and
+        [string]$entry.GetValue('QuietUninstallString') -ieq "$command -Yes")
+}
+$installedAppKeyToRemove = $null
+if (Test-Path $UninstallKey) {
+    if (Test-InstalledAppEntryOurs) {
+        $installedAppKeyToRemove = $UninstallKey
+    } else {
+        Write-Warning "Cle $UninstallKey laissee : elle ne pointe plus vers notre installation."
+    }
+}
+
 $running = Get-Process -Name 'PandiaNeuf', 'pandia-neuf' -ErrorAction SilentlyContinue |
     Where-Object {
         try { $_.Path -and $_.Path.StartsWith($InstallDir.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase) }
@@ -203,6 +257,9 @@ Write-Host "Desinstallation $AppName"
 Write-Host "  Dossier : $InstallDir"
 foreach ($shortcut in $shortcuts) { Write-Step "Retirer le raccourci $shortcut" }
 foreach ($key in $registryKeys) { Write-Step "Retirer la cle $key" }
+if ($installedAppKeyToRemove) {
+    Write-Step "Retirer l'entree Applications installees $installedAppKeyToRemove"
+}
 if (-not $KeepAssociations) {
     Write-Step "Retirer la valeur $AppName de HKCU:\Software\RegisteredApplications (si elle vise nos capacites)"
 }
@@ -248,6 +305,17 @@ foreach ($shortcut in $shortcuts) {
     Write-Host "Raccourci retire : $shortcut"
 }
 
+if ($installedAppKeyToRemove) {
+    # Reverifier immediatement avant suppression : la cle a pu
+    # etre remplacee pendant la confirmation.
+    if (Test-InstalledAppEntryOurs) {
+        Remove-Item -Path $installedAppKeyToRemove -Recurse -Force `
+            -ErrorAction Stop
+        Write-Host "Entree Applications installees retiree : $installedAppKeyToRemove"
+    } else {
+        Write-Warning "Cle $installedAppKeyToRemove laissee : elle a change pendant la confirmation."
+    }
+}
 foreach ($key in $registryKeys) {
     if ($key -notlike 'HKCU:\Software\*') {
         throw "Refus : cle inattendue '$key'."

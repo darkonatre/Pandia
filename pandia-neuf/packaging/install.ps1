@@ -58,6 +58,249 @@ $IconB64Name = 'panda.ico.b64.txt'
 $PandaPngName = 'panda.png'
 $LicencesName = 'LICENCES.txt'
 
+
+$UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PandiaNeuf'
+
+function Get-ExpectedUninstallCommands([string]$Dir) {
+    $powershell = Join-Path $env:SystemRoot `
+        'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if (-not (Test-Path -LiteralPath $powershell -PathType Leaf)) {
+        throw "powershell.exe systeme introuvable : $powershell"
+    }
+    $script = Join-Path $Dir 'uninstall.ps1'
+    $command = '"' + $powershell +
+        '" -NoProfile -ExecutionPolicy Bypass -File "' +
+        $script + '" -Apply'
+    return @($command, "$command -Yes")
+}
+
+function Get-RegistryString($Item, [string]$Name) {
+    if ($Item.GetValueNames() -notcontains $Name) { return $null }
+    if ($Item.GetValueKind($Name) -ne
+            [Microsoft.Win32.RegistryValueKind]::String) {
+        throw "Refus : valeur registre $Name de type inattendu dans l'entree Applications installees PandiaNeuf. Rien modifie."
+    }
+    return [string]$Item.GetValue($Name)
+}
+
+function Assert-UninstallEntryOwnership([string]$Dir) {
+    # Ne jamais ecraser une entree qui ne vise pas exactement
+    # notre dossier, notre nom et notre commande complete.
+    # Une cle vide/incomplete sans identifiant peut etre
+    # completee ; tout identifiant present doit concorder.
+    if (-not (Test-Path $UninstallKey)) { return }
+    $item = Get-Item $UninstallKey
+    if (@($item.GetSubKeyNames()).Count -gt 0) {
+        throw "Refus : l'entree Applications installees PandiaNeuf contient des sous-cles inconnues. Rien modifie."
+    }
+    # Restauration complete garantie seulement pour les types
+    # connus et sans valeur par defaut : sinon refus avant
+    # toute ecriture, jamais une restauration partielle.
+    foreach ($valueName in $item.GetValueNames()) {
+        if ($valueName -eq '') {
+            throw "Refus : valeur par defaut presente dans l'entree PandiaNeuf. Rien modifie."
+        }
+        if ($item.GetValueKind($valueName) -notin @(
+                [Microsoft.Win32.RegistryValueKind]::String,
+                [Microsoft.Win32.RegistryValueKind]::ExpandString,
+                [Microsoft.Win32.RegistryValueKind]::Binary,
+                [Microsoft.Win32.RegistryValueKind]::DWord,
+                [Microsoft.Win32.RegistryValueKind]::MultiString,
+                [Microsoft.Win32.RegistryValueKind]::QWord)) {
+            throw "Refus : type registre non restaurable pour $valueName. Rien modifie."
+        }
+    }
+    if (@($item.GetValueNames()).Count -eq 0) { return }
+    foreach ($required in @('DisplayName', 'InstallLocation',
+            'UninstallString', 'QuietUninstallString')) {
+        $requiredValue = Get-RegistryString $item $required
+        if ([string]::IsNullOrWhiteSpace($requiredValue)) {
+            throw "Refus : entree Applications installees PandiaNeuf partielle ($required absent ou vide). Rien modifie."
+        }
+    }
+    $displayName = Get-RegistryString $item 'DisplayName'
+    if ($displayName -notin @($AppName, 'Pandia')) {
+        throw "Refus : l'entree Applications installees PandiaNeuf affiche '$displayName'. Rien modifie."
+    }
+    $location = Get-RegistryString $item 'InstallLocation'
+    if ($true) {
+        $normalized = if ([System.IO.Path]::IsPathRooted($location)) {
+            [System.IO.Path]::GetFullPath($location).TrimEnd('\')
+        } else { '' }
+        if ($normalized -ine $Dir.TrimEnd('\')) {
+            throw "Refus : l'entree Applications installees PandiaNeuf vise '$location', pas '$Dir'. Rien modifie."
+        }
+    }
+    $expected = Get-ExpectedUninstallCommands $Dir
+    $command = Get-RegistryString $item 'UninstallString'
+    if ($command -ine $expected[0]) {
+        throw "Refus : l'entree Applications installees PandiaNeuf ne contient pas exactement notre commande de desinstallation. Rien modifie."
+    }
+    $quiet = Get-RegistryString $item 'QuietUninstallString'
+    if ($quiet -ine $expected[1]) {
+        throw "Refus : QuietUninstallString de l'entree PandiaNeuf inattendu. Rien modifie."
+    }
+}
+
+function Get-UninstallEntrySnapshot {
+    if (-not (Test-Path $UninstallKey)) {
+        return @{ Exists = $false; Values = @() }
+    }
+    $item = Get-Item $UninstallKey
+    $values = @()
+    foreach ($name in $item.GetValueNames()) {
+        $value = $item.GetValue($name, $null,
+            [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        if ($value -is [byte[]]) { $value = [byte[]]$value.Clone() }
+        if ($value -is [string[]]) { $value = [string[]]$value.Clone() }
+        $values += @{ Name = $name; Kind = $item.GetValueKind($name);
+                      Value = $value }
+    }
+    return @{ Exists = $true; Values = $values }
+}
+
+function Restore-UninstallEntrySnapshot($Snapshot) {
+    if (-not $Snapshot.Exists) {
+        if (Test-Path $UninstallKey) {
+            Remove-Item -Path $UninstallKey -Recurse -Force `
+                -ErrorAction Stop
+        }
+        return
+    }
+    New-Item -Path $UninstallKey -Force -ErrorAction Stop | Out-Null
+    $item = Get-Item $UninstallKey
+    foreach ($name in @($item.GetValueNames())) {
+        Remove-ItemProperty -Path $UninstallKey -Name $name `
+            -Force -ErrorAction Stop
+    }
+    foreach ($entry in $Snapshot.Values) {
+        $type = switch ($entry.Kind) {
+            ([Microsoft.Win32.RegistryValueKind]::String) { 'String' }
+            ([Microsoft.Win32.RegistryValueKind]::ExpandString) { 'ExpandString' }
+            ([Microsoft.Win32.RegistryValueKind]::Binary) { 'Binary' }
+            ([Microsoft.Win32.RegistryValueKind]::DWord) { 'DWord' }
+            ([Microsoft.Win32.RegistryValueKind]::MultiString) { 'MultiString' }
+            ([Microsoft.Win32.RegistryValueKind]::QWord) { 'QWord' }
+            default { throw "Type registre non restaurable : $($entry.Kind)" }
+        }
+        New-ItemProperty -Path $UninstallKey -Name $entry.Name `
+            -Value $entry.Value -PropertyType $type -Force `
+            -ErrorAction Stop | Out-Null
+    }
+}
+
+function Write-UninstallEntry([string]$Dir, [string]$Version,
+        [string]$IconLocation, [string[]]$KnownFiles) {
+    $uninstallScript = Join-Path $Dir 'uninstall.ps1'
+    if (-not (Test-Path -LiteralPath $uninstallScript -PathType Leaf)) {
+        throw "uninstall.ps1 absent de $Dir : entree Applications installees impossible, operation refusee."
+    }
+    Assert-UninstallEntryOwnership $Dir
+    $versionParts = $Version.Split('-')[0].Split('.')
+    if ($versionParts.Count -ne 3) {
+        throw "Version invalide pour Applications installees : $Version"
+    }
+    foreach ($part in $versionParts) {
+        $parsed = [int64]0
+        if (-not [int64]::TryParse($part, [ref]$parsed) -or
+                $parsed -gt [int]::MaxValue) {
+            throw "Version invalide pour Applications installees : $Version"
+        }
+    }
+    $snapshot = Get-UninstallEntrySnapshot
+    try {
+        $bytes = [int64]0
+        foreach ($name in @($KnownFiles | Select-Object -Unique)) {
+            $path = Join-Path $Dir $name
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                $bytes += (Get-Item -LiteralPath $path).Length
+            }
+        }
+        $sizeKb = [int][Math]::Min([int]::MaxValue,
+            [Math]::Max(1, [Math]::Ceiling($bytes / 1024.0)))
+        $commands = Get-ExpectedUninstallCommands $Dir
+        $installDate = $null
+        if ($snapshot.Exists) {
+            $old = $snapshot.Values |
+                Where-Object { $_.Name -eq 'InstallDate' } |
+                Select-Object -First 1
+            $parsedDate = [datetime]::MinValue
+            if ($old -and $old.Kind -eq
+                    [Microsoft.Win32.RegistryValueKind]::String -and
+                    [datetime]::TryParseExact([string]$old.Value,
+                        'yyyyMMdd', $null,
+                        [System.Globalization.DateTimeStyles]::None,
+                        [ref]$parsedDate) -and
+                    $parsedDate -le (Get-Date).Date) {
+                $installDate = [string]$old.Value
+            }
+        }
+        if (-not $installDate) {
+            $installDate = Get-Date -Format 'yyyyMMdd'
+        }
+        $parts = $Version.Split('-')[0].Split('.')
+        # Le registre HKCU n'offre pas de verrou atomique entre
+        # processus du meme utilisateur : reverifier au plus
+        # pres de l'ecriture. Ce n'est pas une frontiere de
+        # privilege (meme compte, dossier et script modifiables
+        # par ce compte), mais aucune entree deja etrangere au
+        # moment du controle n'est ecrasee.
+        Assert-UninstallEntryOwnership $Dir
+        New-Item -Path $UninstallKey -Force -ErrorAction Stop |
+            Out-Null
+        $values = @{
+            DisplayName = $AppName
+            DisplayVersion = $Version
+            InstallLocation = $Dir
+            DisplayIcon = $IconLocation
+            UninstallString = $commands[0]
+            QuietUninstallString = $commands[1]
+            Comments = 'Lecteur multimedia Pandia'
+            InstallDate = $installDate
+        }
+        foreach ($name in $values.Keys) {
+            New-ItemProperty -Path $UninstallKey -Name $name `
+                -Value $values[$name] -PropertyType String -Force `
+                -ErrorAction Stop | Out-Null
+        }
+        foreach ($entry in @(
+                @{ Name = 'EstimatedSize'; Value = $sizeKb },
+                @{ Name = 'VersionMajor'; Value = [int]$parts[0] },
+                @{ Name = 'VersionMinor'; Value = [int]$parts[1] },
+                @{ Name = 'NoModify'; Value = 1 },
+                @{ Name = 'NoRepair'; Value = 1 })) {
+            New-ItemProperty -Path $UninstallKey -Name $entry.Name `
+                -Value $entry.Value -PropertyType DWord -Force `
+                -ErrorAction Stop | Out-Null
+        }
+        foreach ($stale in @('Publisher', 'ModifyPath', 'RepairPath')) {
+            if ((Get-Item $UninstallKey).GetValueNames() -contains $stale) {
+                Remove-ItemProperty -Path $UninstallKey -Name $stale `
+                    -Force -ErrorAction Stop
+            }
+        }
+    } catch {
+        $failure = $_.Exception.Message
+        try {
+            Restore-UninstallEntrySnapshot $snapshot
+        } catch {
+            throw "Entree Applications installees echouee ($failure) ET restauration registre echouee ($($_.Exception.Message))."
+        }
+        throw "Entree Applications installees echouee, registre restaure : $failure"
+    }
+    Write-Host "Entree Applications installees synchronisee : $Version, $sizeKb Ko."
+}
+
+function Register-InstalledAppEntry([string]$InstalledVersion,
+        [string]$IconLocation) {
+    $known = @($ExeName, $LibMpvName, $IconName, $PandaPngName,
+        'uninstall.ps1', 'update.ps1', $LicencesName,
+        'install-manifest.txt')
+    $iconPath = $IconLocation -replace ',0$', ''
+    Write-UninstallEntry $InstallDir $InstalledVersion `
+        ('"' + $iconPath + '",0') $known
+}
+
 # Extensions proposees, alignees sur ASSOCIATIONS dans src/install.rs.
 $VideoExts = @('.mkv', '.mp4', '.m4v', '.avi', '.mov', '.webm', '.wmv',
     '.flv', '.ts', '.m2ts', '.mpg', '.mpeg', '.3gp')
@@ -145,6 +388,7 @@ if ($versionFile) {
     }
     $Version = $packageVersion
 }
+Assert-UninstallEntryOwnership $InstallDir
 $parentDir = Split-Path -Parent $PSScriptRoot
 $searchDirs = @($SourceDir, $PSScriptRoot, $parentDir,
     (Join-Path $parentDir 'target\release'),
@@ -261,9 +505,10 @@ if ($null -ne $pandaSource) {
 if ($null -ne $licencesSource) {
     $copies += @{ Source = $licencesSource; Dest = $LicencesName; Required = $false }
 }
-if (Test-Path -LiteralPath $uninstallSource -PathType Leaf) {
-    $copies += @{ Source = $uninstallSource; Dest = 'uninstall.ps1'; Required = $false }
+if (-not (Test-Path -LiteralPath $uninstallSource -PathType Leaf)) {
+    throw 'Paquet incomplet : uninstall.ps1 absent, entree Applications installees impossible. Rien modifie.'
 }
+$copies += @{ Source = $uninstallSource; Dest = 'uninstall.ps1'; Required = $true }
 if (Test-Path -LiteralPath $updateSource -PathType Leaf) {
     $copies += @{ Source = $updateSource; Dest = 'update.ps1'; Required = $false }
 }
@@ -378,6 +623,7 @@ if ($RegisterAssociations) {
     Write-Host '  Associations : non demandees (-RegisterAssociations pour les proposer, jamais forcees).'
 }
 Write-Step "Ecrire le manifeste $(Join-Path $InstallDir 'install-manifest.txt')"
+Write-Step "Enregistrer PandiaNeuf dans Parametres > Applications installees (HKCU, version, icone panda, taille, desinstallation)."
 
 if ($DryRun) {
     Write-Host 'Dry-run termine : rien n''a ete modifie. Relancer avec -Apply pour installer.'
@@ -490,4 +736,5 @@ $manifestLines = @(
     @('file=install-manifest.txt')
 Set-Content -LiteralPath $manifestPath -Value $manifestLines -Encoding ASCII
 Write-Host "Manifeste ecrit : $manifestPath"
+Register-InstalledAppEntry $Version $iconLocation
 Write-Host "Installation terminee : $exeDest"

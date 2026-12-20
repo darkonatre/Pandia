@@ -394,6 +394,128 @@ impl Recent {
     }
 }
 
+/// Nature d'un récent de l'accueil (cahier §3 : icône
+/// 20 par ligne) : le flux prime sur l'audio, un MP3 en
+/// ligne reste un flux, pas un fichier local.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HomeRecentKind {
+    Video,
+    Audio,
+    Stream,
+}
+
+impl HomeRecentKind {
+    pub fn of(recent: &Recent) -> HomeRecentKind {
+        if crate::launch::is_stream_url(&recent.path) {
+            HomeRecentKind::Stream
+        } else if recent.audio_only {
+            HomeRecentKind::Audio
+        } else {
+            HomeRecentKind::Video
+        }
+    }
+
+    /// Code stable pour l'interface (0 vidéo, 1 audio,
+    /// 2 flux) : l'icône se choisit côté Slint.
+    pub fn code(self) -> i32 {
+        match self {
+            HomeRecentKind::Video => 0,
+            HomeRecentKind::Audio => 1,
+            HomeRecentKind::Stream => 2,
+        }
+    }
+}
+
+/// Détail honnête d'une ligne d'accueil, à droite du
+/// titre : progression seulement si une reprise existe
+/// (jamais un « 0 % » inventé), sinon date de lecture
+/// si elle est connue, sinon rien.
+pub fn home_recent_detail(recent: &Recent, now: i64, en: bool) -> String {
+    if recent.resume_at().is_some() {
+        return recent.progress_label();
+    }
+    played_label_lang(recent.played_at, now, en).unwrap_or_default()
+}
+
+/// Sélection clavier des récents de l'accueil (cahier
+/// §3 : navigation clavier), par identité de chemin
+/// façon Windows : un réordonnancement de l'historique
+/// (lecture, retrait d'un doublon) garde la sélection
+/// sur le même film, jamais sur un indice périmé.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HomeSelection {
+    path: Option<String>,
+}
+
+impl HomeSelection {
+    pub const fn new_const() -> HomeSelection {
+        HomeSelection { path: None }
+    }
+
+    pub fn index(&self, recents: &[Recent]) -> Option<usize> {
+        let path = self.path.as_ref()?;
+        let key = crate::launch::dedup_key(path);
+        recents
+            .iter()
+            .position(|r| crate::launch::dedup_key(&r.path) == key)
+    }
+
+    pub fn select(&mut self, recents: &[Recent], index: usize) -> bool {
+        let Some(recent) = recents.get(index) else {
+            return false;
+        };
+        if self.index(recents) == Some(index) {
+            return false;
+        }
+        self.path = Some(recent.path.clone());
+        true
+    }
+
+    /// Haut/Bas/Page : borné aux extrémités, jamais de
+    /// bouclage surprise. Sans sélection, Bas part du
+    /// premier et Haut du dernier, comme une liste native.
+    pub fn move_by(&mut self, recents: &[Recent], delta: i32) -> bool {
+        if recents.is_empty() || delta == 0 {
+            return false;
+        }
+        let last = recents.len() - 1;
+        let target = match self.index(recents) {
+            Some(current) => {
+                (current as i64 + delta as i64).clamp(0, last as i64) as usize
+            }
+            None if delta > 0 => 0,
+            None => last,
+        };
+        self.select(recents, target)
+    }
+
+    /// Après un retrait : si le film sélectionné a
+    /// disparu, la sélection passe au voisin qui a pris
+    /// sa place (ou au nouveau dernier), pour enchaîner
+    /// les Suppr sans repartir de zéro. Liste vide :
+    /// plus de sélection. Renvoie l'indice final.
+    pub fn reconcile_after_removal(
+        &mut self,
+        recents: &[Recent],
+        removed_index: usize,
+    ) -> Option<usize> {
+        if let Some(index) = self.index(recents) {
+            return Some(index);
+        }
+        if recents.is_empty() {
+            self.path = None;
+            return None;
+        }
+        let target = removed_index.min(recents.len() - 1);
+        self.path = Some(recents[target].path.clone());
+        Some(target)
+    }
+
+    pub fn clear(&mut self) {
+        self.path = None;
+    }
+}
+
 /// Groupe de date du panneau Historique façon IINA
 /// (cahier §4 : groupes par date, recherche nom/chemin,
 /// tout développer/replier). Jours locaux comme
@@ -1343,6 +1465,67 @@ mod tests {
             audio_only: false,
             played_at,
         }
+    }
+
+    #[test]
+    fn accueil_selection_clavier_bornee_et_par_identite() {
+        let recents = vec![
+            recent(r"D:\Films\A.mkv", "A", NOW),
+            recent(r"D:\Films\B.mkv", "B", NOW),
+            recent(r"D:\Films\C.mkv", "C", NOW),
+        ];
+        let mut sel = HomeSelection::default();
+        // Sans sélection : Bas = premier, Haut = dernier.
+        assert!(sel.move_by(&recents, 1));
+        assert_eq!(sel.index(&recents), Some(0));
+        assert!(sel.move_by(&recents, 1));
+        assert_eq!(sel.index(&recents), Some(1));
+        // Borné en bas, pas de bouclage, pas de faux vrai.
+        assert!(sel.move_by(&recents, 5));
+        assert_eq!(sel.index(&recents), Some(2));
+        assert!(!sel.move_by(&recents, 1));
+        assert!(!sel.move_by(&recents, 0));
+        // Réordonnancement : même film, nouvel indice,
+        // casse/séparateurs façon Windows compris.
+        let reordered = vec![
+            recent(r"d:/films/b.mkv", "B", NOW),
+            recent(r"D:\Films\C.mkv", "C", NOW),
+            recent(r"D:\Films\A.mkv", "A", NOW),
+        ];
+        assert_eq!(sel.index(&reordered), Some(1));
+        // Retrait du sélectionné : le voisin prend la place.
+        let after = vec![reordered[0].clone(), reordered[2].clone()];
+        assert_eq!(sel.reconcile_after_removal(&after, 1), Some(1));
+        assert_eq!(after[1].title, "A");
+        // Liste vide : sélection effacée, aucun panic.
+        assert_eq!(sel.reconcile_after_removal(&[], 0), None);
+        assert!(!sel.move_by(&[], 1));
+        let mut sel = HomeSelection::default();
+        assert!(sel.move_by(&recents, -1));
+        assert_eq!(sel.index(&recents), Some(2));
+        assert!(!sel.select(&recents, 9));
+    }
+
+    #[test]
+    fn accueil_recent_nature_et_detail_honnetes() {
+        let mut audio = recent(r"D:\Musique\Zelda.mp3", "Zelda", NOW);
+        audio.audio_only = true;
+        assert_eq!(HomeRecentKind::of(&audio), HomeRecentKind::Audio);
+        let mut stream = recent("https://exemple.test/film.mp3", "Flux", NOW);
+        stream.audio_only = true;
+        assert_eq!(HomeRecentKind::of(&stream), HomeRecentKind::Stream);
+        let film = recent(r"D:\Films\A.mkv", "A", 0);
+        assert_eq!(HomeRecentKind::of(&film), HomeRecentKind::Video);
+        // Ni reprise ni date : détail vide, rien d'inventé.
+        assert_eq!(home_recent_detail(&film, NOW, false), "");
+        // Date connue sans reprise : la date.
+        let dated = recent(r"D:\Films\A.mkv", "A", NOW);
+        assert_eq!(home_recent_detail(&dated, NOW, false), "aujourd'hui");
+        // Reprise réelle : la progression prime.
+        let mut mid = dated.clone();
+        mid.position_s = 420.0;
+        mid.duration_s = 1000.0;
+        assert_eq!(home_recent_detail(&mid, NOW, false), "42 %");
     }
 
     #[test]

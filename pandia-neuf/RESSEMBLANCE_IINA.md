@@ -1353,3 +1353,20 @@ lecture :
   ≈ 81,9, annoncé **≈ 82 %**. Distribuable suivi
   séparément : environ 69 %, inchangé (morceau
   ressemblance).
+- 20 déc. 2026, accueil récents clavier + survol
+  local (cahier §3 : lignes typées icône nature,
+  détail progression/date honnête, mini-barre reprise,
+  Haut/Bas/Page/Début/Fin/Entrée/Suppr gatés accueil,
+  sélection par identité, ✕ au survol retrait partagé
+  Historique, Narrator sélection réelle ; pas
+  d'Explorateur au survol, glyphes/contraste et preuve
+  écran absents) : **≈ 82 %**, arrondi prudent
+  inchangé. Recalcul sans gonfler, catégories
+  précédentes (visuel 75,25, menus 90, fonctions
+  95,625, animations 85, sidebars/réglages 83,25,
+  musique/mini 75, lancement 58 ; total ≈ 82,0) :
+  gains pleins estimés visuel +1 et lancement +1, non
+  prouvé écran comptés à moitié, soit visuel 75,75 et
+  lancement 58,5, total ≈ 82,2, annoncé **≈ 82 %**.
+  Distribuable suivi séparément : environ 69 %,
+  inchangé (morceau ressemblance).

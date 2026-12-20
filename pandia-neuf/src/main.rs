@@ -133,25 +133,90 @@ fn install_crash_log() {
     }));
 }
 
+thread_local! {
+    /// Sélection clavier des récents de l'accueil, par
+    /// identité de chemin (history::HomeSelection) :
+    /// thread interface seulement, comme l'animation de
+    /// fenêtre. Lue par refresh_recents, déplacée par le
+    /// clavier, réconciliée après un retrait.
+    static HOME_SELECTION: RefCell<pandia_neuf::history::HomeSelection> =
+        const { RefCell::new(pandia_neuf::history::HomeSelection::new_const()) };
+}
+
 fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
     // Instantané possédé, emprunt relâché AVANT les set_* :
     // aucun emprunt ne traverse un appel vers l'interface.
-    let (titles, resume) = {
+    let en = app.get_lang_en();
+    let now = pandia_neuf::history::now_unix();
+    let (rows, resume, selected) = {
         let history = history.borrow();
-        let titles: Vec<slint::SharedString> = history
+        let selected = HOME_SELECTION.with(|sel| {
+            sel.try_borrow().ok().and_then(|sel| sel.index(&history.recents))
+        });
+        let rows: Vec<HomeRecent> = history
             .recents
             .iter()
-            .map(|r| {
-                if r.title.is_empty() { r.path.clone().into() } else { r.title.clone().into() }
+            .enumerate()
+            .map(|(i, r)| HomeRecent {
+                title: r.media_title().to_string().into(),
+                detail: pandia_neuf::history::home_recent_detail(r, now, en).into(),
+                kind: pandia_neuf::history::HomeRecentKind::of(r).code(),
+                selected: selected == Some(i),
+                progress: if r.resume_at().is_some() {
+                    r.progress()
+                } else {
+                    -1.0
+                },
             })
             .collect();
         let resume = history.recents.first()
             .and_then(|r| r.resume_at().map(|at| format!("Reprendre {} à {}", r.title, pandia_neuf::fmt_time(at))))
             .unwrap_or_default();
-        (titles, resume)
+        (rows, resume, selected)
     };
-    app.set_recent_titles(slint::ModelRc::new(slint::VecModel::from(titles)));
+    app.set_recent_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+    app.set_recent_selected(selected.map(|i| i as i32).unwrap_or(-1));
     app.set_resume_label(resume.into());
+}
+
+/// Retire une entrée d'historique par indice réel :
+/// chemin unique de l'accueil (✕ au survol, Suppr
+/// clavier) et du panneau/fenêtre Historique. Entrée
+/// seulement, jamais le fichier ; persistance atomique
+/// immédiate, échec = retour à l'historique d'avant et
+/// notice claire, rien de différent entre l'écran et
+/// le disque. La sélection accueil passe au voisin.
+fn remove_history_entry_at(
+    app: &App,
+    history: &Rc<RefCell<History>>,
+    history_path: &std::path::Path,
+    index: usize,
+) -> bool {
+    let backup = history.borrow().clone();
+    let removed = history.borrow_mut().remove_entry(index);
+    let Some((entry, _count)) = removed else { return false };
+    let snapshot = history.borrow().clone();
+    match snapshot.save_to(history_path) {
+        Ok(()) => {
+            HOME_SELECTION.with(|sel| {
+                if let Ok(mut sel) = sel.try_borrow_mut() {
+                    sel.reconcile_after_removal(&snapshot.recents, index);
+                }
+            });
+            app.set_notice(format!(
+                "Retiré de l'historique : {} (fichier conservé)",
+                entry.media_title()
+            ).into());
+        }
+        Err(e) => {
+            eprintln!("[pandia-neuf] historique non sauvegardé : {e}");
+            *history.borrow_mut() = backup;
+            app.set_notice(
+                "Retrait non sauvegardé : historique inchangé".into());
+        }
+    }
+    refresh_recents(app, history);
+    true
 }
 
 
@@ -7469,6 +7534,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
+        // ✕ au survol d'un récent de l'accueil : même
+        // retrait vérifié que l'Historique, accueil
+        // seulement (un callback périmé pendant un film
+        // ne retire rien).
+        let weak = app.as_weak();
+        let history = history.clone();
+        let history_path = history_path.clone();
+        app.on_remove_recent(move |i| {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_has_media() || app.get_panel() != 0 {
+                return;
+            }
+            if let Ok(index) = usize::try_from(i) {
+                remove_history_entry_at(&app, &history, &history_path, index);
+            }
+        });
+    }
+    {
         let open_path = open_path.clone();
         let history = history.clone();
         app.on_resume_last(move || {
@@ -10153,30 +10236,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Le contexte change : un « Tout effacer » armé
             // ne doit pas survivre au retrait d'une entrée.
             disarm_history_clear(&app, &history_clear_confirm);
-            let backup = history.borrow().clone();
-            let removed = history.borrow_mut().remove_entry(index);
-            let Some((entry, _count)) = removed else { return };
-            let snapshot = history.borrow().clone();
-            match snapshot.save_to(&history_path) {
-                Ok(()) => {
-                    let title = if entry.title.is_empty() {
-                        entry.path.clone()
-                    } else {
-                        entry.title.clone()
-                    };
-                    app.set_notice(format!(
-                        "Retiré de l'historique : {title} (fichier conservé)"
-                    ).into());
-                }
-                Err(e) => {
-                    eprintln!("[pandia-neuf] historique non sauvegardé : {e}");
-                    *history.borrow_mut() = backup;
-                    app.set_notice(
-                        "Retrait non sauvegardé : historique inchangé".into());
-                }
+            if remove_history_entry_at(&app, &history, &history_path, index) {
+                refresh();
             }
-            refresh_recents(&app, &history);
-            refresh();
         });
     }
     {
@@ -14639,6 +14701,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let screenshot_generation_key =
             screenshot_generation.clone();
         let screenshot_tx_key = screenshot_tx.clone();
+        let history_home = history.clone();
+        let open_path_home = open_path.clone();
         app.on_key_event(move |key, ctrl, shift, alt, meta| {
             let Some(app) = weak_key.upgrade() else { return false };
             if meta {
@@ -14800,6 +14864,89 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 {
                     refresh_sel();
                     return true;
+                }
+            }
+            // Navigation clavier des récents de l'accueil
+            // façon IINA (cahier §3) : Haut/Bas/Page/Début/
+            // Fin déplacent la sélection bleue, Entrée
+            // ouvre le film sélectionné, Suppr retire
+            // l'entrée (fichier conservé, même retrait
+            // vérifié que le ✕ au survol). Accueil seul :
+            // aucun média, panneau, menu ni modale, sinon
+            // les touches gardent leur sens de lecture
+            // (Haut/Bas = volume pendant un film).
+            if !app.get_has_media() && app.get_panel() == 0
+                && !menu_was_open && !ctrl && !alt && !shift
+                && !app.get_url_open() && !app.get_about_open()
+                && !app.get_crop_open() && !app.get_delogo_open()
+                && !app.get_text_edit_open()
+            {
+                let delta = match key.as_str() {
+                    "Down" => Some(1),
+                    "Up" => Some(-1),
+                    "PageDown" => Some(5),
+                    "PageUp" => Some(-5),
+                    _ => None,
+                };
+                if let Some(delta) = delta {
+                    let moved = {
+                        let history = history_home.borrow();
+                        HOME_SELECTION.with(|sel| {
+                            sel.try_borrow_mut().is_ok_and(|mut sel| {
+                                sel.move_by(&history.recents, delta)
+                            })
+                        })
+                    };
+                    if moved {
+                        refresh_recents(&app, &history_home);
+                    }
+                    return true;
+                }
+                if matches!(key.as_str(), "Home" | "End") {
+                    let history = history_home.borrow();
+                    let index = if key.as_str() == "Home" {
+                        Some(0)
+                    } else {
+                        history.recents.len().checked_sub(1)
+                    };
+                    if let Some(index) = index {
+                        let moved = HOME_SELECTION.with(|sel| {
+                            sel.try_borrow_mut().is_ok_and(|mut sel| {
+                                sel.select(&history.recents, index)
+                            })
+                        });
+                        drop(history);
+                        if moved {
+                            refresh_recents(&app, &history_home);
+                        }
+                    }
+                    return true;
+                }
+                if key.as_str() == "Return" {
+                    let path = {
+                        let history = history_home.borrow();
+                        HOME_SELECTION.with(|sel| {
+                            sel.try_borrow().ok()
+                                .and_then(|sel| sel.index(&history.recents))
+                        }).and_then(|i| recent_path(&history, Some(i)))
+                    };
+                    if let Some(path) = path {
+                        open_path_home(std::path::PathBuf::from(path));
+                        return true;
+                    }
+                }
+                if key.as_str() == "Delete" {
+                    let index = {
+                        let history = history_home.borrow();
+                        HOME_SELECTION.with(|sel| {
+                            sel.try_borrow().ok()
+                                .and_then(|sel| sel.index(&history.recents))
+                        })
+                    };
+                    if let Some(index) = index {
+                        app.invoke_remove_recent(index as i32);
+                        return true;
+                    }
                 }
             }
             // Résolution pure (shortcuts.rs) ; l'action part
@@ -16343,6 +16490,48 @@ mod tests {
         // Deux appels du chemin partagé (panneau + menu).
         assert_eq!(main.matches(concat!("match fit_window", "_to_video(")).count(), 2,
                    "chemin fit partagé panneau rapide et menu Vidéo");
+    }
+
+    #[test]
+    fn accueil_recents_clavier_et_survol_cables() {
+        // Garde source accueil façon IINA (cahier §3) :
+        // lignes typées, sélection clavier par identité,
+        // ✕ au survol au-dessus de la ligne (jamais un
+        // clic qui ouvre le film en visant le retrait),
+        // retrait partagé avec l'Historique, touches
+        // gatées à l'accueil sans modale.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        for requis in [
+            "history::HomeSelection",
+            "history::home_recent_detail",
+            "history::HomeRecentKind::of",
+            "app.set_recent_rows",
+            "app.set_recent_selected",
+            "app.on_remove_recent",
+            "remove_history_entry_at(&app, &history, &history_path, index)",
+            "sel.move_by(&history.recents, delta)",
+            "app.invoke_remove_recent(index as i32)",
+            "!app.get_has_media() && app.get_panel() == 0",
+        ] {
+            assert!(main.contains(requis), "main.rs : {requis}");
+        }
+        for requis in [
+            "export struct HomeRecent",
+            "callback remove-recent(int);",
+            "accessible-item-selected: row.selected;",
+            "changed recent-selected => {",
+            "root.remove-recent(i);",
+        ] {
+            assert!(ui.contains(requis), "app.slint : {requis}");
+        }
+        // Le ✕ est déclaré après la zone de ligne :
+        // au-dessus, son clic ne traverse pas vers
+        // l'ouverture du film.
+        let row = ui.find("root.open-recent(i)").unwrap();
+        let remove = ui.find("root.remove-recent(i)").unwrap();
+        assert!(row < remove);
+        assert!(!ui.contains("recent-titles"));
     }
 
     #[test]

@@ -53,6 +53,22 @@ export struct PanelRow {
     selected-rank: int,
 }
 
+// Une ligne de récents de l'accueil (cahier §3 :
+// lignes 32, icône 20, actions au survol, navigation
+// clavier) : titre, détail honnête à droite
+// (progression de reprise ou date, composé côté Rust),
+// nature pour l'icône (0 vidéo, 1 audio, 2 flux) et
+// sélection clavier par identité (history.rs).
+export struct HomeRecent {
+    title: string,
+    detail: string,
+    kind: int,
+    selected: bool,
+    // Progression de reprise 0..1, -1 sans reprise :
+    // mini-barre sous le titre, jamais inventée.
+    progress: float,
+}
+
 // Une ligne de la fenêtre Inspecteur séparée
 // (inspector.rs, cahier §10) : en-tête de section bleu
 // Pandia ou paire libellé/valeur composée côté Rust
@@ -449,7 +465,25 @@ export component App inherits Window {
         }
     }
     in-out property <bool> drop-hover: false;
-    in-out property <[string]> recent-titles: [];
+    in-out property <[HomeRecent]> recent-rows: [];
+    // Indice sélectionné au clavier (-1 aucun) : la
+    // liste défile pour le garder visible, l'identité
+    // du film vit côté Rust (history::HomeSelection).
+    in-out property <int> recent-selected: -1;
+    // Sélection clavier toujours visible : défilement
+    // minimal instantané, comme les menus natifs.
+    changed recent-selected => {
+        if (!root.has-media && root.recent-selected >= 0) {
+            let top = root.recent-selected * 32px;
+            if (top < -recent-flick.content-y) {
+                recent-flick.scroll-to({ x: 0px, y: top }, ScrollBehavior.instant);
+            } else if (top + 32px > -recent-flick.content-y + recent-flick.height) {
+                recent-flick.scroll-to(
+                    { x: 0px, y: top + 32px - recent-flick.height },
+                    ScrollBehavior.instant);
+            }
+        }
+    }
     in-out property <string> resume-label: "";
     in-out property <bool> url-open: false;
     // Panneaux façon IINA : 0 aucun, 1 playlist/chapitres,
@@ -1295,6 +1329,11 @@ export component App inherits Window {
     // côté Rust (shortcuts.rs) ; true = touche consommée.
     callback key-event(string, bool, bool, bool, bool) -> bool;
     callback open-recent(int);
+    // Retirer le récent i de l'accueil (action au survol
+    // et Suppr clavier) : entrée d'historique seulement,
+    // jamais le fichier, même chemin que le panneau
+    // Historique, validé côté Rust.
+    callback remove-recent(int);
     callback open-url(string);
     callback resume-last();
     callback panel-item(int);
@@ -1734,44 +1773,92 @@ export component App inherits Window {
                     enabled: !root.has-media && root.resume-label != ""; clicked => { root.resume-last(); } }
             }
             Text { accessible-role: none; text: root.lang-en ? "Recent" : "Récents"; font-size: 13px; font-weight: 700; color: #93a3b8; }
-            Flickable {
+            recent-flick := Flickable {
                 accessible-role: list;
                 accessible-label: root.lang-en ? "Recent" : "Récents";
-                accessible-item-count: root.recent-titles.length;
+                accessible-item-count: root.recent-rows.length;
                 vertical-stretch: 1;
                 interactive: !root.has-media;
-                content-height: root.has-media ? 0px : root.recent-titles.length * 32px;
+                content-height: root.has-media ? 0px : root.recent-rows.length * 32px;
                 VerticalLayout {
                     alignment: start;
-                    for title[i] in root.recent-titles: Rectangle {
+                    for row[i] in root.recent-rows: Rectangle {
                         height: 32px; border-radius: 4px;
-                        // Survol de ligne instantané, comme les listes
-                        // natives macOS (et aucune animation par ligne
-                        // sur les grandes playlists).
-                        background: row-touch.has-hover ? #ffffff1f : transparent;
-                        HorizontalLayout {
-                            x: 8px; width: parent.width - 16px; spacing: 10px;
-                            Text { accessible-role: none; text: "▶"; font-size: 11px; color: #3b9bff; vertical-alignment: center; }
-                            Text { accessible-role: none; text: title; font-size: 13px; color: white;
-                                   vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                        // Sélection clavier bleu Pandia, survol
+                        // instantané comme les listes natives
+                        // (aucune animation par ligne).
+                        background: row.selected ? #3b9bff59
+                            : row-touch.has-hover ? #ffffff1f : transparent;
+                        border-width: row.selected ? 1px : 0px;
+                        border-color: #3b9bff;
+                        if row.progress >= 0: Rectangle {
+                            x: 38px; y: parent.height - 3px;
+                            width: (parent.width - 76px) * row.progress;
+                            height: 2px; border-radius: 1px;
+                            background: #3b9bff;
                         }
                         row-touch := TouchArea {
                             accessible-role: list-item;
-                            accessible-label: title;
+                            accessible-label: row.title;
+                            accessible-description: row.detail;
                             accessible-enabled: !root.has-media;
                             accessible-item-selectable: true;
-                            accessible-item-selected: false;
+                            accessible-item-selected: row.selected;
                             accessible-item-index: i;
-                            accessible-item-count: root.recent-titles.length;
+                            accessible-item-count: root.recent-rows.length;
                             accessible-action-default => { if (!root.has-media) { self.clicked(); } }
                             enabled: !root.has-media; clicked => { root.open-recent(i); } }
+                        HorizontalLayout {
+                            x: 8px; width: parent.width - 16px; spacing: 10px;
+                            // Icône 20 par nature : vidéo, audio,
+                            // flux (glyphes redessinés, bleu Pandia).
+                            Text { accessible-role: none; width: 20px;
+                                   text: row.kind == 1 ? "♪" : row.kind == 2 ? "◎" : "▶";
+                                   font-size: 13px; color: #3b9bff;
+                                   horizontal-alignment: center; vertical-alignment: center; }
+                            Text { accessible-role: none; text: row.title; font-size: 13px; color: white;
+                                   vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                            Text { accessible-role: none; text: row.detail; font-size: 11px; color: #93a3b8;
+                                   vertical-alignment: center; }
+                            // Action au survol (cahier §3) :
+                            // retirer de l'historique, fichier
+                            // conservé ; visible aussi sur la
+                            // ligne sélectionnée au clavier.
+                            Rectangle {
+                                width: 24px; height: 24px; border-radius: 12px;
+                                y: 4px;
+                                // Opacité, pas visible : la place
+                                // reste réservée, le détail ne
+                                // saute pas au survol.
+                                opacity: !root.has-media
+                                    && (row-touch.has-hover || remove-touch.has-hover || row.selected) ? 1 : 0;
+                                background: remove-touch.has-hover ? #ffffff33 : #ffffff14;
+                                Text { accessible-role: none; text: "✕"; font-size: 11px; color: white;
+                                       horizontal-alignment: center; vertical-alignment: center; }
+                                remove-touch := TouchArea {
+                                    accessible-role: button;
+                                    accessible-label: (root.lang-en
+                                        ? "Remove from history: " : "Retirer de l'historique : ") + row.title;
+                                    // Narrator voit le bouton même
+                                    // hors survol (il ne survole
+                                    // pas) ; la souris, elle, ne
+                                    // clique que le ✕ visible.
+                                    accessible-enabled: !root.has-media;
+                                    accessible-action-default => {
+                                        if (!root.has-media) { self.clicked(); }
+                                    }
+                                    enabled: !root.has-media
+                                        && (row-touch.has-hover || remove-touch.has-hover || row.selected);
+                                    clicked => { root.remove-recent(i); } }
+                            }
+                        }
                     }
                 }
             }
             Text {
-                visible: root.recent-titles.length == 0;
-                height: root.recent-titles.length == 0 ? 16px : 0px;
-                opacity: root.recent-titles.length == 0 ? 1 : 0;
+                visible: root.recent-rows.length == 0;
+                height: root.recent-rows.length == 0 ? 16px : 0px;
+                opacity: root.recent-rows.length == 0 ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 text: root.lang-en ? "Drop movies, a folder or subtitles here." : "Glissez des films, un dossier ou des sous-titres ici.";

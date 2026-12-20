@@ -106,9 +106,10 @@ mod tests {
         let ui = ui();
         // Une seule copie OSD annoncée (les copies accueil /
         // modale sont en none), plus l'erreur rognage,
-        // l'erreur delogo et la notice de la fenêtre
-        // Réglages séparée : quatre régions live au total.
-        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 4,
+        // l'erreur delogo, la notice de la fenêtre
+        // Réglages séparée et le pied compteurs de la
+        // fenêtre Journal séparée : cinq régions live.
+        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 5,
                    "régions live dupliquées ou perdues");
         assert!(ui.contains("accessible-label: root.notice;"),
                 "OSD live doit lire la notice courante, pas le texte de fondu");

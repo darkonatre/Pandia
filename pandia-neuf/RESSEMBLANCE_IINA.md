@@ -1303,3 +1303,20 @@ lecture :
   **≈ 81 %** à l'arrondi prudent. Distribuable
   suivi séparément : environ 69 %, inchangé
   (morceau ressemblance).
+- 20 déc. 2026, fenêtre Journal séparée locale
+  (Ctrl+L cahier §10 remplaçant l'Explorateur :
+  lecture bornée async, niveaux mpv, recherche
+  accents, 5 filtres, plafond affichage 500 dit,
+  copie complète, états honnêtes, géométrie gardée ;
+  pas de temps réel ni sélection ligne, aucune
+  capture IINA de référence, preuve écran absente) :
+  **≈ 81 %**, arrondi prudent. Recalcul sans
+  gonfler, catégories précédentes (visuel 73,5,
+  menus 89, fonctions 95,625, animations 85,
+  sidebars/réglages 83,25, musique/mini 75,
+  lancement 58 ; total ≈ 81,5) : gains pleins
+  estimés visuel +1 et menus +0,5, non prouvé PC
+  comptés à moitié, soit visuel 74 et menus 89,25,
+  total ≈ 81,7, annoncé **≈ 81 %**. Distribuable
+  suivi séparément : environ 69 %, inchangé
+  (morceau ressemblance).

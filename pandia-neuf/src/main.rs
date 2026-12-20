@@ -13,7 +13,8 @@ use pandia_neuf::state::PlayerState;
 use slint::{ComponentHandle, GraphicsAPI, RenderingState};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 slint::include_modules!();
@@ -94,7 +95,6 @@ static RENDER_SETTLED: AtomicBool = AtomicBool::new(false);
 
 /// Verrou tolérant au poison : un panic passé ne doit pas
 /// transformer chaque accès suivant en nouveau panic.
-#[cfg(test)]
 fn lock_tolerant<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -2066,16 +2066,223 @@ fn collect_music_info(
     (info, cover)
 }
 
-/// Ouvre le journal s'il existe, sinon dit honnêtement pourquoi
-/// il n'y en a pas.
-fn open_log(app: &App) {
-    let log = Settings::data_dir().join("pandia-neuf.log");
-    if log.exists() {
-        if let Err(e) = open_in_explorer(&log, true) {
-            app.set_notice(e.into());
-        }
-    } else {
-        app.set_notice("Aucun journal pour le moment (activation dans Réglages > Avancé)".into());
+/// Même contrat que Réglages/Historique pour la
+/// fenêtre Journal séparée (cahier §10) : géométrie
+/// bornée gardée entre lancements, maximisée/réduite
+/// jamais écrasée, position illisible = ancienne
+/// position conservée.
+fn save_log_window_geometry(window: &LogWindow) {
+    if window.window().is_maximized()
+        || window.window().is_minimized()
+    {
+        return;
+    }
+    use slint::winit_030::WinitWindowAccessor;
+    let size = window.window().size();
+    let scale = window.window().scale_factor().max(0.1);
+    let position = window
+        .window()
+        .with_winit_window(|w| w.outer_position().ok())
+        .flatten();
+    let previous =
+        pandia_neuf::log_window::LogWindowGeometry::load_from(
+            &pandia_neuf::log_window::LogWindowGeometry::file(),
+        );
+    let (x, y) = match position {
+        Some(pos) => (
+            Some(pos.x as f32 / scale),
+            Some(pos.y as f32 / scale),
+        ),
+        None => (previous.x, previous.y),
+    };
+    let kept =
+        pandia_neuf::log_window::LogWindowGeometry::clamped(
+            size.width as f32 / scale,
+            size.height as f32 / scale,
+            x,
+            y,
+        );
+    if let Err(e) = kept.save_to(
+        &pandia_neuf::log_window::LogWindowGeometry::file(),
+    ) {
+        eprintln!("[pandia-neuf] géométrie fenêtre journal non gardée : {e}");
+    }
+}
+
+fn restore_log_window_position(
+    window: &LogWindow,
+    kept: pandia_neuf::log_window::LogWindowGeometry,
+) -> bool {
+    use slint::winit_030::{winit, WinitWindowAccessor};
+    let (Some(x), Some(y)) = (kept.x, kept.y) else {
+        return true;
+    };
+    let scale = window.window().scale_factor().max(0.1);
+    let work = work_rect_near(
+        scale,
+        x + kept.w / 2.0,
+        y + kept.h / 2.0,
+        monitor_rect(window.window(), scale),
+    );
+    let Some((x, y)) =
+        kept.restore_position(work.x, work.y, work.w, work.h)
+    else {
+        return true;
+    };
+    window
+        .window()
+        .with_winit_window(|w| {
+            w.set_outer_position(
+                winit::dpi::LogicalPosition::new(x, y),
+            );
+        })
+        .is_some()
+}
+
+/// État partagé de la fenêtre Journal : seul état de
+/// l'interface en `Arc` (le reste reste `Rc` mono-
+/// thread), parce que la lecture du journal (2 Mio
+/// bornés, classement et pliage de 2000 lignes) tourne
+/// sur un thread dédié et revient par
+/// `invoke_from_event_loop`. Le thread de lecture ne
+/// touche jamais cet état : il lit le fichier, puis la
+/// fermeture mise en file sur le thread interface
+/// vérifie génération et ouverture avant d'installer
+/// l'instantané et de publier. Tous les accès effectifs
+/// ont donc lieu sur le thread interface ; atomiques et
+/// mutex ne servent qu'à faire traverser l'état à la
+/// fermeture `Send`, aucun verrou ne traverse un appel
+/// interface.
+struct LogWindowShared {
+    open: Arc<AtomicBool>,
+    loading: AtomicBool,
+    /// Génération de lecture : incrémentée à chaque
+    /// ouverture/actualisation, un résultat plus ancien
+    /// est jeté (log_window::accepts_result).
+    generation: AtomicU64,
+    /// Génération de l'instantané installé, pour
+    /// l'empreinte de republication des lignes.
+    snapshot_generation: AtomicU64,
+    filter: Arc<AtomicI32>,
+    query: Arc<Mutex<String>>,
+    snapshot: Arc<Mutex<pandia_neuf::log_window::LogSnapshot>>,
+    status_override: Arc<Mutex<Option<String>>>,
+    published: Mutex<
+        Option<pandia_neuf::log_window::LogRowsFingerprint>,
+    >,
+}
+
+/// Publication de la fenêtre Journal : lignes
+/// affichées (plafond dit, log_window.rs), compteurs/
+/// état honnêtes ou « Lecture du journal… », langue et
+/// animations synchronisées depuis la fenêtre
+/// principale. Ensemble affiché inchangé (même
+/// instantané, même langue, mêmes indices) = modèle
+/// Slint non republié, aucun délégué reconstruit par
+/// frappe ; seuls les scalaires sont remis à jour.
+/// Verrous relâchés avant les set_*.
+fn publish_log_window_state(
+    app: &App,
+    window: &LogWindow,
+    shared: &LogWindowShared,
+) {
+    use pandia_neuf::log_window::LevelFilter;
+    let en = app.get_lang_en();
+    let query_text = lock_tolerant(&shared.query).clone();
+    let level_filter = LevelFilter::from_index(
+        shared.filter.load(Ordering::SeqCst),
+    );
+    let loading = shared.loading.load(Ordering::SeqCst);
+    let status_override =
+        lock_tolerant(&shared.status_override).clone();
+    let (rows, rows_changed, status, empty, file_exists) = {
+        let snap = lock_tolerant(&shared.snapshot);
+        let indices = pandia_neuf::log_window::visible_indices(
+            &snap,
+            &query_text,
+            level_filter,
+        );
+        let matching = indices.len();
+        let displayed =
+            pandia_neuf::log_window::displayed_indices(&indices);
+        let fingerprint =
+            pandia_neuf::log_window::LogRowsFingerprint::new(
+                shared
+                    .snapshot_generation
+                    .load(Ordering::SeqCst),
+                en,
+                displayed,
+            );
+        let rows_changed = {
+            let mut published = lock_tolerant(&shared.published);
+            if published.as_ref() == Some(&fingerprint) {
+                false
+            } else {
+                *published = Some(fingerprint);
+                true
+            }
+        };
+        let rows = if rows_changed {
+            displayed
+                .iter()
+                .map(|&index| {
+                    let line = &snap.lines[index];
+                    LogWindowRow {
+                        text: line.text.clone().into(),
+                        level: line.level.code(),
+                        accessible_label: format!(
+                            "{} : {}",
+                            line.level.label(en),
+                            line.text
+                        )
+                        .into(),
+                    }
+                })
+                .collect::<Vec<LogWindowRow>>()
+        } else {
+            Vec::new()
+        };
+        let status = if loading {
+            pandia_neuf::log_window::loading_text(en).to_string()
+        } else {
+            status_override.unwrap_or_else(|| {
+                pandia_neuf::log_window::status_text(
+                    &snap,
+                    displayed.len(),
+                    matching,
+                    en,
+                )
+            })
+        };
+        let filtering = !query_text.trim().is_empty()
+            || level_filter != LevelFilter::All;
+        let empty = if loading {
+            pandia_neuf::log_window::loading_text(en).to_string()
+        } else {
+            pandia_neuf::log_window::empty_text(
+                &snap, filtering, en,
+            )
+        };
+        let file_exists = !matches!(
+            snap.state,
+            pandia_neuf::log_window::LogFileState::Missing
+        );
+        (rows, rows_changed, status, empty, file_exists)
+    };
+    if rows_changed {
+        window.set_rows(slint::ModelRc::new(
+            slint::VecModel::from(rows),
+        ));
+    }
+    window.set_level_filter(level_filter.index());
+    window.set_status(status.into());
+    window.set_empty_text(empty.into());
+    window.set_file_exists(file_exists);
+    window.set_loading(loading);
+    window.set_lang_en(en);
+    window.set_animations_enabled(app.get_animations_enabled());
+    if window.get_query().as_str() != query_text {
+        window.set_query(query_text.into());
     }
 }
 
@@ -4505,6 +4712,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     >>> = Rc::new(RefCell::new(Vec::new()));
     let text_edit_from_settings =
         Rc::new(std::cell::Cell::new(false));
+    // Fenêtre Journal séparée façon IINA (cahier §10) :
+    // instantané borné relu en arrière-plan à
+    // l'ouverture et au bouton Actualiser (thread
+    // dédié, génération anti-périmé, LogWindowShared),
+    // recherche et filtre niveau gardés dans la
+    // session, notice transitoire (copie, Explorateur,
+    // repli de lecture) remplaçant les compteurs
+    // jusqu'au prochain geste.
+    let log_window_open = Arc::new(AtomicBool::new(false));
+    let log_query = Arc::new(Mutex::new(String::new()));
+    let log_level_filter = Arc::new(AtomicI32::new(
+        pandia_neuf::log_window::LevelFilter::All.index(),
+    ));
+    let log_snapshot = Arc::new(Mutex::new(
+        pandia_neuf::log_window::LogSnapshot::default(),
+    ));
+    let log_status_override =
+        Arc::new(Mutex::new(None::<String>));
+    let log_shared = Arc::new(LogWindowShared {
+        open: log_window_open.clone(),
+        loading: AtomicBool::new(false),
+        generation: AtomicU64::new(0),
+        snapshot_generation: AtomicU64::new(0),
+        filter: log_level_filter.clone(),
+        query: log_query.clone(),
+        snapshot: log_snapshot.clone(),
+        status_override: log_status_override.clone(),
+        published: Mutex::new(None),
+    });
     let track_store = Rc::new(RefCell::new(
         TrackChoices::load_from(&TrackChoices::file())));
     // Filtres enregistrés relus au lancement (saved-filters.txt,
@@ -4614,6 +4850,191 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             kept.w, kept.h,
         ));
     }
+    // Fenêtre Journal séparée façon IINA (cahier §10),
+    // créée masquée, montrée par Fenêtre > Affichage
+    // des journaux / Ctrl+L. La fermer la masque sans
+    // quitter Pandia.
+    let log_window = LogWindow::new()?;
+    let log_geometry = Rc::new(std::cell::Cell::new(
+        pandia_neuf::log_window::LogWindowGeometry::load_from(
+            &pandia_neuf::log_window::LogWindowGeometry::file(),
+        ),
+    ));
+    let log_position_restored =
+        Rc::new(std::cell::Cell::new(false));
+    {
+        let kept = log_geometry.get();
+        log_window.window().set_size(slint::LogicalSize::new(
+            kept.w, kept.h,
+        ));
+    }
+    // Publication de la fenêtre Journal
+    // (publish_log_window_state) : lignes affichées
+    // plafonnées, compteurs/état honnêtes, ensemble
+    // inchangé non republié.
+    let publish_log_window: Rc<dyn Fn()> = {
+        let weak = app.as_weak();
+        let weak_window = log_window.as_weak();
+        let shared = log_shared.clone();
+        Rc::new(move || {
+            if let (Some(app), Some(window)) =
+                (weak.upgrade(), weak_window.upgrade())
+            {
+                publish_log_window_state(&app, &window, &shared);
+            }
+        })
+    };
+    // Relecture bornée du journal réel (log_window.rs)
+    // hors thread interface : à l'ouverture et au
+    // bouton Actualiser, jamais en polling. État
+    // « Lecture du journal… » publié tout de suite
+    // (anciennes lignes gardées dessous), thread dédié,
+    // retour par invoke_from_event_loop ; génération
+    // dépassée ou fenêtre fermée entre-temps = résultat
+    // jeté sans publication ni résurrection. Échec de
+    // démarrage du thread = repli synchrone dit dans le
+    // pied, jamais silencieux.
+    let reload_log_window: Rc<dyn Fn()> = {
+        let weak = app.as_weak();
+        let weak_window = log_window.as_weak();
+        let shared = log_shared.clone();
+        Rc::new(move || {
+            let generation = shared
+                .generation
+                .fetch_add(1, Ordering::SeqCst)
+                + 1;
+            shared.loading.store(true, Ordering::SeqCst);
+            *lock_tolerant(&shared.status_override) = None;
+            let (Some(app), Some(window)) =
+                (weak.upgrade(), weak_window.upgrade())
+            else {
+                shared.loading.store(false, Ordering::SeqCst);
+                return;
+            };
+            let en = app.get_lang_en();
+            publish_log_window_state(&app, &window, &shared);
+            let path =
+                Settings::data_dir().join("pandia-neuf.log");
+            let fallback_path = path.clone();
+            let shared_thread = shared.clone();
+            let weak_thread = weak.clone();
+            let weak_window_thread = weak_window.clone();
+            let spawned = std::thread::Builder::new()
+                .name("pandia-log-read".into())
+                .spawn(move || {
+                    // Panic de lecture borné : instantané
+                    // illisible honnête plutôt qu'un état
+                    // Lecture… coincé sans résultat.
+                    let snapshot = std::panic::catch_unwind(
+                        std::panic::AssertUnwindSafe(|| {
+                            pandia_neuf::log_window::read_log_snapshot(
+                                &path,
+                            )
+                        }),
+                    )
+                    .unwrap_or_else(|_| {
+                        pandia_neuf::log_window::LogSnapshot {
+                            state: pandia_neuf::log_window::LogFileState::Unreadable(
+                                "lecture interrompue".into(),
+                            ),
+                            ..Default::default()
+                        }
+                    });
+                    let _ = slint::invoke_from_event_loop(
+                        move || {
+                            if !pandia_neuf::log_window::accepts_result(
+                                shared_thread
+                                    .generation
+                                    .load(Ordering::SeqCst),
+                                generation,
+                                shared_thread
+                                    .open
+                                    .load(Ordering::SeqCst),
+                            ) {
+                                // Périmé : une lecture plus
+                                // récente est en vol, son
+                                // état Lecture… reste. Fermée
+                                // à génération courante : on
+                                // éteint Lecture… sans rien
+                                // publier ni rouvrir.
+                                if shared_thread
+                                    .generation
+                                    .load(Ordering::SeqCst)
+                                    == generation
+                                {
+                                    shared_thread.loading.store(
+                                        false,
+                                        Ordering::SeqCst,
+                                    );
+                                }
+                                return;
+                            }
+                            *lock_tolerant(
+                                &shared_thread.snapshot,
+                            ) = snapshot;
+                            shared_thread
+                                .snapshot_generation
+                                .fetch_add(1, Ordering::SeqCst);
+                            shared_thread
+                                .loading
+                                .store(false, Ordering::SeqCst);
+                            if let (Some(app), Some(window)) = (
+                                weak_thread.upgrade(),
+                                weak_window_thread.upgrade(),
+                            ) {
+                                publish_log_window_state(
+                                    &app,
+                                    &window,
+                                    &shared_thread,
+                                );
+                                window.invoke_scroll_to_end();
+                            }
+                        },
+                    );
+                });
+            if let Err(e) = spawned {
+                eprintln!(
+                    "[pandia-neuf] thread lecture journal impossible : {e}"
+                );
+                let snapshot =
+                    pandia_neuf::log_window::read_log_snapshot(
+                        &fallback_path,
+                    );
+                if pandia_neuf::log_window::accepts_result(
+                    shared.generation.load(Ordering::SeqCst),
+                    generation,
+                    shared.open.load(Ordering::SeqCst),
+                ) {
+                    *lock_tolerant(&shared.snapshot) = snapshot;
+                    shared
+                        .snapshot_generation
+                        .fetch_add(1, Ordering::SeqCst);
+                    shared
+                        .loading
+                        .store(false, Ordering::SeqCst);
+                    *lock_tolerant(&shared.status_override) =
+                        Some(
+                            pandia_neuf::log_window::spawn_fallback_text(
+                                en,
+                                &e.to_string(),
+                            ),
+                        );
+                    publish_log_window_state(
+                        &app, &window, &shared,
+                    );
+                    window.invoke_scroll_to_end();
+                } else if shared
+                    .generation
+                    .load(Ordering::SeqCst)
+                    == generation
+                {
+                    shared
+                        .loading
+                        .store(false, Ordering::SeqCst);
+                }
+            }
+        })
+    };
     {
         let weak_window = history_window.as_weak();
         let open_flag = history_window_open.clone();
@@ -4621,9 +5042,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak_settings = settings_window.as_weak();
         let settings_open = settings_window_open.clone();
         let settings_restored = settings_position_restored.clone();
+        let weak_log = log_window.as_weak();
+        let log_open = log_window_open.clone();
+        let log_restored = log_position_restored.clone();
         app.window().on_close_requested(move || {
             open_flag.set(false);
             settings_open.set(false);
+            log_open.store(false, Ordering::SeqCst);
             if let Some(window) = weak_window.upgrade() {
                 // Jamais ouverte de la session : ne pas
                 // écraser la géométrie gardée par celle
@@ -4638,6 +5063,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(window) = weak_settings.upgrade() {
                 if settings_restored.get() {
                     save_settings_window_geometry(&window);
+                }
+                let _ = window.hide();
+            }
+            if let Some(window) = weak_log.upgrade() {
+                if log_restored.get() {
+                    save_log_window_geometry(&window);
                 }
                 let _ = window.hide();
             }
@@ -4668,6 +5099,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             open_flag.set(false);
             if let Some(window) = weak_window.upgrade() {
                 save_settings_window_geometry(&window);
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+    {
+        let weak_window = log_window.as_weak();
+        let open_flag = log_window_open.clone();
+        log_window.window().on_close_requested(move || {
+            open_flag.store(false, Ordering::SeqCst);
+            if let Some(window) = weak_window.upgrade() {
+                save_log_window_geometry(&window);
             }
             slint::CloseRequestResponse::HideWindow
         });
@@ -6926,9 +7368,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let settings_query = settings_query.clone();
         let settings_row_map = settings_row_map.clone();
         let weak_settings_window = settings_window.as_weak();
+        let log_window_open = log_window_open.clone();
+        let weak_log_window = log_window.as_weak();
+        let publish_log = publish_log_window.clone();
         Rc::new(move || {
             let Some(app) = weak.upgrade() else { return };
             let panel = app.get_panel(); let tab = app.get_panel_tab();
+            // Journal ouvert : langue/animations changées
+            // ailleurs republiées (compteurs retraduits),
+            // sinon aucun recalcul des lignes.
+            if log_window_open.load(Ordering::SeqCst) {
+                if let Some(window) = weak_log_window.upgrade() {
+                    if window.get_lang_en() != app.get_lang_en()
+                        || window.get_animations_enabled()
+                            != app.get_animations_enabled()
+                    {
+                        publish_log();
+                    }
+                }
+            }
             // « Tout effacer » ne survit ni à la fermeture ni
             // au changement de panneau, fenêtre historique
             // fermée comprise.
@@ -7645,6 +8103,226 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             window.invoke_focus_search();
         })
     };
+    // Ouverture de la fenêtre Journal séparée façon
+    // IINA (cahier §10 ; Fenêtre > Affichage des
+    // journaux, Ctrl+L) : journal relu à chaque
+    // ouverture, géométrie gardée restaurée à la
+    // première, focus recherche. Déjà ouverte : même
+    // fenêtre relue au premier plan, jamais une
+    // seconde.
+    let open_log_window: Rc<dyn Fn()> = {
+        let weak_window = log_window.as_weak();
+        let open_flag = log_window_open.clone();
+        let reload = reload_log_window.clone();
+        let geometry = log_geometry.clone();
+        let position_restored = log_position_restored.clone();
+        Rc::new(move || {
+            let Some(window) = weak_window.upgrade() else {
+                return;
+            };
+            open_flag.store(true, Ordering::SeqCst);
+            reload();
+            if !position_restored.get()
+                && restore_log_window_position(
+                    &window, geometry.get())
+            {
+                position_restored.set(true);
+            }
+            if let Err(e) = window.show() {
+                open_flag.store(false, Ordering::SeqCst);
+                eprintln!("[pandia-neuf] fenêtre journal : {e}");
+                return;
+            }
+            if !position_restored.get() {
+                restore_log_window_position(
+                    &window, geometry.get());
+                position_restored.set(true);
+            }
+            {
+                use slint::winit_030::WinitWindowAccessor;
+                window.window().with_winit_window(|w| {
+                    w.focus_window();
+                });
+            }
+            window.invoke_focus_search();
+            window.invoke_scroll_to_end();
+        })
+    };
+    {
+        // Gestes de la fenêtre Journal : recherche,
+        // filtre niveau, actualiser, copier toutes les
+        // lignes correspondantes (plafond d'affichage
+        // non appliqué à la copie), ouvrir le dossier
+        // (ancien geste Explorateur conservé en bouton
+        // secondaire),
+        // fermeture = masquage.
+        let weak = app.as_weak();
+        let weak_window = log_window.as_weak();
+        let open_flag = log_window_open.clone();
+        let query = log_query.clone();
+        let filter = log_level_filter.clone();
+        let snapshot = log_snapshot.clone();
+        let status_override = log_status_override.clone();
+        let shared = log_shared.clone();
+        let publish = publish_log_window.clone();
+        let reload = reload_log_window.clone();
+        {
+            let open_flag = open_flag.clone();
+            let query = query.clone();
+            let status_override = status_override.clone();
+            let publish = publish.clone();
+            log_window.on_query_changed(move |text| {
+                if !open_flag.load(Ordering::SeqCst) { return; }
+                *lock_tolerant(&query) = text.to_string();
+                *lock_tolerant(&status_override) = None;
+                publish();
+            });
+        }
+        {
+            let open_flag = open_flag.clone();
+            let filter = filter.clone();
+            let status_override = status_override.clone();
+            let publish = publish.clone();
+            log_window.on_level_filter_changed(move |index| {
+                if !open_flag.load(Ordering::SeqCst) { return; }
+                filter.store(
+                    pandia_neuf::log_window::LevelFilter::from_index(
+                        index,
+                    )
+                    .index(),
+                    Ordering::SeqCst,
+                );
+                *lock_tolerant(&status_override) = None;
+                publish();
+            });
+        }
+        {
+            let open_flag = open_flag.clone();
+            let weak_window = weak_window.clone();
+            log_window.on_refresh(move || {
+                if open_flag.load(Ordering::SeqCst) {
+                    reload();
+                    if let Some(window) = weak_window.upgrade() {
+                        window.invoke_scroll_to_end();
+                    }
+                }
+            });
+        }
+        {
+            let weak = weak.clone();
+            let open_flag = open_flag.clone();
+            let query = query.clone();
+            let filter = filter.clone();
+            let snapshot = snapshot.clone();
+            let shared = shared.clone();
+            let weak_window = weak_window.clone();
+            log_window.on_copy_visible(move || {
+                if !open_flag.load(Ordering::SeqCst)
+                    || shared.loading.load(Ordering::SeqCst)
+                {
+                    return;
+                }
+                let Some(app) = weak.upgrade() else { return };
+                let en = app.get_lang_en();
+                let generation =
+                    shared.generation.load(Ordering::SeqCst);
+                let query_text = lock_tolerant(&query).clone();
+                let (text, count) = {
+                    let snap = lock_tolerant(&snapshot);
+                    let visible =
+                        pandia_neuf::log_window::visible_lines(
+                            &snap,
+                            &query_text,
+                            pandia_neuf::log_window::LevelFilter::from_index(
+                                filter.load(Ordering::SeqCst),
+                            ),
+                        );
+                    (
+                        pandia_neuf::log_window::visible_text(
+                            &visible,
+                        ),
+                        visible.len(),
+                    )
+                };
+                if count == 0 { return; }
+                // Même mécanisme que le diagnostic :
+                // copie hors thread UI, résultat dit
+                // dans le pied de cette fenêtre si elle
+                // est toujours ouverte sur la même
+                // génération et hors lecture (Weak et
+                // état partagé Arc traversent les
+                // threads, jamais les Rc d'état).
+                let weak_window = weak_window.clone();
+                let shared = shared.clone();
+                copy_to_clipboard_async(text, move |ok| {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if !shared.open.load(Ordering::SeqCst)
+                            || shared.loading.load(Ordering::SeqCst)
+                            || shared
+                                .generation
+                                .load(Ordering::SeqCst)
+                                != generation
+                        {
+                            return;
+                        }
+                        if let Some(window) = weak_window.upgrade() {
+                            window.set_status(
+                                if ok && en {
+                                    format!("{count} line(s) copied")
+                                } else if ok {
+                                    format!("{count} ligne(s) copiée(s)")
+                                } else if en {
+                                    "Copy failed".into()
+                                } else {
+                                    "Copie impossible".into()
+                                }
+                                .into(),
+                            );
+                        }
+                    });
+                });
+            });
+        }
+        {
+            let weak = weak.clone();
+            let open_flag = open_flag.clone();
+            let status_override = status_override.clone();
+            let publish = publish.clone();
+            log_window.on_open_folder(move || {
+                if !open_flag.load(Ordering::SeqCst) { return; }
+                let Some(app) = weak.upgrade() else { return };
+                let en = app.get_lang_en();
+                let log = Settings::data_dir()
+                    .join("pandia-neuf.log");
+                let outcome = if log.exists() {
+                    open_in_explorer(&log, true)
+                } else {
+                    Err(if en {
+                        "No log yet (enable it in Settings > Advanced)"
+                            .into()
+                    } else {
+                        "Aucun journal pour le moment (activation dans Réglages > Avancé)"
+                            .into()
+                    })
+                };
+                if let Err(e) = outcome {
+                    *lock_tolerant(&status_override) = Some(e);
+                    publish();
+                }
+            });
+        }
+        {
+            let weak_window = weak_window.clone();
+            let open_flag = open_flag.clone();
+            log_window.on_close_window(move || {
+                open_flag.store(false, Ordering::SeqCst);
+                if let Some(window) = weak_window.upgrade() {
+                    save_log_window_geometry(&window);
+                    let _ = window.hide();
+                }
+            });
+        }
+    }
     {
         // Gestes de la fenêtre Réglages : recherche, page,
         // champ par identifiant stable (carte du modèle
@@ -10775,6 +11453,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_clear_confirm = history_clear_confirm.clone();
         let open_history_window = open_history_window.clone();
         let open_settings_window = open_settings_window.clone();
+        let open_log_window = open_log_window.clone();
         let history_searches = history_searches.clone();
         let paste_clipboard = paste_clipboard.clone();
         let screenshot_generation_dispatch =
@@ -11682,7 +12361,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "fenetre.inspecteur" => toggle_inspector(
                         &app, &player, &current_path,
                         state.borrow().has_media),
-                    "fenetre.journaux" => open_log(&app),
+                    "fenetre.journaux" => open_log_window(),
                     "fenetre.premier_plan" => focus_window(&app),
                     // Aide
                     "aide.aide" => app.set_notice(
@@ -13209,6 +13888,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let refresh_sel = refresh_panel.clone();
         let open_history_window = open_history_window.clone();
         let open_settings_window = open_settings_window.clone();
+        let open_log_window = open_log_window.clone();
         let paste_clipboard = paste_clipboard.clone();
         let screenshot_generation_key =
             screenshot_generation.clone();
@@ -13423,7 +14103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "inspector" => toggle_inspector(
                     &app, &player, &current_path,
                     state.borrow().has_media),
-                "logs" => open_log(&app),
+                "logs" => open_log_window(),
                 "help" => app.set_notice(
                     "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre), flèches + Entrée, Échap retour".into()),
                 "show-time" => show_time_notice(&app, &state),

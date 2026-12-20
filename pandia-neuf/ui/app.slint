@@ -77,6 +77,17 @@ export struct HistoryWindowRow {
     accessible-label: string,
 }
 
+// Une ligne de la fenêtre Journal séparée (cahier
+// §10) : texte monospace et niveau classé côté Rust
+// (log_window.rs : 0 erreur, 1 avertissement, 2 info,
+// 3 débogage, 4 autre), libellé accessible nommant le
+// niveau pour Narrator.
+export struct LogWindowRow {
+    text: string,
+    level: int,
+    accessible-label: string,
+}
+
 // Une catégorie de la fenêtre Réglages séparée
 // (cahier §7) : glyphe redessiné, libellé IINA et
 // libellé accessible propre pour Narrator.
@@ -7042,6 +7053,366 @@ export component SettingsWindow inherits Window {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// Fenêtre Journal séparée façon IINA (cahier §10 :
+// journal ⌘L redessiné en 1.5, aucune capture
+// officielle) : panda détouré, recherche pilule,
+// filtres niveau, lignes monospace colorées par
+// niveau, actualiser / copier le visible / ouvrir le
+// dossier. Lecture bornée, classification et
+// compteurs côté Rust (log_window.rs) ; cette fenêtre
+// ne fait qu'afficher et renvoyer les gestes.
+// Fermeture = masquage, jamais quitter Pandia.
+export component LogWindow inherits Window {
+    title: root.lang-en ? "Log" : "Journal";
+    preferred-width: 760px;
+    preferred-height: 520px;
+    min-width: 480px;
+    min-height: 320px;
+    background: #141a24;
+
+    in-out property <[LogWindowRow]> rows: [];
+    in-out property <string> query: "";
+    in-out property <int> level-filter: 0;
+    in-out property <string> status: "";
+    in-out property <string> empty-text: "";
+    in-out property <bool> file-exists: false;
+    // Lecture en arrière-plan en cours : pied
+    // « Lecture du journal… », Actualiser/Copier
+    // désactivés, recherche et filtres restent
+    // utilisables (appliqués au résultat à l'arrivée).
+    in-out property <bool> loading: false;
+    in-out property <bool> lang-en: false;
+    in-out property <bool> animations-enabled: true;
+    property <duration> controls-dur: root.animations-enabled ? 200ms : 0ms;
+
+    callback query-changed(string);
+    callback level-filter-changed(int);
+    callback refresh();
+    callback copy-visible();
+    callback open-folder();
+    callback close-window();
+
+    public function focus-search() {
+        log-window-search.focus();
+    }
+
+    // Un journal s'ouvre sur sa fin (lignes les plus
+    // récentes), pas sur son début.
+    public function scroll-to-end() {
+        log-flickable.viewport-y = min(0px,
+            log-flickable.height - log-flickable.content-height);
+    }
+
+    fs := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.query != "") {
+                    root.query = "";
+                    root.query-changed("");
+                    log-window-search.focus();
+                } else {
+                    root.close-window();
+                }
+                return accept;
+            }
+            if (event.modifiers.control
+                    && (event.text == "w" || event.text == "W")) {
+                root.close-window();
+                return accept;
+            }
+            return reject;
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            // Barre d'outils : panda détouré, titre,
+            // recherche pilule (Échap la vide puis
+            // ferme, comme l'historique).
+            HorizontalLayout {
+                height: 36px;
+                spacing: 10px;
+                Image {
+                    accessible-role: none;
+                    source: @image-url("../../rust/assets/panda_transparent.png");
+                    width: 32px; height: 32px;
+                    image-fit: contain;
+                    vertical-alignment: center;
+                }
+                Text {
+                    accessible-role: none;
+                    text: root.lang-en ? "Log" : "Journal";
+                    font-size: 16px; font-weight: 700;
+                    color: white;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: self.height / 2;
+                    background: #ffffff14;
+                    border-width: 1px;
+                    border-color: log-window-search.has-focus
+                        ? #3b9bff : #ffffff2e;
+                    animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+                    Text {
+                        accessible-role: none;
+                        visible: root.query == "";
+                        x: 14px; width: parent.width - 52px;
+                        text: root.lang-en
+                            ? "Search the log…"
+                            : "Rechercher dans le journal…";
+                        font-size: 13px;
+                        color: #93a3b8;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    log-window-search := TextInput {
+                        accessible-role: text-input;
+                        accessible-label: root.lang-en ? "Search the log"
+                            : "Rechercher dans le journal";
+                        accessible-value: self.text;
+                        x: 14px;
+                        width: parent.width - 52px;
+                        height: parent.height;
+                        text <=> root.query;
+                        font-size: 13px;
+                        color: white;
+                        vertical-alignment: center;
+                        single-line: true;
+                        edited => { root.query-changed(self.text); }
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) {
+                                if (root.query != "") {
+                                    root.query = "";
+                                    root.query-changed("");
+                                } else {
+                                    root.close-window();
+                                }
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                    if root.query != "": Rectangle {
+                        x: parent.width - 34px;
+                        width: 26px; height: 26px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 13px;
+                        background: clear-query-touch.has-hover
+                            ? #ffffff2e : transparent;
+                        Text {
+                            accessible-role: none;
+                            text: "✕"; color: white; font-size: 13px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        clear-query-touch := TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en
+                                ? "Clear search"
+                                : "Effacer la recherche";
+                            accessible-action-default => { self.clicked(); }
+                            clicked => {
+                                root.query = "";
+                                root.query-changed("");
+                                log-window-search.focus();
+                            }
+                        }
+                    }
+                }
+            }
+            // Filtres niveau, puis actions : deux
+            // rangées à largeurs fixes (aucune boucle
+            // de liaison sur root.width, lisible au
+            // minimum 480 px).
+            HorizontalLayout {
+                height: 28px;
+                spacing: 6px;
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: 56px;
+                    text: root.lang-en ? "All" : "Tous";
+                    accessible-text: root.lang-en
+                        ? "Show all log levels"
+                        : "Afficher tous les niveaux du journal";
+                    active: root.level-filter == 0;
+                    clicked => { root.level-filter-changed(0); }
+                }
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: 76px;
+                    text: root.lang-en ? "Errors" : "Erreurs";
+                    accessible-text: root.lang-en
+                        ? "Show errors only"
+                        : "Afficher les erreurs seulement";
+                    active: root.level-filter == 1;
+                    clicked => { root.level-filter-changed(1); }
+                }
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: 120px;
+                    text: root.lang-en
+                        ? "Warnings" : "Avertissements";
+                    accessible-text: root.lang-en
+                        ? "Show warnings only"
+                        : "Afficher les avertissements seulement";
+                    active: root.level-filter == 2;
+                    clicked => { root.level-filter-changed(2); }
+                }
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: 56px;
+                    text: "Infos";
+                    accessible-text: root.lang-en
+                        ? "Show info lines only"
+                        : "Afficher les infos seulement";
+                    active: root.level-filter == 3;
+                    clicked => { root.level-filter-changed(3); }
+                }
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: 88px;
+                    text: root.lang-en ? "Debug" : "Débogage";
+                    accessible-text: root.lang-en
+                        ? "Show debug lines only"
+                        : "Afficher les lignes de débogage seulement";
+                    active: root.level-filter == 4;
+                    clicked => { root.level-filter-changed(4); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            HorizontalLayout {
+                height: 28px;
+                spacing: 6px;
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: 96px;
+                    text: root.lang-en ? "Refresh" : "Actualiser";
+                    accessible-text: root.lang-en
+                        ? "Refresh the log"
+                        : "Actualiser le journal";
+                    enabled: !root.loading;
+                    clicked => { root.refresh(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: 118px;
+                    text: root.lang-en ? "Copy all" : "Copier tout";
+                    accessible-text: root.lang-en
+                        ? "Copy all matching log lines"
+                        : "Copier toutes les lignes "
+                            + "correspondantes du journal";
+                    enabled: root.rows.length > 0 && !root.loading;
+                    clicked => { root.copy-visible(); }
+                }
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: 150px;
+                    text: root.lang-en
+                        ? "Open folder" : "Ouvrir le dossier";
+                    accessible-text: root.lang-en
+                        ? "Show the log file in Explorer"
+                        : "Afficher le fichier journal dans l’Explorateur";
+                    enabled: root.file-exists;
+                    clicked => { root.open-folder(); }
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: #ffffff2e;
+            }
+            // Lignes monospace, niveau coloré : erreur
+            // rouge, avertissement orange, info bleu,
+            // débogage violet, autre gris. État vide
+            // honnête au centre (absent, vide, illisible,
+            // filtre sans résultat).
+            Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+                if root.rows.length == 0: Text {
+                    accessible-role: none;
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.empty-text;
+                    font-size: 13px;
+                    color: #93a3b8;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                log-flickable := Flickable {
+                    accessible-role: list;
+                    accessible-label: root.lang-en
+                        ? "Log lines" : "Lignes du journal";
+                    accessible-item-count: root.rows.length;
+                    width: parent.width;
+                    height: parent.height;
+                    content-height: rows-layout.preferred-height;
+                    interactive: true;
+                    rows-layout := VerticalLayout {
+                        alignment: start;
+                        for item[i] in root.rows: Rectangle {
+                            height: max(20px,
+                                line-text.preferred-height + 4px);
+                            border-radius: 4px;
+                            background: row-touch.has-hover
+                                ? #ffffff0d : transparent;
+                            row-touch := TouchArea {
+                                accessible-role: list-item;
+                                accessible-label: item.accessible-label;
+                                accessible-item-index: i;
+                                accessible-item-count: root.rows.length;
+                            }
+                            Rectangle {
+                                x: 0px;
+                                width: 3px;
+                                height: parent.height;
+                                background: item.level == 0 ? #ff6b5e
+                                    : item.level == 1 ? #ffb340
+                                    : item.level == 2 ? #3b9bff
+                                    : item.level == 3 ? #b388ff
+                                    : #ffffff2e;
+                            }
+                            line-text := Text {
+                                accessible-role: none;
+                                x: 10px;
+                                width: parent.width - 16px;
+                                text: item.text;
+                                font-family: "Consolas, DejaVu Sans Mono, monospace";
+                                font-size: 12px;
+                                color: item.level == 0 ? #ff8a7a
+                                    : item.level == 1 ? #ffcf87
+                                    : item.level == 2 ? #e6eef8
+                                    : item.level == 3 ? #cdb4f0
+                                    : #a9b8ca;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+            // Pied : compteurs honnêtes ou état du
+            // fichier, annoncé à Narrator.
+            HorizontalLayout {
+                height: 28px;
+                spacing: 10px;
+                Text {
+                    accessible-role: text;
+                    accessible-label: root.status;
+                    accessible-live-region: polite;
+                    horizontal-stretch: 1;
+                    text: root.status;
+                    font-size: 12px;
+                    color: #c7d2e0;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
             }
         }

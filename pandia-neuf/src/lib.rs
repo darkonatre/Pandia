@@ -38,6 +38,7 @@ pub mod single_instance;
 pub mod smtc;
 pub mod shortcuts;
 pub mod layout;
+pub mod log_window;
 pub mod metrics;
 pub mod mpv;
 pub mod settings;

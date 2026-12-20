@@ -139,6 +139,69 @@ pub fn is_stream_url(s: &str) -> bool {
         .any(|p| lower.starts_with(p) && lower.len() > p.len())
 }
 
+/// Adresse ouvrable dans le navigateur système :
+/// http/https seulement (jamais rtsp/rtmp, jamais un
+/// schéma étranger ou un fichier), hôte présent, aucun
+/// blanc ni caractère de contrôle (rien à injecter
+/// dans l'appel système). Validation avant tout
+/// `ShellExecute`/`open`/`xdg-open`.
+pub fn is_browser_url(s: &str) -> bool {
+    let clean = s.trim();
+    if clean.is_empty()
+        || clean.chars().any(|c| {
+            c.is_whitespace() || c.is_control()
+                || matches!(c, '"' | '<' | '>' | '\\' | '^' | '`' | '{' | '|' | '}')
+        })
+    {
+        return false;
+    }
+    let lower = clean.to_ascii_lowercase();
+    let Some(rest) = ["http://", "https://"].iter()
+        .find_map(|p| lower.strip_prefix(p))
+    else {
+        return false;
+    };
+    // Hôte : avant le premier / ? # , non vide, sans
+    // arobase terminal ni point seul.
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or("");
+    !host.is_empty() && host != "." && !host.starts_with(':')
+}
+
+/// Ouvre une adresse http/https validée dans le
+/// navigateur par défaut. Refus net hors
+/// [`is_browser_url`] : aucun appel système tenté.
+pub fn open_in_browser(url: &str) -> Result<(), String> {
+    if !is_browser_url(url) {
+        return Err(
+            "Adresse non ouvrable dans le navigateur (http/https seulement)"
+                .into());
+    }
+    let clean = url.trim();
+    #[cfg(windows)]
+    {
+        crate::default_apps::shell_execute_open(clean)
+            .map_err(|code| format!(
+                "Ouverture dans le navigateur impossible (erreur Windows {code})"))
+    }
+    #[cfg(not(windows))]
+    {
+        #[cfg(target_os = "macos")]
+        let program = "open";
+        #[cfg(not(target_os = "macos"))]
+        let program = "xdg-open";
+        std::process::Command::new(program)
+            .arg(clean)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!(
+                "Ouverture dans le navigateur impossible : {e}"))
+    }
+}
+
 /// Ce chemin désigne-t-il un fichier local absent ?
 /// Une adresse réseau n'est jamais « absente » sans
 /// l'avoir essayée : seul libmpv tranche. `exists` est
@@ -1381,6 +1444,36 @@ mod tests {
 
     fn paths(items: &[LaunchItem]) -> Vec<String> {
         items.iter().map(|i| i.path.clone()).collect()
+    }
+
+    #[test]
+    fn navigateur_http_https_seulement() {
+        for ok in [
+            "https://exemple.test/video?id=1",
+            "http://exemple.test:8080/flux",
+            "HTTPS://Exemple.Test/Video",
+            "https://user@exemple.test/v",
+        ] {
+            assert!(is_browser_url(ok), "{ok}");
+        }
+        for ko in [
+            "rtsp://exemple.test/flux",
+            "rtmp://exemple.test/flux",
+            "file:///D:/film.mkv",
+            "javascript:alert(1)",
+            "ms-settings:defaultapps",
+            "https://",
+            "https:///video",
+            "https://exa mple.test/v",
+            "https://exemple.test/v\n--evil",
+            "https://exemple.test\\@evil.test/",
+            "https://exemple.test/\"x",
+            "D:/film.mkv",
+            "",
+        ] {
+            assert!(!is_browser_url(ko), "{ko:?}");
+            assert!(open_in_browser(ko).is_err(), "{ko:?}");
+        }
     }
 
     #[test]

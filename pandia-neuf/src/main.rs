@@ -4889,7 +4889,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 ) {
                                     return None;
                                 }
-                                let (count, current, missing, trash_enabled, is_stream) =
+                                let (count, current, missing, trash_enabled, is_stream,
+                                     play_next_selected, browser_enabled) =
                                     match target.kind {
                                     pandia_neuf::context_menu::RowKind::Playlist => {
                                         let item = playlist.items()
@@ -4904,7 +4905,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                              pandia_neuf::trash::history_trash_enabled(path)
                                          }),
                                          path.as_deref().is_some_and(
-                                             pandia_neuf::launch::is_stream_url))
+                                             pandia_neuf::launch::is_stream_url),
+                                         // Ligne saisie dans une
+                                         // sélection de plusieurs :
+                                         // Jouer ensuite vise le bloc.
+                                         if playlist.is_selected(target.index)
+                                             && playlist.selected_count() > 1
+                                         {
+                                             playlist.play_next_selected_state()
+                                         } else {
+                                             None
+                                         },
+                                         path.as_deref().is_some_and(
+                                             pandia_neuf::launch::is_browser_url))
                                     }
                                     pandia_neuf::context_menu::RowKind::History => {
                                         let enabled = history.recents
@@ -4912,7 +4925,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                             .is_some_and(|entry| {
                                                 pandia_neuf::trash::history_trash_enabled(&entry.path)
                                             });
-                                        (history.recents.len(), None, false, enabled, false)
+                                        (history.recents.len(), None, false, enabled, false,
+                                         None, false)
                                     }
                                 };
                                 pandia_neuf::context_menu::row_menu(
@@ -4926,6 +4940,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     playlist.can_move_selection(false),
                                     trash_enabled,
                                     is_stream,
+                                    play_next_selected,
+                                    browser_enabled,
                                 )
                             });
                             if let Some(row) = row {
@@ -7341,6 +7357,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             has_media, after_model.current_index()))
                 }
                 PlaylistAction::PlayNext(i) => {
+                    // Ligne saisie dans une sélection de
+                    // plusieurs : tout le bloc lisible
+                    // passe juste après le courant (ordre
+                    // relatif gardé, courant/absentes
+                    // exclus), même synchronisation relue.
+                    if after_model.is_selected(i)
+                        && after_model.selected_count() > 1
+                    {
+                        let Some(n) =
+                            after_model.play_next_selected()
+                        else {
+                            app.set_notice(if app.get_lang_en() {
+                                "Already next, missing, or nothing playing".into()
+                            } else {
+                                "Déjà ensuite, introuvables, ou rien en cours de lecture".into()
+                            });
+                            return;
+                        };
+                        let loop_file = after_model.loop_mode()
+                            == pandia_neuf::panels::LoopMode::File;
+                        notice = Some(match (n, app.get_lang_en(), loop_file) {
+                            (1, false, false) =>
+                                "1 élément jouera ensuite".into(),
+                            (1, true, false) =>
+                                "1 item will play next".into(),
+                            (1, false, true) =>
+                                "1 élément jouera ensuite, après la boucle du fichier en cours".into(),
+                            (1, true, true) =>
+                                "1 item will play next, after the current file loop".into(),
+                            (_, false, false) => format!(
+                                "{n} éléments joueront ensuite"),
+                            (_, true, false) => format!(
+                                "{n} items will play next"),
+                            (_, false, true) => format!(
+                                "{n} éléments joueront ensuite, après la boucle du fichier en cours"),
+                            (_, true, true) => format!(
+                                "{n} items will play next, after the current file loop"),
+                        });
+                        sync_playlist_reorder(
+                            &player, &before, &playlist_paths(&after_model),
+                            ExpectedCurrent::for_state(has_media, current),
+                            ExpectedCurrent::for_state(
+                                has_media, after_model.current_index()))
+                    } else {
                     // « Jouer ensuite » façon IINA : juste
                     // après le courant, lecture jamais
                     // interrompue, même synchronisation
@@ -7381,6 +7441,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ExpectedCurrent::for_state(has_media, current),
                         ExpectedCurrent::for_state(
                             has_media, after_model.current_index()))
+                    }
                 }
                 PlaylistAction::MoveTo { from, to } => {
                     // Glisser déposé : identité ou indices
@@ -9503,7 +9564,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ) {
                         return None;
                     }
-                    let (count, current, missing, trash_enabled, is_stream) = match target.kind {
+                    let (count, current, missing, trash_enabled, is_stream,
+                         play_next_selected, browser_enabled) = match target.kind {
                         pandia_neuf::context_menu::RowKind::Playlist => {
                             let pl = playlist.borrow();
                             let item = pl.items().get(target.index);
@@ -9516,7 +9578,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                  pandia_neuf::trash::history_trash_enabled(path)
                              }),
                              path.as_deref().is_some_and(
-                                 pandia_neuf::launch::is_stream_url))
+                                 pandia_neuf::launch::is_stream_url),
+                             if pl.is_selected(target.index)
+                                 && pl.selected_count() > 1
+                             {
+                                 pl.play_next_selected_state()
+                             } else {
+                                 None
+                             },
+                             path.as_deref().is_some_and(
+                                 pandia_neuf::launch::is_browser_url))
                         }
                         pandia_neuf::context_menu::RowKind::History => {
                             let history = history.borrow();
@@ -9525,7 +9596,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .is_some_and(|entry| {
                                     pandia_neuf::trash::history_trash_enabled(&entry.path)
                                 });
-                            (history.recents.len(), None, false, enabled, false)
+                            (history.recents.len(), None, false, enabled, false,
+                             None, false)
                         }
                     };
                     pandia_neuf::context_menu::row_menu(
@@ -9539,6 +9611,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         playlist.borrow().can_move_selection(false),
                         trash_enabled,
                         is_stream,
+                        play_next_selected,
+                        browser_enabled,
                     )
                 });
                 let Some(row) = row else {
@@ -11717,6 +11791,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.invoke_playlist_action(
                         "move-selected-down".into(), 0)
                 }
+                (RowKind::Playlist, RowAction::OpenBrowser) => {
+                    // Navigateur système : http/https
+                    // validé avant tout appel (rtsp/rtmp et
+                    // schémas étrangers refusés dits, même
+                    // si l'id arrive hors menu).
+                    match row_path.clone() {
+                        Some(path)
+                            if pandia_neuf::launch::is_browser_url(&path) =>
+                        {
+                            match pandia_neuf::launch::open_in_browser(&path) {
+                                Ok(()) => app.set_notice(
+                                    if app.get_lang_en() {
+                                        "Opened in the browser".into()
+                                    } else {
+                                        "Ouvert dans le navigateur".into()
+                                    }),
+                                Err(e) => app.set_notice(e.into()),
+                            }
+                        }
+                        _ => app.set_notice(
+                            "Ouvrir dans le navigateur : adresse http/https seulement"
+                                .into()),
+                    }
+                }
                 (RowKind::Playlist, RowAction::CopyAddress) => {
                     match row_path.clone() {
                         Some(path)
@@ -13650,6 +13748,10 @@ mod tests {
             "PlaylistAction::PlayNext(i)",
             "after_model.play_next(i)",
             "RowAction::CopyAddress",
+            "RowAction::OpenBrowser",
+            "after_model.play_next_selected()",
+            "pandia_neuf::launch::is_browser_url",
+            "pandia_neuf::launch::open_in_browser(&path)",
             "copy_to_clipboard_async(path, move |ok|",
             "(_, RowAction::OpenNewWindow)",
             "(_, RowAction::ShowExplorer)",
@@ -13666,7 +13768,10 @@ mod tests {
                 "ancien refus playlist encore présent");
         // Deux compositions du menu de ligne calculent la
         // nature flux/local (ouverture + refresh timer).
-        assert_eq!(main.matches(concat!("is_str", "eam,\n")).count(), 2,
+        // 2 compositions × (déstructuration + passage).
+        assert_eq!(main.matches(concat!("is_str", "eam,\n")).count(), 4,
             "nature de ligne aux deux compositions");
+        assert_eq!(main.matches(concat!("browser_ena", "bled,\n")).count(), 2,
+            "navigateur passé aux deux compositions");
     }
 }

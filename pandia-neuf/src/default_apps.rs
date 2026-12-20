@@ -105,10 +105,11 @@ extern "system" {
 /// ajoutée), drapeau `SEE_MASK_FLAG_NO_UI` : en cas
 /// d'échec, Windows n'affiche pas sa propre boîte de
 /// dialogue, notre notice dit l'erreur avec son code.
-/// L'URI est une constante du module, jamais une saisie :
-/// rien à injecter.
+/// Appelants : URI constante du module, ou adresse
+/// http/https validée par `launch::is_browser_url`
+/// avant l'appel — jamais une saisie brute.
 #[cfg(windows)]
-fn shell_execute_open(uri: &str) -> Result<(), u32> {
+pub(crate) fn shell_execute_open(uri: &str) -> Result<(), u32> {
     use std::ffi::c_void;
 
     /// `SHELLEXECUTEINFOW` de `shellapi.h`, disposition

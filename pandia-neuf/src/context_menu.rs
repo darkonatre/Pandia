@@ -120,6 +120,7 @@ pub enum RowAction {
     Play,
     PlayNext,
     CopyAddress,
+    OpenBrowser,
     MoveUp,
     MoveDown,
     Remove,
@@ -138,6 +139,7 @@ impl RowAction {
             Self::Play => "contexte.ligne.lire",
             Self::PlayNext => "contexte.ligne.jouer-ensuite",
             Self::CopyAddress => "contexte.ligne.copier-adresse",
+            Self::OpenBrowser => "contexte.ligne.ouvrir-navigateur",
             Self::MoveUp => "contexte.ligne.monter",
             Self::MoveDown => "contexte.ligne.descendre",
             Self::Remove => "contexte.ligne.retirer",
@@ -156,6 +158,7 @@ impl RowAction {
             Self::Play,
             Self::PlayNext,
             Self::CopyAddress,
+            Self::OpenBrowser,
             Self::MoveUp,
             Self::MoveDown,
             Self::Remove,
@@ -188,6 +191,8 @@ impl RowAction {
             Self::PlayNext => Some(
                 "Déjà en cours, déjà le suivant, introuvable, ou rien en cours de lecture"),
             Self::CopyAddress => None,
+            Self::OpenBrowser => Some(
+                "Ouvrir dans le navigateur : adresse http/https seulement"),
             Self::Remove => None,
             Self::SelectAll => Some(
                 "Toute la liste est déjà sélectionnée"),
@@ -233,11 +238,18 @@ fn row_item(
 /// Monter/Descendre (ou le bloc sélectionné),
 /// Retirer de la liste / la sélection, Tout
 /// sélectionner, puis selon la nature : flux =
-/// Copier l'adresse ; fichier local = Afficher dans
+/// Ouvrir dans le navigateur (http/https seulement,
+/// grisé avec raison pour rtsp/rtmp) + Copier
+/// l'adresse ; fichier local = Afficher dans
 /// l'Explorateur + Déplacer dans la corbeille…
 /// (grisée avec raison si non éligible, confirmation
 /// côté main.rs, jamais définitive).
-/// `None` si la ligne n'existe pas : pas de menu mort.
+/// Ligne saisie dans une sélection de plusieurs :
+/// Jouer ensuite vise le bloc sélectionné lisible
+/// (`play_next_selected` = nombre de candidats et
+/// effet réel, calculés par le modèle ; `None` =
+/// ligne seule). `None` si la ligne n'existe pas :
+/// pas de menu mort.
 #[allow(clippy::too_many_arguments)]
 pub fn playlist_row_menu(
     index: usize,
@@ -249,12 +261,27 @@ pub fn playlist_row_menu(
     can_move_selected_down: bool,
     trash_enabled: bool,
     is_stream: bool,
+    play_next_selected: Option<(usize, bool)>,
+    browser_enabled: bool,
 ) -> Option<Menu> {
     if index >= count {
         return None;
     }
-    let can_play_next = !missing
-        && current.is_some_and(|cur| index != cur && index != cur + 1);
+    let can_play_next = match play_next_selected {
+        // Bloc sélectionné : le modèle a déjà exclu
+        // courant et absentes ; grisé si déjà en place
+        // ou aucun candidat.
+        Some((_, can)) => can,
+        None => !missing
+            && current.is_some_and(|cur| index != cur && index != cur + 1),
+    };
+    let play_next_label = match play_next_selected {
+        Some((n, _)) if n > 1 => {
+            format!("Jouer ensuite les {n} éléments sélectionnés")
+        }
+        Some((1, _)) => "Jouer ensuite l’élément sélectionné".to_string(),
+        _ => "Jouer ensuite".to_string(),
+    };
     let mut items = vec![
         row_item(
             RowAction::Play,
@@ -264,7 +291,7 @@ pub fn playlist_row_menu(
         ),
         row_item(
             RowAction::PlayNext,
-            "Jouer ensuite",
+            &play_next_label,
             can_play_next,
             None,
         ),
@@ -331,6 +358,12 @@ pub fn playlist_row_menu(
         separator(4),
     ];
     if is_stream {
+        items.push(row_item(
+            RowAction::OpenBrowser,
+            "Ouvrir dans le navigateur",
+            browser_enabled,
+            None,
+        ));
         items.push(row_item(
             RowAction::CopyAddress,
             "Copier l’adresse",
@@ -420,13 +453,16 @@ pub fn row_menu(
     can_move_selected_down: bool,
     trash_enabled: bool,
     is_stream: bool,
+    play_next_selected: Option<(usize, bool)>,
+    browser_enabled: bool,
 ) -> Option<Menu> {
     match kind {
         RowKind::Playlist => {
             playlist_row_menu(
                 index, count, current, missing, selected_count,
                 can_move_selected_up, can_move_selected_down,
-                trash_enabled, is_stream)
+                trash_enabled, is_stream,
+                play_next_selected, browser_enabled)
         }
         RowKind::History => history_row_menu(index, count, trash_enabled),
     }
@@ -838,7 +874,7 @@ mod tests {
         // Ligne du milieu, en cours : Lire coché, Jouer
         // ensuite grisé (déjà en cours), reste actif.
         let menu = playlist_row_menu(
-            1, 3, Some(1), false, 2, true, true, true, false).unwrap();
+            1, 3, Some(1), false, 2, true, true, true, false, None, false).unwrap();
         assert_eq!(menu.id, ROW_CONTEXT_MENU_ID);
         assert_eq!(menu.label, "Playlist");
         let rows: Vec<(&str, bool)> = menu
@@ -873,7 +909,7 @@ mod tests {
         // sens reste réel ; Jouer ensuite actif (avant le
         // courant, pas déjà le suivant).
         let bord = playlist_row_menu(
-            0, 3, Some(2), false, 2, false, true, true, false)
+            0, 3, Some(2), false, 2, false, true, true, false, None, false)
             .unwrap();
         assert!(!bord.items[4].enabled && bord.items[5].enabled);
         assert!(bord.items[1].enabled, "jouer ensuite actif");
@@ -902,21 +938,21 @@ mod tests {
         // Bornes : monter grisé en tête, descendre en queue,
         // Lire non coché si ce n'est pas l'élément en cours.
         let tete = playlist_row_menu(
-            0, 3, Some(2), false, 1, true, true, true, false).unwrap();
+            0, 3, Some(2), false, 1, true, true, true, false, None, false).unwrap();
         assert_eq!(tete.items[0].checked, Some(false));
         assert!(!tete.items[4].enabled && tete.items[5].enabled);
         // Déjà le suivant : Jouer ensuite grisé.
         let suivant = playlist_row_menu(
-            1, 3, Some(0), false, 1, true, true, true, false).unwrap();
+            1, 3, Some(0), false, 1, true, true, true, false, None, false).unwrap();
         assert!(!suivant.items[1].enabled);
         let queue = playlist_row_menu(
-            2, 3, None, false, 1, true, true, true, false).unwrap();
+            2, 3, None, false, 1, true, true, true, false, None, false).unwrap();
         assert!(queue.items[4].enabled && !queue.items[5].enabled);
         assert!(!queue.items[1].enabled, "rien en cours");
         // Élément unique : bornes et jouer ensuite grisés,
         // Lire et Retirer restent réels.
         let seul = playlist_row_menu(
-            0, 1, Some(0), false, 1, true, true, true, false).unwrap();
+            0, 1, Some(0), false, 1, true, true, true, false, None, false).unwrap();
         assert!(seul.items[0].enabled && seul.items[7].enabled);
         assert!(!seul.items[8].enabled && !seul.items[10].enabled);
         assert!(!seul.items[4].enabled && !seul.items[5].enabled);
@@ -924,11 +960,48 @@ mod tests {
         // Flux : Copier l'adresse, ni Explorateur ni
         // corbeille ; corbeille non éligible grisée local.
         let flux = playlist_row_menu(
-            2, 3, Some(0), false, 1, true, true, false, true).unwrap();
+            2, 3, Some(0), false, 1, true, true, false, true, None, false).unwrap();
         let flux_ids: Vec<&str> = flux.items.iter()
             .filter(|i| !i.separator)
             .map(|i| i.id.as_str()).collect();
+        // Flux rtsp/rtmp : navigateur présent mais
+        // grisé avec raison, copier reste réel.
+        assert!(flux_ids.contains(&"contexte.ligne.ouvrir-navigateur"));
         assert!(flux_ids.contains(&"contexte.ligne.copier-adresse"));
+        let navigateur = flux.items.iter()
+            .find(|i| i.id == "contexte.ligne.ouvrir-navigateur")
+            .unwrap();
+        assert!(!navigateur.enabled);
+        assert!(RowAction::OpenBrowser.disabled_reason()
+            .is_some_and(|r| r.contains("http/https")));
+        assert_eq!(
+            RowAction::parse("contexte.ligne.ouvrir-navigateur"),
+            Some(RowAction::OpenBrowser));
+        // Flux http/https : navigateur actif.
+        let web = playlist_row_menu(
+            2, 3, Some(0), false, 1, true, true, false, true,
+            None, true).unwrap();
+        assert!(web.items.iter()
+            .find(|i| i.id == "contexte.ligne.ouvrir-navigateur")
+            .unwrap().enabled);
+        // Sélection multiple saisie : Jouer ensuite
+        // vise le bloc, libellé avec le nombre de
+        // candidats lisibles ; déjà en place = grisé.
+        let bloc = playlist_row_menu(
+            4, 6, Some(1), false, 3, true, true, true, false,
+            Some((3, true)), false).unwrap();
+        assert_eq!(bloc.items[1].label,
+            "Jouer ensuite les 3 éléments sélectionnés");
+        assert!(bloc.items[1].enabled);
+        let en_place = playlist_row_menu(
+            2, 6, Some(1), false, 3, true, true, true, false,
+            Some((3, false)), false).unwrap();
+        assert!(!en_place.items[1].enabled);
+        let un_candidat = playlist_row_menu(
+            4, 6, Some(1), false, 2, true, true, true, false,
+            Some((1, true)), false).unwrap();
+        assert_eq!(un_candidat.items[1].label,
+            "Jouer ensuite l’élément sélectionné");
         assert!(!flux_ids.contains(&"contexte.ligne.explorateur"));
         assert!(!flux_ids.contains(&"contexte.ligne.corbeille"));
         assert!(flux.items[1].enabled, "flux jouable ensuite");
@@ -936,13 +1009,13 @@ mod tests {
             RowAction::parse("contexte.ligne.copier-adresse"),
             Some(RowAction::CopyAddress));
         let pas_corbeille = playlist_row_menu(
-            2, 3, Some(0), false, 1, true, true, false, false).unwrap();
+            2, 3, Some(0), false, 1, true, true, false, false, None, false).unwrap();
         assert!(!pas_corbeille.items.last().unwrap().enabled);
         // Ligne inexistante : pas de menu.
         assert!(playlist_row_menu(
-            3, 3, None, false, 1, true, true, true, false).is_none());
+            3, 3, None, false, 1, true, true, true, false, None, false).is_none());
         assert!(playlist_row_menu(
-            0, 0, None, false, 1, true, true, true, false).is_none());
+            0, 0, None, false, 1, true, true, true, false, None, false).is_none());
     }
 
     #[test]
@@ -952,7 +1025,7 @@ mod tests {
         // grisés avec raisons ; monter/descendre/retirer
         // toujours réels.
         let menu = playlist_row_menu(
-            1, 3, Some(0), true, 1, true, true, false, false).unwrap();
+            1, 3, Some(0), true, 1, true, true, false, false, None, false).unwrap();
         let lire = &menu.items[0];
         assert_eq!(lire.label, "Lire — introuvable");
         assert!(!lire.enabled);
@@ -1005,7 +1078,7 @@ mod tests {
         // ligne redispatchée vers un callback existant :
         // zéro action morte, aucun id étranger.
         for menu in [
-            playlist_row_menu(1, 3, None, false, 1, true, true, true, false).unwrap(),
+            playlist_row_menu(1, 3, None, false, 1, true, true, true, false, None, false).unwrap(),
             history_row_menu(1, 3, false).unwrap(),
         ] {
             for item in menu.items.iter().filter(|i| !i.separator) {

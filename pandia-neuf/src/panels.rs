@@ -772,6 +772,73 @@ impl Playlist {
         !item.missing && index != current && index != current + 1
     }
 
+    /// Candidats « jouer ensuite » de la sélection :
+    /// sélectionnés lisibles autres que le courant, dans
+    /// l'ordre affiché. Absentes grisées exclues (jamais
+    /// mises en file pour échouer ensuite), courant exclu
+    /// (il joue déjà). `None` sans courant.
+    fn play_next_selected_candidates(&self) -> Option<Vec<usize>> {
+        let current = self.current?;
+        Some(self.selected_indices().into_iter()
+            .filter(|&i| i != current && !self.items[i].missing)
+            .collect())
+    }
+
+    /// « Jouer ensuite » de la sélection changerait-il
+    /// l'ordre, et pour combien d'éléments ? Le menu
+    /// grise exactement quand l'action serait sans
+    /// effet : aucun candidat, ou candidats déjà groupés
+    /// juste après le courant dans le bon ordre.
+    pub fn play_next_selected_state(&self) -> Option<(usize, bool)> {
+        let candidates = self.play_next_selected_candidates()?;
+        if candidates.is_empty() {
+            return Some((0, false));
+        }
+        let current = self.current.expect("courant vérifié");
+        let already = candidates.iter().enumerate()
+            .all(|(k, &i)| i == current + 1 + k);
+        Some((candidates.len(), !already))
+    }
+
+    /// « Jouer ensuite » sélection multiple : les
+    /// candidats passent en bloc juste après le courant,
+    /// ordre relatif conservé, lecture jamais
+    /// interrompue ; courant et sélection suivent leurs
+    /// éléments (position/clé, jamais chemin seul).
+    /// `None` sans effet (rien en cours, aucun candidat,
+    /// déjà en place) : liste et tri intacts.
+    pub fn play_next_selected(&mut self) -> Option<usize> {
+        let (count, can) = self.play_next_selected_state()?;
+        if !can {
+            return None;
+        }
+        let current = self.current.expect("courant vérifié");
+        let chosen: std::collections::HashSet<usize> =
+            self.play_next_selected_candidates()?
+                .into_iter().collect();
+        let mut block: Vec<(usize, PlaylistItem)> = Vec::new();
+        let mut rest: Vec<(usize, PlaylistItem)> = Vec::new();
+        for (index, item) in self.items.drain(..).enumerate() {
+            if chosen.contains(&index) {
+                block.push((index, item));
+            } else {
+                rest.push((index, item));
+            }
+        }
+        let insert = rest.iter()
+            .position(|(old, _)| *old == current)
+            .expect("courant hors candidats") + 1;
+        let mut reordered = rest;
+        for (k, entry) in block.into_iter().enumerate() {
+            reordered.insert(insert + k, entry);
+        }
+        self.current = reordered.iter()
+            .position(|(old, _)| *old == current);
+        self.items = reordered.into_iter().map(|(_, i)| i).collect();
+        self.sort_mode = None;
+        Some(count)
+    }
+
     /// Glisser multi-lignes façon IINA : toute la sélection
     /// part en bloc, ordre relatif conservé (absentes
     /// grisées comprises), quand on saisit une ligne
@@ -3542,6 +3609,49 @@ mod tests {
         assert!(!p.can_play_next(0));
         assert!(!p.play_next(0));
         assert_eq!(titles(&p), ["b", "c", "a", "d"]);
+    }
+
+    #[test]
+    fn jouer_ensuite_selection_multiple_en_bloc() {
+        // Sélection éparse des deux côtés du courant :
+        // bloc juste après lui, ordre relatif gardé,
+        // courant et sélection suivent leurs films.
+        let mut p = playlist_of(&["a", "b", "c", "d", "e", "f"]);
+        p.set_current(2); // c
+        p.select_click(0, false, false);
+        p.select_click(4, true, false);
+        p.select_click(5, true, false);
+        assert_eq!(p.play_next_selected_state(), Some((3, true)));
+        assert_eq!(p.play_next_selected(), Some(3));
+        assert_eq!(titles(&p), ["b", "c", "a", "e", "f", "d"]);
+        assert_eq!(p.current_item().unwrap().title, "c");
+        assert_eq!(p.selected_indices(), [2, 3, 4]);
+        // Déjà en place : sans effet, dit par l'état.
+        assert_eq!(p.play_next_selected_state(), Some((3, false)));
+        assert_eq!(p.play_next_selected(), None);
+        assert_eq!(titles(&p), ["b", "c", "a", "e", "f", "d"]);
+        // Courant et absente sélectionnés : exclus du
+        // bloc, l'absente ne bouge pas et n'est pas
+        // promise ensuite.
+        let mut p = playlist_of(&["a", "b", "c", "d", "e"]);
+        p.set_current(0);
+        p.set_missing(3, true);
+        p.select_click(0, false, false);
+        p.select_click(3, true, false);
+        p.select_click(4, true, false);
+        assert_eq!(p.play_next_selected_state(), Some((1, true)));
+        assert_eq!(p.play_next_selected(), Some(1));
+        assert_eq!(titles(&p), ["a", "e", "b", "c", "d"]);
+        // Aucun candidat / rien en cours : refus net.
+        let mut p = playlist_of(&["a", "b"]);
+        p.set_current(0);
+        p.select_click(0, false, false);
+        assert_eq!(p.play_next_selected_state(), Some((0, false)));
+        assert_eq!(p.play_next_selected(), None);
+        p.clear_current();
+        assert_eq!(p.play_next_selected_state(), None);
+        assert_eq!(p.play_next_selected(), None);
+        assert_eq!(titles(&p), ["a", "b"]);
     }
 
     #[test]

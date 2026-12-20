@@ -1508,6 +1508,7 @@ fn publish_inspector(
         .into(),
     );
     window.set_lang_en(en);
+    window.global::<Palette>().set_light(app.global::<Palette>().get_light());
     window.set_animations_enabled(app.get_animations_enabled());
     if window.get_query().as_str() != query {
         window.set_query(query.into());
@@ -1564,6 +1565,7 @@ fn publish_about_window(
             .collect::<Vec<_>>(),
     )));
     window.set_lang_en(en);
+    window.global::<Palette>().set_light(app.global::<Palette>().get_light());
     window.set_animations_enabled(
         app.get_animations_enabled());
 }
@@ -2603,6 +2605,7 @@ fn publish_log_window_state(
     window.set_file_exists(file_exists);
     window.set_loading(loading);
     window.set_lang_en(en);
+    window.global::<Palette>().set_light(app.global::<Palette>().get_light());
     window.set_animations_enabled(app.get_animations_enabled());
     if window.get_query().as_str() != query_text {
         window.set_query(query_text.into());
@@ -4525,7 +4528,9 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
             Settings::data_dir().join("pandia-neuf.log").to_string_lossy().into_owned()
         } else { String::new() };
         (pref_bool(&pr,"interface.animations",true),
-         pref_choice(&pr,"interface.theme")==1,
+         pandia_neuf::theme::theme_is_light(
+             pref_choice(&pr,"interface.theme"),
+             pandia_neuf::theme::system_light()),
          pref_bool(&pr,"interface.show_title_bar",true),
          pref_choice(&pr,"interface.osc_position") as i32,
          pref_bool(&pr,"interface.hide_cursor",true),
@@ -4558,7 +4563,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
          pr.mpv_properties(), log, osd_settings(&pr).text_size as f32)
     };
     app.set_animations_enabled(animations);
-    app.set_light_theme(light);
+    app.global::<Palette>().set_light(light);
     app.set_show_title(show_title);
     app.set_osc_position(osc_pos);
     // Barre flottante déplaçable : fractions assainies,
@@ -5989,6 +5994,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let inspector_snapshot_timer = inspector_snapshot.clone();
         let inspector_status_timer =
             inspector_status_override.clone();
+        let settings_window_timer = settings_window.as_weak();
+        let log_window_timer = log_window.as_weak();
+        let about_window_timer = about_window.as_weak();
+        let mut theme_ticks = 0u32;
         let row_target_timer = row_target.clone();
         let title_target_timer = title_target.clone();
         let screenshot_timer_state = screenshot_state.clone();
@@ -6087,6 +6096,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // aucun événement n'est perdu, ils seront traités
             // au cycle suivant au lieu de paniquer.
             if state.try_borrow().is_err() { log_guard_skip(&TIMER_SKIP_LOGGED, "cycle minuterie"); return; }
+            // Thème Système vivant : relecture registre
+            // toutes les 5 s (50 cycles), changement Windows
+            // appliqué sans relance, toutes fenêtres.
+            theme_ticks += 1;
+            if theme_ticks >= 50 {
+                theme_ticks = 0;
+                let choice = pref_choice(&prefs_timer.borrow(), "interface.theme");
+                if choice == 0 {
+                    let light = pandia_neuf::theme::theme_is_light(
+                        0, pandia_neuf::theme::system_light());
+                    if app.global::<Palette>().get_light() != light {
+                        app.global::<Palette>().set_light(light);
+                        if let Some(w) = history_window_timer.upgrade() { w.global::<Palette>().set_light(light); }
+                        if let Some(w) = settings_window_timer.upgrade() { w.global::<Palette>().set_light(light); }
+                        if let Some(w) = log_window_timer.upgrade() { w.global::<Palette>().set_light(light); }
+                        if let Some(w) = inspector_window_timer.upgrade() { w.global::<Palette>().set_light(light); }
+                        if let Some(w) = about_window_timer.upgrade() { w.global::<Palette>().set_light(light); }
+                    }
+                }
+            }
             let mut queue = EventQueue::new(256);
             while let Ok(ev) = rx.try_recv() {
                 queue.push(ev);
@@ -8209,6 +8238,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     window.set_count(count);
                     window.set_selected_row(selected_row);
                     window.set_lang_en(en);
+    window.global::<Palette>().set_light(app.global::<Palette>().get_light());
                     window.set_animations_enabled(
                         app.get_animations_enabled());
                     window.set_group_folder(
@@ -8370,6 +8400,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     window.set_searching(searching);
                     window.set_default_apps_visible(default_visible);
                     window.set_lang_en(en);
+    window.global::<Palette>().set_light(app.global::<Palette>().get_light());
                     window.set_compact(app.get_compact_interface());
                     window.set_animations_enabled(
                         app.get_animations_enabled());
@@ -8517,8 +8548,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         pandia_neuf::layout::fit_refusal(fit_ctx);
                     let items = match tab {
                         0 => vec![
-                            panel_value("Thème : Sombre (bleu Pandia)".into(),
-                                "Thème", "Sombre (bleu Pandia)".into(), 3),
+                            panel_row(
+                                format!("Thème : {} (bleu Pandia)",
+                                    pandia_neuf::theme::theme_label(
+                                        pref_choice(&prefs.borrow(),"interface.theme"))),
+                                "Thème".into(),
+                                "Système suit Windows, Clair et Sombre sont forcés ; clic pour changer".into(),
+                                pandia_neuf::theme::theme_label(
+                                    pref_choice(&prefs.borrow(),"interface.theme")).into(),
+                                3, false, false, false, true),
                             panel_row(
                                 format!("Interface compacte : {}", if compact {"activée"} else {"coupée"}),
                                 "Interface compacte".into(),
@@ -11377,12 +11415,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // 6 ajuster fenêtre-vidéo, 7 verrou aspect,
                 // 8 animations, 9 position des contrôles,
                 // 10/11 côtés sidebar par famille
-                // (0 thème information). Réglages
+                // (0 thème cyclable). Réglages
                 // persistés puis apply_preferences, comme
                 // Réglages Interface ; l'ajustement passe
                 // par le même chemin que le menu Vidéo,
                 // refus dit en notice, fenêtre intacte.
                 (2, 0) => { match idx {
+                            0 => { let cur = pref_choice(&prefs.borrow(),"interface.theme");
+                            let v = pandia_neuf::theme::theme_next(cur);
+                            if let Some(f)=prefs.borrow_mut().field_mut("interface.theme") { f.set_choice(v); }
+                            save_prefs(&prefs);
+                            apply_preferences(&app,&prefs,&player_apply,&osc_delay_ms,&shortcuts);
+                            app.set_notice(format!("Thème : {}",
+                                pandia_neuf::theme::theme_label(v)).into()); }
                             1 => { let v=!app.get_compact_interface();
                             if let Some(f)=prefs.borrow_mut().field_mut("interface.compact_interface") { f.set_bool(v); }
                             save_prefs(&prefs);
@@ -16367,7 +16412,7 @@ mod tests {
             "root.menu-item(1, i)",
             "clicked => { root.menu-close(); }",
             "i == root.selected ? #3b9bff",
-            "color: item.enabled ? white : #8b98ab;",
+            "color: item.enabled ? Palette.text : Palette.text-muted;",
             "Key.Return ? \"Return\"",
         ] {
             assert!(ui.contains(requis), "cascade menu absente : {requis}");
@@ -16626,7 +16671,7 @@ mod tests {
             "public function focus-search()",
             "accessible-label: root.lang-en\n                            ? \"Search the inspector\"",
             "accessible-live-region: polite;",
-            "color: #3b9bff;",
+            "color: Palette.accent;",
             "../../rust/assets/panda_transparent.png",
             "wrap: word-wrap;",
         ] {
@@ -16700,7 +16745,7 @@ mod tests {
             "event.text == Key.RightArrow",
             "event.text == Key.PageDown",
             "accessible-item-selected: root.selectable && root.active;",
-            "color: #3b9bff;",
+            "color: Palette.accent;",
             "../../rust/assets/panda_transparent.png",
             "\"Version \" + root.app-version",
             "text: root.notes-title;",
@@ -16878,7 +16923,7 @@ mod tests {
             "in-out property <string> music-title:",
             "in-out property <string> music-subtitle:",
             "in-out property <bool> music-cover: false;",
-            "root.music-cover && !root.music-cover-hidden ? transparent : #10141c",
+            "root.music-cover && !root.music-cover-hidden ? transparent : Palette.surface",
             // Zone basse 72 façon IINA : titre/artiste au
             // repos, contrôles au survol, pilule volume
             // rayon 18, bascules playlist/pochette/retour.

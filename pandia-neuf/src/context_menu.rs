@@ -1674,7 +1674,7 @@ mod tests {
             // Clic extérieur : ferme sans pause.
             "clicked => { root.menu-close(); }",
             // Bleu Pandia et panda détouré gardés dans le menu.
-            "color: #3b9bff;",
+            "color: Palette.accent;",
             "panda_transparent.png",
         ] {
             assert!(ui.contains(requis), "garde UI contextuel absente : {requis}");
@@ -2382,7 +2382,7 @@ mod tests {
             "text: root.speed-shown;",
             // Panda détouré et bleu Pandia du panneau menu.
             "show-panda: root.menu-context;",
-            "color: #3b9bff;",
+            "color: Palette.accent;",
         ] {
             assert!(ui.contains(requis),
                 "garde UI menu chemin absente : {requis}");

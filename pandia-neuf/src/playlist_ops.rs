@@ -767,7 +767,7 @@ mod tests {
             "item.selected",
             "&& root.playlist-selection-count > 1;",
             "(root.playlist-drag-multi && item.selected)",
-            "border-width: 1px; border-color: #3b9bff;",
+            "border-width: 1px; border-color: Palette.accent;",
             // Curseur de saisie en playlist seulement.
             "root.playlist-mode && root.panel-items.length > 1 ? grab : default;",
             // Boutons de survol masqués pendant le glisser.
@@ -906,8 +906,8 @@ mod tests {
         for requis in [
             // Sélection distincte du courant bleu :
             // fond blanc translucide + bordure blanche.
-            ": root.playlist-mode && item.selected ? #ffffff2e",
-            "? #ffffff8c : #3b9bff66;",
+            ": root.playlist-mode && item.selected ? Palette.veil-18",
+            "? Palette.veil-55 : #3b9bff66;",
             // Narrator : item-selected = sélection.
             "accessible-item-selected: root.playlist-mode\n                                && item.selected;",
             // Ctrl/Maj+clic : sélection seule, pas panel-item.
@@ -1001,7 +1001,7 @@ mod tests {
         let main = include_str!("main.rs").replace("\r\n", "\n");
         // Ligne grisée, champ porté par PanelRow.
         assert!(ui.contains("missing: bool,"));
-        assert!(ui.contains("item.missing ? #ffffff59 : item.enabled ? white : #8b98ab;"));
+        assert!(ui.contains("item.missing ? Palette.veil-35 : item.enabled ? Palette.text : Palette.text-muted;"));
         // Aucun envoi libmpv aveugle sur le suivant : les
         // commandes playlist-next/prev ont disparu du
         // code (seuls les commentaires les nomment).

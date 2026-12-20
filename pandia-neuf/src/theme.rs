@@ -190,6 +190,54 @@ impl Default for Animations {
     fn default() -> Self { Self { enabled: true } }
 }
 
+/// Choix de thème IINA (Réglages > Interface et panneau
+/// Layout, même réglage `interface.theme`) : 0 Système,
+/// 1 Clair, 2 Sombre. Système illisible = sombre, le
+/// défaut historique, jamais un clair inventé.
+pub fn theme_is_light(choice: usize, system_light: Option<bool>) -> bool {
+    match choice {
+        1 => true,
+        2 => false,
+        _ => system_light.unwrap_or(false),
+    }
+}
+pub fn theme_label(choice: usize) -> &'static str {
+    match choice { 1 => "Clair", 2 => "Sombre", _ => "Système" }
+}
+pub fn theme_next(choice: usize) -> usize { (choice + 1) % 3 }
+
+/// Thème clair des applications Windows
+/// (`AppsUseLightTheme`), lecture seule du registre
+/// utilisateur. Hors Windows ou valeur absente/illisible
+/// = None, l'appelant garde le sombre historique.
+#[cfg(windows)]
+pub fn system_light() -> Option<bool> {
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            key: isize, subkey: *const u16, value: *const u16,
+            flags: u32, kind: *mut u32, data: *mut u8,
+            size: *mut u32,
+        ) -> i32;
+    }
+    const HKEY_CURRENT_USER: isize = -2147483647;
+    const RRF_RT_REG_DWORD: u32 = 0x10;
+    let sub: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
+        .encode_utf16().chain([0]).collect();
+    let val: Vec<u16> = "AppsUseLightTheme"
+        .encode_utf16().chain([0]).collect();
+    let mut data = 0u32;
+    let mut size = 4u32;
+    let rc = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, sub.as_ptr(), val.as_ptr(),
+            RRF_RT_REG_DWORD, std::ptr::null_mut(),
+            &mut data as *mut u32 as *mut u8, &mut size)
+    };
+    (rc == 0 && size == 4).then_some(data != 0)
+}
+#[cfg(not(windows))]
+pub fn system_light() -> Option<bool> { None }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,19 +266,50 @@ mod tests {
             "in-out property <bool> glass-osc: true;",
             "in-out property <bool> glass-osd: true;",
             "in-out property <bool> glass-sidebar: true;",
-            ": root.glass-osc ? #10141cc7 : #10141c;",
-            "background: root.glass-osc ? #10141ce6 : #10141c;",
-            "background: root.glass-osd ? #10141cc7 : #10141c;",
-            "background: root.glass-sidebar ? #141a24d9 : #141a24;",
-            "? #ffffff59 : #ffffff2e;",
+            ": root.glass-osc ? Palette.surface-a78 : Palette.surface;",
+            "background: root.glass-osc ? Palette.surface-a90 : Palette.surface;",
+            "background: root.glass-osd ? Palette.surface-a78 : Palette.surface;",
+            "background: root.glass-sidebar ? Palette.panel-a85 : Palette.surface-2;",
+            "? Palette.veil-35 : Palette.veil-18;",
         ] {
             assert!(ui.contains(requis),
                     "verre absent de l'interface : {requis}");
         }
         // OSD : pilule notice + pilule heure plein écran.
         assert_eq!(ui.matches(
-            "background: root.glass-osd ? #10141cc7 : #10141c;"
+            "background: root.glass-osd ? Palette.surface-a78 : Palette.surface;"
         ).count(), 2);
+    }
+
+
+    #[test]
+    fn theme_systeme_clair_sombre_et_palette() {
+        assert!(theme_is_light(1, Some(false)));
+        assert!(!theme_is_light(2, Some(true)));
+        assert!(theme_is_light(0, Some(true)));
+        assert!(!theme_is_light(0, Some(false)));
+        assert!(!theme_is_light(0, None));
+        assert!(!theme_is_light(99, None));
+        assert_eq!(theme_label(0), "Système");
+        assert_eq!(theme_next(2), 0);
+        let ui = UI.replace("\r\n", "\n");
+        for requis in [
+            "export global Palette {",
+            "in-out property <bool> light: false;",
+            "out property <color> surface: light ? #f2f5fa : #10141c;",
+            "out property <color> text: light ? #10141c : white;",
+            "background: Palette.surface;",
+        ] {
+            assert!(ui.contains(requis), "palette absente : {requis}");
+        }
+        // Aucune surface sombre codée en dur hors palette :
+        // le clair couvre toutes les fenêtres, le sombre
+        // garde ses hex exacts dans la palette seule.
+        let hors_palette = ui.split("component MenuPanel").nth(1).unwrap();
+        for interdit in ["#10141c", "#141a24", "#171d28", "#93a3b8", "#c7d2e0"] {
+            assert!(!hors_palette.contains(interdit),
+                    "couleur sombre hors palette : {interdit}");
+        }
     }
 
     #[test]
@@ -461,8 +540,8 @@ mod tests {
             // à 40 les menus recouvraient le transport.
             "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : root.osc-float-y;",
             "border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;",
-            "background: root.music-mode || root.osc-docked ? #10141cf2",
-            ": root.glass-osc ? #10141cc7 : #10141c;",
+            "background: root.music-mode || root.osc-docked ? Palette.surface-a95",
+            ": root.glass-osc ? Palette.surface-a78 : Palette.surface;",
             "opacity: root.has-media && root.osc-shown ? 1 : 0;",
             // Bulle seek : sous la barre dockée haute,
             // au-dessus de la dockée basse/flottante.

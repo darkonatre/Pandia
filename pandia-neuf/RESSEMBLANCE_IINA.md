@@ -1426,3 +1426,22 @@ lecture :
   et menus 90,75, total ≈ 82,6, annoncé **≈ 83 %**.
   Distribuable suivi séparément : environ 69 %,
   inchangé (morceau ressemblance).
+
+- 20 déc. 2026, visuel validé à son écran (accueil,
+  Clayface image/son, clic droit, Échap, Inspecteur,
+  Historique, Réglages, musique Zelda) puis thème
+  Système/Clair/Sombre complet local (palette par
+  rôles toutes fenêtres synchronisées, sombre exact,
+  accent clair lisible, Système Windows vivant 5 s,
+  Layout cyclable ; preuve clair, contraste élevé
+  Windows et erreur registre restent) : **≈ 83 %**,
+  arrondi prudent inchangé. Recalcul sans gonfler,
+  catégories précédentes (visuel 77, menus 90,75,
+  fonctions 95,625, animations 85,
+  sidebars/réglages 83,75, musique/mini 75,
+  lancement 58,75 ; total ≈ 82,6) : gains pleins
+  estimés visuel +2 et sidebars/réglages +1, non
+  prouvé écran clair comptés à moitié, soit visuel
+  78 et sidebars/réglages 84,25, total ≈ 83,0,
+  annoncé **≈ 83 %**. Distribuable suivi séparément :
+  environ 69 %, inchangé (morceau ressemblance).

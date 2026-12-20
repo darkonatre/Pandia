@@ -1471,11 +1471,11 @@ mod tests {
             "width: 16px * root.k; height: 16px * root.k;",
             "font-weight: 700;",
             "width: 12px * root.k; height: 16px * root.k;",
-            "root.pin-on-top || root.music-mode || root.mini-mode ? #3b9bff : white",
+            "root.pin-on-top || root.music-mode || root.mini-mode ? Palette.accent : Palette.text",
             "accessible-checked: root.pin-on-top || root.music-mode || root.mini-mode;",
             "enabled: root.title-wanted;",
             "root.tool-clicked(\"pin\");",
-            "background: #10141c;",
+            "background: Palette.surface;",
             "(root.speed != 1.0 ? 164px : 96px)",
             "Imposé en mode musique/mini",
         ] {

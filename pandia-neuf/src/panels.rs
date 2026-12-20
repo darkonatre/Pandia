@@ -2087,6 +2087,22 @@ fn text_field(id: &'static str, label: &'static str, default: &str) -> SettingFi
     )
 }
 
+fn text_field_help(
+    id: &'static str,
+    label: &'static str,
+    default: &str,
+    help: &'static str,
+) -> SettingField {
+    SettingField::new(
+        id,
+        label,
+        SettingKind::Text,
+        SettingValue::Text(default.to_string()),
+        Scope::InScope,
+        Some(help),
+    )
+}
+
 fn out_of_scope(mut field: SettingField, scope: Scope) -> SettingField {
     field.scope = scope;
     field
@@ -2172,7 +2188,25 @@ impl Preferences {
                     choice_field("general.language", "Langue", &["Système", "Français", "English"], 0),
                 ]),
                 section("Mises à jour", vec![
-                    out_of_scope(bool_field("general.check_updates", "Vérifier les mises à jour au démarrage", true), Scope::OutOfScope("canal réseau séparé ; mise à jour locale via le menu Pandia")),
+                    // Vérification au démarrage réelle, en
+                    // local honnête : aucun canal réseau
+                    // n'est inventé, Pandia regarde le
+                    // dossier de paquets ci-dessous et
+                    // prévient seulement. L'application
+                    // reste le flux manuel confirmé du menu
+                    // Pandia (sauvegarde, SHA256, rollback).
+                    bool_field_help(
+                        "general.check_updates",
+                        "Vérifier les mises à jour au démarrage",
+                        true,
+                        "Au démarrage, Pandia regarde le dossier de paquets ci-dessous et te prévient si une version plus récente complète y attend. Rien n'est téléchargé ni installé sans ta confirmation dans le menu Pandia.",
+                    ),
+                    text_field_help(
+                        "general.update_folder",
+                        "Dossier des paquets de mise à jour",
+                        "",
+                        "Dossier local absolu contenant les paquets Pandia (ou un paquet lui-même), par exemple D:\\paquets. Vide = aucune vérification au démarrage. Les dossiers réseau sont ignorés pour ne jamais figer le démarrage. Un paquet local n'est pas authentifié par signature : ne surveille qu'un dossier à toi.",
+                    ),
                 ]),
             ]),
             page("interface", "Interface", vec![
@@ -4221,7 +4255,7 @@ mod tests {
         for page in &prefs.pages {
             if page.id != "network" && page.id != "modules" {
                 assert_eq!(page.scope, Scope::InScope, "{}", page.id);
-                assert!(page.fields().all(|f| f.scope == Scope::InScope || f.id=="general.check_updates"), "{}", page.id);
+                assert!(page.fields().all(|f| f.scope == Scope::InScope), "{}", page.id);
             }
         }
     }

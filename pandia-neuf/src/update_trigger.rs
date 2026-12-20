@@ -12,16 +12,27 @@
 
 use crate::install::{update_available, UpdateChannel, Version};
 
-/// Pièces obligatoires d'un paquet local avant tout relais.
-/// La vérification complète des empreintes reste faite par
-/// update.ps1 avant toute modification ; ici on refuse tôt et
-/// clairement un dossier qui n'est pas un paquet.
+/// Pièces obligatoires d'un paquet local avant tout relais :
+/// exactement la liste blanche de packaging/package.ps1
+/// plus VERSION.txt et SHA256SUMS.txt, alignée sur le
+/// contrat de packaging/update.ps1 pour ne jamais proposer
+/// (notice, confirmation, fermeture) un paquet que le
+/// script refuserait ensuite. La vérification complète des
+/// empreintes reste faite par update.ps1 avant toute
+/// modification ; ici on refuse tôt et clairement un
+/// dossier qui n'est pas un paquet complet.
 pub const REQUIRED_PACKAGE_FILES: &[&str] = &[
     "VERSION.txt",
     "SHA256SUMS.txt",
-    "update.ps1",
     "PandiaNeuf.exe",
     "libmpv-2.dll",
+    "install.ps1",
+    "uninstall.ps1",
+    "update.ps1",
+    "LICENCES.txt",
+    "NOTICES-TIERS.txt",
+    "panda.ico.b64.txt",
+    "README.md",
 ];
 
 /// Lit la première ligne de VERSION.txt : « PandiaNeuf X.Y.Z »
@@ -29,8 +40,27 @@ pub const REQUIRED_PACKAGE_FILES: &[&str] = &[
 pub fn parse_package_version(text: &str) -> Option<Version> {
     let line = text.lines().next()?.trim();
     let version = line.strip_prefix("PandiaNeuf ")?;
-    if version.contains(char::is_whitespace) {
+    // Format strict X.Y.Z[-préversion], comme le regex de
+    // update.ps1 : « 0.2 », « v0.2.0 » et « 0.2.0+build »,
+    // acceptés par le parseur général, sont refusés ici
+    // pour ne pas proposer un paquet voué au refus après
+    // fermeture de Pandia.
+    let (core, prerelease) = match version.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (version, None),
+    };
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.len() != 3
+        || parts.iter().any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
+    {
         return None;
+    }
+    if let Some(pre) = prerelease {
+        if pre.is_empty()
+            || !pre.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        {
+            return None;
+        }
     }
     Version::parse(version)
 }
@@ -66,6 +96,51 @@ pub fn assess_package(
         ));
     }
     Ok(candidate)
+}
+
+/// Bornes du dossier de paquets surveillé au démarrage :
+/// un niveau de sous-dossiers seulement, jamais un balayage
+/// récursif du disque, et un VERSION.txt minuscule.
+pub const MAX_WATCHED_PACKAGES: usize = 64;
+pub const MAX_VERSION_BYTES: u64 = 4096;
+
+/// Meilleur paquet proposable d'un dossier surveillé :
+/// version stable strictement supérieure la plus haute,
+/// pièces complètes exigées pour chaque candidat (un
+/// paquet plus récent mais incomplet ne masque pas un
+/// paquet complet un peu moins récent, et n'est jamais
+/// proposé). À version égale, le premier candidat dans
+/// l'ordre fourni gagne (l'appelant trie les dossiers,
+/// donc le choix est déterministe). Aucune application
+/// automatique : ce verdict ne sert qu'à prévenir et à
+/// pré-remplir le choix du menu, la confirmation et la
+/// vérification complète restent celles du flux manuel.
+pub fn choose_best_package<'a>(
+    current: &Version,
+    candidates: impl IntoIterator<Item = (&'a str, &'a str, &'a [&'a str])>,
+) -> Option<(&'a str, Version)> {
+    let mut best: Option<(&'a str, Version)> = None;
+    for (dir, version_text, present) in candidates {
+        if let Ok(version) = assess_package(current, version_text, present) {
+            if best.as_ref().is_none_or(|(_, kept)| version > *kept) {
+                best = Some((dir, version));
+            }
+        }
+    }
+    best
+}
+
+/// Notice de démarrage quand un paquet plus récent attend
+/// dans le dossier surveillé : elle dit la version, le
+/// geste pour l'appliquer et que rien ne part tout seul.
+pub fn startup_update_notice(candidate: &Version) -> String {
+    // Courte : la notice d'accueil s'efface après le délai
+    // OSD, elle doit se lire d'un coup d'œil. Le détail
+    // (dossier source, pas une signature) est à la
+    // confirmation du menu.
+    format!(
+        "Mise à jour Pandia {candidate} disponible — menu Pandia > Rechercher des mises à jour… pour l'appliquer."
+    )
 }
 
 fn normalize(path: &str) -> String {
@@ -161,6 +236,12 @@ mod tests {
         assert_eq!(parse_package_version("PandiaNeuf 0.2.0 extra"), None);
         assert_eq!(parse_package_version(""), None);
         assert_eq!(parse_package_version("Autre 9.9.9"), None);
+        // Aligné update.ps1 : pas de forme courte, pas de
+        // préfixe v, pas de métadonnées +build.
+        assert_eq!(parse_package_version("PandiaNeuf 0.2"), None);
+        assert_eq!(parse_package_version("PandiaNeuf v0.2.0"), None);
+        assert_eq!(parse_package_version("PandiaNeuf 0.2.0+build"), None);
+        assert_eq!(parse_package_version("PandiaNeuf 0.2.0-"), None);
     }
 
     #[test]
@@ -181,6 +262,41 @@ mod tests {
         assert!(err.contains("SHA256SUMS.txt"), "{err}");
         // VERSION illisible.
         assert!(assess_package(&v("0.1.0"), "n'importe quoi", all).is_err());
+    }
+
+    #[test]
+    fn dossier_surveille_meilleur_paquet_complet() {
+        let all = REQUIRED_PACKAGE_FILES;
+        let partial: Vec<&str> = all.iter().copied().filter(|n| *n != "libmpv-2.dll").collect();
+        let candidates: Vec<(&str, &str, &[&str])> = vec![
+            ("D:\\paquets\\ancien", "PandiaNeuf 0.1.0", all),
+            ("D:\\paquets\\v02", "PandiaNeuf 0.2.0", all),
+            // Plus récent mais incomplet : jamais proposé,
+            // et il ne masque pas le 0.2.0 complet.
+            ("D:\\paquets\\v03-incomplet", "PandiaNeuf 0.3.0", &partial),
+            // Préversion plus haute : refusée en canal stable.
+            ("D:\\paquets\\v04-beta", "PandiaNeuf 0.4.0-beta.1", all),
+            ("D:\\paquets\\illisible", "n'importe quoi", all),
+        ];
+        let (dir, version) = choose_best_package(&v("0.1.0"), candidates).unwrap();
+        assert_eq!(dir, "D:\\paquets\\v02");
+        assert_eq!(version, v("0.2.0"));
+        // Rien de plus récent : aucun verdict, pas de bruit.
+        assert!(choose_best_package(&v("0.2.0"), [
+            ("D:\\paquets\\v02", "PandiaNeuf 0.2.0", all),
+        ]).is_none());
+        assert!(choose_best_package(&v("0.1.0"), []).is_none());
+        // Égalité : premier dans l'ordre fourni (trié par
+        // l'appelant), choix déterministe.
+        let (dir, _) = choose_best_package(&v("0.1.0"), [
+            ("D:\\paquets\\a", "PandiaNeuf 0.2.0", all),
+            ("D:\\paquets\\b", "PandiaNeuf 0.2.0", all),
+        ]).unwrap();
+        assert_eq!(dir, "D:\\paquets\\a");
+        let notice = startup_update_notice(&v("0.2.0"));
+        for needle in ["0.2.0", "Rechercher des mises à jour"] {
+            assert!(notice.contains(needle), "notice sans « {needle} » : {notice}");
+        }
     }
 
     #[test]

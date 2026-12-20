@@ -1527,3 +1527,17 @@ lecture :
   sidebars/réglages 85,5, total ≈ 84,2, annoncé
   **≈ 84 %**. Distribuable suivi séparément : environ
   71 %, inchangé (morceau ressemblance).
+- 20 déc. 2026, vérification mise à jour au démarrage
+  réelle en local (dossier de paquets surveillé, notice
+  seulement, menu confirme ; canal réseau et signature
+  restent) : **≈ 84 %**, arrondi prudent inchangé.
+  Recalcul sans gonfler, catégories précédentes (visuel
+  79, menus 90,75, fonctions 96,375, animations 85,
+  sidebars/réglages 85,5, musique/mini 75, lancement
+  59,75 ; total ≈ 84,2) : gains pleins estimés
+  lancement +1,5 et sidebars/réglages +0,5, non prouvé
+  écran comptés à moitié et pondérés, soit lancement
+  60,5 et sidebars/réglages 85,75, total ≈ 84,3,
+  annoncé **≈ 84 %**. Distribuable suivi séparément :
+  environ 72 % (détection au démarrage ; canal réseau,
+  signature, licence produit restent).

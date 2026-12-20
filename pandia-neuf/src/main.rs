@@ -893,6 +893,132 @@ fn pick_and_spawn_new_window(app: &App) {
     }
 }
 
+/// Verdict du dossier de paquets surveillé (Réglages >
+/// Général > Mises à jour) : un paquet plus récent complet
+/// attend, rien de proposable, ou dossier inutilisable
+/// avec raison affichable. Lecture seule, bornée, locale :
+/// aucun réseau (UNC et lettre mappée refusés avant tout
+/// accès, junctions revérifiées après canonisation), un
+/// niveau de sous-dossiers, VERSION.txt plafonné. Jamais
+/// d'application automatique : le démarrage prévient, le
+/// menu confirme puis applique par le flux manuel.
+/// Pièces réellement présentes dans un paquet : fichier
+/// ordinaire non vide, jamais un lien (un VERSION.txt ou
+/// un exe en symlink vers le réseau serait suivi par les
+/// lectures suivantes et refusé par update.ps1 de toute
+/// façon). `symlink_metadata` ne suit pas le lien.
+fn present_package_files(dir: &std::path::Path) -> Vec<&'static str> {
+    pandia_neuf::update_trigger::REQUIRED_PACKAGE_FILES
+        .iter()
+        .copied()
+        .filter(|name| {
+            std::fs::symlink_metadata(dir.join(name))
+                .map(|meta| {
+                    meta.is_file() && !meta.file_type().is_symlink() && meta.len() > 0
+                })
+                .unwrap_or(false)
+        })
+        .collect()
+}
+
+enum WatchedUpdate {
+    Found(std::path::PathBuf, pandia_neuf::install::Version),
+    None,
+    Invalid(String),
+}
+
+fn scan_watched_update(
+    folder: &str,
+    current: &pandia_neuf::install::Version,
+    local_app_data: &str,
+) -> WatchedUpdate {
+    use pandia_neuf::update_trigger as ut;
+    let folder = folder.trim();
+    if folder.is_empty() {
+        return WatchedUpdate::None;
+    }
+    // Formes réseau à slashs mixtes et chemins relatifs
+    // refusés lexicalement, avant tout accès : un relatif
+    // dépendrait du dossier courant du lancement, et
+    // canoniser une forme réseau accède déjà au serveur.
+    if folder.starts_with("\\/") || folder.starts_with("/\\")
+        || pandia_neuf::launch::is_network_path(folder, drive_is_remote)
+    {
+        return WatchedUpdate::Invalid(
+            "le dossier des paquets est un dossier réseau, ignoré pour ne jamais figer le démarrage".to_string(),
+        );
+    }
+    let absolute = folder.starts_with('/')
+        || pandia_neuf::launch::drive_letter_root(folder).is_some();
+    if !absolute {
+        return WatchedUpdate::Invalid(
+            "le dossier des paquets doit être un chemin absolu local, par exemple D:\\paquets".to_string(),
+        );
+    }
+    let root = match std::fs::canonicalize(folder) {
+        Ok(root) => root,
+        Err(e) => {
+            return WatchedUpdate::Invalid(format!(
+                "dossier des paquets illisible ({e})"
+            ));
+        }
+    };
+    if pandia_neuf::launch::is_network_path(&root.to_string_lossy(), drive_is_remote)
+        || ut::package_is_install_dir(&root.to_string_lossy(), local_app_data)
+    {
+        return WatchedUpdate::Invalid(
+            "le dossier des paquets pointe sur le réseau ou sur l'installation actuelle".to_string(),
+        );
+    }
+    // Le dossier lui-même peut être un paquet, ou contenir
+    // des paquets en sous-dossiers directs. Trié puis borné :
+    // choix déterministe, jamais de balayage récursif.
+    let mut dirs = vec![root.clone()];
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        // Énumération bornée avant collecte/tri : pointer
+        // le réglage sur un dossier énorme ne doit pas
+        // figer le démarrage.
+        let mut subdirs: Vec<std::path::PathBuf> = entries
+            .take(1024)
+            .flatten()
+            .filter(|entry| entry.file_type().map(|t| t.is_dir()).unwrap_or(false))
+            .map(|entry| entry.path())
+            .collect();
+        subdirs.sort();
+        subdirs.truncate(ut::MAX_WATCHED_PACKAGES - 1);
+        dirs.extend(subdirs);
+    }
+    let mut candidates: Vec<(String, String, Vec<&str>)> = Vec::new();
+    for dir in dirs {
+        let Ok(dir) = std::fs::canonicalize(&dir) else { continue };
+        if pandia_neuf::launch::is_network_path(&dir.to_string_lossy(), drive_is_remote)
+            || ut::package_is_install_dir(&dir.to_string_lossy(), local_app_data)
+        {
+            continue;
+        }
+        let version_file = dir.join("VERSION.txt");
+        let Ok(meta) = std::fs::symlink_metadata(&version_file) else { continue };
+        if !meta.is_file() || meta.file_type().is_symlink()
+            || meta.len() == 0 || meta.len() > ut::MAX_VERSION_BYTES
+        {
+            continue;
+        }
+        let Ok(version_text) = std::fs::read_to_string(&version_file) else { continue };
+        let present = present_package_files(&dir);
+        candidates.push((dir.to_string_lossy().into_owned(), version_text, present));
+    }
+    let borrowed: Vec<(&str, &str, &[&str])> = candidates
+        .iter()
+        .map(|(dir, text, present)| (dir.as_str(), text.as_str(), present.as_slice()))
+        .collect();
+    match ut::choose_best_package(current, borrowed) {
+        Some((dir, version)) => {
+            WatchedUpdate::Found(std::path::PathBuf::from(dir), version)
+        }
+        None => WatchedUpdate::None,
+    }
+}
+
 /// Menu Pandia > Rechercher des mises à jour… façon IINA,
 /// en local honnête : aucun canal réseau n'est configuré, donc
 /// l'utilisateur choisit le dossier d'un paquet local. Version
@@ -901,7 +1027,7 @@ fn pick_and_spawn_new_window(app: &App) {
 /// la fermeture de ce Pandia, applique le paquet via son
 /// update.ps1 (sauvegarde, SHA256, rollback) et relance.
 /// Aucun emprunt ne traverse les dialogues ni le lancement.
-fn check_local_update(app: &App) {
+fn check_local_update(app: &App, update_folder: &str) {
     use pandia_neuf::update_trigger as ut;
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
@@ -918,11 +1044,40 @@ fn check_local_update(app: &App) {
         );
         return;
     }
-    let Some(chosen) = rfd::FileDialog::new()
-        .set_title("Choisir le dossier du paquet de mise à jour Pandia")
-        .pick_folder()
-    else {
-        return; // Annulation : rien, en silence.
+    let current = match pandia_neuf::install::Version::parse(
+        pandia_neuf::about::version(),
+    ) {
+        Some(v) => v,
+        None => {
+            app.set_notice("Version actuelle illisible : mise à jour refusée.".into());
+            return;
+        }
+    };
+    // Dossier surveillé d'abord : un paquet plus récent
+    // complet qui y attend est proposé directement (la
+    // confirmation ci-dessous reste obligatoire). Sinon,
+    // choix manuel comme avant, raison dite si le dossier
+    // surveillé est inutilisable ou sans nouveauté.
+    let chosen = match scan_watched_update(update_folder, &current, &local_app_data) {
+        WatchedUpdate::Found(package, _) => package,
+        watched => {
+            if !update_folder.trim().is_empty() {
+                let reason = match watched {
+                    WatchedUpdate::Invalid(reason) => {
+                        format!("Vérification du dossier surveillé impossible : {reason}. Choisis un paquet à la main.")
+                    }
+                    _ => "Aucune mise à jour plus récente dans le dossier surveillé. Choisis un paquet à la main.".to_string(),
+                };
+                app.set_notice(reason.into());
+            }
+            let Some(chosen) = rfd::FileDialog::new()
+                .set_title("Choisir le dossier du paquet de mise à jour Pandia")
+                .pick_folder()
+            else {
+                return; // Annulation : rien, en silence.
+            };
+            chosen
+        }
     };
     // Canoniser : junctions/symlinks résolus avant toute
     // comparaison au dossier d'installation.
@@ -942,22 +1097,18 @@ fn check_local_update(app: &App) {
         );
         return;
     }
-    let present: Vec<&str> = ut::REQUIRED_PACKAGE_FILES
-        .iter()
-        .copied()
-        .filter(|name| package.join(name).is_file())
-        .collect();
-    let version_text = std::fs::read_to_string(package.join("VERSION.txt"))
+    let present = present_package_files(&package);
+    // VERSION.txt plafonné et sans lien, comme au scan du
+    // dossier surveillé : un fichier énorme ou un symlink
+    // n'est pas un paquet.
+    let version_text = std::fs::symlink_metadata(package.join("VERSION.txt"))
+        .ok()
+        .filter(|meta| {
+            meta.is_file() && !meta.file_type().is_symlink()
+                && meta.len() > 0 && meta.len() <= ut::MAX_VERSION_BYTES
+        })
+        .and_then(|_| std::fs::read_to_string(package.join("VERSION.txt")).ok())
         .unwrap_or_default();
-    let current = match pandia_neuf::install::Version::parse(
-        pandia_neuf::about::version(),
-    ) {
-        Some(v) => v,
-        None => {
-            app.set_notice("Version actuelle illisible : mise à jour refusée.".into());
-            return;
-        }
-    };
     let candidate = match ut::assess_package(&current, &version_text, &present) {
         Ok(v) => v,
         Err(reason) => {
@@ -969,11 +1120,14 @@ fn check_local_update(app: &App) {
         .set_level(rfd::MessageLevel::Info)
         .set_title("Mise à jour de Pandia")
         .set_description(format!(
-            "Paquet {candidate} trouvé (Pandia actuel : {current}).\n\n\
+            "Paquet {candidate} trouvé (Pandia actuel : {current}).\n\
+             Dossier du paquet : {}\n\n\
              Pandia va se fermer, appliquer la mise à jour avec sauvegarde \
              et retour arrière automatique en cas d'échec, puis se rouvrir.\n\
              L'intégrité du paquet est vérifiée par empreinte SHA256 \
-             (ce n'est pas une signature).\n\nContinuer ?"
+             (ce n'est pas une signature : ne continue que si ce dossier \
+             vient de toi).\n\nContinuer ?",
+            package.display()
         ))
         .set_buttons(rfd::MessageButtons::YesNo)
         .show();
@@ -6030,12 +6184,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     { // Utilitaires au démarrage + vérification bibliothèque.
         // Valeurs extraites puis emprunt relâché avant toute
         // E/S et tout appel interface (anti-réentrance).
-        let (clear_cache, days, verify_library, check_updates) = {
+        let (clear_cache, days, verify_library, check_updates, update_folder) = {
             let pr=prefs.borrow();
             (pref_bool(&pr,"utilities.clear_cache_on_start",false),
              pref_num(&pr,"utilities.keep_logs_days",7.0),
              pref_bool(&pr,"utilities.verify_library_on_start",true),
-             pref_bool(&pr,"general.check_updates",true))
+             pref_bool(&pr,"general.check_updates",true),
+             pref_text(&pr,"general.update_folder"))
         };
         if clear_cache {
             let _=std::fs::remove_dir_all(Settings::data_dir().join("cache"));
@@ -6056,8 +6211,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(snapshot)=snapshot { let _=snapshot.save_to(&history_path); }
             refresh_recents(&app,&history);
         }
-        if check_updates {
-            eprintln!("[pandia-neuf] vérification mises à jour au démarrage : canal réseau non branché, mise à jour locale via le menu Pandia");
+        // Vérification mise à jour au démarrage, réelle et
+        // locale : dossier de paquets surveillé seulement,
+        // copie installée seulement (une copie de
+        // développement ne peut pas s'appliquer le paquet,
+        // prévenir serait trompeur). Notice seulement,
+        // jamais d'installation automatique ; dossier vide
+        // ou rien de plus récent = silence.
+        if check_updates && !update_folder.trim().is_empty() {
+            let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_default();
+            let installed = std::env::current_exe()
+                .map(|exe| pandia_neuf::update_trigger::is_installed_exe(
+                    &exe.to_string_lossy(), &local_app_data))
+                .unwrap_or(false);
+            if installed {
+                if let Some(current) = pandia_neuf::install::Version::parse(
+                    pandia_neuf::about::version(),
+                ) {
+                    let notice = match scan_watched_update(
+                        &update_folder, &current, &local_app_data,
+                    ) {
+                        WatchedUpdate::Found(_, candidate) => Some(
+                            pandia_neuf::update_trigger::startup_update_notice(
+                                &candidate),
+                        ),
+                        WatchedUpdate::Invalid(reason) => Some(format!(
+                            "Vérification des mises à jour ignorée : {reason}."
+                        )),
+                        WatchedUpdate::None => None,
+                    };
+                    if let Some(notice) = notice {
+                        let existing = app.get_notice().to_string();
+                        if existing.is_empty() {
+                            app.set_notice(notice.into());
+                        } else {
+                            app.set_notice(format!("{existing} · {notice}").into());
+                        }
+                    }
+                }
+            }
         }
     }
     let _timer = {
@@ -7454,8 +7646,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             else if !notice.is_empty() {
                 let settings =
                     osd_settings(&prefs_timer.borrow());
+                // Notice mise à jour du démarrage : gardée
+                // 10 s, le délai OSD ordinaire (3 s) ne
+                // laisse pas le temps de la lire.
+                let update_notice = notice.starts_with("Mise à jour Pandia ")
+                    || notice.starts_with("Vérification des mises à jour ignorée");
                 let delay = if screenshot_live {
                     settings.hide_delay_s.max(8.0)
+                } else if update_notice {
+                    settings.hide_delay_s.max(10.0)
                 } else {
                     settings.hide_delay_s
                 };
@@ -13047,7 +13246,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // Pandia
                     "pandia.a_propos" => open_about_window(
                         pandia_neuf::about::AboutSection::About),
-                    "pandia.mises_a_jour" => check_local_update(&app),
+                    "pandia.mises_a_jour" => {
+                        // Dossier surveillé extrait puis
+                        // emprunt relâché avant dialogues.
+                        let update_folder =
+                            pref_text(&prefs.borrow(), "general.update_folder");
+                        check_local_update(&app, &update_folder);
+                    }
                     "pandia.preferences" => {
                         open_settings_window(0);
                     }
@@ -17483,5 +17688,29 @@ mod tests {
             "sous-titres capturés aux deux compositions");
         assert_eq!(main.matches(concat!("capture_row_", "subtitles(&identity")).count(), 1,
             "scan des associés à l'ouverture seulement");
+    }
+
+    #[test]
+    fn verification_mise_a_jour_demarrage_cablee() {
+        // Garde source : le réglage démarrage n'est plus
+        // mort, le dossier surveillé est lu au démarrage
+        // et au menu, notice seulement, jamais
+        // d'installation automatique ni de canal réseau.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for requis in [
+            "pref_bool(&pr,\"general.check_updates\",true)",
+            "pref_text(&pr,\"general.update_folder\")",
+            "scan_watched_update(",
+            "startup_update_notice(",
+            "check_local_update(&app, &update_folder)",
+            "is_network_path(folder, drive_is_remote)",
+            "MAX_WATCHED_PACKAGES",
+            "MAX_VERSION_BYTES",
+        ] {
+            assert!(main.contains(requis),
+                    "branchement mise à jour démarrage absent : {requis}");
+        }
+        assert!(!main.contains(concat!("canal réseau ", "non branché")),
+                "ancien réglage mort encore présent");
     }
 }

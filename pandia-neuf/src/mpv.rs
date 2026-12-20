@@ -571,6 +571,7 @@ pub const OPTIONS: &[(&str, &str)] = &[
     ("demuxer-max-bytes", "1073741824"),
     ("demuxer-max-back-bytes", "536870912"),
     ("keep-open", "yes"),
+    ("idle", "yes"),
     ("osc", "no"),
     ("osd-level", "0"),
     ("input-default-bindings", "no"),

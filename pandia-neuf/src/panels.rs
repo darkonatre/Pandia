@@ -3050,7 +3050,7 @@ fn is_valid_mpv_option_key(key: &str) -> bool {
 
 fn is_safe_mpv_option(key: &str, value: &str) -> bool {
     const DENIED_EXACT: &[&str] = &[
-        "ao", "vo", "wid", "osc", "include", "use-filedir-conf", "input-conf",
+        "ao", "vo", "idle", "keep-open", "wid", "osc", "include", "use-filedir-conf", "input-conf",
         "input-commands", "input-command", "dump-stats", "stream-record",
         "stream-dump", "screenshot-template", "playlist", "input-playlist",
         "edl-playlist", "o", "of", "ofopts", "ovcopts", "oacopts", "ofps",

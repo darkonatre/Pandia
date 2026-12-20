@@ -230,6 +230,18 @@ fn startup_log(stage: &str) {
     }
 }
 
+/// Demande de sortie journalisée : toute fermeture propre
+/// laisse sa raison dans le journal de démarrage, pour
+/// distinguer un quit voulu d'une mort spontanée sans
+/// « app.run termine » (fermeture du 20 déc. 2026).
+fn request_quit(reason: &str) {
+    startup_log(&format!("quit demande : {reason}"));
+    match slint::quit_event_loop() {
+        Ok(()) => startup_log("quit accepte"),
+        Err(e) => startup_log(&format!("quit refuse : {e:?}")),
+    }
+}
+
 /// Notice pendant le démarrage différé du moteur.
 fn engine_loading_notice(lang_en: bool) -> &'static str {
     if lang_en {
@@ -381,6 +393,12 @@ fn install_crash_log() {
         let location = info.location().map(|l| (l.file(), l.line(), l.column()));
         let line = crash_log_line(&payload, location);
         eprint!("{line}");
+        // Aussi dans le journal de démarrage (miroir à côté
+        // de l'exécutable, lisible par le support) : une
+        // fermeture sans « app.run termine » doit dire si
+        // c'est un panic et où (20 déc. 2026).
+        startup_log(&format!("PANIC {:?}", std::thread::current().id()));
+        startup_log(line.trim_end());
         let dir = Settings::data_dir();
         let _ = std::fs::create_dir_all(&dir);
         use std::io::Write;
@@ -388,6 +406,18 @@ fn install_crash_log() {
             .open(dir.join("pandia-neuf-crash.log"))
         {
             let _ = f.write_all(line.as_bytes());
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(exe_dir) = exe.parent() {
+                if exe_dir != dir {
+                    if let Ok(mut f) = std::fs::OpenOptions::new()
+                        .create(true).append(true)
+                        .open(exe_dir.join("pandia-neuf-crash.log"))
+                    {
+                        let _ = f.write_all(line.as_bytes());
+                    }
+                }
+            }
         }
         default_hook(info);
     }));
@@ -1522,7 +1552,7 @@ fn check_local_update(app: &App, update_folder: &str) {
     match spawned {
         Ok(_) => {
             // Le relais attend cette fermeture (borne 120 s).
-            let _ = slint::quit_event_loop();
+            request_quit("relais mise a jour");
         }
         Err(e) => {
             let _ = std::fs::remove_file(&script);
@@ -6124,7 +6154,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let _ = window.hide();
             }
-            let _ = slint::quit_event_loop();
+            startup_log("fermeture fenetre principale demandee");
+            request_quit("fermeture fenetre principale");
             slint::CloseRequestResponse::HideWindow
         });
     }
@@ -6708,8 +6739,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let settings_window_timer = settings_window.as_weak();
         let log_window_timer = log_window.as_weak();
         let about_window_timer = about_window.as_weak();
+        let settings_open_timer = settings_window_open.clone();
+        let log_open_timer = log_window_open.clone();
+        let about_open_timer = about_window_open.clone();
         let mut theme_ticks = 0u32;
-        let mut last_theme: Option<pandia_neuf::theme::EffectiveTheme> = None;
+        // Amorce au thème déjà appliqué par
+        // apply_preferences : le premier tick de relecture
+        // (~5 s) ne republie rien si Windows n'a pas
+        // changé, au lieu d'une publication forcée vers
+        // cinq fenêtres jamais montrées (fermeture après
+        // quelques secondes du 20 déc. 2026).
+        let mut last_theme: Option<pandia_neuf::theme::EffectiveTheme> =
+            Some(current_theme(pref_choice(
+                &prefs_timer.borrow(), "interface.theme")));
         let row_target_timer = row_target.clone();
         let title_target_timer = title_target.clone();
         let screenshot_timer_state = screenshot_state.clone();
@@ -7010,12 +7052,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // Rien n'a changé côté Windows.
                 } else {
                 last_theme = Some(theme);
+                startup_log("theme : publication debut");
                 publish_palette(&app.global::<Palette>(), theme);
-                if let Some(w) = history_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
-                if let Some(w) = settings_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
-                if let Some(w) = log_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
-                if let Some(w) = inspector_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
-                if let Some(w) = about_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
+                // Fenêtres secondaires ouvertes seulement :
+                // fermées, elles recopient la palette à
+                // l'ouverture (copy_palette), inutile de
+                // réveiller cinq fenêtres jamais montrées.
+                if history_window_open_timer.get() {
+                    if let Some(w) = history_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
+                }
+                if settings_open_timer.get() {
+                    if let Some(w) = settings_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
+                }
+                if log_open_timer.load(Ordering::SeqCst) {
+                    if let Some(w) = log_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
+                }
+                if inspector_open_timer.get() {
+                    if let Some(w) = inspector_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
+                }
+                if about_open_timer.get() {
+                    if let Some(w) = about_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
+                }
+                startup_log("theme : publication fin");
                 }
             }
             let mut queue = EventQueue::new(256);
@@ -7162,7 +7220,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                                     skipped));
                                         }
                                     }
-                                } else if pref_bool(&prefs_timer.borrow(),
+                                } else if state.borrow().has_media
+                                    && pref_bool(&prefs_timer.borrow(),
                                         "general.quit_after_playback", false) {
                                     quit = true;
                                 } else {
@@ -8278,7 +8337,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 fs_status_was_shown = shown;
             }
-            if quit { let _ = slint::quit_event_loop(); }
+            if quit { request_quit("fin de lecture"); }
         });
         timer
     };
@@ -14237,7 +14296,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         open_settings_window(0);
                     }
                     "pandia.masquer" => app.window().set_minimized(true),
-                    "pandia.quitter" => { let _ = slint::quit_event_loop(); }
+                    "pandia.quitter" => { request_quit("menu quitter"); }
                     // Édition
                     "edition.coller" => paste_clipboard(),
                     // Fichier
@@ -17089,7 +17148,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "paste" => paste_clipboard(),
                 // Raccourcis affichés dans les menus (Ctrl+…).
                 "open-new-window" => pick_and_spawn_new_window(&app),
-                "quit" => { let _ = slint::quit_event_loop(); }
+                "quit" => { request_quit("raccourci quitter"); }
                 "close" => {
                     if let Some(m) = player.borrow().as_ref() { m.command(&["stop"]); }
                     state.borrow_mut().close_media();
@@ -17339,7 +17398,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         let open_launch_items = open_launch_items.clone();
         let timer = Rc::new(slint::Timer::default());
-        let timer_stop = timer.clone();
+        // Jamais stop() dans le propre rappel (panic
+        // being_activated prouvé) : drapeau one-shot,
+        // minuterie gardée vivante par le scope.
+        let launch_done = Rc::new(std::cell::Cell::new(false));
         let waiting_since = Instant::now();
         timer.start(
             slint::TimerMode::Repeated,
@@ -17365,11 +17427,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         "[pandia-neuf] rendu non tranché après 5 s : ouverture du lancement quand même"
                     );
                 }
+                if launch_done.get() {
+                    return;
+                }
                 let Some(items) = pending.borrow_mut().take() else {
-                    timer_stop.stop();
+                    launch_done.set(true);
                     return;
                 };
-                timer_stop.stop();
+                launch_done.set(true);
                 // Fenêtre déjà détruite (fermeture pendant
                 // l'attente) : ne jamais ouvrir un média
                 // après le teardown du rendu.
@@ -18162,6 +18227,40 @@ mod tests {
         let media = include_str!("media_keys.rs");
         assert!(media.contains("recv_timeout"),
             "attente touches média redevenue non bornée");
+    }
+
+    #[test]
+    fn fermeture_demarrage_journalisee_et_theme_amorce() {
+        // Fermeture après quelques secondes du 20 déc.
+        // 2026 : accueil peint, journal arrêté après la
+        // configuration moteur, aucun « app.run termine ».
+        // Thème amorcé (pas de publication forcée à ~5 s
+        // vers des fenêtres jamais montrées), sorties et
+        // panics journalisés, EOF sans média inerte,
+        // minuterie de lancement sans stop() en rappel.
+        let main = include_str!("main.rs");
+        for requis in [
+            "fn request_quit(reason: &str)",
+            "quit demande : {reason}",
+            "fermeture fenetre principale demandee",
+            "theme : publication debut",
+            "theme : publication fin",
+            "if history_window_open_timer.get()",
+            "if settings_open_timer.get()",
+            "if about_open_timer.get()",
+            "Some(current_theme(pref_choice(",
+            "state.borrow().has_media",
+            "launch_done.set(true);",
+        ] {
+            assert!(main.contains(requis), "garde fermeture disparue : {requis}");
+        }
+        assert_eq!(main.matches(concat!("slint::quit", "_event_loop()")).count(), 1,
+            "quit_event_loop hors wrapper journalisé");
+        assert!(!main.contains(concat!("timer_stop", ".stop()")),
+            "stop() revenu dans le rappel de lancement");
+        let mpv = include_str!("mpv.rs");
+        assert!(mpv.contains(concat!("(\"idle\", \"yes\")")),
+            "idle libmpv redevenu implicite");
     }
 
     #[test]

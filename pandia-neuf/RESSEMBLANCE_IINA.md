@@ -1479,3 +1479,19 @@ lecture :
   96,125 et lancement 59,75, total ≈ 83,6, annoncé
   **≈ 84 %**. Distribuable suivi séparément : environ
   71 % (intégration Shell Windows fermée).
+- 20 déc. 2026, pause/reprise automatiques façon IINA
+  local (4 opt-in Général coupés par défaut : réduite,
+  autre application, entrée plein écran lecture, sortie
+  plein écran pause ; pause manuelle sacrée, causes en
+  ensemble, anti-vacillation 300 ms, fenêtres séparées
+  même processus actives ; veille système et preuve
+  écran restent) : **≈ 84 %**, arrondi prudent inchangé.
+  Recalcul sans gonfler, catégories précédentes (visuel
+  78,75, menus 90,75, fonctions 96,125, animations 85,
+  sidebars/réglages 84,5, musique/mini 75, lancement
+  59,75 ; total ≈ 83,6) : gains pleins estimés
+  fonctions +0,5 et sidebars/réglages +1, non prouvé
+  écran comptés à moitié, soit fonctions 96,375 et
+  sidebars/réglages 85, total ≈ 83,7, annoncé
+  **≈ 84 %**. Distribuable suivi séparément : environ
+  71 %, inchangé (morceau ressemblance).

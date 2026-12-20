@@ -2119,6 +2119,35 @@ impl Preferences {
                     bool_field("general.quit_after_playback", "Quitter après la fin de la lecture", false),
                     bool_field("general.remember_volume", "Mémoriser le volume entre les lectures", true),
                     bool_field("general.prevent_sleep", "Empêcher la veille pendant la lecture", true),
+                    // Pause/reprise façon IINA (cahier §7
+                    // Général) : quatre opt-in coupés par
+                    // défaut, modèle pur pause_conditions.rs.
+                    // Seule la pause posée par le modèle est
+                    // reprise ; une pause manuelle ne l'est
+                    // jamais.
+                    bool_field_help(
+                        "general.pause_when_minimized",
+                        "Pause quand la fenêtre est réduite, reprise à la restauration",
+                        false,
+                        "La lecture se met en pause quand Pandia est minimisé, et reprend à la restauration seulement si c'est ce réglage qui l'avait mise en pause.",
+                    ),
+                    bool_field_help(
+                        "general.pause_when_inactive",
+                        "Pause quand une autre application passe au premier plan, reprise au retour",
+                        false,
+                        "La lecture se met en pause quand une autre application passe au premier plan, et reprend au retour seulement si c'est ce réglage qui l'avait mise en pause. Les fenêtres séparées de Pandia et ses dialogues comptent comme actifs ; travailler sur un autre écran compte comme une autre application.",
+                    ),
+                    bool_field_help(
+                        "general.play_on_fullscreen_enter",
+                        "Lecture à l'entrée en plein écran",
+                        false,
+                        "Démarre aussi une lecture mise en pause manuellement avant l'entrée en plein écran.",
+                    ),
+                    bool_field(
+                        "general.pause_on_fullscreen_exit",
+                        "Pause à la sortie du plein écran",
+                        false,
+                    ),
                 ]),
                 section("Fichiers", vec![
                     // Transparence Jump List (jump_list.rs) :
@@ -4161,6 +4190,12 @@ mod tests {
     fn defauts_facon_iina() {
         let prefs = Preferences::new();
         assert_eq!(prefs.field("general.resume_playback").unwrap().as_bool(), Some(true));
+        // Pause/reprise IINA : quatre opt-in coupés.
+        for id in ["general.pause_when_minimized", "general.pause_when_inactive",
+                   "general.play_on_fullscreen_enter",
+                   "general.pause_on_fullscreen_exit"] {
+            assert_eq!(prefs.field(id).unwrap().as_bool(), Some(false), "{id}");
+        }
         assert_eq!(prefs.field("interface.theme").unwrap().selected_choice_label(), Some("Système"));
         assert_eq!(prefs.field("interface.sidebar_width").unwrap().as_number(), Some(360.0));
         // Layout IINA : bord-à-bord activé, compact coupé

@@ -28,6 +28,7 @@ pub mod music_mode;
 pub mod osd_settings;
 pub mod osd_time;
 pub mod panels;
+pub mod pause_conditions;
 pub mod playlist_ops;
 pub mod power;
 pub mod resume;

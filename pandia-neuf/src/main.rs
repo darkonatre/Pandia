@@ -4687,6 +4687,45 @@ fn window_hwnd(app: &App) -> isize {
     }
 }
 
+/// Fenêtre de Pandia au premier plan ? Vrai si la
+/// fenêtre foreground appartient à ce processus : les
+/// fenêtres séparées (Réglages, Historique…) et les
+/// dialogues natifs comptent donc comme actifs, seule
+/// une autre application rend Pandia inactif. `None`
+/// hors Windows ou premier plan illisible : le modèle
+/// garde sa dernière valeur connue.
+fn pandia_foreground() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetForegroundWindow() -> isize;
+            fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcessId() -> u32;
+        }
+        // Sûr : lectures Win32 sans pointeur conservé,
+        // pid écrit dans une variable locale.
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd == 0 {
+                return None;
+            }
+            let mut pid = 0u32;
+            if GetWindowThreadProcessId(hwnd, &mut pid) == 0 || pid == 0 {
+                return None;
+            }
+            Some(pid == GetCurrentProcessId())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Tags titre/artiste/album du média courant pour
 /// l'overlay SMTC, lus dans libmpv
 /// (`metadata/by-key/…`) au changement de fichier
@@ -6098,6 +6137,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // cycle précédent pour détecter l'apparition.
         let mut fs_status_ticks = 0u32;
         let mut fs_status_was_shown = false;
+        // Pause/reprise façon IINA (pause_conditions.rs) :
+        // modèle pur observé à chaque cycle, réglages
+        // relus à chaque cycle (opt-in coupés par défaut).
+        let mut pause_conditions =
+            pandia_neuf::pause_conditions::PauseConditions::new();
         let mut inspector_absent_ticks = 0u32;
         let mut inspector_refresh_ticks = 0u32;
         // Dernier instantané inspecteur + chemin associé :
@@ -6889,6 +6933,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                  // carré musique sur un film (image masquée).
                  s.audio_only || music_active)
             };
+            // Pause/reprise façon IINA (pause_conditions.rs) :
+            // observation du cycle, action libmpv sans
+            // emprunt vivant. Réglages coupés par défaut :
+            // aucun effet tant que l'utilisateur n'a pas
+            // coché. Jamais de reprise d'une pause manuelle.
+            {
+                use pandia_neuf::pause_conditions::{Action, Config, Observation};
+                let config = {
+                    let pr = prefs_timer.borrow();
+                    Config {
+                        pause_minimized: pref_bool(
+                            &pr, "general.pause_when_minimized", false),
+                        pause_inactive: pref_bool(
+                            &pr, "general.pause_when_inactive", false),
+                        play_on_fullscreen_enter: pref_bool(
+                            &pr, "general.play_on_fullscreen_enter", false),
+                        pause_on_fullscreen_exit: pref_bool(
+                            &pr, "general.pause_on_fullscreen_exit", false),
+                    }
+                };
+                let action = pause_conditions.observe(&config, &Observation {
+                    media_id: current_timer.borrow().clone(),
+                    has_media,
+                    paused,
+                    minimized: app.window().is_minimized(),
+                    active: pandia_foreground(),
+                    fullscreen: app.window().is_fullscreen(),
+                });
+                match action {
+                    Action::Pause => {
+                        if let Some(m) = player_timer.borrow().as_ref() {
+                            m.set_flag("pause", true);
+                        }
+                    }
+                    Action::Resume => {
+                        if let Some(m) = player_timer.borrow().as_ref() {
+                            m.set_flag("pause", false);
+                        }
+                    }
+                    Action::None => {}
+                }
+            }
             if has_media && last_save.elapsed().as_secs() >= 5 {
                 last_save = Instant::now();
                 let path = current_timer.borrow().clone();

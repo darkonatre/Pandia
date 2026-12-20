@@ -1495,3 +1495,19 @@ lecture :
   sidebars/réglages 85, total ≈ 83,7, annoncé
   **≈ 84 %**. Distribuable suivi séparément : environ
   71 %, inchangé (morceau ressemblance).
+- 20 déc. 2026, pause à la mise en veille / au
+  verrouillage façon IINA (5e opt-in Général coupé
+  par défaut, détection Windows réelle
+  WM_POWERBROADCAST + WTS session + état d'écran
+  veille moderne, pause immédiate au message,
+  causes en ensemble, pause manuelle jamais reprise ;
+  preuve écran veille/verrouillage réels reste) :
+  **≈ 84 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler, catégories précédentes (visuel 78,75,
+  menus 90,75, fonctions 96,375, animations 85,
+  sidebars/réglages 85, musique/mini 75, lancement
+  59,75 ; total ≈ 83,7) : gains pleins estimés
+  fonctions +0,25 et sidebars/réglages +0,5, non
+  prouvé écran comptés à moitié, total ≈ 84,1,
+  annoncé **≈ 84 %**. Distribuable suivi séparément :
+  environ 71 %, inchangé (morceau ressemblance).

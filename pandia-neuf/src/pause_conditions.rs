@@ -1,7 +1,8 @@
 //! Conditions de pause/reprise façon IINA (Réglages >
 //! Général > Lecture) : pause quand la fenêtre est
 //! minimisée ou inactive, lecture à l'entrée en plein
-//! écran, pause à la sortie du plein écran.
+//! écran, pause à la sortie du plein écran, pause à la
+//! mise en veille système / au verrouillage de session.
 //!
 //! Modèle pur, observé au cycle d'interface : aucune
 //! reprise d'une pause manuelle. Seule une pause posée
@@ -18,6 +19,7 @@ pub struct Config {
     pub pause_inactive: bool,
     pub play_on_fullscreen_enter: bool,
     pub pause_on_fullscreen_exit: bool,
+    pub pause_on_system_away: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +36,15 @@ pub struct Observation {
     /// inventée.
     pub active: Option<bool>,
     pub fullscreen: bool,
+    /// Système en veille ou session verrouillée /
+    /// déconnectée (niveau, pas événement : taskbar.rs).
+    pub system_away: bool,
+    /// La pause a déjà été posée immédiatement au
+    /// message Windows de veille/verrouillage, avant ce
+    /// cycle, alors que la lecture tournait : le modèle
+    /// l'adopte comme sa pause auto (reprise possible),
+    /// au lieu de la prendre pour une pause manuelle.
+    pub system_pause_applied: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +56,7 @@ pub enum Action {
 
 const REASON_MINIMIZED: u8 = 1;
 const REASON_INACTIVE: u8 = 2;
+const REASON_SYSTEM: u8 = 4;
 
 #[derive(Clone, Debug, Default)]
 pub struct PauseConditions {
@@ -75,6 +87,9 @@ impl PauseConditions {
         }
         if config.pause_inactive && self.last_active == Some(false) {
             reasons |= REASON_INACTIVE;
+        }
+        if config.pause_on_system_away && obs.system_away {
+            reasons |= REASON_SYSTEM;
         }
         reasons
     }
@@ -114,6 +129,11 @@ impl PauseConditions {
             if self.prev_config.pause_inactive && !config.pause_inactive {
                 cancelled |= REASON_INACTIVE;
             }
+            if self.prev_config.pause_on_system_away
+                && !config.pause_on_system_away
+            {
+                cancelled |= REASON_SYSTEM;
+            }
             if cancelled & self.auto_reasons != 0 {
                 self.auto_reasons &= !cancelled;
                 if self.auto_reasons == 0 {
@@ -127,6 +147,20 @@ impl PauseConditions {
         // présentes : une cause disparue se réarme.
         self.suppressed &= reasons;
 
+        // Pause déjà posée au message Windows (veille :
+        // le cycle d'interface peut ne plus tourner
+        // avant la suspension) : adoptée comme pause
+        // auto, même si l'état libmpv n'a pas encore
+        // reflété la pause dans ce cycle.
+        if obs.system_pause_applied && reasons & REASON_SYSTEM != 0 {
+            self.auto_paused = true;
+            self.auto_reasons |= reasons;
+            self.suppressed &= !REASON_SYSTEM;
+            self.pending_reasons = 0;
+            self.pending_cycles = 0;
+            return if obs.paused { Action::None } else { Action::Pause };
+        }
+
         // Transitions plein écran d'abord : geste
         // explicite de l'utilisateur, prioritaire sur les
         // causes minimisé/inactif du même cycle.
@@ -134,7 +168,9 @@ impl PauseConditions {
             .prev_fullscreen
             .is_some_and(|prev| prev != obs.fullscreen);
         self.prev_fullscreen = Some(obs.fullscreen);
-        if fullscreen_changed && obs.fullscreen && config.play_on_fullscreen_enter {
+        if fullscreen_changed && obs.fullscreen && config.play_on_fullscreen_enter
+            && reasons & REASON_SYSTEM == 0
+        {
             if obs.paused {
                 self.auto_paused = false;
                 self.auto_reasons = 0;
@@ -163,15 +199,27 @@ impl PauseConditions {
             self.suppressed = reasons;
             return Action::None;
         }
-        if reasons != 0 && reasons & !self.suppressed != 0 {
+        let active_reasons = reasons & !self.suppressed;
+        if active_reasons != 0 {
             if !obs.paused {
-                // Anti-vacillation : 3 cycles stables
-                // (aperçu Alt-Tab annulé, bascule brève)
-                // avant de couper le son.
-                if self.pending_reasons == reasons {
+                // Veille/verrouillage : immédiat, aucune
+                // anti-vacillation — attendre 300 ms
+                // raterait la suspension, et un
+                // verrouillage n'est pas une bascule
+                // brève. Les autres causes gardent leurs
+                // 3 cycles stables (aperçu Alt-Tab annulé,
+                // bascule brève) avant de couper le son.
+                if active_reasons & REASON_SYSTEM != 0 {
+                    self.auto_paused = true;
+                    self.auto_reasons = reasons;
+                    self.pending_reasons = 0;
+                    self.pending_cycles = 0;
+                    return Action::Pause;
+                }
+                if self.pending_reasons == active_reasons {
                     self.pending_cycles = self.pending_cycles.saturating_add(1);
                 } else {
-                    self.pending_reasons = reasons;
+                    self.pending_reasons = active_reasons;
                     self.pending_cycles = 1;
                 }
                 if self.pending_cycles >= 3 {
@@ -214,6 +262,8 @@ mod tests {
             minimized,
             active,
             fullscreen,
+            system_away: false,
+            system_pause_applied: false,
         }
     }
 
@@ -234,6 +284,7 @@ mod tests {
             pause_inactive: true,
             play_on_fullscreen_enter: true,
             pause_on_fullscreen_exit: true,
+            pause_on_system_away: true,
         }
     }
 
@@ -341,5 +392,94 @@ mod tests {
         o.has_media = false;
         assert_eq!(run(&mut m, &c, &o), Action::None);
         assert_eq!(run(&mut m, &c, &obs(true, false, Some(true), false)), Action::None);
+    }
+    fn away(paused: bool) -> Observation {
+        let mut o = obs(paused, false, Some(true), false);
+        o.system_away = true;
+        o
+    }
+
+    #[test]
+    fn veille_verrouillage_pause_immediate_puis_reprise() {
+        let mut m = PauseConditions::new();
+        let c = config();
+        assert_eq!(m.observe(&c, &obs(false, false, Some(true), false)), Action::None);
+        // Un seul cycle suffit : pas d'anti-vacillation.
+        assert_eq!(m.observe(&c, &away(false)), Action::Pause);
+        assert_eq!(m.observe(&c, &away(true)), Action::None);
+        assert_eq!(m.observe(&c, &obs(true, false, Some(true), false)), Action::Resume);
+    }
+
+    #[test]
+    fn pause_posee_au_message_windows_adoptee() {
+        let mut m = PauseConditions::new();
+        let c = config();
+        assert_eq!(m.observe(&c, &obs(false, false, Some(true), false)), Action::None);
+        // Pause posée dans le WndProc, état pas encore reflété.
+        let mut o = away(false);
+        o.system_pause_applied = true;
+        assert_eq!(m.observe(&c, &o), Action::Pause);
+        assert_eq!(m.observe(&c, &away(true)), Action::None);
+        assert_eq!(m.observe(&c, &obs(true, false, Some(true), false)), Action::Resume);
+    }
+
+    #[test]
+    fn pause_manuelle_avant_verrouillage_jamais_reprise() {
+        let mut m = PauseConditions::new();
+        let c = config();
+        assert_eq!(m.observe(&c, &obs(true, false, Some(true), false)), Action::None);
+        assert_eq!(m.observe(&c, &away(true)), Action::None);
+        assert_eq!(m.observe(&c, &obs(true, false, Some(true), false)), Action::None);
+    }
+
+    #[test]
+    fn relance_manuelle_pendant_verrouillage_silence() {
+        let mut m = PauseConditions::new();
+        let c = config();
+        assert_eq!(m.observe(&c, &away(false)), Action::Pause);
+        // Touche média session verrouillée : silence.
+        assert_eq!(m.observe(&c, &away(false)), Action::None);
+        assert_eq!(m.observe(&c, &away(false)), Action::None);
+        assert_eq!(m.observe(&c, &obs(false, false, Some(true), false)), Action::None);
+        // Réarmé après déverrouillage.
+        assert_eq!(m.observe(&c, &away(false)), Action::Pause);
+    }
+
+    #[test]
+    fn veille_cumulee_avec_reduite_une_seule_reprise() {
+        let mut m = PauseConditions::new();
+        let c = config();
+        let mut o = away(false);
+        o.minimized = true;
+        assert_eq!(m.observe(&c, &o), Action::Pause);
+        // Réveil mais toujours réduite : pas de reprise.
+        let mut o = obs(true, true, Some(false), false);
+        assert_eq!(run(&mut m, &c, &o), Action::None);
+        o.minimized = false;
+        o.active = Some(true);
+        assert_eq!(m.observe(&c, &o), Action::Resume);
+    }
+
+    #[test]
+    fn reglage_veille_coupe_en_cours_ne_relance_pas() {
+        let mut m = PauseConditions::new();
+        let c = config();
+        assert_eq!(m.observe(&c, &away(false)), Action::Pause);
+        let off = Config::default();
+        assert_eq!(m.observe(&off, &away(true)), Action::None);
+        assert_eq!(m.observe(&off, &obs(true, false, Some(true), false)), Action::None);
+    }
+
+    #[test]
+    fn plein_ecran_ne_relance_pas_session_verrouillee() {
+        let mut m = PauseConditions::new();
+        let c = config();
+        assert_eq!(m.observe(&c, &away(false)), Action::Pause);
+        let mut o = away(true);
+        o.fullscreen = true;
+        assert_eq!(m.observe(&c, &o), Action::None);
+        // Déverrouillage en plein écran : reprise normale.
+        o.system_away = false;
+        assert_eq!(m.observe(&c, &o), Action::Resume);
     }
 }

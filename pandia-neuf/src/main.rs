@@ -6142,6 +6142,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // relus à chaque cycle (opt-in coupés par défaut).
         let mut pause_conditions =
             pandia_neuf::pause_conditions::PauseConditions::new();
+        // Pause veille/verrouillage (taskbar.rs) : le
+        // message Windows pause immédiatement, avant la
+        // suspension — le cycle de 100 ms peut ne plus
+        // tourner. Seulement si le réglage est coché et
+        // la lecture tournait : une pause manuelle n'est
+        // ni touchée ni adoptée. Le modèle pur adopte
+        // cette pause au cycle suivant (média comparé)
+        // et la reprend au réveil/déverrouillage.
+        let system_pause_pending: Rc<RefCell<Option<String>>> =
+            Rc::new(RefCell::new(None));
+        {
+            let player_away = player_timer.clone();
+            let state_away = state.clone();
+            let prefs_away = prefs_timer.clone();
+            let current_away = current_timer.clone();
+            let pending_away = system_pause_pending.clone();
+            pandia_neuf::taskbar::set_system_away_handler(Some(Box::new(
+                move |away| {
+                    if !away {
+                        return;
+                    }
+                    let enabled = prefs_away.try_borrow()
+                        .map(|pr| pref_bool(
+                            &pr, "general.pause_on_system_away", false))
+                        .unwrap_or(false);
+                    if !enabled {
+                        return;
+                    }
+                    let playing = state_away.try_borrow()
+                        .map(|s| s.has_media && !s.paused)
+                        .unwrap_or(false);
+                    if !playing {
+                        return;
+                    }
+                    if let Ok(player) = player_away.try_borrow() {
+                        if let Some(m) = player.as_ref() {
+                            m.set_flag("pause", true);
+                            *pending_away.borrow_mut() =
+                                Some(current_away.borrow().clone());
+                        }
+                    }
+                },
+            )));
+        }
+        let system_pause_timer = system_pause_pending.clone();
         let mut inspector_absent_ticks = 0u32;
         let mut inspector_refresh_ticks = 0u32;
         // Dernier instantané inspecteur + chemin associé :
@@ -6951,15 +6996,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             &pr, "general.play_on_fullscreen_enter", false),
                         pause_on_fullscreen_exit: pref_bool(
                             &pr, "general.pause_on_fullscreen_exit", false),
+                        pause_on_system_away: pref_bool(
+                            &pr, "general.pause_on_system_away", false),
                     }
                 };
+                let media_id = current_timer.borrow().clone();
+                // Pause posée au message Windows pour ce
+                // média précis, consommée une fois : un
+                // changement de média entre le message et
+                // ce cycle ne la fait pas adopter par la
+                // nouvelle piste.
+                let system_pause_applied = system_pause_timer
+                    .borrow_mut()
+                    .take()
+                    .is_some_and(|pending| pending == media_id);
                 let action = pause_conditions.observe(&config, &Observation {
-                    media_id: current_timer.borrow().clone(),
+                    media_id,
                     has_media,
                     paused,
                     minimized: app.window().is_minimized(),
                     active: pandia_foreground(),
                     fullscreen: app.window().is_fullscreen(),
+                    system_away: pandia_neuf::taskbar::system_away(),
+                    system_pause_applied,
                 });
                 match action {
                     Action::Pause => {
@@ -16342,6 +16401,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // boucle a rendu une erreur : aucun vol de touche
     // pendant les sauvegardes de fermeture.
     wake.borrow_mut().shutdown();
+    pandia_neuf::taskbar::set_system_away_handler(None);
     taskbar.borrow_mut().shutdown();
     smtc.borrow_mut().shutdown();
     media_keys.borrow_mut().shutdown();

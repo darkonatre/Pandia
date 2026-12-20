@@ -2120,7 +2120,7 @@ impl Preferences {
                     bool_field("general.remember_volume", "Mémoriser le volume entre les lectures", true),
                     bool_field("general.prevent_sleep", "Empêcher la veille pendant la lecture", true),
                     // Pause/reprise façon IINA (cahier §7
-                    // Général) : quatre opt-in coupés par
+                    // Général) : cinq opt-in coupés par
                     // défaut, modèle pur pause_conditions.rs.
                     // Seule la pause posée par le modèle est
                     // reprise ; une pause manuelle ne l'est
@@ -2147,6 +2147,12 @@ impl Preferences {
                         "general.pause_on_fullscreen_exit",
                         "Pause à la sortie du plein écran",
                         false,
+                    ),
+                    bool_field_help(
+                        "general.pause_on_system_away",
+                        "Pause à la mise en veille ou au verrouillage, reprise au réveil ou au déverrouillage",
+                        false,
+                        "La lecture se met en pause dès la mise en veille de Windows ou le verrouillage de la session (changement d'utilisateur compris), et reprend au réveil ou au déverrouillage seulement si c'est ce réglage qui l'avait mise en pause ; une pause manuelle n'est jamais reprise. Si « Empêcher la veille pendant la lecture » est actif, Windows ne se met pas en veille tout seul pendant un film : ce réglage couvre alors la veille demandée à la main et le verrouillage.",
                     ),
                 ]),
                 section("Fichiers", vec![
@@ -4190,10 +4196,11 @@ mod tests {
     fn defauts_facon_iina() {
         let prefs = Preferences::new();
         assert_eq!(prefs.field("general.resume_playback").unwrap().as_bool(), Some(true));
-        // Pause/reprise IINA : quatre opt-in coupés.
+        // Pause/reprise IINA : cinq opt-in coupés.
         for id in ["general.pause_when_minimized", "general.pause_when_inactive",
                    "general.play_on_fullscreen_enter",
-                   "general.pause_on_fullscreen_exit"] {
+                   "general.pause_on_fullscreen_exit",
+                   "general.pause_on_system_away"] {
             assert_eq!(prefs.field(id).unwrap().as_bool(), Some(false), "{id}");
         }
         assert_eq!(prefs.field("interface.theme").unwrap().selected_choice_label(), Some("Système"));

@@ -38,7 +38,15 @@
 //! conforme à l'état réel ; progression seulement si
 //! la durée est connue et finie (flux = rien, jamais
 //! inventée), jaune en pause (`TBPF_PAUSED`), jamais
-//! d'état erreur sans vraie erreur. Musique, mini et
+//! d'état erreur sans vraie erreur. La même sous-classe
+//! écoute aussi la veille système (`WM_POWERBROADCAST`)
+//! et le verrouillage de session
+//! (`WM_WTSSESSION_CHANGE`, enregistrement WTS borné au
+//! HWND principal) pour la pause façon IINA
+//! (pause_conditions.rs) : niveau `system_away()` relu
+//! au cycle d'interface, plus un rappel immédiat au
+//! message de veille — le cycle peut ne plus tourner
+//! avant la suspension. Musique, mini et
 //! plein écran partagent la même fenêtre principale :
 //! mêmes boutons, même progression. Hors Windows, le
 //! module est inerte : rien n'est prétendu.
@@ -371,6 +379,142 @@ pub fn glyph_bgra_size(glyph: Glyph, rgb: u32, size: usize) -> Vec<u8> {
     pixels
 }
 
+
+/// Cause d'absence système, suivies séparément : un
+/// réveil ne déverrouille pas, un déverrouillage ne
+/// réveille pas, une reconnexion de session peut
+/// arriver session encore verrouillée.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemAwayKind {
+    Suspended,
+    Locked,
+    Disconnected,
+}
+
+/// `WM_POWERBROADCAST` (winuser.h).
+pub const WM_POWERBROADCAST: u32 = 0x0218;
+/// `WM_WTSSESSION_CHANGE` (winuser.h).
+pub const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
+
+/// Décode un message système Windows en (cause,
+/// absent) : `None` pour tout le reste, jamais deviné.
+/// `PBT_APMRESUMEAUTOMATIC` (0x12, réveil sans
+/// utilisateur, écran éteint) ne lève pas l'absence :
+/// seule la reprise avec utilisateur
+/// (`PBT_APMRESUMESUSPEND`, 0x07) relance, sinon la
+/// lecture repartirait écran noir. La déconnexion de
+/// session (changement d'utilisateur, Bureau à
+/// distance) compte comme absence, sa reconnexion la
+/// lève sans toucher au verrouillage éventuel.
+pub fn decode_system_message(
+    msg: u32,
+    wparam: usize,
+) -> Option<(SystemAwayKind, bool)> {
+    match msg {
+        WM_POWERBROADCAST => match wparam {
+            0x0004 => Some((SystemAwayKind::Suspended, true)), // PBT_APMSUSPEND
+            0x0007 => Some((SystemAwayKind::Suspended, false)), // PBT_APMRESUMESUSPEND
+            _ => None,
+        },
+        WM_WTSSESSION_CHANGE => match wparam {
+            0x7 => Some((SystemAwayKind::Locked, true)), // WTS_SESSION_LOCK
+            0x8 => Some((SystemAwayKind::Locked, false)), // WTS_SESSION_UNLOCK
+            0x2 | 0x4 => Some((SystemAwayKind::Disconnected, true)),
+            0x1 | 0x3 => Some((SystemAwayKind::Disconnected, false)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+static SYSTEM_SUSPENDED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static SYSTEM_LOCKED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static SYSTEM_DISCONNECTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Système en veille ou session verrouillée /
+/// déconnectée, d'après les messages Windows reçus par
+/// la sous-classe. Hors Windows : toujours faux, rien
+/// n'est prétendu.
+pub fn system_away() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    SYSTEM_SUSPENDED.load(Relaxed)
+        || SYSTEM_LOCKED.load(Relaxed)
+        || SYSTEM_DISCONNECTED.load(Relaxed)
+}
+
+thread_local! {
+    /// Rappel immédiat au message système, thread
+    /// interface seul (la sous-classe y tourne) : la
+    /// pause de veille ne peut pas attendre le cycle
+    /// d'interface, la suspension peut le précéder.
+    static SYSTEM_AWAY_HANDLER: std::cell::RefCell<
+        Option<Box<dyn Fn(bool)>>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+/// Pose (ou retire avec `None`) le rappel immédiat
+/// d'absence système, appelé sur le thread interface
+/// avec le niveau combiné après chaque message
+/// veille/verrouillage. Le niveau reste relu par
+/// `system_away()` au cycle d'interface : le rappel ne
+/// sert qu'à pauser avant la suspension.
+pub fn set_system_away_handler(handler: Option<Box<dyn Fn(bool)>>) {
+    SYSTEM_AWAY_HANDLER.with(|slot| *slot.borrow_mut() = handler);
+}
+
+/// Applique un message système reçu par la
+/// sous-classe : met à jour le niveau, puis rappel
+/// immédiat. Rend vrai si le message était un message
+/// d'absence reconnu (il part quand même à winit).
+pub fn note_system_message(msg: u32, wparam: usize) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Some((kind, away)) = decode_system_message(msg, wparam) else {
+        return false;
+    };
+    match kind {
+        SystemAwayKind::Suspended => SYSTEM_SUSPENDED.store(away, Relaxed),
+        SystemAwayKind::Locked => SYSTEM_LOCKED.store(away, Relaxed),
+        SystemAwayKind::Disconnected => {
+            SYSTEM_DISCONNECTED.store(away, Relaxed)
+        }
+    }
+    let combined = system_away();
+    SYSTEM_AWAY_HANDLER.with(|slot| {
+        if let Some(handler) = slot.borrow().as_ref() {
+            handler(combined);
+        }
+    });
+    true
+}
+
+
+/// Écran rallumé (`GUID_CONSOLE_DISPLAY_STATE` = 1) :
+/// lève l'absence « suspendu » seulement. Veille
+/// moderne (S0) : `PBT_APMRESUMESUSPEND` peut ne
+/// jamais arriver alors que l'écran se rallume devant
+/// l'utilisateur — sans ceci, la lecture resterait
+/// bloquée en pause. Écran éteint (0) ou atténué (2,
+/// away mode) ne pose ni ne lève rien : un écran éteint
+/// n'est pas une veille, et un réveil automatique écran
+/// éteint ne doit pas relancer la lecture. Le
+/// verrouillage éventuel reste porté par son niveau.
+pub fn note_display_state(state: u32) -> bool {
+    if state != 1 {
+        return false;
+    }
+    SYSTEM_SUSPENDED.store(false, std::sync::atomic::Ordering::Relaxed);
+    let combined = system_away();
+    SYSTEM_AWAY_HANDLER.with(|slot| {
+        if let Some(handler) = slot.borrow().as_ref() {
+            handler(combined);
+        }
+    });
+    true
+}
+
 /// Contrôleur barre des tâches. `sync` est appelé à
 /// chaque cycle d'interface avec le HWND de la fenêtre
 /// principale (0 = pas encore de fenêtre) et
@@ -620,6 +764,12 @@ mod win {
         fn SetWindowLongW(hwnd: isize, index: i32, value: i32) -> i32;
         #[cfg(not(target_pointer_width = "64"))]
         fn GetWindowLongW(hwnd: isize, index: i32) -> i32;
+        fn RegisterPowerSettingNotification(
+            recipient: isize,
+            guid: *const Guid,
+            flags: u32,
+        ) -> isize;
+        fn UnregisterPowerSettingNotification(handle: isize) -> i32;
         fn CallWindowProcW(
             proc_: isize,
             hwnd: isize,
@@ -635,6 +785,18 @@ mod win {
         fn SetLastError(code: u32);
         fn GetLastError() -> u32;
     }
+
+    // Notifications de session (verrouillage) : wtsapi32,
+    // même motif d'import que user32/gdi32 ci-dessus.
+    #[cfg_attr(target_env = "msvc", link(name = "wtsapi32", kind = "raw-dylib"))]
+    #[cfg_attr(not(target_env = "msvc"), link(name = "wtsapi32"))]
+    extern "system" {
+        fn WTSRegisterSessionNotification(hwnd: isize, flags: u32) -> i32;
+        fn WTSUnRegisterSessionNotification(hwnd: isize) -> i32;
+    }
+    /// `NOTIFY_FOR_THIS_SESSION` (wtsapi32.h) : notre
+    /// session seule, jamais celles des autres.
+    const NOTIFY_FOR_THIS_SESSION: u32 = 0;
 
     /// Pose notre WndProc, rend l'ancienne (0 = échec).
     unsafe fn set_wndproc(hwnd: isize, proc_: WndProc) -> isize {
@@ -754,6 +916,38 @@ mod win {
                 return 0;
             }
         }
+        // Veille/verrouillage : niveau + rappel immédiat
+        // (pause avant suspension), message ensuite
+        // chaîné à winit comme les autres.
+        crate::taskbar::note_system_message(msg, wparam);
+        // PBT_POWERSETTINGCHANGE : état d'écran, lParam =
+        // POWERBROADCAST_SETTING { GUID, DataLength,
+        // Data }. Écran rallumé lève l'absence suspendu
+        // (veille moderne), rien d'autre n'est lu.
+        if msg == crate::taskbar::WM_POWERBROADCAST
+            && wparam == 0x8013
+            && lparam != 0
+        {
+            #[repr(C)]
+            struct PowerSetting {
+                guid: Guid,
+                data_length: u32,
+                data: u32,
+            }
+            // Sûr : lParam de Windows pour ce message,
+            // structure documentée, lecture bornée par
+            // DataLength avant de toucher Data.
+            let setting = unsafe { &*(lparam as *const PowerSetting) };
+            if setting.guid.data1 == 0x6FE6_9556
+                && setting.guid.data2 == 0x704A
+                && setting.guid.data3 == 0x47A0
+                && setting.guid.data4
+                    == [0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47]
+                && setting.data_length >= 4
+            {
+                crate::taskbar::note_display_state(setting.data);
+            }
+        }
         let created = TASKBAR_CREATED_MSG.load(Ordering::Relaxed);
         if created != 0 && msg == created {
             EXPLORER_RESTARTED.store(true, Ordering::Relaxed);
@@ -789,6 +983,14 @@ mod win {
         progress_retry_at: Option<Instant>,
         failure_noted: bool,
         subclass_noted: bool,
+        /// HWND pour lequel l'enregistrement WTS a été
+        /// tenté (0 = aucun) : une tentative par fenêtre,
+        /// désenregistrement au retrait de la sous-classe.
+        wts_hwnd: isize,
+        /// Poignée `RegisterPowerSettingNotification`
+        /// (état d'écran, veille moderne) pour ce HWND,
+        /// 0 = aucune ; désenregistrée au retrait.
+        power_notify: isize,
     }
 
     impl Inner {
@@ -810,6 +1012,8 @@ mod win {
                 progress_retry_at: None,
                 failure_noted: false,
                 subclass_noted: false,
+                wts_hwnd: 0,
+                power_notify: 0,
             }
         }
 
@@ -950,6 +1154,7 @@ mod win {
             let current = unsafe { get_wndproc(hwnd) };
             if current == subclass_proc as isize {
                 self.subclassed = true;
+                self.ensure_wts(hwnd);
                 return;
             }
             // SetWindowLongPtrW rend 0 en échec comme
@@ -963,6 +1168,9 @@ mod win {
                 ORIGINAL_WNDPROC.store(previous, Ordering::Relaxed);
             }
             self.subclassed = previous != 0 && error == 0;
+            if self.subclassed {
+                self.ensure_wts(hwnd);
+            }
             if !self.subclassed && !self.subclass_noted {
                 // Réessai à chaque cycle (fenêtre pas
                 // encore prête), journal une seule fois.
@@ -979,7 +1187,64 @@ mod win {
         /// posée après nous, la retirer casserait sa
         /// chaîne : on laisse la nôtre, canal vidé à la
         /// sortie, clics inertes, fenêtre en fermeture.
+        /// Enregistre les notifications de session pour
+        /// ce HWND, une tentative par fenêtre. Échec :
+        /// journal une fois, verrouillage non détecté
+        /// (la veille, elle, arrive sans enregistrement),
+        /// rien d'autre ne casse.
+        fn ensure_wts(&mut self, hwnd: isize) {
+            if self.wts_hwnd == hwnd {
+                return;
+            }
+            self.wts_hwnd = hwnd;
+            // Sûr : HWND principal vivant, notre session.
+            let ok = unsafe {
+                WTSRegisterSessionNotification(
+                    hwnd,
+                    NOTIFY_FOR_THIS_SESSION,
+                )
+            };
+            if ok == 0 {
+                eprintln!(
+                    "[pandia-neuf] notifications de session refusees, verrouillage non detecte"
+                );
+            }
+            // État d'écran (veille moderne : réveil sans
+            // PBT_APMRESUMESUSPEND), même HWND, même
+            // tentative unique. GUID_CONSOLE_DISPLAY_STATE
+            // (winnt.h) : 6FE69556-704A-47A0-8F24-
+            // C28D936FDA47, DEVICE_NOTIFY_WINDOW_HANDLE=0.
+            const DISPLAY_STATE: Guid = Guid {
+                data1: 0x6FE6_9556,
+                data2: 0x704A,
+                data3: 0x47A0,
+                data4: [0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47],
+            };
+            // Sûr : HWND principal vivant, GUID statique.
+            self.power_notify = unsafe {
+                RegisterPowerSettingNotification(hwnd, &DISPLAY_STATE, 0)
+            };
+            if self.power_notify == 0 {
+                eprintln!(
+                    "[pandia-neuf] etat d'ecran non suivi, reveil moderne possiblement sans reprise"
+                );
+            }
+        }
+
         fn remove_subclass(&mut self, hwnd: isize) {
+            if self.wts_hwnd == hwnd {
+                self.wts_hwnd = 0;
+                // Sûr : désenregistrement du HWND
+                // enregistré par ensure_wts.
+                unsafe { WTSUnRegisterSessionNotification(hwnd) };
+            }
+            if self.power_notify != 0 {
+                let handle = self.power_notify;
+                self.power_notify = 0;
+                // Sûr : poignée rendue par
+                // RegisterPowerSettingNotification.
+                unsafe { UnregisterPowerSettingNotification(handle) };
+            }
             // Sûr : lecture/écriture WndProc de notre
             // fenêtre principale, thread interface.
             unsafe {
@@ -1566,5 +1831,68 @@ mod tests {
         ] {
             assert!(main.contains(requis), "branchement absent : {requis}");
         }
+    }
+    #[test]
+    fn decodage_messages_veille_verrouillage() {
+        use SystemAwayKind::*;
+        assert_eq!(decode_system_message(WM_POWERBROADCAST, 0x4), Some((Suspended, true)));
+        assert_eq!(decode_system_message(WM_POWERBROADCAST, 0x7), Some((Suspended, false)));
+        // Réveil automatique sans utilisateur : pas de reprise.
+        assert_eq!(decode_system_message(WM_POWERBROADCAST, 0x12), None);
+        assert_eq!(decode_system_message(WM_WTSSESSION_CHANGE, 0x7), Some((Locked, true)));
+        assert_eq!(decode_system_message(WM_WTSSESSION_CHANGE, 0x8), Some((Locked, false)));
+        assert_eq!(decode_system_message(WM_WTSSESSION_CHANGE, 0x2), Some((Disconnected, true)));
+        assert_eq!(decode_system_message(WM_WTSSESSION_CHANGE, 0x1), Some((Disconnected, false)));
+        assert_eq!(decode_system_message(WM_WTSSESSION_CHANGE, 0x5), None);
+        assert_eq!(decode_system_message(0x0111, 0x4), None);
+    }
+
+    #[test]
+    fn niveau_absence_causes_separees_et_rappel() {
+        // État global du processus : remettre à zéro
+        // avant et après, aucun autre test ne le touche.
+        for (msg, w) in [(WM_POWERBROADCAST, 0x7), (WM_WTSSESSION_CHANGE, 0x8),
+                         (WM_WTSSESSION_CHANGE, 0x1)] {
+            note_system_message(msg, w);
+        }
+        assert!(!system_away());
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen2 = seen.clone();
+        set_system_away_handler(Some(Box::new(move |away| {
+            seen2.borrow_mut().push(away);
+        })));
+        assert!(note_system_message(WM_WTSSESSION_CHANGE, 0x7));
+        assert!(system_away());
+        // Veille pendant verrouillage, réveil seul : toujours absent.
+        assert!(note_system_message(WM_POWERBROADCAST, 0x4));
+        assert!(note_system_message(WM_POWERBROADCAST, 0x7));
+        assert!(system_away());
+        assert!(note_system_message(WM_WTSSESSION_CHANGE, 0x8));
+        assert!(!system_away());
+        assert_eq!(*seen.borrow(), [true, true, true, false]);
+        set_system_away_handler(None);
+    }
+    #[test]
+    fn ecran_rallume_leve_suspendu_pas_verrouille() {
+        for (msg, w) in [(WM_POWERBROADCAST, 0x7), (WM_WTSSESSION_CHANGE, 0x8),
+                         (WM_WTSSESSION_CHANGE, 0x1)] {
+            note_system_message(msg, w);
+        }
+        assert!(note_system_message(WM_POWERBROADCAST, 0x4));
+        assert!(system_away());
+        // Écran éteint/atténué : rien ne bouge.
+        assert!(!note_display_state(0));
+        assert!(!note_display_state(2));
+        assert!(system_away());
+        // Écran rallumé sans RESUMESUSPEND (veille moderne).
+        assert!(note_display_state(1));
+        assert!(!system_away());
+        // Verrouillé + suspendu : l'écran ne déverrouille pas.
+        assert!(note_system_message(WM_WTSSESSION_CHANGE, 0x7));
+        assert!(note_system_message(WM_POWERBROADCAST, 0x4));
+        assert!(note_display_state(1));
+        assert!(system_away());
+        assert!(note_system_message(WM_WTSSESSION_CHANGE, 0x8));
+        assert!(!system_away());
     }
 }

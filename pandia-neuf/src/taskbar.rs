@@ -777,6 +777,12 @@ mod win {
             wparam: usize,
             lparam: isize,
         ) -> isize;
+        fn DefWindowProcW(
+            hwnd: isize,
+            msg: u32,
+            wparam: usize,
+            lparam: isize,
+        ) -> isize;
     }
 
     #[cfg_attr(target_env = "msvc", link(name = "kernel32", kind = "raw-dylib"))]
@@ -958,7 +964,9 @@ mod win {
         if original != 0 {
             unsafe { CallWindowProcW(original, hwnd, msg, wparam, lparam) }
         } else {
-            0
+            // Jamais avaler un message en silence :
+            // procédure par défaut de Windows en repli.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
     }
 

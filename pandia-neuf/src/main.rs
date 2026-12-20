@@ -103,6 +103,79 @@ static RENDER_SETTLED: AtomicBool = AtomicBool::new(false);
 /// Tant que ce drapeau est levé, « moteur absent » ne
 /// doit pas afficher la notice fatale de DLL manquante.
 static ENGINE_LOADING: AtomicBool = AtomicBool::new(true);
+/// Moteur configuré (observations, volume, préférences)
+/// après le contexte de rendu : l'API normale libmpv ne
+/// doit pas précéder `mpv_render_context_create` sur le
+/// thread de rendu (deadlocks documentés render.h,
+/// audit conseil 20 déc. 2026).
+static ENGINE_CONFIGURED: AtomicBool = AtomicBool::new(false);
+
+/// Première phase de rendu atteinte (BeforeRendering) :
+/// le moteur et les synchronisations système lourdes
+/// (barre des tâches COM/sous-classe) ne démarrent
+/// qu'après, jamais en concurrence avec la création du
+/// contexte graphique ni avant le premier affichage.
+/// Vidéo du 20 déc. 2026 : fenêtre blanche figée au
+/// double-clic, aucun contenu peint, « Ne répond pas ».
+static FIRST_FRAME: AtomicBool = AtomicBool::new(false);
+
+/// Journal de démarrage par étapes, réécrit à chaque
+/// lancement dans le dossier de données : en sous-système
+/// GUI il n'y a plus de console, un blocage au lancement
+/// doit laisser la dernière étape atteinte, lisible par
+/// le support, au lieu d'une fenêtre blanche muette.
+/// Chaque ligne est vidée sur disque immédiatement.
+static STARTUP_LOG: std::sync::OnceLock<
+    Mutex<Vec<std::fs::File>>,
+> = std::sync::OnceLock::new();
+static STARTUP_T0: std::sync::OnceLock<Instant> =
+    std::sync::OnceLock::new();
+
+fn startup_log_init() {
+    let _ = STARTUP_T0.set(Instant::now());
+    let dir = Settings::data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let mut files = Vec::new();
+    if let Ok(file) = std::fs::File::create(dir.join("pandia-startup.log")) {
+        files.push(file);
+    }
+    // Miroir à côté de l'exécutable quand c'est
+    // inscriptible (copie de développement, portable) :
+    // le support peut le relire sans fouiller le profil.
+    // Installé en dossier protégé : échec silencieux,
+    // le journal du dossier de données reste la référence.
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            if exe_dir != dir {
+                if let Ok(file) =
+                    std::fs::File::create(exe_dir.join("pandia-startup.log"))
+                {
+                    files.push(file);
+                }
+            }
+        }
+    }
+    let _ = STARTUP_LOG.set(Mutex::new(files));
+    startup_log("instance principale, journal ouvert");
+}
+
+fn startup_log(stage: &str) {
+    use std::io::Write;
+    let Some(slot) = STARTUP_LOG.get() else { return };
+    let elapsed = STARTUP_T0
+        .get()
+        .map(|t0| t0.elapsed().as_millis())
+        .unwrap_or(0);
+    let mut guard = lock_tolerant(slot);
+    for file in guard.iter_mut() {
+        let _ = writeln!(
+            file,
+            "[{elapsed:>6} ms] {:?} {stage}",
+            std::thread::current().id()
+        );
+        let _ = file.flush();
+    }
+}
 
 /// Notice pendant le démarrage différé du moteur.
 fn engine_loading_notice(lang_en: bool) -> &'static str {
@@ -5422,6 +5495,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..
     } = gate;
     install_crash_log();
+    startup_log_init();
     let boot = Instant::now();
     let settings_path = Settings::data_dir().join("settings.txt");
     let settings = Settings::load_from(&settings_path);
@@ -5625,7 +5699,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pending_drop_subtitles: Rc<RefCell<(Vec<String>, Option<Instant>)>> =
         Rc::new(RefCell::new((Vec::new(), None)));
 
+    startup_log("avant App::new");
     let app = App::new()?;
+    startup_log("App::new OK");
     // Fenêtre historique séparée 800×600 façon IINA
     // (cahier §4), créée masquée, montrée par le menu
     // Fichier / Maj+Ctrl+H. La fermer la masque sans
@@ -6194,24 +6270,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // et le lancement avec fichier attend RENDER_SETTLED
     // comme avant, donc aucun écran noir nouveau.
     // Chargement du moteur sur un thread séparé, lancé
-    // tout de suite : il charge pendant que l'interface
-    // se construit et s'affiche, l'accueil reste vivant.
+    // seulement à la première phase de rendu
+    // (BeforeRendering, voir le notificateur plus bas) :
+    // jamais en concurrence avec la création du contexte
+    // graphique ni avant le premier affichage de
+    // l'accueil (fenêtre blanche figée du 20 déc. 2026).
     // Aucune minuterie nouvelle pour sa réception (une
     // minuterie libérée/arrêtée dans son rappel faisait
     // paniquer Slint, being_activated, prouvé chez
     // Redouane le 20 déc. 2026) : la minuterie principale
     // existante (100 ms) draine ce canal et installe le
     // moteur sur le thread interface.
+    let (engine_tx, engine_rx) =
+        std::sync::mpsc::channel::<Result<Mpv, String>>();
+    let engine_tx: Rc<
+        RefCell<Option<std::sync::mpsc::Sender<Result<Mpv, String>>>>,
+    > = Rc::new(RefCell::new(Some(engine_tx)));
     let engine_rx: Rc<
         RefCell<Option<std::sync::mpsc::Receiver<Result<Mpv, String>>>>,
-    > = {
-        let (engine_tx, engine_rx) =
-            std::sync::mpsc::channel::<Result<Mpv, String>>();
-        std::thread::spawn(move || {
-            let _ = engine_tx.send(Mpv::new());
-        });
-        Rc::new(RefCell::new(Some(engine_rx)))
-    };
+    > = Rc::new(RefCell::new(Some(engine_rx)));
     // Minuterie capture : reçoit réservation et fin
     // d'écriture hors interface, commande libmpv et publie
     // l'OSD actionnable sur le thread UI. Une génération
@@ -6687,49 +6764,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 };
                 if let Some(result) = received {
+                    startup_log("moteur recu, installation");
                     match result {
-                        Ok(mut m) => {
+                        Ok(m) => {
                             if !m.refused_options.is_empty() {
                                 eprintln!("[pandia-neuf] options refusées par libmpv : {:?}", m.refused_options);
                             }
-                            m.spawn_event_thread(event_tx_timer.clone());
-                            m.set_double(
-                                "volume",
-                                app.get_volume() as f64);
+                            // Installation seule ici :
+                            // observations, volume et
+                            // préférences attendent le
+                            // contexte de rendu (bloc
+                            // ENGINE_CONFIGURED ci-dessous),
+                            // aucune API normale libmpv
+                            // avant mpv_render_context_create
+                            // sur le thread de rendu.
                             *player_timer.borrow_mut() = Some(m);
                             ENGINE_LOADING.store(false, Ordering::Release);
-                            // Options moteur seulement :
-                            // l'interface a déjà reçu les
-                            // préférences au lancement, les
-                            // réappliquer entières dans un
-                            // rappel de minuterie perturbe
-                            // les minuteries Slint internes
-                            // (crash invalid key prouvé chez
-                            // Redouane le 20 déc. 2026).
-                            {
-                                let (props, log) = {
-                                    let pr = prefs_timer.borrow();
-                                    let log = if pref_bool(
-                                        &pr, "advanced.logging", false)
-                                    {
-                                        Settings::data_dir()
-                                            .join("pandia-neuf.log")
-                                            .to_string_lossy()
-                                            .into_owned()
-                                    } else {
-                                        String::new()
-                                    };
-                                    (pr.mpv_properties(), log)
-                                };
-                                if let Some(m) =
-                                    player_timer.borrow().as_ref()
-                                {
-                                    for (k, v) in props {
-                                        m.set_string(&k, &v);
-                                    }
-                                    m.set_string("log-file", &log);
-                                }
-                            }
                             if app.get_notice().as_str()
                                 == engine_loading_notice(app.get_lang_en())
                                 || app.get_notice().as_str()
@@ -6744,6 +6794,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         Err(e) => {
                             ENGINE_LOADING.store(false, Ordering::Release);
+                            ENGINE_CONFIGURED.store(true, Ordering::Release);
                             eprintln!("[pandia-neuf] {e}");
                             app.set_notice(
                                 pandia_neuf::mpv::engine_unavailable_notice(
@@ -6752,6 +6803,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
+            }
+            // Configuration du moteur, une seule fois,
+            // après le contexte de rendu tranché :
+            // observations + thread d'événements, volume
+            // courant, options des préférences (moteur
+            // seulement, jamais réapplication entière de
+            // l'interface dans un rappel de minuterie,
+            // crash invalid key prouvé le 20 déc. 2026).
+            if RENDER_SETTLED.load(Ordering::Acquire)
+                && !ENGINE_CONFIGURED.load(Ordering::Acquire)
+                && player_timer
+                    .try_borrow()
+                    .map(|p| p.is_some())
+                    .unwrap_or(false)
+            {
+                ENGINE_CONFIGURED.store(true, Ordering::Release);
+                startup_log("configuration moteur : debut");
+                if let Some(m) = player_timer.borrow_mut().as_mut() {
+                    m.spawn_event_thread(event_tx_timer.clone());
+                    m.set_double("volume", app.get_volume() as f64);
+                }
+                let (props, log) = {
+                    let pr = prefs_timer.borrow();
+                    let log = if pref_bool(&pr, "advanced.logging", false) {
+                        Settings::data_dir()
+                            .join("pandia-neuf.log")
+                            .to_string_lossy()
+                            .into_owned()
+                    } else {
+                        String::new()
+                    };
+                    (pr.mpv_properties(), log)
+                };
+                if let Some(m) = player_timer.borrow().as_ref() {
+                    for (k, v) in props {
+                        m.set_string(&k, &v);
+                    }
+                    m.set_string("log-file", &log);
+                }
+                startup_log("configuration moteur : fin");
             }
             // Anti-réentrance : aucun emprunt RefCell ne traverse
             // un appel interface/libmpv/E/S. On collecte les
@@ -8059,10 +8150,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         let player = player.clone();
         let metrics = metrics.clone();
+        let engine_tx = engine_tx.clone();
         app.window().set_rendering_notifier(move |st, api| {
             let Some(app) = weak.upgrade() else { return };
             match st {
                 RenderingState::RenderingSetup => {
+                    startup_log("RenderingSetup");
                     if let GraphicsAPI::NativeOpenGL { .. } = api {
                         // try_ : si un callback tient déjà le
                         // lecteur, on saute plutôt que paniquer ;
@@ -8098,12 +8191,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 RenderingState::BeforeRendering => {
+                    if !FIRST_FRAME.swap(true, Ordering::AcqRel) {
+                        startup_log("premier BeforeRendering");
+                        // Moteur lancé seulement maintenant :
+                        // l'accueil est en train de se peindre,
+                        // le chargement de la DLL ne concurrence
+                        // plus ni le contexte graphique ni le
+                        // premier affichage. Une seule fois :
+                        // l'émetteur est consommé.
+                        if let Some(tx) = engine_tx.borrow_mut().take() {
+                            std::thread::spawn(move || {
+                                startup_log("thread moteur : debut Mpv::new");
+                                let result = Mpv::new();
+                                startup_log(match &result {
+                                    Ok(_) => "thread moteur : Mpv::new OK",
+                                    Err(_) => "thread moteur : Mpv::new ECHEC",
+                                });
+                                let _ = tx.send(result);
+                            });
+                        }
+                    }
                     if RENDER_INIT_PENDING.load(Ordering::Acquire) {
+                        let engine_here = player
+                            .try_borrow()
+                            .map(|p| p.is_some())
+                            .unwrap_or(false);
+                        if engine_here {
+                            startup_log("init_render : debut");
+                        }
                         let attempt = try_with_mut(&player, |slot| {
                             slot.as_mut().map(|m| {
                                 m.init_render(on_mpv_frame, weak_ptr).err()
                             })
                         });
+                        if engine_here {
+                            startup_log("init_render : fin");
+                        }
                         if let Some(Some(err)) = attempt {
                             RENDER_INIT_PENDING.store(false, Ordering::Release);
                             RENDER_SETTLED.store(true, Ordering::Release);
@@ -17097,7 +17220,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Passé 5 s on ouvre quand même, journalisé :
                 // pire cas l'ancien écran noir, jamais un
                 // double-clic sans effet.
-                if !RENDER_SETTLED.load(Ordering::Acquire)
+                if !(RENDER_SETTLED.load(Ordering::Acquire)
+                    && ENGINE_CONFIGURED.load(Ordering::Acquire))
                     && waiting_since.elapsed()
                         < std::time::Duration::from_secs(5)
                 {
@@ -17162,7 +17286,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // frame) : même raison que le lancement, un
                 // loadfile avant le contexte libmpv donne un
                 // écran noir. La demande reste en file.
-                if !RENDER_SETTLED.load(Ordering::Acquire) {
+                if !(RENDER_SETTLED.load(Ordering::Acquire)
+                    && ENGINE_CONFIGURED.load(Ordering::Acquire))
+                {
                     return;
                 }
                 // Film cliqué pendant le démarrage du
@@ -17437,8 +17563,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         glyph_rgb: taskbar_glyph_rgb,
                     };
                     drop(pl);
-                    taskbar.borrow_mut().sync(
-                        window_hwnd(&app), &snapshot);
+                    // Jamais avant le premier affichage :
+                    // COM/sous-classe barre des tâches ne
+                    // doivent pas précéder le premier paint.
+                    if FIRST_FRAME.load(Ordering::Acquire) {
+                        taskbar.borrow_mut().sync(
+                            window_hwnd(&app), &snapshot);
+                    }
                 }
                 // Clics des boutons d'aperçu : même
                 // décision pure que les touches média
@@ -17535,8 +17666,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             lang_en: app.get_lang_en(),
                             glyph_rgb: taskbar_glyph_rgb,
                         };
-                        taskbar.borrow_mut().sync(
-                            window_hwnd(&app), &snapshot);
+                        if FIRST_FRAME.load(Ordering::Acquire) {
+                            taskbar.borrow_mut().sync(
+                                window_hwnd(&app), &snapshot);
+                        }
                     }
                     let owner = pandia_neuf::smtc::keys_owner(
                         has_media, smtc.borrow().active());
@@ -17558,7 +17691,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         boot.elapsed(),
         settings_path.display()
     );
+    startup_log("avant app.run");
     let run_result = app.run();
+    startup_log("app.run termine");
     // Touches média libérées en premier, même si la
     // boucle a rendu une erreur : aucun vol de touche
     // pendant les sauvegardes de fermeture.
@@ -17781,13 +17916,27 @@ mod tests {
         ] {
             assert!(main.contains(requis), "garde lancement disparue : {requis}");
         }
-        // Mpv::new ne doit plus bloquer avant app.run() :
-        // sa seule occurrence de lancement normal est dans
-        // la minuterie différée (la sonde a la sienne).
-        let timer = main.find("let engine_rx").expect("canal moteur");
-        let creation = main[timer..].find("Mpv::new()").expect("création différée") + timer;
+        // Mpv::new ne doit plus bloquer avant app.run() ni
+        // concurrencer le premier affichage : son seul
+        // lancement normal part du premier BeforeRendering
+        // (fenêtre blanche figée du 20 déc. 2026), et le
+        // journal de démarrage laisse la dernière étape.
+        for requis in [
+            "static FIRST_FRAME",
+            "pandia-startup.log",
+            "premier BeforeRendering",
+        ] {
+            assert!(main.contains(requis), "garde premier frame disparue : {requis}");
+        }
+        let frame = main
+            .find("premier BeforeRendering")
+            .expect("premier frame");
+        let creation = main[frame..]
+            .find("Mpv::new()")
+            .expect("création différée")
+            + frame;
         let run = main.find("let run_result = app.run();").expect("app.run");
-        assert!(creation < run, "canal moteur après app.run");
+        assert!(creation < run, "moteur lancé hors notificateur de rendu");
     }
 
     #[test]

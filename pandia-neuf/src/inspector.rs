@@ -1,8 +1,14 @@
-//! Inspecteur fichier façon IINA (Fenêtre > Inspecteur,
-//! Ctrl+I) : instantané réel lu dans libmpv à l'ouverture
-//! puis rafraîchi une fois par seconde tant que le panneau
-//! est ouvert (position et chapitre courant vivants, aucun
-//! polling quand il est fermé).
+//! Fenêtre Inspecteur séparée façon IINA (Fenêtre >
+//! Inspecteur, Ctrl+I, cahier §10) : instantané réel lu
+//! dans libmpv à l'ouverture puis rafraîchi une fois par
+//! seconde tant que la fenêtre est ouverte (position et
+//! chapitre courant vivants, aucun polling quand elle est
+//! fermée). Fenêtre non modale : le film, les dépôts et
+//! les raccourcis de la fenêtre principale restent libres,
+//! média fermé = état vide honnête puis reprise au média
+//! suivant, recherche accents pliés, copie des lignes
+//! visibles et géométrie gardée comme les autres fenêtres
+//! séparées (historique, réglages, journal).
 //!
 //! Ce module est pur : il ne connaît ni libmpv ni Slint.
 //! `main.rs` collecte les propriétés (`path`, `duration`,
@@ -16,13 +22,25 @@
 //! (contrôles et marques de direction retirés, longueur
 //! bornée) avant affichage.
 
+use std::path::{Path, PathBuf};
+
 use crate::menus::{clean_menu_label, track_menu_label};
+use crate::panels::fold_text;
 
 /// Plafonds d'affichage : un fichier à des centaines de
 /// pistes/chapitres ne doit ni figer l'ouverture ni produire
 /// une liste sans fin ; le reste est résumé en une ligne.
 pub const MAX_TRACK_ROWS: usize = 64;
 pub const MAX_CHAPTER_ROWS: usize = 200;
+
+/// Fenêtre Inspecteur séparée : aucune dimension IINA
+/// connue (cahier §10 sans capture), reprise de la carte
+/// 580×620 éprouvée en fenêtre 560×640 redimensionnable,
+/// minimum gardant recherche, libellés et valeurs lisibles.
+pub const INSPECTOR_WINDOW_W: f32 = 560.0;
+pub const INSPECTOR_WINDOW_H: f32 = 640.0;
+pub const INSPECTOR_WINDOW_MIN_W: f32 = 400.0;
+pub const INSPECTOR_WINDOW_MIN_H: f32 = 320.0;
 
 /// Une piste de `track-list`, telle que libmpv la décrit.
 /// Les champs `demux_*` viennent de `track-list/N/demux-*`
@@ -114,9 +132,9 @@ fn clean(value: &Option<String>) -> Option<String> {
     value.as_deref().and_then(clean_menu_label)
 }
 
-/// Nombre décimal à la française, zéros de fin retirés :
-/// 23.976 -> « 23,976 », 25.0 -> « 25 », 44.1 -> « 44,1 ».
-fn fr_number(value: f64, decimals: usize) -> String {
+/// Nombre décimal localisé, zéros de fin retirés :
+/// 23.976 -> « 23,976 » en français, « 23.976 » en anglais.
+fn number(value: f64, decimals: usize, lang_en: bool) -> String {
     let text = format!("{value:.decimals$}");
     // Zéros de fin retirés seulement après la virgule :
     // « 640 » (kb/s) ne doit jamais devenir « 64 ».
@@ -125,24 +143,36 @@ fn fr_number(value: f64, decimals: usize) -> String {
     } else {
         &text
     };
-    text.replace('.', ",")
+    if lang_en {
+        text.to_string()
+    } else {
+        text.replace('.', ",")
+    }
+}
+
+fn tr<'a>(lang_en: bool, fr: &'a str, en: &'a str) -> &'a str {
+    if lang_en { en } else { fr }
 }
 
 /// Taille de fichier lisible (unités décimales, comme
 /// l'Explorateur Windows pour les gros fichiers).
 pub fn fmt_bytes(bytes: i64) -> String {
+    fmt_bytes_lang(bytes, false)
+}
+
+fn fmt_bytes_lang(bytes: i64, lang_en: bool) -> String {
     if bytes < 0 {
         return MISSING.into();
     }
     let b = bytes as f64;
     if bytes < 1_000 {
-        format!("{bytes} o")
+        format!("{bytes} {}", tr(lang_en, "o", "B"))
     } else if b < 1_000_000.0 {
-        format!("{} Ko", fr_number(b / 1_000.0, 1))
+        format!("{} {}", number(b / 1_000.0, 1, lang_en), tr(lang_en, "Ko", "KB"))
     } else if b < 1_000_000_000.0 {
-        format!("{} Mo", fr_number(b / 1_000_000.0, 1))
+        format!("{} {}", number(b / 1_000_000.0, 1, lang_en), tr(lang_en, "Mo", "MB"))
     } else {
-        format!("{} Go", fr_number(b / 1_000_000_000.0, 2))
+        format!("{} {}", number(b / 1_000_000_000.0, 2, lang_en), tr(lang_en, "Go", "GB"))
     }
 }
 
@@ -150,29 +180,41 @@ pub fn fmt_bytes(bytes: i64) -> String {
 /// inconnu chez libmpv, jamais « 0 kb/s » affiché comme un
 /// fait.
 pub fn fmt_bitrate(bps: Option<i64>) -> Option<String> {
+    fmt_bitrate_lang(bps, false)
+}
+
+fn fmt_bitrate_lang(bps: Option<i64>, lang_en: bool) -> Option<String> {
     let bps = bps.filter(|v| *v > 0)? as f64;
     if bps < 1_000_000.0 {
-        Some(format!("{} kb/s", fr_number(bps / 1_000.0, 0)))
+        Some(format!("{} kb/s", number(bps / 1_000.0, 0, lang_en)))
     } else {
-        Some(format!("{} Mb/s", fr_number(bps / 1_000_000.0, 2)))
+        Some(format!("{} Mb/s", number(bps / 1_000_000.0, 2, lang_en)))
     }
 }
 
 /// Cadence : 23,976 gardé tel quel (le vrai chiffre du
 /// fichier), pas arrondi en 24.
 pub fn fmt_fps(fps: Option<f64>) -> Option<String> {
+    fmt_fps_lang(fps, false)
+}
+
+fn fmt_fps_lang(fps: Option<f64>, lang_en: bool) -> Option<String> {
     let fps = fps.filter(|v| v.is_finite() && *v > 0.0 && *v <= 1_000.0)?;
-    Some(format!("{} im/s", fr_number(fps, 3)))
+    Some(format!("{} {}", number(fps, 3, lang_en), tr(lang_en, "im/s", "fps")))
 }
 
 /// Fréquence d'échantillonnage : 48000 -> « 48 kHz »,
 /// 44100 -> « 44,1 kHz ».
 pub fn fmt_sample_rate(hz: Option<i64>) -> Option<String> {
+    fmt_sample_rate_lang(hz, false)
+}
+
+fn fmt_sample_rate_lang(hz: Option<i64>, lang_en: bool) -> Option<String> {
     let hz = hz.filter(|v| *v > 0)?;
     if hz < 1_000 {
         Some(format!("{hz} Hz"))
     } else {
-        Some(format!("{} kHz", fr_number(hz as f64 / 1_000.0, 1)))
+        Some(format!("{} kHz", number(hz as f64 / 1_000.0, 1, lang_en)))
     }
 }
 
@@ -181,12 +223,16 @@ pub fn fmt_sample_rate(hz: Option<i64>) -> Option<String> {
 /// disposition libmpv (`5.1(side)`…) est jointe par
 /// l'appelant quand elle apporte une précision.
 pub fn fmt_channels(count: Option<i64>) -> Option<String> {
+    fmt_channels_lang(count, false)
+}
+
+fn fmt_channels_lang(count: Option<i64>, lang_en: bool) -> Option<String> {
     match count.filter(|v| *v > 0)? {
         1 => Some("1 (mono)".into()),
-        2 => Some("2 (stéréo)".into()),
+        2 => Some(tr(lang_en, "2 (stéréo)", "2 (stereo)").into()),
         6 => Some("6 (5.1)".into()),
         8 => Some("8 (7.1)".into()),
-        n => Some(format!("{n} canaux")),
+        n => Some(format!("{n} {}", tr(lang_en, "canaux", "channels"))),
     }
 }
 
@@ -211,7 +257,7 @@ fn fmt_duration(seconds: Option<f64>) -> String {
 /// propre au type (résolution/cadence, canaux/fréquence,
 /// externe/forcée). Les morceaux absents sont simplement
 /// omis ; une piste sans rien de connu dit « — ».
-fn track_value(track: &InspectorTrack) -> String {
+fn track_value(track: &InspectorTrack, lang_en: bool) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(label) = track_menu_label(track.lang.as_deref(), track.title.as_deref()) {
         parts.push(label);
@@ -224,31 +270,31 @@ fn track_value(track: &InspectorTrack) -> String {
             if let Some(res) = fmt_resolution(track.width, track.height) {
                 parts.push(res);
             }
-            if let Some(fps) = fmt_fps(track.fps) {
+            if let Some(fps) = fmt_fps_lang(track.fps, lang_en) {
                 parts.push(fps);
             }
         }
         "audio" => {
-            if let Some(ch) = fmt_channels(track.channels) {
+            if let Some(ch) = fmt_channels_lang(track.channels, lang_en) {
                 parts.push(ch);
             }
-            if let Some(rate) = fmt_sample_rate(track.sample_rate) {
+            if let Some(rate) = fmt_sample_rate_lang(track.sample_rate, lang_en) {
                 parts.push(rate);
             }
         }
         _ => {}
     }
-    if let Some(bitrate) = fmt_bitrate(track.bitrate_bps) {
+    if let Some(bitrate) = fmt_bitrate_lang(track.bitrate_bps, lang_en) {
         parts.push(bitrate);
     }
     if track.external {
-        parts.push("externe".into());
+        parts.push(tr(lang_en, "externe", "external").into());
     }
     if track.forced {
-        parts.push("forcée".into());
+        parts.push(tr(lang_en, "forcée", "forced").into());
     }
     if track.is_default {
-        parts.push("par défaut".into());
+        parts.push(tr(lang_en, "par défaut", "default").into());
     }
     if parts.is_empty() {
         MISSING.into()
@@ -260,18 +306,18 @@ fn track_value(track: &InspectorTrack) -> String {
 /// Lignes d'une famille de pistes (vidéo/audio/sous-titres),
 /// numérotées dans leur famille comme les menus, coche sur
 /// la sélectionnée, plafond + résumé du reste.
-fn track_rows(rows: &mut Vec<InspectorRow>, tracks: &[&InspectorTrack], noun: &str) {
+fn track_rows(rows: &mut Vec<InspectorRow>, tracks: &[&InspectorTrack], noun: &str, lang_en: bool) {
     for (i, track) in tracks.iter().take(MAX_TRACK_ROWS).enumerate() {
         let check = if track.selected { "✓ " } else { "" };
         rows.push(InspectorRow::row(
             format!("{check}{noun} {}", i + 1),
-            track_value(track),
+            track_value(track, lang_en),
         ));
     }
     if tracks.len() > MAX_TRACK_ROWS {
         rows.push(InspectorRow::row(
             "…",
-            format!("et {} autres", tracks.len() - MAX_TRACK_ROWS),
+            if lang_en { format!("and {} more", tracks.len() - MAX_TRACK_ROWS) } else { format!("et {} autres", tracks.len() - MAX_TRACK_ROWS) },
         ));
     }
 }
@@ -282,18 +328,28 @@ fn track_rows(rows: &mut Vec<InspectorRow>, tracks: &[&InspectorTrack], noun: &s
 /// disparaître : l'absence est une information, surtout
 /// pour un MP3 ou un film sans sous-titres.
 pub fn inspector_rows(snap: &InspectorSnapshot) -> Vec<InspectorRow> {
+    inspector_rows_lang(snap, false)
+}
+
+/// Même composition dans la langue de l'interface : la
+/// fenêtre séparée ne sert plus des libellés français
+/// dans une interface anglaise.
+pub fn inspector_rows_lang(
+    snap: &InspectorSnapshot,
+    lang_en: bool,
+) -> Vec<InspectorRow> {
     let mut rows = Vec::new();
 
-    rows.push(InspectorRow::header("Fichier"));
+    rows.push(InspectorRow::header(tr(lang_en, "Fichier", "File")));
     rows.push(InspectorRow::row(
-        "Nom",
+        tr(lang_en, "Nom", "Name"),
         clean(&snap.file_name).unwrap_or_else(|| MISSING.into()),
     ));
     // Chemin seulement s'il apporte plus que le nom (fichier
     // local) ; un flux n'a que son adresse, déjà en nom.
     if let (Some(path), Some(name)) = (clean(&snap.path), clean(&snap.file_name)) {
         if path != name {
-            rows.push(InspectorRow::row("Chemin", path));
+            rows.push(InspectorRow::row(tr(lang_en, "Chemin", "Path"), path));
         }
     }
     if let Some(format) = clean(&snap.format) {
@@ -321,9 +377,9 @@ pub fn inspector_rows(snap: &InspectorSnapshot) -> Vec<InspectorRow> {
         }
     }
     if let Some(size) = snap.file_size_bytes.filter(|v| *v >= 0) {
-        rows.push(InspectorRow::row("Taille", fmt_bytes(size)));
+        rows.push(InspectorRow::row(tr(lang_en, "Taille", "Size"), fmt_bytes_lang(size, lang_en)));
     }
-    rows.push(InspectorRow::row("Durée", fmt_duration(snap.duration_s)));
+    rows.push(InspectorRow::row(tr(lang_en, "Durée", "Duration"), fmt_duration(snap.duration_s)));
     let position = match (
         snap.position_s.filter(|v| v.is_finite() && *v >= 0.0),
         snap.duration_s.filter(|v| v.is_finite() && *v > 0.0),
@@ -332,18 +388,22 @@ pub fn inspector_rows(snap: &InspectorSnapshot) -> Vec<InspectorRow> {
             "{} / {} ({} %)",
             crate::fmt_time(pos.min(dur)),
             crate::fmt_time(dur),
-            fr_number((pos / dur * 100.0).clamp(0.0, 100.0), 0)
+            number((pos / dur * 100.0).clamp(0.0, 100.0), 0, lang_en)
         ),
         (Some(pos), None) => crate::fmt_time(pos),
         _ => MISSING.into(),
     };
     rows.push(InspectorRow::row("Position", position));
     rows.push(InspectorRow::row(
-        "État",
-        if snap.paused { "En pause" } else { "En lecture" },
+        tr(lang_en, "État", "State"),
+        if snap.paused {
+            tr(lang_en, "En pause", "Paused")
+        } else {
+            tr(lang_en, "En lecture", "Playing")
+        },
     ));
     if let Some(speed) = snap.speed.filter(|v| v.is_finite() && *v > 0.0 && (*v - 1.0).abs() > 0.001) {
-        rows.push(InspectorRow::row("Vitesse", format!("{}×", fr_number(speed, 2))));
+        rows.push(InspectorRow::row(tr(lang_en, "Vitesse", "Speed"), format!("{}×", number(speed, 2, lang_en))));
     }
 
     let videos: Vec<&InspectorTrack> =
@@ -353,9 +413,9 @@ pub fn inspector_rows(snap: &InspectorSnapshot) -> Vec<InspectorRow> {
     let subs: Vec<&InspectorTrack> =
         snap.tracks.iter().filter(|t| t.kind == "sub").collect();
 
-    rows.push(InspectorRow::header("Vidéo"));
+    rows.push(InspectorRow::header(tr(lang_en, "Vidéo", "Video")));
     if videos.is_empty() && snap.video_codec.is_none() {
-        rows.push(InspectorRow::row("Piste", "Aucune piste vidéo"));
+        rows.push(InspectorRow::row(tr(lang_en, "Piste", "Track"), tr(lang_en, "Aucune piste vidéo", "No video track")));
     } else {
         rows.push(InspectorRow::row(
             "Codec",
@@ -366,42 +426,42 @@ pub fn inspector_rows(snap: &InspectorSnapshot) -> Vec<InspectorRow> {
         let source = fmt_resolution(snap.video_width, snap.video_height);
         let display = fmt_resolution(snap.display_width, snap.display_height);
         rows.push(InspectorRow::row(
-            "Résolution",
+            tr(lang_en, "Résolution", "Resolution"),
             match (&source, &display) {
-                (Some(s), Some(d)) if s != d => format!("{s} (affichée {d})"),
+                (Some(s), Some(d)) if s != d => format!("{s} ({} {d})", tr(lang_en, "affichée", "displayed")),
                 (Some(s), _) => s.clone(),
                 (None, Some(d)) => d.clone(),
                 _ => MISSING.into(),
             },
         ));
-        if let Some(fps) = fmt_fps(snap.fps) {
+        if let Some(fps) = fmt_fps_lang(snap.fps, lang_en) {
             rows.push(InspectorRow::row(
-                if snap.fps_estimated { "Cadence estimée" } else { "Cadence" },
+                if snap.fps_estimated { tr(lang_en, "Cadence estimée", "Estimated frame rate") } else { tr(lang_en, "Cadence", "Frame rate") },
                 fps,
             ));
         }
-        if let Some(bitrate) = fmt_bitrate(snap.video_bitrate_bps) {
-            rows.push(InspectorRow::row("Débit", bitrate));
+        if let Some(bitrate) = fmt_bitrate_lang(snap.video_bitrate_bps, lang_en) {
+            rows.push(InspectorRow::row(tr(lang_en, "Débit", "Bitrate"), bitrate));
         }
         if let Some(pixel) = clean(&snap.pixel_format) {
-            rows.push(InspectorRow::row("Format de pixel", pixel));
+            rows.push(InspectorRow::row(tr(lang_en, "Format de pixel", "Pixel format"), pixel));
         }
         if let Some(hwdec) = clean(&snap.hwdec_current) {
             rows.push(InspectorRow::row(
-                "Décodage",
+                tr(lang_en, "Décodage", "Decoding"),
                 if hwdec == "no" {
-                    "Logiciel".to_string()
+                    tr(lang_en, "Logiciel", "Software").to_string()
                 } else {
-                    format!("Matériel ({hwdec})")
+                    format!("{} ({hwdec})", tr(lang_en, "Matériel", "Hardware"))
                 },
             ));
         }
-        track_rows(&mut rows, &videos, "Piste");
+        track_rows(&mut rows, &videos, tr(lang_en, "Piste", "Track"), lang_en);
     }
 
     rows.push(InspectorRow::header("Audio"));
     if audios.is_empty() && snap.audio_codec.is_none() {
-        rows.push(InspectorRow::row("Piste", "Aucune piste audio"));
+        rows.push(InspectorRow::row(tr(lang_en, "Piste", "Track"), tr(lang_en, "Aucune piste audio", "No audio track")));
     } else {
         rows.push(InspectorRow::row(
             "Codec",
@@ -409,11 +469,11 @@ pub fn inspector_rows(snap: &InspectorSnapshot) -> Vec<InspectorRow> {
                 .or_else(|| audios.iter().find(|t| t.selected).and_then(|t| clean(&t.codec)))
                 .unwrap_or_else(|| MISSING.into()),
         ));
-        let channels = fmt_channels(snap.audio_channels);
+        let channels = fmt_channels_lang(snap.audio_channels, lang_en);
         let layout = clean(&snap.audio_channel_layout);
         if channels.is_some() || layout.is_some() {
             rows.push(InspectorRow::row(
-                "Canaux",
+                tr(lang_en, "Canaux", "Channels"),
                 match (channels, layout) {
                     (Some(c), Some(l)) if !c.contains(&l) => format!("{c} · {l}"),
                     (Some(c), _) => c,
@@ -422,46 +482,46 @@ pub fn inspector_rows(snap: &InspectorSnapshot) -> Vec<InspectorRow> {
                 },
             ));
         }
-        if let Some(rate) = fmt_sample_rate(snap.audio_sample_rate) {
-            rows.push(InspectorRow::row("Échantillonnage", rate));
+        if let Some(rate) = fmt_sample_rate_lang(snap.audio_sample_rate, lang_en) {
+            rows.push(InspectorRow::row(tr(lang_en, "Échantillonnage", "Sample rate"), rate));
         }
-        if let Some(bitrate) = fmt_bitrate(snap.audio_bitrate_bps) {
-            rows.push(InspectorRow::row("Débit", bitrate));
+        if let Some(bitrate) = fmt_bitrate_lang(snap.audio_bitrate_bps, lang_en) {
+            rows.push(InspectorRow::row(tr(lang_en, "Débit", "Bitrate"), bitrate));
         }
         if let Some(format) = clean(&snap.audio_format) {
             rows.push(InspectorRow::row("Format", format));
         }
-        track_rows(&mut rows, &audios, "Piste");
+        track_rows(&mut rows, &audios, tr(lang_en, "Piste", "Track"), lang_en);
     }
 
-    rows.push(InspectorRow::header("Sous-titres"));
+    rows.push(InspectorRow::header(tr(lang_en, "Sous-titres", "Subtitles")));
     if subs.is_empty() {
-        rows.push(InspectorRow::row("Piste", "Aucun sous-titre"));
+        rows.push(InspectorRow::row(tr(lang_en, "Piste", "Track"), tr(lang_en, "Aucun sous-titre", "No subtitles")));
     } else {
-        track_rows(&mut rows, &subs, "Piste");
+        track_rows(&mut rows, &subs, tr(lang_en, "Piste", "Track"), lang_en);
     }
 
-    rows.push(InspectorRow::header("Chapitres"));
+    rows.push(InspectorRow::header(tr(lang_en, "Chapitres", "Chapters")));
     if snap.chapters.is_empty() {
-        rows.push(InspectorRow::row("Chapitre", "Aucun chapitre"));
+        rows.push(InspectorRow::row(tr(lang_en, "Chapitre", "Chapter"), tr(lang_en, "Aucun chapitre", "No chapters")));
     } else {
         for (i, (title, at)) in snap.chapters.iter().take(MAX_CHAPTER_ROWS).enumerate() {
             let check = if snap.current_chapter == Some(i) { "✓ " } else { "" };
             let label = if at.is_finite() && *at >= 0.0 {
                 format!("{check}{}", crate::fmt_time(*at))
             } else {
-                format!("{check}Chapitre {}", i + 1)
+                format!("{check}{} {}", tr(lang_en, "Chapitre", "Chapter"), i + 1)
             };
             rows.push(InspectorRow::row(
                 label,
                 clean_menu_label(title)
-                    .unwrap_or_else(|| format!("Chapitre {}", i + 1)),
+                    .unwrap_or_else(|| format!("{} {}", tr(lang_en, "Chapitre", "Chapter"), i + 1)),
             ));
         }
         if snap.chapters.len() > MAX_CHAPTER_ROWS {
             rows.push(InspectorRow::row(
                 "…",
-                format!("et {} autres", snap.chapters.len() - MAX_CHAPTER_ROWS),
+                if lang_en { format!("and {} more", snap.chapters.len() - MAX_CHAPTER_ROWS) } else { format!("et {} autres", snap.chapters.len() - MAX_CHAPTER_ROWS) },
             ));
             // Chapitre courant au-delà du plafond : dit quand
             // même, sinon sa coche serait invisible.
@@ -472,18 +532,296 @@ pub fn inspector_rows(snap: &InspectorSnapshot) -> Vec<InspectorRow> {
                 let label = if at.is_finite() && *at >= 0.0 {
                     format!("✓ {}", crate::fmt_time(*at))
                 } else {
-                    format!("✓ Chapitre {}", current + 1)
+                    format!("✓ {} {}", tr(lang_en, "Chapitre", "Chapter"), current + 1)
                 };
                 rows.push(InspectorRow::row(
                     label,
                     clean_menu_label(title)
-                        .unwrap_or_else(|| format!("Chapitre {}", current + 1)),
+                        .unwrap_or_else(|| format!("{} {}", tr(lang_en, "Chapitre", "Chapter"), current + 1)),
                 ));
             }
         }
     }
 
     rows
+}
+
+/// Lignes visibles sous la recherche de la fenêtre :
+/// tous les mots exigés, casse et accents pliés par la
+/// table partagée (panels::fold_text), libellé et valeur
+/// cherchés. Un en-tête de section reste affiché si la
+/// section ou une de ses lignes correspond, jamais un
+/// en-tête orphelin ; requête vide = tout, inchangé.
+pub fn visible_rows(
+    rows: &[InspectorRow],
+    query: &str,
+) -> Vec<InspectorRow> {
+    let words: Vec<String> = fold_text(query)
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    if words.is_empty() {
+        return rows.to_vec();
+    }
+    let matches = |row: &InspectorRow, section: &str| {
+        // Les mots peuvent se répartir entre la section
+        // et la ligne (« video hevc » trouve le codec
+        // dans la section Vidéo).
+        let hay = fold_text(&format!(
+            "{section} {} {}", row.label, row.value));
+        words.iter().all(|word| hay.contains(word.as_str()))
+    };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < rows.len() {
+        if rows[i].header {
+            let start = i;
+            i += 1;
+            while i < rows.len() && !rows[i].header {
+                i += 1;
+            }
+            let section = &rows[start..i];
+            if matches(&section[0], "") {
+                out.extend(section.iter().cloned());
+            } else {
+                let kept: Vec<&InspectorRow> = section[1..]
+                    .iter()
+                    .filter(|row| matches(row, &section[0].label))
+                    .collect();
+                if !kept.is_empty() {
+                    out.push(section[0].clone());
+                    out.extend(kept.into_iter().cloned());
+                }
+            }
+        } else {
+            if matches(&rows[i], "") {
+                out.push(rows[i].clone());
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Texte copiable des lignes visibles : en-têtes seuls,
+/// paires « libellé : valeur », exactement ce que la
+/// fenêtre montre sous la recherche courante.
+pub fn visible_text(rows: &[InspectorRow]) -> String {
+    rows.iter()
+        .map(|row| {
+            if row.header {
+                row.label.clone()
+            } else {
+                format!("{} : {}", row.label, row.value)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Libellé accessible d'une ligne pour Narrator.
+pub fn accessible_label(row: &InspectorRow) -> String {
+    if row.header {
+        row.label.clone()
+    } else {
+        format!("{} : {}", row.label, row.value)
+    }
+}
+
+/// Pied de fenêtre honnête : aucun média, compteurs de
+/// recherche ou simple rappel de rafraîchissement.
+pub fn status_text(
+    has_media: bool,
+    shown: usize,
+    total: usize,
+    filtering: bool,
+    lang_en: bool,
+) -> String {
+    if !has_media {
+        return tr(
+            lang_en,
+            "Aucun média en cours",
+            "No media playing",
+        )
+        .into();
+    }
+    if filtering {
+        if lang_en {
+            format!("{shown} of {total} lines shown")
+        } else {
+            format!("{shown} ligne{} affichée{} sur {total}",
+                if shown > 1 { "s" } else { "" },
+                if shown > 1 { "s" } else { "" })
+        }
+    } else if lang_en {
+        "Updated every second while open".into()
+    } else {
+        "Actualisé chaque seconde tant que la fenêtre est ouverte".into()
+    }
+}
+
+/// Texte central quand aucune ligne n'est visible :
+/// aucun média et recherche sans résultat sont deux
+/// états distincts, jamais un vide muet.
+pub fn empty_text(
+    has_media: bool,
+    filtering: bool,
+    lang_en: bool,
+) -> String {
+    if !has_media {
+        tr(
+            lang_en,
+            "Ouvre un média : ses informations apparaîtront ici.",
+            "Open media and its information will appear here.",
+        )
+        .into()
+    } else if filtering {
+        tr(
+            lang_en,
+            "Aucune ligne ne correspond à cette recherche.",
+            "No line matches this search.",
+        )
+        .into()
+    } else {
+        String::new()
+    }
+}
+
+/// Géométrie gardée de la fenêtre Inspecteur, même
+/// contrat que Journal/Réglages/Historique : taille
+/// bornée, position seulement si les deux coordonnées
+/// sont plausibles, réouverture entièrement visible sur
+/// l'écran le plus proche choisi par l'appelant.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InspectorWindowGeometry {
+    pub w: f32,
+    pub h: f32,
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+}
+
+impl Default for InspectorWindowGeometry {
+    fn default() -> Self {
+        Self {
+            w: INSPECTOR_WINDOW_W,
+            h: INSPECTOR_WINDOW_H,
+            x: None,
+            y: None,
+        }
+    }
+}
+
+impl InspectorWindowGeometry {
+    pub fn clamped(
+        w: f32,
+        h: f32,
+        x: Option<f32>,
+        y: Option<f32>,
+    ) -> Self {
+        let bound = |v: f32, min: f32, max: f32, fallback: f32| {
+            if v.is_finite() {
+                v.clamp(min, max)
+            } else {
+                fallback
+            }
+        };
+        let sane = |v: Option<f32>| {
+            v.filter(|v| v.is_finite() && v.abs() <= 32_768.0)
+        };
+        let (x, y) = match (sane(x), sane(y)) {
+            (Some(x), Some(y)) => (Some(x), Some(y)),
+            _ => (None, None),
+        };
+        Self {
+            w: bound(
+                w,
+                INSPECTOR_WINDOW_MIN_W,
+                1920.0,
+                INSPECTOR_WINDOW_W,
+            ),
+            h: bound(
+                h,
+                INSPECTOR_WINDOW_MIN_H,
+                1400.0,
+                INSPECTOR_WINDOW_H,
+            ),
+            x,
+            y,
+        }
+    }
+
+    pub fn restore_position(
+        &self,
+        work_x: f32,
+        work_y: f32,
+        work_w: f32,
+        work_h: f32,
+    ) -> Option<(f32, f32)> {
+        let (x, y) = (self.x?, self.y?);
+        if ![work_x, work_y, work_w, work_h]
+            .iter()
+            .all(|v| v.is_finite())
+            || work_w <= 0.0
+            || work_h <= 0.0
+        {
+            return None;
+        }
+        Some(crate::layout::clamp_window_position(
+            x, y, self.w, self.h, work_x, work_y, work_w, work_h,
+        ))
+    }
+
+    pub fn file() -> PathBuf {
+        crate::settings::Settings::data_dir()
+            .join("inspector-window.txt")
+    }
+
+    fn serialize(&self) -> String {
+        match (self.x, self.y) {
+            (Some(x), Some(y)) => {
+                format!("schema=1\n{}\t{}\t{}\t{}\n", self.w, self.h, x, y)
+            }
+            _ => format!("schema=1\n{}\t{}\n", self.w, self.h),
+        }
+    }
+
+    fn parse(text: &str) -> Self {
+        for line in text.lines() {
+            if line.starts_with("schema=") {
+                continue;
+            }
+            let fields: Vec<&str> = line.split('\t').collect();
+            if fields.len() < 2 {
+                continue;
+            }
+            let (Ok(w), Ok(h)) = (
+                fields[0].trim().parse::<f32>(),
+                fields[1].trim().parse::<f32>(),
+            ) else {
+                continue;
+            };
+            let pos = |i: usize| {
+                fields
+                    .get(i)
+                    .and_then(|v| v.trim().parse::<f32>().ok())
+            };
+            return Self::clamped(w, h, pos(2), pos(3));
+        }
+        Self::default()
+    }
+
+    pub fn load_from(path: &Path) -> Self {
+        std::fs::read_to_string(path)
+            .map(|t| Self::parse(&t))
+            .unwrap_or_default()
+    }
+
+    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        crate::atomic_write::write_atomic(
+            path,
+            self.serialize().as_bytes(),
+        )
+    }
 }
 
 #[cfg(test)]
@@ -747,4 +1085,56 @@ mod tests {
         assert_eq!(valeur(&rows, "Résolution"),
             Some("720 × 576 (affichée 1024 × 576)"));
     }
+    #[test]
+    fn fenetre_recherche_copie_et_etats() {
+        let rows = inspector_rows(&film());
+        // Accents/casse pliés, tous les mots exigés,
+        // en-tête de section gardé avec ses lignes.
+        let found = visible_rows(&rows, "video hevc");
+        assert!(found.iter().any(|r| r.header && r.label == "Vidéo"));
+        assert!(found.iter().any(|r| r.value.contains("hevc")));
+        assert!(!found.iter().any(|r| r.header && r.label == "Audio"));
+        // Section cherchée par son nom : toutes ses lignes.
+        let audio = visible_rows(&rows, "audio");
+        assert!(audio.iter().any(|r| r.value.contains("eac3")));
+        assert_eq!(visible_rows(&rows, "  "), rows);
+        assert!(visible_rows(&rows, "introuvable xyz").is_empty());
+        let text = visible_text(&found);
+        assert!(text.starts_with("Vidéo\n"));
+        assert!(text.contains("Codec : hevc"));
+        assert_eq!(accessible_label(&found[0]), "Vidéo");
+        assert_eq!(status_text(false, 0, 0, false, false),
+            "Aucun média en cours");
+        assert!(empty_text(false, false, true).contains("Open media"));
+        assert!(empty_text(true, true, false).contains("Aucune ligne"));
+        assert_eq!(status_text(true, 2, 9, true, true),
+            "2 of 9 lines shown");
+    }
+
+    #[test]
+    fn fenetre_anglais_et_geometrie() {
+        let rows = inspector_rows_lang(&film(), true);
+        let headers: Vec<&str> = rows.iter().filter(|r| r.header)
+            .map(|r| r.label.as_str()).collect();
+        assert_eq!(headers,
+            ["File", "Video", "Audio", "Subtitles", "Chapters"]);
+        assert_eq!(valeur(&rows, "Size"), Some("8.59 GB"));
+        assert_eq!(valeur(&rows, "Frame rate"), Some("23.976 fps"));
+        assert_eq!(valeur(&rows, "State"), Some("Playing"));
+        assert_eq!(valeur(&rows, "Decoding"),
+            Some("Hardware (d3d11va)"));
+        let kept = InspectorWindowGeometry::clamped(
+            10.0, 9999.0, Some(50.0), Some(60.0));
+        assert_eq!(kept.w, INSPECTOR_WINDOW_MIN_W);
+        assert_eq!(kept.h, 1400.0);
+        assert_eq!(InspectorWindowGeometry::parse(&kept.serialize()), kept);
+        assert_eq!(InspectorWindowGeometry::parse("n'importe quoi"),
+            InspectorWindowGeometry::default());
+        assert_eq!(
+            InspectorWindowGeometry::clamped(
+                560.0, 640.0, Some(9999.0), Some(0.0))
+                .restore_position(0.0, 0.0, 1920.0, 1040.0),
+            Some((1360.0, 0.0)));
+    }
+
 }

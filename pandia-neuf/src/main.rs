@@ -1216,7 +1216,7 @@ fn collect_inspector(
         .map(|i| {
             (
                 text(&format!("chapter-list/{i}/title"))
-                    .unwrap_or_else(|| format!("Chapitre {}", i + 1)),
+                    .unwrap_or_default(),
                 number(&format!("chapter-list/{i}/time")).unwrap_or(0.0),
             )
         })
@@ -1258,79 +1258,77 @@ fn collect_inspector(
     }
 }
 
-/// Publie les lignes de l'inspecteur seulement si elles ont
-/// changé : le rafraîchissement par seconde (position,
-/// chapitre courant) ne réinitialise pas le défilement de
-/// la carte quand rien n'a bougé, comme les menus.
+/// Publie les lignes de la fenêtre Inspecteur séparée
+/// seulement si elles ont changé : le rafraîchissement
+/// par seconde (position, chapitre courant) ne
+/// réinitialise pas le défilement quand rien n'a bougé,
+/// comme les menus. Aucun média = lignes vides et état
+/// honnête, jamais les infos du film précédent. Langue
+/// et animations synchronisées depuis la fenêtre
+/// principale ; notice transitoire (copie) prioritaire
+/// sur les compteurs jusqu'au prochain geste.
 fn publish_inspector(
     app: &App,
-    snapshot: &pandia_neuf::inspector::InspectorSnapshot,
+    window: &InspectorWindow,
+    snapshot: Option<&pandia_neuf::inspector::InspectorSnapshot>,
+    query: &str,
+    status_override: Option<&str>,
 ) {
     use slint::Model as _;
-    let rows: Vec<InspectorRow> = pandia_neuf::inspector::inspector_rows(snapshot)
-        .into_iter()
+    let en = app.get_lang_en();
+    let all = snapshot
+        .map(|snap| {
+            pandia_neuf::inspector::inspector_rows_lang(snap, en)
+        })
+        .unwrap_or_default();
+    let total = all.len();
+    let visible =
+        pandia_neuf::inspector::visible_rows(&all, query);
+    let shown = visible.len();
+    let rows: Vec<InspectorRow> = visible
+        .iter()
         .map(|row| InspectorRow {
-            label: row.label.into(),
-            value: row.value.into(),
+            label: row.label.clone().into(),
+            value: row.value.clone().into(),
             header: row.header,
+            accessible_label:
+                pandia_neuf::inspector::accessible_label(row).into(),
         })
         .collect();
-    let current = app.get_inspector_rows();
+    let current = window.get_rows();
     let unchanged = current.row_count() == rows.len()
         && rows.iter().enumerate().all(|(i, row)| {
             current.row_data(i).is_some_and(|old| {
                 old.label == row.label
                     && old.value == row.value
                     && old.header == row.header
+                    && old.accessible_label
+                        == row.accessible_label
             })
         });
     if !unchanged {
-        app.set_inspector_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+        window.set_rows(slint::ModelRc::new(
+            slint::VecModel::from(rows),
+        ));
     }
-}
-
-/// Fenêtre > Inspecteur / Ctrl+I : bascule façon IINA
-/// (ouvert = referme). Revérifié à l'appel (menu ou
-/// raccourci peuvent être périmés) : média en cours et
-/// libmpv présents, jamais par-dessus une autre modale.
-/// L'instantané est collecté avant l'ouverture, aucun
-/// emprunt ne traverse les appels interface.
-fn toggle_inspector(
-    app: &App,
-    player: &Rc<RefCell<Option<Mpv>>>,
-    current_path: &Rc<RefCell<String>>,
-    has_media: bool,
-) {
-    if app.get_inspector_open() {
-        app.set_inspector_open(false);
-        return;
+    let filtering = !query.trim().is_empty();
+    let status = status_override.map(str::to_string).unwrap_or_else(|| {
+        pandia_neuf::inspector::status_text(
+            snapshot.is_some(), shown, total, filtering, en,
+        )
+    });
+    window.set_status(status.into());
+    window.set_empty_text(
+        pandia_neuf::inspector::empty_text(
+            snapshot.is_some(), filtering, en,
+        )
+        .into(),
+    );
+    window.set_lang_en(en);
+    window.set_animations_enabled(app.get_animations_enabled());
+    if window.get_query().as_str() != query {
+        window.set_query(query.into());
     }
-    if app.get_crop_open()
-        || app.get_delogo_open()
-        || app.get_about_open()
-        || app.get_delete_open()
-        || app.get_text_edit_open()
-        || app.get_url_open()
-    {
-        // Déjà une modale ouverte : rien à ouvrir par-dessus.
-        return;
-    }
-    if !has_media {
-        app.set_notice("Inspecteur : ouvre d'abord un média".into());
-        return;
-    }
-    let snapshot = {
-        let player = player.borrow();
-        match player.as_ref() {
-            Some(m) => collect_inspector(m, &current_path.borrow().clone()),
-            None => {
-                app.set_notice("libmpv indisponible".into());
-                return;
-            }
-        }
-    };
-    publish_inspector(app, &snapshot);
-    app.set_inspector_open(true);
 }
 
 /// OSD heure actuelle façon IINA (touche O, menu Lecture,
@@ -1361,7 +1359,6 @@ fn open_about(app: &App) {
     let others = pandia_neuf::about::OtherModals {
         crop: app.get_crop_open(),
         delogo: app.get_delogo_open(),
-        inspector: app.get_inspector_open(),
         delete: app.get_delete_open(),
         text_edit: app.get_text_edit_open(),
         url: app.get_url_open(),
@@ -2112,6 +2109,79 @@ fn save_log_window_geometry(window: &LogWindow) {
 fn restore_log_window_position(
     window: &LogWindow,
     kept: pandia_neuf::log_window::LogWindowGeometry,
+) -> bool {
+    use slint::winit_030::{winit, WinitWindowAccessor};
+    let (Some(x), Some(y)) = (kept.x, kept.y) else {
+        return true;
+    };
+    let scale = window.window().scale_factor().max(0.1);
+    let work = work_rect_near(
+        scale,
+        x + kept.w / 2.0,
+        y + kept.h / 2.0,
+        monitor_rect(window.window(), scale),
+    );
+    let Some((x, y)) =
+        kept.restore_position(work.x, work.y, work.w, work.h)
+    else {
+        return true;
+    };
+    window
+        .window()
+        .with_winit_window(|w| {
+            w.set_outer_position(
+                winit::dpi::LogicalPosition::new(x, y),
+            );
+        })
+        .is_some()
+}
+
+/// Même contrat que Journal/Réglages/Historique pour la
+/// fenêtre Inspecteur séparée (cahier §10) : géométrie
+/// bornée gardée entre lancements, maximisée/réduite
+/// jamais écrasée, position illisible = ancienne
+/// position conservée.
+fn save_inspector_window_geometry(window: &InspectorWindow) {
+    if window.window().is_maximized()
+        || window.window().is_minimized()
+    {
+        return;
+    }
+    use slint::winit_030::WinitWindowAccessor;
+    let size = window.window().size();
+    let scale = window.window().scale_factor().max(0.1);
+    let position = window
+        .window()
+        .with_winit_window(|w| w.outer_position().ok())
+        .flatten();
+    let previous =
+        pandia_neuf::inspector::InspectorWindowGeometry::load_from(
+            &pandia_neuf::inspector::InspectorWindowGeometry::file(),
+        );
+    let (x, y) = match position {
+        Some(pos) => (
+            Some(pos.x as f32 / scale),
+            Some(pos.y as f32 / scale),
+        ),
+        None => (previous.x, previous.y),
+    };
+    let kept =
+        pandia_neuf::inspector::InspectorWindowGeometry::clamped(
+            size.width as f32 / scale,
+            size.height as f32 / scale,
+            x,
+            y,
+        );
+    if let Err(e) = kept.save_to(
+        &pandia_neuf::inspector::InspectorWindowGeometry::file(),
+    ) {
+        eprintln!("[pandia-neuf] géométrie fenêtre inspecteur non gardée : {e}");
+    }
+}
+
+fn restore_inspector_window_position(
+    window: &InspectorWindow,
+    kept: pandia_neuf::inspector::InspectorWindowGeometry,
 ) -> bool {
     use slint::winit_030::{winit, WinitWindowAccessor};
     let (Some(x), Some(y)) = (kept.x, kept.y) else {
@@ -3757,7 +3827,6 @@ fn open_save_saved_filter(
         || app.get_crop_open()
         || app.get_delogo_open()
         || app.get_delete_open()
-        || app.get_inspector_open()
     {
         // Déjà une modale ouverte : rien à rouvrir par-dessus.
         return;
@@ -4422,7 +4491,6 @@ fn modal_state(app: &App) -> pandia_neuf::launch::ModalState {
         delete: app.get_delete_open(),
         text_edit: app.get_text_edit_open(),
         url: app.get_url_open(),
-        inspector: app.get_inspector_open(),
         about: app.get_about_open(),
     }
 }
@@ -4741,6 +4809,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         status_override: log_status_override.clone(),
         published: Mutex::new(None),
     });
+    // Fenêtre Inspecteur séparée façon IINA (cahier
+    // §10) : instantané libmpv partagé entre la
+    // minuterie (rafraîchissement 1 s fenêtre ouverte),
+    // la recherche et la copie ; aucun média = `None`,
+    // état vide honnête. Notice transitoire de copie en
+    // `Arc` pour revenir du thread presse-papiers.
+    let inspector_window_open =
+        Rc::new(std::cell::Cell::new(false));
+    let inspector_query: Rc<RefCell<String>> =
+        Rc::new(RefCell::new(String::new()));
+    let inspector_snapshot: Rc<RefCell<Option<
+        pandia_neuf::inspector::InspectorSnapshot,
+    >>> = Rc::new(RefCell::new(None));
+    let inspector_status_override =
+        Arc::new(Mutex::new(None::<String>));
+    // Génération de copie : un résultat presse-papiers
+    // plus ancien que le dernier geste (recherche,
+    // fermeture, réouverture) est jeté.
+    let inspector_copy_generation =
+        Arc::new(AtomicU64::new(0));
     let track_store = Rc::new(RefCell::new(
         TrackChoices::load_from(&TrackChoices::file())));
     // Filtres enregistrés relus au lancement (saved-filters.txt,
@@ -4868,6 +4956,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             kept.w, kept.h,
         ));
     }
+    // Fenêtre Inspecteur séparée façon IINA (cahier
+    // §10), créée masquée, montrée par Fenêtre >
+    // Inspecteur / Ctrl+I. La fermer la masque sans
+    // quitter Pandia ni arrêter le film.
+    let inspector_window = InspectorWindow::new()?;
+    let inspector_geometry = Rc::new(std::cell::Cell::new(
+        pandia_neuf::inspector::InspectorWindowGeometry::load_from(
+            &pandia_neuf::inspector::InspectorWindowGeometry::file(),
+        ),
+    ));
+    let inspector_position_restored =
+        Rc::new(std::cell::Cell::new(false));
+    {
+        let kept = inspector_geometry.get();
+        inspector_window.window().set_size(
+            slint::LogicalSize::new(kept.w, kept.h),
+        );
+    }
+    // Publication de la fenêtre Inspecteur : lignes
+    // filtrées, compteurs/état honnêtes, ensemble
+    // inchangé non republié (publish_inspector).
+    let publish_inspector_window: Rc<dyn Fn()> = {
+        let weak = app.as_weak();
+        let weak_window = inspector_window.as_weak();
+        let query = inspector_query.clone();
+        let snapshot = inspector_snapshot.clone();
+        let status_override = inspector_status_override.clone();
+        Rc::new(move || {
+            if let (Some(app), Some(window)) =
+                (weak.upgrade(), weak_window.upgrade())
+            {
+                let query_text = query.borrow().clone();
+                let snap = snapshot.borrow().clone();
+                let notice =
+                    lock_tolerant(&status_override).clone();
+                publish_inspector(
+                    &app,
+                    &window,
+                    snap.as_ref(),
+                    &query_text,
+                    notice.as_deref(),
+                );
+            }
+        })
+    };
     // Publication de la fenêtre Journal
     // (publish_log_window_state) : lignes affichées
     // plafonnées, compteurs/état honnêtes, ensemble
@@ -5045,10 +5178,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak_log = log_window.as_weak();
         let log_open = log_window_open.clone();
         let log_restored = log_position_restored.clone();
+        let weak_inspector = inspector_window.as_weak();
+        let inspector_open = inspector_window_open.clone();
+        let inspector_restored =
+            inspector_position_restored.clone();
         app.window().on_close_requested(move || {
             open_flag.set(false);
             settings_open.set(false);
             log_open.store(false, Ordering::SeqCst);
+            inspector_open.set(false);
             if let Some(window) = weak_window.upgrade() {
                 // Jamais ouverte de la session : ne pas
                 // écraser la géométrie gardée par celle
@@ -5069,6 +5207,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(window) = weak_log.upgrade() {
                 if log_restored.get() {
                     save_log_window_geometry(&window);
+                }
+                let _ = window.hide();
+            }
+            if let Some(window) = weak_inspector.upgrade() {
+                if inspector_restored.get() {
+                    save_inspector_window_geometry(&window);
                 }
                 let _ = window.hide();
             }
@@ -5110,6 +5254,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             open_flag.store(false, Ordering::SeqCst);
             if let Some(window) = weak_window.upgrade() {
                 save_log_window_geometry(&window);
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let weak_window = inspector_window.as_weak();
+        let open_flag = inspector_window_open.clone();
+        inspector_window.window().on_close_requested(move || {
+            open_flag.set(false);
+            if let Some(window) = weak_window.upgrade() {
+                save_inspector_window_geometry(&window);
+            }
+            if let Some(app) = weak.upgrade() {
+                app.set_inspector_open(false);
             }
             slint::CloseRequestResponse::HideWindow
         });
@@ -5486,6 +5645,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_clear_timer = history_clear_confirm.clone();
         let history_window_open_timer = history_window_open.clone();
         let history_window_timer = history_window.as_weak();
+        let inspector_open_timer = inspector_window_open.clone();
+        let inspector_window_timer = inspector_window.as_weak();
+        let inspector_query_timer = inspector_query.clone();
+        let inspector_snapshot_timer = inspector_snapshot.clone();
+        let inspector_status_timer =
+            inspector_status_override.clone();
         let row_target_timer = row_target.clone();
         let screenshot_timer_state = screenshot_state.clone();
         // Dernier état périphériques audio notifié par
@@ -6377,24 +6542,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_delogo_open(false);
                 }
             }
-            // Inspecteur ouvert : média disparu durablement
-            // (fin de playlist, retour accueil, erreur) =
-            // fermeture propre après la même grâce de 5
-            // cycles que les éditeurs ; sinon instantané
+            // Fenêtre Inspecteur séparée ouverte : instantané
             // rafraîchi une fois par seconde pour une
             // position et un chapitre courant vivants
             // (publication seulement si les lignes changent,
-            // défilement préservé). Fermé : aucune lecture
-            // libmpv, aucun polling.
-            if app.get_inspector_open() && !has_media {
+            // défilement préservé). Média disparu durablement
+            // (fin de playlist, retour accueil, erreur) :
+            // la fenêtre reste ouverte sur l'état vide
+            // honnête après la même grâce de 5 cycles que les
+            // éditeurs, puis repart au média suivant.
+            // Fermée : aucune lecture libmpv, aucun polling.
+            if inspector_open_timer.get() && !has_media {
                 inspector_absent_ticks += 1;
             } else {
                 inspector_absent_ticks = 0;
             }
-            if app.get_inspector_open() && inspector_absent_ticks >= 5 {
+            if inspector_open_timer.get()
+                && inspector_absent_ticks >= 5
+            {
                 inspector_absent_ticks = 0;
-                app.set_inspector_open(false);
-            } else if app.get_inspector_open() && has_media {
+                if inspector_snapshot_timer.borrow().is_some() {
+                    *inspector_snapshot_timer.borrow_mut() = None;
+                    *lock_tolerant(&inspector_status_timer) = None;
+                    inspector_cache = None;
+                    if let Some(window) =
+                        inspector_window_timer.upgrade()
+                    {
+                        let query_text =
+                            inspector_query_timer.borrow().clone();
+                        publish_inspector(
+                            &app, &window, None, &query_text, None,
+                        );
+                    }
+                }
+            } else if inspector_open_timer.get() && has_media {
                 inspector_refresh_ticks += 1;
                 if inspector_refresh_ticks >= 10 {
                     inspector_refresh_ticks = 0;
@@ -6413,8 +6594,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .is_some_and(|(cached_path, _)| *cached_path == path);
                     if !cached {
                         inspector_full_ticks = 0;
+                        // Nouveau média : l'ancienne notice de
+                        // copie ne décrit plus ces lignes.
+                        if inspector_cache.as_ref().is_some_and(
+                            |(cached_path, _)| *cached_path != path)
+                        {
+                            *lock_tolerant(
+                                &inspector_status_timer) = None;
+                        }
                     }
-                    if cached {
+                    let snapshot = if cached {
                         // Même fichier : position/état depuis
                         // l'état déjà suivi, chapitre courant
                         // relu seul (une propriété), pistes et
@@ -6431,22 +6620,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             snapshot.paused = paused;
                             snapshot.speed = Some(speed);
                             snapshot.current_chapter = chapter;
-                            publish_inspector(&app, snapshot);
+                            Some(snapshot.clone())
+                        } else {
+                            None
                         }
                     } else if let Some(snapshot) =
                         player_timer.borrow().as_ref()
                             .map(|m| collect_inspector(m, &current_timer.borrow().clone()))
                     {
-                        // Fichier changé panneau ouvert (épisode
+                        // Fichier changé fenêtre ouverte (épisode
                         // suivant) : collecte complète, jamais
                         // les infos de l'ancien film.
-                        publish_inspector(&app, &snapshot);
-                        inspector_cache = Some((path, snapshot));
+                        inspector_cache =
+                            Some((path, snapshot.clone()));
+                        Some(snapshot)
+                    } else {
+                        None
+                    };
+                    if let Some(snapshot) = snapshot {
+                        *inspector_snapshot_timer.borrow_mut() =
+                            Some(snapshot.clone());
+                        if let Some(window) =
+                            inspector_window_timer.upgrade()
+                        {
+                            let query_text =
+                                inspector_query_timer.borrow().clone();
+                            let notice = lock_tolerant(
+                                &inspector_status_timer).clone();
+                            publish_inspector(
+                                &app,
+                                &window,
+                                Some(&snapshot),
+                                &query_text,
+                                notice.as_deref(),
+                            );
+                        }
                     }
                 }
             } else {
                 inspector_refresh_ticks = 0;
-                if !app.get_inspector_open() {
+                if !inspector_open_timer.get() {
                     inspector_cache = None;
                 }
             }
@@ -6628,7 +6841,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && !app.get_menu_open() && app.get_panel() == 0
                 && !app.get_url_open() && !app.get_text_edit_open()
                 && !app.get_delete_open() && !app.get_crop_open()
-                && !app.get_delogo_open() && !app.get_inspector_open()
+                && !app.get_delogo_open()
                 && !app.get_about_open()
                 && Instant::now() > deadline {
                 app.set_osc_visible(false);
@@ -8148,6 +8361,89 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             window.invoke_scroll_to_end();
         })
     };
+    // Bascule de la fenêtre Inspecteur séparée façon
+    // IINA (Fenêtre > Inspecteur, Ctrl+I) : ouverte =
+    // masquée sans arrêter le film, fermée = montrée au
+    // premier plan avec instantané frais, ou état vide
+    // honnête sans média. Non modale : aucune autre
+    // fenêtre ni aucun dépôt n'est bloqué par elle.
+    let toggle_inspector_window: Rc<dyn Fn()> = {
+        let weak = app.as_weak();
+        let weak_window = inspector_window.as_weak();
+        let open_flag = inspector_window_open.clone();
+        let snapshot = inspector_snapshot.clone();
+        let status_override = inspector_status_override.clone();
+        let copy_generation = inspector_copy_generation.clone();
+        let publish = publish_inspector_window.clone();
+        let geometry = inspector_geometry.clone();
+        let position_restored =
+            inspector_position_restored.clone();
+        let player = player.clone();
+        let current_path = current_path.clone();
+        let state = state.clone();
+        Rc::new(move || {
+            let (Some(app), Some(window)) =
+                (weak.upgrade(), weak_window.upgrade())
+            else {
+                return;
+            };
+            copy_generation.fetch_add(1, Ordering::SeqCst);
+            if open_flag.get() {
+                open_flag.set(false);
+                app.set_inspector_open(false);
+                save_inspector_window_geometry(&window);
+                let _ = window.hide();
+                return;
+            }
+            let has_media = state.borrow().has_media;
+            let collected = if has_media {
+                player.borrow().as_ref().map(|m| {
+                    collect_inspector(
+                        m, &current_path.borrow().clone())
+                })
+            } else {
+                None
+            };
+            *snapshot.borrow_mut() = collected;
+            *lock_tolerant(&status_override) =
+                if has_media && player.borrow().is_none() {
+                    Some(if app.get_lang_en() {
+                        "libmpv unavailable".into()
+                    } else {
+                        "libmpv indisponible".into()
+                    })
+                } else {
+                    None
+                };
+            open_flag.set(true);
+            app.set_inspector_open(true);
+            publish();
+            if !position_restored.get()
+                && restore_inspector_window_position(
+                    &window, geometry.get())
+            {
+                position_restored.set(true);
+            }
+            if let Err(e) = window.show() {
+                open_flag.set(false);
+                app.set_inspector_open(false);
+                eprintln!("[pandia-neuf] fenêtre inspecteur : {e}");
+                return;
+            }
+            if !position_restored.get() {
+                restore_inspector_window_position(
+                    &window, geometry.get());
+                position_restored.set(true);
+            }
+            {
+                use slint::winit_030::WinitWindowAccessor;
+                window.window().with_winit_window(|w| {
+                    w.focus_window();
+                });
+            }
+            window.invoke_focus_search();
+        })
+    };
     {
         // Gestes de la fenêtre Journal : recherche,
         // filtre niveau, actualiser, copier toutes les
@@ -8319,6 +8615,111 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(window) = weak_window.upgrade() {
                     save_log_window_geometry(&window);
                     let _ = window.hide();
+                }
+            });
+        }
+    }
+    {
+        // Gestes de la fenêtre Inspecteur : recherche
+        // accents pliés, copie des lignes visibles hors
+        // thread UI (résultat dans le pied, génération
+        // vérifiée), fermeture = masquage sans quitter.
+        let weak = app.as_weak();
+        let weak_window = inspector_window.as_weak();
+        let open_flag = inspector_window_open.clone();
+        let query = inspector_query.clone();
+        let snapshot = inspector_snapshot.clone();
+        let status_override = inspector_status_override.clone();
+        let copy_generation = inspector_copy_generation.clone();
+        let publish = publish_inspector_window.clone();
+        {
+            let open_flag = open_flag.clone();
+            let query = query.clone();
+            let status_override = status_override.clone();
+            let copy_generation = copy_generation.clone();
+            let publish = publish.clone();
+            inspector_window.on_query_changed(move |text| {
+                if !open_flag.get() { return; }
+                copy_generation.fetch_add(1, Ordering::SeqCst);
+                *query.borrow_mut() = text.to_string();
+                *lock_tolerant(&status_override) = None;
+                publish();
+            });
+        }
+        {
+            let weak = weak.clone();
+            let weak_window = weak_window.clone();
+            let open_flag = open_flag.clone();
+            let query = query.clone();
+            let snapshot = snapshot.clone();
+            let status_override = status_override.clone();
+            let copy_generation = copy_generation.clone();
+            inspector_window.on_copy_visible(move || {
+                if !open_flag.get() { return; }
+                let Some(app) = weak.upgrade() else { return };
+                let en = app.get_lang_en();
+                let generation =
+                    copy_generation.load(Ordering::SeqCst);
+                let query_text = query.borrow().clone();
+                let snap = snapshot.borrow().clone();
+                let Some(snap) = snap else { return };
+                let all =
+                    pandia_neuf::inspector::inspector_rows_lang(
+                        &snap, en);
+                let visible =
+                    pandia_neuf::inspector::visible_rows(
+                        &all, &query_text);
+                if visible.is_empty() { return; }
+                let count = visible.len();
+                let text =
+                    pandia_neuf::inspector::visible_text(&visible);
+                let weak_window = weak_window.clone();
+                let status_override = status_override.clone();
+                let copy_generation = copy_generation.clone();
+                copy_to_clipboard_async(text, move |ok| {
+                    let status_override = status_override.clone();
+                    let copy_generation = copy_generation.clone();
+                    let weak_window = weak_window.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if copy_generation.load(Ordering::SeqCst)
+                            != generation
+                        {
+                            return;
+                        }
+                        let message = if ok && en {
+                            format!("{count} line(s) copied")
+                        } else if ok {
+                            format!("{count} ligne(s) copiée(s)")
+                        } else if en {
+                            "Copy failed".into()
+                        } else {
+                            "Copie impossible".into()
+                        };
+                        *lock_tolerant(&status_override) =
+                            Some(message.clone());
+                        if let Some(window) =
+                            weak_window.upgrade()
+                        {
+                            window.set_status(message.into());
+                        }
+                    });
+                });
+            });
+        }
+        {
+            let weak = weak.clone();
+            let weak_window = weak_window.clone();
+            let open_flag = open_flag.clone();
+            let copy_generation = copy_generation.clone();
+            inspector_window.on_close_window(move || {
+                copy_generation.fetch_add(1, Ordering::SeqCst);
+                open_flag.set(false);
+                if let Some(window) = weak_window.upgrade() {
+                    save_inspector_window_geometry(&window);
+                    let _ = window.hide();
+                }
+                if let Some(app) = weak.upgrade() {
+                    app.set_inspector_open(false);
                 }
             });
         }
@@ -9504,8 +9905,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         current_path.borrow_mut().clear();
                         app.set_has_media(false);
                         app.set_audio_only(false);
-                        app.set_inspector_open(false);
-                        if go_home {
+                                if go_home {
                             app.set_panel(0);
                         }
                         let transition = music_playlist.borrow_mut().on_close();
@@ -9549,8 +9949,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 current_path.borrow_mut().clear();
                                 app.set_has_media(false);
                                 app.set_audio_only(false);
-                                app.set_inspector_open(false);
-                                app.set_panel(0);
+                                                app.set_panel(0);
                                 let transition = music_playlist.borrow_mut().on_close();
                                 apply_music_transition(
                                     &app, &music_playlist, transition,
@@ -10760,7 +11159,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 || app.get_delete_open()
                 || app.get_text_edit_open()
                 || app.get_url_open()
-                || app.get_inspector_open()
                 || app.get_about_open();
             if !pandia_neuf::context_menu::should_open_context(
                 app.get_has_media(), modal_open)
@@ -10797,7 +11195,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 || app.get_delete_open()
                 || app.get_text_edit_open()
                 || app.get_url_open()
-                || app.get_inspector_open()
                 || app.get_about_open();
             let Some(kind) =
                 pandia_neuf::context_menu::should_open_row_context(
@@ -11173,6 +11570,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 current_vf_chain: if s_has_media { current_vf_chain } else { None },
                 current_af_chain: if s_has_media { current_af_chain } else { None },
                 libmpv_available,
+                inspector_open: app.get_inspector_open(),
                 ..Default::default()
             };
             // Bornes des ids dynamiques au moment du dispatch.
@@ -11454,6 +11852,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let open_history_window = open_history_window.clone();
         let open_settings_window = open_settings_window.clone();
         let open_log_window = open_log_window.clone();
+        let toggle_inspector_window =
+            toggle_inspector_window.clone();
         let history_searches = history_searches.clone();
         let paste_clipboard = paste_clipboard.clone();
         let screenshot_generation_dispatch =
@@ -11777,8 +12177,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         current_path.borrow_mut().clear();
                         app.set_has_media(false);
                         app.set_audio_only(false);
-                        app.set_inspector_open(false);
-                        app.set_panel(0);
+                                app.set_panel(0);
                         let transition = music_dispatch.borrow_mut().on_close();
                         apply_music_transition(
                             &app, &music_dispatch, transition,
@@ -11794,8 +12193,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         current_path.borrow_mut().clear();
                         app.set_has_media(false);
                         app.set_audio_only(false);
-                        app.set_inspector_open(false);
-                        app.set_panel(0);
+                                app.set_panel(0);
                         let transition = music_dispatch.borrow_mut().on_close();
                         apply_music_transition(
                             &app, &music_dispatch, transition,
@@ -12097,7 +12495,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // l'ouverture : l'image ne saute pas,
                         // les champs partent du rognage
                         // courant (ratio converti en marges).
-                        if app.get_crop_open() || app.get_delogo_open() || app.get_inspector_open() || app.get_about_open() {
+                        if app.get_crop_open() || app.get_delogo_open() || app.get_about_open() {
                             // Déjà un éditeur ouvert : rien à rouvrir.
                         } else if !state.borrow().has_media || app.get_audio_only() {
                             app.set_notice(
@@ -12148,7 +12546,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // l'image ne saute pas, les champs
                         // partent du delogo courant ou de la
                         // zone par défaut haut-droite.
-                        if app.get_delogo_open() || app.get_crop_open() || app.get_inspector_open() || app.get_about_open() {
+                        if app.get_delogo_open() || app.get_crop_open() || app.get_about_open() {
                             // Déjà un éditeur ouvert : rien à rouvrir.
                         } else if !state.borrow().has_media || app.get_audio_only() {
                             app.set_notice(
@@ -12358,9 +12756,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     "fenetre.mini" => app.invoke_tool_clicked("pip".into()),
-                    "fenetre.inspecteur" => toggle_inspector(
-                        &app, &player, &current_path,
-                        state.borrow().has_media),
+                    "fenetre.inspecteur" => toggle_inspector_window(),
                     "fenetre.journaux" => open_log_window(),
                     "fenetre.premier_plan" => focus_window(&app),
                     // Aide
@@ -12473,12 +12869,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
     };
 
-    // Inspecteur fermé depuis l'interface (Échap, Ctrl+I,
-    // clic hors carte, Fermer) : rien à restaurer, l'état
-    // vit dans la propriété inspector-open déjà repassée à
-    // faux côté interface ; le rafraîchissement par seconde
-    // de la minuterie s'arrête de lui-même.
-    app.on_inspector_closed(|| {});
     // Carte À propos fermée depuis l'interface (Échap,
     // Entrée, clic hors carte, Fermer) : rien à restaurer,
     // l'état vit dans la propriété about-open déjà repassée
@@ -13226,8 +13616,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     app.set_has_media(false);
                     app.set_audio_only(false);
-                    app.set_inspector_open(false);
-                    app.set_panel(0);
+                        app.set_panel(0);
                     let transition = music_trash.borrow_mut().on_close();
                     apply_music_transition(
                         &app, &music_trash, transition,
@@ -13889,6 +14278,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let open_history_window = open_history_window.clone();
         let open_settings_window = open_settings_window.clone();
         let open_log_window = open_log_window.clone();
+        let toggle_inspector_window =
+            toggle_inspector_window.clone();
         let paste_clipboard = paste_clipboard.clone();
         let screenshot_generation_key =
             screenshot_generation.clone();
@@ -14083,8 +14474,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     current_path.borrow_mut().clear();
                     app.set_has_media(false);
                     app.set_audio_only(false);
-                    app.set_inspector_open(false);
-                    app.set_panel(0);
+                        app.set_panel(0);
                     let transition = music_key.borrow_mut().on_close();
                     apply_music_transition(
                         &app, &music_key, transition,
@@ -14100,9 +14490,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "video-filters" => { app.set_panel(2); app.set_panel_tab(1); refresh(); }
                 "audio-filters" => { app.set_panel(2); app.set_panel_tab(2); refresh(); }
                 "minimize" => app.window().set_minimized(true),
-                "inspector" => toggle_inspector(
-                    &app, &player, &current_path,
-                    state.borrow().has_media),
+                "inspector" => toggle_inspector_window(),
                 "logs" => open_log_window(),
                 "help" => app.set_notice(
                     "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre), flèches + Entrée, Échap retour".into()),
@@ -15238,61 +15626,63 @@ mod tests {
     }
 
     #[test]
-    fn inspecteur_fichier_reel_et_modale_inerte_fermee() {
-        // Fenêtre > Inspecteur / Ctrl+I : vrai panneau
-        // libmpv (avant : simple notice de mesures), même
-        // garde modale que rognage/delogo (leçon clics du
-        // 18 déc.) — FocusScope ancêtre capturant Échap/
-        // Ctrl+I, visible retardé après fondu, enabled gaté
-        // partout, jamais opacity 0 seule ; clic hors carte
-        // ferme, clic dans la carte bloqué.
+    fn inspecteur_fichier_reel_fenetre_separee_non_modale() {
+        // Fenêtre > Inspecteur / Ctrl+I : vraie fenêtre
+        // séparée façon IINA (cahier §10), plus la carte
+        // modale centrée. Recherche, copie des lignes
+        // visibles, état vide honnête, géométrie gardée,
+        // fermeture = masquage sans quitter ni arrêter le
+        // film ; la fenêtre principale ne garde qu'un
+        // miroir d'ouverture pour la coche du menu.
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
-        let debut = ui.find("inspector-fs := FocusScope")
-            .expect("capture inspecteur");
+        let debut = ui.find("export component InspectorWindow")
+            .expect("fenêtre inspecteur");
         let zone = &ui[debut..];
         for requis in [
-            "visible: root.inspector-shown;",
-            "enabled: root.inspector-open;",
-            "capture-key-pressed(event)",
-            "if (!root.inspector-open) { return reject; }",
-            "event.text == Key.Escape",
-            "root.inspector-closed();",
-            "interactive: root.inspector-open;",
+            "preferred-width: 560px;",
+            "preferred-height: 640px;",
+            "callback query-changed(string);",
+            "callback copy-visible();",
+            "callback close-window();",
+            "public function focus-search()",
+            "accessible-label: root.lang-en\n                            ? \"Search the inspector\"",
+            "accessible-live-region: polite;",
             "color: #3b9bff;",
-            "animate opacity { duration: root.controls-dur;",
+            "../../rust/assets/panda_transparent.png",
+            "wrap: word-wrap;",
         ] {
             assert!(zone.contains(requis),
-                    "inspecteur non inerte/capture incomplète : {requis}");
+                    "fenêtre inspecteur incomplète : {requis}");
         }
-        // Toutes les zones tactiles de la carte sont gatées :
-        // fond, carte, bouton Fermer (3 zones, aucune libre).
-        assert_eq!(zone.matches("TouchArea { enabled: root.inspector-open;")
-            .count()
-            + zone.matches("enabled: root.inspector-open;\n                                clicked")
-            .count(), 3, "zone inspecteur non gatée");
-        for requis in [
+        // Plus aucune carte modale inspecteur dans la
+        // fenêtre principale.
+        for absent in [
+            "inspector-fs",
+            "inspector-rows",
+            "inspector-closed",
+            "inspector-shown",
             "inspector-hide-timer",
-            "if (!root.inspector-open) { root.inspector-shown = false; }",
-            "callback inspector-closed();",
-            "if (root.inspector-open) {",
         ] {
-            assert!(ui.contains(requis), "garde inspecteur absente : {requis}");
+            assert!(!ui.contains(absent),
+                    "ancienne modale inspecteur revenue : {absent}");
         }
         // Dispatch réel des deux entrées, collecte libmpv
-        // complète, rafraîchissement panneau ouvert, et plus
-        // aucun stub notice de mesures sur l'inspecteur.
+        // complète, rafraîchissement fenêtre ouverte,
+        // géométrie gardée, et plus aucun stub notice.
         let main = include_str!("main.rs").replace("\r\n", "\n");
         for requis in [
-            "\"fenetre.inspecteur\" => toggle_inspector(",
-            "\"inspector\" => toggle_inspector(",
+            "\"fenetre.inspecteur\" => toggle_inspector_window(),",
+            "\"inspector\" => toggle_inspector_window(),",
             "fn collect_inspector(",
             "\"video-codec\"",
             "\"audio-params/channel-count\"",
             "\"track-list/{i}/demux-bitrate\"",
             "\"chapter-list/{i}/title\"",
             "inspector_refresh_ticks >= 10",
-            "app.on_inspector_closed(",
-            "&& !app.get_inspector_open()",
+            "InspectorWindow::new()",
+            "save_inspector_window_geometry",
+            "restore_inspector_window_position",
+            "inspector_open: app.get_inspector_open(),",
         ] {
             assert!(main.contains(requis),
                     "branchement inspecteur absent : {requis}");
@@ -15309,7 +15699,7 @@ mod tests {
     fn a_propos_vraie_carte_et_modale_inerte_fermee() {
         // Pandia > À propos : vraie carte façon IINA, plus
         // la simple notice. Même garde modale que
-        // l'inspecteur (leçon clics du 18 déc.) — FocusScope
+        // les éditeurs (leçon clics du 18 déc.) — FocusScope
         // ancêtre capturant Échap/Entrée, visible retardé
         // après fondu, enabled gaté partout, jamais opacity
         // 0 seule ; clic hors carte et Fermer ferment, clic

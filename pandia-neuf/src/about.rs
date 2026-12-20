@@ -108,14 +108,14 @@ pub fn content(lang_en: bool) -> AboutContent {
 
 /// Les autres modales du lecteur. La carte À propos ne
 /// s'ouvre jamais par-dessus l'une d'elles (même règle que
-/// l'inspecteur, le rognage et le delogo) ; ouverte, elle
+/// le rognage et le delogo ; la fenêtre Inspecteur séparée
+/// n'est pas modale) ; ouverte, elle
 /// bloque clics et clavier, donc aucune ne s'ouvre sous
 /// elle non plus.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OtherModals {
     pub crop: bool,
     pub delogo: bool,
-    pub inspector: bool,
     pub delete: bool,
     pub text_edit: bool,
     pub url: bool,
@@ -125,7 +125,6 @@ impl OtherModals {
     pub fn can_open_about(&self) -> bool {
         !self.crop
             && !self.delogo
-            && !self.inspector
             && !self.delete
             && !self.text_edit
             && !self.url
@@ -216,7 +215,6 @@ mod tests {
         for bloque in [
             OtherModals { crop: true, ..Default::default() },
             OtherModals { delogo: true, ..Default::default() },
-            OtherModals { inspector: true, ..Default::default() },
             OtherModals { delete: true, ..Default::default() },
             OtherModals { text_edit: true, ..Default::default() },
             OtherModals { url: true, ..Default::default() },

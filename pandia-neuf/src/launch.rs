@@ -1070,7 +1070,7 @@ pub fn dedup_key(item: &str) -> String {
 /// média sous la session, puis Annuler/Échap réécrivait le
 /// rognage de l'ancien film sur le nouveau. Même danger
 /// sous confirmation de suppression, édition de texte,
-/// adresse, inspecteur et À propos : le dépôt est refusé
+/// adresse et À propos : le dépôt est refusé
 /// franchement, jamais mis en file en silence. Les menus
 /// ouverts ne bloquent pas (ils se ferment au dépôt).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1080,14 +1080,13 @@ pub struct ModalState {
     pub delete: bool,
     pub text_edit: bool,
     pub url: bool,
-    pub inspector: bool,
     pub about: bool,
 }
 
 impl ModalState {
     pub fn blocks_drop(&self) -> bool {
         self.crop || self.delogo || self.delete || self.text_edit
-            || self.url || self.inspector || self.about
+            || self.url || self.about
     }
 }
 
@@ -1919,7 +1918,6 @@ mod tests {
             ModalState { delete: true, ..Default::default() },
             ModalState { text_edit: true, ..Default::default() },
             ModalState { url: true, ..Default::default() },
-            ModalState { inspector: true, ..Default::default() },
             ModalState { about: true, ..Default::default() },
         ] {
             assert!(state.blocks_drop(), "{state:?}");

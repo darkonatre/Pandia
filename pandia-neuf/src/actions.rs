@@ -784,6 +784,7 @@ mod menu_registry_tests {
             current_vf_chain: Some("hflip".into()),
             current_af_chain: Some("dynaudnorm".into()),
             libmpv_available: true,
+            inspector_open: true,
         }
     }
 

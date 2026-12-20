@@ -94,7 +94,7 @@ mod tests {
             "accessible-role: radio-group;",
             "accessible-role: radio-button;",
             "\"Move this file to the trash?\"",
-            "\"Close inspector\"",
+            "\"Search the inspector\"",
             "\"About Pandia\"",
         ] {
             assert!(ui.contains(needle), "annotation absente : {needle}");
@@ -107,9 +107,10 @@ mod tests {
         // Une seule copie OSD annoncée (les copies accueil /
         // modale sont en none), plus l'erreur rognage,
         // l'erreur delogo, la notice de la fenêtre
-        // Réglages séparée et le pied compteurs de la
-        // fenêtre Journal séparée : cinq régions live.
-        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 5,
+        // Réglages séparée et les pieds compteurs des
+        // fenêtres Journal et Inspecteur séparées : six
+        // régions live.
+        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 6,
                    "régions live dupliquées ou perdues");
         assert!(ui.contains("accessible-label: root.notice;"),
                 "OSD live doit lire la notice courante, pas le texte de fondu");

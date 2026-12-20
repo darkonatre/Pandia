@@ -53,13 +53,16 @@ export struct PanelRow {
     selected-rank: int,
 }
 
-// Une ligne de l'inspecteur fichier (inspector.rs) :
-// en-tête de section bleu Pandia ou paire libellé/valeur
-// composée côté Rust depuis les vraies propriétés libmpv.
+// Une ligne de la fenêtre Inspecteur séparée
+// (inspector.rs, cahier §10) : en-tête de section bleu
+// Pandia ou paire libellé/valeur composée côté Rust
+// depuis les vraies propriétés libmpv, libellé
+// accessible complet pour Narrator.
 export struct InspectorRow {
     label: string,
     value: string,
     header: bool,
+    accessible-label: string,
 }
 
 // Une ligne de la fenêtre historique séparée (cahier
@@ -333,7 +336,7 @@ export component App inherits Window {
         && root.notice != "" && !root.crop-open
         && !root.delogo-open && !root.delete-open
         && !root.text-edit-open && !root.url-open
-        && !root.inspector-open && !root.about-open;
+        && !root.about-open;
     changed screenshot-actions-open => {
         if (!root.screenshot-actions-open) {
             root.screenshot-focus = -1;
@@ -717,14 +720,11 @@ export component App inherits Window {
     in-out property <string> delogo-info: "";
     in-out property <string> delogo-error: "";
     in-out property <int> delogo-focus: 0;
-    // Inspecteur fichier façon IINA (inspector.rs) : carte
-    // centrée défilante, sections Fichier/Vidéo/Audio/
-    // Sous-titres/Chapitres lues dans libmpv, rafraîchie
-    // côté Rust tant qu'elle est ouverte. Échap, Ctrl+I ou
-    // clic hors carte ferment ; fermée, totalement inerte
-    // (visible retardé + enabled gaté, leçon clics).
+    // Fenêtre Inspecteur séparée façon IINA (inspector.rs,
+    // cahier §10) : simple miroir d'ouverture pour la
+    // coche du menu Fenêtre. Non modale : elle ne bloque
+    // ni clics, ni clavier, ni dépôts de cette fenêtre.
     in-out property <bool> inspector-open: false;
-    in-out property <[InspectorRow]> inspector-rows: [];
     // Carte À propos façon IINA (about.rs) : panda détouré,
     // nom, version réelle du Cargo publiée par Rust dans
     // app-version (jamais un numéro recopié ici), crédits
@@ -750,9 +750,6 @@ export component App inherits Window {
     // texte (nom de filtre enregistré, Aller à, raccourcis) :
     // fermée, elle ne doit ni dessiner ni avaler les clics.
     property <bool> text-edit-shown: false;
-    // Même visibilité retardée pour l'inspecteur : fondu de
-    // sortie sans jamais avaler un clic une fois fermé.
-    property <bool> inspector-shown: false;
     // Même visibilité retardée pour la carte À propos.
     property <bool> about-shown: false;
     // Accessibilité : chaque surface masquée par opacité a
@@ -1057,19 +1054,6 @@ export component App inherits Window {
             delogo-hide-timer.running = true;
         }
     }
-    changed inspector-open => {
-        if (root.inspector-open) {
-            root.inspector-shown = true;
-            inspector-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant);
-            inspector-fs.focus();
-            // Re-focus différé d'une frame, comme les autres
-            // modales : visible vient de basculer.
-            modal-focus-timer.running = true;
-        } else {
-            fs.focus();
-            inspector-hide-timer.running = true;
-        }
-    }
     changed about-open => {
         if (root.about-open) {
             root.about-shown = true;
@@ -1181,8 +1165,6 @@ export component App inherits Window {
             } else if (root.text-edit-open) {
                 edit-input.focus();
                 edit-input.select-all();
-            } else if (root.inspector-open) {
-                inspector-fs.focus();
             } else if (root.about-open) {
                 about-fs.focus();
             }
@@ -1213,14 +1195,6 @@ export component App inherits Window {
         triggered => {
             self.running = false;
             if (!root.text-edit-open) { root.text-edit-shown = false; }
-        }
-    }
-    inspector-hide-timer := Timer {
-        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            if (!root.inspector-open) { root.inspector-shown = false; }
         }
     }
     about-hide-timer := Timer {
@@ -1429,10 +1403,6 @@ export component App inherits Window {
     callback delogo-reset();
     callback delogo-unit(bool, string, string, string, string);
     callback delogo-tab(bool);
-    // Inspecteur fermé depuis l'interface (Échap, Ctrl+I,
-    // clic hors carte, bouton Fermer) : Rust n'a rien à
-    // restaurer, l'état vit dans inspector-open.
-    callback inspector-closed();
     // Carte À propos fermée depuis l'interface (Échap,
     // Entrée, clic hors carte, bouton Fermer) : Rust n'a
     // rien à restaurer, l'état vit dans about-open.
@@ -1539,21 +1509,6 @@ export component App inherits Window {
                 } else if (event.text == Key.Return) {
                     root.crop-apply(crop-left-input.text, crop-right-input.text,
                         crop-top-input.text, crop-bottom-input.text);
-                }
-                return accept;
-            }
-            if (root.inspector-open) {
-                // Inspecteur, filet seulement : la capture de
-                // sa propre modale gère Échap/Ctrl+I et le
-                // défilement clavier. Focus hors carte, même
-                // sens : Échap/Ctrl+I ferment, tout le reste
-                // est avalé, aucun raccourci lecteur ne
-                // traverse la modale.
-                if (event.text == Key.Escape
-                        || (event.modifiers.control
-                            && (event.text == "i" || event.text == "I"))) {
-                    root.inspector-open = false;
-                    root.inspector-closed();
                 }
                 return accept;
             }
@@ -2985,7 +2940,7 @@ export component App inherits Window {
         accessible-live-region: polite;
         opacity: root.has-media && root.notice != "" && !(root.crop-open
             || root.delogo-open || root.delete-open || root.text-edit-open
-            || root.url-open || root.inspector-open || root.about-open) ? 1 : 0;
+            || root.url-open || root.about-open) ? 1 : 0;
         animate opacity { duration: root.notice != "" ? 0ms : root.osd-out-dur; easing: ease-in-out; }
         x: (parent.width - self.width) / 2;
         // Dockée haute : sous la barre permanente, pas sur
@@ -5266,164 +5221,6 @@ export component App inherits Window {
             }
         }
     }
-    // Inspecteur fichier façon IINA : au-dessus de tout,
-    // carte centrée défilante sur fond translucide (le film
-    // reste visible autour), fondu 200 ms coupé par le
-    // réglage Animations. Même garde que rognage/delogo
-    // (leçon clics du 18 déc.) : FocusScope ancêtre
-    // capturant le clavier, visible retardé après le fondu,
-    // enabled gaté sur l'ouverture, jamais opacity 0 seule.
-    // Clic hors carte ou bouton Fermer ferment ; clic dans
-    // la carte bloqué sans fermer ; molette et flèches/
-    // PageUp/PageDown/Début/Fin défilent.
-    inspector-fs := FocusScope {
-        width: parent.width; height: parent.height;
-        visible: root.inspector-shown;
-        enabled: root.inspector-open;
-        capture-key-pressed(event) => {
-            if (!root.inspector-open) { return reject; }
-            if (event.text == Key.Escape
-                    || (event.modifiers.control
-                        && (event.text == "i" || event.text == "I"))) {
-                root.inspector-open = false;
-                root.inspector-closed();
-                fs.focus();
-            } else if (event.text == Key.DownArrow) {
-                inspector-flick.scroll-to({ x: 0px, y: max(0px,
-                    min(inspector-flick.content-height - inspector-flick.height,
-                        -inspector-flick.content-y + 78px)) },
-                    ScrollBehavior.instant);
-            } else if (event.text == Key.UpArrow) {
-                inspector-flick.scroll-to({ x: 0px, y: max(0px,
-                    -inspector-flick.content-y - 78px) },
-                    ScrollBehavior.instant);
-            } else if (event.text == Key.PageDown) {
-                inspector-flick.scroll-to({ x: 0px, y: max(0px,
-                    min(inspector-flick.content-height - inspector-flick.height,
-                        -inspector-flick.content-y + inspector-flick.height)) },
-                    ScrollBehavior.instant);
-            } else if (event.text == Key.PageUp) {
-                inspector-flick.scroll-to({ x: 0px, y: max(0px,
-                    -inspector-flick.content-y - inspector-flick.height) },
-                    ScrollBehavior.instant);
-            } else if (event.text == Key.Home) {
-                inspector-flick.scroll-to({ x: 0px, y: 0px },
-                    ScrollBehavior.instant);
-            } else if (event.text == Key.End) {
-                inspector-flick.scroll-to({ x: 0px, y: max(0px,
-                    inspector-flick.content-height - inspector-flick.height) },
-                    ScrollBehavior.instant);
-            }
-            // Tout le reste est avalé : aucun raccourci
-            // lecteur (espace, flèches de seek…) ne traverse.
-            return accept;
-        }
-        Rectangle {
-            accessible-role: groupbox;
-            accessible-label: root.lang-en ? "Inspector" : "Inspecteur";
-            opacity: root.inspector-open ? 1 : 0;
-            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            background: #10141c99;
-            // Clic hors carte : ferme, sans mettre en pause.
-            TouchArea { enabled: root.inspector-open;
-                clicked => {
-                    root.inspector-open = false;
-                    root.inspector-closed();
-                    fs.focus();
-                } }
-            Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                width: min(580px * root.k, parent.width - 32px);
-                height: min(620px * root.k, parent.height - 64px);
-                border-radius: 12px;
-                background: #171d28f2;
-                border-width: 1px;
-                border-color: #ffffff2e;
-                // Clic dans la carte : bloqué, ne ferme pas,
-                // ne met pas la vidéo en pause.
-                TouchArea { enabled: root.inspector-open; }
-                VerticalLayout {
-                    x: 18px; y: 14px;
-                    width: parent.width - 36px;
-                    height: parent.height - 28px;
-                    spacing: 8px;
-                    HorizontalLayout {
-                        height: 32px; spacing: 10px;
-                        Image {
-                            accessible-role: none;
-                            source: @image-url("../../rust/assets/panda_transparent.png");
-                            width: 32px; height: 32px;
-                            image-fit: contain;
-                        }
-                        Text { accessible-role: none; text: "Inspecteur"; font-size: 16px;
-                               font-weight: 700; color: #3b9bff;
-                               vertical-alignment: center; }
-                        Rectangle { horizontal-stretch: 1; }
-                        Rectangle { width: 96px; height: 32px; border-radius: 8px;
-                            background: inspector-close-touch.pressed ? #2f86e0 : #3b9bff;
-                            animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { accessible-role: none; text: "Fermer"; color: white; font-size: 13px;
-                                   font-weight: 600; horizontal-alignment: center;
-                                   vertical-alignment: center; }
-                            inspector-close-touch := TouchArea {
-                                accessible-role: button;
-                                accessible-label: root.lang-en ? "Close inspector" : "Fermer l’inspecteur";
-                                accessible-enabled: root.inspector-open;
-                                accessible-action-default => { if (root.inspector-open) { self.clicked(); } }
-                                enabled: root.inspector-open;
-                                clicked => {
-                                    root.inspector-open = false;
-                                    root.inspector-closed();
-                                    fs.focus();
-                                } } }
-                    }
-                    inspector-flick := Flickable {
-                        accessible-role: list;
-                        accessible-label: root.lang-en ? "Inspector" : "Inspecteur";
-                        accessible-item-count: root.inspector-rows.length;
-                        vertical-stretch: 1;
-                        interactive: root.inspector-open;
-                        content-height: root.inspector-rows.length * 26px;
-                        VerticalLayout {
-                            alignment: start;
-                            for row in root.inspector-rows: Rectangle {
-                                accessible-role: text;
-                                accessible-label: row.header ? row.label
-                                    : row.label + " : " + row.value;
-                                height: 26px;
-                                if row.header: Text {
-                                    accessible-role: none;
-                                    text: row.label; font-size: 13px;
-                                    font-weight: 700; color: #3b9bff;
-                                    vertical-alignment: bottom;
-                                }
-                                if !row.header: HorizontalLayout {
-                                    spacing: 12px;
-                                    Text { accessible-role: none; text: row.label; width: 150px;
-                                           font-size: 12px; color: #93a3b8;
-                                           vertical-alignment: center;
-                                           overflow: elide; }
-                                    Text { accessible-role: none; text: row.value; font-size: 12px;
-                                           color: white;
-                                           vertical-alignment: center;
-                                           overflow: elide;
-                                           horizontal-stretch: 1; }
-                                }
-                            }
-                        }
-                    }
-                    Text {
-                        height: 14px;
-                        text: "Échap ou Ctrl+I : fermer · flèches : défiler";
-                        font-size: 11px; color: #93a3b8;
-                        horizontal-alignment: center; vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
-            }
-        }
-    }
     // Carte À propos façon IINA : au-dessus de tout, carte
     // centrée sur fond translucide (le film ou l'accueil
     // restent visibles autour), panda détouré, nom, version
@@ -5581,7 +5378,7 @@ export component App inherits Window {
         accessible-role: none;
         opacity: root.notice != "" && (root.crop-open || root.delogo-open
             || root.delete-open || root.text-edit-open || root.url-open
-            || root.inspector-open || root.about-open) ? 1 : 0;
+            || root.about-open) ? 1 : 0;
         animate opacity { duration: root.notice != "" ? 0ms : root.osd-out-dur; easing: ease-in-out; }
         x: (parent.width - self.width) / 2;
         y: root.osd-y;
@@ -6808,7 +6605,7 @@ export component SettingsWindow inherits Window {
                                 x: parent.width - 124px;
                                 width: 96px;
                                 height: parent.height;
-                                text: item.value;
+                                text: item.header ? "" : item.value;
                                 font-size: root.compact ? 12px : 13px;
                                 color: #c7d2e0;
                                 horizontal-alignment: right;
@@ -7400,6 +7197,308 @@ export component LogWindow inherits Window {
             }
             // Pied : compteurs honnêtes ou état du
             // fichier, annoncé à Narrator.
+            HorizontalLayout {
+                height: 28px;
+                spacing: 10px;
+                Text {
+                    accessible-role: text;
+                    accessible-label: root.status;
+                    accessible-live-region: polite;
+                    horizontal-stretch: 1;
+                    text: root.status;
+                    font-size: 12px;
+                    color: #c7d2e0;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+// Fenêtre Inspecteur séparée façon IINA (cahier §10) :
+// sections Fichier/Vidéo/Audio/Sous-titres/Chapitres
+// lues dans libmpv et rafraîchies côté Rust tant
+// qu'elle est ouverte, recherche accents pliés, copie
+// des lignes visibles, état vide honnête sans média.
+// Non modale : fermer la masque sans quitter Pandia,
+// le film et la fenêtre principale restent libres.
+export component InspectorWindow inherits Window {
+    title: root.lang-en ? "Inspector" : "Inspecteur";
+    preferred-width: 560px;
+    preferred-height: 640px;
+    min-width: 400px;
+    min-height: 320px;
+    background: #141a24;
+
+    in-out property <[InspectorRow]> rows: [];
+    in-out property <string> query: "";
+    in-out property <string> status: "";
+    in-out property <string> empty-text: "";
+    in-out property <bool> lang-en: false;
+    in-out property <bool> animations-enabled: true;
+    property <duration> controls-dur: root.animations-enabled ? 200ms : 0ms;
+
+    callback query-changed(string);
+    callback copy-visible();
+    callback close-window();
+
+    public function focus-search() {
+        inspector-window-search.focus();
+    }
+
+    fs := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.query != "") {
+                    root.query = "";
+                    root.query-changed("");
+                    inspector-window-search.focus();
+                } else {
+                    root.close-window();
+                }
+                return accept;
+            }
+            if (event.modifiers.control
+                    && (event.text == "w" || event.text == "W"
+                        || event.text == "i" || event.text == "I")) {
+                root.close-window();
+                return accept;
+            }
+            if (event.text == Key.DownArrow) {
+                inspector-flickable.content-y = max(
+                    inspector-flickable.height
+                        - inspector-flickable.content-height,
+                    inspector-flickable.content-y - 78px);
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                inspector-flickable.content-y = min(0px,
+                    inspector-flickable.content-y + 78px);
+                return accept;
+            }
+            if (event.text == Key.PageDown) {
+                inspector-flickable.content-y = max(
+                    inspector-flickable.height
+                        - inspector-flickable.content-height,
+                    inspector-flickable.content-y
+                        - inspector-flickable.height);
+                return accept;
+            }
+            if (event.text == Key.PageUp) {
+                inspector-flickable.content-y = min(0px,
+                    inspector-flickable.content-y
+                        + inspector-flickable.height);
+                return accept;
+            }
+            if (event.text == Key.Home) {
+                inspector-flickable.content-y = 0px;
+                return accept;
+            }
+            if (event.text == Key.End) {
+                inspector-flickable.content-y = min(0px,
+                    inspector-flickable.height
+                        - inspector-flickable.content-height);
+                return accept;
+            }
+            return reject;
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                height: 36px;
+                spacing: 10px;
+                Image {
+                    accessible-role: none;
+                    source: @image-url("../../rust/assets/panda_transparent.png");
+                    width: 32px; height: 32px;
+                    image-fit: contain;
+                    vertical-alignment: center;
+                }
+                Text {
+                    accessible-role: none;
+                    text: root.lang-en ? "Inspector" : "Inspecteur";
+                    font-size: 16px; font-weight: 700;
+                    color: white;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: self.height / 2;
+                    background: #ffffff14;
+                    border-width: 1px;
+                    border-color: inspector-window-search.has-focus
+                        ? #3b9bff : #ffffff2e;
+                    animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+                    Text {
+                        accessible-role: none;
+                        visible: root.query == "";
+                        x: 14px; width: parent.width - 52px;
+                        text: root.lang-en
+                            ? "Search the inspector…"
+                            : "Rechercher dans l’inspecteur…";
+                        font-size: 13px;
+                        color: #93a3b8;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    inspector-window-search := TextInput {
+                        accessible-role: text-input;
+                        accessible-label: root.lang-en
+                            ? "Search the inspector"
+                            : "Rechercher dans l’inspecteur";
+                        accessible-value: self.text;
+                        x: 14px;
+                        width: parent.width - 52px;
+                        height: parent.height;
+                        text <=> root.query;
+                        font-size: 13px;
+                        color: white;
+                        vertical-alignment: center;
+                        single-line: true;
+                        edited => { root.query-changed(self.text); }
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) {
+                                if (root.query != "") {
+                                    root.query = "";
+                                    root.query-changed("");
+                                } else {
+                                    root.close-window();
+                                }
+                                return accept;
+                            }
+                            if (event.modifiers.control
+                                    && (event.text == "w" || event.text == "W"
+                                        || event.text == "i" || event.text == "I")) {
+                                root.close-window();
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                    if root.query != "": Rectangle {
+                        x: parent.width - 34px;
+                        width: 26px; height: 26px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 13px;
+                        background: clear-query-touch.has-hover
+                            ? #ffffff2e : transparent;
+                        Text {
+                            accessible-role: none;
+                            text: "✕"; color: white; font-size: 13px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        clear-query-touch := TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en
+                                ? "Clear search"
+                                : "Effacer la recherche";
+                            accessible-action-default => { self.clicked(); }
+                            clicked => {
+                                root.query = "";
+                                root.query-changed("");
+                                inspector-window-search.focus();
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                height: 28px;
+                spacing: 6px;
+                Rectangle { horizontal-stretch: 1; }
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: 118px;
+                    text: root.lang-en ? "Copy all" : "Copier tout";
+                    accessible-text: root.lang-en
+                        ? "Copy all visible inspector lines"
+                        : "Copier toutes les lignes visibles de l’inspecteur";
+                    enabled: root.rows.length > 0;
+                    clicked => { root.copy-visible(); }
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: #ffffff2e;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+                if root.rows.length == 0: Text {
+                    accessible-role: none;
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.empty-text;
+                    font-size: 13px;
+                    color: #93a3b8;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                inspector-flickable := Flickable {
+                    accessible-role: list;
+                    accessible-label: root.lang-en
+                        ? "Inspector" : "Inspecteur";
+                    accessible-item-count: root.rows.length;
+                    width: parent.width;
+                    height: parent.height;
+                    content-height: rows-layout.preferred-height;
+                    interactive: true;
+                    rows-layout := VerticalLayout {
+                        alignment: start;
+                        for item[i] in root.rows: Rectangle {
+                            height: item.header ? 30px
+                                : max(26px,
+                                    value-text.preferred-height + 6px);
+                            border-radius: 4px;
+                            background: row-touch.has-hover
+                                ? #ffffff0d : transparent;
+                            row-touch := TouchArea {
+                                accessible-role: list-item;
+                                accessible-label: item.accessible-label;
+                                accessible-item-index: i;
+                                accessible-item-count: root.rows.length;
+                            }
+                            if item.header: Text {
+                                accessible-role: none;
+                                x: 4px;
+                                width: parent.width - 8px;
+                                text: item.label;
+                                font-size: 13px;
+                                font-weight: 700;
+                                color: #3b9bff;
+                                vertical-alignment: bottom;
+                                overflow: elide;
+                            }
+                            Text {
+                                accessible-role: none;
+                                visible: !item.header;
+                                x: 4px;
+                                width: 150px;
+                                text: item.label;
+                                font-size: 12px;
+                                color: #93a3b8;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            value-text := Text {
+                                accessible-role: none;
+                                visible: !item.header;
+                                x: 166px;
+                                width: parent.width - 170px;
+                                text: item.header ? "" : item.value;
+                                font-size: 12px;
+                                color: white;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
             HorizontalLayout {
                 height: 28px;
                 spacing: 10px;

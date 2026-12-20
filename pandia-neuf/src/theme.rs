@@ -225,7 +225,7 @@ mod tests {
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 12, "durées UI : {named:?}"); // + titre musique 6 s, glisser hauteur liste, fenêtres historique, Réglages et Journal
+        assert_eq!(named.len(), 13, "durées UI : {named:?}"); // + titre musique 6 s, glisser hauteur liste, fenêtres historique, Réglages, Journal et Inspecteur
         // Aucun `animate` en durée littérale : tous passent par
         // une propriété *-dur coupable. Exceptions 0 ms : l'OSD
         // asymétrique relevé (entrée immédiate, sortie 500 ms

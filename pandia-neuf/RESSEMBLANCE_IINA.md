@@ -1320,3 +1320,18 @@ lecture :
   total ≈ 81,7, annoncé **≈ 81 %**. Distribuable
   suivi séparément : environ 69 %, inchangé
   (morceau ressemblance).
+- 20 déc. 2026, fenêtre Inspecteur séparée locale
+  (Ctrl+I cahier §10 remplaçant la carte modale :
+  recherche accents section+ligne, copie lignes
+  visibles, état vide honnête, FR/EN, géométrie
+  gardée, non modale ; dimension sans référence
+  IINA, preuve écran absente) : **≈ 82 %**.
+  Recalcul sans gonfler, catégories précédentes
+  (visuel 74, menus 89,25, fonctions 95,625,
+  animations 85, sidebars/réglages 83,25,
+  musique/mini 75, lancement 58 ; total ≈ 81,6) :
+  gains pleins estimés visuel +2 et menus +0,5,
+  non prouvé écran comptés à moitié, soit visuel 75
+  et menus 89,5, total ≈ 81,8, annoncé **≈ 82 %**.
+  Distribuable suivi séparément : environ 69 %,
+  inchangé (morceau ressemblance).

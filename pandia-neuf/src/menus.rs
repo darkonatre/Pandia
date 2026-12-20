@@ -198,6 +198,9 @@ pub struct MenuContext {
     pub current_vf_chain: Option<String>,
     pub current_af_chain: Option<String>,
     pub libmpv_available: bool,
+    /// Fenêtre Inspecteur séparée ouverte (coche Fenêtre >
+    /// Inspecteur, bascule Ctrl+I, état vide sans média).
+    pub inspector_open: bool,
 }
 
 impl Default for MenuContext {
@@ -259,6 +262,7 @@ impl Default for MenuContext {
             current_vf_chain: None,
             current_af_chain: None,
             libmpv_available: false,
+            inspector_open: false,
         }
     }
 }
@@ -1733,7 +1737,7 @@ fn menu_fenetre(ctx: &MenuContext) -> Menu {
             MenuItem::separator("fenetre.sep.1"),
             MenuItem::new("fenetre.inspecteur", "Inspecteur")
                 .shortcut("Ctrl+I")
-                .enabled(ctx.has_media),
+                .checked(ctx.inspector_open),
             MenuItem::new("fenetre.journaux", "Affichage des journaux")
                 .shortcut("Ctrl+L"),
             MenuItem::separator("fenetre.sep.2"),

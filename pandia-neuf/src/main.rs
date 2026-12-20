@@ -13919,7 +13919,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "fenetre.premier_plan" => focus_window(&app),
                     // Aide
                     "aide.aide" => app.set_notice(
-                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · playlist : Ctrl+clic sélection, Alt+Haut/Bas déplacer la sélection · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre), flèches + Entrée, Échap retour".into()),
+                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · playlist : Ctrl+clic sélection, Alt+Haut/Bas déplacer la sélection · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour".into()),
                     "aide.diagnostic" => {
                         // Diagnostic support complet, sans chemin
                         // ni donnée personnelle (module pur).
@@ -15748,6 +15748,81 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if key.as_str() == "F10" && !ctrl && !alt {
                     return true;
                 }
+            } else if (key.as_str() == "F10" && shift && !ctrl && !alt)
+                || (key.as_str() == "ContextMenu" && !ctrl && !alt)
+            {
+                // Maj+F10 / touche Menu (convention Windows) :
+                // menu contextuel de la ligne sélectionnée
+                // (accueil, playlist) ou de la vidéo, par les
+                // mêmes callbacks que le clic droit, donc
+                // mêmes gardes, identité revérifiée et aucune
+                // pause. Sans cible, la touche est consommée
+                // sans rien inventer ; F10 seul garde la
+                // barre de menus ci-dessous.
+                let modal_open = app.get_crop_open()
+                    || app.get_delogo_open()
+                    || app.get_delete_open()
+                    || app.get_text_edit_open()
+                    || app.get_url_open();
+                let home_selected = {
+                    let history = history_home.borrow();
+                    HOME_SELECTION.with(|sel| {
+                        sel.try_borrow().ok()
+                            .and_then(|sel| sel.index(&history.recents))
+                    })
+                };
+                let (playlist_selected, playlist_current) = {
+                    let playlist = playlist_sel.borrow();
+                    (
+                        playlist.selected_indices().first().copied(),
+                        playlist.current_index(),
+                    )
+                };
+                if let Some(target) =
+                    pandia_neuf::context_menu::keyboard_context_target(
+                        app.get_has_media(),
+                        app.get_panel(),
+                        app.get_panel_tab(),
+                        modal_open,
+                        home_selected,
+                        playlist_selected,
+                        playlist_current,
+                    )
+                {
+                    let (x, y) =
+                        pandia_neuf::context_menu::keyboard_context_anchor(
+                            target,
+                            window_logical_w(&app),
+                            window_logical_h(&app),
+                            app.get_sidebar_left(),
+                            app.get_sidebar_w() * app.get_k(),
+                        );
+                    use pandia_neuf::context_menu::KeyboardContextTarget;
+                    match target {
+                        KeyboardContextTarget::Home(index) => {
+                            app.invoke_recent_context_menu(index as i32, x, y);
+                        }
+                        KeyboardContextTarget::Playlist(index) => {
+                            app.invoke_row_context_menu(index as i32, x, y);
+                        }
+                        KeyboardContextTarget::Video => {
+                            app.invoke_video_context_menu(x, y);
+                        }
+                    }
+                    // Premier élément actif sélectionné, comme
+                    // F10 : flèches et Entrée ensuite.
+                    let view = {
+                        let mut slot = menu_nav_key.borrow_mut();
+                        slot.as_mut().map(|nav| {
+                            nav.select_first();
+                            menu_view(nav)
+                        })
+                    };
+                    if view.is_some() {
+                        publish_menu(&app, view, menu_scroll_key.get());
+                    }
+                }
+                return true;
             } else if key.as_str() == "F10" && !ctrl && !alt {
                 // F10 ouvre la barre de menus au clavier
                 // (convention Windows), premier élément actif
@@ -15945,7 +16020,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "inspector" => toggle_inspector_window(),
                 "logs" => open_log_window(),
                 "help" => app.set_notice(
-                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre), flèches + Entrée, Échap retour".into()),
+                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour".into()),
                 "show-time" => show_time_notice(&app, &state),
                 // Clic sur l'étiquette de durée : bascule
                 // totale/restant dans la préférence unique
@@ -16948,6 +17023,11 @@ mod tests {
             "nav.click_visible",
             "cascade_position",
             "\"F10\"",
+            "\"ContextMenu\"",
+            "keyboard_context_target",
+            "invoke_recent_context_menu",
+            "invoke_row_context_menu",
+            "invoke_video_context_menu",
             "menu_keyboard_at",
         ] {
             assert!(main.contains(requis), "navigation menu non câblée : {requis}");

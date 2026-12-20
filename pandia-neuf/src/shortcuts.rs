@@ -255,7 +255,8 @@ fn is_reserved(binding: &Binding) -> bool {
     if binding.key == Key::Escape || binding.key == Key::F(1) {
         return true;
     }
-    // F10 (et Maj+F10) ouvre la barre de menus au clavier
+    // F10 ouvre la barre de menus, Maj+F10 le menu
+    // contextuel, au clavier
     // dans main.rs, avant la résolution des raccourcis :
     // un raccourci personnalisé F10 serait accepté dans les
     // Réglages puis mort en silence. Réservé, refus clair.

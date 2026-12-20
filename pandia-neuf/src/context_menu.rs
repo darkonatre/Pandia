@@ -772,6 +772,82 @@ pub fn should_open_home_context(
     !has_media && !modal_open
 }
 
+/// Cible du menu contextuel ouvert au clavier (Maj+F10 ou
+/// touche Menu, convention Windows) : la ligne sélectionnée
+/// quand il y en a une, sinon la vidéo en cours, sinon rien
+/// (F10 seul garde alors la barre de menus).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyboardContextTarget {
+    Home(usize),
+    Playlist(usize),
+    Video,
+}
+
+/// Décision pure Maj+F10 / touche Menu. Priorité à la
+/// surface visible : récent sélectionné à l'accueil,
+/// sélection (ou élément courant) dans la sidebar playlist
+/// ouverte, puis vidéo panneau fermé seulement. Aucune
+/// modale ne doit être ouverte ; l'historique en sidebar
+/// n'a pas de sélection clavier, donc aucun menu plutôt
+/// qu'un menu vidéo qui suggérerait la mauvaise cible.
+#[allow(clippy::too_many_arguments)]
+pub fn keyboard_context_target(
+    has_media: bool,
+    panel: i32,
+    tab: i32,
+    modal_open: bool,
+    home_selected: Option<usize>,
+    playlist_selected: Option<usize>,
+    playlist_current: Option<usize>,
+) -> Option<KeyboardContextTarget> {
+    if modal_open {
+        return None;
+    }
+    if !has_media && panel == 0 {
+        return home_selected.map(KeyboardContextTarget::Home);
+    }
+    if panel == 1 && tab == 0 {
+        return playlist_selected
+            .or(playlist_current)
+            .map(KeyboardContextTarget::Playlist);
+    }
+    if panel != 0 {
+        return None;
+    }
+    has_media.then_some(KeyboardContextTarget::Video)
+}
+
+/// Ancre clavier bornée dans la fenêtre : près de la ligne
+/// visée quand elle est connue, au centre pour la vidéo.
+/// Valeurs non finies ou fenêtre minuscule = marge sûre ;
+/// la publication du menu borne ensuite le panneau entier.
+pub fn keyboard_context_anchor(
+    target: KeyboardContextTarget,
+    window_w: f32,
+    window_h: f32,
+    sidebar_left: bool,
+    sidebar_w: f32,
+) -> (f32, f32) {
+    let sane = |v: f32, fallback: f32| {
+        if v.is_finite() && v > 0.0 { v } else { fallback }
+    };
+    let w = sane(window_w, 560.0);
+    let h = sane(window_h, 440.0);
+    let clamp = |v: f32, max: f32| v.clamp(8.0, (max - 8.0).max(8.0));
+    match target {
+        KeyboardContextTarget::Home(index) => (
+            clamp(64.0, w),
+            clamp(176.0 + index as f32 * 32.0, h),
+        ),
+        KeyboardContextTarget::Playlist(index) => {
+            let side_w = sane(sidebar_w, 360.0).min(w * 0.9);
+            let x = if sidebar_left { 48.0 } else { w - side_w + 48.0 };
+            (clamp(x, w), clamp(128.0 + index as f32 * 36.0, h))
+        }
+        KeyboardContextTarget::Video => (clamp(w / 2.0, w), clamp(h / 2.0, h)),
+    }
+}
+
 /// Groupes d'ids repris des menus existants, dans l'ordre
 /// d'un menu contextuel de lecteur : lecture, fenêtre,
 /// pistes, image, puis capture/inspecteur/préférences. Un
@@ -2132,6 +2208,40 @@ mod tests {
         assert!(should_open_home_context(false, false));
         assert!(!should_open_home_context(true, false));
         assert!(!should_open_home_context(false, true));
+        // Maj+F10 / touche Menu : ligne sélectionnée
+        // d'abord, vidéo ensuite, modale = rien.
+        assert_eq!(
+            keyboard_context_target(false, 0, 0, false, Some(2), None, None),
+            Some(KeyboardContextTarget::Home(2)));
+        assert_eq!(
+            keyboard_context_target(false, 0, 0, false, None, None, None),
+            None);
+        assert_eq!(
+            keyboard_context_target(true, 1, 0, false, None, Some(3), Some(1)),
+            Some(KeyboardContextTarget::Playlist(3)));
+        assert_eq!(
+            keyboard_context_target(true, 1, 0, false, None, None, Some(1)),
+            Some(KeyboardContextTarget::Playlist(1)));
+        // Historique sidebar sans sélection clavier :
+        // aucun menu, jamais le menu vidéo à la place.
+        assert_eq!(
+            keyboard_context_target(true, 3, 0, false, None, Some(3), None),
+            None);
+        assert_eq!(
+            keyboard_context_target(true, 1, 0, false, None, None, None),
+            None);
+        assert_eq!(
+            keyboard_context_target(true, 0, 0, false, None, None, None),
+            Some(KeyboardContextTarget::Video));
+        assert_eq!(
+            keyboard_context_target(true, 0, 0, true, None, None, None),
+            None);
+        let (x, y) = keyboard_context_anchor(
+            KeyboardContextTarget::Playlist(50), 800.0, 600.0, false, 360.0);
+        assert!(x > 400.0 && x < 800.0 && y <= 592.0);
+        let (x, y) = keyboard_context_anchor(
+            KeyboardContextTarget::Video, f32::NAN, f32::INFINITY, true, f32::NAN);
+        assert!(x.is_finite() && y.is_finite());
         let accueil = RowTarget {
             kind: RowKind::Home,
             index: 0,

@@ -1422,7 +1422,7 @@ mod tests {
         // Aide : le geste bord haut / F10 est dit, deux fois
         // (menu Aide et touche aide), jamais un geste secret.
         assert_eq!(main.matches(
-            "F10 menus (musique : bord haut de la fenêtre)").count(), 2);
+            "Maj+F10/touche Menu menu contextuel").count(), 2);
     }
 
     #[test]

@@ -1541,3 +1541,16 @@ lecture :
   annoncé **≈ 84 %**. Distribuable suivi séparément :
   environ 72 % (détection au démarrage ; canal réseau,
   signature, licence produit restent).
+- 20 déc. 2026, menu contextuel au clavier
+  Maj+F10 / touche Menu (ligne sélectionnée accueil/
+  playlist ou vidéo, mêmes callbacks clic droit, ancre
+  approximative bornée, historique sans sélection =
+  aucun menu, preuve écran reste) : **≈ 84 %**, arrondi
+  prudent inchangé. Recalcul sans gonfler, catégories
+  précédentes (visuel 79, menus 90,75, fonctions
+  96,375, animations 85, sidebars/réglages 85,75,
+  musique/mini 75, lancement 60,5 ; total ≈ 84,3) :
+  gain plein estimé menus +0,25, non prouvé écran
+  compté à moitié et pondéré, soit menus 90,875,
+  total ≈ 84,3, annoncé **≈ 84 %**. Distribuable suivi
+  séparément : environ 72 %, inchangé.

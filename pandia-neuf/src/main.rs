@@ -6193,130 +6193,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // (RENDER_INIT_PENDING, retenté en BeforeRendering),
     // et le lancement avec fichier attend RENDER_SETTLED
     // comme avant, donc aucun écran noir nouveau.
-    let _engine_start_timer = {
-        let weak = app.as_weak();
-        let player = player.clone();
-        let prefs = prefs.clone();
-        let osc_delay_ms = osc_delay_ms.clone();
-        let shortcuts = shortcuts.clone();
-        // Minuterie de réception gardée vivante jusqu'à
-        // l'arrivée du moteur, puis arrêtée et libérée.
-        let poll_timer: Rc<RefCell<Option<Rc<slint::Timer>>>> =
-            Rc::new(RefCell::new(None));
-        let timer = Rc::new(slint::Timer::default());
-        timer.start(
-            slint::TimerMode::SingleShot,
-            std::time::Duration::from_millis(120),
-            move || {
-                if weak.upgrade().is_none() {
-                    ENGINE_LOADING.store(false, Ordering::Release);
-                    return;
-                }
-                // Chargement sur un thread séparé (Mpv est
-                // Send, handle libmpv prévu multi-thread) :
-                // l'accueil reste vivant et déplaçable
-                // pendant le chargement, jamais un fantôme
-                // « ne répond pas ». Le résultat revient
-                // par canal, installé sur le thread
-                // interface par la minuterie de réception.
-                let (engine_tx, engine_rx) =
-                    std::sync::mpsc::channel::<Result<Mpv, String>>();
-                std::thread::spawn(move || {
-                    let _ = engine_tx.send(Mpv::new());
-                });
-                let weak = weak.clone();
-                let player = player.clone();
-                let prefs = prefs.clone();
-                let osc_delay_ms = osc_delay_ms.clone();
-                let shortcuts = shortcuts.clone();
-                let _poll_timer_keepalive = poll_timer.clone();
-                let event_tx = tx.clone();
-                let poll = Rc::new(slint::Timer::default());
-                let poll_stop = poll.clone();
-                poll.start(
-                    slint::TimerMode::Repeated,
-                    std::time::Duration::from_millis(50),
-                    move || {
-                        let result = match engine_rx.try_recv() {
-                            Ok(result) => result,
-                            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                                return;
-                            }
-                            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                                Err("thread moteur interrompu".to_string())
-                            }
-                        };
-                        poll_stop.stop();
-                        // Ne jamais libérer la minuterie
-                        // dans son propre rappel : Slint
-                        // panique (being_activated, prouvé
-                        // chez Redouane le 20 déc. 2026).
-                        // Arrêtée, elle reste gardée par
-                        // poll_timer pour la session.
-                        let Some(app) = weak.upgrade() else {
-                            ENGINE_LOADING.store(false, Ordering::Release);
-                            return;
-                        };
-                        match result {
-                            Ok(mut m) => {
-                                if !m.refused_options.is_empty() {
-                                    eprintln!("[pandia-neuf] options refusées par libmpv : {:?}", m.refused_options);
-                                }
-                                m.spawn_event_thread(event_tx.clone());
-                                // Volume courant de l'interface,
-                                // pas celui du lancement : un
-                                // réglage pendant le chargement
-                                // n'est jamais écrasé.
-                                m.set_double(
-                                    "volume",
-                                    app.get_volume() as f64);
-                                *player.borrow_mut() = Some(m);
-                                ENGINE_LOADING.store(false, Ordering::Release);
-                                // Préférences réappliquées au
-                                // moteur réel (options libmpv,
-                                // relues à jour) ; l'interface
-                                // les avait déjà reçues.
-                                apply_preferences(
-                                    &app, &prefs, &player,
-                                    &osc_delay_ms, &shortcuts);
-                                if app.get_notice().as_str()
-                                    == engine_loading_notice(app.get_lang_en())
-                                    || app.get_notice().as_str()
-                                        == engine_loading_notice(false)
-                                    || app.get_notice().as_str()
-                                        == engine_loading_notice(true)
-                                {
-                                    app.set_notice("".into());
-                                }
-                                // Contexte de rendu à créer au
-                                // prochain frame, moteur présent.
-                                RENDER_INIT_PENDING.store(true, Ordering::Release);
-                                app.window().request_redraw();
-                            }
-                            Err(e) => {
-                                ENGINE_LOADING.store(false, Ordering::Release);
-                                // Détail technique en journal,
-                                // notice courte et actionnable
-                                // à l'écran, persistante tant
-                                // que le moteur est absent
-                                // (minuterie principale).
-                                eprintln!("[pandia-neuf] {e}");
-                                app.set_notice(
-                                    pandia_neuf::mpv::engine_unavailable_notice(
-                                        app.get_lang_en()).into());
-                                // Rendu tranché sans moteur :
-                                // le lancement en attente doit
-                                // aboutir à la notice, pas
-                                // attendre 5 s.
-                                RENDER_SETTLED.store(true, Ordering::Release);
-                            }
-                        }
-                    },
-                );
-                *poll_timer.borrow_mut() = Some(poll);
-            },
-        );
-        timer
+    // Chargement du moteur sur un thread séparé, lancé
+    // tout de suite : il charge pendant que l'interface
+    // se construit et s'affiche, l'accueil reste vivant.
+    // Aucune minuterie nouvelle pour sa réception (une
+    // minuterie libérée/arrêtée dans son rappel faisait
+    // paniquer Slint, being_activated, prouvé chez
+    // Redouane le 20 déc. 2026) : la minuterie principale
+    // existante (100 ms) draine ce canal et installe le
+    // moteur sur le thread interface.
+    let engine_rx: Rc<
+        RefCell<Option<std::sync::mpsc::Receiver<Result<Mpv, String>>>>,
+    > = {
+        let (engine_tx, engine_rx) =
+            std::sync::mpsc::channel::<Result<Mpv, String>>();
+        std::thread::spawn(move || {
+            let _ = engine_tx.send(Mpv::new());
+        });
+        Rc::new(RefCell::new(Some(engine_rx)))
     };
     // Minuterie capture : reçoit réservation et fin
     // d'écriture hors interface, commande libmpv et publie
@@ -6632,6 +6526,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let row_target_timer = row_target.clone();
         let title_target_timer = title_target.clone();
         let screenshot_timer_state = screenshot_state.clone();
+        let engine_rx_timer = engine_rx.clone();
+        let osc_delay_timer = osc_delay_ms.clone();
+        let shortcuts_timer = shortcuts.clone();
+        let event_tx_timer = tx.clone();
         // Dernier état périphériques audio notifié par
         // libmpv (propriétés observées) : liste parsée et
         // courant, `None` externe = pas encore notifié.
@@ -6768,6 +6666,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let timer = slint::Timer::default();
         timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), move || {
             let Some(app) = weak.upgrade() else { return };
+            // Arrivée du moteur différé : installation sur
+            // le thread interface, une seule fois. Volume
+            // courant et préférences relues à jour, rendu
+            // réarmé, notice de démarrage effacée ; échec =
+            // notice fatale persistante et rendu tranché
+            // pour débloquer un lancement en attente.
+            if ENGINE_LOADING.load(Ordering::Acquire) {
+                let received = {
+                    let mut slot = engine_rx_timer.borrow_mut();
+                    match slot.as_ref().map(|rx| rx.try_recv()) {
+                        Some(Ok(result)) => {
+                            *slot = None;
+                            Some(result)
+                        }
+                        Some(Err(std::sync::mpsc::TryRecvError::Empty)) => None,
+                        Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                            *slot = None;
+                            Some(Err("thread moteur interrompu".to_string()))
+                        }
+                        None => None,
+                    }
+                };
+                if let Some(result) = received {
+                    match result {
+                        Ok(mut m) => {
+                            if !m.refused_options.is_empty() {
+                                eprintln!("[pandia-neuf] options refusées par libmpv : {:?}", m.refused_options);
+                            }
+                            m.spawn_event_thread(event_tx_timer.clone());
+                            m.set_double(
+                                "volume",
+                                app.get_volume() as f64);
+                            *player_timer.borrow_mut() = Some(m);
+                            ENGINE_LOADING.store(false, Ordering::Release);
+                            apply_preferences(
+                                &app, &prefs_timer, &player_timer,
+                                &osc_delay_timer, &shortcuts_timer);
+                            if app.get_notice().as_str()
+                                == engine_loading_notice(app.get_lang_en())
+                                || app.get_notice().as_str()
+                                    == engine_loading_notice(false)
+                                || app.get_notice().as_str()
+                                    == engine_loading_notice(true)
+                            {
+                                app.set_notice("".into());
+                            }
+                            RENDER_INIT_PENDING.store(true, Ordering::Release);
+                            app.window().request_redraw();
+                        }
+                        Err(e) => {
+                            ENGINE_LOADING.store(false, Ordering::Release);
+                            eprintln!("[pandia-neuf] {e}");
+                            app.set_notice(
+                                pandia_neuf::mpv::engine_unavailable_notice(
+                                    app.get_lang_en()).into());
+                            RENDER_SETTLED.store(true, Ordering::Release);
+                        }
+                    }
+                }
+            }
             // Anti-réentrance : aucun emprunt RefCell ne traverse
             // un appel interface/libmpv/E/S. On collecte les
             // effets de bord, on mute l'état par emprunts courts,
@@ -8573,42 +8531,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // Ouverture en attente du moteur : dès que le moteur
-    // est installé et le rendu tranché, le film cliqué
-    // pendant le démarrage s'ouvre tout seul. Moteur en
-    // échec : attente jetée, la notice fatale dit la cause.
-    let _pending_engine_open_timer = {
-        let pending = pending_engine_open.clone();
-        let player = player.clone();
-        let open_launch_items = open_launch_items.clone();
-        let timer = Rc::new(slint::Timer::default());
-        timer.start(
-            slint::TimerMode::Repeated,
-            std::time::Duration::from_millis(100),
-            move || {
-                if pending.borrow().is_none()
-                    || ENGINE_LOADING.load(Ordering::Acquire)
-                {
-                    return;
-                }
-                let engine_ready = player
-                    .try_borrow()
-                    .map(|p| p.is_some())
-                    .unwrap_or(false);
-                if !engine_ready {
-                    *pending.borrow_mut() = None;
-                    return;
-                }
-                if !RENDER_SETTLED.load(Ordering::Acquire) {
-                    return;
-                }
-                if let Some(item) = pending.borrow_mut().take() {
-                    open_launch_items(vec![item]);
-                }
-            },
-        );
-        timer
-    };
 
     {
         let open_launch_items = open_launch_items.clone();
@@ -17189,6 +17111,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let queue = guard.queue();
         let weak = app.as_weak();
         let open_launch_items = open_launch_items.clone();
+        let pending_engine_open = pending_engine_open.clone();
+        let player_pending = player.clone();
         let timer = Rc::new(slint::Timer::default());
         timer.start(
             slint::TimerMode::Repeated,
@@ -17213,6 +17137,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // écran noir. La demande reste en file.
                 if !RENDER_SETTLED.load(Ordering::Acquire) {
                     return;
+                }
+                // Film cliqué pendant le démarrage du
+                // moteur : ouvert dès moteur+rendu prêts,
+                // jeté si le moteur a échoué (notice
+                // fatale déjà affichée).
+                if pending_engine_open.borrow().is_some()
+                    && !ENGINE_LOADING.load(Ordering::Acquire)
+                {
+                    let engine_ready = player_pending
+                        .try_borrow()
+                        .map(|p| p.is_some())
+                        .unwrap_or(false);
+                    if let Some(item) =
+                        pending_engine_open.borrow_mut().take()
+                    {
+                        if engine_ready {
+                            open_launch_items(vec![item]);
+                        }
+                    }
                 }
                 if modal_state(&app).blocks_drop() {
                     return;
@@ -17805,7 +17748,7 @@ mod tests {
         for requis in [
             concat!("windows_subsystem = ", "\"windows\""),
             "static ENGINE_LOADING",
-            "_engine_start_timer",
+            "engine_rx",
             "attach_parent_console();",
             "Some(None) => {",
         ] {
@@ -17814,10 +17757,10 @@ mod tests {
         // Mpv::new ne doit plus bloquer avant app.run() :
         // sa seule occurrence de lancement normal est dans
         // la minuterie différée (la sonde a la sienne).
-        let timer = main.find("_engine_start_timer").expect("minuterie moteur");
+        let timer = main.find("let engine_rx").expect("canal moteur");
         let creation = main[timer..].find("Mpv::new()").expect("création différée") + timer;
         let run = main.find("let run_result = app.run();").expect("app.run");
-        assert!(creation < run, "minuterie moteur après app.run");
+        assert!(creation < run, "canal moteur après app.run");
     }
 
     #[test]

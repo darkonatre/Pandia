@@ -126,6 +126,50 @@ static FIRST_FRAME: AtomicBool = AtomicBool::new(false);
 /// (fenetre blanche figee du 20 dec. 2026, journal arrete
 /// apres Mpv::new OK sans aucun tick de 100 ms).
 static FIRST_PRESENTED: AtomicBool = AtomicBool::new(false);
+/// Compteurs de démarrage lus par le watchdog : entrée et
+/// sortie du tick média distinguées, rendu et timers
+/// comptés. Un gel laisse ainsi la dernière étape exacte
+/// au lieu d'une fenêtre blanche muette (20 déc. 2026,
+/// journal arrêté après premier tick média, aucun tick
+/// principal).
+static STARTUP_BEFORE_COUNT: AtomicU64 = AtomicU64::new(0);
+static STARTUP_AFTER_COUNT: AtomicU64 = AtomicU64::new(0);
+static STARTUP_MAIN_TICKS: AtomicU64 = AtomicU64::new(0);
+static STARTUP_MEDIA_ENTRY: AtomicU64 = AtomicU64::new(0);
+static STARTUP_MEDIA_EXIT: AtomicU64 = AtomicU64::new(0);
+static STARTUP_UTIL_TICKS: AtomicU64 = AtomicU64::new(0);
+
+fn startup_watchdog() {
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let mut last_main = 0u64;
+        let mut last_change = Instant::now();
+        let mut logged = false;
+        while start.elapsed() < std::time::Duration::from_secs(20) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let main = STARTUP_MAIN_TICKS.load(Ordering::Acquire);
+            if main != last_main {
+                last_main = main;
+                last_change = Instant::now();
+            }
+            if !logged
+                && start.elapsed() > std::time::Duration::from_secs(2)
+                && last_change.elapsed() > std::time::Duration::from_secs(2)
+            {
+                logged = true;
+                startup_log(&format!(
+                    "watchdog gel demarrage : before={} after={} main={} media_entree={} media_sortie={} utilitaires={}",
+                    STARTUP_BEFORE_COUNT.load(Ordering::Acquire),
+                    STARTUP_AFTER_COUNT.load(Ordering::Acquire),
+                    main,
+                    STARTUP_MEDIA_ENTRY.load(Ordering::Acquire),
+                    STARTUP_MEDIA_EXIT.load(Ordering::Acquire),
+                    STARTUP_UTIL_TICKS.load(Ordering::Acquire),
+                ));
+            }
+        }
+    });
+}
 
 /// Journal de démarrage par étapes, réécrit à chaque
 /// lancement dans le dossier de données : en sous-système
@@ -165,6 +209,7 @@ fn startup_log_init() {
     }
     let _ = STARTUP_LOG.set(Mutex::new(files));
     startup_log("instance principale, journal ouvert");
+    startup_watchdog();
 }
 
 fn startup_log(stage: &str) {
@@ -6507,6 +6552,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(100),
             move || {
+                STARTUP_UTIL_TICKS.fetch_add(1, Ordering::AcqRel);
                 if done.get()
                     || !FIRST_PRESENTED.load(Ordering::Acquire)
                 {
@@ -6668,6 +6714,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let title_target_timer = title_target.clone();
         let screenshot_timer_state = screenshot_state.clone();
         let engine_rx_timer = engine_rx.clone();
+        let engine_tx_timer = engine_tx.clone();
         let event_tx_timer = tx.clone();
         // Dernier état périphériques audio notifié par
         // libmpv (propriétés observées) : liste parsée et
@@ -6805,9 +6852,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let timer = slint::Timer::default();
         let mut first_tick_logged = false;
         timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), move || {
+            let main_tick = STARTUP_MAIN_TICKS.fetch_add(1, Ordering::AcqRel) + 1;
             if !first_tick_logged {
                 first_tick_logged = true;
                 startup_log("timer principal : premier tick");
+            }
+            // Moteur lancé seulement boucle UI prouvée
+            // vivante : premier frame rendu ET trois ticks
+            // principaux. Le lancer dans BeforeRendering le
+            // faisait concourir avec le premier paint/swap
+            // femtovg et l'initialisation GPU libmpv
+            // (fenêtre blanche figée du 20 déc. 2026,
+            // journal arrêté après premier tick média).
+            if main_tick >= 3
+                && FIRST_PRESENTED.load(Ordering::Acquire)
+            {
+                if let Some(tx) = engine_tx_timer.borrow_mut().take() {
+                    startup_log("moteur : lancement apres boucle UI vivante");
+                    std::thread::spawn(move || {
+                        startup_log("thread moteur : debut Mpv::new");
+                        let result = Mpv::new();
+                        startup_log(match &result {
+                            Ok(_) => "thread moteur : Mpv::new OK",
+                            Err(_) => "thread moteur : Mpv::new ECHEC",
+                        });
+                        let _ = tx.send(result);
+                    });
+                }
             }
             let Some(app) = weak.upgrade() else { return };
             // Arrivée du moteur différé : installation sur
@@ -8219,7 +8290,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         let player = player.clone();
         let metrics = metrics.clone();
-        let engine_tx = engine_tx.clone();
         app.window().set_rendering_notifier(move |st, api| {
             let Some(app) = weak.upgrade() else { return };
             match st {
@@ -8260,25 +8330,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 RenderingState::BeforeRendering => {
+                    STARTUP_BEFORE_COUNT.fetch_add(1, Ordering::AcqRel);
                     if !FIRST_FRAME.swap(true, Ordering::AcqRel) {
                         startup_log("premier BeforeRendering");
-                        // Moteur lancé seulement maintenant :
-                        // l'accueil est en train de se peindre,
-                        // le chargement de la DLL ne concurrence
-                        // plus ni le contexte graphique ni le
-                        // premier affichage. Une seule fois :
-                        // l'émetteur est consommé.
-                        if let Some(tx) = engine_tx.borrow_mut().take() {
-                            std::thread::spawn(move || {
-                                startup_log("thread moteur : debut Mpv::new");
-                                let result = Mpv::new();
-                                startup_log(match &result {
-                                    Ok(_) => "thread moteur : Mpv::new OK",
-                                    Err(_) => "thread moteur : Mpv::new ECHEC",
-                                });
-                                let _ = tx.send(result);
-                            });
-                        }
+                        // Aucun lancement moteur ici : il
+                        // attend la boucle UI prouvée vivante
+                        // (timer principal), jamais en
+                        // concurrence avec paint/swap.
                     }
                     if RENDER_INIT_PENDING.load(Ordering::Acquire) {
                         let engine_here = player
@@ -8323,6 +8381,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 RenderingState::AfterRendering => {
+                    STARTUP_AFTER_COUNT.fetch_add(1, Ordering::AcqRel);
                     if !FIRST_PRESENTED.swap(true, Ordering::AcqRel) {
                         startup_log("premier AfterRendering");
                     }
@@ -17502,12 +17561,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )>,
         > = None;
         let mut first_media_tick_logged = false;
+        let mut media_was_open = false;
         let mut first_taskbar_sync_logged = false;
         let timer = Rc::new(slint::Timer::default());
         timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(50),
             move || {
+                STARTUP_MEDIA_ENTRY.fetch_add(1, Ordering::AcqRel);
                 if !first_media_tick_logged {
                     first_media_tick_logged = true;
                     startup_log("timer media : premier tick");
@@ -17522,8 +17583,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                          s.position_s, s.duration_s, s.speed, s.mode)
                     })
                 else {
+                    STARTUP_MEDIA_EXIT.fetch_add(1, Ordering::AcqRel);
                     return;
                 };
+                // Accueil sans média et aucun nettoyage en
+                // attente : aucun appel système du tout
+                // (ni HWND, ni is_minimized, ni status
+                // touches, ni SMTC). Le nettoyage après
+                // fermeture d'un média tourne une fois.
+                if !has_media && !media_was_open {
+                    STARTUP_MEDIA_EXIT.fetch_add(1, Ordering::AcqRel);
+                    return;
+                }
+                media_was_open = has_media;
                 // Veille inhibée : vidéo en lecture = écran
                 // et système éveillés, audio = système seul,
                 // pause/accueil/réglage coupé = relâché.
@@ -17776,6 +17848,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &mut unavailable_noticed,
                     );
                 }
+                STARTUP_MEDIA_EXIT.fetch_add(1, Ordering::AcqRel);
             },
         );
         timer
@@ -18013,9 +18086,10 @@ mod tests {
         }
         // Mpv::new ne doit plus bloquer avant app.run() ni
         // concurrencer le premier affichage : son seul
-        // lancement normal part du premier BeforeRendering
-        // (fenêtre blanche figée du 20 déc. 2026), et le
-        // journal de démarrage laisse la dernière étape.
+        // lancement normal part du timer principal après
+        // boucle UI prouvée vivante (fenêtre blanche figée
+        // du 20 déc. 2026, journal arrêté après premier
+        // tick média), et le watchdog laisse les compteurs.
         for requis in [
             "static FIRST_FRAME",
             "pandia-startup.log",
@@ -18023,15 +18097,25 @@ mod tests {
         ] {
             assert!(main.contains(requis), "garde premier frame disparue : {requis}");
         }
-        let frame = main
-            .find("premier BeforeRendering")
-            .expect("premier frame");
-        let creation = main[frame..]
+        for requis in [
+            "moteur : lancement apres boucle UI vivante",
+            "main_tick >= 3",
+            "watchdog gel demarrage",
+            "STARTUP_MEDIA_ENTRY",
+            "STARTUP_MEDIA_EXIT",
+            "if !has_media && !media_was_open",
+        ] {
+            assert!(main.contains(requis), "garde boucle UI vivante disparue : {requis}");
+        }
+        let alive = main
+            .find("moteur : lancement apres boucle UI vivante")
+            .expect("lancement moteur différé");
+        let creation = main[alive..]
             .find("Mpv::new()")
             .expect("création différée")
-            + frame;
+            + alive;
         let run = main.find("let run_result = app.run();").expect("app.run");
-        assert!(creation < run, "moteur lancé hors notificateur de rendu");
+        assert!(creation < run, "moteur lancé hors timer principal");
     }
 
     #[test]

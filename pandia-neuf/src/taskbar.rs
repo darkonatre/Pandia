@@ -16,10 +16,15 @@
 //! `SetProgressValue`/`SetProgressState`), comme
 //! `smtc.rs`/`jump_list.rs`, sans dépendance nouvelle.
 //! Les clics arrivent en `WM_COMMAND` (`THBN_CLICKED`)
-//! sur la fenêtre principale : une sous-classe comctl32
-//! (`SetWindowSubclass`) les intercepte avant winit et
-//! les passe par canal borné à la boucle d'interface,
-//! tout le reste part en `DefSubclassProc` inchangé.
+//! sur la fenêtre principale : une sous-classe WndProc
+//! classique (`SetWindowLongPtrW`, chaînage
+//! `CallWindowProcW` vers la procédure winit d'origine)
+//! les intercepte et les passe par canal borné à la
+//! boucle d'interface, tout le reste part inchangé.
+//! Pas de `SetWindowSubclass` comctl32 : sans manifeste
+//! Common-Controls v6, son import direct empêche
+//! l'exécutable de démarrer (`STATUS_ENTRYPOINT_NOT_
+//! FOUND` prouvé sur le PC de Redouane le 20 déc.).
 //! Le message `TaskbarButtonCreated` (redémarrage de
 //! l'Explorateur) arme une ré-ajout complet des
 //! boutons et de la progression au cycle suivant.
@@ -569,8 +574,6 @@ mod win {
     const TBPF_PAUSED: u32 = 0x8;
 
     const WM_COMMAND: u32 = 0x0111;
-    /// Id de sous-classe propre à Pandia (« PAND »).
-    const SUBCLASS_ID: usize = 0x5041_4E44;
 
     #[cfg_attr(target_env = "msvc", link(name = "ole32", kind = "raw-dylib"))]
     #[cfg_attr(not(target_env = "msvc"), link(name = "ole32"))]
@@ -586,36 +589,19 @@ mod win {
         ) -> HResult;
     }
 
-    type SubclassProc = unsafe extern "system" fn(
+    type WndProc = unsafe extern "system" fn(
         hwnd: isize,
         msg: u32,
         wparam: usize,
         lparam: isize,
-        subclass_id: usize,
-        ref_data: usize,
     ) -> isize;
 
-    #[cfg_attr(target_env = "msvc", link(name = "comctl32", kind = "raw-dylib"))]
-    #[cfg_attr(not(target_env = "msvc"), link(name = "comctl32"))]
-    extern "system" {
-        fn SetWindowSubclass(
-            hwnd: isize,
-            proc_: SubclassProc,
-            subclass_id: usize,
-            ref_data: usize,
-        ) -> i32;
-        fn RemoveWindowSubclass(
-            hwnd: isize,
-            proc_: SubclassProc,
-            subclass_id: usize,
-        ) -> i32;
-        fn DefSubclassProc(
-            hwnd: isize,
-            msg: u32,
-            wparam: usize,
-            lparam: isize,
-        ) -> isize;
-    }
+    /// `GWLP_WNDPROC` (winuser.h).
+    const GWLP_WNDPROC: i32 = -4;
+    /// Procédure winit d'origine, chaînée pour tout
+    /// message non consommé. Thread interface seul.
+    static ORIGINAL_WNDPROC: std::sync::atomic::AtomicIsize =
+        std::sync::atomic::AtomicIsize::new(0);
 
     #[cfg_attr(target_env = "msvc", link(name = "user32", kind = "raw-dylib"))]
     #[cfg_attr(not(target_env = "msvc"), link(name = "user32"))]
@@ -642,6 +628,55 @@ mod win {
         ) -> isize;
         fn DeleteObject(object: isize) -> i32;
         fn GetDpiForWindow(hwnd: isize) -> u32;
+        #[cfg(target_pointer_width = "64")]
+        fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
+        #[cfg(target_pointer_width = "64")]
+        fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
+        #[cfg(not(target_pointer_width = "64"))]
+        fn SetWindowLongW(hwnd: isize, index: i32, value: i32) -> i32;
+        #[cfg(not(target_pointer_width = "64"))]
+        fn GetWindowLongW(hwnd: isize, index: i32) -> i32;
+        fn CallWindowProcW(
+            proc_: isize,
+            hwnd: isize,
+            msg: u32,
+            wparam: usize,
+            lparam: isize,
+        ) -> isize;
+    }
+
+    #[cfg_attr(target_env = "msvc", link(name = "kernel32", kind = "raw-dylib"))]
+    #[cfg_attr(not(target_env = "msvc"), link(name = "kernel32"))]
+    extern "system" {
+        fn SetLastError(code: u32);
+        fn GetLastError() -> u32;
+    }
+
+    /// Pose notre WndProc, rend l'ancienne (0 = échec).
+    unsafe fn set_wndproc(hwnd: isize, proc_: WndProc) -> isize {
+        #[cfg(target_pointer_width = "64")]
+        {
+            unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc_ as isize) }
+        }
+        #[cfg(not(target_pointer_width = "64"))]
+        {
+            unsafe {
+                SetWindowLongW(hwnd, GWLP_WNDPROC, proc_ as usize as i32)
+                    as isize
+            }
+        }
+    }
+
+    /// WndProc actuellement posée sur la fenêtre.
+    unsafe fn get_wndproc(hwnd: isize) -> isize {
+        #[cfg(target_pointer_width = "64")]
+        {
+            unsafe { GetWindowLongPtrW(hwnd, GWLP_WNDPROC) }
+        }
+        #[cfg(not(target_pointer_width = "64"))]
+        {
+            unsafe { GetWindowLongW(hwnd, GWLP_WNDPROC) as isize }
+        }
     }
 
     #[repr(C)]
@@ -696,8 +731,6 @@ mod win {
         msg: u32,
         wparam: usize,
         lparam: isize,
-        _subclass_id: usize,
-        _ref_data: usize,
     ) -> isize {
         if msg == WM_COMMAND {
             if let Some(button) = decode_command(wparam) {
@@ -717,8 +750,13 @@ mod win {
             EXPLORER_RESTARTED.store(true, Ordering::Relaxed);
         }
         // Sûr : paramètres reçus de Windows, transmis
-        // tels quels au maillon suivant (winit).
-        unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+        // tels quels à la procédure d'origine (winit).
+        let original = ORIGINAL_WNDPROC.load(Ordering::Relaxed);
+        if original != 0 {
+            unsafe { CallWindowProcW(original, hwnd, msg, wparam, lparam) }
+        } else {
+            0
+        }
     }
 
     pub struct Inner {
@@ -876,16 +914,7 @@ mod win {
             }
             if self.hwnd != 0 && self.hwnd != hwnd {
                 if self.subclassed {
-                    // Sûr : ancienne fenêtre, retrait de
-                    // notre seule sous-classe ; échec
-                    // silencieux si elle est déjà détruite.
-                    unsafe {
-                        RemoveWindowSubclass(
-                            self.hwnd,
-                            subclass_proc,
-                            SUBCLASS_ID,
-                        )
-                    };
+                    self.remove_subclass(self.hwnd);
                 }
                 self.buttons_added = false;
                 self.last_buttons = None;
@@ -905,13 +934,26 @@ mod win {
                     TASKBAR_CREATED_MSG.store(msg, Ordering::Relaxed);
                 }
             }
-            // Sûr : notre procédure, id propre, aucun
-            // ref-data ; winit garde tous ses messages
-            // via DefSubclassProc.
-            let ok = unsafe {
-                SetWindowSubclass(hwnd, subclass_proc, SUBCLASS_ID, 0)
-            };
-            self.subclassed = ok != 0;
+            // Sûr : notre procédure remplace celle de
+            // winit, gardée et chaînée pour tout message
+            // non consommé. Déjà posée (réessai) : ne pas
+            // nous chaîner à nous-mêmes.
+            let current = unsafe { get_wndproc(hwnd) };
+            if current == subclass_proc as isize {
+                self.subclassed = true;
+                return;
+            }
+            // SetWindowLongPtrW rend 0 en échec comme
+            // pour une ancienne valeur nulle : erreur
+            // remise à zéro avant, relue après (doc
+            // Microsoft), échec seulement si elle parle.
+            unsafe { SetLastError(0) };
+            let previous = unsafe { set_wndproc(hwnd, subclass_proc) };
+            let error = unsafe { GetLastError() };
+            if previous != 0 {
+                ORIGINAL_WNDPROC.store(previous, Ordering::Relaxed);
+            }
+            self.subclassed = previous != 0 && error == 0;
             if !self.subclassed && !self.subclass_noted {
                 // Réessai à chaque cycle (fenêtre pas
                 // encore prête), journal une seule fois.
@@ -920,6 +962,30 @@ mod win {
                     "[pandia-neuf] boutons barre des taches : sous-classe refusee, clics inertes"
                 );
             }
+        }
+
+        /// Retire notre WndProc si elle est encore au
+        /// sommet de la chaîne : restauration de
+        /// l'originale. Si une autre sous-classe s'est
+        /// posée après nous, la retirer casserait sa
+        /// chaîne : on laisse la nôtre, canal vidé à la
+        /// sortie, clics inertes, fenêtre en fermeture.
+        fn remove_subclass(&mut self, hwnd: isize) {
+            // Sûr : lecture/écriture WndProc de notre
+            // fenêtre principale, thread interface.
+            unsafe {
+                if get_wndproc(hwnd) == subclass_proc as isize {
+                    let original =
+                        ORIGINAL_WNDPROC.load(Ordering::Relaxed);
+                    if original != 0 {
+                        set_wndproc(hwnd, std::mem::transmute::<
+                            isize,
+                            WndProc,
+                        >(original));
+                    }
+                }
+            }
+            self.subclassed = false;
         }
 
         /// HICON du glyphe dans la couleur demandée,
@@ -1122,17 +1188,9 @@ mod win {
                 };
             }
             if self.subclassed && self.hwnd != 0 {
-                // Sûr : retrait de notre seule
-                // sous-classe ; fenêtre déjà détruite =
-                // échec silencieux sans conséquence.
-                unsafe {
-                    RemoveWindowSubclass(
-                        self.hwnd,
-                        subclass_proc,
-                        SUBCLASS_ID,
-                    )
-                };
-                self.subclassed = false;
+                // Fenêtre déjà détruite : lecture rend 0,
+                // aucun retrait, sans conséquence.
+                self.remove_subclass(self.hwnd);
             }
             if let Ok(mut slot) = CLICK_SENDER.lock() {
                 *slot = None;

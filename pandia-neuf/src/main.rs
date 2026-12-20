@@ -178,6 +178,23 @@ static PROBE_OUTPUT: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
 fn probe_println(line: &str) {
+    // Trace fichier systématique : en session SSH sans
+    // console, un processus GUI n'a aucun handle de
+    // sortie hérité ni console parente à rattacher, la
+    // sonde serait muette (prouvé chez Redouane le
+    // 20 déc. 2026). Le fichier reste lisible en support.
+    {
+        use std::io::Write;
+        let dir = Settings::data_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("pandia-perf-probe.txt"))
+        {
+            let _ = writeln!(f, "{line}");
+        }
+    }
     #[cfg(windows)]
     {
         let handle = PROBE_OUTPUT.load(Ordering::Acquire);
@@ -5302,6 +5319,8 @@ fn parse_perf_probe(args: &[String]) -> Option<Result<(u64, String), String>> {
 }
 
 fn run_perf_probe(seconds: u64, path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let _ = std::fs::remove_file(
+        Settings::data_dir().join("pandia-perf-probe.txt"));
     let mut mpv = Mpv::new_with_overrides(&[("vo", "null"), ("ao", "null")])
         .map_err(|e| format!("sonde : libmpv indisponible ({e})"))?;
     if !mpv.refused_options.is_empty() {

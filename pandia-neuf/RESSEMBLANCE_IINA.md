@@ -1256,3 +1256,17 @@ lecture :
   total ≈ 80,5, annoncé **≈ 80 %**. Distribuable
   suivi séparément : environ 69 %, inchangé
   (morceau ressemblance).
+- 20 déc. 2026, sous-titres associés/ajouter/mauvais
+  sous-titre du menu playlist local (dernière limite
+  nommée du cahier §6 fermée ; dossier réseau non
+  scanné, ajout manuel possible, preuve écran
+  absente) : **≈ 80 %**, arrondi prudent inchangé.
+  Recalcul sans gonfler, catégories précédentes
+  (visuel 72, menus 88,75, fonctions 95,375,
+  animations 85, sidebars/réglages 80, musique/mini
+  75, lancement 58 ; total ≈ 80,5) : gains pleins
+  estimés menus +0,5 et sidebars/réglages +0,5, non
+  prouvé PC comptés à moitié, soit menus 89 et
+  sidebars/réglages 80,25, total ≈ 80,6, annoncé
+  **≈ 80 %**. Distribuable suivi séparément : environ
+  69 %, inchangé (morceau ressemblance).

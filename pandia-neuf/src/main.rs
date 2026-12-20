@@ -3541,6 +3541,147 @@ fn add_subtitle_files(
     added
 }
 
+/// Retire le choix mémorisé d'un emplacement (retour au
+/// comportement par défaut, pas « aucune piste ») :
+/// même relecture disque que `save_track_choice`, pour
+/// ne pas écraser les choix d'une autre fenêtre.
+/// `true` si un choix existait.
+fn clear_track_choice(
+    store: &Rc<RefCell<TrackChoices>>,
+    path: &str,
+    kind: TrackKind,
+) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    let mut fresh = TrackChoices::load_from(&TrackChoices::file());
+    let existed = fresh.clear_slot(path, kind);
+    let snapshot = {
+        let mut s = store.borrow_mut();
+        *s = fresh;
+        s.clone()
+    };
+    if existed {
+        if let Err(e) = snapshot.save_to(&TrackChoices::file()) {
+            eprintln!("[pandia-neuf] retrait de choix non sauvegardé : {e}");
+        }
+    }
+    existed
+}
+
+/// État sous-titres d'une ligne playlist, capturé à
+/// l'ouverture du menu contextuel (scan du dossier une
+/// seule fois, porté par la cible ; le refresh du menu
+/// réutilise cette capture, jamais de re-scan). Flux,
+/// audio seul, non-vidéo, réseau (UNC ou lettre mappée)
+/// et absent sont grisés avec raison, sans aucun scan :
+/// seul un dossier local de vidéo lisible est scanné,
+/// borné (`launch::scan_associated_subtitles`).
+/// Blocage sous-titres d'une ligne, sans aucun scan
+/// (partagé capture à l'ouverture / revérification au
+/// dispatch de l'ajout manuel).
+fn subtitle_block_of(
+    path: &str,
+    missing: bool,
+) -> Option<pandia_neuf::context_menu::SubtitleBlock> {
+    use pandia_neuf::context_menu::SubtitleBlock;
+    let p = std::path::Path::new(path);
+    if pandia_neuf::launch::is_stream_url(path) {
+        Some(SubtitleBlock::Stream)
+    } else if pandia_neuf::launch::is_audio_path(p) {
+        Some(SubtitleBlock::AudioOnly)
+    } else if !pandia_neuf::launch::is_media_path(p) {
+        Some(SubtitleBlock::NotVideo)
+    } else if pandia_neuf::launch::is_network_path(path, drive_is_remote) {
+        Some(SubtitleBlock::Network)
+    } else if missing {
+        Some(SubtitleBlock::Missing)
+    } else {
+        None
+    }
+}
+
+fn capture_row_subtitles(
+    path: &str,
+    missing: bool,
+) -> pandia_neuf::context_menu::RowSubtitles {
+    use pandia_neuf::context_menu::{RowSubtitles, SubtitleBlock};
+    // Association mémorisée relue sur disque : une autre
+    // fenêtre a pu la poser entre-temps.
+    let memorized = TrackChoices::load_from(&TrackChoices::file())
+        .saved_external(path, TrackKind::Subtitle);
+    let p = std::path::Path::new(path);
+    let block = subtitle_block_of(path, missing);
+    if let Some(block) = block {
+        return RowSubtitles {
+            associated: Vec::new(),
+            memorized,
+            block: Some(block),
+            truncated: false,
+        };
+    }
+    let (associated, truncated) =
+        pandia_neuf::launch::scan_associated_subtitles(p);
+    RowSubtitles {
+        block: associated.is_empty().then_some(SubtitleBlock::NoneFound),
+        associated,
+        memorized,
+        truncated,
+    }
+}
+
+/// Associe un fichier de sous-titres à un film de la
+/// playlist (menu contextuel §6) : film en cours =
+/// ajout + sélection immédiats par le flux existant
+/// (dédoublonné, choix mémorisé) ; autre film =
+/// association en attente mémorisée pour CE film, sans
+/// interrompre la lecture, appliquée à sa lecture par
+/// `apply_track_choices` (externe ré-ajouté). Rend la
+/// notice à afficher, honnête dans les deux cas.
+fn associate_row_subtitle(
+    player: &Rc<RefCell<Option<Mpv>>>,
+    store: &Rc<RefCell<TrackChoices>>,
+    is_current: bool,
+    film_path: &str,
+    subtitle: &str,
+    lang_en: bool,
+) -> String {
+    let name = std::path::Path::new(subtitle)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| subtitle.to_string());
+    if is_current {
+        if let Some(m) = player.borrow().as_ref() {
+            if add_subtitle_files(
+                m, store, film_path, &[subtitle.to_string()]) > 0
+            {
+                return if lang_en {
+                    format!("Subtitles added: {name}")
+                } else {
+                    format!("Sous-titres ajoutés : {name}")
+                };
+            }
+            return if lang_en {
+                format!("Subtitle file refused: {name}")
+            } else {
+                format!("Fichier de sous-titres refusé : {name}")
+            };
+        }
+    }
+    save_track_choice(
+        store,
+        film_path,
+        TrackKind::Subtitle,
+        Some(SavedTrack::pending_external(subtitle)),
+    );
+    if lang_en {
+        format!("Subtitles linked to this film: {name} (used when it plays)")
+    } else {
+        format!(
+            "Sous-titre associé à ce film : {name} (utilisé à sa lecture)")
+    }
+}
+
 /// Une option mpv avancée explicite `alang=…`/`slang=…`
 /// gagne sur le panneau (elle est émise après dans mpv).
 fn advanced_language_override(options: &str, key: &str) -> Option<Vec<String>> {
@@ -4942,6 +5083,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     is_stream,
                                     play_next_selected,
                                     browser_enabled,
+                                    &target.subtitles,
                                 )
                             });
                             if let Some(row) = row {
@@ -9224,12 +9366,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 playlist.borrow_mut().select_click(index, false, false);
                 refresh_panel();
             }
+            // Sous-titres de la ligne capturés ici, une
+            // seule fois (scan local borné, jamais flux ni
+            // réseau) : le refresh du menu réutilise la
+            // capture, le dispatch la revérifie.
+            let subtitles = if kind
+                == pandia_neuf::context_menu::RowKind::Playlist
+            {
+                let missing = playlist.borrow().items()
+                    .get(index)
+                    .is_some_and(|item| item.missing);
+                capture_row_subtitles(&identity, missing)
+            } else {
+                pandia_neuf::context_menu::RowSubtitles::default()
+            };
             *row_target.borrow_mut() =
                 Some(pandia_neuf::context_menu::RowTarget {
                     kind,
                     index,
                     identity,
                     snapshot,
+                    subtitles,
                 });
             context_anchor.set(Some((x, y)));
             app.invoke_menu_family(
@@ -9613,6 +9770,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         is_stream,
                         play_next_selected,
                         browser_enabled,
+                        &target.subtitles,
                     )
                 });
                 let Some(row) = row else {
@@ -11625,6 +11783,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_row_map = history_row_map.clone();
         let pending_delete = pending_delete.clone();
         let delete_confirm = delete_confirm.clone();
+        let player_row = player.clone();
+        let track_store_row = track_store.clone();
+        let current_path_row = current_path.clone();
+        let state_row = state.clone();
+        let prefs_row = prefs.clone();
         Rc::new(move |id: &str| {
             use pandia_neuf::context_menu::{RowAction, RowKind};
             let Some(action) = RowAction::parse(id) else {
@@ -11848,6 +12011,204 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             "Copier l’adresse : flux seulement".into()),
                     }
                 }
+                (RowKind::Playlist, RowAction::AssociatedSubtitle(n)) => {
+                    // Associé capturé à l'ouverture, revérifié
+                    // ici : rang dans la capture, fichier
+                    // encore présent, association réelle au
+                    // film de la ligne (empreinte de liste
+                    // déjà revérifiée plus haut).
+                    let film = row_path.clone().unwrap_or_default();
+                    let subtitle = target.subtitles.associated
+                        .get(n).cloned();
+                    let valid = subtitle.as_deref().is_some_and(|sub| {
+                        std::path::Path::new(sub).is_file()
+                            && pandia_neuf::launch::is_associated_subtitle_name(
+                                std::path::Path::new(&film)
+                                    .file_name()
+                                    .map(|f| f.to_string_lossy())
+                                    .as_deref()
+                                    .unwrap_or(""),
+                                std::path::Path::new(sub)
+                                    .file_name()
+                                    .map(|f| f.to_string_lossy())
+                                    .as_deref()
+                                    .unwrap_or(""),
+                            )
+                    });
+                    match subtitle {
+                        Some(sub) if valid => {
+                            let is_current = state_row.borrow().has_media
+                                && current_path_row.borrow()
+                                    .replace('\\', "/")
+                                    .eq_ignore_ascii_case(
+                                        &film.replace('\\', "/"));
+                            app.set_notice(associate_row_subtitle(
+                                &player_row, &track_store_row,
+                                is_current, &film, &sub,
+                                app.get_lang_en()).into());
+                        }
+                        _ => app.set_notice(
+                            "Sous-titre associé introuvable : rouvre le menu de la ligne"
+                                .into()),
+                    }
+                }
+                (RowKind::Playlist, RowAction::AddSubtitle) => {
+                    // Dialogue fichiers (mêmes extensions que
+                    // Sous-titres > Ajouter), dossier du film
+                    // si local ; revérifié : vidéo lisible,
+                    // jamais flux/absent/audio.
+                    let film = row_path.clone().unwrap_or_default();
+                    let missing = playlist.borrow().items()
+                        .get(target.index)
+                        .is_some_and(|item| item.missing);
+                    let can_add = subtitle_block_of(&film, missing)
+                        .is_none_or(|block| block.can_add());
+                    if !can_add {
+                        app.set_notice(
+                            "Ajout de sous-titres impossible pour cette ligne (flux, fichier absent ou audio seul)"
+                                .into());
+                    } else {
+                        let mut dialog = rfd::FileDialog::new()
+                            .add_filter("Sous-titres",
+                                pandia_neuf::launch::SUBTITLE_EXTENSIONS);
+                        if !pandia_neuf::launch::is_network_path(
+                            &film, drive_is_remote)
+                        {
+                            if let Some(dir) =
+                                std::path::Path::new(&film).parent()
+                            {
+                                dialog = dialog.set_directory(dir);
+                            }
+                        }
+                        if let Some(chosen) = dialog.pick_file() {
+                            let sub = chosen.to_string_lossy()
+                                .into_owned();
+                            if !pandia_neuf::launch::is_subtitle_path(
+                                &chosen)
+                            {
+                                app.set_notice(
+                                    "Fichier de sous-titres refusé : extension non prise en charge"
+                                        .into());
+                            } else {
+                                let is_current =
+                                    state_row.borrow().has_media
+                                        && current_path_row.borrow()
+                                            .replace('\\', "/")
+                                            .eq_ignore_ascii_case(
+                                                &film.replace('\\', "/"));
+                                app.set_notice(associate_row_subtitle(
+                                    &player_row, &track_store_row,
+                                    is_current, &film, &sub,
+                                    app.get_lang_en()).into());
+                            }
+                        }
+                    }
+                }
+                (RowKind::Playlist, RowAction::RemoveSubtitle) => {
+                    // Mauvais sous-titre : retire l'association
+                    // mémorisée (aucun fichier supprimé),
+                    // retour au comportement par défaut. Film
+                    // en cours avec cette piste externe
+                    // sélectionnée : re-décision immédiate
+                    // (langue préférée, sinon piste par
+                    // défaut du fichier, sinon aucune).
+                    let film = row_path.clone().unwrap_or_default();
+                    let memorized = TrackChoices::load_from(
+                        &TrackChoices::file())
+                        .saved_external(&film, TrackKind::Subtitle);
+                    match memorized {
+                        None => app.set_notice(
+                            "Aucune association de sous-titres à retirer pour ce film"
+                                .into()),
+                        Some(external) => {
+                            clear_track_choice(
+                                &track_store_row, &film,
+                                TrackKind::Subtitle);
+                            let is_current =
+                                state_row.borrow().has_media
+                                    && current_path_row.borrow()
+                                        .replace('\\', "/")
+                                        .eq_ignore_ascii_case(
+                                            &film.replace('\\', "/"));
+                            let mut reselected = false;
+                            if is_current {
+                                if let Some(m) =
+                                    player_row.borrow().as_ref()
+                                {
+                                    let available =
+                                        read_available_tracks(
+                                            m, TrackKind::Subtitle);
+                                    let selected = m.get_string("sid")
+                                        .and_then(|v| {
+                                            v.parse::<i64>().ok()
+                                        });
+                                    let concerned = available.iter()
+                                        .any(|t| Some(t.id) == selected
+                                            && t.external_filename
+                                                .as_deref()
+                                                .is_some_and(|e| {
+                                                    e.replace('\\', "/")
+                                                        .eq_ignore_ascii_case(
+                                                            &external
+                                                                .replace(
+                                                                    '\\',
+                                                                    "/"))
+                                                }));
+                                    if concerned {
+                                        let sub_pref = {
+                                            let pr = prefs_row.borrow();
+                                            let advanced = pref_text(
+                                                &pr,
+                                                "advanced.mpv_options");
+                                            advanced_language_override(
+                                                &advanced, "slang")
+                                                .unwrap_or_else(|| {
+                                                    preferred_languages(
+                                                        &pref_text(
+                                                            &pr,
+                                                            "subtitles.preferred_languages"))
+                                                })
+                                        };
+                                        let decision =
+                                            pandia_neuf::tracks::decide(
+                                                &None, &sub_pref,
+                                                &available)
+                                            .and_then(|choice| choice)
+                                            .or_else(|| available.iter()
+                                                .find(|t| t.is_default
+                                                    && t.external_filename
+                                                        .is_none())
+                                                .map(|t| t.id));
+                                        let value = decision
+                                            .map(|id| id.to_string())
+                                            .unwrap_or_else(
+                                                || "no".into());
+                                        reselected = m.command(
+                                            &["set", "sid", &value])
+                                            >= 0;
+                                    }
+                                }
+                            }
+                            app.set_notice(if app.get_lang_en() {
+                                if reselected {
+                                    "Subtitle link removed: back to the default subtitle".into()
+                                } else {
+                                    "Subtitle link removed for this film (no file deleted)".into()
+                                }
+                            } else if reselected {
+                                "Association retirée : retour au sous-titre par défaut".into()
+                            } else {
+                                "Association de sous-titres retirée pour ce film (aucun fichier supprimé)".into()
+                            });
+                        }
+                    }
+                }
+                // Parent de cascade : jamais dispatché
+                // (menu_nav ouvre le sous-menu) ; un id
+                // incohérent est refusé dit.
+                (_, RowAction::SubtitlesParent) => app.set_notice(
+                    "Sous-titres associés indisponibles pour cette ligne : voir la raison dans le menu"
+                        .into()),
                 // Monter/Descendre, sélection et copier
                 // l'adresse n'existent pas dans
                 // l'historique : son menu ne les propose
@@ -13758,6 +14119,19 @@ mod tests {
             "(_, RowAction::Trash)",
             "pandia_neuf::launch::is_stream_url",
             "pandia_neuf::trash::history_trash_enabled(path)",
+            // Sous-titres associés/ajouter/mauvais (§6) :
+            // capture unique à l'ouverture, dispatch
+            // courant par le flux existant, non-courant en
+            // association en attente, retrait sans
+            // suppression de fichier.
+            concat!("capture_row_", "subtitles(&identity, missing)"),
+            "RowAction::AssociatedSubtitle(n)",
+            "RowAction::AddSubtitle",
+            "RowAction::RemoveSubtitle",
+            "associate_row_subtitle(",
+            "SavedTrack::pending_external(subtitle)",
+            "clear_track_choice(",
+            "pandia_neuf::launch::SUBTITLE_EXTENSIONS",
         ] {
             assert!(main.contains(requis),
                     "branchement menu playlist absent : {requis}");
@@ -13773,5 +14147,12 @@ mod tests {
             "nature de ligne aux deux compositions");
         assert_eq!(main.matches(concat!("browser_ena", "bled,\n")).count(), 2,
             "navigateur passé aux deux compositions");
+        // État sous-titres capturé passé aux deux
+        // compositions (ouverture + refresh), scan une
+        // seule fois à l'ouverture.
+        assert_eq!(main.matches(concat!("&target.", "subtitles,")).count(), 2,
+            "sous-titres capturés aux deux compositions");
+        assert_eq!(main.matches(concat!("capture_row_", "subtitles(&identity")).count(), 1,
+            "scan des associés à l'ouverture seulement");
     }
 }

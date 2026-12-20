@@ -87,6 +87,35 @@ impl SavedTrack {
         Some(saved)
     }
 
+    /// Association en attente (menu playlist, film pas en
+    /// cours) : seul le fichier externe est connu, ni
+    /// langue ni titre — donc [`resolve_saved`] ne peut
+    /// jamais la confondre avec une piste interne, même
+    /// si le fichier externe a disparu (repli langues
+    /// préférées, jamais une mauvaise piste). L'id
+    /// factice `i64::MAX` est hors de portée des ids
+    /// libmpv réels (petits entiers positifs) et survit
+    /// à la sérialisation (`id > 0` exigé à la relecture) ;
+    /// à la lecture du film, l'externe mémorisé est
+    /// ré-ajouté puis retrouvé par son chemin
+    /// (`apply_track_choices` côté main.rs).
+    pub fn pending_external(external_filename: &str) -> SavedTrack {
+        SavedTrack {
+            id: i64::MAX,
+            ordinal: 0,
+            lang_rank: 0,
+            lang: None,
+            title: None,
+            external_filename: clean_opt(Some(external_filename)),
+        }
+    }
+
+    /// Cette piste mémorisée est-elle une association en
+    /// attente (jamais encore lue dans le film) ?
+    pub fn is_pending_external(&self) -> bool {
+        self.id == i64::MAX && self.external_filename.is_some()
+    }
+
     pub fn from_available(ordinal: usize, track: &AvailableTrack) -> SavedTrack {
         SavedTrack {
             id: track.id,
@@ -276,6 +305,45 @@ impl TrackChoices {
         self.entries.retain(|(p, _)| p != path);
         self.entries.insert(0, (path.to_string(), choices));
         self.entries.truncate(MAX_TRACK_FILES);
+    }
+
+    /// Retire le choix d'un emplacement (retour au
+    /// comportement par défaut : langues préférées puis
+    /// défaut du fichier), sans le confondre avec
+    /// « aucune piste » explicite (`Some(None)`), qui
+    /// reste un choix. Entrée devenue vide supprimée.
+    /// `true` si un choix existait.
+    pub fn clear_slot(&mut self, path: &str, kind: TrackKind) -> bool {
+        let key = normalize_key(path);
+        let Some(pos) = self.entries.iter().position(|(p, _)| *p == key)
+        else {
+            return false;
+        };
+        if self.entries[pos].1.slot(kind).is_none() {
+            return false;
+        }
+        *self.entries[pos].1.slot_mut(kind) = None;
+        if self.entries[pos].1.is_empty() {
+            self.entries.remove(pos);
+        }
+        true
+    }
+
+    /// Fichier externe mémorisé pour un emplacement
+    /// (association playlist, coche du menu, « mauvais
+    /// sous-titre »), `None` si le choix est interne,
+    /// « aucune » ou jamais fait.
+    pub fn saved_external(
+        &self,
+        path: &str,
+        kind: TrackKind,
+    ) -> Option<String> {
+        self.get(path)?
+            .slot(kind)
+            .as_ref()?
+            .as_ref()?
+            .external_filename
+            .clone()
     }
 
     fn serialize(&self) -> String {
@@ -778,6 +846,71 @@ mod tests {
             "clé Windows normalisée casse/barres"
         );
         assert_eq!(store.get("D:\\ok.mkv").unwrap().subtitle, Some(None));
+    }
+
+    #[test]
+    fn association_en_attente_ne_resout_jamais_une_piste_interne() {
+        // Film pas en cours : seul le fichier externe est
+        // mémorisé. Avant ré-ajout, aucune piste interne
+        // ne doit être sélectionnée par repli (langue,
+        // titre, id factice), et la décision retombe sur
+        // les langues préférées.
+        let saved: TrackSlot = Some(Some(
+            SavedTrack::pending_external(r"D:\films\film.fr.srt")));
+        let internes = vec![
+            track(1, Some("fra"), Some("film.fr.srt")),
+            track(2, Some("eng"), None),
+        ];
+        assert_eq!(resolve_saved(&saved, &internes), None);
+        assert_eq!(
+            decide(&saved, &["en".into()], &internes),
+            Some(Some(2)),
+            "repli préférée, jamais la piste interne homonyme");
+        // Externe ré-ajouté à la lecture : retrouvé par
+        // chemin, casse/barres libres.
+        let mut ext = track(3, None, None);
+        ext.external_filename = Some("d:/films/FILM.FR.SRT".into());
+        let avec = vec![internes[0].clone(), ext];
+        assert_eq!(resolve_saved(&saved, &avec), Some(Some(3)));
+        // Aller-retour disque de l'id factice.
+        let mut store = TrackChoices::default();
+        store.set(r"D:\films\film.mkv", TrackKind::Subtitle,
+            Some(SavedTrack::pending_external(r"D:\films\film.fr.srt")));
+        let relu = TrackChoices::parse(&store.serialize());
+        assert_eq!(relu, store);
+        assert!(relu.get(r"D:\films\film.mkv").unwrap()
+            .subtitle.as_ref().unwrap().as_ref().unwrap()
+            .is_pending_external());
+        assert_eq!(
+            relu.saved_external(r"d:/films/FILM.mkv", TrackKind::Subtitle)
+                .as_deref(),
+            Some(r"D:\films\film.fr.srt"));
+    }
+
+    #[test]
+    fn retrait_association_retour_au_defaut() {
+        let mut store = TrackChoices::default();
+        store.set(r"D:\film.mkv", TrackKind::Subtitle,
+            Some(SavedTrack::pending_external(r"D:\film.fr.srt")));
+        store.set(r"D:\film.mkv", TrackKind::Audio, None);
+        // Retrait : emplacement jamais choisi (défaut),
+        // pas « aucune » explicite ; l'audio survit.
+        assert!(store.clear_slot(r"d:/FILM.mkv", TrackKind::Subtitle));
+        let choices = store.get(r"D:\film.mkv").unwrap();
+        assert_eq!(choices.subtitle, None);
+        assert_eq!(choices.audio, Some(None));
+        assert_eq!(
+            decide(&choices.subtitle, &["fr".into()],
+                &[track(1, Some("fra"), None)]),
+            Some(Some(1)),
+            "après retrait, la langue préférée reparle");
+        // Second retrait / fichier inconnu : rien, dit.
+        assert!(!store.clear_slot(r"D:\film.mkv", TrackKind::Subtitle));
+        assert!(!store.clear_slot(r"D:\absent.mkv", TrackKind::Subtitle));
+        // Dernier emplacement retiré : entrée supprimée.
+        assert!(store.clear_slot(r"D:\film.mkv", TrackKind::Audio));
+        assert!(store.get(r"D:\film.mkv").is_none());
+        assert!(store.is_empty());
     }
 
     #[test]

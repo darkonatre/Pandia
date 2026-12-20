@@ -118,6 +118,14 @@ static ENGINE_CONFIGURED: AtomicBool = AtomicBool::new(false);
 /// Vidéo du 20 déc. 2026 : fenêtre blanche figée au
 /// double-clic, aucun contenu peint, « Ne répond pas ».
 static FIRST_FRAME: AtomicBool = AtomicBool::new(false);
+/// Premier frame reellement presente (AfterRendering) :
+/// BeforeRendering precede le paint, il ne prouve aucun
+/// affichage. Les synchronisations systeme lourdes
+/// (barre des taches COM/sous-classe) et les utilitaires
+/// attendent ce drapeau, jamais le seul BeforeRendering
+/// (fenetre blanche figee du 20 dec. 2026, journal arrete
+/// apres Mpv::new OK sans aucun tick de 100 ms).
+static FIRST_PRESENTED: AtomicBool = AtomicBool::new(false);
 
 /// Journal de démarrage par étapes, réécrit à chaque
 /// lancement dans le dossier de données : en sous-système
@@ -6500,7 +6508,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::time::Duration::from_millis(100),
             move || {
                 if done.get()
-                    || !FIRST_FRAME.load(Ordering::Acquire)
+                    || !FIRST_PRESENTED.load(Ordering::Acquire)
                 {
                     return;
                 }
@@ -6795,7 +6803,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // canal d'événements (aucun polling libmpv) et met à
         // jour la ligne de mesures du prototype.
         let timer = slint::Timer::default();
+        let mut first_tick_logged = false;
         timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), move || {
+            if !first_tick_logged {
+                first_tick_logged = true;
+                startup_log("timer principal : premier tick");
+            }
             let Some(app) = weak.upgrade() else { return };
             // Arrivée du moteur différé : installation sur
             // le thread interface, une seule fois. Volume
@@ -8307,6 +8320,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 m.record_render((size.width, size.height), elapsed);
                             });
                         }
+                    }
+                }
+                RenderingState::AfterRendering => {
+                    if !FIRST_PRESENTED.swap(true, Ordering::AcqRel) {
+                        startup_log("premier AfterRendering");
                     }
                 }
                 RenderingState::RenderingTeardown => {
@@ -17483,11 +17501,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Option<std::sync::Arc<pandia_neuf::cover_art::CoverArt>>,
             )>,
         > = None;
+        let mut first_media_tick_logged = false;
+        let mut first_taskbar_sync_logged = false;
         let timer = Rc::new(slint::Timer::default());
         timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(50),
             move || {
+                if !first_media_tick_logged {
+                    first_media_tick_logged = true;
+                    startup_log("timer media : premier tick");
+                }
                 let Some(app) = weak.upgrade() else { return };
                 // État déjà emprunté (callback réentrant) :
                 // reporter ce cycle sans consommer le canal,
@@ -17621,12 +17645,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         glyph_rgb: taskbar_glyph_rgb,
                     };
                     drop(pl);
-                    // Jamais avant le premier affichage :
-                    // COM/sous-classe barre des tâches ne
-                    // doivent pas précéder le premier paint.
-                    if FIRST_FRAME.load(Ordering::Acquire) {
+                    // Jamais avant le premier frame
+                    // presente ni sans media : COM et
+                    // sous-classe barre des taches hors du
+                    // chemin critique de demarrage (accueil
+                    // sans media = aucun appel systeme).
+                    if has_media
+                        && FIRST_PRESENTED.load(Ordering::Acquire)
+                    {
+                        if !first_taskbar_sync_logged {
+                            startup_log("taskbar sync : debut");
+                        }
                         taskbar.borrow_mut().sync(
                             window_hwnd(&app), &snapshot);
+                        if !first_taskbar_sync_logged {
+                            first_taskbar_sync_logged = true;
+                            startup_log("taskbar sync : fin");
+                        }
                     }
                 }
                 // Clics des boutons d'aperçu : même
@@ -17724,7 +17759,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             lang_en: app.get_lang_en(),
                             glyph_rgb: taskbar_glyph_rgb,
                         };
-                        if FIRST_FRAME.load(Ordering::Acquire) {
+                        if first_taskbar_sync_logged
+                            && FIRST_PRESENTED.load(Ordering::Acquire)
+                        {
                             taskbar.borrow_mut().sync(
                                 window_hwnd(&app), &snapshot);
                         }
@@ -18013,6 +18050,12 @@ mod tests {
             "recents publies",
             "preferences appliquees",
             "touches media : debut",
+            "static FIRST_PRESENTED",
+            "premier AfterRendering",
+            "timer principal : premier tick",
+            "timer media : premier tick",
+            "taskbar sync : debut",
+            "taskbar sync : fin",
         ] {
             assert!(main.contains(requis), "garde démarrage disparue : {requis}");
         }
@@ -18026,6 +18069,12 @@ mod tests {
                 "is_network_path(&r.path, drive_is_remote)",
                 "\n                    || std::path::Path::new(&r.path).exists()")),
             "exists() réseau revenu au démarrage");
+        // Barre des taches hors chemin critique : aucun
+        // sync sans media ni avant frame presente.
+        assert!(main.contains(concat!(
+            "if has_media\n",
+            "                        && FIRST_PRESENTED.load(Ordering::Acquire)")),
+            "sync barre des taches revenu au demarrage sans media");
         let media = include_str!("media_keys.rs");
         assert!(media.contains("recv_timeout"),
             "attente touches média redevenue non bornée");

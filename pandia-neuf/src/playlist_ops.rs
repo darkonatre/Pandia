@@ -909,7 +909,7 @@ mod tests {
             ": root.playlist-mode && item.selected ? Palette.veil-18",
             "? Palette.veil-55 : Palette.accent-soft-40;",
             // Narrator : item-selected = sélection.
-            "accessible-item-selected: root.playlist-mode\n                                && item.selected;",
+            "accessible-item-selected: (root.playlist-mode\n                                    || root.history-mode)\n                                && item.selected;",
             // Ctrl/Maj+clic : sélection seule, pas panel-item.
             "root.playlist-select-click(i,",
             "callback playlist-select-click(int, bool, bool);",

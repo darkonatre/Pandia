@@ -442,6 +442,7 @@ pub const MENU_BRANCHEES: &[(&str, Option<&str>)] = &[
     ("lecture.image_precedente", None),
     ("lecture.image_suivante", None),
     ("lecture.panneau_chapitres", None),
+    ("lecture.panneau_historique", None),
     ("lecture.panneau_playlist", None),
     ("lecture.pause", Some("Espace")),
     ("lecture.reculer_5s", None),

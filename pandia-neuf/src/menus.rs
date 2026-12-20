@@ -34,6 +34,7 @@ pub enum Sidebar {
     None,
     Playlist,
     Chapters,
+    History,
     Video,
     Audio,
     Subtitles,
@@ -1129,6 +1130,16 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
                     ctx.current_chapter_index,
                     &ctx.chapter_labels,
                 )),
+            // Sidebar historique (panneau 3) : même liste
+            // groupée/recherchable que la fenêtre séparée
+            // Maj+Ctrl+H, en panneau latéral pendant le
+            // film comme à l'accueil, sélection clavier
+            // comprise. Sans média exigé, comme la fenêtre.
+            MenuItem::new(
+                "lecture.panneau_historique",
+                "Afficher le panneau de l’historique",
+            )
+            .checked(ctx.sidebar == Sidebar::History),
             MenuItem::separator("lecture.sep.8"),
             MenuItem::new("lecture.chapitre_suivant", "Chapitre suivant")
                 .shortcut("PageDown")

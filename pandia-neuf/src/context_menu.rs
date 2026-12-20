@@ -780,16 +780,22 @@ pub fn should_open_home_context(
 pub enum KeyboardContextTarget {
     Home(usize),
     Playlist(usize),
+    /// Ligne affichée de la sidebar historique (en-têtes
+    /// de groupe compris dans le compte) : le callback de
+    /// ligne la convertit en entrée réelle par sa carte,
+    /// comme le clic droit.
+    History(usize),
     Video,
 }
 
 /// Décision pure Maj+F10 / touche Menu. Priorité à la
 /// surface visible : récent sélectionné à l'accueil,
 /// sélection (ou élément courant) dans la sidebar playlist
-/// ouverte, puis vidéo panneau fermé seulement. Aucune
-/// modale ne doit être ouverte ; l'historique en sidebar
-/// n'a pas de sélection clavier, donc aucun menu plutôt
-/// qu'un menu vidéo qui suggérerait la mauvaise cible.
+/// ouverte, entrée sélectionnée dans la sidebar
+/// historique ouverte, puis vidéo panneau fermé seulement.
+/// Aucune modale ne doit être ouverte ; sidebar historique
+/// sans sélection = aucun menu plutôt qu'un menu vidéo
+/// qui suggérerait la mauvaise cible.
 #[allow(clippy::too_many_arguments)]
 pub fn keyboard_context_target(
     has_media: bool,
@@ -799,6 +805,7 @@ pub fn keyboard_context_target(
     home_selected: Option<usize>,
     playlist_selected: Option<usize>,
     playlist_current: Option<usize>,
+    history_selected_row: Option<usize>,
 ) -> Option<KeyboardContextTarget> {
     if modal_open {
         return None;
@@ -810,6 +817,10 @@ pub fn keyboard_context_target(
         return playlist_selected
             .or(playlist_current)
             .map(KeyboardContextTarget::Playlist);
+    }
+    if panel == 3 {
+        return history_selected_row
+            .map(KeyboardContextTarget::History);
     }
     if panel != 0 {
         return None;
@@ -843,6 +854,16 @@ pub fn keyboard_context_anchor(
             let side_w = sane(sidebar_w, 360.0).min(w * 0.9);
             let x = if sidebar_left { 48.0 } else { w - side_w + 48.0 };
             (clamp(x, w), clamp(128.0 + index as f32 * 36.0, h))
+        }
+        KeyboardContextTarget::History(row) => {
+            // Même sidebar, recherche et basculeur de
+            // groupes en plus au-dessus des lignes :
+            // ancre approximative décalée d'autant, bornée
+            // comme les autres (la ligne exacte peut être
+            // défilée, le menu reste dans la fenêtre).
+            let side_w = sane(sidebar_w, 360.0).min(w * 0.9);
+            let x = if sidebar_left { 48.0 } else { w - side_w + 48.0 };
+            (clamp(x, w), clamp(192.0 + row as f32 * 36.0, h))
         }
         KeyboardContextTarget::Video => (clamp(w / 2.0, w), clamp(h / 2.0, h)),
     }
@@ -2211,34 +2232,65 @@ mod tests {
         // Maj+F10 / touche Menu : ligne sélectionnée
         // d'abord, vidéo ensuite, modale = rien.
         assert_eq!(
-            keyboard_context_target(false, 0, 0, false, Some(2), None, None),
+            keyboard_context_target(
+                false, 0, 0, false, Some(2), None, None, None),
             Some(KeyboardContextTarget::Home(2)));
         assert_eq!(
-            keyboard_context_target(false, 0, 0, false, None, None, None),
+            keyboard_context_target(
+                false, 0, 0, false, None, None, None, None),
             None);
         assert_eq!(
-            keyboard_context_target(true, 1, 0, false, None, Some(3), Some(1)),
+            keyboard_context_target(
+                true, 1, 0, false, None, Some(3), Some(1), None),
             Some(KeyboardContextTarget::Playlist(3)));
         assert_eq!(
-            keyboard_context_target(true, 1, 0, false, None, None, Some(1)),
+            keyboard_context_target(
+                true, 1, 0, false, None, None, Some(1), None),
             Some(KeyboardContextTarget::Playlist(1)));
-        // Historique sidebar sans sélection clavier :
-        // aucun menu, jamais le menu vidéo à la place.
+        // Historique sidebar : l'entrée sélectionnée
+        // (ligne affichée) ouvre son menu, avec ou sans
+        // média ; sans sélection, aucun menu, jamais le
+        // menu vidéo à la place. Une sélection playlist
+        // périmée ne fuit pas dans l'historique.
         assert_eq!(
-            keyboard_context_target(true, 3, 0, false, None, Some(3), None),
+            keyboard_context_target(
+                true, 3, 0, false, None, Some(3), None, Some(4)),
+            Some(KeyboardContextTarget::History(4)));
+        assert_eq!(
+            keyboard_context_target(
+                false, 3, 0, false, Some(2), None, None, Some(1)),
+            Some(KeyboardContextTarget::History(1)));
+        assert_eq!(
+            keyboard_context_target(
+                true, 3, 0, false, None, Some(3), None, None),
             None);
         assert_eq!(
-            keyboard_context_target(true, 1, 0, false, None, None, None),
+            keyboard_context_target(
+                true, 3, 0, true, None, None, None, Some(1)),
             None);
         assert_eq!(
-            keyboard_context_target(true, 0, 0, false, None, None, None),
+            keyboard_context_target(
+                true, 1, 0, false, None, None, None, Some(1)),
+            None);
+        assert_eq!(
+            keyboard_context_target(
+                true, 0, 0, false, None, None, None, Some(1)),
             Some(KeyboardContextTarget::Video));
         assert_eq!(
-            keyboard_context_target(true, 0, 0, true, None, None, None),
+            keyboard_context_target(
+                true, 0, 0, true, None, None, None, None),
             None);
         let (x, y) = keyboard_context_anchor(
             KeyboardContextTarget::Playlist(50), 800.0, 600.0, false, 360.0);
         assert!(x > 400.0 && x < 800.0 && y <= 592.0);
+        // Ancre historique bornée des deux côtés, fenêtre
+        // minuscule comprise.
+        let (x, y) = keyboard_context_anchor(
+            KeyboardContextTarget::History(50), 800.0, 600.0, true, 360.0);
+        assert!(x >= 8.0 && x < 400.0 && y <= 592.0);
+        let (x, y) = keyboard_context_anchor(
+            KeyboardContextTarget::History(3), 200.0, 150.0, false, 360.0);
+        assert!(x >= 8.0 && x <= 192.0 && y >= 8.0 && y <= 142.0);
         let (x, y) = keyboard_context_anchor(
             KeyboardContextTarget::Video, f32::NAN, f32::INFINITY, true, f32::NAN);
         assert!(x.is_finite() && y.is_finite());

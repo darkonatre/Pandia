@@ -516,6 +516,244 @@ impl HomeSelection {
     }
 }
 
+/// Pas de PageHaut/PageBas dans la sidebar historique :
+/// même saut que les récents de l'accueil (5 entrées
+/// visibles), borné aux extrémités, jamais de bouclage.
+pub const HISTORY_PAGE_STEP: i32 = 5;
+
+/// Sélection clavier de la sidebar historique (panneau 3)
+/// façon IINA, par identité de chemin comme
+/// [`HomeSelection`] : réordonnancement, regroupement ou
+/// recherche qui garde l'entrée visible garde la sélection
+/// sur le même film (casse/séparateurs Windows compris,
+/// flux par adresse exacte), jamais sur un indice périmé.
+/// Seules les entrées affichées comptent : les en-têtes de
+/// groupe sont sautés et une entrée repliée ou filtrée
+/// n'est jamais sélectionnée. Si la sélection disparaît de
+/// l'affichage (recherche, repli, regroupement, retrait
+/// ailleurs, tout effacer), `reconcile` la retire plutôt
+/// que de la déplacer en silence sur un autre film ; seul
+/// le retrait de la ligne sélectionnée elle-même passe au
+/// voisin visible (`reconcile_after_removal`), pour
+/// enchaîner les Suppr comme à l'accueil.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HistorySidebarSelection {
+    path: Option<String>,
+}
+
+impl HistorySidebarSelection {
+    /// Entrées visibles, dans l'ordre d'affichage :
+    /// (ligne affichée, indice réel dans `recents`).
+    /// En-têtes sautés, entrées repliées absentes par
+    /// construction de `history_rows`.
+    fn visible(
+        recents: &[Recent],
+        rows: &[HistoryRow],
+    ) -> Vec<(usize, usize)> {
+        rows.iter()
+            .enumerate()
+            .filter_map(|(row, item)| match item {
+                // Indice hors liste (carte périmée) : jamais
+                // sélectionnable, jamais un blocage du
+                // déplacement vers les entrées valides.
+                HistoryRow::Entry { index }
+                    if *index < recents.len() =>
+                {
+                    Some((row, *index))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Ligne affichée de la sélection, si elle est encore
+    /// visible. Doublons du même chemin : la première
+    /// occurrence visible porte la sélection (identité par
+    /// chemin, comme l'accueil ; le retrait enlève de
+    /// toute façon les doublons ensemble).
+    pub fn display_row(
+        &self,
+        recents: &[Recent],
+        rows: &[HistoryRow],
+    ) -> Option<usize> {
+        let path = self.path.as_ref()?;
+        let key = crate::launch::dedup_key(path);
+        Self::visible(recents, rows).into_iter().find_map(|(row, index)| {
+            recents
+                .get(index)
+                .filter(|r| crate::launch::dedup_key(&r.path) == key)
+                .map(|_| row)
+        })
+    }
+
+    /// Indice réel de l'entrée sélectionnée visible.
+    pub fn entry_index(
+        &self,
+        recents: &[Recent],
+        rows: &[HistoryRow],
+    ) -> Option<usize> {
+        let row = self.display_row(recents, rows)?;
+        match rows.get(row) {
+            Some(HistoryRow::Entry { index }) => Some(*index),
+            _ => None,
+        }
+    }
+
+    fn select_visible(
+        &mut self,
+        recents: &[Recent],
+        rows: &[HistoryRow],
+        visible_pos: usize,
+    ) -> bool {
+        let visible = Self::visible(recents, rows);
+        let Some(&(_, index)) = visible.get(visible_pos) else {
+            return false;
+        };
+        let Some(recent) = recents.get(index) else {
+            return false;
+        };
+        if self.display_row(recents, rows)
+            == Some(visible[visible_pos].0)
+        {
+            return false;
+        }
+        self.path = Some(recent.path.clone());
+        true
+    }
+
+    /// Sélectionne la ligne affichée visée (clic, clic
+    /// droit) : en-tête ou ligne hors liste = refus, la
+    /// sélection actuelle ne bouge pas.
+    pub fn select_display_row(
+        &mut self,
+        recents: &[Recent],
+        rows: &[HistoryRow],
+        row: usize,
+    ) -> bool {
+        let Some(pos) = Self::visible(recents, rows)
+            .iter()
+            .position(|(visible_row, _)| *visible_row == row)
+        else {
+            return false;
+        };
+        self.select_visible(recents, rows, pos)
+    }
+
+    /// Haut/Bas/Page : borné aux extrémités des entrées
+    /// visibles, jamais de bouclage surprise. Sans
+    /// sélection visible, Bas/PageBas partent de la
+    /// première entrée et Haut/PageHaut de la dernière,
+    /// comme une liste native. Aucune entrée visible
+    /// (vide, recherche sans résultat, tout replié) :
+    /// aucun mouvement, sélection retirée au passage si
+    /// elle visait une entrée devenue invisible.
+    pub fn move_by(
+        &mut self,
+        recents: &[Recent],
+        rows: &[HistoryRow],
+        delta: i32,
+    ) -> bool {
+        if delta == 0 {
+            return false;
+        }
+        let visible = Self::visible(recents, rows);
+        if visible.is_empty() {
+            self.path = None;
+            return false;
+        }
+        let last = visible.len() - 1;
+        let current = self.display_row(recents, rows).and_then(|row| {
+            visible.iter().position(|(r, _)| *r == row)
+        });
+        let target = match current {
+            Some(pos) => {
+                (pos as i64 + delta as i64).clamp(0, last as i64)
+                    as usize
+            }
+            None if delta > 0 => 0,
+            None => last,
+        };
+        self.select_visible(recents, rows, target)
+    }
+
+    /// Début/Fin : première ou dernière entrée visible.
+    pub fn select_edge(
+        &mut self,
+        recents: &[Recent],
+        rows: &[HistoryRow],
+        last: bool,
+    ) -> bool {
+        let visible = Self::visible(recents, rows);
+        if visible.is_empty() {
+            self.path = None;
+            return false;
+        }
+        self.select_visible(
+            recents,
+            rows,
+            if last { visible.len() - 1 } else { 0 },
+        )
+    }
+
+    /// Réconcilie avec l'affichage courant, à chaque
+    /// republication des lignes : sélection encore visible
+    /// = sa ligne affichée ; disparue (recherche, repli,
+    /// regroupement, retrait, effacement) = sélection
+    /// retirée, jamais déplacée en silence.
+    pub fn reconcile(
+        &mut self,
+        recents: &[Recent],
+        rows: &[HistoryRow],
+    ) -> Option<usize> {
+        let row = self.display_row(recents, rows);
+        if row.is_none() {
+            self.path = None;
+        }
+        row
+    }
+
+    /// Après le retrait de la ligne sélectionnée affichée
+    /// à `removed_row` : la sélection passe à la première
+    /// entrée visible à partir de cette ligne (le voisin
+    /// qui a pris sa place), sinon à la dernière visible
+    /// avant, sinon plus de sélection. Si la sélection
+    /// visait une autre entrée encore visible, elle ne
+    /// bouge pas. `was_selected` faux (retrait d'une autre
+    /// ligne au survol) : aucune sélection inventée.
+    /// Renvoie la ligne affichée finale.
+    pub fn reconcile_after_removal(
+        &mut self,
+        recents: &[Recent],
+        rows: &[HistoryRow],
+        removed_row: usize,
+        was_selected: bool,
+    ) -> Option<usize> {
+        if !was_selected {
+            return self.reconcile(recents, rows);
+        }
+        if let Some(row) = self.display_row(recents, rows) {
+            return Some(row);
+        }
+        let visible = Self::visible(recents, rows);
+        let Some(target) = visible
+            .iter()
+            .position(|(row, _)| *row >= removed_row)
+            .or_else(|| visible.len().checked_sub(1))
+        else {
+            // Plus aucune entrée visible : sélection
+            // retirée pour de bon, pas un chemin fantôme.
+            self.path = None;
+            return None;
+        };
+        self.select_visible(recents, rows, target);
+        self.display_row(recents, rows)
+    }
+
+    pub fn clear(&mut self) {
+        self.path = None;
+    }
+}
+
 /// Groupe de date du panneau Historique façon IINA
 /// (cahier §4 : groupes par date, recherche nom/chemin,
 /// tout développer/replier). Jours locaux comme
@@ -1448,6 +1686,36 @@ mod tests {
         assert!(ui.contains("accessible-item-selected: root.history-group-folder;"));
         assert!(main.contains("app.on_history_grouping"));
         assert!(main.contains("interface.history_grouping"));
+        // Sélection clavier sidebar : ligne bleue Pandia,
+        // Narrator sélectionnée (en-têtes jamais), ligne
+        // publiée par Rust et défilement instantané ;
+        // clavier gaté panneau 3 + mode, Entrée/Suppr par
+        // les callbacks du clic, menu Lecture pour ouvrir
+        // le panneau (sinon inatteignable).
+        assert!(ui.contains(
+            "in-out property <int> history-selected-row: -1;"));
+        assert!(ui.contains(
+            "root.history-mode && item.selected ? Palette.accent-soft-35"));
+        assert!(ui.contains(
+            "accessible-item-selectable: root.playlist-mode\n                                || (root.history-mode && !item.header);"));
+        assert!(ui.contains("changed history-selected-row => {"));
+        assert!(ui.contains(
+            "accessible-expandable: root.history-mode"));
+        assert!(main.contains("item.expanded = !collapsed;"));
+        assert!(main.contains("HistorySidebarSelection"));
+        assert!(main.contains("app.set_history_selected_row"));
+        assert!(main.contains(
+            "app.get_panel() == 3 && app.get_history_mode()"));
+        assert!(main.contains("app.invoke_panel_item(row as i32)"));
+        assert!(main.contains(
+            "app.invoke_history_remove(row as i32)"));
+        assert!(main.contains("\"lecture.panneau_historique\""));
+        assert!(main.contains("if app.get_panel() == 3 { 0 } else { 3 }"));
+        // Recherche focalisée préservée : Entrée/Échap du
+        // champ rendent le focus, aucune interception des
+        // flèches d'édition dans le champ.
+        assert!(ui.contains(
+            "history-search := TextInput {"));
     }
 
     fn header(key: &str, label: &str, count: usize, collapsed: bool) -> HistoryRow {
@@ -1504,6 +1772,200 @@ mod tests {
         assert!(sel.move_by(&recents, -1));
         assert_eq!(sel.index(&recents), Some(2));
         assert!(!sel.select(&recents, 9));
+    }
+
+    #[test]
+    fn sidebar_historique_selection_visible_bornee_et_page() {
+        // Groupes Aujourd'hui (A, B), Hier (C), Sans date
+        // (flux) : les en-têtes sont sautés, l'ordre est
+        // celui de l'affichage, pas celui des indices.
+        let recents = vec![
+            recent(r"D:\Films\A.mkv", "A", NOW),
+            recent(r"D:\Films\B.mkv", "B", NOW),
+            recent(r"D:\Films\C.mkv", "C", NOW - DAY),
+            recent("https://exemple.test/flux.m3u8", "Flux", 0),
+        ];
+        let rows = history_rows(
+            &recents, "", NOW, &[], HistoryGrouping::Date, false);
+        // Lignes : en-tête, A, B, en-tête, C, en-tête, flux.
+        assert_eq!(rows.len(), 7);
+        let mut sel = HistorySidebarSelection::default();
+        // Sans sélection : Bas = première visible, puis
+        // en-tête sauté entre B et C.
+        assert!(sel.move_by(&recents, &rows, 1));
+        assert_eq!(sel.display_row(&recents, &rows), Some(1));
+        assert!(sel.move_by(&recents, &rows, 1));
+        assert_eq!(sel.display_row(&recents, &rows), Some(2));
+        assert!(sel.move_by(&recents, &rows, 1));
+        assert_eq!(sel.display_row(&recents, &rows), Some(4));
+        assert_eq!(sel.entry_index(&recents, &rows), Some(2));
+        // Page bornée sur le flux, pas de bouclage, pas de
+        // faux vrai à la borne ni sur delta nul.
+        assert!(sel.move_by(
+            &recents, &rows, HISTORY_PAGE_STEP));
+        assert_eq!(sel.display_row(&recents, &rows), Some(6));
+        assert!(!sel.move_by(&recents, &rows, 1));
+        assert!(!sel.move_by(&recents, &rows, 0));
+        // Début/Fin et PageHaut borné en haut.
+        assert!(sel.select_edge(&recents, &rows, false));
+        assert_eq!(sel.display_row(&recents, &rows), Some(1));
+        assert!(!sel.move_by(&recents, &rows, -1));
+        assert!(sel.select_edge(&recents, &rows, true));
+        assert_eq!(sel.display_row(&recents, &rows), Some(6));
+        assert!(sel.move_by(
+            &recents, &rows, -HISTORY_PAGE_STEP));
+        assert_eq!(sel.display_row(&recents, &rows), Some(1));
+        // Sans sélection : Haut = dernière visible.
+        let mut sel = HistorySidebarSelection::default();
+        assert!(sel.move_by(&recents, &rows, -1));
+        assert_eq!(sel.display_row(&recents, &rows), Some(6));
+        // Clic sur un en-tête ou hors liste : refus, la
+        // sélection ne bouge pas. Clic sur une entrée :
+        // sélectionnée.
+        assert!(!sel.select_display_row(&recents, &rows, 0));
+        assert!(!sel.select_display_row(&recents, &rows, 99));
+        assert_eq!(sel.display_row(&recents, &rows), Some(6));
+        assert!(sel.select_display_row(&recents, &rows, 2));
+        assert_eq!(sel.entry_index(&recents, &rows), Some(1));
+    }
+
+    #[test]
+    fn sidebar_historique_selection_disparue_retiree() {
+        let recents = vec![
+            recent(r"D:\Films\A.mkv", "A", NOW),
+            recent(r"D:\Films\B.mkv", "B", NOW),
+            recent(r"D:\Films\Café.mkv", "Café", NOW - DAY),
+        ];
+        let rows = history_rows(
+            &recents, "", NOW, &[], HistoryGrouping::Date, false);
+        let mut sel = HistorySidebarSelection::default();
+        assert!(sel.select_display_row(&recents, &rows, 2));
+        // Recherche qui garde B visible (accents/casse
+        // pliés) : même film, nouvelle ligne.
+        let found = history_rows(
+            &recents, "b.mkv", NOW, &[],
+            HistoryGrouping::Date, false);
+        assert_eq!(sel.reconcile(&recents, &found), Some(1));
+        // Recherche qui exclut B : sélection retirée,
+        // jamais déplacée sur Café.
+        let other = history_rows(
+            &recents, "cafe", NOW, &[],
+            HistoryGrouping::Date, false);
+        assert_eq!(sel.reconcile(&recents, &other), None);
+        assert_eq!(sel.display_row(&recents, &rows), None);
+        // Repli du groupe de la sélection : retirée aussi,
+        // et Bas repart de la première encore visible.
+        assert!(sel.select_display_row(&recents, &rows, 2));
+        let collapsed = history_rows(
+            &recents, "", NOW, &["date:today".to_string()],
+            HistoryGrouping::Date, false);
+        assert_eq!(sel.reconcile(&recents, &collapsed), None);
+        assert!(sel.move_by(&recents, &collapsed, 1));
+        // Seule Café reste visible, sous son en-tête.
+        assert_eq!(sel.entry_index(&recents, &collapsed), Some(2));
+        // Tout replié : aucun mouvement, sélection retirée.
+        let all_collapsed = history_rows(
+            &recents, "", NOW,
+            &["date:today".to_string(),
+              "date:yesterday".to_string()],
+            HistoryGrouping::Date, false);
+        assert!(!sel.move_by(&recents, &all_collapsed, 1));
+        assert_eq!(sel.reconcile(&recents, &all_collapsed), None);
+        assert!(!sel.select_edge(&recents, &all_collapsed, true));
+        // Vide et recherche sans résultat : rien, aucun
+        // panic.
+        assert!(!sel.move_by(&[], &[], 1));
+        let none = history_rows(
+            &recents, "introuvable", NOW, &[],
+            HistoryGrouping::Date, false);
+        assert!(none.is_empty());
+        assert!(!sel.move_by(&recents, &none, -1));
+        // Regroupement par dossier qui garde l'entrée
+        // visible : identité suivie, casse/séparateurs
+        // Windows compris après réordonnancement.
+        assert!(sel.select_display_row(&recents, &rows, 1));
+        let reordered = vec![
+            recent(r"d:/films/b.mkv", "B", NOW),
+            recent(r"D:\Films\Café.mkv", "Café", NOW - DAY),
+            recent(r"D:\Films\A.mkv", "A", NOW),
+        ];
+        let by_folder = history_rows(
+            &reordered, "", NOW, &[],
+            HistoryGrouping::FolderSite, false);
+        let row = sel.reconcile(&reordered, &by_folder)
+            .expect("A encore visible par dossier");
+        assert_eq!(
+            sel.entry_index(&reordered, &by_folder), Some(2));
+        assert!(matches!(
+            by_folder[row], HistoryRow::Entry { index: 2 }));
+    }
+
+    #[test]
+    fn sidebar_historique_retrait_voisin_visible() {
+        let recents = vec![
+            recent(r"D:\Films\A.mkv", "A", NOW),
+            recent(r"D:\Films\B.mkv", "B", NOW),
+            recent(r"D:\Films\C.mkv", "C", NOW - DAY),
+        ];
+        let rows = history_rows(
+            &recents, "", NOW, &[], HistoryGrouping::Date, false);
+        // Retrait de B sélectionnée (ligne 2) : C, la
+        // suivante visible, prend la sélection malgré
+        // l'en-tête Hier entre les deux.
+        let mut sel = HistorySidebarSelection::default();
+        assert!(sel.select_display_row(&recents, &rows, 2));
+        let after = vec![recents[0].clone(), recents[2].clone()];
+        let after_rows = history_rows(
+            &after, "", NOW, &[], HistoryGrouping::Date, false);
+        assert_eq!(sel.reconcile(&after, &after_rows), None);
+        let row = sel.reconcile_after_removal(
+            &after, &after_rows, 2, true)
+            .expect("voisin visible");
+        assert_eq!(after_rows[row], HistoryRow::Entry { index: 1 });
+        assert_eq!(after[1].title, "C");
+        // Retrait de la dernière visible sélectionnée :
+        // repli sur la précédente visible.
+        let mut sel = HistorySidebarSelection::default();
+        assert!(sel.select_edge(&recents, &rows, true));
+        let after = vec![recents[0].clone(), recents[1].clone()];
+        let after_rows = history_rows(
+            &after, "", NOW, &[], HistoryGrouping::Date, false);
+        let row = sel.reconcile_after_removal(
+            &after, &after_rows, 4, true)
+            .expect("précédente visible");
+        assert_eq!(after_rows[row], HistoryRow::Entry { index: 1 });
+        // Retrait d'une autre ligne : sélection intacte,
+        // et sans sélection aucune n'est inventée.
+        let mut sel = HistorySidebarSelection::default();
+        assert!(sel.select_display_row(&recents, &rows, 1));
+        let after = vec![recents[0].clone(), recents[2].clone()];
+        let after_rows = history_rows(
+            &after, "", NOW, &[], HistoryGrouping::Date, false);
+        assert_eq!(
+            sel.reconcile_after_removal(
+                &after, &after_rows, 2, false),
+            Some(1));
+        let mut sel = HistorySidebarSelection::default();
+        assert_eq!(
+            sel.reconcile_after_removal(
+                &after, &after_rows, 2, false),
+            None);
+        // Retrait de la seule entrée : plus de sélection.
+        let single = vec![recents[0].clone()];
+        let single_rows = history_rows(
+            &single, "", NOW, &[], HistoryGrouping::Date, false);
+        assert!(sel.select_display_row(&single, &single_rows, 1));
+        assert_eq!(
+            sel.reconcile_after_removal(&[], &[], 1, true),
+            None);
+        // Carte périmée (indice hors liste) : ignorée,
+        // le déplacement atteint les entrées valides.
+        let stale = vec![
+            HistoryRow::Entry { index: 99 },
+            HistoryRow::Entry { index: 0 },
+        ];
+        assert!(sel.move_by(&recents, &stale, 1));
+        assert_eq!(sel.display_row(&recents, &stale), Some(1));
     }
 
     #[test]

@@ -1598,3 +1598,24 @@ lecture :
   **≈ 84 %**. Distribuable suivi séparément : environ
   73 %, inchangé (canal réseau, signature, licence
   produit restent).
+- 20 déc. 2026, sélection clavier sidebar historique
+  + Maj+F10 sur la sélection façon IINA (panneau 3
+  rendu atteignable par Lecture > Afficher le panneau
+  de l'historique en bascule cochée, Haut/Bas/Page/
+  Début/Fin entrées visibles seulement, ligne bleue,
+  Entrée/Suppr mêmes callbacks que clic/✕, sélection
+  retirée si cachée, voisin après retrait, recherche
+  focalisée préservée, Narrator sélection + en-têtes
+  dépliables ; fenêtre séparée sans flèches, ancre
+  approximative et preuve écran restent) : **≈ 84 %**,
+  arrondi prudent inchangé. Recalcul sans gonfler,
+  catégories précédentes (visuel 79, menus 90,875,
+  fonctions 96,375, animations 85, sidebars/réglages
+  86,25, musique/mini 75, lancement 62 ; total
+  ≈ 84,6) : gains pleins estimés menus +0,5 et
+  sidebars/réglages +1, non prouvé écran comptés à
+  moitié et pondérés, soit menus 91,125 et
+  sidebars/réglages 86,75, total ≈ 84,7, annoncé
+  **≈ 84 %**. Distribuable suivi séparément : environ
+  73 %, inchangé (canal réseau, signature, licence
+  produit restent).

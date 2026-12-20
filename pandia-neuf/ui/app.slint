@@ -52,6 +52,10 @@ export struct PanelRow {
     browse: bool,
     browse-label: string,
     selected: bool,
+    // En-tête de groupe historique déplié (Narrator :
+    // accessible-expandable/expanded, comme la fenêtre
+    // historique séparée) ; faux hors en-tête.
+    expanded: bool,
     // Rang dans la sélection (0 = première sélectionnée),
     // -1 hors sélection : le glisser multi-lignes en déduit
     // le bord réel du bloc déposé, pas seulement la ligne
@@ -819,6 +823,32 @@ export component App inherits Window {
     // Groupes historique façon IINA : false = par date,
     // true = par dossier/site (réglage persisté côté Rust).
     in-out property <bool> history-group-folder: false;
+    // Ligne affichée sélectionnée au clavier dans la
+    // sidebar historique (-1 aucune) : l'identité du film
+    // vit côté Rust (history::HistorySidebarSelection),
+    // en-têtes jamais sélectionnés. Défilement minimal
+    // instantané pour la garder visible, comme les
+    // récents de l'accueil et les menus natifs (aucune
+    // animation de sélection à couper).
+    in-out property <int> history-selected-row: -1;
+    changed history-selected-row => {
+        if (root.panel == 3 && root.history-mode
+                && root.history-selected-row >= 0) {
+            let top = root.history-selected-row
+                * root.panel-row-pitch;
+            if (top < -panel-flick.content-y) {
+                panel-flick.scroll-to(
+                    { x: 0px, y: top }, ScrollBehavior.instant);
+            } else if (top + root.panel-row-pitch
+                    > -panel-flick.content-y + panel-flick.height) {
+                panel-flick.scroll-to(
+                    { x: 0px,
+                      y: top + root.panel-row-pitch
+                          - panel-flick.height },
+                    ScrollBehavior.instant);
+            }
+        }
+    }
     in-out property <bool> menu-open: false;
     in-out property <int> menu-family-index: -1;
     in-out property <string> menu-title: "";
@@ -1304,7 +1334,16 @@ export component App inherits Window {
         if (root.panel != 1) { root.music-list-slide = 0; }
         if (root.panel != 0 && root.panel != 1) { root.music-list-shown = false; }
         if (root.panel != 0) { root.music-chrome-revealed = false; }
-        if (root.panel != 0) { panel-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } else { root.sidebar-dragging = false; }
+        if (root.panel == 3 && root.history-selected-row >= 0) {
+            // Réouverture de la sidebar historique : la
+            // sélection clavier gardée reste visible au
+            // lieu de repartir en haut de liste.
+            panel-flick.scroll-to(
+                { x: 0px,
+                  y: root.history-selected-row
+                      * root.panel-row-pitch },
+                ScrollBehavior.instant);
+        } else if (root.panel != 0) { panel-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } else { root.sidebar-dragging = false; }
     }
     changed menu-open => {
         if (root.menu-open) {
@@ -3927,16 +3966,22 @@ export component App inherits Window {
                         // d'origine en creux bleu, le fantôme
                         // qui suit le pointeur porte le titre.
                         background: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.accent-soft-15
+                            : root.history-mode && item.selected ? Palette.accent-soft-35
                             : root.playlist-mode && i == root.panel-current-index ? Palette.accent-soft-20
                             : root.playlist-mode && item.selected ? Palette.veil-18
                             : pi-touch.has-hover ? Palette.veil-12 : Palette.veil-05;
-                        // Bordure blanche = sélectionnée, y
-                        // compris sur le fond bleu du film en
-                        // cours : les deux états se cumulent
-                        // sans se confondre.
+                        // Bordure blanche = sélectionnée
+                        // playlist, y compris sur le fond bleu
+                        // du film en cours : les deux états se
+                        // cumulent sans se confondre. Sélection
+                        // historique : bordure bleu Pandia sur
+                        // fond bleu doux, comme les récents de
+                        // l'accueil, instantanée.
                         border-width: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? 1px
-                            : root.playlist-mode && item.selected ? 1px : 0px;
-                        border-color: root.playlist-mode && item.selected
+                            : (root.playlist-mode || root.history-mode) && item.selected ? 1px : 0px;
+                        border-color: root.history-mode && item.selected
+                            ? Palette.accent
+                            : root.playlist-mode && item.selected
                             && !(root.playlist-dragging && (i == root.playlist-drag-from || root.playlist-drag-multi))
                             ? Palette.veil-55 : Palette.accent-soft-40;
                         if item.header: Text {
@@ -3962,11 +4007,17 @@ export component App inherits Window {
                             accessible-enabled: root.panel != 0 && item.enabled;
                             accessible-checkable: item.checkable;
                             accessible-checked: item.checked;
-                            accessible-item-selectable: root.playlist-mode;
-                            accessible-item-selected: root.playlist-mode
+                            accessible-item-selectable: root.playlist-mode
+                                || (root.history-mode && !item.header);
+                            accessible-item-selected: (root.playlist-mode
+                                    || root.history-mode)
                                 && item.selected;
                             accessible-item-index: i;
                             accessible-item-count: root.panel-items.length;
+                            accessible-expandable: root.history-mode
+                                && item.header;
+                            accessible-expanded: root.history-mode
+                                && item.header && item.expanded;
                             accessible-action-default => {
                                 if (root.panel != 0 && item.enabled
                                         && (!item.header

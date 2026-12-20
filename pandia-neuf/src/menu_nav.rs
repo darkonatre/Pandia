@@ -1311,27 +1311,30 @@ mod tests {
     fn contextuel_ligne_autonome_clavier() {
         let mut liste = menus();
         liste.push(
-            crate::context_menu::playlist_row_menu(0, 3, Some(0), false, 1, true, true)
+            crate::context_menu::playlist_row_menu(0, 3, Some(0), false, 1, true, true, true, false)
                 .unwrap(),
         );
         let mut nav = MenuNav::open_row_context(liste, (900.0, 200.0))
             .expect("menu de ligne");
         assert!(nav.is_context() && nav.is_row_context());
         assert_eq!(nav.anchor(), Some((900.0, 200.0)));
-        // Bas saute le séparateur et le Monter grisé (tête de
-        // liste) : Lire -> Descendre -> Retirer -> boucle.
+        // Bas saute séparateurs et grisés (Jouer ensuite en
+        // cours, Monter en tête) : Lire -> Nouvelle fenêtre
+        // -> Descendre -> Retirer.
         nav.handle_key(MenuKey::Down);
         assert_eq!(nav.level(0).unwrap().selected, Some(0));
         nav.handle_key(MenuKey::Down);
-        assert_eq!(nav.level(0).unwrap().selected, Some(3));
+        assert_eq!(nav.level(0).unwrap().selected, Some(2));
         nav.handle_key(MenuKey::Down);
         assert_eq!(nav.level(0).unwrap().selected, Some(5));
+        nav.handle_key(MenuKey::Down);
+        assert_eq!(nav.level(0).unwrap().selected, Some(7));
         // Gauche/droite autonomes : pas de famille, sélection
         // gardée ; Entrée valide l'action de ligne.
         assert_eq!(nav.handle_key(MenuKey::Right), MenuOutcome::None);
         assert_eq!(nav.handle_key(MenuKey::Left), MenuOutcome::None);
         assert!(nav.is_row_context());
-        assert_eq!(nav.level(0).unwrap().selected, Some(5));
+        assert_eq!(nav.level(0).unwrap().selected, Some(7));
         assert_eq!(
             nav.handle_key(MenuKey::Enter),
             MenuOutcome::Activate("contexte.ligne.retirer".into())
@@ -1357,7 +1360,7 @@ mod tests {
             {
                 let mut m = menus();
                 m.push(
-                    crate::context_menu::playlist_row_menu(1, 2, None, false, 1, true, true)
+                    crate::context_menu::playlist_row_menu(1, 2, None, false, 1, true, true, true, false)
                         .unwrap(),
                 );
                 m

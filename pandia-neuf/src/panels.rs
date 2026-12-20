@@ -741,6 +741,37 @@ impl Playlist {
         true
     }
 
+    /// « Jouer ensuite » façon IINA (menu contextuel
+    /// playlist, cahier §6) : l'élément visé passe juste
+    /// après l'élément en cours, sans interrompre la
+    /// lecture ; le courant reste le même élément, suivi
+    /// par `move_item` (position, jamais chemin).
+    /// `false` sans effet : hors limites, rien en cours,
+    /// élément déjà en cours ou déjà le suivant, entrée
+    /// absente grisée (jamais mise en file pour échouer
+    /// ensuite). Tri actif éteint par `move_item` comme
+    /// tout déplacement manuel.
+    pub fn play_next(&mut self, index: usize) -> bool {
+        if !self.can_play_next(index) {
+            return false;
+        }
+        let current = self.current.expect("courant vérifié");
+        // Avant le courant : après retrait, le courant
+        // recule d'un rang, viser son ancien indice pose
+        // l'élément juste après lui. Après : current + 1.
+        let target = if index < current { current } else { current + 1 };
+        self.move_item(index, target)
+    }
+
+    /// « Jouer ensuite » changerait-il l'ordre ? Même
+    /// sémantique que [`Playlist::play_next`] : le menu
+    /// grise exactement quand l'action serait sans effet.
+    pub fn can_play_next(&self, index: usize) -> bool {
+        let Some(current) = self.current else { return false };
+        let Some(item) = self.items.get(index) else { return false };
+        !item.missing && index != current && index != current + 1
+    }
+
     /// Glisser multi-lignes façon IINA : toute la sélection
     /// part en bloc, ordre relatif conservé (absentes
     /// grisées comprises), quand on saisit une ligne
@@ -3476,6 +3507,41 @@ mod tests {
         assert!(p.move_item(0, 3));
         assert_eq!(titles(&p), ["d", "b", "c", "a"]);
         assert_eq!(p.current_index(), Some(1));
+    }
+
+    #[test]
+    fn jouer_ensuite_pose_apres_le_courant() {
+        // Depuis après le courant : juste derrière lui,
+        // courant inchangé.
+        let mut p = playlist_of(&["a", "b", "c", "d"]);
+        p.set_current(0);
+        assert!(p.can_play_next(3));
+        assert!(p.play_next(3));
+        assert_eq!(titles(&p), ["a", "d", "b", "c"]);
+        assert_eq!(p.current_item().unwrap().title, "a");
+        // Déjà le suivant / déjà en cours : sans effet.
+        assert!(!p.can_play_next(1));
+        assert!(!p.play_next(1));
+        assert!(!p.play_next(0));
+        assert_eq!(titles(&p), ["a", "d", "b", "c"]);
+        // Depuis avant le courant : il recule d'un rang,
+        // l'élément visé finit juste après lui.
+        let mut p = playlist_of(&["a", "b", "c", "d"]);
+        p.set_current(2); // c
+        assert!(p.play_next(0));
+        assert_eq!(titles(&p), ["b", "c", "a", "d"]);
+        assert_eq!(p.current_index(), Some(1));
+        assert_eq!(p.current_item().unwrap().title, "c");
+        // Absent grisé jamais mis en file, sans courant
+        // rien à suivre, hors limites refusé.
+        p.set_missing(3, true);
+        assert!(!p.can_play_next(3));
+        assert!(!p.play_next(3));
+        assert!(!p.play_next(9));
+        p.clear_current();
+        assert!(!p.can_play_next(0));
+        assert!(!p.play_next(0));
+        assert_eq!(titles(&p), ["b", "c", "a", "d"]);
     }
 
     #[test]

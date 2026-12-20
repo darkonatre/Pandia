@@ -118,6 +118,8 @@ impl RowTarget {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowAction {
     Play,
+    PlayNext,
+    CopyAddress,
     MoveUp,
     MoveDown,
     Remove,
@@ -134,6 +136,8 @@ impl RowAction {
     pub fn id(self) -> &'static str {
         match self {
             Self::Play => "contexte.ligne.lire",
+            Self::PlayNext => "contexte.ligne.jouer-ensuite",
+            Self::CopyAddress => "contexte.ligne.copier-adresse",
             Self::MoveUp => "contexte.ligne.monter",
             Self::MoveDown => "contexte.ligne.descendre",
             Self::Remove => "contexte.ligne.retirer",
@@ -150,6 +154,8 @@ impl RowAction {
     pub fn parse(id: &str) -> Option<Self> {
         [
             Self::Play,
+            Self::PlayNext,
+            Self::CopyAddress,
             Self::MoveUp,
             Self::MoveDown,
             Self::Remove,
@@ -179,6 +185,9 @@ impl RowAction {
             // absente grisée façon IINA.
             Self::Play => Some(
                 "Entrée introuvable ou liste non dépliée : grisée, non lisible, retirable de la liste"),
+            Self::PlayNext => Some(
+                "Déjà en cours, déjà le suivant, introuvable, ou rien en cours de lecture"),
+            Self::CopyAddress => None,
             Self::Remove => None,
             Self::SelectAll => Some(
                 "Toute la liste est déjà sélectionnée"),
@@ -190,8 +199,10 @@ impl RowAction {
                 "Aucun élément sélectionné ne peut descendre"),
             Self::Trash => Some(
                 "Corbeille impossible pour cette entrée (flux, réseau, fichier absent ou lien) : rien n'a été supprimé"),
-            Self::OpenNewWindow => None,
-            Self::ShowExplorer => None,
+            Self::OpenNewWindow => Some(
+                "Entrée introuvable : rien à ouvrir dans une nouvelle fenêtre"),
+            Self::ShowExplorer => Some(
+                "Fichier introuvable ou flux distant : rien à afficher dans l’Explorateur"),
         }
     }
 }
@@ -214,15 +225,20 @@ fn row_item(
     }
 }
 
-/// Menu contextuel d'une ligne playlist : Lire (coché si
-/// c'est l'élément en cours, grisé « introuvable » si le
-/// fichier est absent façon IINA), Monter/Descendre
-/// grisés aux bornes comme les boutons au survol — ou
-/// Monter/Descendre les N éléments sélectionnés d'un pas
-/// si la sélection en compte plusieurs —, Retirer
-/// de la liste (le fichier reste sur le disque, comme le
-/// ✕ existant ; toujours actif, absent compris).
+/// Menu contextuel d'une ligne playlist façon IINA
+/// (cahier §6) : Lire (coché si en cours, grisé
+/// « introuvable » si absent), Jouer ensuite (grisé si
+/// déjà en cours, déjà le suivant, absent ou rien en
+/// cours), Ouvrir dans une nouvelle fenêtre,
+/// Monter/Descendre (ou le bloc sélectionné),
+/// Retirer de la liste / la sélection, Tout
+/// sélectionner, puis selon la nature : flux =
+/// Copier l'adresse ; fichier local = Afficher dans
+/// l'Explorateur + Déplacer dans la corbeille…
+/// (grisée avec raison si non éligible, confirmation
+/// côté main.rs, jamais définitive).
 /// `None` si la ligne n'existe pas : pas de menu mort.
+#[allow(clippy::too_many_arguments)]
 pub fn playlist_row_menu(
     index: usize,
     count: usize,
@@ -231,75 +247,114 @@ pub fn playlist_row_menu(
     selected_count: usize,
     can_move_selected_up: bool,
     can_move_selected_down: bool,
+    trash_enabled: bool,
+    is_stream: bool,
 ) -> Option<Menu> {
     if index >= count {
         return None;
     }
+    let can_play_next = !missing
+        && current.is_some_and(|cur| index != cur && index != cur + 1);
+    let mut items = vec![
+        row_item(
+            RowAction::Play,
+            if missing { "Lire — introuvable" } else { "Lire" },
+            !missing,
+            Some(current == Some(index)),
+        ),
+        row_item(
+            RowAction::PlayNext,
+            "Jouer ensuite",
+            can_play_next,
+            None,
+        ),
+        row_item(
+            RowAction::OpenNewWindow,
+            "Ouvrir dans une nouvelle fenêtre",
+            !missing,
+            None,
+        ),
+        separator(1),
+        // Sélection de plusieurs : Monter/Descendre
+        // déplacent tout le bloc d'un pas (équivalent
+        // Narrator/clavier du glisser multi-lignes),
+        // libellé avec le nombre, grisés seulement si
+        // le bloc groupé est déjà au bord visé.
+        if selected_count > 1 {
+            row_item(
+                RowAction::MoveSelectedUp,
+                &format!(
+                    "Monter les {selected_count} éléments sélectionnés"),
+                can_move_selected_up,
+                None,
+            )
+        } else {
+            row_item(RowAction::MoveUp, "Monter", index > 0, None)
+        },
+        if selected_count > 1 {
+            row_item(
+                RowAction::MoveSelectedDown,
+                &format!(
+                    "Descendre les {selected_count} éléments sélectionnés"),
+                can_move_selected_down,
+                None,
+            )
+        } else {
+            row_item(
+                RowAction::MoveDown,
+                "Descendre",
+                index + 1 < count,
+                None,
+            )
+        },
+        separator(2),
+        row_item(
+            RowAction::Remove,
+            "Retirer de la liste",
+            true,
+            None,
+        ),
+        row_item(
+            RowAction::RemoveSelected,
+            &format!(
+                "Retirer les {selected_count} éléments sélectionnés"),
+            selected_count > 1,
+            None,
+        ),
+        separator(3),
+        row_item(
+            RowAction::SelectAll,
+            "Tout sélectionner",
+            selected_count < count,
+            None,
+        ),
+        separator(4),
+    ];
+    if is_stream {
+        items.push(row_item(
+            RowAction::CopyAddress,
+            "Copier l’adresse",
+            true,
+            None,
+        ));
+    } else {
+        items.push(row_item(
+            RowAction::ShowExplorer,
+            "Afficher dans l’Explorateur",
+            !missing,
+            None,
+        ));
+        items.push(row_item(
+            RowAction::Trash,
+            "Déplacer dans la corbeille…",
+            trash_enabled,
+            None,
+        ));
+    }
     Some(Menu {
         id: ROW_CONTEXT_MENU_ID.to_string(),
         label: RowKind::Playlist.title().to_string(),
-        items: vec![
-            row_item(
-                RowAction::Play,
-                if missing { "Lire — introuvable" } else { "Lire" },
-                !missing,
-                Some(current == Some(index)),
-            ),
-            separator(1),
-            // Sélection de plusieurs : Monter/Descendre
-            // déplacent tout le bloc d'un pas (équivalent
-            // Narrator/clavier du glisser multi-lignes),
-            // libellé avec le nombre, grisés seulement si
-            // le bloc groupé est déjà au bord visé.
-            if selected_count > 1 {
-                row_item(
-                    RowAction::MoveSelectedUp,
-                    &format!(
-                        "Monter les {selected_count} éléments sélectionnés"),
-                    can_move_selected_up,
-                    None,
-                )
-            } else {
-                row_item(RowAction::MoveUp, "Monter", index > 0, None)
-            },
-            if selected_count > 1 {
-                row_item(
-                    RowAction::MoveSelectedDown,
-                    &format!(
-                        "Descendre les {selected_count} éléments sélectionnés"),
-                    can_move_selected_down,
-                    None,
-                )
-            } else {
-                row_item(
-                    RowAction::MoveDown,
-                    "Descendre",
-                    index + 1 < count,
-                    None,
-                )
-            },
-            separator(2),
-            row_item(
-                RowAction::Remove,
-                "Retirer de la liste",
-                true,
-                None,
-            ),
-            row_item(
-                RowAction::RemoveSelected,
-                &format!(
-                    "Retirer les {selected_count} éléments sélectionnés"),
-                selected_count > 1,
-                None,
-            ),
-            separator(3),
-            row_item(
-                RowAction::SelectAll,
-                "Tout sélectionner",
-                selected_count < count,
-                None,
-            ),
-        ],
+        items,
     })
 }
 
@@ -364,12 +419,14 @@ pub fn row_menu(
     can_move_selected_up: bool,
     can_move_selected_down: bool,
     trash_enabled: bool,
+    is_stream: bool,
 ) -> Option<Menu> {
     match kind {
         RowKind::Playlist => {
             playlist_row_menu(
                 index, count, current, missing, selected_count,
-                can_move_selected_up, can_move_selected_down)
+                can_move_selected_up, can_move_selected_down,
+                trash_enabled, is_stream)
         }
         RowKind::History => history_row_menu(index, count, trash_enabled),
     }
@@ -778,8 +835,10 @@ mod tests {
 
     #[test]
     fn menu_ligne_playlist_bornes_et_coche() {
-        // Ligne du milieu, en cours : tout actif, Lire coché.
-        let menu = playlist_row_menu(1, 3, Some(1), false, 2, true, true).unwrap();
+        // Ligne du milieu, en cours : Lire coché, Jouer
+        // ensuite grisé (déjà en cours), reste actif.
+        let menu = playlist_row_menu(
+            1, 3, Some(1), false, 2, true, true, true, false).unwrap();
         assert_eq!(menu.id, ROW_CONTEXT_MENU_ID);
         assert_eq!(menu.label, "Playlist");
         let rows: Vec<(&str, bool)> = menu
@@ -792,24 +851,32 @@ mod tests {
             rows,
             [
                 ("contexte.ligne.lire", true),
+                ("contexte.ligne.jouer-ensuite", false),
+                ("contexte.ligne.nouvelle-fenetre", true),
                 ("contexte.ligne.monter-selection", true),
                 ("contexte.ligne.descendre-selection", true),
                 ("contexte.ligne.retirer", true),
                 ("contexte.ligne.retirer-selection", true),
                 ("contexte.ligne.tout-selectionner", true),
+                ("contexte.ligne.explorateur", true),
+                ("contexte.ligne.corbeille", true),
             ]
         );
         assert_eq!(menu.items[0].checked, Some(true));
+        assert!(RowAction::PlayNext.disabled_reason().is_some());
         // Sélection de 2 : libellés bloc avec le nombre.
-        assert_eq!(menu.items[2].label,
+        assert_eq!(menu.items[4].label,
             "Monter les 2 éléments sélectionnés");
-        assert_eq!(menu.items[3].label,
+        assert_eq!(menu.items[5].label,
             "Descendre les 2 éléments sélectionnés");
         // Bloc groupé au bord : grisé avec raison, l'autre
-        // sens reste réel.
-        let bord = playlist_row_menu(0, 3, Some(2), false, 2, false, true)
+        // sens reste réel ; Jouer ensuite actif (avant le
+        // courant, pas déjà le suivant).
+        let bord = playlist_row_menu(
+            0, 3, Some(2), false, 2, false, true, true, false)
             .unwrap();
-        assert!(!bord.items[2].enabled && bord.items[3].enabled);
+        assert!(!bord.items[4].enabled && bord.items[5].enabled);
+        assert!(bord.items[1].enabled, "jouer ensuite actif");
         assert!(RowAction::MoveSelectedUp.disabled_reason()
             .is_some_and(|r| r.contains("peut monter")));
         assert!(RowAction::MoveSelectedDown.disabled_reason()
@@ -820,6 +887,9 @@ mod tests {
         assert_eq!(
             RowAction::parse("contexte.ligne.descendre-selection"),
             Some(RowAction::MoveSelectedDown));
+        assert_eq!(
+            RowAction::parse("contexte.ligne.jouer-ensuite"),
+            Some(RowAction::PlayNext));
         // Séparateurs entre groupes, ids uniques.
         assert!(!menu.items.first().unwrap().separator);
         assert!(!menu.items.last().unwrap().separator);
@@ -831,37 +901,80 @@ mod tests {
         assert_eq!(ids.len(), total);
         // Bornes : monter grisé en tête, descendre en queue,
         // Lire non coché si ce n'est pas l'élément en cours.
-        let tete = playlist_row_menu(0, 3, Some(2), false, 1, true, true).unwrap();
+        let tete = playlist_row_menu(
+            0, 3, Some(2), false, 1, true, true, true, false).unwrap();
         assert_eq!(tete.items[0].checked, Some(false));
-        assert!(!tete.items[2].enabled && tete.items[3].enabled);
-        let queue = playlist_row_menu(2, 3, None, false, 1, true, true).unwrap();
-        assert!(queue.items[2].enabled && !queue.items[3].enabled);
-        // Élément unique : les deux bornes grisées, Lire et
-        // Retirer restent réels (retirer le dernier ramène à
-        // l'accueil, déjà géré par playlist-action).
-        let seul = playlist_row_menu(0, 1, Some(0), false, 1, true, true).unwrap();
-        assert!(seul.items[0].enabled && seul.items[5].enabled);
-        assert!(!seul.items[6].enabled && !seul.items[8].enabled);
-        assert!(!seul.items[2].enabled && !seul.items[3].enabled);
+        assert!(!tete.items[4].enabled && tete.items[5].enabled);
+        // Déjà le suivant : Jouer ensuite grisé.
+        let suivant = playlist_row_menu(
+            1, 3, Some(0), false, 1, true, true, true, false).unwrap();
+        assert!(!suivant.items[1].enabled);
+        let queue = playlist_row_menu(
+            2, 3, None, false, 1, true, true, true, false).unwrap();
+        assert!(queue.items[4].enabled && !queue.items[5].enabled);
+        assert!(!queue.items[1].enabled, "rien en cours");
+        // Élément unique : bornes et jouer ensuite grisés,
+        // Lire et Retirer restent réels.
+        let seul = playlist_row_menu(
+            0, 1, Some(0), false, 1, true, true, true, false).unwrap();
+        assert!(seul.items[0].enabled && seul.items[7].enabled);
+        assert!(!seul.items[8].enabled && !seul.items[10].enabled);
+        assert!(!seul.items[4].enabled && !seul.items[5].enabled);
+        assert!(!seul.items[1].enabled);
+        // Flux : Copier l'adresse, ni Explorateur ni
+        // corbeille ; corbeille non éligible grisée local.
+        let flux = playlist_row_menu(
+            2, 3, Some(0), false, 1, true, true, false, true).unwrap();
+        let flux_ids: Vec<&str> = flux.items.iter()
+            .filter(|i| !i.separator)
+            .map(|i| i.id.as_str()).collect();
+        assert!(flux_ids.contains(&"contexte.ligne.copier-adresse"));
+        assert!(!flux_ids.contains(&"contexte.ligne.explorateur"));
+        assert!(!flux_ids.contains(&"contexte.ligne.corbeille"));
+        assert!(flux.items[1].enabled, "flux jouable ensuite");
+        assert_eq!(
+            RowAction::parse("contexte.ligne.copier-adresse"),
+            Some(RowAction::CopyAddress));
+        let pas_corbeille = playlist_row_menu(
+            2, 3, Some(0), false, 1, true, true, false, false).unwrap();
+        assert!(!pas_corbeille.items.last().unwrap().enabled);
         // Ligne inexistante : pas de menu.
-        assert!(playlist_row_menu(3, 3, None, false, 1, true, true).is_none());
-        assert!(playlist_row_menu(0, 0, None, false, 1, true, true).is_none());
+        assert!(playlist_row_menu(
+            3, 3, None, false, 1, true, true, true, false).is_none());
+        assert!(playlist_row_menu(
+            0, 0, None, false, 1, true, true, true, false).is_none());
     }
 
     #[test]
     fn menu_ligne_playlist_absente_grisee() {
-        // Entrée absente façon IINA : Lire grisé avec
-        // raison, monter/descendre/retirer toujours réels.
-        let menu = playlist_row_menu(1, 3, Some(0), true, 1, true, true).unwrap();
+        // Entrée absente façon IINA : Lire, Jouer ensuite,
+        // nouvelle fenêtre, Explorateur et corbeille
+        // grisés avec raisons ; monter/descendre/retirer
+        // toujours réels.
+        let menu = playlist_row_menu(
+            1, 3, Some(0), true, 1, true, true, false, false).unwrap();
         let lire = &menu.items[0];
         assert_eq!(lire.label, "Lire — introuvable");
         assert!(!lire.enabled);
         assert_eq!(lire.checked, Some(false));
         assert!(RowAction::Play.disabled_reason()
             .is_some_and(|r| r.contains("introuvable")));
-        assert!(menu.items[2].enabled, "monter actif");
-        assert!(menu.items[3].enabled, "descendre actif");
-        assert!(menu.items[5].enabled, "retirer toujours actif");
+        assert!(!menu.items[1].enabled, "jouer ensuite grisé");
+        assert!(!menu.items[2].enabled, "nouvelle fenêtre grisée");
+        assert!(menu.items[4].enabled, "monter actif");
+        assert!(menu.items[5].enabled, "descendre actif");
+        assert!(menu.items[7].enabled, "retirer toujours actif");
+        assert!(!menu.items[12].enabled, "explorateur grisé");
+        assert!(!menu.items[13].enabled, "corbeille grisée");
+        for action in [
+            RowAction::PlayNext,
+            RowAction::OpenNewWindow,
+            RowAction::ShowExplorer,
+            RowAction::Trash,
+        ] {
+            assert!(action.disabled_reason().is_some(),
+                "grisé sans raison {action:?}");
+        }
         assert!(RowAction::Remove.disabled_reason().is_none());
     }
 
@@ -892,7 +1005,7 @@ mod tests {
         // ligne redispatchée vers un callback existant :
         // zéro action morte, aucun id étranger.
         for menu in [
-            playlist_row_menu(1, 3, None, false, 1, true, true).unwrap(),
+            playlist_row_menu(1, 3, None, false, 1, true, true, true, false).unwrap(),
             history_row_menu(1, 3, false).unwrap(),
         ] {
             for item in menu.items.iter().filter(|i| !i.separator) {

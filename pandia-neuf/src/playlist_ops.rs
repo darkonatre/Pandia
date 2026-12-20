@@ -254,6 +254,10 @@ pub enum PlaylistAction {
     /// libmpv que monter/descendre, jamais de suppression
     /// de fichier.
     MoveTo { from: usize, to: usize },
+    /// « Jouer ensuite » façon IINA : passer juste après
+    /// l'élément en cours, même synchronisation libmpv
+    /// relue que monter/descendre.
+    PlayNext(usize),
     /// Retirer l'élément de la liste (le fichier reste
     /// sur le disque, ce n'est pas la corbeille).
     Remove(usize),
@@ -291,6 +295,7 @@ impl PlaylistAction {
         match action {
             "up" => Some(Self::MoveUp(index)),
             "down" => Some(Self::MoveDown(index)),
+            "play-next" => Some(Self::PlayNext(index)),
             "remove" => Some(Self::Remove(index)),
             "remove-selected" if index == 0 => {
                 Some(Self::RemoveSelected)
@@ -837,6 +842,9 @@ mod tests {
         assert_eq!(drag_block_insert(5, 0, 2, 5), None);
         assert_eq!(drag_block_insert(0, 0, 6, 5), None);
         // Pas clavier/menu : décodage indice 0 seulement.
+        assert_eq!(PlaylistAction::parse("play-next", 2),
+            Some(PlaylistAction::PlayNext(2)));
+        assert_eq!(PlaylistAction::parse("play-next", -1), None);
         assert_eq!(PlaylistAction::parse("move-selected-up", 0),
             Some(PlaylistAction::MoveSelectedUp));
         assert_eq!(PlaylistAction::parse("move-selected-down", 0),

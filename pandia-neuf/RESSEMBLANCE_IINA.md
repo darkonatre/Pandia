@@ -1226,3 +1226,18 @@ lecture :
   menus 88, total ≈ 80,2, annoncé **≈ 80 %**.
   Distribuable suivi séparément : environ 69 %,
   inchangé (morceau ressemblance).
+- 20 déc. 2026, menu contextuel playlist complet
+  local (jouer ensuite synchronisé libmpv, nouvelle
+  fenêtre, copier l'adresse flux, Explorateur et
+  corbeille confirmée local ; sous-titres associés et
+  ouvrir navigateur restent, preuve écran absente) :
+  **≈ 80 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler, catégories précédentes (visuel 72, menus 88,
+  fonctions 95,375, animations 85, sidebars/réglages
+  79,25, musique/mini 75, lancement 58 ; total
+  ≈ 80,2) : gains pleins estimés menus +1 et
+  sidebars/réglages +1, non prouvé PC comptés à moitié,
+  soit menus 88,5 et sidebars/réglages 79,75, total
+  ≈ 80,4, annoncé **≈ 80 %**. Distribuable suivi
+  séparément : environ 69 %, inchangé (morceau
+  ressemblance).

@@ -4889,15 +4889,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 ) {
                                     return None;
                                 }
-                                let (count, current, missing, trash_enabled) =
+                                let (count, current, missing, trash_enabled, is_stream) =
                                     match target.kind {
                                     pandia_neuf::context_menu::RowKind::Playlist => {
+                                        let item = playlist.items()
+                                            .get(target.index);
+                                        let path = item.map(|i| {
+                                            i.path.to_string_lossy().into_owned()
+                                        });
                                         (playlist.len(),
                                          playlist.current_index(),
-                                         playlist.items()
-                                             .get(target.index)
-                                             .is_some_and(|i| i.missing),
-                                         false)
+                                         item.is_some_and(|i| i.missing),
+                                         path.as_deref().is_some_and(|path| {
+                                             pandia_neuf::trash::history_trash_enabled(path)
+                                         }),
+                                         path.as_deref().is_some_and(
+                                             pandia_neuf::launch::is_stream_url))
                                     }
                                     pandia_neuf::context_menu::RowKind::History => {
                                         let enabled = history.recents
@@ -4905,7 +4912,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                             .is_some_and(|entry| {
                                                 pandia_neuf::trash::history_trash_enabled(&entry.path)
                                             });
-                                        (history.recents.len(), None, false, enabled)
+                                        (history.recents.len(), None, false, enabled, false)
                                     }
                                 };
                                 pandia_neuf::context_menu::row_menu(
@@ -4918,6 +4925,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     playlist.can_move_selection(true),
                                     playlist.can_move_selection(false),
                                     trash_enabled,
+                                    is_stream,
                                 )
                             });
                             if let Some(row) = row {
@@ -7332,6 +7340,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ExpectedCurrent::for_state(
                             has_media, after_model.current_index()))
                 }
+                PlaylistAction::PlayNext(i) => {
+                    // « Jouer ensuite » façon IINA : juste
+                    // après le courant, lecture jamais
+                    // interrompue, même synchronisation
+                    // libmpv relue que monter/descendre.
+                    // Sans effet (en cours, déjà le suivant,
+                    // absent, rien en cours) : refus dit.
+                    let title = after_model.items().get(i)
+                        .map(|item| item.title.clone());
+                    if !after_model.play_next(i) {
+                        app.set_notice(if app.get_lang_en() {
+                            "Already playing, already next, missing, or nothing playing".into()
+                        } else {
+                            "Déjà en cours, déjà le suivant, introuvable, ou rien en cours de lecture".into()
+                        });
+                        return;
+                    }
+                    // Boucle fichier active : libmpv répète
+                    // le courant, la promesse « ensuite »
+                    // vaut après la boucle, dite honnêtement.
+                    let loop_file = after_model.loop_mode()
+                        == pandia_neuf::panels::LoopMode::File;
+                    notice = Some(match (title, app.get_lang_en(), loop_file) {
+                        (Some(title), false, false) => {
+                            format!("« {title} » jouera ensuite")
+                        }
+                        (Some(title), true, false) => {
+                            format!("“{title}” will play next")
+                        }
+                        (Some(title), false, true) => format!(
+                            "« {title} » jouera ensuite, après la boucle du fichier en cours"),
+                        (Some(title), true, true) => format!(
+                            "“{title}” will play next, after the current file loop"),
+                        (None, false, _) => "Jouera ensuite".into(),
+                        (None, true, _) => "Will play next".into(),
+                    });
+                    sync_playlist_reorder(
+                        &player, &before, &playlist_paths(&after_model),
+                        ExpectedCurrent::for_state(has_media, current),
+                        ExpectedCurrent::for_state(
+                            has_media, after_model.current_index()))
+                }
                 PlaylistAction::MoveTo { from, to } => {
                     // Glisser déposé : identité ou indices
                     // hors liste (liste changée pendant le
@@ -9453,13 +9503,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ) {
                         return None;
                     }
-                    let (count, current, missing, trash_enabled) = match target.kind {
+                    let (count, current, missing, trash_enabled, is_stream) = match target.kind {
                         pandia_neuf::context_menu::RowKind::Playlist => {
                             let pl = playlist.borrow();
+                            let item = pl.items().get(target.index);
+                            let path = item.map(|i| {
+                                i.path.to_string_lossy().into_owned()
+                            });
                             (pl.len(), pl.current_index(),
-                             pl.items().get(target.index)
-                                 .is_some_and(|i| i.missing),
-                             false)
+                             item.is_some_and(|i| i.missing),
+                             path.as_deref().is_some_and(|path| {
+                                 pandia_neuf::trash::history_trash_enabled(path)
+                             }),
+                             path.as_deref().is_some_and(
+                                 pandia_neuf::launch::is_stream_url))
                         }
                         pandia_neuf::context_menu::RowKind::History => {
                             let history = history.borrow();
@@ -9468,7 +9525,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .is_some_and(|entry| {
                                     pandia_neuf::trash::history_trash_enabled(&entry.path)
                                 });
-                            (history.recents.len(), None, false, enabled)
+                            (history.recents.len(), None, false, enabled, false)
                         }
                     };
                     pandia_neuf::context_menu::row_menu(
@@ -9481,6 +9538,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         playlist.borrow().can_move_selection(true),
                         playlist.borrow().can_move_selection(false),
                         trash_enabled,
+                        is_stream,
                     )
                 });
                 let Some(row) = row else {
@@ -11544,6 +11602,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 index
             };
+            // Chemin de la ligne visée, les deux sidebars :
+            // nouvelle fenêtre, Explorateur, corbeille et
+            // copier l'adresse le partagent (menu playlist
+            // complet façon IINA, cahier §6, comme
+            // l'historique §4). Valeur possédée, aucun
+            // emprunt ne traverse les appels système.
+            let row_path: Option<String> = match target.kind {
+                RowKind::Playlist => playlist.borrow().items()
+                    .get(target.index)
+                    .map(|item| item.path.to_string_lossy().into_owned()),
+                RowKind::History => history.borrow().recents
+                    .get(target.index)
+                    .map(|entry| entry.path.clone()),
+            };
             match (target.kind, action) {
                 // Lire/Ouvrir : même geste que le clic gauche
                 // sur la ligne.
@@ -11551,6 +11623,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.invoke_panel_item(history_row)
                 }
                 (_, RowAction::Play) => app.invoke_panel_item(index),
+                (RowKind::Playlist, RowAction::PlayNext) => {
+                    app.invoke_playlist_action("play-next".into(), index)
+                }
                 (RowKind::Playlist, RowAction::MoveUp) => {
                     app.invoke_playlist_action("up".into(), index)
                 }
@@ -11563,11 +11638,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 (RowKind::History, RowAction::Remove) => {
                     app.invoke_history_remove(history_row)
                 }
-                (RowKind::History, RowAction::OpenNewWindow) => {
-                    let path = history.borrow().recents
-                        .get(target.index)
-                        .map(|entry| entry.path.clone());
+                (_, RowAction::OpenNewWindow) => {
+                    let path = row_path.clone();
+                    // Entrée playlist absente grisée : refus
+                    // dit même si l'id arrive hors menu.
+                    let missing = target.kind == RowKind::Playlist
+                        && playlist.borrow().items()
+                            .get(target.index)
+                            .is_some_and(|item| item.missing);
                     match path {
+                        Some(_) if missing => app.set_notice(
+                            "Entrée introuvable : rien à ouvrir dans une nouvelle fenêtre"
+                                .into()),
                         Some(path) => {
                             if let Err(e) = spawn_new_window(&path) {
                                 app.set_notice(e.into());
@@ -11578,10 +11660,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .into()),
                     }
                 }
-                (RowKind::History, RowAction::ShowExplorer) => {
-                    let path = history.borrow().recents
-                        .get(target.index)
-                        .map(|entry| entry.path.clone());
+                (_, RowAction::ShowExplorer) => {
+                    let path = row_path.clone();
                     match path {
                         Some(path) if path.contains("://") => {
                             app.set_notice(
@@ -11607,10 +11687,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .into()),
                     }
                 }
-                (RowKind::History, RowAction::Trash) => {
-                    let path = history.borrow().recents
-                        .get(target.index)
-                        .map(|entry| entry.path.clone());
+                (_, RowAction::Trash) => {
+                    let path = row_path.clone();
                     match path {
                         Some(path) => {
                             arm_delete_confirmation(
@@ -11639,18 +11717,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.invoke_playlist_action(
                         "move-selected-down".into(), 0)
                 }
-                // Monter/Descendre n'existent pas dans
-                // l'historique : son menu ne les propose pas,
-                // un id incohérent est refusé dit.
+                (RowKind::Playlist, RowAction::CopyAddress) => {
+                    match row_path.clone() {
+                        Some(path)
+                            if pandia_neuf::launch::is_stream_url(&path) =>
+                        {
+                            let lang_en = app.get_lang_en();
+                            let weak = app.as_weak();
+                            copy_to_clipboard_async(path, move |ok| {
+                                let _ = slint::invoke_from_event_loop(
+                                    move || {
+                                        if let Some(app) = weak.upgrade() {
+                                            app.set_notice(match (ok, lang_en) {
+                                                (true, false) => {
+                                                    "Adresse copiée".into()
+                                                }
+                                                (true, true) => {
+                                                    "Address copied".into()
+                                                }
+                                                (false, false) => {
+                                                    "Copie impossible : presse-papiers indisponible".into()
+                                                }
+                                                (false, true) => {
+                                                    "Copy failed: clipboard unavailable".into()
+                                                }
+                                            });
+                                        }
+                                    });
+                            });
+                        }
+                        _ => app.set_notice(
+                            "Copier l’adresse : flux seulement".into()),
+                    }
+                }
+                // Monter/Descendre, sélection et copier
+                // l'adresse n'existent pas dans
+                // l'historique : son menu ne les propose
+                // pas, un id incohérent est refusé dit.
                 (RowKind::History, _) => app.set_notice(
                     "Action indisponible dans l’historique".into()),
-                (RowKind::Playlist, RowAction::Trash) => app.set_notice(
-                    "Corbeille depuis l’historique seulement : rien n'a été supprimé".into()),
-                (RowKind::Playlist, RowAction::OpenNewWindow)
-                | (RowKind::Playlist, RowAction::ShowExplorer) => {
-                    app.set_notice(
-                        "Action depuis l’historique seulement".into())
-                }
             }
             true
         })
@@ -13527,5 +13632,41 @@ mod tests {
         // Deux appels du chemin partagé (panneau + menu).
         assert_eq!(main.matches(concat!("match fit_window", "_to_video(")).count(), 2,
                    "chemin fit partagé panneau rapide et menu Vidéo");
+    }
+
+    #[test]
+    fn menu_playlist_complet_iina_cable() {
+        // Garde source du menu contextuel playlist complet
+        // (cahier §6) : jouer ensuite par le gestionnaire
+        // playlist synchronisé, nouvelle fenêtre /
+        // Explorateur / corbeille partagés avec
+        // l'historique, copier l'adresse pour les flux,
+        // nature de la ligne calculée aux deux
+        // compositions du menu (ouverture + refresh).
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for requis in [
+            "RowAction::PlayNext",
+            "app.invoke_playlist_action(\"play-next\".into(), index)",
+            "PlaylistAction::PlayNext(i)",
+            "after_model.play_next(i)",
+            "RowAction::CopyAddress",
+            "copy_to_clipboard_async(path, move |ok|",
+            "(_, RowAction::OpenNewWindow)",
+            "(_, RowAction::ShowExplorer)",
+            "(_, RowAction::Trash)",
+            "pandia_neuf::launch::is_stream_url",
+            "pandia_neuf::trash::history_trash_enabled(path)",
+        ] {
+            assert!(main.contains(requis),
+                    "branchement menu playlist absent : {requis}");
+        }
+        // Plus aucun refus « depuis l'historique seulement »
+        // pour la playlist : les actions sont réelles.
+        assert!(!main.contains(concat!("depuis l’historique ", "seulement")),
+                "ancien refus playlist encore présent");
+        // Deux compositions du menu de ligne calculent la
+        // nature flux/local (ouverture + refresh timer).
+        assert_eq!(main.matches(concat!("is_str", "eam,\n")).count(), 2,
+            "nature de ligne aux deux compositions");
     }
 }

@@ -293,7 +293,14 @@ pub fn system_high_contrast() -> Option<HighContrast> {
     // Le système alloue le nom du schéma par défaut :
     // le libérer exactement une fois, sinon la relecture
     // toutes les 5 s fuirait en permanence (audit Groq).
-    if !state.default_scheme.is_null() {
+    // Ne libérer que si le contraste élevé est actif :
+    // hors mode, le pointeur renvoyé n'est pas un tampon
+    // LocalAlloc (le libérer corrompt le tas, mort
+    // 0xC0000374 prouvée chez Redouane le 20 déc. 2026).
+    if ok != 0
+        && state.flags & HCF_HIGHCONTRASTON != 0
+        && !state.default_scheme.is_null()
+    {
         unsafe {
             LocalFree(state.default_scheme as *mut core::ffi::c_void);
         }
@@ -351,6 +358,18 @@ pub fn system_light() -> Option<bool> { None }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn contraste_eleve_localfree_seulement_si_actif() {
+        // Hors mode contraste élevé, le pointeur schéma
+        // renvoyé n'est pas un tampon LocalAlloc : le
+        // libérer corrompt le tas (mort 0xC0000374 prouvée
+        // chez Redouane le 20 déc. 2026, fenêtre blanche
+        // puis fermeture). Garde source du correctif.
+        let source = include_str!("theme.rs");
+        assert!(source.contains(
+            "state.flags & HCF_HIGHCONTRASTON != 0\n        && !state.default_scheme.is_null()"),
+            "LocalFree redevenu inconditionnel");
+    }
     #[test]
     fn verre_trois_surfaces_alphas_et_gardes_ui() {
         // Cahier §5 : trois interrupteurs indépendants,

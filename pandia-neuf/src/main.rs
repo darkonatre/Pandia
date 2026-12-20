@@ -214,6 +214,33 @@ fn startup_log_init() {
 
 fn startup_log(stage: &str) {
     use std::io::Write;
+    #[cfg(windows)]
+    {
+        extern "system" {
+            fn GetProcessHeap() -> *mut core::ffi::c_void;
+            fn HeapValidate(
+                heap: *mut core::ffi::c_void,
+                flags: u32,
+                mem: *const core::ffi::c_void,
+            ) -> i32;
+        }
+        let ok = unsafe {
+            HeapValidate(GetProcessHeap(), 0, core::ptr::null())
+        };
+        if ok == 0 {
+            eprintln!("[pandia-neuf] tas invalide avant : {stage}");
+            // Marqueur dans le journal : la corruption est
+            // déjà là à cette étape, pas seulement détectée
+            // plus tard par le gestionnaire de tas.
+            let stage = format!("{stage} [TAS INVALIDE]");
+            return startup_log_inner(&stage);
+        }
+    }
+    startup_log_inner(stage);
+}
+
+fn startup_log_inner(stage: &str) {
+    use std::io::Write;
     let Some(slot) = STARTUP_LOG.get() else { return };
     let elapsed = STARTUP_T0
         .get()

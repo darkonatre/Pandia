@@ -121,48 +121,82 @@ export struct SettingsCategory {
 // historiques, le clair inverse surfaces et voiles,
 // bleu Pandia et panda détouré inchangés. Un seul
 // interrupteur global, toutes les fenêtres suivent.
+// Contraste élevé Windows : les couleurs système
+// choisies par l'utilisateur priment sur le thème et
+// sur les aplats bleus, surfaces opaques (aucune vidéo
+// ne transparaît sous un texte), aucun rôle muet.
 export global Palette {
     in-out property <bool> light: false;
-    out property <color> surface: light ? #f2f5fa : #10141c;
-    out property <color> surface-2: light ? #e8eef6 : #141a24;
-    out property <color> surface-3: light ? #ffffff : #171d28;
-    out property <color> surface-soft: light ? #eef3f9 : #101722;
-    out property <color> text: light ? #10141c : white;
+    in-out property <bool> high-contrast: false;
+    in-out property <color> hc-window: black;
+    in-out property <color> hc-window-text: white;
+    in-out property <color> hc-highlight: #ffff00;
+    in-out property <color> hc-highlight-text: black;
+    in-out property <color> hc-hotlight: #00ffff;
+    in-out property <color> hc-gray-text: #00ff00;
+    out property <color> surface: high-contrast ? hc-window : light ? #f2f5fa : #10141c;
+    out property <color> surface-2: high-contrast ? hc-window : light ? #e8eef6 : #141a24;
+    out property <color> surface-3: high-contrast ? hc-window : light ? #ffffff : #171d28;
+    out property <color> surface-soft: high-contrast ? hc-window : light ? #eef3f9 : #101722;
+    out property <color> text: high-contrast ? hc-window-text : light ? #10141c : white;
     // Accent texte/icônes : bleu Pandia exact en sombre,
     // variante assombrie lisible en clair (les aplats
-    // gardent #3b9bff exact).
-    out property <color> accent: light ? #1668c4 : #3b9bff;
-    out property <color> text-soft: light ? #2c3a4d : #c7d2e0;
-    out property <color> text-secondary: light ? #54657c : #93a3b8;
-    out property <color> text-muted: light ? #5f7089 : #8b98ab;
-    out property <color> text-faint: light ? #687b93 : #a9b8ca;
-    out property <color> text-bright: light ? #16202e : #d7e3f2;
-    out property <color> text-brighter: light ? #10141c : #e6eef8;
-    out property <color> veil-05: light ? #10141c0d : #ffffff0d;
-    out property <color> veil-08: light ? #10141c14 : #ffffff14;
-    out property <color> veil-10: light ? #10141c1a : #ffffff1a;
-    out property <color> veil-12: light ? #10141c1f : #ffffff1f;
-    out property <color> veil-14: light ? #10141c24 : #ffffff24;
-    out property <color> veil-15: light ? #10141c26 : #ffffff26;
-    out property <color> veil-18: light ? #10141c2e : #ffffff2e;
-    out property <color> veil-20: light ? #10141c33 : #ffffff33;
-    out property <color> veil-25: light ? #10141c40 : #ffffff40;
-    out property <color> veil-33: light ? #10141c55 : #ffffff55;
-    out property <color> veil-35: light ? #10141c59 : #ffffff59;
-    out property <color> veil-40: light ? #10141c66 : #ffffff66;
-    out property <color> veil-55: light ? #10141c8c : #ffffff8c;
-    out property <color> veil-60: light ? #10141c99 : #ffffff99;
-    out property <color> veil-67: light ? #10141caa : #ffffffaa;
-    out property <color> surface-a60: light ? #f2f5fa99 : #10141c99;
-    out property <color> surface-a65: light ? #f2f5faa6 : #10141ca6;
-    out property <color> surface-a78: light ? #f2f5fac7 : #10141cc7;
-    out property <color> surface-a85: light ? #f2f5fad9 : #10141cd9;
-    out property <color> surface-a90: light ? #f2f5fae6 : #10141ce6;
-    out property <color> surface-a91: light ? #f2f5fae8 : #10141ce8;
-    out property <color> surface-a95: light ? #f2f5faf2 : #10141cf2;
-    out property <color> panel-a85: light ? #e8eef6d9 : #141a24d9;
-    out property <color> menu-a95: light ? #fffffff2 : #171d28f2;
-    out property <color> selected-a95: light ? #d9eafff2 : #1b2740f2;
+    // gardent #3b9bff exact), lien système en contraste
+    // élevé.
+    out property <color> accent: high-contrast ? hc-hotlight : light ? #1668c4 : #3b9bff;
+    out property <color> accent-fill: high-contrast ? hc-highlight : #3b9bff;
+    out property <color> accent-fill-hover: high-contrast ? hc-highlight : #5caeff;
+    out property <color> accent-fill-pressed: high-contrast ? hc-highlight : #2f86e0;
+    out property <color> accent-strong: high-contrast ? hc-highlight : #2f7bff;
+    out property <color> focus: high-contrast ? hc-window-text : #3b9bff;
+    out property <color> on-accent: high-contrast ? hc-highlight-text : light ? #10141c : white;
+    out property <color> accent-soft-15: high-contrast ? hc-highlight.with-alpha(0.15) : #3b9bff26;
+    out property <color> accent-soft-20: high-contrast ? hc-highlight.with-alpha(0.20) : #3b9bff33;
+    out property <color> accent-soft-25: high-contrast ? hc-highlight.with-alpha(0.25) : #3b9bff40;
+    out property <color> accent-soft-35: high-contrast ? hc-highlight.with-alpha(0.35) : #3b9bff59;
+    out property <color> accent-soft-40: high-contrast ? hc-highlight.with-alpha(0.40) : #3b9bff66;
+    out property <color> danger: high-contrast ? hc-window-text : #ff5a76;
+    out property <color> danger-soft-20: high-contrast ? hc-window-text.with-alpha(0.20) : #ff5a7633;
+    out property <color> danger-fill: high-contrast ? hc-highlight : #b3261e;
+    out property <color> warning: high-contrast ? hc-window-text : #ffd166;
+    out property <color> log-error: high-contrast ? hc-window-text : #ff8a7a;
+    out property <color> log-error-bar: high-contrast ? hc-window-text : #ff6b5e;
+    out property <color> log-warning: high-contrast ? hc-window-text : #ffcf87;
+    out property <color> log-warning-bar: high-contrast ? hc-window-text : #ffb340;
+    out property <color> log-debug: high-contrast ? hc-hotlight : #cdb4f0;
+    out property <color> log-debug-bar: high-contrast ? hc-hotlight : #b388ff;
+    out property <color> section-title: high-contrast ? hc-hotlight : #8fc7ff;
+    out property <color> text-soft: high-contrast ? hc-window-text : light ? #2c3a4d : #c7d2e0;
+    out property <color> text-secondary: high-contrast ? hc-window-text : light ? #54657c : #93a3b8;
+    out property <color> text-muted: high-contrast ? hc-gray-text : light ? #5f7089 : #8b98ab;
+    out property <color> text-faint: high-contrast ? hc-window-text : light ? #687b93 : #a9b8ca;
+    out property <color> text-bright: high-contrast ? hc-window-text : light ? #16202e : #d7e3f2;
+    out property <color> text-brighter: high-contrast ? hc-window-text : light ? #10141c : #e6eef8;
+    out property <color> veil-05: high-contrast ? hc-window-text.with-alpha(0.05) : light ? #10141c0d : #ffffff0d;
+    out property <color> veil-08: high-contrast ? hc-window-text.with-alpha(0.08) : light ? #10141c14 : #ffffff14;
+    out property <color> veil-10: high-contrast ? hc-window-text.with-alpha(0.10) : light ? #10141c1a : #ffffff1a;
+    out property <color> veil-12: high-contrast ? hc-window-text.with-alpha(0.12) : light ? #10141c1f : #ffffff1f;
+    out property <color> veil-14: high-contrast ? hc-window-text.with-alpha(0.14) : light ? #10141c24 : #ffffff24;
+    out property <color> veil-15: high-contrast ? hc-window-text.with-alpha(0.15) : light ? #10141c26 : #ffffff26;
+    out property <color> veil-18: high-contrast ? hc-window-text.with-alpha(0.18) : light ? #10141c2e : #ffffff2e;
+    out property <color> veil-20: high-contrast ? hc-window-text.with-alpha(0.20) : light ? #10141c33 : #ffffff33;
+    out property <color> veil-25: high-contrast ? hc-window-text.with-alpha(0.25) : light ? #10141c40 : #ffffff40;
+    out property <color> veil-33: high-contrast ? hc-window-text.with-alpha(0.33) : light ? #10141c55 : #ffffff55;
+    out property <color> veil-35: high-contrast ? hc-window-text.with-alpha(0.35) : light ? #10141c59 : #ffffff59;
+    out property <color> veil-40: high-contrast ? hc-window-text.with-alpha(0.40) : light ? #10141c66 : #ffffff66;
+    out property <color> veil-55: high-contrast ? hc-window-text.with-alpha(0.55) : light ? #10141c8c : #ffffff8c;
+    out property <color> veil-60: high-contrast ? hc-window-text.with-alpha(0.60) : light ? #10141c99 : #ffffff99;
+    out property <color> veil-67: high-contrast ? hc-window-text.with-alpha(0.67) : light ? #10141caa : #ffffffaa;
+    out property <color> surface-a60: high-contrast ? hc-window : light ? #f2f5fa99 : #10141c99;
+    out property <color> surface-a65: high-contrast ? hc-window : light ? #f2f5faa6 : #10141ca6;
+    out property <color> surface-a78: high-contrast ? hc-window : light ? #f2f5fac7 : #10141cc7;
+    out property <color> surface-a85: high-contrast ? hc-window : light ? #f2f5fad9 : #10141cd9;
+    out property <color> surface-a90: high-contrast ? hc-window : light ? #f2f5fae6 : #10141ce6;
+    out property <color> surface-a91: high-contrast ? hc-window : light ? #f2f5fae8 : #10141ce8;
+    out property <color> surface-a95: high-contrast ? hc-window : light ? #f2f5faf2 : #10141cf2;
+    out property <color> panel-a85: high-contrast ? hc-window : light ? #e8eef6d9 : #141a24d9;
+    out property <color> menu-a95: high-contrast ? hc-window : light ? #fffffff2 : #171d28f2;
+    out property <color> selected-a95: high-contrast ? hc-highlight : light ? #d9eafff2 : #1b2740f2;
 }
 
 component MenuPanel inherits Rectangle {
@@ -268,7 +302,7 @@ component MenuPanel inherits Rectangle {
                     // Surbrillance de sélection instantanée,
                     // comme les listes natives macOS ; souris
                     // et clavier partagent la même sélection.
-                    background: i == root.selected ? #3b9bff : transparent;
+                    background: i == root.selected ? Palette.accent-fill : transparent;
                     if item.separator: Rectangle {
                         x: 10px; width: parent.width - 20px;
                         y: (parent.height - 1px) / 2; height: 1px;
@@ -278,7 +312,7 @@ component MenuPanel inherits Rectangle {
                         accessible-role: none;
                         x: 10px; width: parent.width - 20px; text: item.label;
                         font-size: (root.compact ? 11px : 12px) * root.k;
-                        color: item.enabled ? Palette.text : Palette.text-muted;
+                        color: i == root.selected ? Palette.on-accent : item.enabled ? Palette.text : Palette.text-muted;
                         vertical-alignment: center; overflow: elide;
                     }
                     if !item.separator: mi-touch := TouchArea {
@@ -339,7 +373,7 @@ component ScreenshotActionButton inherits Rectangle {
     height: 30px * root.k;
     border-radius: 15px * root.k;
     background: touch.has-hover || root.focused
-        ? #2f7bff : Palette.veil-14;
+        ? Palette.accent-strong : Palette.veil-14;
     border-width: root.focused ? 2px : 1px;
     border-color: root.focused ? Palette.text : Palette.veil-33;
     animate background { duration: root.controls-dur; easing: ease-in-out; }
@@ -348,7 +382,7 @@ component ScreenshotActionButton inherits Rectangle {
         text: root.text;
         font-size: min(12px * root.k, root.width / 7.5);
         font-weight: 700;
-        color: Palette.text;
+        color: touch.has-hover || root.focused ? Palette.on-accent : Palette.text;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -1738,9 +1772,9 @@ export component App inherits Window {
                     spacing: 8px;
                     Rectangle {
                         width: 170px; height: 32px; border-radius: 8px;
-                        background: open-touch.pressed ? #2f86e0 : #3b9bff;
+                        background: open-touch.pressed ? Palette.accent-fill-pressed : Palette.accent-fill;
                         animate background { duration: root.controls-dur; easing: ease-in-out; }
-                        Text { accessible-role: none; text: root.lang-en ? "Open a file…" : "Ouvrir un fichier…"; color: Palette.text; font-size: 13px; font-weight: 600;
+                        Text { accessible-role: none; text: root.lang-en ? "Open a file…" : "Ouvrir un fichier…"; color: Palette.on-accent; font-size: 13px; font-weight: 600;
                                horizontal-alignment: center; vertical-alignment: center; }
                         open-touch := TouchArea {
                             accessible-role: button;
@@ -1796,7 +1830,7 @@ export component App inherits Window {
                         // Sélection clavier bleu Pandia, survol
                         // instantané comme les listes natives
                         // (aucune animation par ligne).
-                        background: row.selected ? #3b9bff59
+                        background: row.selected ? Palette.accent-soft-35
                             : row-touch.has-hover ? Palette.veil-12 : transparent;
                         border-width: row.selected ? 1px : 0px;
                         border-color: Palette.accent;
@@ -1804,7 +1838,7 @@ export component App inherits Window {
                             x: 38px; y: parent.height - 3px;
                             width: (parent.width - 76px) * row.progress;
                             height: 2px; border-radius: 1px;
-                            background: #3b9bff;
+                            background: Palette.accent-fill;
                         }
                         row-touch := TouchArea {
                             accessible-role: list-item;
@@ -1922,7 +1956,7 @@ export component App inherits Window {
                 opacity: 0;
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 init => { self.opacity = 1; }
-                text: root.notice; font-size: 12px; color: #ff5a76;
+                text: root.notice; font-size: 12px; color: Palette.danger;
                 horizontal-alignment: center; wrap: word-wrap;
             }
         }
@@ -1944,7 +1978,7 @@ export component App inherits Window {
                 HorizontalLayout { alignment: center;
                     Rectangle {
                         width: 420px; height: 36px; border-radius: 8px;
-                        background: Palette.veil-08; border-width: 1px; border-color: #3b9bff;
+                        background: Palette.veil-08; border-width: 1px; border-color: Palette.focus;
                         url-input := TextInput {
                             accessible-role: text-input;
                             accessible-label: root.lang-en ? "URL" : "Adresse";
@@ -1967,8 +2001,8 @@ export component App inherits Window {
                             accessible-enabled: !root.has-media && root.url-open;
                             accessible-action-default => { if (!root.has-media && root.url-open) { self.clicked(); } }
                             enabled: !root.has-media && root.url-open; clicked => { root.url-open = false; fs.focus(); } } }
-                    Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #3b9bff;
-                        Text { accessible-role: none; text: "Ouvrir"; color: Palette.text; font-size: 13px; font-weight: 600;
+                    Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.accent-fill;
+                        Text { accessible-role: none; text: "Ouvrir"; color: Palette.on-accent; font-size: 13px; font-weight: 600;
                                horizontal-alignment: center; vertical-alignment: center; }
                         TouchArea {
                             accessible-role: button;
@@ -2674,7 +2708,7 @@ export component App inherits Window {
                     width: parent.width * root.progress;
                     height: parent.height;
                     border-radius: parent.border-radius;
-                    background: #3b9bff;
+                    background: Palette.accent-fill;
                 }
             }
             for frac in root.chapter-fractions: Rectangle {
@@ -2692,7 +2726,7 @@ export component App inherits Window {
                 y: (parent.height - 12px * root.k) / 2;
                 width: 2px * root.k;
                 height: 12px * root.k;
-                background: #3b9bff;
+                background: Palette.accent-fill;
             }
             Rectangle {
                 x: parent.width * root.progress - 2px * root.k;
@@ -3265,7 +3299,7 @@ export component App inherits Window {
             Rectangle {
                 x: 0; y: 0; height: parent.height;
                 width: parent.width * max(0, min(1, root.osd-progress));
-                border-radius: 2px * root.k; background: root.osd-muted ? Palette.veil-40 : #2f7bff;
+                border-radius: 2px * root.k; background: root.osd-muted ? Palette.veil-40 : Palette.accent-strong;
             }
             if root.osd-tick >= 0: Rectangle {
                 accessible-role: none;
@@ -3398,9 +3432,9 @@ export component App inherits Window {
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 for tab[i] in root.panel-tabs: Rectangle {
                     horizontal-stretch: 1; height: root.panel-tab-h; border-radius: root.panel-tab-h / 2;
-                    background: i == root.panel-tab ? #3b9bff : tab-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
+                    background: i == root.panel-tab ? Palette.accent-fill : tab-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                     animate background { duration: root.tabs-dur; easing: ease-in-out; }
-                    Text { accessible-role: none; text: tab; font-size: root.panel-tab-font; color: Palette.text;
+                    Text { accessible-role: none; text: tab; font-size: root.panel-tab-font; color: i == root.panel-tab ? Palette.on-accent : Palette.text;
                            horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
                     tab-touch := TouchArea {
                         accessible-role: AccessibleRole.tab;
@@ -3432,7 +3466,7 @@ export component App inherits Window {
                 background: Palette.veil-08;
                 border-width: 1px;
                 border-color: history-search.has-focus
-                    ? #3b9bff : Palette.veil-18;
+                    ? Palette.accent-fill : Palette.veil-18;
                 animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                 Text {
                     accessible-role: none;
@@ -3527,12 +3561,12 @@ export component App inherits Window {
                     horizontal-stretch: 1; height: parent.height;
                     border-radius: self.height / 2;
                     background: !root.history-group-folder
-                        ? #3b9bff : Palette.veil-08;
+                        ? Palette.accent-fill : Palette.veil-08;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     Text { accessible-role: none;
                            text: "Date";
                            font-size: root.panel-footer-font; font-weight: 600;
-                           color: Palette.text;
+                           color: !root.history-group-folder ? Palette.on-accent : Palette.text;
                            horizontal-alignment: center; vertical-alignment: center; }
                     hist-group-date-touch := TouchArea {
                         accessible-role: button;
@@ -3553,12 +3587,12 @@ export component App inherits Window {
                     horizontal-stretch: 1; height: parent.height;
                     border-radius: self.height / 2;
                     background: root.history-group-folder
-                        ? #3b9bff : Palette.veil-08;
+                        ? Palette.accent-fill : Palette.veil-08;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     Text { accessible-role: none;
                            text: root.lang-en ? "Folder/site" : "Dossier/site";
                            font-size: root.panel-footer-font; font-weight: 600;
-                           color: Palette.text;
+                           color: root.history-group-folder ? Palette.on-accent : Palette.text;
                            horizontal-alignment: center; vertical-alignment: center; }
                     hist-group-folder-touch := TouchArea {
                         accessible-role: button;
@@ -3604,8 +3638,8 @@ export component App inherits Window {
                         // en cours de glisser : emplacement
                         // d'origine en creux bleu, le fantôme
                         // qui suit le pointeur porte le titre.
-                        background: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? #3b9bff26
-                            : root.playlist-mode && i == root.panel-current-index ? #3b9bff33
+                        background: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.accent-soft-15
+                            : root.playlist-mode && i == root.panel-current-index ? Palette.accent-soft-20
                             : root.playlist-mode && item.selected ? Palette.veil-18
                             : pi-touch.has-hover ? Palette.veil-12 : Palette.veil-05;
                         // Bordure blanche = sélectionnée, y
@@ -3616,7 +3650,7 @@ export component App inherits Window {
                             : root.playlist-mode && item.selected ? 1px : 0px;
                         border-color: root.playlist-mode && item.selected
                             && !(root.playlist-dragging && (i == root.playlist-drag-from || root.playlist-drag-multi))
-                            ? Palette.veil-55 : #3b9bff66;
+                            ? Palette.veil-55 : Palette.accent-soft-40;
                         if item.header: Text {
                                accessible-role: text;
                                accessible-label: item.accessible-label;
@@ -3909,7 +3943,7 @@ export component App inherits Window {
                                 y: (parent.height - self.height) / 2;
                                 opacity: !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover) ? 1 : 0;
                                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                                background: rm-touch.has-hover ? #ff5a7633 : transparent;
+                                background: rm-touch.has-hover ? Palette.danger-soft-20 : transparent;
                                 Text { accessible-role: none; text: "✕"; font-size: root.panel-row-font; color: Palette.text;
                                        horizontal-alignment: center; vertical-alignment: center; }
                                 rm-touch := TouchArea {
@@ -3948,7 +3982,7 @@ export component App inherits Window {
                             border-radius: 7px;
                             opacity: pi-touch.has-hover || hist-rm-touch.has-hover ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                            background: hist-rm-touch.has-hover ? #ff5a7633 : transparent;
+                            background: hist-rm-touch.has-hover ? Palette.danger-soft-20 : transparent;
                             Text { accessible-role: none; text: "✕"; font-size: root.panel-row-font; color: Palette.text;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             hist-rm-touch := TouchArea {
@@ -4005,7 +4039,7 @@ export component App inherits Window {
                         ? (root.playlist-drag-target + 1) * root.panel-row-pitch
                         : root.playlist-drag-target * root.panel-row-pitch)
                         - root.panel-row-spacing / 2 - 1.5px;
-                    background: #3b9bff;
+                    background: Palette.accent-fill;
                     opacity: root.playlist-drag-outside ? 0.25 : 1;
                 }
                 // Second filet du glisser de bloc : bord bas
@@ -4021,7 +4055,7 @@ export component App inherits Window {
                     y: (root.playlist-drag-insert
                         + root.playlist-selection-count) * root.panel-row-pitch
                         - root.panel-row-spacing / 2 - 1.5px;
-                    background: #3b9bff;
+                    background: Palette.accent-fill;
                     opacity: root.playlist-drag-outside ? 0.25 : 1;
                 }
                 }
@@ -4038,13 +4072,13 @@ export component App inherits Window {
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 Rectangle { width: 38px; height: root.panel-footer-h; border-radius: root.compact-interface ? 6px : 8px;
-                    background: root.playlist-loop-mode != 0 ? #3b9bff
+                    background: root.playlist-loop-mode != 0 ? Palette.accent-fill
                         : loop-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     Text { accessible-role: none;
                            text: root.playlist-loop-mode == 1 ? "↻¹" : "↻";
                            font-size: root.compact-interface ? 12px : 14px; font-weight: 600;
-                           color: Palette.text;
+                           color: root.playlist-loop-mode != 0 ? Palette.on-accent : Palette.text;
                            horizontal-alignment: center; vertical-alignment: center; }
                     loop-touch := TouchArea {
                         accessible-role: button;
@@ -4062,13 +4096,13 @@ export component App inherits Window {
                         enabled: root.panel != 0 && root.playlist-mode;
                         clicked => { root.playlist-action("loop", 0); } } }
                 Rectangle { width: 56px; height: root.panel-footer-h; border-radius: root.compact-interface ? 6px : 8px;
-                    background: root.playlist-sort-mode == 1 ? #3b9bff
+                    background: root.playlist-sort-mode == 1 ? Palette.accent-fill
                         : sort-name-touch.has-hover && root.panel-items.length > 1 ? Palette.veil-15 : Palette.veil-08;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     Text { accessible-role: none;
                            text: root.lang-en ? "⇅ Name" : "⇅ Nom";
                            font-size: root.panel-footer-font; font-weight: 600;
-                           color: root.panel-items.length > 1 ? Palette.text : Palette.veil-25;
+                           color: root.playlist-sort-mode == 1 ? Palette.on-accent : root.panel-items.length <= 1 ? Palette.text-muted : Palette.text;
                            horizontal-alignment: center; vertical-alignment: center; }
                     sort-name-touch := TouchArea {
                         accessible-role: button;
@@ -4087,13 +4121,13 @@ export component App inherits Window {
                             && root.panel-items.length > 1;
                         clicked => { root.playlist-action("sort-name", 0); } } }
                 Rectangle { width: 70px; height: root.panel-footer-h; border-radius: root.compact-interface ? 6px : 8px;
-                    background: root.playlist-sort-mode == 2 ? #3b9bff
+                    background: root.playlist-sort-mode == 2 ? Palette.accent-fill
                         : sort-path-touch.has-hover && root.panel-items.length > 1 ? Palette.veil-15 : Palette.veil-08;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     Text { accessible-role: none;
                            text: root.lang-en ? "⇅ Path" : "⇅ Chemin";
                            font-size: root.panel-footer-font; font-weight: 600;
-                           color: root.panel-items.length > 1 ? Palette.text : Palette.veil-25;
+                           color: root.playlist-sort-mode == 2 ? Palette.on-accent : root.panel-items.length <= 1 ? Palette.text-muted : Palette.text;
                            horizontal-alignment: center; vertical-alignment: center; }
                     sort-path-touch := TouchArea {
                         accessible-role: button;
@@ -4147,12 +4181,12 @@ export component App inherits Window {
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: root.compact-interface ? 7px : 9px;
-                    background: root.playlist-shuffled ? #3b9bff
+                    background: root.playlist-shuffled ? Palette.accent-fill
                         : shuffle-touch.has-hover && root.panel-items.length > 2 ? Palette.veil-15 : Palette.veil-08;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     Text { accessible-role: none; text: root.playlist-shuffled ? "⇄  Ordre d’origine" : "⇄  Mélanger";
                            font-size: root.panel-footer-font; font-weight: 600;
-                           color: root.panel-items.length > 2 || root.playlist-shuffled ? Palette.text : Palette.veil-25;
+                           color: root.playlist-shuffled ? Palette.on-accent : root.panel-items.length > 2 ? Palette.text : Palette.text-muted;
                            horizontal-alignment: center; vertical-alignment: center; }
                     shuffle-touch := TouchArea {
                         accessible-role: button;
@@ -4299,7 +4333,7 @@ export component App inherits Window {
                             && root.history-count > 0;
                         clicked => { root.history-expand-all(false); } } }
                 Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: root.compact-interface ? 7px : 9px;
-                    background: root.history-clear-armed ? #ff5a76
+                    background: root.history-clear-armed ? Palette.danger
                         : hist-clear-touch.has-hover && root.history-count > 0 ? Palette.veil-15 : Palette.veil-08;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     Text { accessible-role: none; text: root.history-clear-armed ? "Confirmer l’effacement ?" : "Tout effacer";
@@ -4365,7 +4399,7 @@ export component App inherits Window {
             Text { accessible-role: none; x: root.compact-interface ? 8px : 10px;
                    width: parent.width - (root.playlist-drag-multi ? (root.compact-interface ? 88px : 96px) : (root.compact-interface ? 16px : 20px));
                    text: root.panel-items[root.playlist-drag-from].label;
-                   font-size: root.panel-row-font; color: Palette.text;
+                   font-size: root.panel-row-font; color: Palette.on-accent;
                    vertical-alignment: center; overflow: elide; }
             if root.playlist-drag-multi: Text {
                    accessible-role: none;
@@ -4394,7 +4428,7 @@ export component App inherits Window {
             Rectangle {
                 x: root.sidebar-left && !root.music-expanded ? 9px : 0;
                 y: 0; width: 3px; height: parent.height;
-                background: #3b9bff;
+                background: Palette.accent-fill;
                 opacity: root.panel != 0 && !root.music-expanded && (sidebar-edge-touch.has-hover || root.sidebar-dragging) ? 1 : 0;
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             }
@@ -4477,7 +4511,7 @@ export component App inherits Window {
                 x: (parent.width - self.width) / 2; y: 3px;
                 width: root.music-list-would-hide ? 72px : 48px;
                 height: 4px; border-radius: 2px;
-                background: root.music-list-would-hide ? #ff5a76 : #3b9bff;
+                background: root.music-list-would-hide ? Palette.danger : Palette.accent-fill;
                 opacity: root.music-expanded && root.panel == 1
                     ? (music-list-edge-touch.has-hover
                         || root.music-list-dragging ? 1 : 0.55)
@@ -4614,7 +4648,7 @@ export component App inherits Window {
                 // clavier inchangés) plutôt que déborder.
                 width: root.music-mode ? (root.width - 8px) / 10 : 76px * root.k;
                 height: parent.height; border-radius: 6px;
-                background: root.menu-open && i == root.menu-family-index ? #3b9bff
+                background: root.menu-open && i == root.menu-family-index ? Palette.accent-fill
                     : fam-touch.has-hover ? Palette.veil-15 : transparent;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
                 // Carré musique : libellés courts lisibles
@@ -4625,7 +4659,7 @@ export component App inherits Window {
                               "Aud", "S.-t", "Plug", "Fen", "Aide"][i]
                            : fam;
                        width: parent.width;
-                       font-size: root.music-mode ? 10px : (root.compact-interface ? 11px : 12px) * root.k; color: Palette.text;
+                       font-size: root.music-mode ? 10px : (root.compact-interface ? 11px : 12px) * root.k; color: root.menu-open && i == root.menu-family-index ? Palette.on-accent : Palette.text;
                        horizontal-alignment: center; vertical-alignment: center;
                        overflow: elide; }
                 fam-touch := TouchArea {
@@ -4717,7 +4751,7 @@ export component App inherits Window {
         VerticalLayout { alignment: center; spacing: 12px;
             HorizontalLayout { alignment: center; Text { accessible-role: none; text: "Ouvrir une adresse"; font-size: 14px; font-weight: 700; color: Palette.text; } }
             HorizontalLayout { alignment: center;
-                Rectangle { width: 420px; height: 36px; border-radius: 8px; background: Palette.veil-08; border-width: 1px; border-color: #3b9bff;
+                Rectangle { width: 420px; height: 36px; border-radius: 8px; background: Palette.veil-08; border-width: 1px; border-color: Palette.focus;
                     url-input2 := TextInput {
                         accessible-role: text-input;
                         accessible-label: root.lang-en ? "URL" : "Adresse";
@@ -4742,8 +4776,8 @@ export component App inherits Window {
                         accessible-enabled: root.has-media && root.url-open;
                         accessible-action-default => { if (root.has-media && root.url-open) { self.clicked(); } }
                         enabled: root.has-media && root.url-open; clicked => { root.url-open = false; fs.focus(); } } }
-                Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #3b9bff;
-                    Text { accessible-role: none; text: "Ouvrir"; color: Palette.text; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.accent-fill;
+                    Text { accessible-role: none; text: "Ouvrir"; color: Palette.on-accent; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea {
                         accessible-role: button;
                         accessible-label: root.lang-en ? "Open" : "Ouvrir";
@@ -4786,7 +4820,7 @@ export component App inherits Window {
         VerticalLayout { alignment: center; spacing: 12px;
             HorizontalLayout { alignment: center; Text { accessible-role: none; text: root.text-edit-label; font-size: 14px; font-weight: 700; color: Palette.text; } }
             HorizontalLayout { alignment: center;
-                Rectangle { width: 460px; height: 36px; border-radius: 8px; background: Palette.veil-08; border-width: 1px; border-color: #3b9bff;
+                Rectangle { width: 460px; height: 36px; border-radius: 8px; background: Palette.veil-08; border-width: 1px; border-color: Palette.focus;
                     edit-input := TextInput {
                         accessible-role: text-input;
                         accessible-label: root.text-edit-label;
@@ -4811,8 +4845,8 @@ export component App inherits Window {
                         accessible-enabled: root.text-edit-open;
                         accessible-action-default => { if (root.text-edit-open) { self.clicked(); } }
                         enabled: root.text-edit-open; clicked => { root.text-edit-open = false; root.text-edit-cancelled(); fs.focus(); } } }
-                Rectangle { width: 110px; height: 32px; border-radius: 8px; background: #3b9bff;
-                    Text { accessible-role: none; text: "Valider"; color: Palette.text; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.accent-fill;
+                    Text { accessible-role: none; text: "Valider"; color: Palette.on-accent; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea {
                         accessible-role: button;
                         accessible-label: root.lang-en ? "Confirm" : "Valider";
@@ -4845,7 +4879,7 @@ export component App inherits Window {
                 // bouton bleu) ; clic inchangé sur les deux.
                 Rectangle { width: 130px; height: 32px;
                     Rectangle { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
-                        border-radius: 11px; border-width: 2px; border-color: #3b9bff; background: transparent;
+                        border-radius: 11px; border-width: 2px; border-color: Palette.focus; background: transparent;
                         opacity: root.delete-open && !root.delete-focus-trash ? 1 : 0;
                         animate opacity { duration: root.controls-dur; easing: ease-in-out; } }
                     Rectangle { width: parent.width; height: parent.height; border-radius: 8px; background: Palette.veil-08;
@@ -4860,11 +4894,11 @@ export component App inherits Window {
                             enabled: root.delete-open; clicked => { root.delete-open = false; root.delete-cancelled(); fs.focus(); } } } }
                 Rectangle { width: 190px; height: 32px;
                     Rectangle { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
-                        border-radius: 11px; border-width: 2px; border-color: #3b9bff; background: transparent;
+                        border-radius: 11px; border-width: 2px; border-color: Palette.focus; background: transparent;
                         opacity: root.delete-open && root.delete-focus-trash ? 1 : 0;
                         animate opacity { duration: root.controls-dur; easing: ease-in-out; } }
-                    Rectangle { width: parent.width; height: parent.height; border-radius: 8px; background: #3b9bff;
-                        Text { accessible-role: none; text: "Mettre à la corbeille"; color: Palette.text; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    Rectangle { width: parent.width; height: parent.height; border-radius: 8px; background: Palette.accent-fill;
+                        Text { accessible-role: none; text: "Mettre à la corbeille"; color: Palette.on-accent; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                         TouchArea {
                             accessible-role: button;
                             accessible-label: root.lang-en ? "Move to trash" : "Mettre à la corbeille";
@@ -4949,10 +4983,10 @@ export component App inherits Window {
                             accessible-item-count: 2;
                             spacing: 4px;
                             Rectangle { width: 44px; height: 28px; border-radius: 8px;
-                                background: !root.crop-unit-px ? #3b9bff
+                                background: !root.crop-unit-px ? Palette.accent-fill
                                     : crop-pct-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                                Text { accessible-role: none; text: "%"; color: Palette.text; font-size: 13px; font-weight: 600;
+                                Text { accessible-role: none; text: "%"; color: !root.crop-unit-px ? Palette.on-accent : Palette.text; font-size: 13px; font-weight: 600;
                                        horizontal-alignment: center; vertical-alignment: center; }
                                 crop-pct-touch := TouchArea {
                                     accessible-role: radio-button;
@@ -4968,10 +5002,10 @@ export component App inherits Window {
                                         crop-right-input.text, crop-top-input.text,
                                         crop-bottom-input.text); if (root.crop-focus == 0) { crop-left-input.focus(); } else if (root.crop-focus == 1) { crop-right-input.focus(); } else if (root.crop-focus == 2) { crop-top-input.focus(); } else { crop-bottom-input.focus(); } } } }
                             Rectangle { width: 44px; height: 28px; border-radius: 8px;
-                                background: root.crop-unit-px ? #3b9bff
+                                background: root.crop-unit-px ? Palette.accent-fill
                                     : crop-px-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                                Text { accessible-role: none; text: "px"; color: Palette.text; font-size: 13px; font-weight: 600;
+                                Text { accessible-role: none; text: "px"; color: root.crop-unit-px ? Palette.on-accent : Palette.text; font-size: 13px; font-weight: 600;
                                        horizontal-alignment: center; vertical-alignment: center; }
                                 crop-px-touch := TouchArea {
                                     accessible-role: radio-button;
@@ -4995,7 +5029,7 @@ export component App inherits Window {
                         height: 18px;
                         text: root.crop-error != "" ? root.crop-error : root.crop-info;
                         font-size: 12px;
-                        color: root.crop-error != "" ? #ff5a76 : Palette.text-secondary;
+                        color: root.crop-error != "" ? Palette.danger : Palette.text-secondary;
                         horizontal-alignment: center; vertical-alignment: center;
                         overflow: elide;
                     }
@@ -5132,9 +5166,9 @@ export component App inherits Window {
                                 enabled: root.crop-open;
                                 clicked => { root.crop-cancelled(); } } }
                         Rectangle { width: 120px; height: 32px; border-radius: 8px;
-                            background: crop-apply-touch.pressed ? #2f86e0 : #3b9bff;
+                            background: crop-apply-touch.pressed ? Palette.accent-fill-pressed : Palette.accent-fill;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { accessible-role: none; text: "Appliquer"; color: Palette.text; font-size: 13px; font-weight: 600;
+                            Text { accessible-role: none; text: "Appliquer"; color: Palette.on-accent; font-size: 13px; font-weight: 600;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             crop-apply-touch := TouchArea {
                                 accessible-role: button;
@@ -5231,10 +5265,10 @@ export component App inherits Window {
                             accessible-item-count: 2;
                             spacing: 4px;
                             Rectangle { width: 44px; height: 28px; border-radius: 8px;
-                                background: !root.delogo-unit-px ? #3b9bff
+                                background: !root.delogo-unit-px ? Palette.accent-fill
                                     : delogo-pct-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                                Text { accessible-role: none; text: "%"; color: Palette.text; font-size: 13px; font-weight: 600;
+                                Text { accessible-role: none; text: "%"; color: !root.delogo-unit-px ? Palette.on-accent : Palette.text; font-size: 13px; font-weight: 600;
                                        horizontal-alignment: center; vertical-alignment: center; }
                                 delogo-pct-touch := TouchArea {
                                     accessible-role: radio-button;
@@ -5250,10 +5284,10 @@ export component App inherits Window {
                                         delogo-y-input.text, delogo-w-input.text,
                                         delogo-h-input.text); if (root.delogo-focus == 0) { delogo-x-input.focus(); } else if (root.delogo-focus == 1) { delogo-y-input.focus(); } else if (root.delogo-focus == 2) { delogo-w-input.focus(); } else { delogo-h-input.focus(); } } } }
                             Rectangle { width: 44px; height: 28px; border-radius: 8px;
-                                background: root.delogo-unit-px ? #3b9bff
+                                background: root.delogo-unit-px ? Palette.accent-fill
                                     : delogo-px-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                                Text { accessible-role: none; text: "px"; color: Palette.text; font-size: 13px; font-weight: 600;
+                                Text { accessible-role: none; text: "px"; color: root.delogo-unit-px ? Palette.on-accent : Palette.text; font-size: 13px; font-weight: 600;
                                        horizontal-alignment: center; vertical-alignment: center; }
                                 delogo-px-touch := TouchArea {
                                     accessible-role: radio-button;
@@ -5277,7 +5311,7 @@ export component App inherits Window {
                         height: 18px;
                         text: root.delogo-error != "" ? root.delogo-error : root.delogo-info;
                         font-size: 12px;
-                        color: root.delogo-error != "" ? #ff5a76 : Palette.text-secondary;
+                        color: root.delogo-error != "" ? Palette.danger : Palette.text-secondary;
                         horizontal-alignment: center; vertical-alignment: center;
                         overflow: elide;
                     }
@@ -5414,9 +5448,9 @@ export component App inherits Window {
                                 enabled: root.delogo-open;
                                 clicked => { root.delogo-cancelled(); } } }
                         Rectangle { width: 120px; height: 32px; border-radius: 8px;
-                            background: delogo-apply-touch.pressed ? #2f86e0 : #3b9bff;
+                            background: delogo-apply-touch.pressed ? Palette.accent-fill-pressed : Palette.accent-fill;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { accessible-role: none; text: "Appliquer"; color: Palette.text; font-size: 13px; font-weight: 600;
+                            Text { accessible-role: none; text: "Appliquer"; color: Palette.on-accent; font-size: 13px; font-weight: 600;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             delogo-apply-touch := TouchArea {
                                 accessible-role: button;
@@ -5473,7 +5507,7 @@ export component App inherits Window {
             Rectangle {
                 x: 0; y: 0; height: parent.height;
                 width: parent.width * max(0, min(1, root.osd-progress));
-                border-radius: 2px * root.k; background: root.osd-muted ? Palette.veil-40 : #2f7bff;
+                border-radius: 2px * root.k; background: root.osd-muted ? Palette.veil-40 : Palette.accent-strong;
             }
             if root.osd-tick >= 0: Rectangle {
                 accessible-role: none;
@@ -5510,15 +5544,15 @@ component HistoryPillButton inherits Rectangle {
     callback clicked();
     height: 28px;
     border-radius: 14px;
-    background: root.danger ? #b3261e
-        : root.active ? #3b9bff
+    background: root.danger ? Palette.danger-fill
+        : root.active ? Palette.accent-fill
         : touch.has-hover && root.enabled ? Palette.veil-18 : Palette.veil-08;
     animate background { duration: root.controls-dur; easing: ease-in-out; }
     Text {
         accessible-role: none;
         text: root.text;
         font-size: 12px; font-weight: 600;
-        color: root.enabled ? Palette.text : Palette.veil-25;
+        color: !root.enabled ? Palette.text-muted : root.danger || root.active ? Palette.on-accent : Palette.text;
         horizontal-alignment: center;
         vertical-alignment: center;
         overflow: elide;
@@ -5683,7 +5717,7 @@ export component HistoryWindow inherits Window {
                     background: Palette.veil-08;
                     border-width: 1px;
                     border-color: history-window-search.has-focus
-                        ? #3b9bff : Palette.veil-18;
+                        ? Palette.accent-fill : Palette.veil-18;
                     animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                     Text {
                         accessible-role: none;
@@ -5785,7 +5819,7 @@ export component HistoryWindow inherits Window {
                             height: 28px;
                             border-radius: 14px;
                             background: chip-touch.has-hover
-                                ? #3b9bff : Palette.veil-08;
+                                ? Palette.accent-fill : Palette.veil-08;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
                             chip-text := Text {
                                 accessible-role: none;
@@ -5793,7 +5827,7 @@ export component HistoryWindow inherits Window {
                                 width: parent.width - 24px;
                                 text: search;
                                 font-size: 12px;
-                                color: Palette.text;
+                                color: chip-touch.has-hover ? Palette.on-accent : Palette.text;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
@@ -5950,7 +5984,7 @@ export component HistoryWindow inherits Window {
                             height: item.header ? 32px : 38px;
                             border-radius: 6px;
                             background: item.header ? Palette.veil-05
-                                : i == root.selected-row ? #3b9bff40
+                                : i == root.selected-row ? Palette.accent-soft-25
                                 : row-touch.has-hover ? Palette.veil-10
                                 : transparent;
                             row-touch := TouchArea {
@@ -6154,14 +6188,14 @@ export component HistoryWindow inherits Window {
                                 && !root.context-trash-enabled
                             ? 0.45 : 1;
                         background: ctx-touch.has-hover
-                            ? #3b9bff : transparent;
+                            ? Palette.accent-fill : transparent;
                         Text {
                             accessible-role: none;
                             x: 10px;
                             width: parent.width - 20px;
                             text: action[1];
                             font-size: 13px;
-                            color: Palette.text;
+                            color: ctx-touch.has-hover ? Palette.on-accent : Palette.text;
                             vertical-alignment: center;
                             overflow: elide;
                         }
@@ -6289,13 +6323,13 @@ export component HistoryWindow inherits Window {
                         Rectangle {
                             width: parent.width; height: parent.height;
                             border-radius: 8px;
-                            background: #3b9bff;
+                            background: Palette.accent-fill;
                             Text {
                                 accessible-role: none;
                                 text: root.lang-en
                                     ? "Move to trash"
                                     : "Mettre à la corbeille";
-                                color: Palette.text; font-size: 13px;
+                                color: Palette.on-accent; font-size: 13px;
                                 font-weight: 600;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -6453,7 +6487,7 @@ export component SettingsWindow inherits Window {
                         background: Palette.veil-08;
                         border-width: 1px;
                         border-color: settings-search.has-focus
-                            ? #3b9bff : Palette.veil-18;
+                            ? Palette.accent-fill : Palette.veil-18;
                         animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                         Text {
                             accessible-role: none;
@@ -6532,7 +6566,7 @@ export component SettingsWindow inherits Window {
                                 height: root.compact ? 30px : 36px;
                                 border-radius: self.height / 2;
                                 background: i == root.selected-page && !root.searching
-                                    ? #3b9bff
+                                    ? Palette.accent-fill
                                     : category-touch.has-hover
                                         ? Palette.veil-12 : transparent;
                                 animate background { duration: root.controls-dur; easing: ease-in-out; }
@@ -6547,7 +6581,7 @@ export component SettingsWindow inherits Window {
                                         accessible-role: none;
                                         text: category.icon;
                                         font-size: 13px;
-                                        color: Palette.text;
+                                        color: i == root.selected-page && !root.searching ? Palette.on-accent : Palette.text;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
                                     }
@@ -6559,7 +6593,7 @@ export component SettingsWindow inherits Window {
                                     text: category.label;
                                     font-size: root.compact ? 12px : 13px;
                                     font-weight: i == root.selected-page && !root.searching ? 600 : 400;
-                                    color: Palette.text;
+                                    color: i == root.selected-page && !root.searching ? Palette.on-accent : Palette.text;
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }
@@ -6641,7 +6675,7 @@ export component SettingsWindow inherits Window {
                                 width: parent.width - 4px;
                                 text: item.label;
                                 font-size: 12px; font-weight: 700;
-                                color: #8fc7ff;
+                                color: Palette.section-title;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
@@ -6698,14 +6732,14 @@ export component SettingsWindow inherits Window {
                                 y: (parent.height - self.height) / 2;
                                 width: 44px; height: 24px;
                                 border-radius: 12px;
-                                background: item.checked ? #3b9bff : Palette.veil-15;
+                                background: item.checked ? Palette.accent-fill : Palette.veil-15;
                                 animate background { duration: root.controls-dur; easing: ease-in-out; }
                                 Rectangle {
                                     x: item.checked ? 22px : 2px;
                                     y: 2px;
                                     width: 20px; height: 20px;
                                     border-radius: 10px;
-                                    background: Palette.text;
+                                    background: item.checked ? Palette.on-accent : Palette.text;
                                     animate x { duration: root.controls-dur; easing: ease-in-out; }
                                 }
                             }
@@ -6755,13 +6789,13 @@ export component SettingsWindow inherits Window {
                     Rectangle {
                         height: 38px;
                         border-radius: 9px;
-                        background: default-apps-touch.has-hover ? #5caeff : #3b9bff;
+                        background: default-apps-touch.has-hover ? Palette.accent-fill-hover : Palette.accent-fill;
                         animate background { duration: root.controls-dur; easing: ease-in-out; }
                         Text {
                             accessible-role: none;
                             text: root.lang-en ? "Choose Pandia as default in Windows…"
                                                : "Choisir Pandia par défaut dans Windows…";
-                            font-size: 13px; font-weight: 600; color: Palette.text;
+                            font-size: 13px; font-weight: 600; color: Palette.on-accent;
                             horizontal-alignment: center; vertical-alignment: center;
                             overflow: elide;
                         }
@@ -6793,7 +6827,7 @@ export component SettingsWindow inherits Window {
                     height: max(20px, self.preferred-height);
                     text: root.notice;
                     font-size: 12px;
-                    color: #ffd166;
+                    color: Palette.warning;
                     wrap: word-wrap;
                     vertical-alignment: center;
                 }
@@ -6894,11 +6928,11 @@ export component SettingsWindow inherits Window {
                         Rectangle {
                             width: 110px; height: 34px;
                             border-radius: 8px;
-                            background: #3b9bff;
+                            background: Palette.accent-fill;
                             Text {
                                 accessible-role: none;
                                 text: root.lang-en ? "Confirm" : "Valider";
-                                color: Palette.text; font-size: 13px; font-weight: 600;
+                                color: Palette.on-accent; font-size: 13px; font-weight: 600;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -7024,7 +7058,7 @@ export component LogWindow inherits Window {
                     background: Palette.veil-08;
                     border-width: 1px;
                     border-color: log-window-search.has-focus
-                        ? #3b9bff : Palette.veil-18;
+                        ? Palette.accent-fill : Palette.veil-18;
                     animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                     Text {
                         accessible-role: none;
@@ -7240,10 +7274,10 @@ export component LogWindow inherits Window {
                                 x: 0px;
                                 width: 3px;
                                 height: parent.height;
-                                background: item.level == 0 ? #ff6b5e
-                                    : item.level == 1 ? #ffb340
-                                    : item.level == 2 ? #3b9bff
-                                    : item.level == 3 ? #b388ff
+                                background: item.level == 0 ? Palette.log-error-bar
+                                    : item.level == 1 ? Palette.log-warning-bar
+                                    : item.level == 2 ? Palette.accent-fill
+                                    : item.level == 3 ? Palette.log-debug-bar
                                     : Palette.veil-18;
                             }
                             line-text := Text {
@@ -7253,10 +7287,10 @@ export component LogWindow inherits Window {
                                 text: item.text;
                                 font-family: "Consolas, DejaVu Sans Mono, monospace";
                                 font-size: 12px;
-                                color: item.level == 0 ? #ff8a7a
-                                    : item.level == 1 ? #ffcf87
+                                color: item.level == 0 ? Palette.log-error
+                                    : item.level == 1 ? Palette.log-warning
                                     : item.level == 2 ? Palette.text-brighter
-                                    : item.level == 3 ? #cdb4f0
+                                    : item.level == 3 ? Palette.log-debug
                                     : Palette.text-faint;
                                 vertical-alignment: center;
                                 wrap: word-wrap;
@@ -7399,7 +7433,7 @@ export component InspectorWindow inherits Window {
                     background: Palette.veil-08;
                     border-width: 1px;
                     border-color: inspector-window-search.has-focus
-                        ? #3b9bff : Palette.veil-18;
+                        ? Palette.accent-fill : Palette.veil-18;
                     animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                     Text {
                         accessible-role: none;

@@ -759,7 +759,7 @@ mod tests {
             // Indicateur bleu Pandia et fantôme, sans
             // TouchArea propre.
             "root.playlist-drag-target != root.playlist-drag-from: Rectangle {",
-            "background: #3b9bff;\n                    opacity: root.playlist-drag-outside ? 0.25 : 1;",
+            "background: Palette.accent-fill;\n                    opacity: root.playlist-drag-outside ? 0.25 : 1;",
             "if root.playlist-drag-multi: Text {",
             "root.panel-items[root.playlist-drag-from].label;",
             "text: root.playlist-selection-count",
@@ -907,7 +907,7 @@ mod tests {
             // Sélection distincte du courant bleu :
             // fond blanc translucide + bordure blanche.
             ": root.playlist-mode && item.selected ? Palette.veil-18",
-            "? Palette.veil-55 : #3b9bff66;",
+            "? Palette.veil-55 : Palette.accent-soft-40;",
             // Narrator : item-selected = sélection.
             "accessible-item-selected: root.playlist-mode\n                                && item.selected;",
             // Ctrl/Maj+clic : sélection seule, pas panel-item.

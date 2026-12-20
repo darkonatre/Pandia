@@ -1445,3 +1445,21 @@ lecture :
   78 et sidebars/réglages 84,25, total ≈ 83,0,
   annoncé **≈ 83 %**. Distribuable suivi séparément :
   environ 69 %, inchangé (morceau ressemblance).
+
+- 20 déc. 2026, contraste élevé Windows complet local
+  (prime sur Système/Clair/Sombre, couleurs système
+  exactes fenêtre/texte/sélection/lien/désactivé,
+  surfaces opaques toutes fenêtres, focus distinct,
+  accent/danger/journal centralisés, relecture 5 s
+  publication sur changement seulement ; latence 5 s,
+  voiles alpha et preuve écran restent) : **≈ 83 %**,
+  arrondi prudent inchangé. Recalcul sans gonfler,
+  catégories précédentes (visuel 78, menus 90,75,
+  fonctions 95,625, animations 85,
+  sidebars/réglages 84,25, musique/mini 75,
+  lancement 58,75 ; total ≈ 83,0) : gains pleins
+  estimés visuel +1 et sidebars/réglages +0,5, non
+  prouvé écran comptés à moitié, soit visuel 78,5 et
+  sidebars/réglages 84,5, total ≈ 83,3, annoncé
+  **≈ 83 %**. Distribuable suivi séparément : environ
+  70 % (accessibilité système fermée).

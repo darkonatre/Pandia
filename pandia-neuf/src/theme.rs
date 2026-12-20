@@ -206,6 +206,116 @@ pub fn theme_label(choice: usize) -> &'static str {
 }
 pub fn theme_next(choice: usize) -> usize { (choice + 1) % 3 }
 
+/// Couleurs système du mode contraste élevé Windows.
+/// Ce mode d'accessibilité choisi par l'utilisateur prime
+/// sur Système/Clair/Sombre et sur l'identité bleue des
+/// aplats : surfaces opaques, texte et sélection dans les
+/// couleurs Windows exactes, jamais une palette devinée.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HighContrast {
+    pub window: u32,
+    pub window_text: u32,
+    pub highlight: u32,
+    pub highlight_text: u32,
+    pub hotlight: u32,
+    pub gray_text: u32,
+}
+
+/// COLORREF Windows (`0x00bbggrr`) vers RGB `0xrrggbb`.
+pub fn colorref_to_rgb(colorref: u32) -> u32 {
+    let r = colorref & 0xff;
+    let g = (colorref >> 8) & 0xff;
+    let b = (colorref >> 16) & 0xff;
+    (r << 16) | (g << 8) | b
+}
+
+/// Thème effectif publié dans la palette Slint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffectiveTheme {
+    Light,
+    Dark,
+    HighContrast(HighContrast),
+}
+
+pub fn effective_theme(
+    choice: usize,
+    system_light: Option<bool>,
+    high_contrast: Option<HighContrast>,
+) -> EffectiveTheme {
+    if let Some(colors) = high_contrast {
+        return EffectiveTheme::HighContrast(colors);
+    }
+    if theme_is_light(choice, system_light) {
+        EffectiveTheme::Light
+    } else {
+        EffectiveTheme::Dark
+    }
+}
+
+/// Contraste élevé Windows vivant, lecture seule :
+/// `SPI_GETHIGHCONTRAST` dit s'il est actif, `GetSysColor`
+/// donne les couleurs choisies par l'utilisateur. Hors
+/// Windows, mode coupé ou lecture impossible = None, le
+/// thème choisi reprend la main sans couleur inventée.
+#[cfg(windows)]
+pub fn system_high_contrast() -> Option<HighContrast> {
+    #[repr(C)]
+    struct HighContrastW {
+        cb_size: u32,
+        flags: u32,
+        default_scheme: *mut u16,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn SystemParametersInfoW(
+            action: u32, param: u32, value: *mut core::ffi::c_void,
+            win_ini: u32,
+        ) -> i32;
+        fn GetSysColor(index: i32) -> u32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(memory: *mut core::ffi::c_void)
+            -> *mut core::ffi::c_void;
+    }
+    const SPI_GETHIGHCONTRAST: u32 = 0x0042;
+    const HCF_HIGHCONTRASTON: u32 = 0x0000_0001;
+    let mut state = HighContrastW {
+        cb_size: core::mem::size_of::<HighContrastW>() as u32,
+        flags: 0,
+        default_scheme: core::ptr::null_mut(),
+    };
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST, state.cb_size,
+            &mut state as *mut HighContrastW as *mut core::ffi::c_void, 0)
+    };
+    // Le système alloue le nom du schéma par défaut :
+    // le libérer exactement une fois, sinon la relecture
+    // toutes les 5 s fuirait en permanence (audit Groq).
+    if !state.default_scheme.is_null() {
+        unsafe {
+            LocalFree(state.default_scheme as *mut core::ffi::c_void);
+        }
+    }
+    if ok == 0 || state.flags & HCF_HIGHCONTRASTON == 0 {
+        return None;
+    }
+    // COLOR_WINDOW, WINDOWTEXT, HIGHLIGHT, HIGHLIGHTTEXT,
+    // GRAYTEXT, HOTLIGHT (indices WinUser.h).
+    let color = |index: i32| colorref_to_rgb(unsafe { GetSysColor(index) });
+    Some(HighContrast {
+        window: color(5),
+        window_text: color(8),
+        highlight: color(13),
+        highlight_text: color(14),
+        gray_text: color(17),
+        hotlight: color(26),
+    })
+}
+#[cfg(not(windows))]
+pub fn system_high_contrast() -> Option<HighContrast> { None }
+
 /// Thème clair des applications Windows
 /// (`AppsUseLightTheme`), lecture seule du registre
 /// utilisateur. Hors Windows ou valeur absente/illisible
@@ -296,11 +406,41 @@ mod tests {
         for requis in [
             "export global Palette {",
             "in-out property <bool> light: false;",
-            "out property <color> surface: light ? #f2f5fa : #10141c;",
-            "out property <color> text: light ? #10141c : white;",
+            "out property <color> surface: high-contrast ? hc-window : light ? #f2f5fa : #10141c;",
+            "out property <color> text: high-contrast ? hc-window-text : light ? #10141c : white;",
             "background: Palette.surface;",
         ] {
             assert!(ui.contains(requis), "palette absente : {requis}");
+        }
+        // Contraste élevé : il prime sur Clair comme sur
+        // Sombre, COLORREF converti sans inversion, et
+        // aucune couleur d'accent/danger codée en dur hors
+        // palette (sinon un coin resterait illisible).
+        let hc = HighContrast {
+            window: 0x000000, window_text: 0xffffff,
+            highlight: 0xffff00, highlight_text: 0x000000,
+            hotlight: 0x00ffff, gray_text: 0x00ff00,
+        };
+        assert_eq!(effective_theme(1, Some(true), Some(hc)),
+                   EffectiveTheme::HighContrast(hc));
+        assert_eq!(effective_theme(2, Some(false), Some(hc)),
+                   EffectiveTheme::HighContrast(hc));
+        assert_eq!(effective_theme(1, None, None), EffectiveTheme::Light);
+        assert_eq!(effective_theme(0, None, None), EffectiveTheme::Dark);
+        assert_eq!(colorref_to_rgb(0x003b9bff), 0xff9b3b);
+        for requis in [
+            "in-out property <bool> high-contrast: false;",
+            "out property <color> accent-fill:",
+            "out property <color> on-accent:",
+            "out property <color> danger:",
+            "background: Palette.accent-fill;",
+        ] {
+            assert!(ui.contains(requis), "contraste élevé absent : {requis}");
+        }
+        let hors_palette_hc = ui.split("component MenuPanel").nth(1).unwrap();
+        for interdit in ["#3b9bff", "#ff5a76", "#2f7bff", "#ffd166"] {
+            assert!(!hors_palette_hc.contains(interdit),
+                    "couleur hors palette contraste élevé : {interdit}");
         }
         // Aucune surface sombre codée en dur hors palette :
         // le clair couvre toutes les fenêtres, le sombre
@@ -673,7 +813,7 @@ mod tests {
         // les boutons gardent le leur.
         // Ligne de menu : surbrillance de sélection partagée
         // souris/clavier, instantanée elle aussi.
-        for ligne in ["row-touch.has-hover", "i == root.selected ? #3b9bff", "pi-touch.has-hover"] {
+        for ligne in ["row-touch.has-hover", "i == root.selected ? Palette.accent-fill", "pi-touch.has-hover"] {
             let debut = ui.find(ligne).expect(ligne);
             let zone = &ui[debut..debut + 220.min(ui.len() - debut)];
             assert!(!zone.contains("animate background"), "ligne animée : {ligne}");
@@ -713,7 +853,7 @@ mod tests {
             "property <duration> sidebar-x-dur: root.sidebar-dragging || root.music-expanded || root.sidebar-side-switch ? 0ms : root.sidebar-dur;",
             "animate x { duration: root.sidebar-x-dur; easing: ease-in; }",
             "x: root.sidebar-left && !root.music-expanded ? parent.width - 12px : 0;",
-            "background: #3b9bff;",
+            "background: Palette.accent-fill;",
             "opacity: root.panel != 0 && !root.music-expanded && (sidebar-edge-touch.has-hover || root.sidebar-dragging) ? 1 : 0;",
             "mouse-cursor: ew-resize;",
             "event.button == PointerEventButton.left",

@@ -1508,7 +1508,7 @@ fn publish_inspector(
         .into(),
     );
     window.set_lang_en(en);
-    window.global::<Palette>().set_light(app.global::<Palette>().get_light());
+    copy_palette(&app.global::<Palette>(), &window.global::<Palette>());
     window.set_animations_enabled(app.get_animations_enabled());
     if window.get_query().as_str() != query {
         window.set_query(query.into());
@@ -1565,7 +1565,7 @@ fn publish_about_window(
             .collect::<Vec<_>>(),
     )));
     window.set_lang_en(en);
-    window.global::<Palette>().set_light(app.global::<Palette>().get_light());
+    copy_palette(&app.global::<Palette>(), &window.global::<Palette>());
     window.set_animations_enabled(
         app.get_animations_enabled());
 }
@@ -2605,7 +2605,7 @@ fn publish_log_window_state(
     window.set_file_exists(file_exists);
     window.set_loading(loading);
     window.set_lang_en(en);
-    window.global::<Palette>().set_light(app.global::<Palette>().get_light());
+    copy_palette(&app.global::<Palette>(), &window.global::<Palette>());
     window.set_animations_enabled(app.get_animations_enabled());
     if window.get_query().as_str() != query_text {
         window.set_query(query_text.into());
@@ -4515,10 +4515,62 @@ fn select_track_menu(
     }
 }
 
+/// Publication unique de la palette : thème choisi,
+/// Système Windows vivant, et contraste élevé Windows
+/// qui prime sur les deux (accessibilité). Chaque
+/// fenêtre Slint a sa propre instance de global, donc
+/// toutes passent par ici ou par `copy_palette`.
+fn publish_palette(
+    palette: &Palette,
+    theme: pandia_neuf::theme::EffectiveTheme,
+) {
+    use pandia_neuf::theme::EffectiveTheme;
+    let rgb = |value: u32| slint::Color::from_rgb_u8(
+        (value >> 16) as u8, (value >> 8) as u8, value as u8);
+    match theme {
+        EffectiveTheme::Light => {
+            palette.set_light(true);
+            palette.set_high_contrast(false);
+        }
+        EffectiveTheme::Dark => {
+            palette.set_light(false);
+            palette.set_high_contrast(false);
+        }
+        EffectiveTheme::HighContrast(colors) => {
+            palette.set_hc_window(rgb(colors.window));
+            palette.set_hc_window_text(rgb(colors.window_text));
+            palette.set_hc_highlight(rgb(colors.highlight));
+            palette.set_hc_highlight_text(rgb(colors.highlight_text));
+            palette.set_hc_hotlight(rgb(colors.hotlight));
+            palette.set_hc_gray_text(rgb(colors.gray_text));
+            palette.set_high_contrast(true);
+        }
+    }
+}
+
+fn copy_palette(from: &Palette, to: &Palette) {
+    to.set_light(from.get_light());
+    to.set_hc_window(from.get_hc_window());
+    to.set_hc_window_text(from.get_hc_window_text());
+    to.set_hc_highlight(from.get_hc_highlight());
+    to.set_hc_highlight_text(from.get_hc_highlight_text());
+    to.set_hc_hotlight(from.get_hc_hotlight());
+    to.set_hc_gray_text(from.get_hc_gray_text());
+    to.set_high_contrast(from.get_high_contrast());
+}
+
+fn current_theme(choice: usize) -> pandia_neuf::theme::EffectiveTheme {
+    pandia_neuf::theme::effective_theme(
+        choice,
+        pandia_neuf::theme::system_light(),
+        pandia_neuf::theme::system_high_contrast(),
+    )
+}
+
 fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCell<Option<Mpv>>>, osc_delay_ms:&Rc<std::cell::Cell<u64>>, shortcuts:&Rc<std::cell::Cell<CustomShortcuts>>) {
     // Instantané possédé complet, emprunt relâché avant le
     // premier set_* / appel libmpv (anti-réentrance).
-    let (animations, light, show_title, osc_pos, hide_cursor, lang_en,
+    let (animations, theme, show_title, osc_pos, hide_cursor, lang_en,
          sidebar_w, sidebar_settings_left, sidebar_playlist_left,
          edge_to_edge, compact_interface, glass,
          history_group_folder,
@@ -4528,9 +4580,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
             Settings::data_dir().join("pandia-neuf.log").to_string_lossy().into_owned()
         } else { String::new() };
         (pref_bool(&pr,"interface.animations",true),
-         pandia_neuf::theme::theme_is_light(
-             pref_choice(&pr,"interface.theme"),
-             pandia_neuf::theme::system_light()),
+         current_theme(pref_choice(&pr,"interface.theme")),
          pref_bool(&pr,"interface.show_title_bar",true),
          pref_choice(&pr,"interface.osc_position") as i32,
          pref_bool(&pr,"interface.hide_cursor",true),
@@ -4563,7 +4613,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
          pr.mpv_properties(), log, osd_settings(&pr).text_size as f32)
     };
     app.set_animations_enabled(animations);
-    app.global::<Palette>().set_light(light);
+    publish_palette(&app.global::<Palette>(), theme);
     app.set_show_title(show_title);
     app.set_osc_position(osc_pos);
     // Barre flottante déplaçable : fractions assainies,
@@ -5998,6 +6048,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let log_window_timer = log_window.as_weak();
         let about_window_timer = about_window.as_weak();
         let mut theme_ticks = 0u32;
+        let mut last_theme: Option<pandia_neuf::theme::EffectiveTheme> = None;
         let row_target_timer = row_target.clone();
         let title_target_timer = title_target.clone();
         let screenshot_timer_state = screenshot_state.clone();
@@ -6096,24 +6147,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // aucun événement n'est perdu, ils seront traités
             // au cycle suivant au lieu de paniquer.
             if state.try_borrow().is_err() { log_guard_skip(&TIMER_SKIP_LOGGED, "cycle minuterie"); return; }
-            // Thème Système vivant : relecture registre
-            // toutes les 5 s (50 cycles), changement Windows
-            // appliqué sans relance, toutes fenêtres.
+            // Thème vivant : relecture Windows toutes les
+            // 5 s (50 cycles), Système comme contraste
+            // élevé (il peut s'activer sous Clair/Sombre),
+            // appliqué sans relance à toutes les fenêtres.
+            // Publication seulement sur changement réel :
+            // aucun repaint périodique inutile. Les
+            // fenêtres séparées copient la palette à leur
+            // publication, donc aucune ne reste en retard.
             theme_ticks += 1;
             if theme_ticks >= 50 {
                 theme_ticks = 0;
                 let choice = pref_choice(&prefs_timer.borrow(), "interface.theme");
-                if choice == 0 {
-                    let light = pandia_neuf::theme::theme_is_light(
-                        0, pandia_neuf::theme::system_light());
-                    if app.global::<Palette>().get_light() != light {
-                        app.global::<Palette>().set_light(light);
-                        if let Some(w) = history_window_timer.upgrade() { w.global::<Palette>().set_light(light); }
-                        if let Some(w) = settings_window_timer.upgrade() { w.global::<Palette>().set_light(light); }
-                        if let Some(w) = log_window_timer.upgrade() { w.global::<Palette>().set_light(light); }
-                        if let Some(w) = inspector_window_timer.upgrade() { w.global::<Palette>().set_light(light); }
-                        if let Some(w) = about_window_timer.upgrade() { w.global::<Palette>().set_light(light); }
-                    }
+                let theme = current_theme(choice);
+                if last_theme == Some(theme) {
+                    // Rien n'a changé côté Windows.
+                } else {
+                last_theme = Some(theme);
+                publish_palette(&app.global::<Palette>(), theme);
+                if let Some(w) = history_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
+                if let Some(w) = settings_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
+                if let Some(w) = log_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
+                if let Some(w) = inspector_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
+                if let Some(w) = about_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
                 }
             }
             let mut queue = EventQueue::new(256);
@@ -8238,7 +8294,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     window.set_count(count);
                     window.set_selected_row(selected_row);
                     window.set_lang_en(en);
-    window.global::<Palette>().set_light(app.global::<Palette>().get_light());
+    copy_palette(&app.global::<Palette>(), &window.global::<Palette>());
                     window.set_animations_enabled(
                         app.get_animations_enabled());
                     window.set_group_folder(
@@ -8400,7 +8456,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     window.set_searching(searching);
                     window.set_default_apps_visible(default_visible);
                     window.set_lang_en(en);
-    window.global::<Palette>().set_light(app.global::<Palette>().get_light());
+    copy_palette(&app.global::<Palette>(), &window.global::<Palette>());
                     window.set_compact(app.get_compact_interface());
                     window.set_animations_enabled(
                         app.get_animations_enabled());
@@ -16411,8 +16467,8 @@ mod tests {
             "root.menu-hover(1, i)",
             "root.menu-item(1, i)",
             "clicked => { root.menu-close(); }",
-            "i == root.selected ? #3b9bff",
-            "color: item.enabled ? Palette.text : Palette.text-muted;",
+            "i == root.selected ? Palette.accent-fill",
+            "color: i == root.selected ? Palette.on-accent : item.enabled ? Palette.text : Palette.text-muted;",
             "Key.Return ? \"Return\"",
         ] {
             assert!(ui.contains(requis), "cascade menu absente : {requis}");
@@ -16946,7 +17002,7 @@ mod tests {
             "callback music-list-reset();",
             "callback music-list-set-height(float);",
             "mouse-cursor: ns-resize;",
-            "root.music-list-would-hide ? #ff5a76 : #3b9bff",
+            "root.music-list-would-hide ? Palette.danger : Palette.accent-fill",
             "enabled: root.music-expanded && root.panel == 1;",
             "enabled: root.panel != 0 && !root.music-expanded;",
         ] {

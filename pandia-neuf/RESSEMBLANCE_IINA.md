@@ -1639,3 +1639,9 @@ lecture :
   **≈ 84 %**. Distribuable suivi séparément : environ
   73 %, inchangé (canal réseau, signature, licence
   produit restent).
+- 20 déc. 2026, lancement sans console fenêtre avant
+  moteur (note 9,2/10, audit conseil, gel UI et clic
+  perdu corrigés entre tours) : ressemblance **≈ 84 %**
+  inchangée, distribuable environ **74 %** (double-clic
+  propre sans console, accueil immédiat ; canal réseau,
+  signature, licence produit restent).

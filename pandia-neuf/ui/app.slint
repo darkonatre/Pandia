@@ -1175,13 +1175,20 @@ export component App inherits Window {
     // invisible aux zones actives.
     property <bool> osc-docked: root.osc-position == 1 || root.osc-position == 2;
     // Barre flottante déplaçable façon IINA (cahier §2 :
-    // centre 0,5 / bas 0,1, drag + aimantation centre
-    // 5 pt) : fractions persistées (réglages
+    // centre 0,5 / bas 0,1, drag + aimantation centre et
+    // bord bas par défaut 5 pt) : fractions persistées
+    // (réglages
     // interface.osc_center_x / osc_bottom_y, voie
     // clavier/Narrator), modèle pur layout::osc_drag_position.
     // Dockée et musique : position fixe, glisser inerte.
     in-out property <float> osc-center-frac: 0.5;
     in-out property <float> osc-bottom-frac: 0.9;
+    // Aimants tenus pendant le glisser, publiés par Rust
+    // (layout::osc_drag_position_snapped) : repères bleus
+    // Pandia au centre de la zone vidéo et au bord bas par
+    // défaut, jamais hors glisser ni en dockée/musique.
+    in-out property <bool> osc-snap-center: false;
+    in-out property <bool> osc-snap-bottom: false;
     property <bool> osc-dragging: false;
     property <length> osc-drag-start-x: 0px;
     property <length> osc-drag-start-y: 0px;
@@ -2659,6 +2666,32 @@ export component App inherits Window {
     // inchangées, positions au pixel près. Mêmes contrôles
     // dans les deux modes, seule leur géométrie change :
     // aucun doublon, aucune zone cachée en plus.
+    // Repères d'aimantation du glisser OSC flottante :
+    // filet bleu Pandia au centre exact de la zone vidéo
+    // et au bord bas par défaut (90 %), visibles seulement
+    // pendant le glisser quand l'aimant tient, jamais
+    // cliquables (Rectangle sans zone active), retirés au
+    // relâchement, à l'annulation et au double-clic.
+    Rectangle {
+        visible: root.osc-dragging && root.osc-snap-center
+            && !root.osc-docked && !root.music-mode && root.has-media;
+        x: root.video-zone-x + root.video-zone-w / 2 - 1px;
+        y: 0px;
+        width: 2px;
+        height: root.height;
+        background: Palette.accent;
+        opacity: 0.45;
+    }
+    Rectangle {
+        visible: root.osc-dragging && root.osc-snap-bottom
+            && !root.osc-docked && !root.music-mode && root.has-media;
+        x: root.video-zone-x;
+        y: root.osc-bottom-frac * root.height - 1px;
+        width: root.video-zone-w;
+        height: 2px;
+        background: Palette.accent;
+        opacity: 0.45;
+    }
     Rectangle {
         visible: root.osc-a11y-shown;
         accessible-role: groupbox;

@@ -4208,7 +4208,8 @@ fn window_logical_h(app: &App) -> f32 {
 }
 
 /// Position de la barre OSC flottante pour un delta de
-/// glisser, modèle pur `layout::osc_drag_position` :
+/// glisser, modèle pur `layout::osc_drag_position_snapped`
+/// (centre, bord bas, aimants tenus pour les repères) :
 /// zone vidéo restante (sidebar ouverte comprise, liste
 /// musique dépliée pleine largeur exclue par l'appelant),
 /// largeur/hauteur affichées de la barre. Aucun emprunt ne
@@ -4218,7 +4219,7 @@ fn osc_dragged_position(
     start: (f32, f32),
     delta_x: f32,
     delta_y: f32,
-) -> (f32, f32) {
+) -> (f32, f32, bool, bool) {
     let window_w = window_logical_w(app);
     let (_, zone_w) = pandia_neuf::layout::video_zone(
         window_w,
@@ -4231,7 +4232,7 @@ fn osc_dragged_position(
     let osc_h = pandia_neuf::layout::chrome_density(app.get_compact_interface())
         .osc_float_h
         * app.get_k();
-    pandia_neuf::layout::osc_drag_position(
+    pandia_neuf::layout::osc_drag_position_snapped(
         start.0,
         start.1,
         delta_x,
@@ -11091,8 +11092,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         // Glisser du fond de la barre OSC flottante façon
         // IINA (cahier §2) : modèle pur
-        // layout::osc_drag_position (aimantation centre
-        // 5 pt × k, barre entière dans la zone vidéo et la
+        // layout::osc_drag_position_snapped (aimantation
+        // centre et bord bas par défaut 5 pt × k, repères
+        // bleus pendant le glisser, barre entière dans la
+        // zone vidéo et la
         // fenêtre). Aperçu en direct à moved sans écrire le
         // disque, persistance à ended seulement,
         // restauration sans persister à cancelled ou si le
@@ -11104,6 +11107,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak(); let drag = osc_drag.clone();
         app.on_osc_drag_started(move || {
             let Some(app) = weak.upgrade() else { return };
+            app.set_osc_snap_center(false);
+            app.set_osc_snap_bottom(false);
             if !osc_floating(&app) { drag.set(None); return; }
             drag.set(Some(pandia_neuf::layout::osc_position_sanitized(
                 app.get_osc_center_frac(), app.get_osc_bottom_frac())));
@@ -11116,24 +11121,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let position = osc_dragged_position(&app, start, dx, dy);
             app.set_osc_center_frac(position.0);
             app.set_osc_bottom_frac(position.1);
+            app.set_osc_snap_center(position.2);
+            app.set_osc_snap_bottom(position.3);
         });
         let weak = app.as_weak(); let drag = osc_drag.clone();
         let prefs_end = prefs.clone(); let refresh = refresh_panel.clone();
         app.on_osc_drag_ended(move |dx, dy| {
             let Some(app) = weak.upgrade() else { return };
             let Some(start) = drag.take() else { return };
+            app.set_osc_snap_center(false);
+            app.set_osc_snap_bottom(false);
             if !osc_floating(&app) {
                 app.set_osc_center_frac(start.0);
                 app.set_osc_bottom_frac(start.1);
                 return;
             }
             let position = osc_dragged_position(&app, start, dx, dy);
-            persist_osc_position(&app, &prefs_end, position);
+            persist_osc_position(&app, &prefs_end, (position.0, position.1));
             refresh();
         });
         let weak = app.as_weak(); let drag = osc_drag.clone();
         app.on_osc_drag_cancelled(move || {
             let Some(app) = weak.upgrade() else { return };
+            app.set_osc_snap_center(false);
+            app.set_osc_snap_bottom(false);
             if let Some(start) = drag.take() {
                 app.set_osc_center_frac(start.0);
                 app.set_osc_bottom_frac(start.1);
@@ -11145,6 +11156,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(app) = weak.upgrade() else { return };
             if !osc_floating(&app) { return; }
             drag.set(None);
+            app.set_osc_snap_center(false);
+            app.set_osc_snap_bottom(false);
             persist_osc_position(&app, &prefs_reset, (
                 pandia_neuf::layout::OSC_DEFAULT_CENTER_FRAC,
                 pandia_neuf::layout::OSC_DEFAULT_BOTTOM_FRAC));

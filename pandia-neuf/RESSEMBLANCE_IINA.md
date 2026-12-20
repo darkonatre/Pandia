@@ -1669,3 +1669,22 @@ lecture :
   Réglages gardé après réouverture, Historique
   flèches/Maj+F10/Échap) : confirmation de morceaux
   déjà comptés, grille non gonflée.
+- 21 déc. 2026, aimant vertical + repères
+  d'aimantation barre flottante en local (bord bas
+  aimanté au défaut 90 % au seuil centre 5 pt × k si la
+  barre y tient entière, modèle pur unique
+  `osc_drag_position_snapped` aimants dits tenus
+  seulement sur position finale exacte, filets bleus
+  Pandia centre zone vidéo et bord bas pendant le
+  glisser flottant seulement, nettoyés fin/annulation/
+  double-clic ; limite nommée « pas d'aimant vertical »
+  fermée, repères pleine zone et preuve écran restent) :
+  **≈ 84 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler, catégories précédentes (visuel 79, menus
+  91,1875, fonctions 96,375, animations 85,
+  sidebars/réglages 87, musique/mini 75, lancement 62 ;
+  total ≈ 84,8) : gain plein estimé visuel +1, non
+  prouvé écran compté à moitié et pondéré, soit visuel
+  79,5, total ≈ 84,9, annoncé **≈ 84 %**. Distribuable
+  suivi séparément : environ 74 %, inchangé (canal
+  réseau, signature, licence produit restent).

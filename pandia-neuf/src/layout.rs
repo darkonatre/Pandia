@@ -433,8 +433,12 @@ pub fn video_zone(
 /// jamais déplaçable.
 pub const OSC_DEFAULT_CENTER_FRAC: f32 = 0.5;
 pub const OSC_DEFAULT_BOTTOM_FRAC: f32 = 0.9;
-/// Aimantation au centre relevée au cahier : 5 pt, échelle
-/// `k` comme les autres mesures OSC (460 × k).
+/// Aimantation relevée au cahier : 5 pt, échelle `k`
+/// comme les autres mesures OSC (460 × k). Même seuil
+/// pour le centre horizontal (cahier §2) et pour le bord
+/// bas par défaut à 90 % : retrouver la position IINA au
+/// glisser sans viser au pixel, repère bleu affiché tant
+/// que l'aimant tient.
 pub const OSC_SNAP_CENTER_PT: f32 = 5.0;
 
 /// Fractions assainies : non finies = défaut IINA, sinon
@@ -462,11 +466,13 @@ pub fn osc_position_sanitized(center_frac: f32, bottom_frac: f32) -> (f32, f32) 
 /// le pointeur, s'aimante exactement au centre de la zone
 /// à 5 pt × k près (cahier §2), et reste borné pour que la
 /// barre entière tienne dans la zone vidéo ; le bord bas
-/// suit le pointeur, borné pour que la barre entière tienne
-/// dans la hauteur de fenêtre (jamais sous le bord bas,
-/// jamais au-dessus du haut). Zone ou fenêtre invalide,
-/// delta aberrant : position de départ assainie rendue
-/// telle quelle, rien d'inventé.
+/// suit le pointeur, s'aimante exactement au bord bas par
+/// défaut (90 % de la hauteur) au même seuil quand la
+/// barre y tient entière, et reste borné pour que la barre
+/// entière tienne dans la hauteur de fenêtre (jamais sous
+/// le bord bas, jamais au-dessus du haut). Zone ou fenêtre
+/// invalide, delta aberrant : position de départ assainie
+/// rendue telle quelle, rien d'inventé.
 #[allow(clippy::too_many_arguments)]
 pub fn osc_drag_position(
     start_center_frac: f32,
@@ -479,6 +485,38 @@ pub fn osc_drag_position(
     osc_h: f32,
     k: f32,
 ) -> (f32, f32) {
+    let (center, bottom, _, _) = osc_drag_position_snapped(
+        start_center_frac,
+        start_bottom_frac,
+        delta_x,
+        delta_y,
+        zone_w,
+        window_h,
+        osc_w,
+        osc_h,
+        k,
+    );
+    (center, bottom)
+}
+
+/// Même glisser, avec l'état des deux aimants pour les
+/// repères visuels : `(centre, bord bas, aimant centre,
+/// aimant bas)`. Un aimant n'est dit tenu que si la
+/// position rendue est exactement la position aimantée
+/// après bornes : barre trop haute pour le bord bas par
+/// défaut ou entrées invalides = aucun repère mensonger.
+#[allow(clippy::too_many_arguments)]
+pub fn osc_drag_position_snapped(
+    start_center_frac: f32,
+    start_bottom_frac: f32,
+    delta_x: f32,
+    delta_y: f32,
+    zone_w: f32,
+    window_h: f32,
+    osc_w: f32,
+    osc_h: f32,
+    k: f32,
+) -> (f32, f32, bool, bool) {
     let start = osc_position_sanitized(start_center_frac, start_bottom_frac);
     if !delta_x.is_finite()
         || !delta_y.is_finite()
@@ -491,15 +529,17 @@ pub fn osc_drag_position(
         || osc_w < 0.0
         || osc_h < 0.0
     {
-        return start;
+        return (start.0, start.1, false, false);
     }
     // Delta aberrant mais fini (coordonnée système
     // corrompue) : borné bien au-delà de tout écran, le
     // clamp final décide, aucun dépassement flottant.
     let delta_x = delta_x.clamp(-100_000.0, 100_000.0);
     let delta_y = delta_y.clamp(-100_000.0, 100_000.0);
+    let seuil = OSC_SNAP_CENTER_PT * sidebar_k(k);
     let mut center_px = start.0 * zone_w + delta_x;
-    if (center_px - zone_w / 2.0).abs() <= OSC_SNAP_CENTER_PT * sidebar_k(k) {
+    let snap_center = (center_px - zone_w / 2.0).abs() <= seuil;
+    if snap_center {
         center_px = zone_w / 2.0;
     }
     let half = osc_w / 2.0;
@@ -508,8 +548,23 @@ pub fn osc_drag_position(
     } else {
         center_px.clamp(half, zone_w - half)
     };
-    let bottom_px = (start.1 * window_h + delta_y).clamp(osc_h.min(window_h), window_h);
-    (center_px / zone_w, bottom_px / window_h)
+    let default_bottom_px = OSC_DEFAULT_BOTTOM_FRAC * window_h;
+    let mut bottom_px = start.1 * window_h + delta_y;
+    // Aimant bas seulement si la barre tient entière
+    // au-dessus du bord par défaut : sinon la borne
+    // déplacerait la barre et le repère mentirait.
+    let snap_bottom = (bottom_px - default_bottom_px).abs() <= seuil
+        && default_bottom_px >= osc_h.min(window_h);
+    if snap_bottom {
+        bottom_px = default_bottom_px;
+    }
+    let bottom_px = bottom_px.clamp(osc_h.min(window_h), window_h);
+    (
+        center_px / zone_w,
+        bottom_px / window_h,
+        snap_center && center_px == zone_w / 2.0,
+        snap_bottom && bottom_px == default_bottom_px,
+    )
 }
 
 /// Famille de sidebar au sens du panneau Layout IINA
@@ -1030,6 +1085,64 @@ mod tests {
         assert!((0.0..=1.0).contains(&c) && (0.0..=1.0).contains(&b), "{c} {b}");
     }
     #[test]
+    fn osc_aimant_bas_defaut_et_reperes() {
+        // Bord bas par défaut 90 % de 1080 = 972, seuil
+        // 5 pt × k 1,27 = 6,35 px : à 6 px près la barre
+        // s'aimante exactement à 0,9 et le repère est dit ;
+        // à 7 px elle reste où la main l'a mise, sans repère.
+        let (c, b, sc, sb) =
+            osc_drag_position_snapped(0.5, 0.9, 0.0, 6.0, 1920.0, 1080.0, 584.0, 85.0, 1.27);
+        assert_eq!((c, b), (0.5, 0.9));
+        assert!(sc && sb, "les deux aimants tiennent au défaut");
+        let (_, b, _, sb) =
+            osc_drag_position_snapped(0.5, 0.9, 0.0, -6.0, 1920.0, 1080.0, 584.0, 85.0, 1.27);
+        assert_eq!(b, 0.9);
+        assert!(sb);
+        let (_, b, _, sb) =
+            osc_drag_position_snapped(0.5, 0.9, 0.0, 7.0, 1920.0, 1080.0, 584.0, 85.0, 1.27);
+        assert!((b - 979.0 / 1080.0).abs() < 0.0001, "{b}");
+        assert!(!sb);
+        // Retrouver le défaut depuis une position déplacée :
+        // départ bas 0,7 (756), tirer de +210 = 966, à 6 px
+        // du défaut, aimanté ; centre loin, pas de repère.
+        let (c, b, sc, sb) =
+            osc_drag_position_snapped(0.3, 0.7, 0.0, 210.0, 1920.0, 1080.0, 584.0, 85.0, 1.27);
+        assert_eq!(b, 0.9);
+        assert!(sb && !sc);
+        assert!((c - 0.3).abs() < 0.0001, "{c}");
+        // k aberrant = 1 : seuil 5 px, pas d'aimant géant.
+        let (_, b, _, sb) =
+            osc_drag_position_snapped(0.5, 0.9, 0.0, 6.0, 1920.0, 1080.0, 584.0, 85.0, f32::NAN);
+        assert!((b - 978.0 / 1080.0).abs() < 0.0001, "{b}");
+        assert!(!sb);
+        // k extrêmes bornés par sidebar_k (fini borné
+        // 1–1,38, non fini = 1) : jamais d'aimant géant ni
+        // de seuil NaN, à 6 px du défaut on reste libre.
+        for k in [0.0, -3.0, f32::INFINITY] {
+            let (_, b, _, sb) =
+                osc_drag_position_snapped(0.5, 0.9, 0.0, 6.0, 1920.0, 1080.0, 584.0, 85.0, k);
+            assert!((b - 978.0 / 1080.0).abs() < 0.0001, "k={k} b={b}");
+            assert!(!sb, "k={k}");
+        }
+        // Fenêtre trop basse pour le défaut (80 de haut,
+        // barre 85, défaut 72) : aucun aimant, borne au bas,
+        // repère jamais mensonger.
+        let (_, b, _, sb) =
+            osc_drag_position_snapped(0.5, 0.9, 0.0, 0.0, 800.0, 80.0, 460.0, 85.0, 1.0);
+        assert_eq!(b, 1.0);
+        assert!(!sb);
+        // Entrées invalides : départ assaini, aucun repère.
+        assert_eq!(
+            osc_drag_position_snapped(0.3, 0.7, f32::NAN, 0.0, 1920.0, 1080.0, 584.0, 85.0, 1.27),
+            (0.3, 0.7, false, false)
+        );
+        // Le wrapper historique rend la même position.
+        assert_eq!(
+            osc_drag_position(0.5, 0.9, 6.0, 6.0, 1920.0, 1080.0, 584.0, 85.0, 1.27),
+            (0.5, 0.9)
+        );
+    }
+    #[test]
     fn sidebar_bornee() {
         assert_eq!(sidebar_width(200.0), 300.0);
         assert_eq!(sidebar_width(900.0), 500.0);
@@ -1338,7 +1451,25 @@ mod tests {
         // masquée et la bulle/bloc titre : source unique,
         // plus aucune formule 0,9 recopiée.
         assert!(!ui.contains("parent.height * 0.9"));
-        assert!(main.contains("osc_drag_position("));
+        assert!(main.contains("osc_drag_position_snapped("));
+        // Repères d'aimantation : propriétés publiées par
+        // Rust, lignes bleues pendant le glisser seulement.
+        for requis in [
+            "in-out property <bool> osc-snap-center: false;",
+            "in-out property <bool> osc-snap-bottom: false;",
+            "visible: root.osc-dragging && root.osc-snap-center",
+            "visible: root.osc-dragging && root.osc-snap-bottom",
+        ] {
+            assert!(ui.contains(requis), "repère aimant absent : {requis}");
+        }
+        for requis in [
+            "app.set_osc_snap_center(position.2);",
+            "app.set_osc_snap_bottom(position.3);",
+            "app.set_osc_snap_center(false);",
+            "app.set_osc_snap_bottom(false);",
+        ] {
+            assert!(main.contains(requis), "câblage repère absent : {requis}");
+        }
         assert!(main.contains("interface.osc_center_x"));
         // Câblage Rust : géométrie des menus depuis le
         // modèle pur, plus de 42/30/68 recopiés.

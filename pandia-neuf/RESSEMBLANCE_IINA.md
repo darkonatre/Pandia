@@ -1619,3 +1619,23 @@ lecture :
   **≈ 84 %**. Distribuable suivi séparément : environ
   73 %, inchangé (canal réseau, signature, licence
   produit restent).
+- 20 déc. 2026, clavier complet fenêtre historique
+  séparée façon IINA (modèle HistorySelection unique
+  partagé sidebar/fenêtre, Haut/Bas/Page/Début/Fin
+  entrées visibles, défilement minimal, recherche qui
+  rend la main à la liste, Maj+F10/touche Menu ancre
+  exacte sous la ligne, menu contextuel navigable
+  corbeille grisée sautée, voisin après Suppr ;
+  page fixe 5, annonce Narrator et preuve écran
+  restent) : **≈ 84 %**, arrondi prudent inchangé.
+  Recalcul sans gonfler, catégories précédentes
+  (visuel 79, menus 91,125, fonctions 96,375,
+  animations 85, sidebars/réglages 86,75,
+  musique/mini 75, lancement 62 ; total ≈ 84,7) :
+  gains pleins estimés menus +0,25 et
+  sidebars/réglages +0,5, non prouvé écran comptés à
+  moitié et pondérés, soit menus 91,1875 et
+  sidebars/réglages 87, total ≈ 84,8, annoncé
+  **≈ 84 %**. Distribuable suivi séparément : environ
+  73 %, inchangé (canal réseau, signature, licence
+  produit restent).

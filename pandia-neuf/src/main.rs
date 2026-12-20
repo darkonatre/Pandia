@@ -5326,23 +5326,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
     let history_window_open =
         Rc::new(std::cell::Cell::new(false));
-    // Entrée sélectionnée dans la fenêtre historique, par
-    // chemin (l'indice bouge quand l'historique change) :
-    // clic simple sélectionne, double-clic/Entrée ouvre,
-    // Suppr retire, façon tableau IINA.
-    let history_selected: Rc<RefCell<Option<String>>> =
-        Rc::new(RefCell::new(None));
-    // Sélection clavier de la sidebar historique
-    // (panneau 3), modèle pur par identité de chemin
-    // (history::HistorySidebarSelection) : distincte de
-    // celle de la fenêtre séparée ci-dessus, dont le
-    // comportement (sélection cachée gardée) ne change
-    // pas. Ici, une entrée devenue invisible retire la
-    // sélection à la republication des lignes.
-    let history_sidebar_selection: Rc<RefCell<
-        pandia_neuf::history::HistorySidebarSelection,
+    // Entrée sélectionnée dans la fenêtre historique :
+    // même modèle pur par identité de chemin que la
+    // sidebar (history::HistorySelection), instance
+    // distincte. Clic simple/flèches sélectionnent,
+    // double-clic/Entrée ouvrent, Suppr retire, Maj+F10
+    // ouvre le menu, façon tableau IINA. Différence
+    // assumée : la fenêtre garde une sélection cachée
+    // par la recherche (pas de reconcile à la
+    // republication), la sidebar la retire.
+    let history_selected: Rc<RefCell<
+        pandia_neuf::history::HistorySelection,
     >> = Rc::new(RefCell::new(
-        pandia_neuf::history::HistorySidebarSelection::default(),
+        pandia_neuf::history::HistorySelection::default(),
+    ));
+    // Sélection clavier de la sidebar historique
+    // (panneau 3), même modèle : une entrée devenue
+    // invisible retire la sélection à la republication
+    // des lignes.
+    let history_sidebar_selection: Rc<RefCell<
+        pandia_neuf::history::HistorySelection,
+    >> = Rc::new(RefCell::new(
+        pandia_neuf::history::HistorySelection::default(),
     ));
     // Fenêtre Réglages séparée façon IINA (cahier §7) :
     // page choisie, recherche toutes pages et carte
@@ -8679,7 +8684,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let query = history_query.borrow().clone();
                 let (rows, panel_items, window_rows, count,
-                     selected_row, sidebar_selected_row) = {
+                     selected_row, selected_top,
+                     sidebar_selected_row) = {
                     let hist = history.borrow();
                     let rows = pandia_neuf::history::history_rows(
                         &hist.recents,
@@ -8790,20 +8796,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                     }).collect::<Vec<HistoryWindowRow>>();
-                    let selected = history_selected.borrow();
-                    let selected_row = selected.as_ref()
-                        .and_then(|path| {
-                            hist.recents.iter()
-                                .position(|r| &r.path == path)
+                    // Fenêtre : pas de reconcile (sélection
+                    // cachée par la recherche gardée), juste
+                    // la ligne affichée si visible et son
+                    // ordonnée pour le défilement minimal.
+                    let window_selected = history_selected
+                        .borrow()
+                        .display_row(&hist.recents, &rows);
+                    let selected_top = window_selected
+                        .map(|row| {
+                            pandia_neuf::history::history_window_row_top(
+                                &rows, row)
                         })
-                        .and_then(|index| {
-                            pandia_neuf::history::display_row(
-                                &rows, index)
-                        })
-                        .map(|row| row as i32)
-                        .unwrap_or(-1);
+                        .unwrap_or(0.0);
                     (rows, panel_items, window_rows,
-                     hist.recents.len() as i32, selected_row,
+                     hist.recents.len() as i32,
+                     window_selected
+                         .map(|row| row as i32)
+                         .unwrap_or(-1),
+                     selected_top,
                      sidebar_selected
                          .map(|row| row as i32)
                          .unwrap_or(-1))
@@ -8818,6 +8829,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     window.set_rows(slint::ModelRc::new(
                         slint::VecModel::from(window_rows)));
                     window.set_count(count);
+                    // Ordonnée avant la ligne : le
+                    // défilement minimal lit les deux.
+                    window.set_selected_top(selected_top);
                     window.set_selected_row(selected_row);
                     window.set_lang_en(en);
     copy_palette(&app.global::<Palette>(), &window.global::<Palette>());
@@ -11357,6 +11371,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_window_open = history_window_open.clone();
         let history_sidebar_selection =
             history_sidebar_selection.clone();
+        let history_selected = history_selected.clone();
         app.on_history_remove(move |index| {
             let Some(app) = weak.upgrade() else { return };
             // Callback périmé après fermeture/changement de
@@ -11390,20 +11405,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &history.borrow().recents,
                     &history_row_map.borrow(),
                 ) == Some(row);
+            // Même voisin dans la fenêtre séparée : Suppr
+            // enchaîné y sélectionne l'entrée suivante.
+            let was_selected_window = history_window_open.get()
+                && history_selected.borrow().display_row(
+                    &history.borrow().recents,
+                    &history_row_map.borrow(),
+                ) == Some(row);
             if remove_history_entry_at(&app, &history, &history_path, index) {
                 refresh();
+                let mut moved = false;
                 if was_selected {
-                    let moved = history_sidebar_selection
+                    moved |= history_sidebar_selection
                         .borrow_mut()
                         .reconcile_after_removal(
                             &history.borrow().recents,
                             &history_row_map.borrow(),
                             row,
                             true,
-                        );
-                    if moved.is_some() {
-                        refresh();
-                    }
+                        )
+                        .is_some();
+                }
+                if was_selected_window {
+                    moved |= history_selected
+                        .borrow_mut()
+                        .reconcile_after_removal(
+                            &history.borrow().recents,
+                            &history_row_map.borrow(),
+                            row,
+                            true,
+                        )
+                        .is_some();
+                }
+                if moved {
+                    refresh();
                 }
             }
         });
@@ -11413,6 +11448,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history = history.clone(); let history_path = history_path.clone();
         let history_clear_confirm = history_clear_confirm.clone();
         let history_window_open = history_window_open.clone();
+        let history_selected = history_selected.clone();
         app.on_history_clear(move || {
             use pandia_neuf::history::ClearPress;
             let Some(app) = weak.upgrade() else { return };
@@ -11442,9 +11478,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     history.borrow_mut().clear();
                     let snapshot = history.borrow().clone();
                     match snapshot.save_to(&history_path) {
-                        Ok(()) => app.set_notice(
+                        Ok(()) => {
+                            // Sélection fenêtre oubliée : un
+                            // même chemin relu plus tard ne
+                            // doit pas ressusciter sélectionné.
+                            history_selected.borrow_mut().clear();
+                            app.set_notice(
                             "Historique effacé (fichiers et playlist conservés)"
-                                .into()),
+                                .into())
+                        }
                         Err(e) => {
                             eprintln!(
                                 "[pandia-neuf] historique non sauvegardé : {e}");
@@ -11769,8 +11811,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let Some(path) = path else {
                                 return;
                             };
-                            *history_selected.borrow_mut() =
-                                Some(path.clone());
+                            history_selected.borrow_mut()
+                                .select_display_row(
+                                    &history.borrow().recents,
+                                    &history_row_map.borrow(),
+                                    row,
+                                );
                             if !open {
                                 refresh();
                                 return;
@@ -11815,12 +11861,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let history_row_map = history_row_map.clone();
                 let history_selected = history_selected.clone();
                 Rc::new(move || {
-                    let selected = history_selected.borrow();
-                    let path = selected.as_ref()?;
-                    let index = history.borrow().recents.iter()
-                        .position(|r| &r.path == path)?;
-                    pandia_neuf::history::display_row(
-                        &history_row_map.borrow(), index)
+                    history_selected.borrow()
+                        .display_row(
+                            &history.borrow().recents,
+                            &history_row_map.borrow(),
+                        )
                         .map(|row| row as i32)
                 })
             };
@@ -11850,15 +11895,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // panneau au point du clic droit ; l'action
             // revérifie la ligne affichée (carte partagée)
             // avant tout geste, comme le menu du panneau.
-            {
+            // Ouvreur de menu partagé clic droit / Maj+F10 :
+            // sélectionne la ligne, revérifie l'entrée,
+            // surligne Ouvrir au clavier.
+            let open_context_menu: Rc<dyn Fn(i32, f32, f32)> = {
             let weak_window = weak_window.clone();
             let refresh = refresh.clone();
             let history = history.clone();
             let history_row_map = history_row_map.clone();
             let history_selected = history_selected.clone();
             let history_window_open = history_window_open.clone();
-            history_window.on_row_context_menu(
-                move |row, x, y| {
+            Rc::new(move |row, x, y| {
                     if !history_window_open.get() {
                         return;
                     }
@@ -11879,11 +11926,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }) => index,
                         _ => return,
                     };
-                    if let Some(path) = recent_path(
-                        &history.borrow(), Some(index))
-                    {
-                        *history_selected.borrow_mut() = Some(path);
-                    }
+                    history_selected.borrow_mut()
+                        .select_display_row(
+                            &history.borrow().recents,
+                            &history_row_map.borrow(),
+                            row_usize,
+                        );
                     refresh();
                     if let Some(window) = weak_window.upgrade() {
                         let trash_enabled = recent_path(
@@ -11895,8 +11943,103 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         window.set_context_row(row);
                         window.set_context_x(x);
                         window.set_context_y(y);
+                        window.set_context_selected(0);
                         window.set_context_open(true);
                     }
+                })
+            };
+            {
+                let open_context_menu = open_context_menu.clone();
+                history_window.on_row_context_menu(
+                    move |row, x, y| {
+                        open_context_menu(row, x, y);
+                    });
+            }
+            {
+                // Maj+F10 / touche Menu : menu de la
+                // sélection visible, ancre juste sous sa
+                // ligne calculée côté UI (défilement
+                // compris), bornée par le rendu du menu.
+                // Sans sélection visible, rien d'inventé.
+                let selected_row = selected_row.clone();
+                let open_context_menu = open_context_menu.clone();
+                history_window.on_context_menu_selected(move |y| {
+                    let Some(row) = selected_row() else {
+                        return;
+                    };
+                    open_context_menu(row, 28.0, y);
+                });
+            }
+            {
+                // Flèches/Page : même modèle que la
+                // sidebar, entrées visibles seulement,
+                // sélection cachée = repart de la première
+                // ou dernière visible. Menu/confirmation
+                // ouverts : le clavier leur appartient
+                // (gardé aussi côté UI).
+                let weak = weak.clone();
+                let weak_window = weak_window.clone();
+                let refresh = refresh.clone();
+                let history = history.clone();
+                let history_row_map = history_row_map.clone();
+                let history_selected = history_selected.clone();
+                let history_window_open =
+                    history_window_open.clone();
+                let history_clear_confirm =
+                    history_clear_confirm.clone();
+                history_window.on_move_selection(move |delta| {
+                    let Some(app) = weak.upgrade() else {
+                        return;
+                    };
+                    if !history_window_open.get()
+                        || weak_window.upgrade().is_some_and(|w| {
+                            w.get_delete_open()
+                                || w.get_context_open()
+                        })
+                    {
+                        return;
+                    }
+                    disarm_history_clear(
+                        &app, &history_clear_confirm);
+                    history_selected.borrow_mut().move_by(
+                        &history.borrow().recents,
+                        &history_row_map.borrow(),
+                        delta,
+                    );
+                    refresh();
+                });
+            }
+            {
+                let weak = weak.clone();
+                let weak_window = weak_window.clone();
+                let refresh = refresh.clone();
+                let history = history.clone();
+                let history_row_map = history_row_map.clone();
+                let history_selected = history_selected.clone();
+                let history_window_open =
+                    history_window_open.clone();
+                let history_clear_confirm =
+                    history_clear_confirm.clone();
+                history_window.on_select_edge(move |last| {
+                    let Some(app) = weak.upgrade() else {
+                        return;
+                    };
+                    if !history_window_open.get()
+                        || weak_window.upgrade().is_some_and(|w| {
+                            w.get_delete_open()
+                                || w.get_context_open()
+                        })
+                    {
+                        return;
+                    }
+                    disarm_history_clear(
+                        &app, &history_clear_confirm);
+                    history_selected.borrow_mut().select_edge(
+                        &history.borrow().recents,
+                        &history_row_map.borrow(),
+                        last,
+                    );
+                    refresh();
                 });
             }
             {

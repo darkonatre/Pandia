@@ -516,13 +516,15 @@ impl HomeSelection {
     }
 }
 
-/// Pas de PageHaut/PageBas dans la sidebar historique :
-/// même saut que les récents de l'accueil (5 entrées
-/// visibles), borné aux extrémités, jamais de bouclage.
+/// Pas de PageHaut/PageBas dans l'historique (sidebar et
+/// fenêtre séparée) : même saut que les récents de
+/// l'accueil (5 entrées visibles), borné aux extrémités,
+/// jamais de bouclage.
 pub const HISTORY_PAGE_STEP: i32 = 5;
 
-/// Sélection clavier de la sidebar historique (panneau 3)
-/// façon IINA, par identité de chemin comme
+/// Sélection clavier de l'historique façon IINA, modèle
+/// unique partagé par la sidebar (panneau 3) et la
+/// fenêtre séparée, par identité de chemin comme
 /// [`HomeSelection`] : réordonnancement, regroupement ou
 /// recherche qui garde l'entrée visible garde la sélection
 /// sur le même film (casse/séparateurs Windows compris,
@@ -535,13 +537,18 @@ pub const HISTORY_PAGE_STEP: i32 = 5;
 /// que de la déplacer en silence sur un autre film ; seul
 /// le retrait de la ligne sélectionnée elle-même passe au
 /// voisin visible (`reconcile_after_removal`), pour
-/// enchaîner les Suppr comme à l'accueil.
+/// enchaîner les Suppr comme à l'accueil. La fenêtre
+/// séparée garde volontairement une sélection cachée par
+/// la recherche (elle réapparaît quand le filtre part,
+/// comme un tableau natif) : elle n'appelle donc pas
+/// `reconcile`, mais ses flèches repartent de la première
+/// ou dernière entrée visible tant qu'elle est cachée.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HistorySidebarSelection {
+pub struct HistorySelection {
     path: Option<String>,
 }
 
-impl HistorySidebarSelection {
+impl HistorySelection {
     /// Entrées visibles, dans l'ordre d'affichage :
     /// (ligne affichée, indice réel dans `recents`).
     /// En-têtes sautés, entrées repliées absentes par
@@ -752,6 +759,30 @@ impl HistorySidebarSelection {
     pub fn clear(&mut self) {
         self.path = None;
     }
+}
+
+/// Hauteurs de lignes de la fenêtre historique séparée
+/// (ui/app.slint) : en-tête de groupe 32, entrée 38.
+/// Source unique côté Rust pour le défilement minimal de
+/// la sélection clavier ; l'UI garde les mêmes valeurs
+/// dans son rendu, verrouillées par le test garde source.
+pub const HISTORY_WINDOW_HEADER_H: f32 = 32.0;
+pub const HISTORY_WINDOW_ENTRY_H: f32 = 38.0;
+
+/// Ordonnée du haut de la ligne affichée `row` dans la
+/// fenêtre historique (somme des hauteurs au-dessus).
+/// Ligne hors liste bornée à la fin, jamais de panique
+/// sur une carte périmée.
+pub fn history_window_row_top(
+    rows: &[HistoryRow],
+    row: usize,
+) -> f32 {
+    rows.iter().take(row.min(rows.len())).map(|item| {
+        match item {
+            HistoryRow::Header { .. } => HISTORY_WINDOW_HEADER_H,
+            HistoryRow::Entry { .. } => HISTORY_WINDOW_ENTRY_H,
+        }
+    }).sum()
 }
 
 /// Groupe de date du panneau Historique façon IINA
@@ -1702,7 +1733,7 @@ mod tests {
         assert!(ui.contains(
             "accessible-expandable: root.history-mode"));
         assert!(main.contains("item.expanded = !collapsed;"));
-        assert!(main.contains("HistorySidebarSelection"));
+        assert!(main.contains("HistorySelection"));
         assert!(main.contains("app.set_history_selected_row"));
         assert!(main.contains(
             "app.get_panel() == 3 && app.get_history_mode()"));
@@ -1789,7 +1820,7 @@ mod tests {
             &recents, "", NOW, &[], HistoryGrouping::Date, false);
         // Lignes : en-tête, A, B, en-tête, C, en-tête, flux.
         assert_eq!(rows.len(), 7);
-        let mut sel = HistorySidebarSelection::default();
+        let mut sel = HistorySelection::default();
         // Sans sélection : Bas = première visible, puis
         // en-tête sauté entre B et C.
         assert!(sel.move_by(&recents, &rows, 1));
@@ -1816,7 +1847,7 @@ mod tests {
             &recents, &rows, -HISTORY_PAGE_STEP));
         assert_eq!(sel.display_row(&recents, &rows), Some(1));
         // Sans sélection : Haut = dernière visible.
-        let mut sel = HistorySidebarSelection::default();
+        let mut sel = HistorySelection::default();
         assert!(sel.move_by(&recents, &rows, -1));
         assert_eq!(sel.display_row(&recents, &rows), Some(6));
         // Clic sur un en-tête ou hors liste : refus, la
@@ -1838,7 +1869,7 @@ mod tests {
         ];
         let rows = history_rows(
             &recents, "", NOW, &[], HistoryGrouping::Date, false);
-        let mut sel = HistorySidebarSelection::default();
+        let mut sel = HistorySelection::default();
         assert!(sel.select_display_row(&recents, &rows, 2));
         // Recherche qui garde B visible (accents/casse
         // pliés) : même film, nouvelle ligne.
@@ -1912,7 +1943,7 @@ mod tests {
         // Retrait de B sélectionnée (ligne 2) : C, la
         // suivante visible, prend la sélection malgré
         // l'en-tête Hier entre les deux.
-        let mut sel = HistorySidebarSelection::default();
+        let mut sel = HistorySelection::default();
         assert!(sel.select_display_row(&recents, &rows, 2));
         let after = vec![recents[0].clone(), recents[2].clone()];
         let after_rows = history_rows(
@@ -1925,7 +1956,7 @@ mod tests {
         assert_eq!(after[1].title, "C");
         // Retrait de la dernière visible sélectionnée :
         // repli sur la précédente visible.
-        let mut sel = HistorySidebarSelection::default();
+        let mut sel = HistorySelection::default();
         assert!(sel.select_edge(&recents, &rows, true));
         let after = vec![recents[0].clone(), recents[1].clone()];
         let after_rows = history_rows(
@@ -1936,7 +1967,7 @@ mod tests {
         assert_eq!(after_rows[row], HistoryRow::Entry { index: 1 });
         // Retrait d'une autre ligne : sélection intacte,
         // et sans sélection aucune n'est inventée.
-        let mut sel = HistorySidebarSelection::default();
+        let mut sel = HistorySelection::default();
         assert!(sel.select_display_row(&recents, &rows, 1));
         let after = vec![recents[0].clone(), recents[2].clone()];
         let after_rows = history_rows(
@@ -1945,7 +1976,7 @@ mod tests {
             sel.reconcile_after_removal(
                 &after, &after_rows, 2, false),
             Some(1));
-        let mut sel = HistorySidebarSelection::default();
+        let mut sel = HistorySelection::default();
         assert_eq!(
             sel.reconcile_after_removal(
                 &after, &after_rows, 2, false),
@@ -2288,5 +2319,71 @@ mod tests {
             assert!(main.contains(requis),
                     "branchement fenêtre historique absent : {requis}");
         }
+    }
+
+    #[test]
+    fn fenetre_historique_ordonnee_selection() {
+        // Défilement minimal de la sélection clavier :
+        // en-tête 32, entrée 38, somme au-dessus de la
+        // ligne, hors liste borné sans panique.
+        let rows = vec![
+            header("date:0", "Aujourd'hui", 2, false),
+            HistoryRow::Entry { index: 0 },
+            HistoryRow::Entry { index: 1 },
+            header("date:1", "Hier", 1, false),
+            HistoryRow::Entry { index: 2 },
+        ];
+        assert_eq!(history_window_row_top(&rows, 0), 0.0);
+        assert_eq!(history_window_row_top(&rows, 1), 32.0);
+        assert_eq!(history_window_row_top(&rows, 3), 108.0);
+        assert_eq!(history_window_row_top(&rows, 4), 140.0);
+        assert_eq!(history_window_row_top(&rows, 99), 178.0);
+        assert_eq!(history_window_row_top(&[], 3), 0.0);
+    }
+
+    #[test]
+    fn ui_fenetre_historique_clavier_complet() {
+        // Garde source : la fenêtre séparée a le même
+        // clavier que la sidebar (flèches/Page/Début/Fin,
+        // Maj+F10/touche Menu, menu contextuel navigable),
+        // modèle de sélection unique partagé, défilement
+        // minimal, recherche qui rend la main à la liste
+        // sur Bas/Haut/Page, aucun geste derrière la
+        // confirmation corbeille ni le menu ouvert.
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for requis in [
+            "callback move-selection(int);",
+            "callback select-edge(bool);",
+            "callback context-menu-selected(length);",
+            "in-out property <length> selected-top: 0px;",
+            "in-out property <int> context-selected: 0;",
+            "root.move-selection(1);",
+            "root.move-selection(-1);",
+            "root.select-edge(false);",
+            "root.select-edge(true);",
+            "root.context-menu-selected(root.context-anchor-y());",
+            "history-flickable.content-y",
+            "height: item.header ? 32px : 38px;",
+            "fs.focus();",
+        ] {
+            assert!(ui.contains(requis),
+                    "clavier fenêtre historique absent : {requis}");
+        }
+        for requis in [
+            "history_window.on_move_selection",
+            "history_window.on_select_edge",
+            "history_window.on_context_menu_selected",
+            "history_window_row_top(",
+            "window.set_selected_top(",
+            "HistorySelection",
+        ] {
+            assert!(main.contains(requis),
+                    "branchement clavier fenêtre absent : {requis}");
+        }
+        // Plus aucun modèle séparé pour la fenêtre : le
+        // chemin sélectionné vit dans HistorySelection.
+        assert!(!main.contains("HistorySidebarSelection"));
     }
 }

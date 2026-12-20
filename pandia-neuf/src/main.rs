@@ -133,6 +133,14 @@ fn attach_parent_console() {
                 template: *mut std::ffi::c_void,
             ) -> *mut std::ffi::c_void;
             fn SetStdHandle(which: i32, handle: *mut std::ffi::c_void) -> i32;
+            fn GetStdHandle(which: i32) -> *mut std::ffi::c_void;
+        }
+        // Sortie déjà redirigée (tuyau SSH, fichier) :
+        // handle hérité valide, on le garde tel quel.
+        let inherited = GetStdHandle(-11); // STD_OUTPUT_HANDLE
+        if !inherited.is_null() && inherited as isize != -1 {
+            PROBE_OUTPUT.store(inherited as usize, Ordering::Release);
+            return;
         }
         // ATTACH_PARENT_PROCESS = -1
         if AttachConsole(u32::MAX) == 0 {
@@ -157,8 +165,49 @@ fn attach_parent_console() {
         if !handle.is_null() && handle as isize != -1 {
             let _ = SetStdHandle(-11, handle); // STD_OUTPUT_HANDLE
             let _ = SetStdHandle(-12, handle); // STD_ERROR_HANDLE
+            PROBE_OUTPUT.store(handle as usize, Ordering::Release);
         }
     }
+}
+
+/// Handle de sortie de la sonde, résolu par
+/// attach_parent_console (tuyau hérité ou CONOUT$) :
+/// println! d'un processus GUI Windows peut écrire dans
+/// un handle invalide mis en cache, WriteFile direct non.
+static PROBE_OUTPUT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+fn probe_println(line: &str) {
+    #[cfg(windows)]
+    {
+        let handle = PROBE_OUTPUT.load(Ordering::Acquire);
+        if handle != 0 {
+            extern "system" {
+                fn WriteFile(
+                    handle: *mut std::ffi::c_void,
+                    buffer: *const u8,
+                    bytes: u32,
+                    written: *mut u32,
+                    overlapped: *mut std::ffi::c_void,
+                ) -> i32;
+            }
+            let text = format!("{line}\r\n");
+            let mut written = 0u32;
+            let ok = unsafe {
+                WriteFile(
+                    handle as *mut std::ffi::c_void,
+                    text.as_ptr(),
+                    text.len() as u32,
+                    &mut written,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok != 0 {
+                return;
+            }
+        }
+    }
+    println!("{line}");
 }
 
 /// Verrou tolérant au poison : un panic passé ne doit pas
@@ -5278,18 +5327,18 @@ fn run_perf_probe(seconds: u64, path: &str) -> Result<(), Box<dyn std::error::Er
     let video_fps = mpv.get_double("estimated-vf-fps").or_else(|| mpv.get_double("container-fps"));
     let decoder_drops = mpv.get_i64("decoder-frame-drop-count");
     let mistimed = mpv.get_i64("mistimed-frame-count");
-    println!(
+    probe_println(&format!(
         "[pandia-neuf] sonde performance {seconds} s (décodage réel temps réel, sorties nulles, rendu écran non mesuré) : {}",
         metrics.summary()
-    );
-    println!(
+    ));
+    probe_println(&format!(
         "[pandia-neuf] sonde lecture : position {} / durée {} · hwdec-current {hwdec} · vidéo {} img/s estimées · images perdues décodeur {} · en retard {}",
         position.map(|v| format!("{v:.1} s")).unwrap_or_else(|| "n/d".into()),
         duration.map(|v| format!("{v:.1} s")).unwrap_or_else(|| "n/d".into()),
         video_fps.map(|v| format!("{v:.1}")).unwrap_or_else(|| "n/d".into()),
         decoder_drops.map(|v| v.to_string()).unwrap_or_else(|| "n/d".into()),
         mistimed.map(|v| v.to_string()).unwrap_or_else(|| "n/d".into()),
-    );
+    ));
     mpv.shutdown();
     // Avancée prouvée, ou fin de fichier atteinte pour un
     // clip plus court que la sonde (position = durée).

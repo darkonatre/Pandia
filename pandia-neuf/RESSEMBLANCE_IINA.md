@@ -1410,3 +1410,19 @@ lecture :
   total ≈ 82,4, annoncé **≈ 82 %**. Distribuable suivi
   séparément : environ 69 %, inchangé (morceau
   ressemblance).
+
+- 20 déc. 2026, panneau Layout complet local
+  (verre OSC/OSD/sidebar façon Liquid Glass sans flou,
+  verrou aspect et position contrôles dans Layout,
+  ligne barre morte remplacée ; thème Layout info,
+  docké/musique opaques, preuve écran absente) :
+  **≈ 83 %**. Recalcul sans gonfler, catégories
+  précédentes (visuel 76,5, menus 90,5, fonctions
+  95,625, animations 85, sidebars/réglages 83,25,
+  musique/mini 75, lancement 58,75 ; total ≈ 82,4) :
+  gains pleins estimés visuel +1, sidebars/réglages
+  +1 et menus +0,5, non prouvé écran comptés à
+  moitié, soit visuel 77, sidebars/réglages 83,75
+  et menus 90,75, total ≈ 82,6, annoncé **≈ 83 %**.
+  Distribuable suivi séparément : environ 69 %,
+  inchangé (morceau ressemblance).

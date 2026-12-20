@@ -830,6 +830,14 @@ export component App inherits Window {
     in-out property <bool> pin-on-top: false;
     in-out property <string> fullscreen-status: "";
     in-out property <bool> light-theme: false;
+    // Matériau verre façon Liquid Glass IINA (cahier §5,
+    // trois interrupteurs Layout) : translucide teinté
+    // vidéo + bordure claire, sans flou temps réel ;
+    // coupé = opaque uni. Alphas source theme.rs
+    // GlassMaterials (OSC/OSD 0,78, sidebar 0,85).
+    in-out property <bool> glass-osc: true;
+    in-out property <bool> glass-osd: true;
+    in-out property <bool> glass-sidebar: true;
     in-out property <bool> show-title: true;
     in-out property <int> osc-position: 0;
     // Positions OSC façon IINA : 0 flottante (auto-masquée),
@@ -2247,9 +2255,12 @@ export component App inherits Window {
         x: root.music-mode ? 0px : root.osc-docked ? root.video-zone-x : root.osc-float-x;
         y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : root.osc-float-y;
         border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;
-        background: root.music-mode || root.osc-docked ? #10141cf2 : #10141cc7;
+        background: root.music-mode || root.osc-docked ? #10141cf2
+            : root.glass-osc ? #10141cc7 : #10141c;
         border-width: 1px;
-        border-color: #ffffff2e;
+        border-color: root.glass-osc && !root.music-mode && !root.osc-docked
+            ? #ffffff59 : #ffffff2e;
+        animate background { duration: root.controls-dur; easing: ease-in-out; }
         opacity: root.has-media && root.osc-shown ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         // Fond de la barre : en flottante, saisissable pour
@@ -2773,9 +2784,11 @@ export component App inherits Window {
             width: root.music-mode ? 184px * root.k : 108px * root.k;
             height: root.music-mode ? 36px * root.k : 30px * root.k;
             border-radius: root.music-mode ? 18px * root.k : 0px;
-            background: root.music-mode ? #10141ce6 : transparent;
+            background: root.music-mode
+                ? (root.glass-osc ? #10141ce6 : #10141c)
+                : transparent;
             border-width: root.music-mode ? 1px : 0px;
-            border-color: #ffffff2e;
+            border-color: root.glass-osc ? #ffffff59 : #ffffff2e;
             opacity: root.osc-volume-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             // Fond bloquant de la pilule : un clic dans son
@@ -3025,9 +3038,10 @@ export component App inherits Window {
             : root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k
             : (root.osc-position == 1 ? parent.height - root.osc-dock-h : root.osc-float-y) - self.height - 10px * root.k;
         border-radius: 10px * root.k;
-        background: #10141ce6;
+        background: root.glass-osc ? #10141ce6 : #10141c;
         border-width: 1px;
-        border-color: #ffffff2e;
+        border-color: root.glass-osc ? #ffffff59 : #ffffff2e;
+        animate background { duration: root.controls-dur; easing: ease-in-out; }
         VerticalLayout {
             padding-top: 6px * root.k;
             padding-bottom: 6px * root.k;
@@ -3106,7 +3120,7 @@ export component App inherits Window {
             + (root.screenshot-actions-shown ? 42px * root.k : 0px);
         animate height { duration: root.controls-dur; easing: ease-in-out; }
         border-radius: 16px * root.k;
-        background: #10141cc7;
+        background: root.glass-osd ? #10141cc7 : #10141c;
         // Fond de la pilule actionnable : survol gardé par
         // Rust (la pilule ne disparaît pas sous la main),
         // clics bloqués pour ne pas mettre en pause.
@@ -3246,7 +3260,7 @@ export component App inherits Window {
         x: root.video-zone-x + root.video-zone-w - self.width - 16px * root.k;
         y: root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k : root.osc-top-y + 8px * root.k;
         border-radius: 14px * root.k;
-        background: #10141cc7;
+        background: root.glass-osd ? #10141cc7 : #10141c;
         border-width: 1px;
         border-color: #ffffff2e;
         fs-label := Text {
@@ -3285,8 +3299,10 @@ export component App inherits Window {
         width: root.music-expanded ? parent.width : root.sidebar-display-w;
         height: root.music-expanded
             ? max(0px, parent.height - 300px * root.k) : parent.height;
-        background: #141a24f2;
-        border-width: 1px; border-color: #ffffff2e;
+        background: root.glass-sidebar ? #141a24d9 : #141a24;
+        border-width: 1px;
+        border-color: root.glass-sidebar ? #ffffff59 : #ffffff2e;
+        animate background { duration: root.controls-dur; easing: ease-in-out; }
         animate x { duration: root.sidebar-x-dur; easing: ease-in; }
         // Fond bloquant + réveil : un clic dans le vide du
         // panneau ne met pas la vidéo en pause, le survol

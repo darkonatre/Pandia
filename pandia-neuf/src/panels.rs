@@ -2164,6 +2164,32 @@ impl Preferences {
                         true,
                         "Activé : la vidéo passe sous le panneau latéral ouvert. Coupé : elle reste contenue hors du panneau, comme Edge-to-Edge Video désactivé dans IINA.",
                     ),
+                    // Matériau verre façon Liquid Glass IINA
+                    // (cahier §5, trois interrupteurs du
+                    // panneau Layout) : adaptation Windows
+                    // honnête, surfaces translucides teintées
+                    // par la vidéo et bordure claire, sans
+                    // flou temps réel. Coupé = surface opaque
+                    // unie. Défaut activé comme les surfaces
+                    // translucides historiques de Pandia.
+                    bool_field_help(
+                        "interface.glass_osc",
+                        "Verre des contrôles",
+                        true,
+                        "Barre de contrôle flottante translucide teintée par la vidéo, comme Liquid Glass dans IINA. Coupé : fond opaque uni. La barre dockée et la zone musique restent opaques.",
+                    ),
+                    bool_field_help(
+                        "interface.glass_osd",
+                        "Verre des messages",
+                        true,
+                        "Messages à l'écran translucides teintés par la vidéo, comme Liquid Glass dans IINA. Coupé : fond opaque uni.",
+                    ),
+                    bool_field_help(
+                        "interface.glass_sidebar",
+                        "Verre du panneau latéral",
+                        true,
+                        "Panneau latéral translucide teinté par la vidéo, comme Liquid Glass dans IINA. Coupé : fond opaque uni.",
+                    ),
                 ]),
                 section("Contrôles à l'écran", vec![
                     choice_field("interface.osc_position", "Position des contrôles", &["Flottante", "Dockée en bas", "Dockée en haut"], 0),
@@ -4141,6 +4167,12 @@ mod tests {
         // par défaut (comportement historique inchangé).
         assert_eq!(prefs.field("interface.edge_to_edge").unwrap().as_bool(), Some(true));
         assert_eq!(prefs.field("interface.compact_interface").unwrap().as_bool(), Some(false));
+        // Verre Layout IINA : trois surfaces activées
+        // par défaut (translucides historiques).
+        for id in ["interface.glass_osc", "interface.glass_osd",
+                   "interface.glass_sidebar"] {
+            assert_eq!(prefs.field(id).unwrap().as_bool(), Some(true), "{id}");
+        }
         assert_eq!(
             prefs.field("video.hardware_decoding").unwrap().selected_choice_label(),
             Some("Automatique")
@@ -4218,6 +4250,8 @@ mod tests {
         a.field_mut("interface.sidebar_width").unwrap().set_number(420.0);
         a.field_mut("interface.edge_to_edge").unwrap().set_bool(false);
         a.field_mut("interface.compact_interface").unwrap().set_bool(true);
+        a.field_mut("interface.glass_osc").unwrap().set_bool(false);
+        a.field_mut("interface.glass_sidebar").unwrap().set_bool(false);
         a.field_mut("general.screenshot_folder").unwrap().set_text("D:\\Mes captures = été\nligne2");
         let mut b = Preferences::new();
         b.deserialize(&a.serialize());
@@ -4229,6 +4263,12 @@ mod tests {
             "bord-à-bord coupé persisté");
         assert_eq!(b.field("interface.compact_interface").unwrap().as_bool(), Some(true),
             "interface compacte persistée");
+        assert_eq!(b.field("interface.glass_osc").unwrap().as_bool(), Some(false),
+            "verre contrôles coupé persisté");
+        assert_eq!(b.field("interface.glass_osd").unwrap().as_bool(), Some(true),
+            "verre messages inchangé persisté");
+        assert_eq!(b.field("interface.glass_sidebar").unwrap().as_bool(), Some(false),
+            "verre sidebar coupé persisté");
         assert_eq!(b.field("general.screenshot_folder").unwrap().as_text(), Some("D:\\Mes captures = été\nligne2"));
         let mut c = Preferences::new();
         c.deserialize("interface.animations=nimporte\n");
@@ -4237,6 +4277,7 @@ mod tests {
         // deux champs absents retombent sur leurs défauts.
         assert_eq!(c.field("interface.edge_to_edge").unwrap().as_bool(), Some(true));
         assert_eq!(c.field("interface.compact_interface").unwrap().as_bool(), Some(false));
+        assert_eq!(c.field("interface.glass_osc").unwrap().as_bool(), Some(true));
     }
 
     #[test]

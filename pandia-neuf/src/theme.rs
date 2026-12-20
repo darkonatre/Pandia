@@ -10,6 +10,69 @@ pub const BLUE: u32 = 0x3b9bff;
 pub const SURFACE: u32 = 0x10141c; // fond fenêtre / accueil
 pub const OSC_BG_ALPHA: f32 = 0.78;
 pub const TEXT: u32 = 0xffffff;
+
+/// Matériau verre façon Liquid Glass IINA (cahier §5 :
+/// trois interrupteurs du panneau Layout, OSC / OSD /
+/// sidebar). Adaptation Windows honnête : surface
+/// translucide teintée par la vidéo et bordure claire,
+/// aucun flou temps réel sur la vidéo. Coupé = surface
+/// opaque unie, plus lisible sur image claire. Les
+/// alphas ci-dessous sont la source des couleurs Slint
+/// (`#10141cc7` = 0,78, `#141a24d9` = 0,85) ; un test
+/// garde les deux en accord.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GlassMaterials {
+    pub osc: bool,
+    pub osd: bool,
+    pub sidebar: bool,
+}
+
+impl GlassMaterials {
+    pub const OSC_ALPHA: f32 = OSC_BG_ALPHA;
+    pub const OSD_ALPHA: f32 = 0.78;
+    pub const SIDEBAR_ALPHA: f32 = 0.85;
+    /// Bordure claire du verre, plus présente que le
+    /// filet discret des surfaces opaques.
+    pub const GLASS_BORDER_ALPHA: f32 = 0.35;
+    pub const SOLID_BORDER_ALPHA: f32 = 0.18;
+
+    pub fn alpha(self, surface: GlassSurface) -> f32 {
+        match surface {
+            GlassSurface::Osc if self.osc => Self::OSC_ALPHA,
+            GlassSurface::Osd if self.osd => Self::OSD_ALPHA,
+            GlassSurface::Sidebar if self.sidebar => {
+                Self::SIDEBAR_ALPHA
+            }
+            _ => 1.0,
+        }
+    }
+
+    pub fn border_alpha(self, surface: GlassSurface) -> f32 {
+        let glass = match surface {
+            GlassSurface::Osc => self.osc,
+            GlassSurface::Osd => self.osd,
+            GlassSurface::Sidebar => self.sidebar,
+        };
+        if glass {
+            Self::GLASS_BORDER_ALPHA
+        } else {
+            Self::SOLID_BORDER_ALPHA
+        }
+    }
+}
+
+impl Default for GlassMaterials {
+    fn default() -> Self {
+        Self { osc: true, osd: true, sidebar: true }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlassSurface {
+    Osc,
+    Osd,
+    Sidebar,
+}
 pub const TEXT_SECONDARY: u32 = 0x93a3b8;
 
 /// Échelle typographique IINA relevée : 20/14/13/12/11/9.
@@ -130,6 +193,46 @@ impl Default for Animations {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn verre_trois_surfaces_alphas_et_gardes_ui() {
+        // Cahier §5 : trois interrupteurs indépendants,
+        // défaut activé, coupé = opaque (alpha 1) et
+        // bordure discrète ; activé = translucide et
+        // bordure claire. Les hex Slint portent les
+        // mêmes alphas (c7 = 0,78, d9 = 0,85, 59 = 0,35,
+        // 2e = 0,18), gardés ici contre toute dérive.
+        let on = GlassMaterials::default();
+        assert!(on.osc && on.osd && on.sidebar);
+        assert_eq!(on.alpha(GlassSurface::Osc), 0.78);
+        assert_eq!(on.alpha(GlassSurface::Osd), 0.78);
+        assert_eq!(on.alpha(GlassSurface::Sidebar), 0.85);
+        let off = GlassMaterials {
+            osc: false, osd: true, sidebar: false };
+        assert_eq!(off.alpha(GlassSurface::Osc), 1.0);
+        assert_eq!(off.alpha(GlassSurface::Osd), 0.78);
+        assert_eq!(off.alpha(GlassSurface::Sidebar), 1.0);
+        assert!(on.border_alpha(GlassSurface::Osc)
+            > off.border_alpha(GlassSurface::Osc));
+        let ui = UI.replace("\r\n", "\n");
+        for requis in [
+            "in-out property <bool> glass-osc: true;",
+            "in-out property <bool> glass-osd: true;",
+            "in-out property <bool> glass-sidebar: true;",
+            ": root.glass-osc ? #10141cc7 : #10141c;",
+            "background: root.glass-osc ? #10141ce6 : #10141c;",
+            "background: root.glass-osd ? #10141cc7 : #10141c;",
+            "background: root.glass-sidebar ? #141a24d9 : #141a24;",
+            "? #ffffff59 : #ffffff2e;",
+        ] {
+            assert!(ui.contains(requis),
+                    "verre absent de l'interface : {requis}");
+        }
+        // OSD : pilule notice + pilule heure plein écran.
+        assert_eq!(ui.matches(
+            "background: root.glass-osd ? #10141cc7 : #10141c;"
+        ).count(), 2);
+    }
+
     #[test]
     fn bleu_pandia_exact() {
         assert_eq!(BLUE, 0x3b9bff);
@@ -358,7 +461,8 @@ mod tests {
             // à 40 les menus recouvraient le transport.
             "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : root.osc-float-y;",
             "border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;",
-            "background: root.music-mode || root.osc-docked ? #10141cf2 : #10141cc7;",
+            "background: root.music-mode || root.osc-docked ? #10141cf2",
+            ": root.glass-osc ? #10141cc7 : #10141c;",
             "opacity: root.has-media && root.osc-shown ? 1 : 0;",
             // Bulle seek : sous la barre dockée haute,
             // au-dessus de la dockée basse/flottante.

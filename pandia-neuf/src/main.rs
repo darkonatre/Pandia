@@ -611,6 +611,19 @@ fn panel_row(label: String, accessible_label: String,
     }
 }
 
+/// Ligne interrupteur du panneau Layout : libellé
+/// visuel « Nom : activé/coupé », Narrator entend le
+/// nom, la description et l'état coché séparément.
+fn panel_toggle(label: &str, description: &str, on: bool)
+    -> PanelRow {
+    panel_row(
+        format!("{label} : {}", if on { "activé" } else { "coupé" }),
+        label.to_string(),
+        description.to_string(),
+        if on { "activé".into() } else { "coupé".into() },
+        2, true, on, false, true)
+}
+
 fn panel_action(label: String, accessible_label: String,
                 description: String, value: String) -> PanelRow {
     panel_row(label, accessible_label, description, value,
@@ -1174,6 +1187,64 @@ fn display_dims(
     match (m.get_i64("dwidth"), m.get_i64("dheight")) {
         (Some(w), Some(h)) if w > 0 && h > 0 => Some((w, h)),
         _ => None,
+    }
+}
+
+/// Bascule du verrou d'aspect, chemin unique du menu
+/// Vidéo et du panneau Layout IINA (cahier §5) : même
+/// revérification au clic, mêmes notices, aucune
+/// logique dupliquée. `known_video_extra` = piste vidéo
+/// connue du contexte de menu quand libmpv ne donne pas
+/// encore la taille d'affichage (repli ratio fenêtre).
+fn toggle_aspect_lock(
+    app: &App,
+    player: &Rc<RefCell<Option<Mpv>>>,
+    lock_cell: &Rc<std::cell::Cell<pandia_neuf::aspect_lock::AspectLock>>,
+    has_media: bool,
+    known_video_extra: bool,
+) {
+    let mut lock = lock_cell.get();
+    if lock.is_enabled() {
+        // Retour libre immédiat, aucune taille imposée.
+        lock.deactivate();
+        lock_cell.set(lock);
+        app.set_notice(
+            "Verrouillage de l’aspect coupé : fenêtre libre".into());
+        return;
+    }
+    // Revérifié au clic (menu/panneau peut être périmé) :
+    // vidéo en cours seulement, pas accueil, pas audio
+    // seul/musique.
+    let current = logical_window_size(app);
+    let dims = display_dims(player);
+    let known_video = dims.is_some() || known_video_extra;
+    let ratio = if has_media && !app.get_audio_only()
+        && known_video {
+        pandia_neuf::aspect_lock::ratio_from_display(
+            dims.map(|d| d.0),
+            dims.map(|d| d.1),
+            current,
+        )
+    } else {
+        None
+    };
+    match ratio {
+        Some(ratio) => {
+            let suspended = aspect_suspension(
+                app, has_media, app.get_audio_only())
+                .is_suspended();
+            let snap = lock.activate(
+                ratio, current,
+                window_bounds(app), suspended);
+            lock_cell.set(lock);
+            if let Some(snap) = snap {
+                apply_window_size(app, lock_cell, snap);
+            }
+            app.set_notice(
+                "Aspect de la fenêtre verrouillé sur le film".into());
+        }
+        None => app.set_notice(
+            "Verrouillage de l’aspect : seulement avec une vidéo en cours".into()),
     }
 }
 
@@ -4446,7 +4517,8 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     // premier set_* / appel libmpv (anti-réentrance).
     let (animations, light, show_title, osc_pos, hide_cursor, lang_en,
          sidebar_w, sidebar_settings_left, sidebar_playlist_left,
-         edge_to_edge, compact_interface, history_group_folder,
+         edge_to_edge, compact_interface, glass,
+         history_group_folder,
          osc_delay, osc_center, osc_bottom, sc_specs, props, log, osd_text_size) = {
         let pr = prefs.borrow();
         let log = if pref_bool(&pr,"advanced.logging",false) {
@@ -4465,6 +4537,12 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
              pandia_neuf::layout::SidebarKind::PlaylistChapters))==1,
          pref_bool(&pr,"interface.edge_to_edge",true),
          pref_bool(&pr,"interface.compact_interface",false),
+         pandia_neuf::theme::GlassMaterials {
+             osc: pref_bool(&pr,"interface.glass_osc",true),
+             osd: pref_bool(&pr,"interface.glass_osd",true),
+             sidebar: pref_bool(
+                 &pr,"interface.glass_sidebar",true),
+         },
          pref_choice(&pr,"interface.history_grouping")==1,
          (pref_num(&pr,"interface.osc_hide_delay",3.0)*1000.0) as u64,
          pref_num(&pr,"interface.osc_center_x",50.0) as f32 / 100.0,
@@ -4515,6 +4593,9 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     });
     app.set_edge_to_edge(edge_to_edge);
     app.set_compact_interface(compact_interface);
+    app.set_glass_osc(glass.osc);
+    app.set_glass_osd(glass.osd);
+    app.set_glass_sidebar(glass.sidebar);
     app.set_history_group_folder(history_group_folder);
     app.set_osd_text_size(osd_text_size);
     osc_delay_ms.set(osc_delay);
@@ -7915,6 +7996,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let about_window_open = about_window_open.clone();
         let weak_about_window = about_window.as_weak();
         let publish_about = publish_about_window_state.clone();
+        let aspect_lock_refresh = aspect_lock.clone();
         Rc::new(move || {
             let Some(app) = weak.upgrade() else { return };
             let panel = app.get_panel(); let tab = app.get_panel_tab();
@@ -8412,6 +8494,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 },
                                 if edge { "activée".into() } else { "coupée".into() },
                                 2, true, edge, false, true),
+                            panel_toggle(
+                                "Verre des contrôles",
+                                "Barre flottante translucide teintée par la vidéo ; coupé, fond opaque uni",
+                                app.get_glass_osc()),
+                            panel_toggle(
+                                "Verre des messages",
+                                "Messages à l'écran translucides teintés par la vidéo ; coupé, fond opaque uni",
+                                app.get_glass_osd()),
+                            panel_toggle(
+                                "Verre du panneau latéral",
+                                "Panneau latéral translucide teinté par la vidéo ; coupé, fond opaque uni",
+                                app.get_glass_sidebar()),
                             panel_row(
                                 match fit_dims {
                                     Some((w, h)) if fit_refusal.is_none() =>
@@ -8430,13 +8524,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     None => String::new(),
                                 },
                                 0, false, false, false, fit_refusal.is_none()),
+                            panel_toggle(
+                                "Verrouiller l'aspect de la fenêtre",
+                                "La fenêtre garde la forme du film quand on la redimensionne ; vidéo en cours seulement",
+                                aspect_lock_refresh.get().is_enabled()),
                             panel_row(
                                 format!("Animations : {}", if animations {"activées"} else {"coupées"}),
                                 "Animations".into(), String::new(),
                                 if animations { "activées".into() } else { "coupées".into() },
                                 2, true, animations, false, true),
-                            panel_value("Barre : flottante".into(),
-                                "Barre", "flottante".into(), 3),
+                            panel_value(
+                                format!("Barre : {}", match app.get_osc_position() {
+                                    1 => "dockée en bas",
+                                    2 => "dockée en haut",
+                                    _ => "flottante",
+                                }),
+                                "Position des contrôles",
+                                format!("{} — clic pour changer",
+                                    match app.get_osc_position() {
+                                        1 => "dockée en bas",
+                                        2 => "dockée en haut",
+                                        _ => "flottante",
+                                    }), 3),
                             // Positions par famille (Layout
                             // IINA §5) : Réglages et Playlist/
                             // Chapitres chacun leur côté, clic
@@ -11223,10 +11332,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 (1, _) => { let chapter=chapters.borrow().chapters().get(idx).cloned(); if let Some(c)=chapter {
                                 if let Some(m)=player.borrow().as_ref() { m.command(&["seek", &format!("{}", c.start_secs), "absolute"]); } } }
                 // Panneau Layout IINA : 1 compact, 2
-                // bord-à-bord, 3 ajuster fenêtre-vidéo,
-                // 4 animations, 6/7 côtés sidebar par famille
-                // (0 thème et
-                // 5 barre sont des informations). Réglages
+                // bord-à-bord, 3/4/5 verre OSC/OSD/sidebar,
+                // 6 ajuster fenêtre-vidéo, 7 verrou aspect,
+                // 8 animations, 9 position des contrôles,
+                // 10/11 côtés sidebar par famille
+                // (0 thème information). Réglages
                 // persistés puis apply_preferences, comme
                 // Réglages Interface ; l'ajustement passe
                 // par le même chemin que le menu Vidéo,
@@ -11240,7 +11350,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(f)=prefs.borrow_mut().field_mut("interface.edge_to_edge") { f.set_bool(v); }
                             save_prefs(&prefs);
                             apply_preferences(&app,&prefs,&player_apply,&osc_delay_ms,&shortcuts); }
-                            3 => {
+                            3 => { let v=!app.get_glass_osc();
+                            if let Some(f)=prefs.borrow_mut().field_mut("interface.glass_osc") { f.set_bool(v); }
+                            save_prefs(&prefs);
+                            apply_preferences(&app,&prefs,&player_apply,&osc_delay_ms,&shortcuts); }
+                            4 => { let v=!app.get_glass_osd();
+                            if let Some(f)=prefs.borrow_mut().field_mut("interface.glass_osd") { f.set_bool(v); }
+                            save_prefs(&prefs);
+                            apply_preferences(&app,&prefs,&player_apply,&osc_delay_ms,&shortcuts); }
+                            5 => { let v=!app.get_glass_sidebar();
+                            if let Some(f)=prefs.borrow_mut().field_mut("interface.glass_sidebar") { f.set_bool(v); }
+                            save_prefs(&prefs);
+                            apply_preferences(&app,&prefs,&player_apply,&osc_delay_ms,&shortcuts); }
+                            6 => {
                             let (has_media, audio_only) = {
                                 let st = state_panel.borrow();
                                 (st.has_media, st.audio_only)
@@ -11256,23 +11378,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     w.round() as i32, h.round() as i32).into()),
                                 Err(refusal) => app.set_notice(refusal.into()),
                             } }
-                            4 => { let v=!app.get_animations_enabled(); app.set_animations_enabled(v);
+                            7 => {
+                            // Même chemin que le menu Vidéo
+                            // toggle_aspect_lock, revérifié
+                            // au clic, refus dit en notice.
+                            toggle_aspect_lock(
+                                &app, &player,
+                                &aspect_lock_panel,
+                                state_panel.borrow().has_media,
+                                false); }
+                            8 => { let v=!app.get_animations_enabled(); app.set_animations_enabled(v);
                             if let Some(f)=prefs.borrow_mut().field_mut("interface.animations") { f.set_bool(v); }
                             save_prefs(&prefs); }
-                            // 6/7 : positions par famille
+                            9 => { let v=(app.get_osc_position()+1).rem_euclid(3);
+                            if let Some(f)=prefs.borrow_mut().field_mut("interface.osc_position") { f.set_choice(v as usize); }
+                            save_prefs(&prefs);
+                            apply_preferences(&app,&prefs,&player_apply,&osc_delay_ms,&shortcuts);
+                            app.set_notice(format!("Position des contrôles : {}", match v {
+                                1 => "dockée en bas",
+                                2 => "dockée en haut",
+                                _ => "flottante",
+                            }).into()); }
+                            // 10/11 : positions par famille
                             // (Layout IINA). Le panneau rapide
                             // ouvert est famille Réglages :
                             // basculer Réglages le déplace en
                             // saut direct, basculer Playlist
                             // ne bouge rien à l'écran.
-                            6 => { let v=!app.get_sidebar_settings_left();
+                            10 => { let v=!app.get_sidebar_settings_left();
                             app.set_sidebar_side_switch(true);
                             app.set_sidebar_settings_left(v);
                             app.set_sidebar_last_left(v);
                             if let Some(f)=prefs.borrow_mut().field_mut(pandia_neuf::layout::sidebar_pref_id(pandia_neuf::layout::SidebarKind::Settings)) { f.set_choice(if v {1} else {0}); }
                             save_prefs(&prefs);
                             app.set_notice(format!("Sidebar Réglages : {}", if v { "gauche" } else { "droite" }).into()); }
-                            7 => { let v=!app.get_sidebar_playlist_left();
+                            11 => { let v=!app.get_sidebar_playlist_left();
                             app.set_sidebar_playlist_left(v);
                             if let Some(f)=prefs.borrow_mut().field_mut(pandia_neuf::layout::sidebar_pref_id(pandia_neuf::layout::SidebarKind::PlaylistChapters)) { f.set_choice(if v {1} else {0}); }
                             save_prefs(&prefs);
@@ -12955,57 +13095,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             &app, &always_on_top, forced);
                     }
                     "video.verrouiller_aspect" => {
-                        let mut lock = aspect_lock_dispatch.get();
-                        if lock.is_enabled() {
-                            // Retour libre immédiat, aucune
-                            // taille imposée.
-                            lock.deactivate();
-                            aspect_lock_dispatch.set(lock);
-                            app.set_notice(
-                                "Verrouillage de l’aspect coupé : fenêtre libre".into());
-                        } else {
-                            // Revérifié au clic (menu peut être
-                            // périmé) : vidéo en cours seulement,
-                            // pas accueil, pas audio seul/musique.
-                            let has_media = state.borrow().has_media;
-                            let current = logical_window_size(&app);
-                            let dims = display_dims(&player);
-                            // Vidéo connue : taille d'affichage
-                            // libmpv, ou piste vidéo du contexte
-                            // de menu (repli ratio fenêtre).
-                            let known_video = dims.is_some()
-                                || menu_context.borrow().video_track_count > 0;
-                            let ratio = if has_media && !app.get_audio_only()
-                                && known_video {
-
-                                pandia_neuf::aspect_lock::ratio_from_display(
-                                    dims.map(|d| d.0),
-                                    dims.map(|d| d.1),
-                                    current,
-                                )
-                            } else {
-                                None
-                            };
-                            match ratio {
-                                Some(ratio) => {
-                                    let suspended = aspect_suspension(
-                                        &app, has_media, app.get_audio_only())
-                                        .is_suspended();
-                                    let snap = lock.activate(
-                                        ratio, current,
-                                        window_bounds(&app), suspended);
-                                    aspect_lock_dispatch.set(lock);
-                                    if let Some(snap) = snap {
-                                        apply_window_size(
-                                            &app, &aspect_lock_dispatch, snap);
-                                    }
-                                    app.set_notice(
-                                        "Aspect de la fenêtre verrouillé sur le film".into());
-                                }
-                                None => app.set_notice(
-                                    "Verrouillage de l’aspect : seulement avec une vidéo en cours".into()),
-                            }
-                        }
+                        // Même chemin que le panneau Layout
+                        // toggle_aspect_lock ; piste vidéo
+                        // du contexte de menu en repli quand
+                        // libmpv ne donne pas encore la taille.
+                        toggle_aspect_lock(
+                            &app, &player,
+                            &aspect_lock_dispatch,
+                            state.borrow().has_media,
+                            menu_context.borrow()
+                                .video_track_count > 0);
                     }
                     "video.mode_musique" => {
                         // Bascule complète (music_mode.rs) :
@@ -16807,6 +16906,26 @@ mod tests {
             "field_mut(\"interface.edge_to_edge\")",
             "\"Sidebar Réglages\"",
             "\"Sidebar Playlist/Chapitres\"",
+            // Verre Layout x3 + verrou aspect + position
+            // des contrôles : lignes rapides réelles aux
+            // indices 3/4/5, 7 et 9, réglages persistés
+            // publiés par apply_preferences.
+            "pref_bool(&pr,\"interface.glass_osc\",true)",
+            "pref_bool(&pr,\"interface.glass_osd\",true)",
+            "app.set_glass_osc(glass.osc);",
+            "app.set_glass_osd(glass.osd);",
+            "app.set_glass_sidebar(glass.sidebar);",
+            "\"Verre des contrôles\"",
+            "\"Verre des messages\"",
+            "\"Verre du panneau latéral\"",
+            "field_mut(\"interface.glass_osc\")",
+            "field_mut(\"interface.glass_osd\")",
+            "field_mut(\"interface.glass_sidebar\")",
+            "\"Verrouiller l'aspect de la fenêtre\"",
+            "aspect_lock_refresh.get().is_enabled()",
+            concat!("fn toggle_aspect", "_lock("),
+            "\"Position des contrôles\"",
+            "field_mut(\"interface.osc_position\")",
             "sidebar_left_for_panel(",
             "app.set_sidebar_settings_left(sidebar_settings_left);",
             "app.set_sidebar_playlist_left(sidebar_playlist_left);",
@@ -16845,6 +16964,10 @@ mod tests {
         // Deux appels du chemin partagé (panneau + menu).
         assert_eq!(main.matches(concat!("match fit_window", "_to_video(")).count(), 2,
                    "chemin fit partagé panneau rapide et menu Vidéo");
+        // Verrou aspect : un seul chemin, panneau Layout
+        // et menu Vidéo (définition + deux appels).
+        assert_eq!(main.matches(concat!("toggle_aspect", "_lock(")).count(), 3,
+                   "chemin verrou aspect partagé panneau et menu");
     }
 
     #[test]

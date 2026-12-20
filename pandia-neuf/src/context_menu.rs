@@ -54,11 +54,15 @@ pub const TITLE_PATH_MENU_ID: &str = "contexte-titre";
 /// principe que les autres menus ancrés.
 pub const OPEN_TITLE_PATH_SENTINEL: &str = "contexte-titre-ouvrir";
 
-/// Sidebar dont vient la ligne visée par le clic droit.
+/// Surface dont vient la ligne visée par le clic droit :
+/// sidebar playlist, sidebar/fenêtre historique, ou
+/// récents de l'accueil (même liste que l'historique,
+/// panneau fermé, aucun média).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowKind {
     Playlist,
     History,
+    Home,
 }
 
 impl RowKind {
@@ -78,6 +82,7 @@ impl RowKind {
         match self {
             Self::Playlist => "Playlist",
             Self::History => "Historique",
+            Self::Home => "Récents",
         }
     }
 }
@@ -225,7 +230,11 @@ impl RowTarget {
         tab: i32,
         current: &[String],
     ) -> bool {
-        RowKind::for_panel(panel, tab) == Some(self.kind)
+        (match self.kind {
+            // Accueil : panneau fermé (0), aucun onglet.
+            RowKind::Home => panel == 0,
+            kind => RowKind::for_panel(panel, tab) == Some(kind),
+        })
             && current == self.snapshot.as_slice()
             && current.get(self.index).map(String::as_str)
                 == Some(self.identity.as_str())
@@ -630,14 +639,47 @@ pub fn history_row_menu(
     index: usize,
     count: usize,
     trash_enabled: bool,
+    is_stream: bool,
+    browser_enabled: bool,
+    title: &str,
 ) -> Option<Menu> {
     if index >= count {
         return None;
     }
-    Some(Menu {
-        id: ROW_CONTEXT_MENU_ID.to_string(),
-        label: RowKind::History.title().to_string(),
-        items: vec![
+    // Flux : rien à montrer dans l'Explorateur ni à
+    // jeter ; navigateur http/https et copie d'adresse
+    // comme la playlist, jamais d'entrée morte.
+    let items = if is_stream {
+        vec![
+            row_item(RowAction::Play, "Ouvrir", true, None),
+            row_item(
+                RowAction::OpenNewWindow,
+                "Ouvrir dans une nouvelle fenêtre",
+                true,
+                None,
+            ),
+            row_item(
+                RowAction::OpenBrowser,
+                "Ouvrir dans le navigateur",
+                browser_enabled,
+                None,
+            ),
+            row_item(
+                RowAction::CopyAddress,
+                "Copier l’adresse",
+                true,
+                None,
+            ),
+            separator(1),
+            row_item(
+                RowAction::Remove,
+                "Retirer de l’historique",
+                true,
+                None,
+            ),
+        ]
+    } else {
+        vec![
             row_item(RowAction::Play, "Ouvrir", true, None),
             row_item(
                 RowAction::OpenNewWindow,
@@ -664,7 +706,12 @@ pub fn history_row_menu(
                 trash_enabled,
                 None,
             ),
-        ],
+        ]
+    };
+    Some(Menu {
+        id: ROW_CONTEXT_MENU_ID.to_string(),
+        label: title.to_string(),
+        items,
     })
 }
 
@@ -692,7 +739,9 @@ pub fn row_menu(
                 trash_enabled, is_stream,
                 play_next_selected, browser_enabled, subtitles)
         }
-        RowKind::History => history_row_menu(index, count, trash_enabled),
+        RowKind::History | RowKind::Home => history_row_menu(
+            index, count, trash_enabled, is_stream,
+            browser_enabled, kind.title()),
     }
 }
 
@@ -710,6 +759,17 @@ pub fn should_open_row_context(
         return None;
     }
     RowKind::for_panel(panel, tab)
+}
+
+/// Le clic droit sur un récent de l'accueil doit-il
+/// ouvrir son menu ? Accueil seul (aucun média), aucune
+/// modale : pendant un film les récents sont masqués et
+/// un callback périmé n'ouvre rien.
+pub fn should_open_home_context(
+    has_media: bool,
+    modal_open: bool,
+) -> bool {
+    !has_media && !modal_open
 }
 
 /// Groupes d'ids repris des menus existants, dans l'ordre
@@ -1936,7 +1996,7 @@ mod tests {
 
     #[test]
     fn menu_ligne_historique_et_actions_parsees() {
-        let menu = history_row_menu(0, 2, true).unwrap();
+        let menu = history_row_menu(0, 2, true, false, false, "Historique").unwrap();
         assert_eq!(menu.label, "Historique");
         let labels: Vec<&str> = menu
             .items
@@ -1946,11 +2006,11 @@ mod tests {
             .collect();
         assert_eq!(labels, ["Ouvrir", "Ouvrir dans une nouvelle fenêtre", "Afficher dans l’Explorateur", "Retirer de l’historique", "Déplacer dans la corbeille…"]);
         assert!(menu.items.iter().all(|i| i.separator || i.enabled));
-        assert!(history_row_menu(2, 2, true).is_none());
-        assert!(history_row_menu(0, 0, true).is_none());
+        assert!(history_row_menu(2, 2, true, false, false, "Historique").is_none());
+        assert!(history_row_menu(0, 0, true, false, false, "Historique").is_none());
         // Corbeille grisée (flux/absent) avec raison dite,
         // jamais une entrée morte.
-        let grise = history_row_menu(0, 1, false).unwrap();
+        let grise = history_row_menu(0, 1, false, false, false, "Historique").unwrap();
         let trash = grise.items.last().unwrap();
         assert!(!trash.enabled);
         assert!(RowAction::Trash.disabled_reason().is_some());
@@ -1962,7 +2022,7 @@ mod tests {
         // zéro action morte, aucun id étranger.
         for menu in [
             playlist_row_menu(1, 3, None, false, 1, true, true, true, false, None, false, &RowSubtitles::default()).unwrap(),
-            history_row_menu(1, 3, false).unwrap(),
+            history_row_menu(1, 3, false, false, false, "Historique").unwrap(),
         ] {
             for item in menu.items.iter().filter(|i| !i.separator) {
                 let action = RowAction::parse(&item.id)
@@ -1978,6 +2038,21 @@ mod tests {
                 }
             }
         }
+        // Flux : navigateur/copie au lieu d'Explorateur/
+        // corbeille ; rtsp grisé avec raison.
+        let flux = history_row_menu(
+            0, 1, false, true, false, "Récents").unwrap();
+        assert_eq!(flux.label, "Récents");
+        let labels: Vec<&str> = flux.items.iter()
+            .filter(|i| !i.separator)
+            .map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["Ouvrir",
+            "Ouvrir dans une nouvelle fenêtre",
+            "Ouvrir dans le navigateur", "Copier l’adresse",
+            "Retirer de l’historique"]);
+        assert!(!flux.items[2].enabled);
+        assert!(RowAction::OpenBrowser
+            .disabled_reason().is_some());
         assert!(RowAction::parse("lecture.pause").is_none());
         assert!(RowAction::parse("contexte.ligne.inconnu").is_none());
         assert!(RowAction::parse("").is_none());
@@ -2052,6 +2127,20 @@ mod tests {
         };
         assert!(histo.still_valid(3, 0, &liste));
         assert!(!histo.still_valid(1, 0, &liste));
+        // Accueil : panneau fermé seulement, aucun média,
+        // aucune modale.
+        assert!(should_open_home_context(false, false));
+        assert!(!should_open_home_context(true, false));
+        assert!(!should_open_home_context(false, true));
+        let accueil = RowTarget {
+            kind: RowKind::Home,
+            index: 0,
+            identity: "D:/a.mkv".into(),
+            snapshot: liste.clone(),
+            subtitles: RowSubtitles::default(),
+        };
+        assert!(accueil.still_valid(0, 0, &liste));
+        assert!(!accueil.still_valid(3, 0, &liste));
     }
 
     #[test]

@@ -1392,3 +1392,21 @@ lecture :
   lancement 58,75, total ≈ 82,3, annoncé **≈ 82 %**.
   Distribuable suivi séparément : environ 69 %,
   inchangé (morceau ressemblance).
+
+- 20 déc. 2026, menu contextuel récents accueil local
+  (clic droit = menu complet historique ancré, ligne
+  sélectionnée d'abord, flux navigateur/copie au lieu
+  d'Explorateur/corbeille morts, bouton dossier au
+  survol local seulement place réservée, empreinte
+  revérifiée, média démarré = refus ; découvrabilité
+  survol, pas de Maj+F10, preuve écran absente) :
+  **≈ 82 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler, catégories précédentes (visuel 76,25, menus
+  90,25, fonctions 95,625, animations 85,
+  sidebars/réglages 83,25, musique/mini 75,
+  lancement 58,75 ; total ≈ 82,3) : gains pleins
+  estimés visuel +0,5 et menus +0,5, non prouvé écran
+  comptés à moitié, soit visuel 76,5 et menus 90,5,
+  total ≈ 82,4, annoncé **≈ 82 %**. Distribuable suivi
+  séparément : environ 69 %, inchangé (morceau
+  ressemblance).

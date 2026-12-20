@@ -1298,6 +1298,12 @@ export component App inherits Window {
     // jamais le fichier, même chemin que le panneau
     // Historique, validé côté Rust.
     callback remove-recent(int);
+    // Clic droit sur un récent de l'accueil : même menu
+    // complet que l'historique, ancré au point du clic.
+    callback recent-context-menu(int, float, float);
+    // Bouton dossier au survol : afficher dans
+    // l'Explorateur, validé côté Rust.
+    callback show-recent(int);
     callback open-url(string);
     callback resume-last();
     callback panel-item(int);
@@ -1754,7 +1760,19 @@ export component App inherits Window {
                             accessible-item-index: i;
                             accessible-item-count: root.recent-rows.length;
                             accessible-action-default => { if (!root.has-media) { self.clicked(); } }
-                            enabled: !root.has-media; clicked => { root.open-recent(i); } }
+                            enabled: !root.has-media; clicked => { root.open-recent(i); }
+                            // Clic droit : menu complet du
+                            // récent, jamais l'ouverture.
+                            pointer-event(event) => {
+                                if (event.kind == PointerEventKind.down
+                                    && event.button == PointerEventButton.right
+                                    && !self.pressed
+                                    && !root.has-media) {
+                                    root.recent-context-menu(i,
+                                        (self.mouse-x + self.absolute-position.x) / 1px,
+                                        (self.mouse-y + self.absolute-position.y) / 1px);
+                                }
+                            } }
                         HorizontalLayout {
                             x: 8px; width: parent.width - 16px; spacing: 10px;
                             // Icône 20 par nature : vidéo, audio,
@@ -1767,6 +1785,38 @@ export component App inherits Window {
                                    vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                             Text { accessible-role: none; text: row.detail; font-size: 11px; color: #93a3b8;
                                    vertical-alignment: center; }
+                            // Bouton dossier au survol :
+                            // afficher dans l'Explorateur
+                            // (local seulement, flux = rien),
+                            // place réservée comme le ✕.
+                            Rectangle {
+                                width: 24px; height: 24px; border-radius: 12px;
+                                y: 4px;
+                                opacity: !root.has-media && row.kind != 2
+                                    && (row-touch.has-hover || show-touch.has-hover || row.selected) ? 1 : 0;
+                                background: show-touch.has-hover ? #ffffff33 : #ffffff14;
+                                // Dossier redessiné : onglet +
+                                // corps, aucun asset.
+                                Rectangle {
+                                    x: 5px; y: 7px; width: 7px; height: 3px;
+                                    border-radius: 1px; background: #93a3b8;
+                                }
+                                Rectangle {
+                                    x: 5px; y: 9px; width: 14px; height: 8px;
+                                    border-radius: 1px; background: #93a3b8;
+                                }
+                                show-touch := TouchArea {
+                                    accessible-role: button;
+                                    accessible-label: (root.lang-en
+                                        ? "Show in Explorer: " : "Afficher dans l’Explorateur : ") + row.title;
+                                    accessible-enabled: !root.has-media && row.kind != 2;
+                                    accessible-action-default => {
+                                        if (!root.has-media && row.kind != 2) { self.clicked(); }
+                                    }
+                                    enabled: !root.has-media && row.kind != 2
+                                        && (row-touch.has-hover || show-touch.has-hover || row.selected);
+                                    clicked => { root.show-recent(i); } }
+                            }
                             // Action au survol (cahier §3) :
                             // retirer de l'historique, fichier
                             // conservé ; visible aussi sur la
@@ -1778,7 +1828,7 @@ export component App inherits Window {
                                 // reste réservée, le détail ne
                                 // saute pas au survol.
                                 opacity: !root.has-media
-                                    && (row-touch.has-hover || remove-touch.has-hover || row.selected) ? 1 : 0;
+                                    && (row-touch.has-hover || show-touch.has-hover || remove-touch.has-hover || row.selected) ? 1 : 0;
                                 background: remove-touch.has-hover ? #ffffff33 : #ffffff14;
                                 Text { accessible-role: none; text: "✕"; font-size: 11px; color: white;
                                        horizontal-alignment: center; vertical-alignment: center; }
@@ -1795,7 +1845,7 @@ export component App inherits Window {
                                         if (!root.has-media) { self.clicked(); }
                                     }
                                     enabled: !root.has-media
-                                        && (row-touch.has-hover || remove-touch.has-hover || row.selected);
+                                        && (row-touch.has-hover || show-touch.has-hover || remove-touch.has-hover || row.selected);
                                     clicked => { root.remove-recent(i); } }
                             }
                         }

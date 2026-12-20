@@ -488,7 +488,7 @@ fn row_snapshot(
             .iter()
             .map(|item| item.path.to_string_lossy().into_owned())
             .collect(),
-        RowKind::History => history
+        RowKind::History | RowKind::Home => history
             .recents
             .iter()
             .map(|entry| entry.path.clone())
@@ -713,6 +713,26 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
 
 /// Ouvre un dossier (ou révèle un fichier) dans l'Explorateur /
 /// Finder / gestionnaire de fichiers du système.
+/// Afficher un chemin de ligne dans l'Explorateur,
+/// refus dits : flux distant, fichier disparu. Chemin
+/// unique du menu de ligne et du bouton dossier au
+/// survol des récents de l'accueil.
+fn show_path_in_explorer(app: &App, path: &str) {
+    if path.contains("://") {
+        app.set_notice(
+            "Flux distant : rien à afficher dans l’Explorateur"
+                .into());
+    } else if !std::path::Path::new(path).exists() {
+        app.set_notice(
+            "Fichier introuvable : rien à afficher dans l’Explorateur"
+                .into());
+    } else if let Err(e) =
+        open_in_explorer(std::path::Path::new(path), true)
+    {
+        app.set_notice(e.into());
+    }
+}
+
 fn open_in_explorer(path: &std::path::Path, reveal: bool) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let mut command = {
@@ -6321,14 +6341,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                          path.as_deref().is_some_and(
                                              pandia_neuf::launch::is_browser_url))
                                     }
-                                    pandia_neuf::context_menu::RowKind::History => {
-                                        let enabled = history.recents
-                                            .get(target.index)
+                                    pandia_neuf::context_menu::RowKind::History
+                                    | pandia_neuf::context_menu::RowKind::Home => {
+                                        let entry = history.recents
+                                            .get(target.index);
+                                        let enabled = entry
                                             .is_some_and(|entry| {
                                                 pandia_neuf::trash::history_trash_enabled(&entry.path)
                                             });
-                                        (history.recents.len(), None, false, enabled, false,
-                                         None, false)
+                                        let path = entry
+                                            .map(|entry| entry.path.as_str());
+                                        (history.recents.len(), None, false, enabled,
+                                         path.is_some_and(
+                                             pandia_neuf::launch::is_stream_url),
+                                         None,
+                                         path.is_some_and(
+                                             pandia_neuf::launch::is_browser_url))
                                     }
                                 };
                                 pandia_neuf::context_menu::row_menu(
@@ -7682,6 +7710,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             if let Ok(index) = usize::try_from(i) {
                 remove_history_entry_at(&app, &history, &history_path, index);
+            }
+        });
+    }
+    {
+        // Bouton dossier au survol d'un récent de
+        // l'accueil : même Explorateur/refus que le menu
+        // de ligne, accueil seulement.
+        let weak = app.as_weak();
+        let history = history.clone();
+        app.on_show_recent(move |i| {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_has_media() || app.get_panel() != 0 {
+                return;
+            }
+            let path = usize::try_from(i).ok().and_then(|i| {
+                history.borrow().recents.get(i)
+                    .map(|entry| entry.path.clone())
+            });
+            if let Some(path) = path {
+                show_path_in_explorer(&app, &path);
             }
         });
     }
@@ -11618,6 +11666,63 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
+        // Clic droit sur un récent de l'accueil : même
+        // menu complet que l'historique (cahier §3/§4),
+        // ancré au clic, ligne sélectionnée d'abord
+        // (convention Windows), identité capturée et
+        // revérifiée à l'action comme les sidebars.
+        let weak = app.as_weak();
+        let context_anchor = context_anchor.clone();
+        let row_target = row_target.clone();
+        let playlist = playlist.clone();
+        let history = history.clone();
+        app.on_recent_context_menu(move |index, x, y| {
+            let Some(app) = weak.upgrade() else { return };
+            let modal_open = app.get_crop_open()
+                || app.get_delogo_open()
+                || app.get_delete_open()
+                || app.get_text_edit_open()
+                || app.get_url_open();
+            if !pandia_neuf::context_menu::should_open_home_context(
+                app.get_has_media(), modal_open)
+                || app.get_panel() != 0
+            {
+                return;
+            }
+            let Ok(index) = usize::try_from(index) else {
+                return;
+            };
+            let snapshot = row_snapshot(
+                pandia_neuf::context_menu::RowKind::Home,
+                &playlist.borrow(),
+                &history.borrow(),
+            );
+            let Some(identity) = snapshot.get(index).cloned()
+            else {
+                return;
+            };
+            HOME_SELECTION.with(|sel| {
+                if let Ok(mut sel) = sel.try_borrow_mut() {
+                    sel.select(&history.borrow().recents, index);
+                }
+            });
+            refresh_recents(&app, &history);
+            *row_target.borrow_mut() =
+                Some(pandia_neuf::context_menu::RowTarget {
+                    kind: pandia_neuf::context_menu::RowKind::Home,
+                    index,
+                    identity,
+                    snapshot,
+                    subtitles:
+                        pandia_neuf::context_menu::RowSubtitles::default(),
+                });
+            context_anchor.set(Some((x, y)));
+            app.invoke_menu_family(
+                pandia_neuf::context_menu::OPEN_ROW_CONTEXT_SENTINEL
+                    .into());
+        });
+    }
+    {
         // Clic sur le panda/titre fin : menu chemin façon
         // IINA, ancré sous le titre. Garde pure
         // (should_open_title_path) : média en cours, chemin
@@ -12020,15 +12125,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                              path.as_deref().is_some_and(
                                  pandia_neuf::launch::is_browser_url))
                         }
-                        pandia_neuf::context_menu::RowKind::History => {
+                        pandia_neuf::context_menu::RowKind::History
+                        | pandia_neuf::context_menu::RowKind::Home => {
                             let history = history.borrow();
-                            let enabled = history.recents
-                                .get(target.index)
+                            let entry = history.recents
+                                .get(target.index);
+                            let enabled = entry
                                 .is_some_and(|entry| {
                                     pandia_neuf::trash::history_trash_enabled(&entry.path)
                                 });
-                            (history.recents.len(), None, false, enabled, false,
-                             None, false)
+                            let path = entry
+                                .map(|entry| entry.path.as_str());
+                            (history.recents.len(), None, false, enabled,
+                             path.is_some_and(
+                                 pandia_neuf::launch::is_stream_url),
+                             None,
+                             path.is_some_and(
+                                 pandia_neuf::launch::is_browser_url))
                         }
                     };
                     pandia_neuf::context_menu::row_menu(
@@ -14102,6 +14215,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .into());
                 return true;
             };
+            // Accueil : un média démarré menu ouvert
+            // (raccourci) annule l'action, les récents ne
+            // sont plus la surface affichée.
+            if target.kind == RowKind::Home && app.get_has_media() {
+                app.set_notice(
+                    "La liste a changé : rouvre le menu de la ligne"
+                        .into());
+                return true;
+            }
             let current = row_snapshot(
                 target.kind,
                 &playlist.borrow(),
@@ -14150,15 +14272,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 RowKind::Playlist => playlist.borrow().items()
                     .get(target.index)
                     .map(|item| item.path.to_string_lossy().into_owned()),
-                RowKind::History => history.borrow().recents
-                    .get(target.index)
-                    .map(|entry| entry.path.clone()),
+                RowKind::History | RowKind::Home => {
+                    history.borrow().recents
+                        .get(target.index)
+                        .map(|entry| entry.path.clone())
+                }
             };
             match (target.kind, action) {
                 // Lire/Ouvrir : même geste que le clic gauche
                 // sur la ligne.
                 (RowKind::History, RowAction::Play) => {
                     app.invoke_panel_item(history_row)
+                }
+                (RowKind::Home, RowAction::Play) => {
+                    app.invoke_open_recent(index)
                 }
                 (_, RowAction::Play) => app.invoke_panel_item(index),
                 (RowKind::Playlist, RowAction::PlayNext) => {
@@ -14175,6 +14302,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 (RowKind::History, RowAction::Remove) => {
                     app.invoke_history_remove(history_row)
+                }
+                (RowKind::Home, RowAction::Remove) => {
+                    app.invoke_remove_recent(index)
                 }
                 (_, RowAction::OpenNewWindow) => {
                     let path = row_path.clone();
@@ -14199,26 +14329,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 (_, RowAction::ShowExplorer) => {
-                    let path = row_path.clone();
-                    match path {
-                        Some(path) if path.contains("://") => {
-                            app.set_notice(
-                                "Flux distant : rien à afficher dans l’Explorateur"
-                                    .into());
-                        }
-                        Some(path)
-                            if !std::path::Path::new(&path).exists() =>
-                        {
-                            app.set_notice(
-                                "Fichier introuvable : rien à afficher dans l’Explorateur"
-                                    .into());
-                        }
+                    match row_path.clone() {
                         Some(path) => {
-                            if let Err(e) = open_in_explorer(
-                                std::path::Path::new(&path), true)
-                            {
-                                app.set_notice(e.into());
-                            }
+                            show_path_in_explorer(&app, &path)
                         }
                         None => app.set_notice(
                             "La liste a changé : rouvre le menu de la ligne"
@@ -14255,7 +14368,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.invoke_playlist_action(
                         "move-selected-down".into(), 0)
                 }
-                (RowKind::Playlist, RowAction::OpenBrowser) => {
+                (_, RowAction::OpenBrowser) => {
                     // Navigateur système : http/https
                     // validé avant tout appel (rtsp/rtmp et
                     // schémas étrangers refusés dits, même
@@ -14279,7 +14392,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .into()),
                     }
                 }
-                (RowKind::Playlist, RowAction::CopyAddress) => {
+                (_, RowAction::CopyAddress) => {
                     match row_path.clone() {
                         Some(path)
                             if pandia_neuf::launch::is_stream_url(&path) =>
@@ -14514,8 +14627,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // l'adresse n'existent pas dans
                 // l'historique : son menu ne les propose
                 // pas, un id incohérent est refusé dit.
-                (RowKind::History, _) => app.set_notice(
-                    "Action indisponible dans l’historique".into()),
+                (RowKind::History | RowKind::Home, _) => {
+                    app.set_notice(
+                        "Action indisponible dans l’historique"
+                            .into())
+                }
             }
             true
         })
@@ -16752,6 +16868,11 @@ mod tests {
             "sel.move_by(&history.recents, delta)",
             "app.invoke_remove_recent(index as i32)",
             "!app.get_has_media() && app.get_panel() == 0",
+            "app.on_recent_context_menu",
+            "app.on_show_recent",
+            "should_open_home_context(",
+            "RowKind::Home",
+            "show_path_in_explorer(&app, &path)",
         ] {
             assert!(main.contains(requis), "main.rs : {requis}");
         }
@@ -16761,6 +16882,10 @@ mod tests {
             "accessible-item-selected: row.selected;",
             "changed recent-selected => {",
             "root.remove-recent(i);",
+            "callback recent-context-menu(int, float, float);",
+            "callback show-recent(int);",
+            "root.recent-context-menu(i,",
+            "root.show-recent(i);",
         ] {
             assert!(ui.contains(requis), "app.slint : {requis}");
         }

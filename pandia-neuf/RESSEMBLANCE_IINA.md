@@ -1463,3 +1463,19 @@ lecture :
   sidebars/réglages 84,5, total ≈ 83,3, annoncé
   **≈ 83 %**. Distribuable suivi séparément : environ
   70 % (accessibilité système fermée).
+
+- 20 déc. 2026, boutons barre des tâches Windows +
+  progression icône local (précédent/lecture-pause/
+  suivant sous la vignette, glyphes bleus DPI,
+  grisés honnêtes, progression millièmes pausée
+  jaune, redémarrage Explorateur géré ; preuve écran
+  absente) : **≈ 84 %**. Recalcul sans gonfler,
+  catégories précédentes (visuel 78,5, menus 90,75,
+  fonctions 95,625, animations 85, sidebars/réglages
+  84,5, musique/mini 75, lancement 58,75 ; total
+  ≈ 83,3) : gains pleins estimés visuel +0,5,
+  fonctions +1 et lancement +2, non prouvé écran
+  comptés à moitié, soit visuel 78,75, fonctions
+  96,125 et lancement 59,75, total ≈ 83,6, annoncé
+  **≈ 84 %**. Distribuable suivi séparément : environ
+  71 % (intégration Shell Windows fermée).

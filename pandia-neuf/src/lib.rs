@@ -44,6 +44,7 @@ pub mod mpv;
 pub mod settings;
 pub mod settings_window;
 pub mod state;
+pub mod taskbar;
 pub mod theme;
 pub mod tracks;
 pub mod trash;

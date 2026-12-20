@@ -15936,12 +15936,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (smtc_tx, smtc_rx) =
         std::sync::mpsc::sync_channel::<pandia_neuf::smtc::SmtcButton>(16);
     let smtc = Rc::new(RefCell::new(pandia_neuf::smtc::Smtc::new(smtc_tx)));
+    // Boutons de l'aperçu barre des tâches Windows et
+    // progression sur l'icône (taskbar.rs), équivalent
+    // du menu Dock IINA : précédent, lecture/pause,
+    // suivant sous la vignette, clics redispatchés vers
+    // les mêmes actions que les touches média.
+    let (taskbar_tx, taskbar_rx) =
+        std::sync::mpsc::sync_channel::<pandia_neuf::taskbar::ThumbButton>(16);
+    let taskbar = Rc::new(RefCell::new(
+        pandia_neuf::taskbar::Taskbar::new(taskbar_tx)));
     let _media_keys_timer = {
         let weak = app.as_weak();
         let state = state.clone();
         let dispatch_menu = dispatch_menu.clone();
         let media_keys = media_keys.clone();
         let smtc = smtc.clone();
+        let taskbar = taskbar.clone();
+        let playlist_taskbar = playlist.clone();
         let wake = wake.clone();
         let prefs_wake = prefs.clone();
         let wake_boot = Instant::now();
@@ -15968,6 +15979,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // veille ou un partage lent ne gèle jamais
         // l'interface ; la pochette arrive par canal et
         // l'overlay est republié à son arrivée.
+        // Couleur des glyphes barre des tâches : bleu
+        // Pandia, ou texte système en contraste élevé
+        // Windows, relu toutes les 5 s comme le thème.
+        let mut taskbar_glyph_rgb = pandia_neuf::theme::system_high_contrast()
+            .map(|colors| colors.window_text)
+            .unwrap_or(pandia_neuf::theme::BLUE);
+        let mut taskbar_color_ticks: u32 = 0;
         let mut smtc_cover_rx: Option<
             std::sync::mpsc::Receiver<(
                 String,
@@ -16078,6 +16096,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &mut last_attempt, &mut attempt_seq, &mut last_noticed,
                     &mut unavailable_noticed,
                 );
+                // Barre des tâches : boutons d'aperçu et
+                // progression sur l'icône, synchronisés
+                // sur le même état que SMTC. Précédent/
+                // suivant grisés selon les absents connus
+                // et la boucle playlist, comme l'action
+                // existante ; playlist déjà empruntée =
+                // cycle reporté, aucun clignotement.
+                taskbar_color_ticks += 1;
+                if taskbar_color_ticks >= 100 {
+                    taskbar_color_ticks = 0;
+                    taskbar_glyph_rgb =
+                        pandia_neuf::theme::system_high_contrast()
+                            .map(|colors| colors.window_text)
+                            .unwrap_or(pandia_neuf::theme::BLUE);
+                }
+                if let Ok(pl) = playlist_taskbar.try_borrow() {
+                    let wrap = pl.loop_mode()
+                        == pandia_neuf::panels::LoopMode::Playlist;
+                    let current = pl.current_index();
+                    let snapshot = pandia_neuf::taskbar::Snapshot {
+                        has_media,
+                        paused,
+                        can_previous: pandia_neuf::taskbar::can_step(
+                            pl.len(), current, false, wrap,
+                            |i| pl.items()[i].missing),
+                        can_next: pandia_neuf::taskbar::can_step(
+                            pl.len(), current, true, wrap,
+                            |i| pl.items()[i].missing),
+                        position_s: pos_s,
+                        duration_s: dur_s,
+                        lang_en: app.get_lang_en(),
+                        glyph_rgb: taskbar_glyph_rgb,
+                    };
+                    drop(pl);
+                    taskbar.borrow_mut().sync(
+                        window_hwnd(&app), &snapshot);
+                }
+                // Clics des boutons d'aperçu : même
+                // décision pure que les touches média
+                // (sans média inerte, modales protégées,
+                // lecture/pause seule permise en édition).
+                while let Ok(button) = taskbar_rx.try_recv() {
+                    let Ok(has_media) =
+                        state.try_borrow().map(|s| s.has_media)
+                    else {
+                        return;
+                    };
+                    let modal_blocking = app.get_text_edit_open()
+                        || app.get_crop_open()
+                        || app.get_delogo_open()
+                        || app.get_delete_open()
+                        || app.get_url_open();
+                    if let Some(id) = pandia_neuf::media_keys::decision(
+                        button.media_key(), has_media, modal_blocking,
+                    ) {
+                        dispatch_menu(id.to_string());
+                    }
+                }
                 // Boutons de l'overlay système : même
                 // décision pure que les touches média
                 // (modales protégées, stop = fermer),
@@ -16140,6 +16216,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // Stop/fermeture dans la file :
                         // overlay éteint dès ce cycle.
                         smtc.borrow_mut().sync(window_hwnd(&app), None);
+                        // Boutons d'aperçu grisés et
+                        // progression éteinte dès ce cycle.
+                        let snapshot = pandia_neuf::taskbar::Snapshot {
+                            has_media: false,
+                            paused: true,
+                            can_previous: false,
+                            can_next: false,
+                            position_s: 0.0,
+                            duration_s: 0.0,
+                            lang_en: app.get_lang_en(),
+                            glyph_rgb: taskbar_glyph_rgb,
+                        };
+                        taskbar.borrow_mut().sync(
+                            window_hwnd(&app), &snapshot);
                     }
                     let owner = pandia_neuf::smtc::keys_owner(
                         has_media, smtc.borrow().active());
@@ -16166,6 +16256,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // boucle a rendu une erreur : aucun vol de touche
     // pendant les sauvegardes de fermeture.
     wake.borrow_mut().shutdown();
+    taskbar.borrow_mut().shutdown();
     smtc.borrow_mut().shutdown();
     media_keys.borrow_mut().shutdown();
     run_result?;

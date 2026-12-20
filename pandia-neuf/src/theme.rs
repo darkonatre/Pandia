@@ -187,7 +187,7 @@ mod tests {
         // existait en local Muse, jamais poussé, compilation cassée
         // chez lui. Le panda détouré vit dans rust/assets du dépôt.
         // Neuf usages : accueil, audio/musique, inspecteur,
-        // carte À propos, titre du menu contextuel, fenêtre
+        // fenêtre À propos, titre du menu contextuel, fenêtre
         // historique, barre de titre fine, fenêtre Réglages,
         // fenêtre Journal — même image.
         assert!(!UI.contains("../assets/panda.png"));
@@ -225,7 +225,7 @@ mod tests {
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 13, "durées UI : {named:?}"); // + titre musique 6 s, glisser hauteur liste, fenêtres historique, Réglages, Journal et Inspecteur
+        assert_eq!(named.len(), 14, "durées UI : {named:?}"); // + titre musique 6 s, glisser hauteur liste, fenêtres historique, Réglages, Journal, Inspecteur et À propos
         // Aucun `animate` en durée littérale : tous passent par
         // une propriété *-dur coupable. Exceptions 0 ms : l'OSD
         // asymétrique relevé (entrée immédiate, sortie 500 ms

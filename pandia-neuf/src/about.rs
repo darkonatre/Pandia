@@ -1,7 +1,8 @@
-//! Carte « À propos de Pandia » façon IINA (menu Pandia >
-//! À propos de Pandia) : panda détouré, nom, version réelle,
-//! mention de la référence et crédits honnêtes, dans une
-//! carte modale centrée (pas une fenêtre système séparée).
+//! Fenêtre « À propos de Pandia » façon IINA (menu Pandia >
+//! À propos de Pandia, Aide > Points forts de cette
+//! version) : panda détouré, nom, version réelle, mention
+//! de la référence, crédits honnêtes et nouveautés, dans
+//! une vraie fenêtre séparée non modale.
 //!
 //! Ce module est pur : il ne connaît ni Slint ni libmpv.
 //! La version vient de `CARGO_PKG_VERSION` (le `Cargo.toml`
@@ -36,7 +37,7 @@ pub fn home_line(lang_en: bool) -> String {
     }
 }
 
-/// Contenu textuel de la carte, dans la langue courante.
+/// Contenu textuel de la fenêtre, dans la langue courante.
 /// Les lignes de crédits nomment les briques réelles du
 /// lecteur ; la note dit la part de la référence sans
 /// laisser croire à un portage du code ou des assets.
@@ -72,12 +73,14 @@ pub fn content(lang_en: bool) -> AboutContent {
                 .into(),
             notes_title: format!("Release notes — {} (in progress)", version()),
             notes: vec![
-                "Playlist bottom bar: loop, sort by name/path, add files, total duration.".into(),
-                "Current-time OSD (O key) and clickable total/remaining duration.".into(),
-                "Drag to reorder the playlist, with edge auto-scroll.".into(),
-                "Right-click menus on video, playlist and history.".into(),
-                "About card, resizable sidebar and music mode.".into(),
-                "File inspector (Ctrl+I) and docked control bar.".into(),
+                "Home recents: keyboard selection, resume progress and hover removal.".into(),
+                "Title path menu: parent folders, copy path and new window.".into(),
+                "Separate Inspector, Log, Settings and History windows.".into(),
+                "Actionable screenshot OSD: Reveal, Edit and Delete.".into(),
+                "Complete playlist menu: play next, associated subtitles and trash.".into(),
+                "Paste files or an address with Ctrl+V, including on the home screen.".into(),
+                "Thin title bar with pin, movable floating bar and compact interface.".into(),
+                "Music playlist unfolds under the cover and resizes by dragging.".into(),
             ],
         }
     } else {
@@ -95,39 +98,171 @@ pub fn content(lang_en: bool) -> AboutContent {
                 .into(),
             notes_title: format!("Notes de version — {} (en construction)", version()),
             notes: vec![
-                "Barre du bas playlist : boucle, tri par nom/chemin, ajouter, durée totale.".into(),
-                "Heure actuelle en OSD (touche O) et durée totale/restante cliquable.".into(),
-                "Glisser pour réordonner la playlist, défilement aux bords.".into(),
-                "Menus clic droit vidéo, playlist et historique.".into(),
-                "Carte À propos, sidebar redimensionnable et mode musique.".into(),
-                "Inspecteur fichier (Ctrl+I) et barre de contrôle dockée.".into(),
+                "Récents de l’accueil : sélection clavier, progression de reprise et retrait au survol.".into(),
+                "Menu chemin du titre : dossiers parents, copie du chemin et nouvelle fenêtre.".into(),
+                "Fenêtres séparées Inspecteur, Journal, Réglages et Historique.".into(),
+                "OSD capture actionnable : Révéler, Éditer et Supprimer.".into(),
+                "Menu playlist complet : jouer ensuite, sous-titres associés et corbeille.".into(),
+                "Coller des fichiers ou une adresse avec Ctrl+V, accueil compris.".into(),
+                "Barre de titre fine avec épingle, barre flottante déplaçable et interface compacte.".into(),
+                "Playlist musique dépliée sous la pochette, hauteur tirable.".into(),
             ],
         }
     }
 }
 
-/// Les autres modales du lecteur. La carte À propos ne
-/// s'ouvre jamais par-dessus l'une d'elles (même règle que
-/// le rognage et le delogo ; la fenêtre Inspecteur séparée
-/// n'est pas modale) ; ouverte, elle
-/// bloque clics et clavier, donc aucune ne s'ouvre sous
-/// elle non plus.
+/// Section affichée à l'ouverture de la fenêtre :
+/// À propos depuis le menu Pandia, Points forts depuis
+/// le menu Aide. Même fenêtre, aucun doublon.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct OtherModals {
-    pub crop: bool,
-    pub delogo: bool,
-    pub delete: bool,
-    pub text_edit: bool,
-    pub url: bool,
+pub enum AboutSection {
+    #[default]
+    About,
+    Highlights,
 }
 
-impl OtherModals {
-    pub fn can_open_about(&self) -> bool {
-        !self.crop
-            && !self.delogo
-            && !self.delete
-            && !self.text_edit
-            && !self.url
+impl AboutSection {
+    pub fn index(self) -> i32 {
+        match self {
+            Self::About => 0,
+            Self::Highlights => 1,
+        }
+    }
+
+    pub fn from_index(index: i32) -> Self {
+        if index == 1 {
+            Self::Highlights
+        } else {
+            Self::About
+        }
+    }
+}
+
+pub const ABOUT_WINDOW_W: f32 = 480.0;
+pub const ABOUT_WINDOW_H: f32 = 620.0;
+pub const ABOUT_WINDOW_MIN_W: f32 = 380.0;
+pub const ABOUT_WINDOW_MIN_H: f32 = 420.0;
+
+/// Géométrie gardée de la fenêtre À propos, même contrat
+/// que les autres fenêtres séparées : taille bornée,
+/// position seulement si les deux coordonnées sont
+/// plausibles, réouverture entièrement visible sur
+/// l'écran le plus proche choisi par l'appelant.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AboutWindowGeometry {
+    pub w: f32,
+    pub h: f32,
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+}
+
+impl Default for AboutWindowGeometry {
+    fn default() -> Self {
+        Self {
+            w: ABOUT_WINDOW_W,
+            h: ABOUT_WINDOW_H,
+            x: None,
+            y: None,
+        }
+    }
+}
+
+impl AboutWindowGeometry {
+    pub fn clamped(
+        w: f32,
+        h: f32,
+        x: Option<f32>,
+        y: Option<f32>,
+    ) -> Self {
+        let bound = |v: f32, min: f32, max: f32, fallback: f32| {
+            if v.is_finite() {
+                v.clamp(min, max)
+            } else {
+                fallback
+            }
+        };
+        let sane = |v: Option<f32>| {
+            v.filter(|v| v.is_finite() && v.abs() <= 32_768.0)
+        };
+        let (x, y) = match (sane(x), sane(y)) {
+            (Some(x), Some(y)) => (Some(x), Some(y)),
+            _ => (None, None),
+        };
+        Self {
+            w: bound(w, ABOUT_WINDOW_MIN_W, 1200.0, ABOUT_WINDOW_W),
+            h: bound(h, ABOUT_WINDOW_MIN_H, 1200.0, ABOUT_WINDOW_H),
+            x,
+            y,
+        }
+    }
+
+    pub fn restore_position(
+        &self,
+        work_x: f32,
+        work_y: f32,
+        work_w: f32,
+        work_h: f32,
+    ) -> Option<(f32, f32)> {
+        let (x, y) = (self.x?, self.y?);
+        if ![work_x, work_y, work_w, work_h]
+            .iter()
+            .all(|v| v.is_finite())
+            || work_w <= 0.0
+            || work_h <= 0.0
+        {
+            return None;
+        }
+        Some(crate::layout::clamp_window_position(
+            x, y, self.w, self.h, work_x, work_y, work_w, work_h,
+        ))
+    }
+
+    pub fn file() -> std::path::PathBuf {
+        crate::settings::Settings::data_dir().join("about-window.txt")
+    }
+
+    fn serialize(&self) -> String {
+        match (self.x, self.y) {
+            (Some(x), Some(y)) => {
+                format!("schema=1\n{}\t{}\t{}\t{}\n", self.w, self.h, x, y)
+            }
+            _ => format!("schema=1\n{}\t{}\n", self.w, self.h),
+        }
+    }
+
+    fn parse(text: &str) -> Self {
+        for line in text.lines() {
+            if line.starts_with("schema=") {
+                continue;
+            }
+            let fields: Vec<&str> = line.split('\t').collect();
+            if fields.len() < 2 {
+                continue;
+            }
+            let (Ok(w), Ok(h)) = (
+                fields[0].trim().parse::<f32>(),
+                fields[1].trim().parse::<f32>(),
+            ) else {
+                continue;
+            };
+            let pos = |i: usize| {
+                fields
+                    .get(i)
+                    .and_then(|v| v.trim().parse::<f32>().ok())
+            };
+            return Self::clamped(w, h, pos(2), pos(3));
+        }
+        Self::default()
+    }
+
+    pub fn load_from(path: &std::path::Path) -> Self {
+        std::fs::read_to_string(path)
+            .map(|t| Self::parse(&t))
+            .unwrap_or_default()
+    }
+
+    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
+        crate::atomic_write::write_atomic(path, self.serialize().as_bytes())
     }
 }
 
@@ -201,25 +336,38 @@ mod tests {
             let mut vues = std::collections::HashSet::new();
             assert!(c.notes.iter().all(|n| vues.insert(n.clone())));
         }
-        assert!(content(false).notes[0].contains("Barre du bas playlist"));
-        assert!(content(true).notes[0].contains("Playlist bottom bar"));
+        assert!(content(false).notes[0].contains("Récents de l’accueil"));
+        assert!(content(true).notes[0].contains("Home recents"));
         assert!(content(false).notes_title.contains("en construction"));
         assert!(content(true).notes_title.contains("in progress"));
         assert_ne!(content(false).notes, content(true).notes);
     }
 
     #[test]
-    fn jamais_par_dessus_une_autre_modale() {
-        assert!(OtherModals::default().can_open_about());
-        // Chaque modale, seule, suffit à bloquer l'ouverture.
-        for bloque in [
-            OtherModals { crop: true, ..Default::default() },
-            OtherModals { delogo: true, ..Default::default() },
-            OtherModals { delete: true, ..Default::default() },
-            OtherModals { text_edit: true, ..Default::default() },
-            OtherModals { url: true, ..Default::default() },
-        ] {
-            assert!(!bloque.can_open_about(), "{bloque:?} devrait bloquer");
+    fn sections_et_geometrie_fenetre() {
+        assert_eq!(AboutSection::default(), AboutSection::About);
+        assert_eq!(AboutSection::About.index(), 0);
+        assert_eq!(AboutSection::Highlights.index(), 1);
+        assert_eq!(AboutSection::from_index(1), AboutSection::Highlights);
+        for index in [-1, 0, 2, 99] {
+            assert_eq!(AboutSection::from_index(index), AboutSection::About);
         }
+        let kept = AboutWindowGeometry::clamped(
+            10.0, 9999.0, Some(50.0), Some(60.0));
+        assert_eq!(kept.w, ABOUT_WINDOW_MIN_W);
+        assert_eq!(kept.h, 1200.0);
+        assert_eq!(AboutWindowGeometry::parse(&kept.serialize()), kept);
+        assert_eq!(
+            AboutWindowGeometry::parse("n'importe quoi"),
+            AboutWindowGeometry::default());
+        assert_eq!(
+            AboutWindowGeometry::clamped(
+                ABOUT_WINDOW_W, ABOUT_WINDOW_H, Some(9999.0), Some(0.0))
+                .restore_position(0.0, 0.0, 1920.0, 1040.0),
+            Some((1440.0, 0.0)));
+        assert_eq!(
+            AboutWindowGeometry::clamped(
+                f32::NAN, f32::INFINITY, Some(f32::NAN), Some(0.0)),
+            AboutWindowGeometry::default());
     }
 }

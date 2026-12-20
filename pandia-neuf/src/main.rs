@@ -1438,46 +1438,43 @@ fn show_time_notice(app: &App, state: &RefCell<PlayerState>) {
             .into());
 }
 
-/// Pandia > À propos de Pandia : vraie carte façon IINA
-/// (about.rs), plus la simple notice. Revérifié à l'appel :
-/// déjà ouverte = rien (le menu est de toute façon bloqué
-/// par la modale), jamais par-dessus une autre modale.
-/// Le contenu est publié dans la langue courante à chaque
-/// ouverture, la version vient de CARGO_PKG_VERSION.
-fn open_about(app: &App) {
-    if app.get_about_open() {
-        return;
-    }
-    let others = pandia_neuf::about::OtherModals {
-        crop: app.get_crop_open(),
-        delogo: app.get_delogo_open(),
-        delete: app.get_delete_open(),
-        text_edit: app.get_text_edit_open(),
-        url: app.get_url_open(),
-    };
-    if !others.can_open_about() {
-        // Déjà une modale ouverte : rien à ouvrir par-dessus.
-        return;
-    }
-    let content = pandia_neuf::about::content(app.get_lang_en());
-    app.set_about_tagline(content.tagline.into());
-    app.set_about_lines(slint::ModelRc::new(slint::VecModel::from(
+/// Publication de la fenêtre À propos / Points forts
+/// séparée façon IINA (about.rs) : même fenêtre pour
+/// Pandia > À propos et Aide > Points forts, contenu
+/// republié dans la langue courante à chaque ouverture
+/// et à chaque changement de langue/animations fenêtre
+/// ouverte. Version depuis CARGO_PKG_VERSION, jamais
+/// recopiée dans l'interface.
+fn publish_about_window(
+    app: &App,
+    window: &AboutWindow,
+    section: pandia_neuf::about::AboutSection,
+) {
+    let en = app.get_lang_en();
+    let content = pandia_neuf::about::content(en);
+    window.set_section(section.index());
+    window.set_app_version(
+        pandia_neuf::about::version().into());
+    window.set_tagline(content.tagline.into());
+    window.set_lines(slint::ModelRc::new(slint::VecModel::from(
         content
             .lines
             .into_iter()
             .map(slint::SharedString::from)
             .collect::<Vec<_>>(),
     )));
-    app.set_about_note(content.note.into());
-    app.set_about_notes_title(content.notes_title.into());
-    app.set_about_notes(slint::ModelRc::new(slint::VecModel::from(
+    window.set_note(content.note.into());
+    window.set_notes_title(content.notes_title.into());
+    window.set_notes(slint::ModelRc::new(slint::VecModel::from(
         content
             .notes
             .into_iter()
             .map(slint::SharedString::from)
             .collect::<Vec<_>>(),
     )));
-    app.set_about_open(true);
+    window.set_lang_en(en);
+    window.set_animations_enabled(
+        app.get_animations_enabled());
 }
 
 /// Demande une taille à la fenêtre en la signalant au
@@ -2274,6 +2271,79 @@ fn save_inspector_window_geometry(window: &InspectorWindow) {
 fn restore_inspector_window_position(
     window: &InspectorWindow,
     kept: pandia_neuf::inspector::InspectorWindowGeometry,
+) -> bool {
+    use slint::winit_030::{winit, WinitWindowAccessor};
+    let (Some(x), Some(y)) = (kept.x, kept.y) else {
+        return true;
+    };
+    let scale = window.window().scale_factor().max(0.1);
+    let work = work_rect_near(
+        scale,
+        x + kept.w / 2.0,
+        y + kept.h / 2.0,
+        monitor_rect(window.window(), scale),
+    );
+    let Some((x, y)) =
+        kept.restore_position(work.x, work.y, work.w, work.h)
+    else {
+        return true;
+    };
+    window
+        .window()
+        .with_winit_window(|w| {
+            w.set_outer_position(
+                winit::dpi::LogicalPosition::new(x, y),
+            );
+        })
+        .is_some()
+}
+
+/// Même contrat que Journal/Réglages/Historique/
+/// Inspecteur pour la fenêtre À propos séparée :
+/// géométrie bornée gardée entre lancements,
+/// maximisée/réduite jamais écrasée, position illisible
+/// = ancienne position conservée.
+fn save_about_window_geometry(window: &AboutWindow) {
+    if window.window().is_maximized()
+        || window.window().is_minimized()
+    {
+        return;
+    }
+    use slint::winit_030::WinitWindowAccessor;
+    let size = window.window().size();
+    let scale = window.window().scale_factor().max(0.1);
+    let position = window
+        .window()
+        .with_winit_window(|w| w.outer_position().ok())
+        .flatten();
+    let previous =
+        pandia_neuf::about::AboutWindowGeometry::load_from(
+            &pandia_neuf::about::AboutWindowGeometry::file(),
+        );
+    let (x, y) = match position {
+        Some(pos) => (
+            Some(pos.x as f32 / scale),
+            Some(pos.y as f32 / scale),
+        ),
+        None => (previous.x, previous.y),
+    };
+    let kept =
+        pandia_neuf::about::AboutWindowGeometry::clamped(
+            size.width as f32 / scale,
+            size.height as f32 / scale,
+            x,
+            y,
+        );
+    if let Err(e) = kept.save_to(
+        &pandia_neuf::about::AboutWindowGeometry::file(),
+    ) {
+        eprintln!("[pandia-neuf] géométrie fenêtre à propos non gardée : {e}");
+    }
+}
+
+fn restore_about_window_position(
+    window: &AboutWindow,
+    kept: pandia_neuf::about::AboutWindowGeometry,
 ) -> bool {
     use slint::winit_030::{winit, WinitWindowAccessor};
     let (Some(x), Some(y)) = (kept.x, kept.y) else {
@@ -4583,7 +4653,6 @@ fn modal_state(app: &App) -> pandia_neuf::launch::ModalState {
         delete: app.get_delete_open(),
         text_edit: app.get_text_edit_open(),
         url: app.get_url_open(),
-        about: app.get_about_open(),
     }
 }
 
@@ -4921,6 +4990,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // fermeture, réouverture) est jeté.
     let inspector_copy_generation =
         Arc::new(AtomicU64::new(0));
+    // Fenêtre À propos / Points forts séparée façon
+    // IINA : section courante gardée dans la session,
+    // non modale (aucun dépôt, collage, menu ni
+    // raccourci de la fenêtre principale bloqué).
+    let about_window_open =
+        Rc::new(std::cell::Cell::new(false));
+    let about_section = Rc::new(std::cell::Cell::new(
+        pandia_neuf::about::AboutSection::About,
+    ));
     let track_store = Rc::new(RefCell::new(
         TrackChoices::load_from(&TrackChoices::file())));
     // Filtres enregistrés relus au lancement (saved-filters.txt,
@@ -5066,6 +5144,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             slint::LogicalSize::new(kept.w, kept.h),
         );
     }
+    // Fenêtre À propos / Points forts séparée façon
+    // IINA, créée masquée, montrée par Pandia > À
+    // propos et Aide > Points forts. La fermer la
+    // masque sans quitter Pandia ni arrêter le film.
+    let about_window = AboutWindow::new()?;
+    let about_geometry = Rc::new(std::cell::Cell::new(
+        pandia_neuf::about::AboutWindowGeometry::load_from(
+            &pandia_neuf::about::AboutWindowGeometry::file(),
+        ),
+    ));
+    let about_position_restored =
+        Rc::new(std::cell::Cell::new(false));
+    {
+        let kept = about_geometry.get();
+        about_window.window().set_size(
+            slint::LogicalSize::new(kept.w, kept.h),
+        );
+    }
+    // Publication de la fenêtre À propos : contenu
+    // bilingue d'about.rs, section courante, langue et
+    // animations synchronisées depuis la principale.
+    let publish_about_window_state: Rc<dyn Fn()> = {
+        let weak = app.as_weak();
+        let weak_window = about_window.as_weak();
+        let section = about_section.clone();
+        Rc::new(move || {
+            if let (Some(app), Some(window)) =
+                (weak.upgrade(), weak_window.upgrade())
+            {
+                publish_about_window(
+                    &app, &window, section.get());
+            }
+        })
+    };
     // Publication de la fenêtre Inspecteur : lignes
     // filtrées, compteurs/état honnêtes, ensemble
     // inchangé non republié (publish_inspector).
@@ -5274,11 +5386,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let inspector_open = inspector_window_open.clone();
         let inspector_restored =
             inspector_position_restored.clone();
+        let weak_about = about_window.as_weak();
+        let about_open = about_window_open.clone();
+        let about_restored =
+            about_position_restored.clone();
         app.window().on_close_requested(move || {
             open_flag.set(false);
             settings_open.set(false);
             log_open.store(false, Ordering::SeqCst);
             inspector_open.set(false);
+            about_open.set(false);
             if let Some(window) = weak_window.upgrade() {
                 // Jamais ouverte de la session : ne pas
                 // écraser la géométrie gardée par celle
@@ -5305,6 +5422,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(window) = weak_inspector.upgrade() {
                 if inspector_restored.get() {
                     save_inspector_window_geometry(&window);
+                }
+                let _ = window.hide();
+            }
+            if let Some(window) = weak_about.upgrade() {
+                if about_restored.get() {
+                    save_about_window_geometry(&window);
                 }
                 let _ = window.hide();
             }
@@ -5365,8 +5488,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             slint::CloseRequestResponse::HideWindow
         });
     }
-    // Version réelle (Cargo.toml) pour la carte À propos :
-    // source unique, aucun numéro recopié dans l'interface.
+    {
+        let weak_window = about_window.as_weak();
+        let open_flag = about_window_open.clone();
+        about_window.window().on_close_requested(move || {
+            open_flag.set(false);
+            if let Some(window) = weak_window.upgrade() {
+                save_about_window_geometry(&window);
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+    // Version réelle (Cargo.toml) pour l'accueil et la
+    // fenêtre À propos : source unique, aucun numéro
+    // recopié dans l'interface.
     app.set_app_version(pandia_neuf::about::version().into());
     // Accueil IINA : petite fenêtre 560x440, pas un plein écran.
     app.window().set_size(slint::LogicalSize::new(
@@ -6970,7 +7105,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && !app.get_url_open() && !app.get_text_edit_open()
                 && !app.get_delete_open() && !app.get_crop_open()
                 && !app.get_delogo_open()
-                && !app.get_about_open()
                 && Instant::now() > deadline {
                 app.set_osc_visible(false);
             } else if has_media {
@@ -7730,9 +7864,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let log_window_open = log_window_open.clone();
         let weak_log_window = log_window.as_weak();
         let publish_log = publish_log_window.clone();
+        let about_window_open = about_window_open.clone();
+        let weak_about_window = about_window.as_weak();
+        let publish_about = publish_about_window_state.clone();
         Rc::new(move || {
             let Some(app) = weak.upgrade() else { return };
             let panel = app.get_panel(); let tab = app.get_panel_tab();
+            // À propos ouvert : langue/animations changées
+            // ailleurs republiées, section conservée.
+            if about_window_open.get() {
+                if let Some(window) =
+                    weak_about_window.upgrade()
+                {
+                    if window.get_lang_en()
+                            != app.get_lang_en()
+                        || window.get_animations_enabled()
+                            != app.get_animations_enabled()
+                    {
+                        publish_about();
+                    }
+                }
+            }
             // Journal ouvert : langue/animations changées
             // ailleurs republiées (compteurs retraduits),
             // sinon aucun recalcul des lignes.
@@ -8590,6 +8742,79 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             window.invoke_focus_search();
         })
     };
+    // Ouverture de la fenêtre À propos / Points forts
+    // séparée façon IINA : section demandée publiée
+    // dans la langue courante, géométrie gardée
+    // restaurée à la première ouverture, focus contenu.
+    // Déjà ouverte : même fenêtre, section changée et
+    // ramenée au premier plan, jamais une seconde.
+    // Non modale : le film continue et aucun geste de
+    // la fenêtre principale n'est bloqué par elle.
+    let open_about_window: Rc<
+        dyn Fn(pandia_neuf::about::AboutSection),
+    > = {
+        let weak_window = about_window.as_weak();
+        let open_flag = about_window_open.clone();
+        let section_state = about_section.clone();
+        let publish = publish_about_window_state.clone();
+        let geometry = about_geometry.clone();
+        let position_restored =
+            about_position_restored.clone();
+        Rc::new(move |section| {
+            let Some(window) = weak_window.upgrade() else {
+                return;
+            };
+            section_state.set(section);
+            open_flag.set(true);
+            publish();
+            window.invoke_scroll_to_top();
+            if !position_restored.get()
+                && restore_about_window_position(
+                    &window, geometry.get())
+            {
+                position_restored.set(true);
+            }
+            if let Err(e) = window.show() {
+                open_flag.set(false);
+                eprintln!("[pandia-neuf] fenêtre à propos : {e}");
+                return;
+            }
+            window.window().set_minimized(false);
+            if !position_restored.get() {
+                restore_about_window_position(
+                    &window, geometry.get());
+                position_restored.set(true);
+            }
+            {
+                use slint::winit_030::WinitWindowAccessor;
+                window.window().with_winit_window(|w| {
+                    w.focus_window();
+                });
+            }
+            window.invoke_focus_content();
+        })
+    };
+    {
+        // Gestes de la fenêtre À propos : bascule de
+        // section (état gardé pour langue/animations et
+        // réouverture) et fermeture = masquage, géométrie
+        // gardée, film intact.
+        let section_state = about_section.clone();
+        about_window.on_section_changed(move |index| {
+            section_state.set(
+                pandia_neuf::about::AboutSection::from_index(
+                    index));
+        });
+        let weak_window = about_window.as_weak();
+        let open_flag = about_window_open.clone();
+        about_window.on_close_window(move || {
+            open_flag.set(false);
+            if let Some(window) = weak_window.upgrade() {
+                save_about_window_geometry(&window);
+                let _ = window.hide();
+            }
+        });
+    }
     {
         // Gestes de la fenêtre Journal : recherche,
         // filtre niveau, actualiser, copier toutes les
@@ -11271,8 +11496,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // (context_menu::should_open_context) : média en
         // cours et aucune modale ouverte, sinon rien ne se
         // passe — jamais une pause, jamais un empilement sur
-        // rognage/delogo/corbeille/édition/adresse/
-        // inspecteur/à propos. L'ouverture réutilise le
+        // rognage/delogo/corbeille/édition/adresse.
+        // L'ouverture réutilise le
         // gestionnaire de familles (même contexte libmpv,
         // même dispatch) via la sentinelle.
         let weak = app.as_weak();
@@ -11283,8 +11508,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 || app.get_delogo_open()
                 || app.get_delete_open()
                 || app.get_text_edit_open()
-                || app.get_url_open()
-                || app.get_about_open();
+                || app.get_url_open();
             if !pandia_neuf::context_menu::should_open_context(
                 app.get_has_media(), modal_open)
             {
@@ -11319,8 +11543,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 || app.get_delogo_open()
                 || app.get_delete_open()
                 || app.get_text_edit_open()
-                || app.get_url_open()
-                || app.get_about_open();
+                || app.get_url_open();
             let Some(kind) =
                 pandia_neuf::context_menu::should_open_row_context(
                     app.get_panel(),
@@ -11413,8 +11636,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 || app.get_delogo_open()
                 || app.get_delete_open()
                 || app.get_text_edit_open()
-                || app.get_url_open()
-                || app.get_about_open();
+                || app.get_url_open();
             let identity =
                 resolve_title_identity(&current_path.borrow());
             if !pandia_neuf::context_menu::should_open_title_path(
@@ -12062,6 +12284,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let open_log_window = open_log_window.clone();
         let toggle_inspector_window =
             toggle_inspector_window.clone();
+        let open_about_window = open_about_window.clone();
         let history_searches = history_searches.clone();
         let paste_clipboard = paste_clipboard.clone();
         let screenshot_generation_dispatch =
@@ -12260,7 +12483,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Some(MenuActionClass::Branchee) => match id.as_str() {
                     // Pandia
-                    "pandia.a_propos" => open_about(&app),
+                    "pandia.a_propos" => open_about_window(
+                        pandia_neuf::about::AboutSection::About),
                     "pandia.mises_a_jour" => check_local_update(&app),
                     "pandia.preferences" => {
                         open_settings_window(0);
@@ -12703,7 +12927,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // l'ouverture : l'image ne saute pas,
                         // les champs partent du rognage
                         // courant (ratio converti en marges).
-                        if app.get_crop_open() || app.get_delogo_open() || app.get_about_open() {
+                        if app.get_crop_open() || app.get_delogo_open() {
                             // Déjà un éditeur ouvert : rien à rouvrir.
                         } else if !state.borrow().has_media || app.get_audio_only() {
                             app.set_notice(
@@ -12754,7 +12978,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // l'image ne saute pas, les champs
                         // partent du delogo courant ou de la
                         // zone par défaut haut-droite.
-                        if app.get_delogo_open() || app.get_crop_open() || app.get_about_open() {
+                        if app.get_delogo_open() || app.get_crop_open() {
                             // Déjà un éditeur ouvert : rien à rouvrir.
                         } else if !state.borrow().has_media || app.get_audio_only() {
                             app.set_notice(
@@ -13067,8 +13291,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             });
                         });
                     }
-                    "aide.points_forts" => app.set_notice(
-                        "Lecture MKV/MP4/MP3 façon IINA, menus complets, playlist et chapitres, réglages rapides".into()),
+                    "aide.points_forts" => open_about_window(
+                        pandia_neuf::about::AboutSection::Highlights),
                     // Registre et dispatch ont divergé : dit, pas simulé.
                     _ => app.set_notice(
                         format!("Action branchée sans dispatch : {id}").into()),
@@ -13077,11 +13301,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
     };
 
-    // Carte À propos fermée depuis l'interface (Échap,
-    // Entrée, clic hors carte, Fermer) : rien à restaurer,
-    // l'état vit dans la propriété about-open déjà repassée
-    // à faux côté interface.
-    app.on_about_closed(|| {});
     // Confirmation corbeille : annulation sans aucun effet
     // (le candidat figé est simplement oublié, la lecture
     // n'a jamais été touchée).
@@ -14877,7 +15096,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // (Haut/Bas = volume pendant un film).
             if !app.get_has_media() && app.get_panel() == 0
                 && !menu_was_open && !ctrl && !alt && !shift
-                && !app.get_url_open() && !app.get_about_open()
+                && !app.get_url_open()
                 && !app.get_crop_open() && !app.get_delogo_open()
                 && !app.get_text_edit_open()
             {
@@ -16200,79 +16419,99 @@ mod tests {
     }
 
     #[test]
-    fn a_propos_vraie_carte_et_modale_inerte_fermee() {
-        // Pandia > À propos : vraie carte façon IINA, plus
-        // la simple notice. Même garde modale que
-        // les éditeurs (leçon clics du 18 déc.) — FocusScope
-        // ancêtre capturant Échap/Entrée, visible retardé
-        // après fondu, enabled gaté partout, jamais opacity
-        // 0 seule ; clic hors carte et Fermer ferment, clic
-        // dans la carte bloqué ; fondu coupé par le réglage
-        // Animations (controls-dur, aucune durée littérale).
-        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
-        let debut = ui.find("about-fs := FocusScope")
-            .expect("capture à propos");
+    fn a_propos_points_forts_fenetre_separee_non_modale() {
+        // Pandia > À propos et Aide > Points forts : même
+        // fenêtre séparée non modale façon IINA, plus la
+        // carte qui bloquait film, menus, dépôt et collage.
+        // Panda détouré, bleu Pandia, version réelle,
+        // sélecteur de section, contenu défilant au clavier,
+        // Fermer toujours visible, Échap/Ctrl+W ferment.
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        let debut = ui.find("export component AboutWindow")
+            .expect("fenêtre à propos");
         let zone = &ui[debut..];
         for requis in [
-            "visible: root.about-shown;",
-            "enabled: root.about-open;",
-            "capture-key-pressed(event)",
-            "if (!root.about-open) { return reject; }",
-            "event.text == Key.Escape || event.text == Key.Return",
-            "root.about-closed();",
-            "interactive: root.about-open;",
+            "preferred-width: 480px;",
+            "preferred-height: 620px;",
+            "min-width: 380px;",
+            "min-height: 420px;",
+            "callback section-changed(int);",
+            "callback close-window();",
+            "public function focus-content()",
+            "event.text == Key.Escape",
+            "event.text == Key.LeftArrow",
+            "event.text == Key.RightArrow",
+            "event.text == Key.PageDown",
+            "accessible-item-selected: root.selectable && root.active;",
             "color: #3b9bff;",
-            "animate opacity { duration: root.controls-dur;",
             "../../rust/assets/panda_transparent.png",
             "\"Version \" + root.app-version",
-            "text: root.about-notes-title;",
-            "for note in root.about-notes: Text {",
+            "text: root.notes-title;",
+            "for note[i] in root.notes: HorizontalLayout {",
             "wrap: word-wrap;",
-        ] {
-            assert!(zone.contains(requis),
-                    "à propos non inerte/capture incomplète : {requis}");
-        }
-        // Toutes les zones tactiles de la carte sont gatées :
-        // fond, carte, bouton Fermer (3 zones, aucune libre).
-        assert_eq!(zone.matches("TouchArea { enabled: root.about-open;")
-            .count()
-            + zone.matches("enabled: root.about-open;\n                                clicked")
-            .count(), 3, "zone à propos non gatée");
-        for requis in [
-            "about-hide-timer",
-            "if (!root.about-open) { root.about-shown = false; }",
-            "callback about-closed();",
-            "if (root.about-open) {",
             "text: root.home-line;",
         ] {
-            assert!(ui.contains(requis), "garde à propos absente : {requis}");
+            assert!(ui.contains(requis),
+                    "fenêtre à propos incomplète : {requis}");
         }
-        // Dispatch réel, contenu publié depuis le module pur,
-        // exclusion mutuelle dans les deux sens (ouverture
-        // gardée par OtherModals, inspecteur/rognage/delogo
-        // et auto-masquage OSC gardés par about-open), et
-        // plus aucun stub notice ni numéro de version recopié
-        // en dur dans le binaire ou l'interface.
-        let main = include_str!("main.rs").replace("\r\n", "\n");
+        assert!(zone.contains("AboutWindow inherits Window"));
+        // Plus aucune carte modale À propos dans la
+        // fenêtre principale, ni garde qui la rende
+        // bloquante pour les autres gestes.
+        for absent in [
+            "about-open",
+            "about-shown",
+            "about-hide-timer",
+            "about-closed",
+            "about-tagline",
+            "about-lines",
+            "about-note",
+            "about-notes",
+        ] {
+            assert!(!ui.contains(absent),
+                    "ancienne modale à propos revenue : {absent}");
+        }
+        // Dispatch réel des deux entrées vers la même
+        // fenêtre, contenu publié depuis le module pur,
+        // géométrie gardée, fermeture = masquage, et plus
+        // aucun stub notice ni version recopiée en dur.
+        let main = include_str!("main.rs")
+            .replace("\r\n", "\n");
         for requis in [
-            "\"pandia.a_propos\" => open_about(&app),",
-            "fn open_about(app: &App)",
-            "pandia_neuf::about::OtherModals",
-            "can_open_about()",
+            "\"pandia.a_propos\" => open_about_window(",
+            "pandia_neuf::about::AboutSection::About",
+            "\"aide.points_forts\" => open_about_window(",
+            "pandia_neuf::about::AboutSection::Highlights",
+            "fn publish_about_window(",
+            "AboutWindow::new()",
+            "save_about_window_geometry",
+            "restore_about_window_position",
+            "about_window.on_close_window",
             "app.set_app_version(pandia_neuf::about::version().into());",
             "app.set_home_line(pandia_neuf::about::home_line(lang_en).into());",
-            "app.on_about_closed(",
-            "app.set_about_notes_title(content.notes_title.into());",
-            "app.set_about_notes(slint::ModelRc::new",
-            "|| app.get_about_open()",
-            "&& !app.get_about_open()",
+            "window.set_notes_title(content.notes_title.into());",
+            "window.set_notes(slint::ModelRc::new",
         ] {
             assert!(main.contains(requis),
                     "branchement à propos absent : {requis}");
         }
-        assert!(!main.contains(
-            "\"pandia.a_propos\" => app.set_notice"),
-            "stub notice à propos revenu");
+        for absent in [
+            "app.get_about_open()",
+            "pandia_neuf::about::OtherModals",
+            "app.on_about_closed(",
+            "\"pandia.a_propos\" => app.set_notice",
+            "\"aide.points_forts\" => app.set_notice",
+        ] {
+            // Les motifs interdits sont cherchés hors de
+            // ce test lui-même, qui les nomme.
+            let avant_test = main
+                .split("fn a_propos_points_forts_fenetre_separee_non_modale")
+                .next()
+                .unwrap_or("");
+            assert!(!avant_test.contains(absent),
+                    "ancien branchement à propos revenu : {absent}");
+        }
         let version_figee = concat!("0.1", ".0");
         assert!(!main.contains(version_figee),
                 "version recopiée en dur dans main.rs");

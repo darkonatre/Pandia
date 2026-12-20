@@ -1069,10 +1069,12 @@ pub fn dedup_key(item: &str) -> String {
 /// film pendant l'édition du rognage/delogo changeait le
 /// média sous la session, puis Annuler/Échap réécrivait le
 /// rognage de l'ancien film sur le nouveau. Même danger
-/// sous confirmation de suppression, édition de texte,
-/// adresse et À propos : le dépôt est refusé
-/// franchement, jamais mis en file en silence. Les menus
-/// ouverts ne bloquent pas (ils se ferment au dépôt).
+/// sous confirmation de suppression, édition de texte
+/// et adresse : le dépôt est refusé franchement, jamais
+/// mis en file en silence. Les menus ouverts ne bloquent
+/// pas (ils se ferment au dépôt), pas plus que les
+/// fenêtres séparées non modales (À propos, Inspecteur,
+/// Journal, Réglages, Historique).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ModalState {
     pub crop: bool,
@@ -1080,13 +1082,12 @@ pub struct ModalState {
     pub delete: bool,
     pub text_edit: bool,
     pub url: bool,
-    pub about: bool,
 }
 
 impl ModalState {
     pub fn blocks_drop(&self) -> bool {
         self.crop || self.delogo || self.delete || self.text_edit
-            || self.url || self.about
+            || self.url
     }
 }
 
@@ -1918,7 +1919,6 @@ mod tests {
             ModalState { delete: true, ..Default::default() },
             ModalState { text_edit: true, ..Default::default() },
             ModalState { url: true, ..Default::default() },
-            ModalState { about: true, ..Default::default() },
         ] {
             assert!(state.blocks_drop(), "{state:?}");
         }

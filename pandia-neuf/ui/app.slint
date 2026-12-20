@@ -351,8 +351,7 @@ export component App inherits Window {
         root.screenshot-actions-open && root.has-media
         && root.notice != "" && !root.crop-open
         && !root.delogo-open && !root.delete-open
-        && !root.text-edit-open && !root.url-open
-        && !root.about-open;
+        && !root.text-edit-open && !root.url-open;
     changed screenshot-actions-open => {
         if (!root.screenshot-actions-open) {
             root.screenshot-focus = -1;
@@ -762,21 +761,11 @@ export component App inherits Window {
     // coche du menu Fenêtre. Non modale : elle ne bloque
     // ni clics, ni clavier, ni dépôts de cette fenêtre.
     in-out property <bool> inspector-open: false;
-    // Carte À propos façon IINA (about.rs) : panda détouré,
-    // nom, version réelle du Cargo publiée par Rust dans
-    // app-version (jamais un numéro recopié ici), crédits
-    // honnêtes Rust/Slint/libmpv publiés à l'ouverture dans
-    // la langue courante. Échap, Entrée, clic hors carte ou
-    // bouton Fermer ferment ; fermée, totalement inerte
-    // (visible retardé + enabled gaté, leçon clics).
-    in-out property <bool> about-open: false;
+    // Version réelle du Cargo publiée par Rust (about.rs),
+    // source unique pour l'accueil et la fenêtre séparée
+    // À propos / Points forts.
     in-out property <string> app-version: "";
     in-out property <string> home-line: "";
-    in-out property <string> about-tagline: "";
-    in-out property <[string]> about-lines: [];
-    in-out property <string> about-note: "";
-    in-out property <string> about-notes-title: "";
-    in-out property <[string]> about-notes: [];
     // Visibilité retardée des modales rognage/delogo : vraie
     // dès l'ouverture, repassée à faux seulement après le
     // fondu de sortie (minuteries ci-dessous). Pendant le
@@ -787,8 +776,6 @@ export component App inherits Window {
     // texte (nom de filtre enregistré, Aller à, raccourcis) :
     // fermée, elle ne doit ni dessiner ni avaler les clics.
     property <bool> text-edit-shown: false;
-    // Même visibilité retardée pour la carte À propos.
-    property <bool> about-shown: false;
     // Accessibilité : chaque surface masquée par opacité a
     // une visibilité retardée jumelle. Le fondu visuel est
     // inchangé, puis visible:false retire réellement la
@@ -1091,19 +1078,6 @@ export component App inherits Window {
             delogo-hide-timer.running = true;
         }
     }
-    changed about-open => {
-        if (root.about-open) {
-            root.about-shown = true;
-            about-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant);
-            about-fs.focus();
-            // Re-focus différé d'une frame, comme les autres
-            // modales : visible vient de basculer.
-            modal-focus-timer.running = true;
-        } else {
-            fs.focus();
-            about-hide-timer.running = true;
-        }
-    }
     changed delogo-focus => {
         if (root.delogo-open) {
             if (root.delogo-focus == 0) { delogo-x-input.focus(); }
@@ -1202,8 +1176,6 @@ export component App inherits Window {
             } else if (root.text-edit-open) {
                 edit-input.focus();
                 edit-input.select-all();
-            } else if (root.about-open) {
-                about-fs.focus();
             }
         }
     }
@@ -1232,14 +1204,6 @@ export component App inherits Window {
         triggered => {
             self.running = false;
             if (!root.text-edit-open) { root.text-edit-shown = false; }
-        }
-    }
-    about-hide-timer := Timer {
-        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            if (!root.about-open) { root.about-shown = false; }
         }
     }
     menu-hide-timer := Timer {
@@ -1445,10 +1409,6 @@ export component App inherits Window {
     callback delogo-reset();
     callback delogo-unit(bool, string, string, string, string);
     callback delogo-tab(bool);
-    // Carte À propos fermée depuis l'interface (Échap,
-    // Entrée, clic hors carte, bouton Fermer) : Rust n'a
-    // rien à restaurer, l'état vit dans about-open.
-    callback about-closed();
     callback video-click();
     callback video-double-click();
     callback video-scroll(float);
@@ -1554,19 +1514,6 @@ export component App inherits Window {
                 } else if (event.text == Key.Return) {
                     root.crop-apply(crop-left-input.text, crop-right-input.text,
                         crop-top-input.text, crop-bottom-input.text);
-                }
-                return accept;
-            }
-            if (root.about-open) {
-                // À propos, filet seulement : la capture de
-                // sa propre modale gère Échap/Entrée et le
-                // défilement des crédits. Focus hors carte,
-                // même sens : Échap/Entrée ferment, tout le
-                // reste est avalé, aucun raccourci lecteur
-                // ne traverse la modale.
-                if (event.text == Key.Escape || event.text == Key.Return) {
-                    root.about-open = false;
-                    root.about-closed();
                 }
                 return accept;
             }
@@ -3097,7 +3044,7 @@ export component App inherits Window {
         accessible-live-region: polite;
         opacity: root.has-media && root.notice != "" && !(root.crop-open
             || root.delogo-open || root.delete-open || root.text-edit-open
-            || root.url-open || root.about-open) ? 1 : 0;
+            || root.url-open) ? 1 : 0;
         animate opacity { duration: root.notice != "" ? 0ms : root.osd-out-dur; easing: ease-in-out; }
         x: (parent.width - self.width) / 2;
         // Dockée haute : sous la barre permanente, pas sur
@@ -5378,164 +5325,15 @@ export component App inherits Window {
             }
         }
     }
-    // Carte À propos façon IINA : au-dessus de tout, carte
-    // centrée sur fond translucide (le film ou l'accueil
-    // restent visibles autour), panda détouré, nom, version
-    // réelle, crédits défilants si la fenêtre est petite
-    // (carré musique 300), fondu 200 ms coupé par le réglage
-    // Animations. Même garde que l'inspecteur (leçon clics
-    // du 18 déc.) : FocusScope ancêtre capturant le clavier,
-    // visible retardé après le fondu, enabled gaté partout,
-    // jamais opacity 0 seule. Clic hors carte ou bouton
-    // Fermer ferment ; clic dans la carte bloqué sans
-    // fermer ; molette et flèches défilent les crédits.
-    about-fs := FocusScope {
-        width: parent.width; height: parent.height;
-        visible: root.about-shown;
-        enabled: root.about-open;
-        capture-key-pressed(event) => {
-            if (!root.about-open) { return reject; }
-            if (event.text == Key.Escape || event.text == Key.Return) {
-                root.about-open = false;
-                root.about-closed();
-                fs.focus();
-            } else if (event.text == Key.DownArrow) {
-                about-flick.scroll-to({ x: 0px, y: max(0px,
-                    min(about-flick.content-height - about-flick.height,
-                        -about-flick.content-y + 66px)) },
-                    ScrollBehavior.instant);
-            } else if (event.text == Key.UpArrow) {
-                about-flick.scroll-to({ x: 0px, y: max(0px,
-                    -about-flick.content-y - 66px) },
-                    ScrollBehavior.instant);
-            }
-            // Tout le reste est avalé : aucun raccourci
-            // lecteur (espace, flèches de seek…) ne traverse.
-            return accept;
-        }
-        Rectangle {
-            accessible-role: groupbox;
-            accessible-label: root.lang-en ? "About Pandia" : "À propos de Pandia";
-            opacity: root.about-open ? 1 : 0;
-            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            background: #10141c99;
-            // Clic hors carte : ferme, sans mettre en pause.
-            TouchArea { enabled: root.about-open;
-                clicked => {
-                    root.about-open = false;
-                    root.about-closed();
-                    fs.focus();
-                } }
-            Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                width: min(400px * root.k, parent.width - 32px);
-                height: min(440px * root.k, parent.height - 32px);
-                border-radius: 12px;
-                background: #171d28f2;
-                border-width: 1px;
-                border-color: #ffffff2e;
-                // Clic dans la carte : bloqué, ne ferme pas,
-                // ne met pas la vidéo en pause.
-                TouchArea { enabled: root.about-open; }
-                VerticalLayout {
-                    x: 24px; y: 20px;
-                    width: parent.width - 48px;
-                    height: parent.height - 40px;
-                    spacing: 8px;
-                    // Tout le contenu défile si la fenêtre est
-                    // petite (carré musique 300, accueil 440) :
-                    // le bouton Fermer, lui, reste toujours
-                    // visible sous la zone défilante.
-                    about-flick := Flickable {
-                        vertical-stretch: 1;
-                        interactive: root.about-open;
-                        content-height: about-content.preferred-height;
-                        about-content := VerticalLayout {
-                            width: about-flick.width;
-                            spacing: 8px;
-                            HorizontalLayout { alignment: center;
-                                Image {
-                                    accessible-role: none;
-                                    source: @image-url("../../rust/assets/panda_transparent.png");
-                                    width: 84px; height: 84px;
-                                    image-fit: contain;
-                                }
-                            }
-                            Text { text: "Pandia"; font-size: 26px;
-                                   font-weight: 700; color: white;
-                                   horizontal-alignment: center; }
-                            Text { text: "Version " + root.app-version;
-                                   font-size: 13px; font-weight: 600;
-                                   color: #3b9bff;
-                                   horizontal-alignment: center; }
-                            Text { text: root.about-tagline; font-size: 13px;
-                                   color: #c7d2e0; wrap: word-wrap;
-                                   horizontal-alignment: center; }
-                            Rectangle { height: 1px; background: #ffffff2e; }
-                            for line in root.about-lines: Text {
-                                height: 22px; text: line;
-                                font-size: 12px; color: white;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            Text { text: root.about-note; font-size: 11px;
-                                   color: #93a3b8; wrap: word-wrap;
-                                   horizontal-alignment: center; }
-                            Rectangle { height: 1px; background: #ffffff2e; }
-                            Text { text: root.about-notes-title;
-                                   font-size: 13px; font-weight: 700;
-                                   color: #3b9bff; wrap: word-wrap;
-                                   horizontal-alignment: center; }
-                            for note in root.about-notes: Text {
-                                text: "•  " + note;
-                                font-size: 12px; color: #c7d2e0;
-                                wrap: word-wrap;
-                            }
-                        }
-                    }
-                    HorizontalLayout { alignment: center;
-                        Rectangle { width: 120px; height: 34px; border-radius: 8px;
-                            background: about-close-touch.pressed ? #2f86e0 : #3b9bff;
-                            animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { accessible-role: none; text: root.lang-en ? "Close" : "Fermer";
-                                   color: white; font-size: 13px;
-                                   font-weight: 600; horizontal-alignment: center;
-                                   vertical-alignment: center; }
-                            about-close-touch := TouchArea {
-                                accessible-role: button;
-                                accessible-label: root.lang-en ? "Close" : "Fermer";
-                                accessible-enabled: root.about-open;
-                                accessible-action-default => { if (root.about-open) { self.clicked(); } }
-                                enabled: root.about-open;
-                                clicked => {
-                                    root.about-open = false;
-                                    root.about-closed();
-                                    fs.focus();
-                                } } }
-                    }
-                    Text {
-                        height: 14px;
-                        text: root.lang-en ? "Esc: close" : "Échap : fermer";
-                        font-size: 11px; color: #93a3b8;
-                        horizontal-alignment: center; vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
-            }
-        }
-    }
     // Notice au-dessus des modales : l'OSD normal est sous
-    // les modales (rognage, delogo, À propos…), un refus de
+    // les modales (rognage, delogo…), un refus de
     // dépôt y serait invisible et lu comme « dépôt cassé ».
     // Même pilule, aucun TouchArea : les clics traversent.
     Rectangle {
         visible: root.notice-a11y-shown;
         accessible-role: none;
         opacity: root.notice != "" && (root.crop-open || root.delogo-open
-            || root.delete-open || root.text-edit-open || root.url-open
-            || root.about-open) ? 1 : 0;
+            || root.delete-open || root.text-edit-open || root.url-open) ? 1 : 0;
         animate opacity { duration: root.notice != "" ? 0ms : root.osd-out-dur; easing: ease-in-out; }
         x: (parent.width - self.width) / 2;
         y: root.osd-y;
@@ -5593,6 +5391,7 @@ component HistoryPillButton inherits Rectangle {
     in property <bool> active: false;
     in property <bool> danger: false;
     in property <bool> enabled: true;
+    in property <bool> selectable: true;
     in property <duration> controls-dur: 200ms;
     callback clicked();
     height: 28px;
@@ -5614,8 +5413,8 @@ component HistoryPillButton inherits Rectangle {
         accessible-role: button;
         accessible-label: root.accessible-text;
         accessible-enabled: root.enabled;
-        accessible-item-selectable: true;
-        accessible-item-selected: root.active;
+        accessible-item-selectable: root.selectable;
+        accessible-item-selected: root.selectable && root.active;
         accessible-action-default => {
             if (root.enabled) { self.clicked(); }
         }
@@ -7670,6 +7469,270 @@ export component InspectorWindow inherits Window {
                     vertical-alignment: center;
                     overflow: elide;
                 }
+            }
+        }
+    }
+}
+
+// Fenêtre À propos / Points forts séparée façon IINA :
+// même fenêtre pour Pandia > À propos et Aide > Points
+// forts de cette version, non modale (le film continue,
+// aucun dépôt ni raccourci de la fenêtre principale n'est
+// bloqué). Panda détouré et bleu Pandia gardés, contenu
+// publié par Rust depuis about.rs dans la langue courante,
+// fermeture = masquage sans quitter Pandia.
+export component AboutWindow inherits Window {
+    title: root.section == 1
+        ? (root.lang-en ? "What's New in Pandia" : "Points forts de Pandia")
+        : (root.lang-en ? "About Pandia" : "À propos de Pandia");
+    preferred-width: 480px;
+    preferred-height: 620px;
+    min-width: 380px;
+    min-height: 420px;
+    background: #141a24;
+
+    in-out property <int> section: 0;
+    in-out property <string> app-version: "";
+    in-out property <string> tagline: "";
+    in-out property <[string]> lines: [];
+    in-out property <string> note: "";
+    in-out property <string> notes-title: "";
+    in-out property <[string]> notes: [];
+    in-out property <bool> lang-en: false;
+    in-out property <bool> animations-enabled: true;
+    property <duration> controls-dur: root.animations-enabled ? 200ms : 0ms;
+
+    callback section-changed(int);
+    callback close-window();
+
+    public function focus-content() {
+        fs.focus();
+    }
+
+    public function scroll-to-top() {
+        about-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant);
+    }
+
+    changed section => {
+        root.scroll-to-top();
+    }
+
+    fs := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape
+                    || (event.modifiers.control
+                        && (event.text == "w" || event.text == "W"))) {
+                root.close-window();
+                return accept;
+            }
+            if (event.text == Key.LeftArrow && root.section != 0) {
+                root.section = 0;
+                root.section-changed(0);
+                return accept;
+            }
+            if (event.text == Key.RightArrow && root.section != 1) {
+                root.section = 1;
+                root.section-changed(1);
+                return accept;
+            }
+            if (event.text == Key.DownArrow) {
+                about-flick.content-y = max(
+                    about-flick.height - about-flick.content-height,
+                    about-flick.content-y - 66px);
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                about-flick.content-y = min(0px,
+                    about-flick.content-y + 66px);
+                return accept;
+            }
+            if (event.text == Key.PageDown) {
+                about-flick.content-y = max(
+                    about-flick.height - about-flick.content-height,
+                    about-flick.content-y - about-flick.height);
+                return accept;
+            }
+            if (event.text == Key.PageUp) {
+                about-flick.content-y = min(0px,
+                    about-flick.content-y + about-flick.height);
+                return accept;
+            }
+            if (event.text == Key.Home) {
+                about-flick.content-y = 0px;
+                return accept;
+            }
+            if (event.text == Key.End) {
+                about-flick.content-y = min(0px,
+                    about-flick.height - about-flick.content-height);
+                return accept;
+            }
+            return reject;
+        }
+        VerticalLayout {
+            padding: 24px;
+            spacing: 12px;
+            HorizontalLayout {
+                alignment: center;
+                Image {
+                    accessible-role: none;
+                    source: @image-url("../../rust/assets/panda_transparent.png");
+                    width: 96px; height: 96px;
+                    image-fit: contain;
+                }
+            }
+            Text {
+                accessible-role: none;
+                text: "Pandia";
+                font-size: 28px; font-weight: 700; color: white;
+                horizontal-alignment: center;
+            }
+            Text {
+                accessible-role: text;
+                accessible-label: root.lang-en
+                    ? "Version " + root.app-version
+                    : "Version " + root.app-version;
+                text: "Version " + root.app-version;
+                font-size: 13px; font-weight: 600; color: #3b9bff;
+                horizontal-alignment: center;
+            }
+            Text {
+                accessible-role: text;
+                accessible-label: root.tagline;
+                text: root.tagline;
+                font-size: 13px; color: #c7d2e0;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                height: 32px;
+                spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: 132px; height: 32px;
+                    text: root.lang-en ? "About" : "À propos";
+                    accessible-text: root.lang-en
+                        ? "About section" : "Section À propos";
+                    active: root.section == 0;
+                    clicked => {
+                        root.section = 0;
+                        root.section-changed(0);
+                        fs.focus();
+                    }
+                }
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: 150px; height: 32px;
+                    text: root.lang-en ? "What's New" : "Points forts";
+                    accessible-text: root.lang-en
+                        ? "What's New section" : "Section Points forts";
+                    active: root.section == 1;
+                    clicked => {
+                        root.section = 1;
+                        root.section-changed(1);
+                        fs.focus();
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            Rectangle { height: 1px; background: #ffffff2e; }
+            about-flick := Flickable {
+                accessible-role: list;
+                accessible-label: root.section == 1
+                    ? root.notes-title
+                    : (root.lang-en ? "About Pandia" : "À propos de Pandia");
+                accessible-item-count: root.section == 1
+                    ? root.notes.length : root.lines.length + 1;
+                vertical-stretch: 1;
+                interactive: true;
+                content-height: about-content.preferred-height;
+                about-content := VerticalLayout {
+                    width: about-flick.width;
+                    spacing: 10px;
+                    if root.section == 0: VerticalLayout {
+                        spacing: 10px;
+                        for line[i] in root.lines: Text {
+                            accessible-role: list-item;
+                            accessible-label: line;
+                            accessible-item-index: i;
+                            accessible-item-count: root.lines.length + 1;
+                            height: 24px;
+                            text: line;
+                            font-size: 13px; color: white;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Rectangle { height: 1px; background: #ffffff2e; }
+                        Text {
+                            accessible-role: list-item;
+                            accessible-label: root.note;
+                            accessible-item-index: root.lines.length;
+                            accessible-item-count: root.lines.length + 1;
+                            text: root.note;
+                            font-size: 12px; color: #93a3b8;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+                    if root.section == 1: VerticalLayout {
+                        spacing: 10px;
+                        Text {
+                            accessible-role: none;
+                            text: root.notes-title;
+                            font-size: 14px; font-weight: 700;
+                            color: #3b9bff;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        for note[i] in root.notes: HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                accessible-role: none;
+                                width: 14px;
+                                text: "•";
+                                font-size: 13px; font-weight: 700;
+                                color: #3b9bff;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                accessible-role: list-item;
+                                accessible-label: note;
+                                accessible-item-index: i;
+                                accessible-item-count: root.notes.length;
+                                horizontal-stretch: 1;
+                                text: note;
+                                font-size: 13px; color: #c7d2e0;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                height: 34px;
+                alignment: center;
+                HistoryPillButton {
+                    controls-dur: root.controls-dur;
+                    width: 128px; height: 34px;
+                    text: root.lang-en ? "Close" : "Fermer";
+                    accessible-text: root.lang-en
+                        ? "Close this window" : "Fermer cette fenêtre";
+                    active: true;
+                    selectable: false;
+                    clicked => { root.close-window(); }
+                }
+            }
+            Text {
+                accessible-role: none;
+                height: 14px;
+                text: root.lang-en
+                    ? "Esc or Ctrl+W: close · Left/Right: section"
+                    : "Échap ou Ctrl+W : fermer · Gauche/Droite : section";
+                font-size: 11px; color: #93a3b8;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
             }
         }
     }

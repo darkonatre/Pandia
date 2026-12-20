@@ -53,8 +53,10 @@ lecture :
    écran de progression panda bleu, fermeture fiable,
    rollback — reprendre le protocole prouvé de l'ancien
    Pandia, canal séparé tant que le neuf n'est pas stable.
-4. À propos / version façon IINA (carte modale faite le
-   18 déc. 2026 soir, locale) ; notes de version locales faites le 18 déc. 2026 soir dans la carte (fenêtre séparée et historique par version publiée absents).
+4. À propos / version façon IINA (fenêtre séparée non
+   modale faite le 20 déc. 2026, locale) ; Points forts
+   de cette version dans la même fenêtre (historique par
+   version publiée absent).
 
 ## Historique des % annoncés
 
@@ -1368,5 +1370,25 @@ lecture :
   gains pleins estimés visuel +1 et lancement +1, non
   prouvé écran comptés à moitié, soit visuel 75,75 et
   lancement 58,5, total ≈ 82,2, annoncé **≈ 82 %**.
+  Distribuable suivi séparément : environ 69 %,
+  inchangé (morceau ressemblance).
+
+- 20 déc. 2026, fenêtre À propos / Points forts séparée
+  locale (480×620 non modale remplaçant la carte qui
+  bloquait film, menus, dépôt et collage ; même fenêtre
+  pour Pandia > À propos et Aide > Points forts,
+  sélecteur de section, panda détouré, version réelle,
+  crédits, 8 nouveautés FR/EN, défilement clavier,
+  Narrator, géométrie gardée bornée à l'écran proche,
+  fermeture = masquage ; historique par version
+  publiée et preuve écran restent) : **≈ 82 %**,
+  arrondi prudent inchangé. Recalcul sans gonfler,
+  catégories précédentes (visuel 75,75, menus 90,
+  fonctions 95,625, animations 85, sidebars/réglages
+  83,25, musique/mini 75, lancement 58,5 ; total
+  ≈ 82,2) : gains pleins estimés visuel +1, menus
+  +0,5 et lancement +0,5, non prouvé PC comptés à
+  moitié, soit visuel 76,25, menus 90,25 et
+  lancement 58,75, total ≈ 82,3, annoncé **≈ 82 %**.
   Distribuable suivi séparément : environ 69 %,
   inchangé (morceau ressemblance).

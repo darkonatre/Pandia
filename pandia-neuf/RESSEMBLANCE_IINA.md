@@ -1645,3 +1645,27 @@ lecture :
   inchangée, distribuable environ **74 %** (double-clic
   propre sans console, accueil immédiat ; canal réseau,
   signature, licence produit restent).
+- 21 déc. 2026, PageHaut/PageBas page visible réelle
+  en local (fenêtre historique séparée, sidebar
+  historique et récents accueil : pas calculé depuis
+  la hauteur défilante Slint réelle et la hauteur de
+  ligne de chaque rendu, modèle pur unique
+  `history::page_step` borné 1 à 100, repli 5 si
+  hauteur inconnue, limite nommée « page fixe 5 »
+  fermée ; en-têtes de groupe comptés dans la hauteur,
+  annonce Narrator et preuve écran restent) :
+  **≈ 84 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler, catégories précédentes (visuel 79, menus
+  91,1875, fonctions 96,375, animations 85,
+  sidebars/réglages 87, musique/mini 75, lancement 62 ;
+  total ≈ 84,8) : gains pleins estimés menus +0,25 et
+  sidebars/réglages +0,25, non prouvé écran comptés à
+  moitié et pondérés, total toujours ≈ 84,8, annoncé
+  **≈ 84 %**. Distribuable suivi séparément : environ
+  74 %, inchangé (canal réseau, signature, licence
+  produit restent). Preuves écran du 21 déc. 00 h 12
+  enregistrées dans ETAT_PROJET.md (accueil resté
+  ouvert, Clayface image et son, Parcourir dossier
+  Réglages gardé après réouverture, Historique
+  flèches/Maj+F10/Échap) : confirmation de morceaux
+  déjà comptés, grille non gonflée.

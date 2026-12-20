@@ -12580,7 +12580,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // sélection cachée = repart de la première
                 // ou dernière visible. Menu/confirmation
                 // ouverts : le clavier leur appartient
-                // (gardé aussi côté UI).
+                // (gardé aussi côté UI). Page = page
+                // visible réelle : le sens seul vient de
+                // l'UI, le pas est calculé ici depuis la
+                // hauteur défilante réelle de la fenêtre
+                // et la hauteur d'entrée du rendu.
                 let weak = weak.clone();
                 let weak_window = weak_window.clone();
                 let refresh = refresh.clone();
@@ -12591,27 +12595,53 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     history_window_open.clone();
                 let history_clear_confirm =
                     history_clear_confirm.clone();
-                history_window.on_move_selection(move |delta| {
-                    let Some(app) = weak.upgrade() else {
-                        return;
-                    };
-                    if !history_window_open.get()
-                        || weak_window.upgrade().is_some_and(|w| {
-                            w.get_delete_open()
-                                || w.get_context_open()
-                        })
-                    {
-                        return;
-                    }
-                    disarm_history_clear(
-                        &app, &history_clear_confirm);
-                    history_selected.borrow_mut().move_by(
-                        &history.borrow().recents,
-                        &history_row_map.borrow(),
-                        delta,
-                    );
-                    refresh();
-                });
+                let move_selection: Rc<dyn Fn(i32)> = {
+                    let weak = weak.clone();
+                    let weak_window = weak_window.clone();
+                    Rc::new(move |delta| {
+                        let Some(app) = weak.upgrade() else {
+                            return;
+                        };
+                        if !history_window_open.get()
+                            || weak_window.upgrade().is_some_and(|w| {
+                                w.get_delete_open()
+                                    || w.get_context_open()
+                            })
+                        {
+                            return;
+                        }
+                        disarm_history_clear(
+                            &app, &history_clear_confirm);
+                        history_selected.borrow_mut().move_by(
+                            &history.borrow().recents,
+                            &history_row_map.borrow(),
+                            delta,
+                        );
+                        refresh();
+                    })
+                };
+                {
+                    let move_selection = move_selection.clone();
+                    history_window.on_move_selection(
+                        move |delta| move_selection(delta));
+                }
+                {
+                    let weak_window = weak_window.clone();
+                    history_window.on_move_selection_page(
+                        move |down| {
+                            let step = weak_window.upgrade()
+                                .map(|w| {
+                                    pandia_neuf::history::page_step(
+                                        w.get_list_viewport_h(),
+                                        pandia_neuf::history::HISTORY_WINDOW_ENTRY_H,
+                                    )
+                                })
+                                .unwrap_or(
+                                    pandia_neuf::history::PAGE_STEP_FALLBACK);
+                            move_selection(
+                                if down { step } else { -step });
+                        });
+                }
             }
             {
                 let weak = weak.clone();
@@ -17006,13 +17036,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && !app.get_delete_open()
                 && !app.get_text_edit_open()
             {
+                // Page = page visible réelle de la
+                // sidebar : hauteur défilante Slint et pas
+                // de ligne de la densité courante (36, ou
+                // 29 en compact), modèle pur unique.
+                let page = pandia_neuf::history::page_step(
+                    app.get_panel_viewport_h(),
+                    pandia_neuf::layout::panel_density(app.get_compact_interface())
+                        .row_pitch,
+                );
                 let delta = match key.as_str() {
                     "Down" => Some(1),
                     "Up" => Some(-1),
-                    "PageDown" => Some(
-                        pandia_neuf::history::HISTORY_PAGE_STEP),
-                    "PageUp" => Some(
-                        -pandia_neuf::history::HISTORY_PAGE_STEP),
+                    "PageDown" => Some(page),
+                    "PageUp" => Some(-page),
                     _ => None,
                 };
                 if let Some(delta) = delta {
@@ -17085,11 +17122,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && !app.get_crop_open() && !app.get_delogo_open()
                 && !app.get_text_edit_open()
             {
+                // Page = page visible réelle des
+                // récents : hauteur défilante Slint et
+                // hauteur de ligne accueil, même modèle.
+                let page = pandia_neuf::history::page_step(
+                    app.get_recent_viewport_h(),
+                    pandia_neuf::history::HOME_RECENT_ROW_H,
+                );
                 let delta = match key.as_str() {
                     "Down" => Some(1),
                     "Up" => Some(-1),
-                    "PageDown" => Some(5),
-                    "PageUp" => Some(-5),
+                    "PageDown" => Some(page),
+                    "PageUp" => Some(-page),
                     _ => None,
                 };
                 if let Some(delta) = delta {

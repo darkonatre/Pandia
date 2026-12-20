@@ -713,6 +713,11 @@ export component App inherits Window {
     // liste défile pour le garder visible, l'identité
     // du film vit côté Rust (history::HomeSelection).
     in-out property <int> recent-selected: -1;
+    // Hauteur réelle de la zone défilante des récents,
+    // lue par Rust au moment de PageHaut/PageBas pour le
+    // pas de page visible (history::page_step).
+    out property <length> recent-viewport-h:
+        recent-flick.height;
     // Sélection clavier toujours visible : défilement
     // minimal instantané, comme les menus natifs.
     changed recent-selected => {
@@ -831,6 +836,11 @@ export component App inherits Window {
     // récents de l'accueil et les menus natifs (aucune
     // animation de sélection à couper).
     in-out property <int> history-selected-row: -1;
+    // Hauteur réelle de la zone défilante du panneau,
+    // lue par Rust au moment de PageHaut/PageBas dans la
+    // sidebar historique (history::page_step).
+    out property <length> panel-viewport-h:
+        panel-flick.height;
     changed history-selected-row => {
         if (root.panel == 3 && root.history-mode
                 && root.history-selected-row >= 0) {
@@ -5941,6 +5951,11 @@ export component HistoryWindow inherits Window {
     // Rust (en-tête 32, entrée 38) pour le défilement
     // minimal clavier, comme la sidebar historique.
     in-out property <length> selected-top: 0px;
+    // Hauteur réelle de la zone défilante de la liste,
+    // lue par Rust au moment de PageHaut/PageBas pour le
+    // pas de page visible (history::page_step).
+    out property <length> list-viewport-h:
+        history-flickable.height;
     in-out property <bool> context-open: false;
     // Entrée surlignée du menu contextuel au clavier
     // (0 = Ouvrir), corbeille grisée sautée.
@@ -5966,6 +5981,10 @@ export component HistoryWindow inherits Window {
     callback open-selected();
     callback remove-selected();
     callback move-selection(int);
+    // PageHaut/PageBas : le sens seul part côté Rust, qui
+    // calcule le pas depuis la hauteur visible réelle ;
+    // aucun pas fixe recopié dans l'interface.
+    callback move-selection-page(bool);
     callback select-edge(bool);
     callback context-menu-selected(length);
     callback row-remove(int);
@@ -6129,11 +6148,11 @@ export component HistoryWindow inherits Window {
                     return accept;
                 }
                 if (event.text == Key.PageDown) {
-                    root.move-selection(5);
+                    root.move-selection-page(true);
                     return accept;
                 }
                 if (event.text == Key.PageUp) {
-                    root.move-selection(-5);
+                    root.move-selection-page(false);
                     return accept;
                 }
                 if (event.text == Key.Home) {
@@ -6269,12 +6288,12 @@ export component HistoryWindow inherits Window {
                                     return accept;
                                 }
                                 if (event.text == Key.PageDown) {
-                                    root.move-selection(5);
+                                    root.move-selection-page(true);
                                     fs.focus();
                                     return accept;
                                 }
                                 if (event.text == Key.PageUp) {
-                                    root.move-selection(-5);
+                                    root.move-selection-page(false);
                                     fs.focus();
                                     return accept;
                                 }

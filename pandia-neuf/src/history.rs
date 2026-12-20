@@ -516,11 +516,50 @@ impl HomeSelection {
     }
 }
 
-/// Pas de PageHaut/PageBas dans l'historique (sidebar et
-/// fenêtre séparée) : même saut que les récents de
-/// l'accueil (5 entrées visibles), borné aux extrémités,
-/// jamais de bouclage.
-pub const HISTORY_PAGE_STEP: i32 = 5;
+/// Repli du pas de PageHaut/PageBas quand la hauteur
+/// visible réelle est inconnue (zone défilante pas encore
+/// mesurée, valeur absurde) : l'ancien saut fixe de 5,
+/// jamais un saut nul ou géant inventé.
+pub const PAGE_STEP_FALLBACK: i32 = 5;
+
+/// Plafond du pas de page : même une fenêtre immense ne
+/// saute pas plus de 100 entrées d'un coup, la sélection
+/// reste retrouvable à l'œil après le saut.
+pub const PAGE_STEP_MAX: i32 = 100;
+
+/// Hauteur d'une ligne des récents de l'accueil
+/// (ui/app.slint) : source unique côté Rust pour le pas
+/// de page, l'UI garde la même valeur dans son rendu,
+/// verrouillée par le test garde source.
+pub const HOME_RECENT_ROW_H: f32 = 32.0;
+
+/// Pas de PageHaut/PageBas = page visible réelle :
+/// nombre de lignes entières qui tiennent dans la zone
+/// défilante (`hauteur viewport / hauteur de ligne`,
+/// arrondi bas), borné entre 1 et [`PAGE_STEP_MAX`].
+/// Hauteur inconnue ou absurde (nulle, négative, NaN,
+/// infinie, ligne nulle) : repli [`PAGE_STEP_FALLBACK`].
+/// Modèle unique partagé par la fenêtre historique
+/// séparée, la sidebar historique et les récents de
+/// l'accueil ; chaque liste passe ses hauteurs réelles
+/// (zone défilante Slint et hauteur de ligne de son
+/// rendu), jamais un nombre recopié. Les en-têtes de
+/// groupe comptent dans la hauteur visible mais sont
+/// sautés par la sélection : avec beaucoup d'en-têtes,
+/// le saut en entrées peut dépasser légèrement les
+/// entrées strictement visibles, comme un tableau natif
+/// qui pagine sur la hauteur et non sur les groupes.
+pub fn page_step(viewport_h: f32, row_h: f32) -> i32 {
+    if !viewport_h.is_finite()
+        || !row_h.is_finite()
+        || viewport_h <= 0.0
+        || row_h <= 0.0
+    {
+        return PAGE_STEP_FALLBACK;
+    }
+    ((viewport_h / row_h).floor() as i32)
+        .clamp(1, PAGE_STEP_MAX)
+}
 
 /// Sélection clavier de l'historique façon IINA, modèle
 /// unique partagé par la sidebar (panneau 3) et la
@@ -1833,7 +1872,7 @@ mod tests {
         // Page bornée sur le flux, pas de bouclage, pas de
         // faux vrai à la borne ni sur delta nul.
         assert!(sel.move_by(
-            &recents, &rows, HISTORY_PAGE_STEP));
+            &recents, &rows, PAGE_STEP_FALLBACK));
         assert_eq!(sel.display_row(&recents, &rows), Some(6));
         assert!(!sel.move_by(&recents, &rows, 1));
         assert!(!sel.move_by(&recents, &rows, 0));
@@ -1844,7 +1883,7 @@ mod tests {
         assert!(sel.select_edge(&recents, &rows, true));
         assert_eq!(sel.display_row(&recents, &rows), Some(6));
         assert!(sel.move_by(
-            &recents, &rows, -HISTORY_PAGE_STEP));
+            &recents, &rows, -PAGE_STEP_FALLBACK));
         assert_eq!(sel.display_row(&recents, &rows), Some(1));
         // Sans sélection : Haut = dernière visible.
         let mut sel = HistorySelection::default();
@@ -1858,6 +1897,71 @@ mod tests {
         assert_eq!(sel.display_row(&recents, &rows), Some(6));
         assert!(sel.select_display_row(&recents, &rows, 2));
         assert_eq!(sel.entry_index(&recents, &rows), Some(1));
+    }
+
+    #[test]
+    fn pas_page_visible_reelle_borne_et_repli() {
+        // Page visible réelle : lignes entières qui
+        // tiennent dans la zone défilante, arrondi bas.
+        // Fenêtre historique séparée (entrée 38) : 600 px
+        // visibles = 15 entrées, pas l'ancien fixe 5.
+        assert_eq!(page_step(600.0, HISTORY_WINDOW_ENTRY_H), 15);
+        assert_eq!(page_step(570.0, HISTORY_WINDOW_ENTRY_H), 15);
+        assert_eq!(page_step(569.0, HISTORY_WINDOW_ENTRY_H), 14);
+        // Sidebar historique : pas de ligne 36, compact 29.
+        assert_eq!(page_step(720.0, 36.0), 20);
+        assert_eq!(page_step(720.0, 29.0), 24);
+        // Récents accueil : ligne 32.
+        assert_eq!(page_step(320.0, HOME_RECENT_ROW_H), 10);
+        // Zone plus petite qu'une ligne : au moins 1,
+        // jamais un Page sans effet.
+        assert_eq!(page_step(20.0, HISTORY_WINDOW_ENTRY_H), 1);
+        assert_eq!(page_step(1.0, 32.0), 1);
+        // Hauteur inconnue ou absurde : repli 5, jamais
+        // nul, négatif ou géant.
+        for (viewport, row) in [
+            (0.0, 38.0),
+            (-100.0, 38.0),
+            (f32::NAN, 38.0),
+            (f32::INFINITY, 38.0),
+            (600.0, 0.0),
+            (600.0, -38.0),
+            (600.0, f32::NAN),
+            (600.0, f32::INFINITY),
+        ] {
+            assert_eq!(
+                page_step(viewport, row), PAGE_STEP_FALLBACK,
+                "repli pour {viewport}/{row}");
+        }
+        // Plafond raisonnable même fenêtre immense ou
+        // rapport absurde qui déborde.
+        assert_eq!(page_step(100_000.0, 10.0), PAGE_STEP_MAX);
+        assert_eq!(page_step(1.0e38, 1.0e-38), PAGE_STEP_MAX);
+        // Le pas calculé déplace vraiment la sélection
+        // d'une page d'entrées visibles, identité gardée,
+        // et PageHaut revient exactement au départ.
+        let recents: Vec<Recent> = (0..30)
+            .map(|i| recent(
+                &format!(r"D:\Films\F{i:02}.mkv"), "F", NOW))
+            .collect();
+        let rows: Vec<HistoryRow> = (0..30)
+            .map(|index| HistoryRow::Entry { index })
+            .collect();
+        let mut sel = HistorySelection::default();
+        assert!(sel.select_display_row(&recents, &rows, 0));
+        let step = page_step(380.0, HISTORY_WINDOW_ENTRY_H);
+        assert_eq!(step, 10);
+        assert!(sel.move_by(&recents, &rows, step));
+        assert_eq!(sel.entry_index(&recents, &rows), Some(10));
+        assert!(sel.move_by(&recents, &rows, -step));
+        assert_eq!(sel.entry_index(&recents, &rows), Some(0));
+        // Même pas côté accueil : sélection par identité
+        // déplacée d'une page de récents visibles.
+        let mut home = HomeSelection::default();
+        assert!(home.select(&recents, 0));
+        assert!(home.move_by(
+            &recents, page_step(320.0, HOME_RECENT_ROW_H)));
+        assert_eq!(home.index(&recents), Some(10));
     }
 
     #[test]
@@ -2385,5 +2489,40 @@ mod tests {
         // Plus aucun modèle séparé pour la fenêtre : le
         // chemin sélectionné vit dans HistorySelection.
         assert!(!main.contains("HistorySidebarSelection"));
+        // Page = page visible réelle, plus jamais le pas
+        // fixe 5 : hauteurs des zones défilantes publiées
+        // par Slint (fenêtre, sidebar, récents accueil),
+        // pas calculé par le modèle pur unique page_step
+        // avec la hauteur de ligne de chaque liste, sens
+        // seul côté fenêtre séparée (aucun nombre recopié
+        // dans l'UI), ligne accueil 32 en accord.
+        for requis in [
+            "callback move-selection-page(bool);",
+            "root.move-selection-page(true);",
+            "root.move-selection-page(false);",
+            "out property <length> list-viewport-h:\n        history-flickable.height;",
+            "out property <length> panel-viewport-h:\n        panel-flick.height;",
+            "out property <length> recent-viewport-h:\n        recent-flick.height;",
+            "content-height: root.has-media ? 0px : root.recent-rows.length * 32px;",
+            "height: 32px; border-radius: 4px;",
+        ] {
+            assert!(ui.contains(requis),
+                    "page visible réelle absente : {requis}");
+        }
+        for requis in [
+            "history_window.on_move_selection_page",
+            "w.get_list_viewport_h(),",
+            "pandia_neuf::history::HISTORY_WINDOW_ENTRY_H",
+            "app.get_panel_viewport_h()",
+            "pandia_neuf::layout::panel_density(app.get_compact_interface())",
+            "app.get_recent_viewport_h()",
+            "pandia_neuf::history::HOME_RECENT_ROW_H",
+        ] {
+            assert!(main.contains(requis),
+                    "branchement page visible absent : {requis}");
+        }
+        assert!(!ui.contains("move-selection(5)"));
+        assert!(!ui.contains("move-selection(-5)"));
+        assert!(!main.contains("HISTORY_PAGE_STEP"));
     }
 }

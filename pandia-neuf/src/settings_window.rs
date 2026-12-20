@@ -91,12 +91,65 @@ fn field_matches(
             haystack.push_str(option);
         }
     }
+    if browse_folder_field(field.id) {
+        // Le bouton est cherchable par son nom, comme
+        // dans IINA on retrouve le champ par « Choose ».
+        haystack.push_str(" parcourir browse");
+    }
     if let Some(reason) = field.scope.reason() {
         haystack.push(' ');
         haystack.push_str(reason);
     }
     let haystack = fold_text(&haystack);
     words.iter().all(|word| haystack.contains(word))
+}
+
+/// Champs dossier qui portent un bouton « Parcourir… »
+/// façon IINA, et eux seuls : captures d'écran et
+/// paquets de mise à jour. Les autres champs texte
+/// (langues, police, proxy, raccourcis, dossier
+/// d'export, plugins hors périmètre…) gardent
+/// l'édition texte seule, sans bouton en doublon.
+pub const BROWSE_FOLDER_FIELD_IDS: [&str; 2] = [
+    "general.screenshot_folder",
+    "general.update_folder",
+];
+
+pub fn browse_folder_field(id: &str) -> bool {
+    BROWSE_FOLDER_FIELD_IDS.contains(&id)
+}
+
+/// Dossier de départ du sélecteur natif : la valeur
+/// actuelle seulement si c'est un dossier local qui
+/// existe encore. Vide, fichier, chemin disparu ou
+/// réseau (UNC, jamais sondé pour ne pas figer
+/// l'ouverture) = aucun départ imposé, le sélecteur
+/// s'ouvre à son endroit habituel.
+pub fn browse_start_dir(current: &str) -> Option<PathBuf> {
+    let current = current.trim();
+    if current.is_empty()
+        || current.starts_with("\\\\")
+        || current.starts_with("//")
+    {
+        return None;
+    }
+    let path = PathBuf::from(current);
+    path.is_dir().then_some(path)
+}
+
+/// Résultat d'un « Parcourir… » : le texte à appliquer
+/// par le même chemin que l'édition texte validée
+/// (persistance et effets de bord partagés), ou
+/// `None` si annulation du sélecteur ou champ sans
+/// bouton — dans les deux cas rien ne change.
+pub fn browse_outcome(
+    id: &str,
+    chosen: Option<PathBuf>,
+) -> Option<String> {
+    if !browse_folder_field(id) {
+        return None;
+    }
+    chosen.map(|path| path.to_string_lossy().into_owned())
 }
 
 /// Lignes de la fenêtre Réglages.
@@ -411,6 +464,110 @@ mod tests {
         assert!(count > 20, "recherche large réelle : {count}");
     }
 
+
+    #[test]
+    fn parcourir_deux_champs_dossier_seulement() {
+        let prefs = Preferences::new();
+        let browse: Vec<_> = prefs
+            .pages
+            .iter()
+            .flat_map(|page| page.fields())
+            .filter(|field| browse_folder_field(field.id))
+            .map(|field| field.id)
+            .collect();
+        assert_eq!(browse, BROWSE_FOLDER_FIELD_IDS);
+        // Aucun autre champ texte n'a le bouton, y
+        // compris les autres dossiers du modèle.
+        for id in [
+            "utilities.export_folder",
+            "modules.plugins_folder",
+            "general.ignored_update_version",
+            "subtitles.font",
+            "network.proxy_host",
+            "shortcuts.screenshot",
+            "",
+        ] {
+            assert!(!browse_folder_field(id), "{id} sans Parcourir");
+            assert_eq!(
+                browse_outcome(id, Some(PathBuf::from("D:\\x"))),
+                None,
+                "{id} refusé même avec un dossier choisi"
+            );
+        }
+        // La recherche retrouve les deux champs par le
+        // nom du bouton, et eux seuls.
+        let rows = settings_display_rows(&prefs, 0, "parcourir");
+        assert_eq!(field_ids(&rows), BROWSE_FOLDER_FIELD_IDS);
+        let rows = settings_display_rows(&prefs, 0, "dossier captures");
+        assert!(field_ids(&rows).contains(&"general.screenshot_folder"));
+    }
+
+    #[test]
+    fn parcourir_annulation_rien_ne_change_choix_persiste() {
+        let mut prefs = Preferences::new();
+        for id in BROWSE_FOLDER_FIELD_IDS {
+            prefs.field_mut(id).unwrap().set_text(r"D:\Avant");
+        }
+        let before = prefs.serialize();
+        // Annulation du sélecteur : aucun texte à
+        // appliquer, modèle et persistance intacts.
+        for id in BROWSE_FOLDER_FIELD_IDS {
+            assert_eq!(browse_outcome(id, None), None);
+        }
+        assert_eq!(prefs.serialize(), before);
+        // Choix : le texte rendu passe par l'édition
+        // texte existante (set_text + serialize), le
+        // chemin choisi survit à un rechargement.
+        for id in BROWSE_FOLDER_FIELD_IDS {
+            let text = browse_outcome(
+                id,
+                Some(PathBuf::from(r"D:\Mes dossiers\été")),
+            )
+            .unwrap();
+            assert!(prefs.field_mut(id).unwrap().set_text(text));
+        }
+        let mut reloaded = Preferences::new();
+        reloaded.deserialize(&prefs.serialize());
+        for id in BROWSE_FOLDER_FIELD_IDS {
+            assert_eq!(
+                reloaded.field(id).unwrap().as_text(),
+                Some(r"D:\Mes dossiers\été"),
+                "{id} persisté"
+            );
+        }
+    }
+
+    #[test]
+    fn parcourir_depart_valeur_actuelle_si_elle_existe() {
+        let dir = std::env::temp_dir();
+        assert_eq!(
+            browse_start_dir(&format!("  {}  ", dir.display())),
+            Some(dir.clone()),
+            "dossier existant, espaces tolérés"
+        );
+        assert_eq!(browse_start_dir(""), None);
+        assert_eq!(browse_start_dir("   "), None);
+        assert_eq!(
+            browse_start_dir("/dossier/inexistant/pandia-xyz"),
+            None,
+            "chemin disparu : pas de départ imposé"
+        );
+        let file = dir.join("pandia-browse-start-test.txt");
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(
+            browse_start_dir(&file.to_string_lossy()),
+            None,
+            "un fichier n'est pas un dossier de départ"
+        );
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(
+            browse_start_dir(r"\\serveur\partage"),
+            None,
+            "UNC jamais sondé"
+        );
+        assert_eq!(browse_start_dir("//serveur/partage"), None);
+    }
+
     #[test]
     fn geometrie_bornee_parsee_et_restauree() {
         let kept =
@@ -456,6 +613,11 @@ mod tests {
             "accessible-label: root.lang-en ? \"Search settings\"",
             "accessible-live-region: polite;",
             "item.kind == 2 ? 76px : 136px",
+            "callback browse-clicked(int);",
+            "browse: bool,",
+            "browse-label: string,",
+            "accessible-label: item.browse-label;",
+            "root.browse-clicked(i);",
         ] {
             assert!(ui.contains(requis), "fenêtre Réglages incomplète : {requis}");
         }

@@ -45,6 +45,12 @@ export struct PanelRow {
     // clic) : fond blanc translucide + bordure, distinct
     // du bleu du film en cours ; Narrator l'entend dans
     // la description et accessible-item-selected.
+    // Bouton « Parcourir… » des deux champs dossier
+    // des Réglages (settings_window.rs) : visible
+    // seulement sur ces lignes, libellé accessible
+    // nommant le champ pour Narrator.
+    browse: bool,
+    browse-label: string,
     selected: bool,
     // Rang dans la sélection (0 = première sélectionnée),
     // -1 hors sélection : le glisser multi-lignes en déduit
@@ -6687,6 +6693,7 @@ export component SettingsWindow inherits Window {
     callback query-changed(string);
     callback page-clicked(int);
     callback row-clicked(int);
+    callback browse-clicked(int);
     callback open-default-apps();
     callback close-window();
     callback text-edit-accepted(string);
@@ -6940,9 +6947,13 @@ export component SettingsWindow inherits Window {
                         spacing: 6px;
                         for item[i] in root.rows: Rectangle {
                             height: item.header ? 28px
-                                : item.description != ""
-                                    ? (root.compact ? 54px : 62px)
-                                    : (root.compact ? 36px : 42px);
+                                : item.browse
+                                    ? (item.description != ""
+                                        ? (root.compact ? 78px : 86px)
+                                        : (root.compact ? 56px : 62px))
+                                    : item.description != ""
+                                        ? (root.compact ? 54px : 62px)
+                                        : (root.compact ? 36px : 42px);
                             border-radius: item.header ? 0px : 10px;
                             background: item.header ? transparent
                                 : settings-row-touch.has-hover
@@ -6964,9 +6975,11 @@ export component SettingsWindow inherits Window {
                             if !item.header: Text {
                                 accessible-role: none;
                                 x: 12px;
-                                y: item.description != "" ? 5px : 0px;
-                                width: parent.width - 132px;
-                                height: item.description != "" ? 20px : parent.height;
+                                y: item.browse || item.description != "" ? 5px : 0px;
+                                width: parent.width
+                                    - (item.browse ? 112px : 132px);
+                                height: item.browse || item.description != ""
+                                    ? 20px : parent.height;
                                 text: item.label;
                                 font-size: root.compact ? 12px : 13px;
                                 color: Palette.text;
@@ -6978,8 +6991,10 @@ export component SettingsWindow inherits Window {
                                 x: 12px;
                                 y: 27px;
                                 width: parent.width
-                                    - (item.kind == 2 ? 76px : 136px);
-                                height: parent.height - 31px;
+                                    - (item.browse ? 24px
+                                        : item.kind == 2 ? 76px : 136px);
+                                height: item.browse ? 30px
+                                    : parent.height - 31px;
                                 text: item.description;
                                 font-size: 11px;
                                 color: Palette.text-secondary;
@@ -6988,17 +7003,23 @@ export component SettingsWindow inherits Window {
                             }
                             if !item.header && item.kind != 2: Text {
                                 accessible-role: none;
-                                x: parent.width - 124px;
-                                width: 96px;
-                                height: parent.height;
-                                text: item.header ? "" : item.value;
+                                x: item.browse ? 12px : parent.width - 124px;
+                                y: item.browse ? parent.height - 24px : 0px;
+                                width: item.browse ? parent.width - 24px : 96px;
+                                height: item.browse ? 18px : parent.height;
+                                text: item.browse && item.value == ""
+                                    ? (root.lang-en ? "No folder chosen"
+                                        : "Aucun dossier choisi")
+                                    : item.value;
                                 font-size: root.compact ? 12px : 13px;
                                 color: Palette.text-soft;
-                                horizontal-alignment: right;
+                                horizontal-alignment: item.browse
+                                    ? left : right;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
-                            if !item.header && item.kind != 2: Text {
+                            if !item.header && item.kind != 2
+                                    && !item.browse: Text {
                                 accessible-role: none;
                                 x: parent.width - 24px;
                                 width: 16px;
@@ -7042,6 +7063,60 @@ export component SettingsWindow inherits Window {
                                 }
                                 enabled: !item.header && item.enabled;
                                 clicked => { root.row-clicked(i); }
+                            }
+                            // « Parcourir… » façon IINA, à
+                            // côté du libellé du champ dossier :
+                            // au-dessus de la zone de ligne
+                            // (clics propres, la ligne garde
+                            // l'édition texte), atteignable au
+                            // clavier (Tab, Entrée/Espace, anneau
+                            // de focus) et nommé pour Narrator.
+                            if item.browse: FocusScope {
+                                x: parent.width - 100px;
+                                y: 7px;
+                                width: 88px;
+                                height: 28px;
+                                key-pressed(event) => {
+                                    if (item.enabled
+                                            && (event.text == Key.Return
+                                                || event.text == " ")) {
+                                        root.browse-clicked(i);
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+                                Rectangle {
+                                    border-radius: 7px;
+                                    background: browse-touch.has-hover
+                                        ? Palette.veil-18 : Palette.veil-08;
+                                    border-width: 1px;
+                                    border-color: parent.has-focus
+                                        ? Palette.accent : Palette.veil-18;
+                                    animate background { duration: root.controls-dur; easing: ease-in-out; }
+                                    Text {
+                                        accessible-role: none;
+                                        text: root.lang-en
+                                            ? "Browse…" : "Parcourir…";
+                                        font-size: 12px;
+                                        color: Palette.text;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    browse-touch := TouchArea {
+                                        accessible-role: button;
+                                        accessible-label: item.browse-label;
+                                        accessible-enabled: item.enabled;
+                                        accessible-action-default => {
+                                            if (item.enabled) {
+                                                self.clicked();
+                                            }
+                                        }
+                                        enabled: item.enabled;
+                                        clicked => {
+                                            root.browse-clicked(i);
+                                        }
+                                    }
+                                }
                             }
                         }
                         if root.rows.length == 0: Rectangle {

@@ -605,6 +605,8 @@ fn panel_row(label: String, accessible_label: String,
         description: description.into(),
         value: value.into(),
         kind, checkable, checked, header, enabled,
+        browse: false,
+        browse_label: "".into(),
         missing: false,
         selected: false,
         selected_rank: -1,
@@ -8898,11 +8900,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                                 description.push_str(reason);
                             }
-                            panel_row(
+                            let mut row = panel_row(
                                 field.label.to_string(),
                                 field.label.to_string(),
                                 description, v,
-                                kind, checkable, checked, false, true)
+                                kind, checkable, checked, false, true);
+                            if pandia_neuf::settings_window::browse_folder_field(field.id) {
+                                row.browse = true;
+                                // Narrator entend le champ et
+                                // le dossier actuel, comme la
+                                // valeur visible sous le libellé.
+                                let current = field.as_text()
+                                    .unwrap_or("").trim();
+                                row.browse_label = match (en, current.is_empty()) {
+                                    (true, true) => format!(
+                                        "Browse… — {}, no folder chosen",
+                                        field.label),
+                                    (true, false) => format!(
+                                        "Browse… — {}, currently {current}",
+                                        field.label),
+                                    (false, true) => format!(
+                                        "Parcourir… — {}, aucun dossier choisi",
+                                        field.label),
+                                    (false, false) => format!(
+                                        "Parcourir… — {}, actuellement {current}",
+                                        field.label),
+                                }.into();
+                            }
+                            row
                         }).collect::<Vec<PanelRow>>();
                         let page = &pr.pages[selected];
                         let title = if searching {
@@ -10007,6 +10032,81 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 apply_preferences(
                     &app, &prefs, &player, &osc_delay_ms, &shortcuts);
                 refresh();
+            });
+        }
+        {
+            // « Parcourir… » des deux champs dossier
+            // (captures, paquets de mise à jour) :
+            // sélecteur de dossier natif rfd déjà
+            // utilisé partout, départ = valeur actuelle
+            // si elle existe, annulation = rien ne
+            // change. Le choix repasse par l'édition
+            // texte validée : même persistance et mêmes
+            // effets (création du dossier de captures,
+            // application des préférences) qu'une saisie.
+            let weak = weak.clone();
+            let open_flag = open_flag.clone();
+            let row_map = row_map.clone();
+            let prefs = prefs.clone();
+            let editing_field = editing_field.clone();
+            let text_from_settings = text_from_settings.clone();
+            let refresh = refresh.clone();
+            settings_window.on_browse_clicked(move |index| {
+                if !open_flag.get() { return; }
+                let Some(app) = weak.upgrade() else { return };
+                // editing_field est partagé avec la modale
+                // de la fenêtre principale : ne jamais
+                // l'écraser pendant une édition en cours,
+                // sinon sa validation écrirait dans le
+                // champ dossier.
+                if app.get_text_edit_open() {
+                    app.set_notice(if app.get_lang_en() {
+                        "Finish the current edit first".into()
+                    } else {
+                        "Termine d'abord l'édition en cours".into()
+                    });
+                    refresh();
+                    return;
+                }
+                let Some(field_id) = row_map.borrow()
+                    .get(index.max(0) as usize)
+                    .and_then(|row| row.field_id.clone()) else {
+                    return;
+                };
+                if !pandia_neuf::settings_window::browse_folder_field(&field_id) {
+                    return;
+                }
+                let (label, current) = {
+                    let pr = prefs.borrow();
+                    let Some(field) = pr.field(&field_id) else {
+                        return;
+                    };
+                    if field.scope.is_out_of_scope() { return; }
+                    (field.label.to_string(),
+                     field.as_text().unwrap_or("").to_string())
+                };
+                let mut dialog = rfd::FileDialog::new()
+                    .set_title(if app.get_lang_en() {
+                        format!("Browse… — {label}")
+                    } else {
+                        format!("Parcourir… — {label}")
+                    });
+                if let Some(start) =
+                    pandia_neuf::settings_window::browse_start_dir(&current)
+                {
+                    dialog = dialog.set_directory(start);
+                }
+                let chosen = dialog.pick_folder();
+                // Fenêtre fermée pendant le sélecteur :
+                // le choix ne s'applique plus à rien.
+                if !open_flag.get() { return; }
+                let Some(text) = pandia_neuf::settings_window::browse_outcome(
+                    &field_id, chosen) else {
+                    return; // Annulation : rien, en silence.
+                };
+                *editing_field.borrow_mut() = field_id;
+                text_from_settings.set(true);
+                app.invoke_text_edit_accepted(text.into());
             });
         }
         {

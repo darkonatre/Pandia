@@ -1554,3 +1554,18 @@ lecture :
   compté à moitié et pondéré, soit menus 90,875,
   total ≈ 84,3, annoncé **≈ 84 %**. Distribuable suivi
   séparément : environ 72 %, inchangé.
+- 20 déc. 2026, bandeau mise à jour actionnable façon
+  Sparkle (Installer/Plus tard/Ignorer cette version
+  persistée, accueil + lecture suivant les contrôles,
+  clavier sans piège, Narrator ; canal réseau, signature
+  et notes de version dans le bandeau restent, preuve
+  écran reste) : **≈ 84 %**, arrondi prudent inchangé.
+  Recalcul sans gonfler, catégories précédentes (visuel
+  79, menus 90,875, fonctions 96,375, animations 85,
+  sidebars/réglages 85,75, musique/mini 75, lancement
+  60,5 ; total ≈ 84,3) : gain plein estimé lancement
+  +2, non prouvé écran compté à moitié et pondéré, soit
+  lancement 61,5, total ≈ 84,4, annoncé **≈ 84 %**.
+  Distribuable suivi séparément : environ 73 % (choix
+  de mise à jour complet ; canal réseau, signature,
+  licence produit restent).

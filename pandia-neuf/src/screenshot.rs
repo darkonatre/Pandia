@@ -621,7 +621,7 @@ mod tests {
             .replace("\r\n", "\n");
         let main = include_str!("main.rs").replace("\r\n", "\n");
         for requis in [
-            "component ScreenshotActionButton",
+            "component OsdActionButton",
             "callback screenshot-action(string);",
             "root.screenshot-action(\"reveal\")",
             "root.screenshot-action(\"edit\")",

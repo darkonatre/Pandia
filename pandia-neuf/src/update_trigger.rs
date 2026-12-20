@@ -130,17 +130,35 @@ pub fn choose_best_package<'a>(
     best
 }
 
-/// Notice de démarrage quand un paquet plus récent attend
-/// dans le dossier surveillé : elle dit la version, le
-/// geste pour l'appliquer et que rien ne part tout seul.
-pub fn startup_update_notice(candidate: &Version) -> String {
-    // Courte : la notice d'accueil s'efface après le délai
-    // OSD, elle doit se lire d'un coup d'œil. Le détail
-    // (dossier source, pas une signature) est à la
-    // confirmation du menu.
-    format!(
-        "Mise à jour Pandia {candidate} disponible — menu Pandia > Rechercher des mises à jour… pour l'appliquer."
-    )
+/// Bandeau de démarrage façon Sparkle/IINA : une version
+/// ignorée explicitement (« Ignorer cette version ») ne
+/// réapparaît plus au démarrage, mais une version encore
+/// plus récente est proposée de nouveau, et le menu manuel
+/// reste toujours disponible. Un texte illisible dans le
+/// réglage n'ignore rien (jamais de silence inventé).
+pub fn should_offer_update(candidate: &Version, ignored_text: &str) -> bool {
+    match Version::parse(ignored_text.trim()) {
+        Some(ignored) => ignored != *candidate,
+        None => true,
+    }
+}
+
+/// Action du bandeau décodée côté Rust : jamais une chaîne
+/// libre interprétée au hasard dans l'interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateBannerAction {
+    Install,
+    Later,
+    IgnoreVersion,
+}
+
+pub fn parse_banner_action(text: &str) -> Option<UpdateBannerAction> {
+    match text {
+        "install" => Some(UpdateBannerAction::Install),
+        "later" => Some(UpdateBannerAction::Later),
+        "ignore" => Some(UpdateBannerAction::IgnoreVersion),
+        _ => None,
+    }
 }
 
 fn normalize(path: &str) -> String {
@@ -293,10 +311,25 @@ mod tests {
             ("D:\\paquets\\b", "PandiaNeuf 0.2.0", all),
         ]).unwrap();
         assert_eq!(dir, "D:\\paquets\\a");
-        let notice = startup_update_notice(&v("0.2.0"));
-        for needle in ["0.2.0", "Rechercher des mises à jour"] {
-            assert!(notice.contains(needle), "notice sans « {needle} » : {notice}");
-        }
+    }
+
+    #[test]
+    fn bandeau_version_ignoree_seulement() {
+        // Rien ignoré ou texte illisible : proposé.
+        assert!(should_offer_update(&v("0.2.0"), ""));
+        assert!(should_offer_update(&v("0.2.0"), "n'importe quoi"));
+        // Exactement cette version ignorée : silence au
+        // démarrage (le menu manuel reste libre).
+        assert!(!should_offer_update(&v("0.2.0"), "0.2.0"));
+        assert!(!should_offer_update(&v("0.2.0"), " 0.2.0 "));
+        // Plus récente que l'ignorée : proposée de nouveau.
+        assert!(should_offer_update(&v("0.3.0"), "0.2.0"));
+        // Actions du bandeau strictement décodées.
+        assert_eq!(parse_banner_action("install"), Some(UpdateBannerAction::Install));
+        assert_eq!(parse_banner_action("later"), Some(UpdateBannerAction::Later));
+        assert_eq!(parse_banner_action("ignore"), Some(UpdateBannerAction::IgnoreVersion));
+        assert_eq!(parse_banner_action(""), None);
+        assert_eq!(parse_banner_action("INSTALL"), None);
     }
 
     #[test]

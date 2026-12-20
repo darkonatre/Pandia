@@ -73,6 +73,7 @@ pub fn content(lang_en: bool) -> AboutContent {
                 .into(),
             notes_title: format!("Release notes — {} (in progress)", version()),
             notes: vec![
+                "Actionable update banner at startup: Install, Later or Skip this version.".into(),
                 "Home recents: keyboard selection, resume progress and hover removal.".into(),
                 "Title path menu: parent folders, copy path and new window.".into(),
                 "Separate Inspector, Log, Settings and History windows.".into(),
@@ -80,7 +81,6 @@ pub fn content(lang_en: bool) -> AboutContent {
                 "Complete playlist menu: play next, associated subtitles and trash.".into(),
                 "Paste files or an address with Ctrl+V, including on the home screen.".into(),
                 "Thin title bar with pin, movable floating bar and compact interface.".into(),
-                "Music playlist unfolds under the cover and resizes by dragging.".into(),
             ],
         }
     } else {
@@ -98,6 +98,7 @@ pub fn content(lang_en: bool) -> AboutContent {
                 .into(),
             notes_title: format!("Notes de version — {} (en construction)", version()),
             notes: vec![
+                "Bandeau de mise à jour actionnable au démarrage : Installer, Plus tard ou Ignorer cette version.".into(),
                 "Récents de l’accueil : sélection clavier, progression de reprise et retrait au survol.".into(),
                 "Menu chemin du titre : dossiers parents, copie du chemin et nouvelle fenêtre.".into(),
                 "Fenêtres séparées Inspecteur, Journal, Réglages et Historique.".into(),
@@ -105,7 +106,6 @@ pub fn content(lang_en: bool) -> AboutContent {
                 "Menu playlist complet : jouer ensuite, sous-titres associés et corbeille.".into(),
                 "Coller des fichiers ou une adresse avec Ctrl+V, accueil compris.".into(),
                 "Barre de titre fine avec épingle, barre flottante déplaçable et interface compacte.".into(),
-                "Playlist musique dépliée sous la pochette, hauteur tirable.".into(),
             ],
         }
     }
@@ -336,8 +336,8 @@ mod tests {
             let mut vues = std::collections::HashSet::new();
             assert!(c.notes.iter().all(|n| vues.insert(n.clone())));
         }
-        assert!(content(false).notes[0].contains("Récents de l’accueil"));
-        assert!(content(true).notes[0].contains("Home recents"));
+        assert!(content(false).notes[0].contains("Bandeau de mise à jour"));
+        assert!(content(true).notes[0].contains("update banner"));
         assert!(content(false).notes_title.contains("en construction"));
         assert!(content(true).notes_title.contains("in progress"));
         assert_ne!(content(false).notes, content(true).notes);

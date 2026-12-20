@@ -108,9 +108,11 @@ mod tests {
         // modale sont en none), plus l'erreur rognage,
         // l'erreur delogo, la notice de la fenêtre
         // Réglages séparée et les pieds compteurs des
-        // fenêtres Journal et Inspecteur séparées : six
-        // régions live.
-        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 6,
+        // fenêtres Journal et Inspecteur séparées, plus le
+        // bandeau mise à jour (une seule de ses deux
+        // instances accueil/lecture est visible à la fois) :
+        // sept régions live.
+        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 7,
                    "régions live dupliquées ou perdues");
         assert!(ui.contains("accessible-label: root.notice;"),
                 "OSD live doit lire la notice courante, pas le texte de fondu");

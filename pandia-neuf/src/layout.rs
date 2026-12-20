@@ -1406,7 +1406,7 @@ mod tests {
             "&& self.mouse-y > 76px * root.k) {",
             "if (root.music-mode && self.mouse-y <= 8px * root.k)",
             "root.music-chrome-revealed = true;",
-            "property <length> osd-y: root.music-mode",
+            "property <length> osd-y: (root.music-mode",
             "? (root.chrome-wanted ? 76px : 8px) * root.k",
             "opacity: root.chrome-wanted && (root.osc-visible || !root.has-media || root.osc-position == 2) ? 1 : 0;",
             "enabled: root.chrome-wanted && (root.osc-visible || !root.has-media || root.osc-position == 2);",

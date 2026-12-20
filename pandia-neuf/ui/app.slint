@@ -360,7 +360,7 @@ component MenuPanel inherits Rectangle {
 // claire sur fond OSD sombre, bleu Pandia au survol et
 // au focus clavier, invocable par Narrator. Fermé, la
 // zone est coupée (enabled) : jamais invisible active.
-component ScreenshotActionButton inherits Rectangle {
+component OsdActionButton inherits Rectangle {
     in property <string> text;
     in property <string> accessible-text;
     in property <bool> focused: false;
@@ -395,6 +395,100 @@ component ScreenshotActionButton inherits Rectangle {
         }
         enabled: root.enabled;
         clicked => { root.clicked(); }
+    }
+}
+
+// Bandeau mise à jour façon Sparkle/IINA, réutilisé à
+// l'accueil (dans la composition) et en lecture (en
+// surimpression) : jamais les deux à la fois, has-media
+// tranche. Panda détouré, bleu Pandia, trois choix
+// explicites ; rien ne s'installe sans la confirmation
+// du flux existant côté Rust.
+component UpdateBanner inherits Rectangle {
+    in property <string> version;
+    in property <bool> lang-en: false;
+    in property <int> focused-index: -1;
+    in property <bool> enabled: true;
+    in property <float> k: 1.0;
+    in property <duration> controls-dur;
+    callback action(string);
+    accessible-role: groupbox;
+    accessible-label: (root.lang-en
+        ? "Pandia update " : "Mise à jour Pandia ")
+        + root.version
+        + (root.lang-en ? " available" : " disponible");
+    accessible-live-region: polite;
+    border-radius: 12px * root.k;
+    background: Palette.surface-2;
+    border-width: 1px;
+    border-color: Palette.accent;
+    // Fond bloquant : un clic dans le bandeau ne met pas
+    // le film en pause et ne traverse pas vers l'accueil.
+    TouchArea { enabled: root.enabled; }
+    HorizontalLayout {
+        x: 12px * root.k;
+        width: parent.width - 24px * root.k;
+        spacing: 10px * root.k;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                accessible-role: none;
+                source: @image-url("../../rust/assets/panda_transparent.png");
+                width: 40px * root.k; height: 40px * root.k;
+                image-fit: contain;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 6px * root.k;
+            horizontal-stretch: 1;
+            Text {
+                accessible-role: none;
+                text: (root.lang-en
+                    ? "Pandia update " : "Mise à jour Pandia ")
+                    + root.version
+                    + (root.lang-en
+                        ? " is available" : " disponible");
+                font-size: 13px * root.k; font-weight: 700;
+                color: Palette.text; overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 8px * root.k;
+                OsdActionButton {
+                    text: root.lang-en ? "Install…" : "Installer…";
+                    accessible-text: root.lang-en
+                        ? "Install the Pandia update"
+                        : "Installer la mise à jour Pandia";
+                    focused: root.focused-index == 0;
+                    enabled: root.enabled;
+                    k: root.k; controls-dur: root.controls-dur;
+                    horizontal-stretch: 1;
+                    clicked => { root.action("install"); }
+                }
+                OsdActionButton {
+                    text: root.lang-en ? "Later" : "Plus tard";
+                    accessible-text: root.lang-en
+                        ? "Remind me later"
+                        : "Me le rappeler au prochain démarrage";
+                    focused: root.focused-index == 1;
+                    enabled: root.enabled;
+                    k: root.k; controls-dur: root.controls-dur;
+                    horizontal-stretch: 1;
+                    clicked => { root.action("later"); }
+                }
+                OsdActionButton {
+                    text: root.lang-en ? "Skip" : "Ignorer";
+                    accessible-text: (root.lang-en
+                        ? "Skip version " : "Ignorer la version ")
+                        + root.version;
+                    focused: root.focused-index == 2;
+                    enabled: root.enabled;
+                    k: root.k; controls-dur: root.controls-dur;
+                    horizontal-stretch: 1;
+                    clicked => { root.action("ignore"); }
+                }
+            }
+        }
     }
 }
 
@@ -440,6 +534,47 @@ export component App inherits Window {
             root.screenshot-focus = -1;
             root.screenshot-hover-bg = false;
             root.screenshot-hover-button = -1;
+        }
+    }
+    // Bandeau mise à jour façon Sparkle/IINA : version
+    // proposée publiée par Rust au démarrage (paquet local
+    // complet plus récent, non ignoré), vide = aucun
+    // bandeau. Persistant jusqu'au choix Installer /
+    // Plus tard / Ignorer cette version, jamais une notice
+    // éphémère ; le flux d'installation confirmé existant
+    // reste seul maître de l'application du paquet.
+    in-out property <string> update-banner-version: "";
+    in-out property <int> update-banner-focus: -1;
+    property <bool> update-banner-wanted:
+        root.update-banner-version != "";
+    // En lecture, le bandeau suit les contrôles : visible
+    // en pause ou OSC affichée, il s'efface avec elle en
+    // plein film et revient au mouvement de souris, sans
+    // jamais masquer l'image en permanence. À l'accueil,
+    // toujours visible jusqu'au choix.
+    property <bool> update-banner-visible:
+        root.update-banner-wanted
+        && (!root.has-media || root.paused || root.osc-visible);
+    property <bool> update-banner-shown: false;
+    changed update-banner-visible => {
+        if (!root.update-banner-visible) {
+            root.update-banner-focus = -1;
+        }
+    }
+    property <string> update-banner-version-shown: "";
+    changed update-banner-version => {
+        if (root.update-banner-version != "") {
+            root.update-banner-version-shown =
+                root.update-banner-version;
+        } else {
+            root.update-banner-focus = -1;
+        }
+    }
+    changed update-banner-wanted => {
+        if (root.update-banner-wanted) {
+            root.update-banner-shown = true;
+        } else {
+            update-banner-hide-timer.running = true;
         }
     }
     in-out property <string> metrics-line: "";
@@ -893,15 +1028,47 @@ export component App inherits Window {
     // OSD : 8 sous le titre (cahier §9) ; en musique sans
     // chrome révélé, 8 du haut de la pochette, chrome
     // révélé ou menu famille ouvert = sous titre+menus.
-    property <length> osd-y: root.music-mode
+    property <length> osd-y: (root.music-mode
         ? (root.chrome-wanted ? 76px : 8px) * root.k
         : root.osc-position == 2
             ? root.osc-top-y + root.osc-dock-h + 10px * root.k
-            : 48px * root.k;
+            : 48px * root.k)
+        + (root.update-banner-wanted && root.has-media
+            ? 88px * root.k : 0px);
     property <bool> url-shown: false;
     property <bool> delete-shown: false;
     property <bool> resume-wanted: root.resume-label != "";
     property <bool> resume-a11y-shown: false;
+    // Bandeau mise à jour en lecture : même composant
+    // qu'à l'accueil, en surimpression sous titre/menus
+    // (musique/mini : en haut du carré), OSD décalée
+    // dessous. Sous sidebar, menus et modales dans
+    // l'arbre : il ne les recouvre jamais.
+    UpdateBanner {
+        visible: root.update-banner-shown && root.has-media;
+        opacity: root.update-banner-visible && root.has-media
+            && !root.crop-open && !root.delogo-open
+            && !root.delete-open && !root.text-edit-open
+            && !root.url-open ? 1 : 0;
+        animate opacity { duration: root.fade-dur; easing: ease-in-out; }
+        width: min(parent.width - 32px * root.k, 560px * root.k);
+        height: 76px * root.k;
+        x: (parent.width - self.width) / 2;
+        y: root.music-mode || root.mini-mode ? 8px * root.k
+            : root.osc-position == 2
+                ? root.osc-top-y + root.osc-dock-h + 10px * root.k
+                : 76px * root.k;
+        version: root.update-banner-version-shown;
+        lang-en: root.lang-en;
+        focused-index: root.update-banner-focus;
+        enabled: root.update-banner-visible && root.has-media
+            && !root.crop-open && !root.delogo-open
+            && !root.delete-open && !root.text-edit-open
+            && !root.url-open;
+        k: root.k; controls-dur: root.controls-dur;
+        action(a) => { root.update-banner-action(a); }
+    }
+
     // Heure + batterie plein écran façon IINA
     // (fullscreen_status.rs) : état plein écran et libellé
     // publiés par Rust (heure locale, batterie Windows si
@@ -1385,6 +1552,11 @@ export component App inherits Window {
         running: false;
         triggered => { self.running = false; if (!root.resume-wanted) { root.resume-a11y-shown = false; } }
     }
+    update-banner-hide-timer := Timer {
+        interval: root.fade-dur > 0ms ? root.fade-dur : 1ms;
+        running: false;
+        triggered => { self.running = false; if (!root.update-banner-wanted) { root.update-banner-shown = false; } }
+    }
 
     callback open-file();
     callback toggle-pause();
@@ -1399,6 +1571,9 @@ export component App inherits Window {
     // Action OSD capture : "reveal" / "edit" / "delete" /
     // "dismiss", décodée et identité revérifiée côté Rust.
     callback screenshot-action(string);
+    // Action du bandeau mise à jour : "install" / "later" /
+    // "ignore", décodée et revérifiée côté Rust.
+    callback update-banner-action(string);
     callback key-action(string);
     // Touche normalisée + modificateurs -> action résolue
     // côté Rust (shortcuts.rs) ; true = touche consommée.
@@ -1670,6 +1845,53 @@ export component App inherits Window {
                 }
                 return reject;
             }
+            // Bandeau mise à jour : Échap = Plus tard (jamais
+            // Ignorer, jamais Installer par accident), Tab et
+            // flèches parcourent les trois boutons, Entrée ou
+            // Espace n'agit que bouton focalisé. Menu ou
+            // panneau ouvert : leurs touches gardent la
+            // priorité, comme l'OSD capture.
+            if (root.update-banner-visible
+                    && !root.menu-open && root.panel == 0
+                    && !event.modifiers.control
+                    && !event.modifiers.alt
+                    && !event.modifiers.meta) {
+                if (event.text == Key.Escape) {
+                    root.update-banner-action("later");
+                    return accept;
+                }
+                if (event.text == Key.Tab || event.text == Key.Backtab) {
+                    // Tab entre dans le bandeau, parcourt les
+                    // trois boutons puis en sort (focus -1) :
+                    // jamais de piège clavier, le Tab suivant
+                    // reprend son rôle ordinaire.
+                    root.update-banner-focus = event.modifiers.shift
+                        ? (root.update-banner-focus < 0 ? 2
+                            : root.update-banner-focus - 1)
+                        : (root.update-banner-focus >= 2 ? -1
+                            : root.update-banner-focus + 1);
+                    return accept;
+                }
+                if (root.update-banner-focus >= 0
+                        && (event.text == Key.LeftArrow
+                            || event.text == Key.RightArrow)) {
+                    root.update-banner-focus = event.text == Key.LeftArrow
+                        ? (root.update-banner-focus <= 0 ? 2
+                            : root.update-banner-focus - 1)
+                        : (root.update-banner-focus >= 2 ? 0
+                            : root.update-banner-focus + 1);
+                    return accept;
+                }
+                if (root.update-banner-focus >= 0
+                        && (event.text == Key.Return
+                            || event.text == " ")) {
+                    root.update-banner-action(
+                        root.update-banner-focus == 0 ? "install"
+                        : root.update-banner-focus == 1 ? "later"
+                        : "ignore");
+                    return accept;
+                }
+            }
             // OSD capture actionnable : Échap la retire sans
             // pause ni sortie plein écran, Tab/flèches
             // parcourent Révéler/Éditer/Supprimer, Entrée ou
@@ -1819,6 +2041,22 @@ export component App inherits Window {
                             enabled: !root.has-media; clicked => { root.url-open = true; } }
                     }
                 }
+            }
+            UpdateBanner {
+                visible: root.update-banner-shown && !root.has-media;
+                height: root.update-banner-wanted && !root.has-media
+                    ? 76px : 0px;
+                opacity: root.update-banner-wanted && !root.has-media
+                    ? 1 : 0;
+                animate height { duration: root.controls-dur; easing: ease-in-out; }
+                animate opacity { duration: root.fade-dur; easing: ease-in-out; }
+                version: root.update-banner-version-shown;
+                lang-en: root.lang-en;
+                focused-index: root.update-banner-focus;
+                enabled: root.update-banner-wanted && !root.has-media
+                    && !root.url-open && !root.text-edit-open;
+                k: 1.0; controls-dur: root.controls-dur;
+                action(a) => { root.update-banner-action(a); }
             }
             Rectangle {
                 visible: root.resume-a11y-shown;
@@ -3259,7 +3497,7 @@ export component App inherits Window {
                 max(0px, parent.width - 32px * root.k));
             height: 30px * root.k;
             spacing: 12px * root.k;
-            ScreenshotActionButton {
+            OsdActionButton {
                 text: root.lang-en ? "REVEAL" : "RÉVÉLER";
                 accessible-text: root.lang-en
                     ? "Reveal screenshot in Explorer"
@@ -3278,7 +3516,7 @@ export component App inherits Window {
                 }
                 clicked => { root.screenshot-action("reveal"); }
             }
-            ScreenshotActionButton {
+            OsdActionButton {
                 text: root.lang-en ? "EDIT" : "ÉDITER";
                 accessible-text: root.lang-en
                     ? "Edit screenshot"
@@ -3297,7 +3535,7 @@ export component App inherits Window {
                 }
                 clicked => { root.screenshot-action("edit"); }
             }
-            ScreenshotActionButton {
+            OsdActionButton {
                 text: root.lang-en ? "DELETE" : "SUPPRIMER";
                 accessible-text: root.lang-en
                     ? "Move screenshot to trash"

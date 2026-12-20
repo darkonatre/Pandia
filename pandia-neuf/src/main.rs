@@ -6184,13 +6184,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     { // Utilitaires au démarrage + vérification bibliothèque.
         // Valeurs extraites puis emprunt relâché avant toute
         // E/S et tout appel interface (anti-réentrance).
-        let (clear_cache, days, verify_library, check_updates, update_folder) = {
+        let (clear_cache, days, verify_library, check_updates, update_folder, ignored_update) = {
             let pr=prefs.borrow();
             (pref_bool(&pr,"utilities.clear_cache_on_start",false),
              pref_num(&pr,"utilities.keep_logs_days",7.0),
              pref_bool(&pr,"utilities.verify_library_on_start",true),
              pref_bool(&pr,"general.check_updates",true),
-             pref_text(&pr,"general.update_folder"))
+             pref_text(&pr,"general.update_folder"),
+             pref_text(&pr,"general.ignored_update_version"))
         };
         if clear_cache {
             let _=std::fs::remove_dir_all(Settings::data_dir().join("cache"));
@@ -6215,9 +6216,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // locale : dossier de paquets surveillé seulement,
         // copie installée seulement (une copie de
         // développement ne peut pas s'appliquer le paquet,
-        // prévenir serait trompeur). Notice seulement,
-        // jamais d'installation automatique ; dossier vide
-        // ou rien de plus récent = silence.
+        // prévenir serait trompeur). Bandeau actionnable
+        // façon Sparkle (Installer / Plus tard / Ignorer
+        // cette version), jamais d'installation
+        // automatique ; dossier vide, rien de plus récent
+        // ou version ignorée = silence.
         if check_updates && !update_folder.trim().is_empty() {
             let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_default();
             let installed = std::env::current_exe()
@@ -6231,10 +6234,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let notice = match scan_watched_update(
                         &update_folder, &current, &local_app_data,
                     ) {
-                        WatchedUpdate::Found(_, candidate) => Some(
-                            pandia_neuf::update_trigger::startup_update_notice(
-                                &candidate),
-                        ),
+                        WatchedUpdate::Found(_, candidate) => {
+                            if pandia_neuf::update_trigger::should_offer_update(
+                                &candidate, &ignored_update,
+                            ) {
+                                app.set_update_banner_version(
+                                    candidate.to_string().into());
+                            }
+                            None
+                        }
                         WatchedUpdate::Invalid(reason) => Some(format!(
                             "Vérification des mises à jour ignorée : {reason}."
                         )),
@@ -7646,11 +7654,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             else if !notice.is_empty() {
                 let settings =
                     osd_settings(&prefs_timer.borrow());
-                // Notice mise à jour du démarrage : gardée
-                // 10 s, le délai OSD ordinaire (3 s) ne
-                // laisse pas le temps de la lire.
-                let update_notice = notice.starts_with("Mise à jour Pandia ")
-                    || notice.starts_with("Vérification des mises à jour ignorée");
+                // Raison d'échec de vérification au
+                // démarrage : gardée 10 s, le délai OSD
+                // ordinaire (3 s) ne laisse pas le temps de
+                // la lire. Le bandeau de version, lui, est
+                // persistant jusqu'au choix de l'utilisateur.
+                let update_notice =
+                    notice.starts_with("Vérification des mises à jour ignorée");
                 let delay = if screenshot_live {
                     settings.hide_delay_s.max(8.0)
                 } else if update_notice {
@@ -8303,6 +8313,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let path = recent_path(&history.borrow(), None);
             if let Some(path) = path {
                 open_path(std::path::PathBuf::from(path));
+            }
+        });
+    }
+    {
+        // Bandeau mise à jour façon Sparkle : Installer
+        // réutilise le flux manuel confirmé (re-scan,
+        // confirmation, sauvegarde, rollback) et garde le
+        // bandeau si l'utilisateur annule ; Plus tard le
+        // masque pour la session ; Ignorer persiste la
+        // version exacte (réglage réinitialisable) et ne
+        // masque qu'après écriture prouvée.
+        let weak = app.as_weak();
+        let prefs = prefs.clone();
+        app.on_update_banner_action(move |action| {
+            let Some(app) = weak.upgrade() else { return };
+            let version = app.get_update_banner_version().to_string();
+            if version.is_empty() {
+                return;
+            }
+            use pandia_neuf::update_trigger::UpdateBannerAction;
+            match pandia_neuf::update_trigger::parse_banner_action(&action) {
+                Some(UpdateBannerAction::Later) => {
+                    app.set_update_banner_version("".into());
+                }
+                Some(UpdateBannerAction::IgnoreVersion) => {
+                    if pandia_neuf::install::Version::parse(&version).is_none() {
+                        app.set_update_banner_version("".into());
+                        return;
+                    }
+                    {
+                        let mut pr = prefs.borrow_mut();
+                        if let Some(field) =
+                            pr.field_mut("general.ignored_update_version")
+                        {
+                            field.set_text(version.clone());
+                        }
+                    }
+                    let snapshot = prefs.borrow().clone();
+                    match snapshot.save_to(
+                        &Settings::data_dir().join("preferences.txt"),
+                    ) {
+                        Ok(()) => {
+                            app.set_update_banner_version("".into());
+                            app.set_notice(format!(
+                                "Version {version} ignorée : elle ne sera plus proposée au démarrage. Une plus récente le sera."
+                            ).into());
+                        }
+                        Err(e) => {
+                            app.set_notice(format!(
+                                "Version ignorée non enregistrée ({e}) : le bandeau reste, rien n'est masqué en silence."
+                            ).into());
+                        }
+                    }
+                }
+                Some(UpdateBannerAction::Install) => {
+                    let update_folder =
+                        pref_text(&prefs.borrow(), "general.update_folder");
+                    check_local_update(&app, &update_folder);
+                }
+                None => {}
             }
         });
     }
@@ -17774,15 +17844,19 @@ mod tests {
     fn verification_mise_a_jour_demarrage_cablee() {
         // Garde source : le réglage démarrage n'est plus
         // mort, le dossier surveillé est lu au démarrage
-        // et au menu, notice seulement, jamais
-        // d'installation automatique ni de canal réseau.
+        // et au menu, bandeau actionnable seulement,
+        // jamais d'installation automatique ni de canal
+        // réseau.
         let main = include_str!("main.rs").replace("\r\n", "\n");
         for requis in [
             "pref_bool(&pr,\"general.check_updates\",true)",
             "pref_text(&pr,\"general.update_folder\")",
             "scan_watched_update(",
-            "startup_update_notice(",
+            "should_offer_update(",
             "check_local_update(&app, &update_folder)",
+            "set_update_banner_version(",
+            "on_update_banner_action(",
+            "general.ignored_update_version",
             "is_network_path(folder, drive_is_remote)",
             "MAX_WATCHED_PACKAGES",
             "MAX_VERSION_BYTES",

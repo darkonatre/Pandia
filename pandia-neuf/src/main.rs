@@ -123,9 +123,41 @@ fn attach_parent_console() {
     unsafe {
         extern "system" {
             fn AttachConsole(dw_process_id: u32) -> i32;
+            fn CreateFileW(
+                name: *const u16,
+                access: u32,
+                share: u32,
+                security: *mut std::ffi::c_void,
+                creation: u32,
+                flags: u32,
+                template: *mut std::ffi::c_void,
+            ) -> *mut std::ffi::c_void;
+            fn SetStdHandle(which: i32, handle: *mut std::ffi::c_void) -> i32;
         }
         // ATTACH_PARENT_PROCESS = -1
-        let _ = AttachConsole(u32::MAX);
+        if AttachConsole(u32::MAX) == 0 {
+            return;
+        }
+        // AttachConsole seul ne suffit pas : les handles
+        // standard d'un processus GUI sont invalides et
+        // Rust les met en cache. On rouvre CONOUT$ et on
+        // le pose comme sortie standard et erreur, avant
+        // la première impression de la sonde (prouvé chez
+        // Redouane le 20 déc. 2026 : sonde muette sinon).
+        let name: Vec<u16> = "CONOUT$\0".encode_utf16().collect();
+        let handle = CreateFileW(
+            name.as_ptr(),
+            0x4000_0000, // GENERIC_WRITE
+            3,           // FILE_SHARE_READ | FILE_SHARE_WRITE
+            std::ptr::null_mut(),
+            3, // OPEN_EXISTING
+            0,
+            std::ptr::null_mut(),
+        );
+        if !handle.is_null() && handle as isize != -1 {
+            let _ = SetStdHandle(-11, handle); // STD_OUTPUT_HANDLE
+            let _ = SetStdHandle(-12, handle); // STD_ERROR_HANDLE
+        }
     }
 }
 

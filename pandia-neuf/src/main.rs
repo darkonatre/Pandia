@@ -468,6 +468,9 @@ struct MenuView {
     /// Menu de ligne playlist/historique : clic droit
     /// extérieur distingué côté interface.
     row_context: bool,
+    /// Menu chemin du titre : bouton titre déplié côté
+    /// interface tant qu'il est ouvert.
+    title_context: bool,
     anchor: Option<(f32, f32)>,
     /// Titre, lignes, sélection et ligne du parent (pour
     /// aligner la cascade dessus).
@@ -490,6 +493,7 @@ fn menu_view(nav: &pandia_neuf::menu_nav::MenuNav) -> MenuView {
         selected: left.selected.map(|i| i as i32).unwrap_or(-1),
         context: nav.is_context(),
         row_context: nav.is_row_context(),
+        title_context: nav.is_title_context(),
         anchor: nav.anchor(),
         sub,
     }
@@ -564,6 +568,7 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
         app.set_menu_sub_open(false);
         app.set_menu_family_index(-1);
         app.set_menu_row_context(false);
+        app.set_menu_title_context(false);
         app.set_menu_open(false);
         return;
     };
@@ -576,6 +581,7 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
     app.set_menu_family_index(view.family);
     app.set_menu_context(view.context);
     app.set_menu_row_context(view.row_context);
+    app.set_menu_title_context(view.title_context);
     if app.get_menu_title().as_str() != view.title {
         app.set_menu_title(view.title.into());
     }
@@ -754,6 +760,27 @@ fn spawn_new_window(arg: &str) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Nouvelle fenêtre impossible : {e}"))
+}
+
+/// Identité du média courant pour le menu chemin du
+/// titre : un chemin relatif est rattaché lexicalement au
+/// dossier courant du processus (celui du lancement, qui
+/// a résolu l'ouverture) et une URI `file://` décodée en
+/// chemin, sans sonde disque ni résolution de liens.
+fn resolve_title_identity(current: &str) -> String {
+    let current = current.trim();
+    if current.is_empty()
+        || pandia_neuf::launch::is_stream_url(current)
+    {
+        return current.to_string();
+    }
+    // Même résolution que listes/collage : `file://`
+    // décodé en chemin, relatif joint au dossier courant,
+    // schéma étranger refusé (repli sur la valeur brute,
+    // le modèle dira si elle est affichable).
+    let base = std::env::current_dir().unwrap_or_default();
+    pandia_neuf::launch::resolve_playlist_entry(current, &base)
+        .unwrap_or_else(|| current.to_string())
 }
 
 /// Choisit un fichier et l'ouvre dans une nouvelle fenêtre.
@@ -5324,6 +5351,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let row_target: Rc<
         RefCell<Option<pandia_neuf::context_menu::RowTarget>>,
     > = Rc::new(RefCell::new(None));
+    // Média visé par le menu chemin du titre (identité
+    // revérifiée à l'action, context_menu.rs).
+    let title_target: Rc<
+        RefCell<Option<pandia_neuf::context_menu::TitlePathTarget>>,
+    > = Rc::new(RefCell::new(None));
     // Dernière navigation clavier : le survol est ignoré
     // 300 ms après, le temps que le défilement de révélation
     // se pose sans voler la sélection au clavier.
@@ -5652,6 +5684,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let inspector_status_timer =
             inspector_status_override.clone();
         let row_target_timer = row_target.clone();
+        let title_target_timer = title_target.clone();
         let screenshot_timer_state = screenshot_state.clone();
         // Dernier état périphériques audio notifié par
         // libmpv (propriétés observées) : liste parsée et
@@ -6006,7 +6039,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     .is_some_and(|nav| nav.is_row_context())
                             })
                             .unwrap_or(false);
-                        if row_open {
+                        let title_open = menu_nav_timer
+                            .try_borrow()
+                            .map(|slot| {
+                                slot.as_ref()
+                                    .is_some_and(|nav| nav.is_title_context())
+                            })
+                            .unwrap_or(false);
+                        if title_open {
+                            // Menu chemin : reconstruit depuis
+                            // la cible revérifiée contre le
+                            // média courant ; média changé =
+                            // pas de menu, refresh échoue et
+                            // le menu se ferme proprement.
+                            let target = title_target_timer
+                                .try_borrow()
+                                .ok()
+                                .and_then(|target| target.clone());
+                            let current = current_timer
+                                .try_borrow()
+                                .map(|path| resolve_title_identity(&path))
+                                .unwrap_or_default();
+                            if let Some(menu) = target
+                                .as_ref()
+                                .filter(|target| {
+                                    target.still_valid(&current)
+                                })
+                                .map(pandia_neuf::context_menu::title_path_menu)
+                            {
+                                menus.push(menu);
+                            }
+                        } else if row_open {
                             let target = row_target_timer
                                 .try_borrow()
                                 .ok()
@@ -11269,6 +11332,53 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .into());
         });
     }
+    {
+        // Clic sur le panda/titre fin : menu chemin façon
+        // IINA, ancré sous le titre. Garde pure
+        // (should_open_title_path) : média en cours, chemin
+        // connu, aucune modale ouverte ; jamais une pause.
+        // L'identité du média est capturée ici (relatif
+        // rattaché au dossier de lancement), revérifiée à
+        // l'action ; l'ouverture réutilise le gestionnaire
+        // de familles via la sentinelle.
+        let weak = app.as_weak();
+        let context_anchor = context_anchor.clone();
+        let title_target = title_target.clone();
+        let current_path = current_path.clone();
+        app.on_title_path_menu(move |x, _y| {
+            let Some(app) = weak.upgrade() else { return };
+            let modal_open = app.get_crop_open()
+                || app.get_delogo_open()
+                || app.get_delete_open()
+                || app.get_text_edit_open()
+                || app.get_url_open()
+                || app.get_about_open();
+            let identity =
+                resolve_title_identity(&current_path.borrow());
+            if !pandia_neuf::context_menu::should_open_title_path(
+                app.get_has_media(), modal_open, &identity)
+            {
+                return;
+            }
+            let Some(target) =
+                pandia_neuf::context_menu::title_path_target(&identity)
+            else {
+                app.set_notice(if app.get_lang_en() {
+                    "Media path cannot be shown".into()
+                } else {
+                    "Chemin du média non affichable".into()
+                });
+                return;
+            };
+            *title_target.borrow_mut() = Some(target);
+            // Sous la barre de titre fine (40 × k), au point
+            // du clic borné dans la fenêtre à la publication.
+            context_anchor.set(Some((x, 44.0 * app.get_k())));
+            app.invoke_menu_family(
+                pandia_neuf::context_menu::OPEN_TITLE_PATH_SENTINEL
+                    .into());
+        });
+    }
     // Menus : famille -> panneau + cascade (menu_nav.rs)
     {
         let weak = app.as_weak(); let state = state.clone(); let history = history.clone();
@@ -11283,6 +11393,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let saved_filters_menu = saved_filters_store.clone();
         let context_anchor_menu = context_anchor.clone();
         let row_target_menu = row_target.clone();
+        let title_target_menu = title_target.clone();
         app.on_menu_family(move |fam| {
             let Some(app) = weak.upgrade() else { return };
             // Menu déjà ouvert : recliquer la famille ouverte
@@ -11299,7 +11410,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 fam.as_str() == pandia_neuf::context_menu::OPEN_CONTEXT_SENTINEL;
             let open_row_context = fam.as_str()
                 == pandia_neuf::context_menu::OPEN_ROW_CONTEXT_SENTINEL;
-            let switched = if open_context || open_row_context {
+            let open_title_context = fam.as_str()
+                == pandia_neuf::context_menu::OPEN_TITLE_PATH_SENTINEL;
+            let switched = if open_context || open_row_context
+                || open_title_context {
                 None
             } else {
                 let mut slot = menu_nav.borrow_mut();
@@ -11664,6 +11778,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let view = {
                     let nav =
                         pandia_neuf::menu_nav::MenuNav::open_row_context(
+                            menus, anchor);
+                    let view = nav.as_ref().map(menu_view);
+                    *menu_nav.borrow_mut() = nav;
+                    view
+                };
+                menu_scroll.set(0.0);
+                publish_menu(&app, view, 0.0);
+            } else if open_title_context {
+                // Menu chemin composé depuis la cible
+                // capturée au clic titre, revérifiée ici
+                // contre le média courant : média changé =
+                // aucun menu plutôt qu'un menu sur l'ancien
+                // fichier. Familles fraîches incluses :
+                // survoler la barre bascule dessus.
+                let target = title_target_menu.borrow().clone();
+                let current = resolve_title_identity(
+                    &current_path_menu.borrow());
+                let Some(menu) = target.as_ref()
+                    .filter(|target| target.still_valid(&current))
+                    .map(pandia_neuf::context_menu::title_path_menu)
+                else {
+                    *menu_nav.borrow_mut() = None;
+                    publish_menu(&app, None, 0.0);
+                    return;
+                };
+                menus.push(menu);
+                let anchor = context_anchor_menu.take().unwrap_or_else(|| {
+                    (12.0 * app.get_k(), 44.0 * app.get_k())
+                });
+                let view = {
+                    let nav =
+                        pandia_neuf::menu_nav::MenuNav::open_title_context(
                             menus, anchor);
                     let view = nav.as_ref().map(menu_view);
                     *menu_nav.borrow_mut() = nav;
@@ -14094,6 +14240,207 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
     };
 
+    // Dispatch des actions du menu chemin du titre :
+    // cible capturée au clic revérifiée contre le média
+    // courant (changé menu ouvert = refus dit, jamais une
+    // action sur l'ancien fichier), puis gestes existants
+    // seulement : Explorateur, copie asynchrone, navigateur
+    // validé, nouvelle fenêtre. Aucune sonde d'existence
+    // sur un chemin réseau (NAS lent) : l'Explorateur
+    // tranche ; en local, un fichier/dossier disparu est
+    // dit plutôt qu'ouvert en silence au mauvais endroit.
+    let dispatch_title: Rc<dyn Fn(&str) -> bool> = {
+        let weak = app.as_weak();
+        let title_target = title_target.clone();
+        let current_path = current_path.clone();
+        Rc::new(move |id: &str| {
+            use pandia_neuf::context_menu::{
+                TitlePathAction, TitlePathEntryKind, TitlePathKind,
+            };
+            let Some(action) = TitlePathAction::parse(id) else {
+                return false;
+            };
+            let Some(app) = weak.upgrade() else { return true };
+            let en = app.get_lang_en();
+            let target = title_target.borrow_mut().take();
+            let Some(target) = target else {
+                app.set_notice(if en {
+                    "Media changed: reopen the title path menu".into()
+                } else {
+                    "Média changé : rouvre le menu chemin du titre"
+                        .into()
+                });
+                return true;
+            };
+            let current =
+                resolve_title_identity(&current_path.borrow());
+            if !target.still_valid(&current) {
+                app.set_notice(if en {
+                    "Media changed: reopen the title path menu".into()
+                } else {
+                    "Média changé : rouvre le menu chemin du titre"
+                        .into()
+                });
+                return true;
+            }
+            let local_missing = |path: &str| {
+                !pandia_neuf::launch::is_unc_path(path)
+                    && !std::path::Path::new(path).exists()
+            };
+            // Préfixe étendu `\\?\` : l'Explorateur reçoit
+            // la forme ordinaire quand elle tient dans la
+            // limite historique, la forme étendue seulement
+            // pour les chemins longs qui l'exigent.
+            let explorer_path = |path: &str| -> String {
+                if let Some(rest) = path.strip_prefix("\\\\?\\UNC\\") {
+                    let ordinary = format!("\\\\{rest}");
+                    if ordinary.len() < 240 {
+                        return ordinary;
+                    }
+                } else if let Some(rest) =
+                    path.strip_prefix("\\\\?\\")
+                {
+                    if rest.len() < 240 {
+                        return rest.to_string();
+                    }
+                }
+                path.to_string()
+            };
+            match action {
+                TitlePathAction::Reveal => {
+                    if target.kind != TitlePathKind::Local {
+                        app.set_notice(
+                            "Flux distant : rien à afficher dans l’Explorateur"
+                                .into());
+                    } else if local_missing(&target.identity) {
+                        app.set_notice(if en {
+                            "File not found: nothing to show in Explorer"
+                                .into()
+                        } else {
+                            "Fichier introuvable : rien à afficher dans l’Explorateur"
+                                .into()
+                        });
+                    } else if let Err(e) = open_in_explorer(
+                        std::path::Path::new(
+                            &explorer_path(&target.identity)), true)
+                    {
+                        app.set_notice(e.into());
+                    }
+                }
+                TitlePathAction::Ancestor(n) => {
+                    let entry = target.entries.get(n).filter(|entry| {
+                        entry.kind == TitlePathEntryKind::Ancestor
+                    });
+                    match (target.kind, entry) {
+                        (TitlePathKind::Local, Some(entry)) => {
+                            if local_missing(&entry.target) {
+                                app.set_notice(if en {
+                                    "Folder not found".into()
+                                } else {
+                                    "Dossier introuvable".into()
+                                });
+                            } else if let Err(e) = open_in_explorer(
+                                std::path::Path::new(
+                                    &explorer_path(&entry.target)),
+                                false)
+                            {
+                                app.set_notice(e.into());
+                            }
+                        }
+                        (TitlePathKind::Stream, Some(entry))
+                            if pandia_neuf::launch::is_browser_url(
+                                &entry.target) =>
+                        {
+                            match pandia_neuf::launch::open_in_browser(
+                                &entry.target)
+                            {
+                                Ok(()) => app.set_notice(if en {
+                                    "Opened in the browser".into()
+                                } else {
+                                    "Ouvert dans le navigateur".into()
+                                }),
+                                Err(e) => app.set_notice(e.into()),
+                            }
+                        }
+                        (TitlePathKind::Stream, Some(_)) => {
+                            app.set_notice(
+                                TitlePathAction::Ancestor(n)
+                                    .disabled_reason()
+                                    .unwrap_or("Entrée indisponible")
+                                    .into());
+                        }
+                        _ => app.set_notice(if en {
+                            "Media changed: reopen the title path menu"
+                                .into()
+                        } else {
+                            "Média changé : rouvre le menu chemin du titre"
+                                .into()
+                        }),
+                    }
+                }
+                TitlePathAction::Copy => {
+                    let stream =
+                        target.kind == TitlePathKind::Stream;
+                    let weak = app.as_weak();
+                    copy_to_clipboard_async(
+                        target.identity.clone(),
+                        move |ok| {
+                            let _ = slint::invoke_from_event_loop(
+                                move || {
+                                    if let Some(app) = weak.upgrade() {
+                                        app.set_notice(match (ok, stream, en) {
+                                            (true, false, false) => "Chemin copié".into(),
+                                            (true, false, true) => "Path copied".into(),
+                                            (true, true, false) => "Adresse copiée".into(),
+                                            (true, true, true) => "Address copied".into(),
+                                            (false, _, false) => "Copie impossible : presse-papiers indisponible".into(),
+                                            (false, _, true) => "Copy failed: clipboard unavailable".into(),
+                                        });
+                                    }
+                                });
+                        });
+                }
+                TitlePathAction::OpenBrowser => {
+                    if pandia_neuf::launch::is_browser_url(
+                        &target.identity)
+                    {
+                        match pandia_neuf::launch::open_in_browser(
+                            &target.identity)
+                        {
+                            Ok(()) => app.set_notice(if en {
+                                "Opened in the browser".into()
+                            } else {
+                                "Ouvert dans le navigateur".into()
+                            }),
+                            Err(e) => app.set_notice(e.into()),
+                        }
+                    } else {
+                        app.set_notice(
+                            TitlePathAction::OpenBrowser
+                                .disabled_reason()
+                                .unwrap_or("Entrée indisponible")
+                                .into());
+                    }
+                }
+                TitlePathAction::NewWindow => {
+                    if let Err(e) =
+                        spawn_new_window(&target.identity)
+                    {
+                        app.set_notice(e.into());
+                    }
+                }
+                TitlePathAction::Ellipsis
+                | TitlePathAction::Info => {
+                    app.set_notice(
+                        action.disabled_reason()
+                            .unwrap_or("Entrée indisponible")
+                            .into());
+                }
+            }
+            true
+        })
+    };
+
     // Gestes des panneaux de menu (survol, clic, clic
     // extérieur, défilement) : ils pilotent le même état
     // menu_nav que le clavier, puis republient la vue.
@@ -14105,6 +14452,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
         let dispatch_menu = dispatch_menu.clone();
         let dispatch_row = dispatch_row.clone();
+        let dispatch_title = dispatch_title.clone();
         let menu_hover_pending = menu_hover_pending.clone();
         let menu_hover_timer = menu_hover_timer.clone();
         app.on_menu_item(move |panel, index| {
@@ -14131,7 +14479,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match outcome {
                 MenuOutcome::Activate(id) => {
                     publish_menu(&app, None, menu_scroll.get());
-                    if !dispatch_row(&id) {
+                    if !dispatch_row(&id) && !dispatch_title(&id) {
                         dispatch_menu(id);
                     }
                 }
@@ -14143,6 +14491,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(raison) =
                         pandia_neuf::context_menu::RowAction::parse(&id)
                             .and_then(|action| action.disabled_reason())
+                            .or_else(|| {
+                                pandia_neuf::context_menu::TitlePathAction::parse(&id)
+                                    .and_then(|action| {
+                                        action.disabled_reason()
+                                    })
+                            })
                     {
                         app.set_notice(raison.into());
                         return;
@@ -14269,6 +14623,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let menu_nav_action = menu_nav.clone();
         let dispatch_menu_key = dispatch_menu.clone();
         let dispatch_row_key = dispatch_row.clone();
+        let dispatch_title_key = dispatch_title.clone();
         let music_key = music_mode.clone();
         let always_on_top_key = always_on_top.clone();
         let aspect_lock_key = aspect_lock.clone();
@@ -14361,7 +14716,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     match outcome {
                         MenuOutcome::Activate(id) => {
                             publish_menu(&app, None, menu_scroll_key.get());
-                            if !dispatch_row_key(&id) {
+                            if !dispatch_row_key(&id)
+                                && !dispatch_title_key(&id)
+                            {
                                 dispatch_menu_key(id);
                             }
                         }

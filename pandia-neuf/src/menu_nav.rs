@@ -99,6 +99,9 @@ pub struct MenuNav {
     /// contextuel) : l'interface distingue son clic droit
     /// extérieur (sidebar = fermer, vidéo = menu vidéo).
     row_context: bool,
+    /// Menu chemin du titre (sous-ensemble du contextuel) :
+    /// l'interface sait que le bouton titre est déplié.
+    title_context: bool,
     anchor: Option<(f32, f32)>,
 }
 
@@ -173,6 +176,7 @@ impl MenuNav {
             levels: vec![level],
             context: false,
             row_context: false,
+            title_context: false,
             anchor: None,
         })
     }
@@ -187,6 +191,7 @@ impl MenuNav {
             menus,
             anchor,
             crate::context_menu::CONTEXT_MENU_ID,
+            false,
             false,
         )
     }
@@ -204,6 +209,24 @@ impl MenuNav {
             anchor,
             crate::context_menu::ROW_CONTEXT_MENU_ID,
             true,
+            false,
+        )
+    }
+
+    /// Ouvre le menu chemin du titre : même autonomie que
+    /// les autres menus ancrés (gauche/droite ne changent
+    /// pas de famille, Échap ferme, ancre sous le titre),
+    /// cherché par son id propre.
+    pub fn open_title_context(
+        menus: Vec<Menu>,
+        anchor: (f32, f32),
+    ) -> Option<Self> {
+        Self::open_context_id(
+            menus,
+            anchor,
+            crate::context_menu::TITLE_PATH_MENU_ID,
+            false,
+            true,
         )
     }
 
@@ -212,6 +235,7 @@ impl MenuNav {
         anchor: (f32, f32),
         id: &str,
         row_context: bool,
+        title_context: bool,
     ) -> Option<Self> {
         let family = menus.iter().position(|menu| menu.id == id)?;
         let menu = &menus[family];
@@ -227,6 +251,7 @@ impl MenuNav {
             levels: vec![level],
             context: true,
             row_context,
+            title_context,
             anchor: Some(anchor),
         })
     }
@@ -239,6 +264,11 @@ impl MenuNav {
     /// Menu de ligne playlist/historique actuellement affiché ?
     pub fn is_row_context(&self) -> bool {
         self.row_context
+    }
+
+    /// Menu chemin du titre actuellement affiché ?
+    pub fn is_title_context(&self) -> bool {
+        self.title_context
     }
 
     /// Point du clic droit qui a ouvert le menu contextuel
@@ -297,9 +327,11 @@ impl MenuNav {
         // oublie l'ancre du clic droit.
         if menu.id != crate::context_menu::CONTEXT_MENU_ID
             && menu.id != crate::context_menu::ROW_CONTEXT_MENU_ID
+            && menu.id != crate::context_menu::TITLE_PATH_MENU_ID
         {
             self.context = false;
             self.row_context = false;
+            self.title_context = false;
             self.anchor = None;
         }
         self.family = family;
@@ -424,6 +456,7 @@ impl MenuNav {
             .filter(|(_, menu)| {
                 menu.id != crate::context_menu::CONTEXT_MENU_ID
                     && menu.id != crate::context_menu::ROW_CONTEXT_MENU_ID
+                    && menu.id != crate::context_menu::TITLE_PATH_MENU_ID
             })
             .map(|(index, _)| index)
             .collect();
@@ -1371,5 +1404,43 @@ mod tests {
         assert!(nav3.switch_to_label("Lecture", false));
         assert!(!nav3.is_context() && !nav3.is_row_context());
         assert_eq!(nav3.anchor(), None);
+    }
+
+    #[test]
+    fn menu_chemin_titre_autonome_clavier() {
+        let mut liste = menus();
+        let cible = crate::context_menu::title_path_target(
+            r"D:\films\film.mkv").unwrap();
+        liste.push(crate::context_menu::title_path_menu(&cible));
+        let mut nav = MenuNav::open_title_context(
+            liste, (12.0, 44.0)).expect("menu chemin");
+        assert!(nav.is_context() && nav.is_title_context());
+        assert!(!nav.is_row_context());
+        assert_eq!(nav.anchor(), Some((12.0, 44.0)));
+        // Bas : fichier, dossier, racine, copie (séparateur
+        // sauté) ; gauche/droite autonomes, Entrée valide.
+        for attendu in [0, 1, 2, 4] {
+            nav.handle_key(MenuKey::Down);
+            assert_eq!(nav.level(0).unwrap().selected,
+                Some(attendu));
+        }
+        assert_eq!(nav.handle_key(MenuKey::Right),
+            MenuOutcome::None);
+        assert_eq!(nav.handle_key(MenuKey::Left),
+            MenuOutcome::None);
+        assert!(nav.is_title_context());
+        assert_eq!(nav.handle_key(MenuKey::Enter),
+            MenuOutcome::Activate("contexte.titre.copier".into()));
+        // Absent de l'instantané : refus, jamais un autre
+        // menu ancré à la place. Bascule famille normale.
+        assert!(MenuNav::open_title_context(
+            menus(), (0.0, 0.0)).is_none());
+        let mut liste = menus();
+        liste.push(crate::context_menu::title_path_menu(&cible));
+        let mut nav = MenuNav::open_title_context(
+            liste, (12.0, 44.0)).unwrap();
+        assert!(nav.switch_to_label("Lecture", false));
+        assert!(!nav.is_context() && !nav.is_title_context());
+        assert_eq!(nav.anchor(), None);
     }
 }

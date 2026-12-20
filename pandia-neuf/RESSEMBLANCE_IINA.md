@@ -1335,3 +1335,21 @@ lecture :
   et menus 89,5, total ≈ 81,8, annoncé **≈ 82 %**.
   Distribuable suivi séparément : environ 69 %,
   inchangé (morceau ressemblance).
+- 20 déc. 2026, menu chemin du titre local (clic
+  panda/titre fin sans pause, panneau ancré sous le
+  titre, fichier coché vers l'Explorateur, dossiers
+  parents jusqu'à la racine, copie du chemin/adresse,
+  navigateur http/https sans identifiants ni requête,
+  nouvelle fenêtre, cible revérifiée, clavier/Narrator ;
+  double-clic plein écran perdu sur la zone titre,
+  aucune capture IINA du menu, preuve écran absente) :
+  **≈ 82 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler, catégories précédentes (visuel 75, menus
+  89,5, fonctions 95,625, animations 85,
+  sidebars/réglages 83,25, musique/mini 75,
+  lancement 58 ; total ≈ 81,8) : gains pleins estimés
+  visuel +0,5 et menus +1, non prouvé écran comptés à
+  moitié, soit visuel 75,25 et menus 90, total
+  ≈ 81,9, annoncé **≈ 82 %**. Distribuable suivi
+  séparément : environ 69 %, inchangé (morceau
+  ressemblance).

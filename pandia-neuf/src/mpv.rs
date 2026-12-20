@@ -13,7 +13,7 @@
 
 use crate::events::{EndFileReason, PlayerEvent};
 use std::ffi::{c_char, c_int, c_void, CString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::OnceLock;
@@ -286,33 +286,130 @@ struct Api {
     render_callback: FnRenderCallback,
 }
 
-/// Candidats libmpv, dans l'ordre : variable d'environnement
-/// non vide (choix explicite), dossier de l'exécutable, puis
-/// nom système hors Windows seulement. Sous Windows, aucun
-/// nom nu : LoadLibrary chercherait dans le dossier courant
-/// et le PATH (DLL planting), la DLL distribuée est à côté
-/// de l'exécutable.
-pub fn lib_candidates() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Ok(p) = std::env::var("PANDIA_LIBMPV") {
-        if !p.trim().is_empty() {
-            out.push(PathBuf::from(p));
+/// Nom de la bibliothèque distribuée avec Pandia.
+#[cfg(windows)]
+const LIBMPV_FILE: &str = "libmpv-2.dll";
+#[cfg(not(windows))]
+const LIBMPV_FILE: &str = "libmpv.so.2";
+
+fn dir_name_is(dir: &Path, names: &[&str]) -> bool {
+    dir.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| names.iter().any(|w| n.eq_ignore_ascii_case(w)))
+}
+
+/// Racine du projet quand l'exécutable vit dans la sortie
+/// Cargo d'un clone de développement :
+/// `<projet>/target/<profil>[/deps|examples]/pandia-neuf`,
+/// ou avec triple de cible entre `target` et le profil.
+/// La DLL de développement est posée à la racine du projet,
+/// pas dans `target/<profil>` : sans ce candidat, lancer
+/// l'exécutable fraîchement compilé donnait un accueil sans
+/// moteur et un film noir (vidéos de Redouane, 20 déc. 2026).
+///
+/// Borné à ces formes exactes, et la racine rendue doit
+/// contenir un `Cargo.toml` (vérifié par l'appelant) :
+/// aucun ancêtre arbitraire n'est fouillé, une forme mimée
+/// sans projet Cargo ne charge rien. Un exécutable installé
+/// ou portable garde la DLL à côté de lui, trouvée avant
+/// ce candidat.
+fn cargo_project_root(exe_dir: &Path) -> Option<PathBuf> {
+    // Remonte jusqu'au dossier `target`, puis rend son parent.
+    // `levels` = dossiers connus entre l'exécutable et
+    // `target` inclus, validés un par un ci-dessous.
+    let mut dir = exe_dir;
+    if dir_name_is(dir, &["deps", "examples"]) {
+        dir = dir.parent()?;
+    }
+    if !dir_name_is(dir, &["release", "debug"]) {
+        return None;
+    }
+    dir = dir.parent()?;
+    if !dir_name_is(dir, &["target"]) {
+        // Triple de cible : target/<triple>/<profil>.
+        dir = dir.parent()?;
+        if !dir_name_is(dir, &["target"]) {
+            return None;
         }
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            #[cfg(windows)]
-            out.push(dir.join("libmpv-2.dll"));
-            #[cfg(not(windows))]
-            out.push(dir.join("libmpv.so.2"));
+    dir.parent().map(Path::to_path_buf)
+}
+
+/// Candidats libmpv, dans l'ordre : variable d'environnement
+/// non vide (choix explicite), dossier de l'exécutable
+/// (installation et portable), racine du projet pour un
+/// exécutable de développement Cargo, puis nom système hors
+/// Windows seulement. Sous Windows, aucun nom nu :
+/// LoadLibrary chercherait dans le dossier courant et le
+/// PATH (DLL planting).
+fn lib_candidates_from(explicit: Option<PathBuf>, exe_dir: Option<&Path>) -> Vec<PathBuf> {
+    lib_candidates_checked(explicit, exe_dir, |root| {
+        root.join("Cargo.toml").is_file()
+    })
+}
+
+fn lib_candidates_checked(
+    explicit: Option<PathBuf>,
+    exe_dir: Option<&Path>,
+    root_is_project: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut push = |path: PathBuf| {
+        if !out.contains(&path) {
+            out.push(path);
+        }
+    };
+    // Choix explicite absolu seulement : une valeur relative
+    // ou un nom nu rouvrirait la recherche dans le dossier
+    // courant et le PATH que les autres candidats évitent.
+    if let Some(path) = explicit.filter(|p| p.is_absolute()) {
+        push(path);
+    }
+    if let Some(dir) = exe_dir {
+        push(dir.join(LIBMPV_FILE));
+        // Racine absolue et vrai projet Cargo seulement :
+        // un chemin relatif rendrait un candidat nu ou
+        // relatif au dossier courant, une forme mimée sans
+        // Cargo.toml ne prouve aucun clone de développement.
+        if let Some(root) = cargo_project_root(dir)
+            .filter(|root| root.is_absolute() && root_is_project(root))
+        {
+            push(root.join(LIBMPV_FILE));
         }
     }
     #[cfg(not(windows))]
     {
-        out.push(PathBuf::from("libmpv.so.2"));
-        out.push(PathBuf::from("libmpv.so"));
+        push(PathBuf::from("libmpv.so.2"));
+        push(PathBuf::from("libmpv.so"));
     }
     out
+}
+
+/// Notice courte et actionnable quand le moteur n'a pas pu
+/// démarrer (DLL absente ou incompatible partout). Le détail
+/// technique (chemins essayés, erreurs système) reste dans
+/// la console et le journal : à l'écran, un non-développeur
+/// doit lire quoi faire, pas un chemin de 200 caractères.
+/// Persistante tant que le moteur est absent (main.rs) :
+/// une erreur fatale ne s'efface pas après 3 secondes en
+/// laissant un accueil propre puis un film noir sans cause.
+pub fn engine_unavailable_notice(lang_en: bool) -> &'static str {
+    if lang_en {
+        "Video engine unavailable: reinstall Pandia (libmpv DLL missing)."
+    } else {
+        "Moteur vidéo indisponible : réinstallez Pandia (DLL libmpv manquante)."
+    }
+}
+
+pub fn lib_candidates() -> Vec<PathBuf> {
+    let explicit = std::env::var("PANDIA_LIBMPV")
+        .ok()
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from);
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    lib_candidates_from(explicit, exe_dir.as_deref())
 }
 
 /// Charge l'API complète depuis une bibliothèque déjà
@@ -361,6 +458,36 @@ fn api_from_lib(lib: libloading::Library) -> Result<Api, String> {
     })
 }
 
+/// Charge une bibliothèque candidate. Sous Windows, les
+/// dépendances de libmpv sont cherchées dans le dossier de
+/// la DLL elle-même (racine du projet en développement,
+/// dossier d'installation sinon), le dossier de
+/// l'exécutable et System32 — jamais le dossier courant ni
+/// le PATH, où un tiers pourrait poser une dépendance.
+fn load_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    #[cfg(windows)]
+    {
+        use libloading::os::windows::{
+            Library, LOAD_LIBRARY_SEARCH_APPLICATION_DIR,
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        };
+        unsafe {
+            Library::load_with_flags(
+                path,
+                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
+                    | LOAD_LIBRARY_SEARCH_APPLICATION_DIR
+                    | LOAD_LIBRARY_SEARCH_SYSTEM32,
+            )
+            .map(libloading::Library::from)
+        }
+    }
+    #[cfg(not(windows))]
+    unsafe {
+        libloading::Library::new(path)
+    }
+}
+
 /// Essaie chaque candidat jusqu'au bout : une libmpv
 /// chargeable mais incompatible (symbole manquant, mauvaise
 /// version posée à côté de l'exécutable) ne bloque plus le
@@ -374,7 +501,7 @@ fn load_api_from(candidates: &[PathBuf]) -> Result<Api, String> {
             continue;
         }
         seen.push(path);
-        match unsafe { libloading::Library::new(path) } {
+        match load_library(path) {
             Ok(lib) => match api_from_lib(lib) {
                 Ok(api) => {
                     if !errors.is_empty() {
@@ -937,6 +1064,103 @@ mod tests {
         // Aucun nom nu Windows (DLL planting via dossier courant).
         assert!(c.iter().all(|p| p.parent().is_some_and(|d| !d.as_os_str().is_empty())
             || !cfg!(windows)));
+    }
+    #[test]
+    fn candidat_racine_projet_depuis_target_release() {
+        // Le cas exact des vidéos du 20 déc. 2026 : exécutable
+        // dans target/release, DLL à la racine du projet.
+        // À côté de l'exécutable d'abord (installation), racine
+        // du projet ensuite, aucun doublon.
+        #[cfg(windows)]
+        let root = Path::new("D:/dev/Pandia/pandia-neuf");
+        #[cfg(not(windows))]
+        let root = Path::new("/home/dev/Pandia/pandia-neuf");
+        let exe_dir_buf = root.join("target/release");
+        let exe_dir = exe_dir_buf.as_path();
+        // Racine prouvée projet Cargo (Cargo.toml présent).
+        let c = lib_candidates_checked(None, Some(exe_dir), |_| true);
+        assert_eq!(c[0], exe_dir.join(LIBMPV_FILE));
+        assert_eq!(c[1], root.join(LIBMPV_FILE));
+        assert_eq!(c.iter().filter(|p| **p == c[0]).count(), 1);
+        // Autres sorties Cargo du même clone, casse libre.
+        for suffix in [
+            "target/debug",
+            "target/debug/deps",
+            "target/release/examples",
+            "target/x86_64-pc-windows-msvc/release",
+            "target/x86_64-pc-windows-msvc/debug/deps",
+            "TARGET/RELEASE",
+        ] {
+            let dir = root.join(suffix);
+            let c = lib_candidates_checked(None, Some(&dir), |_| true);
+            assert!(
+                c.contains(&root.join(LIBMPV_FILE)),
+                "{suffix} : {c:?}"
+            );
+        }
+        // Forme mimée sans Cargo.toml : aucun candidat racine.
+        let c = lib_candidates_checked(None, Some(exe_dir), |_| false);
+        assert!(!c.contains(&root.join(LIBMPV_FILE)), "{c:?}");
+        // Chemin relatif : jamais de candidat racine nu ou
+        // relatif au dossier courant.
+        let c = lib_candidates_checked(
+            None, Some(Path::new("target/release")), |_| true);
+        assert!(
+            c.iter().all(|p| p != Path::new(LIBMPV_FILE)
+                || !cfg!(windows)),
+            "{c:?}"
+        );
+        assert_eq!(c[0], Path::new("target/release").join(LIBMPV_FILE));
+        // Choix explicite absolu toujours premier ; relatif
+        // ou nom nu ignoré (dossier courant/PATH jamais).
+        #[cfg(windows)]
+        let explicit = PathBuf::from("D:/choix/libmpv-2.dll");
+        #[cfg(not(windows))]
+        let explicit = PathBuf::from("/choix/libmpv.so.2");
+        let c = lib_candidates_from(Some(explicit.clone()), Some(exe_dir));
+        assert_eq!(c[0], explicit);
+        let c = lib_candidates_from(
+            Some(PathBuf::from("libmpv-2.dll")), Some(exe_dir));
+        assert_eq!(c[0], exe_dir.join(LIBMPV_FILE));
+    }
+    #[test]
+    fn aucun_ancetre_arbitraire_fouille() {
+        // Exécutable installé, portable ou copié seul : seule
+        // la DLL à côté de lui est candidate, jamais celle
+        // d'un dossier parent quelconque (DLL planting).
+        for dir in [
+            "C:/Program Files/Pandia",
+            "D:/dev/Pandia/pandia-neuf",
+            "D:/films/release",
+            "D:/dev/Pandia/pandia-neuf/target",
+            "D:/dev/Pandia/pandia-neuf/target/release/sous-dossier",
+            "D:/dev/Pandia/pandia-neuf/build/release",
+        ] {
+            let exe_dir = Path::new(dir);
+            let c = lib_candidates_from(None, Some(exe_dir));
+            let beside = exe_dir.join(LIBMPV_FILE);
+            assert_eq!(
+                c.iter().filter(|p| p.parent() != Some(Path::new(""))).count(),
+                1,
+                "{dir} : {c:?}"
+            );
+            assert_eq!(c[0], beside, "{dir}");
+        }
+    }
+    #[test]
+    fn notice_moteur_absent_courte_et_actionnable() {
+        for lang_en in [false, true] {
+            let notice = engine_unavailable_notice(lang_en);
+            // Tient dans la pilule OSD, dit quoi faire, aucun
+            // chemin ni erreur système brute à l'écran.
+            assert!(notice.chars().count() <= 80, "{notice}");
+            assert!(!notice.contains('\\') && !notice.contains('/'), "{notice}");
+            assert!(notice.contains("libmpv"), "{notice}");
+        }
+        assert_ne!(
+            engine_unavailable_notice(false),
+            engine_unavailable_notice(true)
+        );
     }
     #[test]
     fn incompatible_ne_bloque_pas_le_repli() {

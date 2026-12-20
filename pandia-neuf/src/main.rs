@@ -5717,8 +5717,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             *player.borrow_mut() = Some(m);
         }
         Err(e) => {
+            // Détail technique en console/journal, notice
+            // courte et actionnable à l'écran, persistante
+            // tant que le moteur est absent (minuterie).
             eprintln!("[pandia-neuf] {e}");
-            app.set_notice(format!("libmpv indisponible : {e}").into());
+            app.set_notice(
+                pandia_neuf::mpv::engine_unavailable_notice(
+                    app.get_lang_en()).into());
         }
     }
 
@@ -7173,6 +7178,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     None => false,
                 }
             };
+            // Moteur absent (DLL introuvable partout) : la
+            // notice fatale est persistante et revient après
+            // toute autre notice, dans la langue courante.
+            // Sans elle, l'accueil propre puis le film noir
+            // ne disent pas la cause (vidéos du 20 déc. 2026).
+            let engine_missing = player_timer
+                .try_borrow()
+                .map(|p| p.is_none())
+                .unwrap_or(false);
+            let engine_notice =
+                pandia_neuf::mpv::engine_unavailable_notice(
+                    app.get_lang_en());
+            if engine_missing
+                && (notice.is_empty()
+                    || notice == engine_notice
+                    || notice == pandia_neuf::mpv::engine_unavailable_notice(false)
+                    || notice == pandia_neuf::mpv::engine_unavailable_notice(true))
+            {
+                if notice != engine_notice {
+                    app.set_notice(engine_notice.into());
+                }
+                notice_seen = engine_notice.to_string();
+                notice_since = Instant::now();
+            }
             let notice_gen = app.get_osd_generation();
             if notice != notice_seen || notice_gen != notice_gen_seen { notice_seen = notice.clone(); notice_gen_seen = notice_gen; notice_since = Instant::now(); }
             else if screenshot_live
@@ -7362,6 +7391,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let music_open = music_mode.clone();
         let always_on_top_open = always_on_top.clone();
         Rc::new(move |item: pandia_neuf::launch::LaunchItem| {
+            // Sans moteur, ouvrir ne doit pas basculer en
+            // état média noir/transparent sans cause : on
+            // reste où on est, notice fatale persistante,
+            // ni historique ni playlist touchés.
+            if player.try_borrow().map(|p| p.is_none()).unwrap_or(false) {
+                if let Some(app) = weak.upgrade() {
+                    app.set_notice(
+                        pandia_neuf::mpv::engine_unavailable_notice(
+                            app.get_lang_en()).into());
+                }
+                return;
+            }
             let path = std::path::PathBuf::from(&item.path);
             let title = item.display_title();
             // Fichier local absent (historique, récents,

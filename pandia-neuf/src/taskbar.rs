@@ -609,24 +609,8 @@ mod win {
         fn RegisterWindowMessageW(name: *const u16) -> u32;
         fn CreateIconIndirect(info: *mut IconInfo) -> isize;
         fn DestroyIcon(icon: isize) -> i32;
-        fn CreateBitmap(
-            width: i32,
-            height: i32,
-            planes: u32,
-            bits_per_pixel: u32,
-            bits: *const c_void,
-        ) -> isize;
         fn GetDC(hwnd: isize) -> isize;
         fn ReleaseDC(hwnd: isize, dc: isize) -> i32;
-        fn CreateDIBSection(
-            dc: isize,
-            info: *const BitmapInfo,
-            usage: u32,
-            bits: *mut *mut c_void,
-            section: isize,
-            offset: u32,
-        ) -> isize;
-        fn DeleteObject(object: isize) -> i32;
         fn GetDpiForWindow(hwnd: isize) -> u32;
         #[cfg(target_pointer_width = "64")]
         fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
@@ -677,6 +661,31 @@ mod win {
         {
             unsafe { GetWindowLongW(hwnd, GWLP_WNDPROC) as isize }
         }
+    }
+
+    // Bitmaps GDI : gdi32, pas user32 — les déclarer
+    // dans user32 en raw-dylib MSVC génère un import
+    // introuvable au chargement (STATUS_ENTRYPOINT_
+    // NOT_FOUND prouvé sur le PC de Redouane).
+    #[cfg_attr(target_env = "msvc", link(name = "gdi32", kind = "raw-dylib"))]
+    #[cfg_attr(not(target_env = "msvc"), link(name = "gdi32"))]
+    extern "system" {
+        fn CreateBitmap(
+            width: i32,
+            height: i32,
+            planes: u32,
+            bits_per_pixel: u32,
+            bits: *const c_void,
+        ) -> isize;
+        fn CreateDIBSection(
+            dc: isize,
+            info: *const BitmapInfo,
+            usage: u32,
+            bits: *mut *mut c_void,
+            section: isize,
+            offset: u32,
+        ) -> isize;
+        fn DeleteObject(object: isize) -> i32;
     }
 
     #[repr(C)]

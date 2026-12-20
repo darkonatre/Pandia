@@ -652,8 +652,8 @@ mod tests {
             // sidebar ouverte) + seuils compacts rangée
             // unique, mêmes constantes côté Rust.
             "property <length> osc-w: root.music-mode ? root.width : root.osc-docked ? root.video-zone-w : max(0px, min(460px * root.k, root.video-zone-w - 32px));",
-            "property <bool> osc-volume-shown: root.music-mode ? root.music-volume-open : (!root.osc-docked || root.osc-w >= 700px * root.k);",
-            "property <bool> osc-tools-shown: !root.music-mode && (!root.osc-docked || root.osc-w >= 560px * root.k);",
+            "property <bool> osc-volume-shown: root.music-mode ? root.music-volume-open : (!root.osc-docked || root.osc-w >= 596px * root.k + root.osc-tools-cluster-w);",
+            "property <bool> osc-tools-shown: root.osc-tool-count > 0 && !root.music-mode && (!root.osc-docked || root.osc-w >= (464px + 24px * root.osc-tool-count) * root.k);",
             "property <bool> osc-labels-shown: !root.osc-docked || root.osc-w >= 360px * root.k;",
             "width: root.osc-w;",
             // Dockée rangée unique 44, flottante deux
@@ -668,10 +668,10 @@ mod tests {
             ": (parent.width - 108px * root.k) / 2;",
             "x: root.osc-docked ? 140px * root.k : 12px * root.k;",
             "x: root.osc-docked ? (root.osc-labels-shown ? 194px : 140px) * root.k : 66px * root.k;",
-            "width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 480px : root.osc-tools-shown ? 364px : root.osc-labels-shown ? 260px : 152px) * root.k) : parent.width - 132px * root.k;",
-            "x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 278px : root.osc-tools-shown ? 162px : 58px) * root.k : parent.width - 58px * root.k;",
-            "x: root.music-mode ? 8px * root.k : root.osc-docked ? parent.width - 224px * root.k : 12px * root.k;",
-            "x: parent.width - 108px * root.k;",
+            "width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - 132px * root.k;",
+            "x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - 58px * root.k;",
+            "x: root.music-mode ? 8px * root.k : root.osc-docked ? parent.width - 120px * root.k - root.osc-tools-cluster-w : 12px * root.k;",
+            "x: parent.width - (12px + 24px * root.osc-tool-count) * root.k;",
             "opacity: root.osc-volume-shown ? 1 : 0;",
             "opacity: root.osc-tools-shown ? 1 : 0;",
             "opacity: root.osc-labels-shown ? 1 : 0;",
@@ -741,20 +741,17 @@ mod tests {
         assert!(main.contains("pandia_neuf::seek_preview::bubble_geometry_osc("));
         let seek = include_str!("seek_preview.rs").replace("\r\n", "\n");
         assert!(seek.contains("let osc_w = if docked {"));
-        // Constantes piste dockée identiques des deux côtés.
+        // Géométrie piste dockée : source unique modèle
+        // pur layout::OscTools, bulle seek déléguée,
+        // aucun seuil recopié côté seek_preview.
         for constante in [
-            "DOCKED_TRACK_OFFSET_PT: f32 = 194.0",
-            "DOCKED_TRACK_INSET_PT: f32 = 480.0",
-            "DOCKED_NO_VOLUME_INSET_PT: f32 = 364.0",
-            "DOCKED_NO_TOOLS_INSET_PT: f32 = 260.0",
-            "DOCKED_VOLUME_MIN_W_PT: f32 = 700.0",
-            "DOCKED_TOOLS_MIN_W_PT: f32 = 560.0",
-            "DOCKED_NO_LABELS_OFFSET_PT: f32 = 140.0",
-            "DOCKED_NO_LABELS_INSET_PT: f32 = 152.0",
-            "DOCKED_LABELS_MIN_W_PT: f32 = 360.0",
+            "tools.docked_track_geometry_pt(osc_w, k)",
+            "use crate::layout::OscTools;",
         ] {
-            assert!(seek.contains(constante), "constante bulle absente : {constante}");
+            assert!(seek.contains(constante), "délégation bulle absente : {constante}");
         }
+        assert!(!seek.contains("DOCKED_VOLUME_MIN_W_PT"),
+            "seuil docké recopié dans seek_preview");
     }
 
     #[test]

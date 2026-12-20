@@ -749,6 +749,146 @@ pub fn fit_window_size(
     ))
 }
 
+/// Barre d'outils OSC personnalisable façon IINA (cahier
+/// §2 : quatre outils 24 × k, défaut PiP / playlist /
+/// réglages rapides / plein écran ; menus.md : barre
+/// d'outils personnalisable dans Réglages Interface).
+/// Modèle pur, source unique des identifiants de
+/// préférences, du nombre d'outils, de leur largeur et de
+/// la géométrie dockée qui en dépend (volume, durée,
+/// piste, seuils de retrait) ; l'interface Slint porte
+/// les mêmes formules, gardées par les tests source.
+/// Tous activés = géométrie historique exacte (outils
+/// 96, volume à 224 du bord droit, piste −480, seuils
+/// 700/560). Aucun outil = zone absente, aucun trou :
+/// volume et durée se recollent au bord droit et la
+/// piste récupère la place.
+pub const OSC_TOOL_W_PT: f32 = 24.0;
+pub const OSC_TOOL_PREF_IDS: [&str; 4] = [
+    "interface.osc_tool_pip",
+    "interface.osc_tool_playlist",
+    "interface.osc_tool_quick_settings",
+    "interface.osc_tool_fullscreen",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OscTools {
+    pub pip: bool,
+    pub playlist: bool,
+    pub quick_settings: bool,
+    pub fullscreen: bool,
+}
+
+impl Default for OscTools {
+    fn default() -> Self {
+        Self { pip: true, playlist: true, quick_settings: true, fullscreen: true }
+    }
+}
+
+impl OscTools {
+    /// Préférences absentes ou illisibles (`None`) =
+    /// outil affiché, le défaut IINA ; jamais un outil
+    /// perdu sur une valeur corrompue.
+    pub fn from_options(options: [Option<bool>; 4]) -> Self {
+        let [pip, playlist, quick_settings, fullscreen] =
+            options.map(|value| value.unwrap_or(true));
+        Self { pip, playlist, quick_settings, fullscreen }
+    }
+
+    pub fn as_array(self) -> [bool; 4] {
+        [self.pip, self.playlist, self.quick_settings, self.fullscreen]
+    }
+
+    pub fn count(self) -> usize {
+        self.as_array().into_iter().filter(|shown| *shown).count()
+    }
+
+    /// Largeur totale des outils, 24 × nombre (0 si aucun).
+    pub fn width_pt(self) -> f32 {
+        OSC_TOOL_W_PT * self.count() as f32
+    }
+
+    /// Place prise à droite de la rangée dockée par les
+    /// outils et leur écart de 8 avec le volume ; zéro
+    /// sans outil, pour ne laisser ni trou ni écart fantôme.
+    pub fn cluster_pt(self) -> f32 {
+        if self.count() == 0 { 0.0 } else { self.width_pt() + 8.0 }
+    }
+
+    /// Distance du bord droit au bord gauche des outils
+    /// (marge droite 12, historique 108 à quatre outils).
+    pub fn tools_right_pt(self) -> f32 {
+        12.0 + self.width_pt()
+    }
+
+    /// Distance du bord droit au bord gauche du volume
+    /// docké (108 de large, historique 224).
+    pub fn volume_right_pt(self) -> f32 {
+        120.0 + self.cluster_pt()
+    }
+
+    /// Largeur dockée minimale pour garder les outils :
+    /// la piste garde ses 196 × k historiques, donc le
+    /// seuil baisse de 24 par outil masqué (560 à quatre).
+    /// `None` sans outil : rien à montrer, à aucune largeur.
+    pub fn docked_tools_min_w_pt(self) -> Option<f32> {
+        (self.count() > 0).then(|| 464.0 + self.width_pt())
+    }
+
+    /// Largeur dockée minimale pour garder le volume :
+    /// piste historique 220 × k préservée (700 à quatre
+    /// outils, 596 sans outil).
+    pub fn docked_volume_min_w_pt(self) -> f32 {
+        596.0 + self.cluster_pt()
+    }
+
+    fn docked_at_least(osc_w: f32, k: f32, min_pt: f32) -> bool {
+        let k = if k.is_finite() && k > 0.0 { k } else { 1.0 };
+        osc_w.is_finite() && osc_w >= min_pt * k
+    }
+
+    pub fn docked_tools_shown(self, osc_w: f32, k: f32) -> bool {
+        self.docked_tools_min_w_pt()
+            .is_some_and(|min_pt| Self::docked_at_least(osc_w, k, min_pt))
+    }
+
+    pub fn docked_volume_shown(self, osc_w: f32, k: f32) -> bool {
+        Self::docked_at_least(osc_w, k, self.docked_volume_min_w_pt())
+    }
+
+    /// Décalage et retrait total de la piste dockée selon
+    /// les groupes présents à cette largeur : volume
+    /// (historique −480), outils seuls (−364), étiquettes
+    /// seules (−260), puis sans étiquettes (140/−152).
+    /// Mêmes formules que l'interface Slint et que la
+    /// bulle seek (seek_preview), gardées par tests.
+    pub fn docked_track_geometry_pt(self, osc_w: f32, k: f32) -> (f32, f32) {
+        if self.docked_volume_shown(osc_w, k) {
+            (194.0, 376.0 + self.cluster_pt())
+        } else if self.docked_tools_shown(osc_w, k) {
+            (194.0, 268.0 + self.width_pt())
+        } else if Self::docked_at_least(osc_w, k, 360.0) {
+            (194.0, 260.0)
+        } else {
+            (140.0, 152.0)
+        }
+    }
+
+    /// Distance du bord droit au bord gauche de
+    /// l'étiquette durée dockée (46 de large, écart 8
+    /// avec le groupe suivant, marge 12 sans groupe ;
+    /// historique 278 / 162 / 58).
+    pub fn docked_duration_right_pt(self, osc_w: f32, k: f32) -> f32 {
+        if self.docked_volume_shown(osc_w, k) {
+            174.0 + self.cluster_pt()
+        } else if self.docked_tools_shown(osc_w, k) {
+            66.0 + self.width_pt()
+        } else {
+            58.0
+        }
+    }
+}
+
 /// Position fenêtre ramenée dans la zone de travail après
 /// un ajustement qui agrandit : déplacement minimal, la
 /// fenêtre ne bouge que si elle déborderait à droite ou en
@@ -1496,5 +1636,161 @@ mod tests {
             1,
             "logique premier plan dupliquée"
         );
+    }
+
+    #[test]
+    fn outils_osc_defaut_historique_exact() {
+        // Absent/illisible = tous affichés, géométrie
+        // historique au point près : aucun changement
+        // visible pour qui ne touche pas au réglage.
+        for tools in [OscTools::default(), OscTools::from_options([None; 4])] {
+            assert_eq!(tools.as_array(), [true; 4]);
+            assert_eq!(tools.count(), 4);
+            assert_eq!(tools.width_pt(), 96.0);
+            assert_eq!(tools.cluster_pt(), 104.0);
+            assert_eq!(tools.tools_right_pt(), 108.0);
+            assert_eq!(tools.volume_right_pt(), 224.0);
+            assert_eq!(tools.docked_tools_min_w_pt(), Some(560.0));
+            assert_eq!(tools.docked_volume_min_w_pt(), 700.0);
+            assert_eq!(tools.docked_track_geometry_pt(700.0, 1.0), (194.0, 480.0));
+            assert_eq!(tools.docked_track_geometry_pt(699.0, 1.0), (194.0, 364.0));
+            assert_eq!(tools.docked_track_geometry_pt(559.0, 1.0), (194.0, 260.0));
+            assert_eq!(tools.docked_track_geometry_pt(359.0, 1.0), (140.0, 152.0));
+            assert_eq!(tools.docked_duration_right_pt(700.0, 1.0), 278.0);
+            assert_eq!(tools.docked_duration_right_pt(560.0, 1.0), 162.0);
+            assert_eq!(tools.docked_duration_right_pt(400.0, 1.0), 58.0);
+        }
+        // Une valeur illisible isolée ne perd que son
+        // repli : les choix explicites voisins tiennent.
+        let mixte = OscTools::from_options([Some(false), None, Some(true), None]);
+        assert_eq!(mixte.as_array(), [false, true, true, true]);
+    }
+
+    #[test]
+    fn outils_osc_seize_combinaisons() {
+        // Exhaustif : nombre, largeur 24 × n, groupe
+        // docké, seuils et retraits suivent le seul
+        // nombre d'outils, quel que soit lesquels.
+        for mask in 0u8..16 {
+            let shown = [
+                mask & 1 != 0, mask & 2 != 0,
+                mask & 4 != 0, mask & 8 != 0,
+            ];
+            let tools = OscTools::from_options(shown.map(Some));
+            let n = shown.into_iter().filter(|v| *v).count();
+            assert_eq!(tools.count(), n, "masque {mask}");
+            assert_eq!(tools.width_pt(), 24.0 * n as f32, "masque {mask}");
+            let cluster = if n == 0 { 0.0 } else { 24.0 * n as f32 + 8.0 };
+            assert_eq!(tools.cluster_pt(), cluster, "masque {mask}");
+            assert_eq!(tools.tools_right_pt(), 12.0 + 24.0 * n as f32);
+            assert_eq!(tools.volume_right_pt(), 120.0 + cluster);
+            assert_eq!(tools.docked_volume_min_w_pt(), 596.0 + cluster);
+            // Piste préservée aux seuils : 220 × k avec
+            // volume, 196 × k avec outils seuls.
+            let volume_min = tools.docked_volume_min_w_pt();
+            assert!(tools.docked_volume_shown(volume_min, 1.0));
+            assert!(!tools.docked_volume_shown(volume_min - 1.0, 1.0));
+            assert_eq!(
+                tools.docked_track_geometry_pt(volume_min, 1.0),
+                (194.0, 376.0 + cluster), "masque {mask}");
+            assert_eq!(volume_min - (376.0 + cluster), 220.0);
+            match tools.docked_tools_min_w_pt() {
+                Some(tools_min) => {
+                    assert_eq!(tools_min, 464.0 + 24.0 * n as f32);
+                    assert!(tools.docked_tools_shown(tools_min, 1.0));
+                    assert!(!tools.docked_tools_shown(tools_min - 1.0, 1.0));
+                    assert_eq!(
+                        tools.docked_track_geometry_pt(tools_min, 1.0),
+                        (194.0, 268.0 + 24.0 * n as f32), "masque {mask}");
+                    assert_eq!(tools_min - (268.0 + 24.0 * n as f32), 196.0);
+                    assert_eq!(
+                        tools.docked_duration_right_pt(tools_min, 1.0),
+                        66.0 + 24.0 * n as f32);
+                }
+                None => {
+                    assert_eq!(n, 0);
+                    // Aucun outil : jamais montrés, même
+                    // très large ; volume recollé à droite
+                    // (marge 12), piste et durée sans trou.
+                    assert!(!tools.docked_tools_shown(4000.0, 1.0));
+                    assert_eq!(tools.volume_right_pt(), 120.0);
+                    assert_eq!(
+                        tools.docked_track_geometry_pt(4000.0, 1.0),
+                        (194.0, 376.0));
+                    assert_eq!(tools.docked_duration_right_pt(4000.0, 1.0), 174.0);
+                    assert_eq!(
+                        tools.docked_track_geometry_pt(500.0, 1.0),
+                        (194.0, 260.0));
+                }
+            }
+            // k invalide ou largeur illisible : repli sûr,
+            // aucun groupe inventé.
+            assert!(!tools.docked_volume_shown(f32::NAN, 1.0));
+            assert_eq!(
+                tools.docked_volume_shown(volume_min, f32::NAN),
+                tools.docked_volume_shown(volume_min, 1.0));
+        }
+    }
+
+    #[test]
+    fn garde_ui_outils_osc_personnalisables() {
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        // Quatre propriétés publiées, défaut affiché :
+        // rendu historique sans toucher aux réglages.
+        for requis in [
+            "in-out property <bool> osc-tool-pip: true;",
+            "in-out property <bool> osc-tool-playlist: true;",
+            "in-out property <bool> osc-tool-quick-settings: true;",
+            "in-out property <bool> osc-tool-fullscreen: true;",
+            // Nombre et groupe dérivés, source unique
+            // côté interface, mêmes formules que le modèle.
+            "property <int> osc-tool-count: (root.osc-tool-pip ? 1 : 0) + (root.osc-tool-playlist ? 1 : 0) + (root.osc-tool-quick-settings ? 1 : 0) + (root.osc-tool-fullscreen ? 1 : 0);",
+            "property <length> osc-tools-cluster-w: root.osc-tool-count > 0 ? (24px * root.osc-tool-count + 8px) * root.k : 0px;",
+            // Seuils dockés adaptés au nombre d'outils,
+            // musique inchangée (outils déjà masqués).
+            "property <bool> osc-volume-shown: root.music-mode ? root.music-volume-open : (!root.osc-docked || root.osc-w >= 596px * root.k + root.osc-tools-cluster-w);",
+            "property <bool> osc-tools-shown: root.osc-tool-count > 0 && !root.music-mode && (!root.osc-docked || root.osc-w >= (464px + 24px * root.osc-tool-count) * root.k);",
+            // Piste, durée et volume dockés recollés sans
+            // trou quand des outils sont masqués.
+            "width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - 132px * root.k;",
+            "x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - 58px * root.k;",
+            "x: root.music-mode ? 8px * root.k : root.osc-docked ? parent.width - 120px * root.k - root.osc-tools-cluster-w : 12px * root.k;",
+            // Rangée collée à droite, marge 12, largeur
+            // 24 × nombre ; aucun outil = rangée absente.
+            "visible: root.osc-tools-shown;",
+            "x: parent.width - (12px + 24px * root.osc-tool-count) * root.k;",
+            "width: 24px * root.osc-tool-count * root.k;",
+            // Outil masqué = élément conditionnel absent
+            // de l'arbre (Narrator compris), aucune place
+            // prise dans la rangée, aucune zone fantôme.
+            "if root.osc-tool-pip: Rectangle {",
+            "if root.osc-tool-playlist: Rectangle {",
+            "if root.osc-tool-quick-settings: Rectangle {",
+            "if root.osc-tool-fullscreen: Rectangle {",
+        ] {
+            assert!(ui.contains(requis), "garde outils OSC absente : {requis}");
+        }
+        // Les quatre zones gardent leurs conditions
+        // actuelles (média, barre montrée, rangée montrée).
+        assert_eq!(
+            ui.matches("enabled: root.has-media && root.osc-shown && root.osc-tools-shown;").count(),
+            8, "zones outils souris + miroirs Narrator");
+        // Publication à chaque apply_preferences (donc à
+        // chaud depuis Réglages), repli absent = affiché,
+        // identifiants du modèle pur, aucun doublon.
+        for requis in [
+            "pandia_neuf::layout::OscTools::from_options(",
+            "app.set_osc_tool_pip(osc_tools.pip);",
+            "app.set_osc_tool_playlist(osc_tools.playlist);",
+            "app.set_osc_tool_quick_settings(osc_tools.quick_settings);",
+            "app.set_osc_tool_fullscreen(osc_tools.fullscreen);",
+        ] {
+            assert!(main.contains(requis), "publication outils absente : {requis}");
+        }
+        for id in OSC_TOOL_PREF_IDS {
+            assert_eq!(main.matches(id).count(), 0,
+                "identifiant {id} recopié dans main au lieu du modèle");
+        }
     }
 }

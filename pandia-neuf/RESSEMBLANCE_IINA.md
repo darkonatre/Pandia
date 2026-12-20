@@ -1511,3 +1511,19 @@ lecture :
   prouvé écran comptés à moitié, total ≈ 84,1,
   annoncé **≈ 84 %**. Distribuable suivi séparément :
   environ 71 %, inchangé (morceau ressemblance).
+- 20 déc. 2026, barre d'outils OSC personnalisable
+  façon IINA (quatre interrupteurs Réglages > Interface,
+  défaut tous affichés = historique exact, boutons
+  masqués absents de l'arbre, géométrie dockée recollée
+  sans trou, seuils adaptés, bulle seek alignée ;
+  réordonnancement/ajout d'outils et preuve écran
+  restent) : **≈ 84 %**, arrondi prudent inchangé.
+  Recalcul sans gonfler, catégories précédentes (visuel
+  78,75, menus 90,75, fonctions 96,375, animations 85,
+  sidebars/réglages 85,25, musique/mini 75, lancement
+  59,75 ; total ≈ 84,1) : gains pleins estimés visuel
+  +0,5 et sidebars/réglages +0,5, non prouvé écran
+  comptés à moitié et pondérés, soit visuel 79 et
+  sidebars/réglages 85,5, total ≈ 84,2, annoncé
+  **≈ 84 %**. Distribuable suivi séparément : environ
+  71 %, inchangé (morceau ressemblance).

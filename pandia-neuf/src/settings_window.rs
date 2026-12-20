@@ -364,6 +364,26 @@ mod tests {
             .filter(|row| row.field_id.is_some())
             .all(|row| row.page_title == "Sous-titres"));
 
+        // Barre d'outils OSC personnalisable : les
+        // quatre interrupteurs trouvables par leur
+        // libellé commun, chacun par son outil, accents
+        // pliés comme le reste de la recherche.
+        let rows = settings_display_rows(&prefs, 0, "barre outils afficher");
+        assert_eq!(
+            field_ids(&rows),
+            crate::layout::OSC_TOOL_PREF_IDS,
+            "quatre outils, ordre de la barre"
+        );
+        for (query, id) in [
+            ("outils pip", "interface.osc_tool_pip"),
+            ("outils playlist chapitres", "interface.osc_tool_playlist"),
+            ("outils reglages rapides", "interface.osc_tool_quick_settings"),
+            ("outils plein ecran", "interface.osc_tool_fullscreen"),
+        ] {
+            let rows = settings_display_rows(&prefs, 0, query);
+            assert!(field_ids(&rows).contains(&id), "{query} -> {id}");
+        }
+
         // Choix proposé cherchable, valeur texte privée non.
         let rows = settings_display_rows(&prefs, 0, "english");
         assert!(field_ids(&rows).contains(&"general.language"));

@@ -920,6 +920,22 @@ export component App inherits Window {
     in-out property <bool> glass-osc: true;
     in-out property <bool> glass-osd: true;
     in-out property <bool> glass-sidebar: true;
+    // Barre d'outils OSC personnalisable façon IINA
+    // (cahier §2) : quatre outils 24 × k, tous affichés
+    // par défaut = barre historique inchangée. Publiés
+    // par Rust à chaque apply_preferences, donc à chaud
+    // depuis Réglages > Interface ; masquer un outil ne
+    // retire que son bouton, menus et clavier gardent la
+    // fonction. Modèle pur : layout::OscTools.
+    in-out property <bool> osc-tool-pip: true;
+    in-out property <bool> osc-tool-playlist: true;
+    in-out property <bool> osc-tool-quick-settings: true;
+    in-out property <bool> osc-tool-fullscreen: true;
+    property <int> osc-tool-count: (root.osc-tool-pip ? 1 : 0) + (root.osc-tool-playlist ? 1 : 0) + (root.osc-tool-quick-settings ? 1 : 0) + (root.osc-tool-fullscreen ? 1 : 0);
+    // Place dockée des outils + écart 8 avec le volume ;
+    // zéro sans outil : volume, durée et piste se
+    // recollent au bord droit, aucun trou fantôme.
+    property <length> osc-tools-cluster-w: root.osc-tool-count > 0 ? (24px * root.osc-tool-count + 8px) * root.k : 0px;
     in-out property <bool> show-title: true;
     in-out property <int> osc-position: 0;
     // Positions OSC façon IINA : 0 flottante (auto-masquée),
@@ -967,8 +983,13 @@ export component App inherits Window {
     // Musique : le volume vit dans la pilule popover du
     // cahier §8, ouverte par le haut-parleur de la zone
     // basse ; fermée, elle est invisible et inerte.
-    property <bool> osc-volume-shown: root.music-mode ? root.music-volume-open : (!root.osc-docked || root.osc-w >= 700px * root.k);
-    property <bool> osc-tools-shown: !root.music-mode && (!root.osc-docked || root.osc-w >= 560px * root.k);
+    // Seuils dockés adaptés au nombre d'outils affichés
+    // (layout::OscTools) : piste historique préservée,
+    // 700/560 × k à quatre outils, plus tôt quand des
+    // outils sont masqués ; aucun outil = rangée absente
+    // à toute largeur, musique inchangée.
+    property <bool> osc-volume-shown: root.music-mode ? root.music-volume-open : (!root.osc-docked || root.osc-w >= 596px * root.k + root.osc-tools-cluster-w);
+    property <bool> osc-tools-shown: root.osc-tool-count > 0 && !root.music-mode && (!root.osc-docked || root.osc-w >= (464px + 24px * root.osc-tool-count) * root.k);
     // Encore plus étroite (petite fenêtre + sidebar) : les
     // étiquettes temps/durée se retirent aussi, sinon la
     // durée recouvre le temps sous 244 × k et la piste
@@ -2695,7 +2716,7 @@ export component App inherits Window {
             // seek. Jamais négative.
             x: root.osc-docked ? (root.osc-labels-shown ? 194px : 140px) * root.k : 66px * root.k;
             y: root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
-            width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 480px : root.osc-tools-shown ? 364px : root.osc-labels-shown ? 260px : 152px) * root.k) : parent.width - 132px * root.k;
+            width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - 132px * root.k;
             height: 16px * root.k;
             Rectangle {
                 y: (parent.height - 3px * root.k) / 2;
@@ -2823,7 +2844,7 @@ export component App inherits Window {
         // aucun clic volé à la vidéo (leçon overlay).
         Rectangle {
             visible: root.osc-labels-shown;
-            x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 278px : root.osc-tools-shown ? 162px : 58px) * root.k : parent.width - 58px * root.k;
+            x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - 58px * root.k;
             y: root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
             width: 46px * root.k;
             height: 16px * root.k;
@@ -2861,7 +2882,7 @@ export component App inherits Window {
         // aucun doublon : seule la géométrie change.
         Rectangle {
             visible: root.osc-volume-shown;
-            x: root.music-mode ? 8px * root.k : root.osc-docked ? parent.width - 224px * root.k : 12px * root.k;
+            x: root.music-mode ? 8px * root.k : root.osc-docked ? parent.width - 120px * root.k - root.osc-tools-cluster-w : 12px * root.k;
             y: root.music-mode ? -44px * root.k : root.osc-docked ? root.osc-dock-row-y : root.osc-row-y;
             width: root.music-mode ? 184px * root.k : 108px * root.k;
             height: root.music-mode ? 36px * root.k : 30px * root.k;
@@ -2987,19 +3008,23 @@ export component App inherits Window {
             }
         }
 
-        // Outils relevés cahier : 96 × k (4 × 24) —
-        // PiP / playlist / réglages rapides / plein écran.
-        // Même x dans les deux modes : collés à droite.
+        // Outils relevés cahier : 24 × k chacun —
+        // PiP / playlist / réglages rapides / plein écran,
+        // personnalisables (Réglages > Interface). Rangée
+        // collée à droite, marge 12, largeur 24 × nombre
+        // d'outils affichés (96 × k par défaut) ; outil
+        // masqué = élément conditionnel absent de l'arbre,
+        // Narrator compris, aucune place prise.
         HorizontalLayout {
             visible: root.osc-tools-shown;
-            x: parent.width - 108px * root.k;
+            x: parent.width - (12px + 24px * root.osc-tool-count) * root.k;
             y: root.osc-docked ? root.osc-dock-row-y : root.osc-row-y;
-            width: 96px * root.k;
+            width: 24px * root.osc-tool-count * root.k;
             height: 30px * root.k;
             opacity: root.osc-tools-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             spacing: 0px;
-            Rectangle {
+            if root.osc-tool-pip: Rectangle {
                 width: 24px * root.k; height: parent.height;
                 border-radius: 12px * root.k;
                 background: pip-touch.has-hover ? Palette.veil-12 : transparent;
@@ -3026,7 +3051,7 @@ export component App inherits Window {
                     }
                     enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.tool-clicked("pip"); } }
             }
-            Rectangle {
+            if root.osc-tool-playlist: Rectangle {
                 width: 24px * root.k; height: parent.height;
                 border-radius: 12px * root.k;
                 background: list-touch.has-hover ? Palette.veil-12 : transparent;
@@ -3049,7 +3074,7 @@ export component App inherits Window {
                     }
                     enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.tool-clicked("playlist"); } }
             }
-            Rectangle {
+            if root.osc-tool-quick-settings: Rectangle {
                 width: 24px * root.k; height: parent.height;
                 border-radius: 12px * root.k;
                 background: gear-touch.has-hover ? Palette.veil-12 : transparent;
@@ -3079,7 +3104,7 @@ export component App inherits Window {
                     }
                     enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.tool-clicked("quick"); } }
             }
-            Rectangle {
+            if root.osc-tool-fullscreen: Rectangle {
                 width: 24px * root.k; height: parent.height;
                 border-radius: 12px * root.k;
                 background: fs-touch.has-hover ? Palette.veil-12 : transparent;

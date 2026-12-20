@@ -2228,6 +2228,40 @@ impl Preferences {
                 ]),
                 section("Contrôles à l'écran", vec![
                     choice_field("interface.osc_position", "Position des contrôles", &["Flottante", "Dockée en bas", "Dockée en haut"], 0),
+                    // Barre d'outils personnalisable façon
+                    // IINA (cahier §2, menus.md Réglages
+                    // Interface) : quatre interrupteurs,
+                    // tous activés par défaut = barre
+                    // historique inchangée. Masquer un
+                    // outil ne retire que son bouton :
+                    // menus et raccourcis gardent la
+                    // fonction, dit dans chaque aide.
+                    // Identifiants partagés avec le modèle
+                    // pur layout::OSC_TOOL_PREF_IDS.
+                    bool_field_help(
+                        "interface.osc_tool_pip",
+                        "Barre d'outils : afficher Mini / PiP",
+                        true,
+                        "Bouton Mini / PiP de la barre de contrôle. Masqué, la fonction reste disponible dans les menus et au clavier.",
+                    ),
+                    bool_field_help(
+                        "interface.osc_tool_playlist",
+                        "Barre d'outils : afficher Playlist et chapitres",
+                        true,
+                        "Bouton Playlist et chapitres de la barre de contrôle. Masqué, la fonction reste disponible dans les menus et au clavier.",
+                    ),
+                    bool_field_help(
+                        "interface.osc_tool_quick_settings",
+                        "Barre d'outils : afficher Réglages rapides",
+                        true,
+                        "Bouton Réglages rapides de la barre de contrôle. Masqué, la fonction reste disponible dans les menus et au clavier.",
+                    ),
+                    bool_field_help(
+                        "interface.osc_tool_fullscreen",
+                        "Barre d'outils : afficher Plein écran",
+                        true,
+                        "Bouton Plein écran de la barre de contrôle. Masqué, la fonction reste disponible dans les menus et au clavier.",
+                    ),
                     // Barre flottante déplaçable façon IINA
                     // (cahier §2, drag + aimantation centre
                     // 5 pt) : mêmes valeurs que le glisser du
@@ -4215,6 +4249,16 @@ mod tests {
                    "interface.glass_sidebar"] {
             assert_eq!(prefs.field(id).unwrap().as_bool(), Some(true), "{id}");
         }
+        // Barre d'outils OSC personnalisable : quatre
+        // outils affichés par défaut, identifiants du
+        // modèle pur, aide menus/clavier sur chacun.
+        for id in crate::layout::OSC_TOOL_PREF_IDS {
+            let field = prefs.field(id).unwrap_or_else(|| panic!("{id} absent"));
+            assert_eq!(field.as_bool(), Some(true), "{id}");
+            assert!(field.label.starts_with("Barre d'outils : afficher "), "{id}");
+            let help = field.help.unwrap_or_default();
+            assert!(help.contains("menus") && help.contains("clavier"), "{id} : {help}");
+        }
         assert_eq!(
             prefs.field("video.hardware_decoding").unwrap().selected_choice_label(),
             Some("Automatique")
@@ -4294,6 +4338,8 @@ mod tests {
         a.field_mut("interface.compact_interface").unwrap().set_bool(true);
         a.field_mut("interface.glass_osc").unwrap().set_bool(false);
         a.field_mut("interface.glass_sidebar").unwrap().set_bool(false);
+        a.field_mut("interface.osc_tool_pip").unwrap().set_bool(false);
+        a.field_mut("interface.osc_tool_fullscreen").unwrap().set_bool(false);
         a.field_mut("general.screenshot_folder").unwrap().set_text("D:\\Mes captures = été\nligne2");
         let mut b = Preferences::new();
         b.deserialize(&a.serialize());
@@ -4311,6 +4357,14 @@ mod tests {
             "verre messages inchangé persisté");
         assert_eq!(b.field("interface.glass_sidebar").unwrap().as_bool(), Some(false),
             "verre sidebar coupé persisté");
+        assert_eq!(b.field("interface.osc_tool_pip").unwrap().as_bool(), Some(false),
+            "outil PiP masqué persisté");
+        assert_eq!(b.field("interface.osc_tool_playlist").unwrap().as_bool(), Some(true),
+            "outil playlist inchangé persisté");
+        assert_eq!(b.field("interface.osc_tool_quick_settings").unwrap().as_bool(), Some(true),
+            "outil réglages rapides inchangé persisté");
+        assert_eq!(b.field("interface.osc_tool_fullscreen").unwrap().as_bool(), Some(false),
+            "outil plein écran masqué persisté");
         assert_eq!(b.field("general.screenshot_folder").unwrap().as_text(), Some("D:\\Mes captures = été\nligne2"));
         let mut c = Preferences::new();
         c.deserialize("interface.animations=nimporte\n");
@@ -4320,6 +4374,17 @@ mod tests {
         assert_eq!(c.field("interface.edge_to_edge").unwrap().as_bool(), Some(true));
         assert_eq!(c.field("interface.compact_interface").unwrap().as_bool(), Some(false));
         assert_eq!(c.field("interface.glass_osc").unwrap().as_bool(), Some(true));
+        // Ancien fichier sans les outils et valeur
+        // illisible : repli sûr, outils affichés.
+        for id in crate::layout::OSC_TOOL_PREF_IDS {
+            assert_eq!(c.field(id).unwrap().as_bool(), Some(true), "{id}");
+        }
+        let mut d = Preferences::new();
+        d.deserialize("interface.osc_tool_pip=nimporte\ninterface.osc_tool_playlist=0\n");
+        assert_eq!(d.field("interface.osc_tool_pip").unwrap().as_bool(), Some(true),
+            "valeur illisible = outil affiché");
+        assert_eq!(d.field("interface.osc_tool_playlist").unwrap().as_bool(), Some(false),
+            "choix explicite voisin conservé");
     }
 
     #[test]

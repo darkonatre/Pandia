@@ -3,6 +3,7 @@
 //! curseur, plus les repères de chapitres sur la piste.
 //! Logique pure et testable ; l'interface ne fait qu'afficher.
 
+use crate::layout::OscTools;
 use crate::panels::Chapters;
 
 pub const MAX_CHAPTER_LABEL_CHARS: usize = 48;
@@ -14,42 +15,17 @@ pub const BUBBLE_EDGE_MARGIN: f32 = 8.0;
 /// flottante 460 × k, piste décalée de 66 × k (12 marge +
 /// 46 temps + 8 écart), piste = barre − 132 × k. Dockée =
 /// rangée unique façon IINA (transport 120, temps 46,
-/// timeline, durée 46, volume 108, outils 96, marges 12,
-/// écarts 8) : piste décalée de 194 × k, piste = barre −
-/// 480 × k. Dockée très étroite : le volume se retire
-/// sous 700 × k (piste = barre − 364 × k), puis les
-/// outils sous 560 × k (piste = barre − 260 × k), puis
-/// les étiquettes temps/durée sous 360 × k (piste décalée
-/// de 140 × k, barre − 152 × k ; sinon la durée recouvre
-/// le temps sous 244 × k) — mêmes seuils et constantes
-/// que l'interface, gardés par test.
+/// timeline, durée 46, volume 108, outils personnalisables
+/// 24 × nombre, marges 12, écarts 8) : décalage, retrait
+/// et seuils de retrait viennent du modèle pur
+/// `layout::OscTools`, même source que l'interface —
+/// quatre outils = historique exact (piste −480, volume
+/// sous 700 × k, outils sous 560 × k), aucun outil =
+/// piste −376 sans trou. Étiquettes temps/durée retirées
+/// sous 360 × k (piste décalée de 140 × k, barre − 152 × k).
 pub const OSC_WIDTH_PT: f32 = 460.0;
 pub const TRACK_OFFSET_PT: f32 = 66.0;
 pub const TRACK_INSET_PT: f32 = 132.0;
-pub const DOCKED_TRACK_OFFSET_PT: f32 = 194.0;
-pub const DOCKED_TRACK_INSET_PT: f32 = 480.0;
-pub const DOCKED_NO_VOLUME_INSET_PT: f32 = 364.0;
-pub const DOCKED_NO_TOOLS_INSET_PT: f32 = 260.0;
-pub const DOCKED_VOLUME_MIN_W_PT: f32 = 700.0;
-pub const DOCKED_TOOLS_MIN_W_PT: f32 = 560.0;
-pub const DOCKED_NO_LABELS_OFFSET_PT: f32 = 140.0;
-pub const DOCKED_NO_LABELS_INSET_PT: f32 = 152.0;
-pub const DOCKED_LABELS_MIN_W_PT: f32 = 360.0;
-
-/// Décalage et retrait total de la piste dockée selon
-/// les groupes présents à cette largeur (voir seuils
-/// ci-dessus).
-fn docked_track_geometry_pt(osc_w: f32, k: f32) -> (f32, f32) {
-    if osc_w >= DOCKED_VOLUME_MIN_W_PT * k {
-        (DOCKED_TRACK_OFFSET_PT, DOCKED_TRACK_INSET_PT)
-    } else if osc_w >= DOCKED_TOOLS_MIN_W_PT * k {
-        (DOCKED_TRACK_OFFSET_PT, DOCKED_NO_VOLUME_INSET_PT)
-    } else if osc_w >= DOCKED_LABELS_MIN_W_PT * k {
-        (DOCKED_TRACK_OFFSET_PT, DOCKED_NO_TOOLS_INSET_PT)
-    } else {
-        (DOCKED_NO_LABELS_OFFSET_PT, DOCKED_NO_LABELS_INSET_PT)
-    }
-}
 
 /// Position et largeur de la bulle, centrée sur le curseur
 /// et bornée dans la zone OSC (`window_w` = largeur de
@@ -71,7 +47,7 @@ pub fn bubble_geometry_at(
     fraction: f32,
     docked: bool,
 ) -> (f32, f32) {
-    bubble_geometry_osc(area_x, window_w, k, fraction, docked, 0.5)
+    bubble_geometry_osc(area_x, window_w, k, fraction, docked, 0.5, OscTools::default())
 }
 
 /// Même bulle, barre flottante déplacée façon IINA
@@ -79,7 +55,9 @@ pub fn bubble_geometry_at(
 /// centre de la barre dans la zone, borné comme l'affichage
 /// Slint (barre entière dans la zone) pour que la bulle
 /// reste centrée sur le curseur réel de la piste déplacée.
-/// Dockée : centre ignoré, barre pleine zone.
+/// Dockée : centre ignoré, barre pleine zone, et
+/// `tools` dit les outils réellement affichés pour
+/// viser la piste dessinée (barre personnalisable).
 pub fn bubble_geometry_osc(
     area_x: f32,
     window_w: f32,
@@ -87,6 +65,7 @@ pub fn bubble_geometry_osc(
     fraction: f32,
     docked: bool,
     osc_center_frac: f32,
+    tools: OscTools,
 ) -> (f32, f32) {
     let area_x = if area_x.is_finite() { area_x.max(0.0) } else { 0.0 };
     let window_w = if window_w.is_finite() { window_w.max(0.0) } else { 0.0 };
@@ -102,7 +81,7 @@ pub fn bubble_geometry_osc(
         (OSC_WIDTH_PT * k).min((window_w - 32.0).max(0.0))
     };
     let (track_x, track_w) = if docked {
-        let (offset_pt, inset_pt) = docked_track_geometry_pt(osc_w, k);
+        let (offset_pt, inset_pt) = tools.docked_track_geometry_pt(osc_w, k);
         (offset_pt * k, (osc_w - inset_pt * k).max(0.0))
     } else {
         let center_frac = if osc_center_frac.is_finite() {
@@ -285,12 +264,12 @@ mod tests {
         // de 460 × k centrée.
         let k = 1.27;
         let (x, w) = bubble_geometry(1920.0, k, 0.5, true);
-        let centre = DOCKED_TRACK_OFFSET_PT * k
-            + 0.5 * (1920.0 - DOCKED_TRACK_INSET_PT * k);
+        let centre = 194.0 * k
+            + 0.5 * (1920.0 - 480.0 * k);
         assert!(((x + w / 2.0) - centre).abs() < 0.01);
         let (x, w) = bubble_geometry(1920.0, k, 0.25, true);
-        let centre = DOCKED_TRACK_OFFSET_PT * k
-            + 0.25 * (1920.0 - DOCKED_TRACK_INSET_PT * k);
+        let centre = 194.0 * k
+            + 0.25 * (1920.0 - 480.0 * k);
         assert!(((x + w / 2.0) - centre).abs() < 0.01);
         // Aux extrêmes, bornée dans la fenêtre comme en
         // flottante, et fenêtre étroite sans largeur négative.
@@ -313,14 +292,14 @@ mod tests {
         // incluses, et reste dans la fenêtre aux extrêmes.
         let k = 1.0;
         for (osc_w, offset, inset) in [
-            (700.0, DOCKED_TRACK_OFFSET_PT, DOCKED_TRACK_INSET_PT),
-            (699.0, DOCKED_TRACK_OFFSET_PT, DOCKED_NO_VOLUME_INSET_PT),
-            (560.0, DOCKED_TRACK_OFFSET_PT, DOCKED_NO_VOLUME_INSET_PT),
-            (559.0, DOCKED_TRACK_OFFSET_PT, DOCKED_NO_TOOLS_INSET_PT),
-            (360.0, DOCKED_TRACK_OFFSET_PT, DOCKED_NO_TOOLS_INSET_PT),
-            (359.0, DOCKED_NO_LABELS_OFFSET_PT, DOCKED_NO_LABELS_INSET_PT),
-            (300.0, DOCKED_NO_LABELS_OFFSET_PT, DOCKED_NO_LABELS_INSET_PT),
-            (200.0, DOCKED_NO_LABELS_OFFSET_PT, DOCKED_NO_LABELS_INSET_PT),
+            (700.0, 194.0, 480.0),
+            (699.0, 194.0, 364.0),
+            (560.0, 194.0, 364.0),
+            (559.0, 194.0, 260.0),
+            (360.0, 194.0, 260.0),
+            (359.0, 140.0, 152.0),
+            (300.0, 140.0, 152.0),
+            (200.0, 140.0, 152.0),
         ] {
             let (x, w) = bubble_geometry(osc_w, k, 0.5, true);
             let centre = offset + 0.5 * (osc_w - inset).max(0.0);
@@ -338,23 +317,46 @@ mod tests {
         // Cohérence des constantes : groupes + marges +
         // écarts = retrait plein, et chaque retrait partiel
         // enlève exactement le groupe retiré + son écart.
-        assert_eq!(DOCKED_TRACK_OFFSET_PT, 12.0 + 120.0 + 8.0 + 46.0 + 8.0);
+        assert_eq!(194.0, 12.0 + 120.0 + 8.0 + 46.0 + 8.0);
         assert_eq!(
-            DOCKED_TRACK_INSET_PT - DOCKED_TRACK_OFFSET_PT,
+            480.0 - 194.0,
             8.0 + 46.0 + 8.0 + 108.0 + 8.0 + 96.0 + 12.0
         );
         assert_eq!(
-            DOCKED_TRACK_INSET_PT - DOCKED_NO_VOLUME_INSET_PT,
+            480.0 - 364.0,
             108.0 + 8.0
         );
         assert_eq!(
-            DOCKED_NO_VOLUME_INSET_PT - DOCKED_NO_TOOLS_INSET_PT,
+            364.0 - 260.0,
             96.0 + 8.0
         );
         // Sans étiquettes : piste après le transport
         // (12 + 120 + 8), retrait = décalage + marge droite.
-        assert_eq!(DOCKED_NO_LABELS_OFFSET_PT, 12.0 + 120.0 + 8.0);
-        assert_eq!(DOCKED_NO_LABELS_INSET_PT, DOCKED_NO_LABELS_OFFSET_PT + 12.0);
+        assert_eq!(140.0, 12.0 + 120.0 + 8.0);
+        assert_eq!(152.0, 140.0 + 12.0);
+    }
+
+    #[test]
+    fn bulle_dockee_suit_outils_personnalises() {
+        // Barre personnalisée : la bulle vise la piste
+        // réellement dessinée, pas l'historique 4 outils.
+        // Aucun outil à 620 : volume présent (seuil 596),
+        // piste 194..620−376 ; un outil à 620 : volume
+        // retiré (seuil 628), outils présents (488),
+        // piste 194..620−292. Centre exact aux deux cas.
+        let aucun = OscTools::from_options([Some(false); 4]);
+        let (x, w) = bubble_geometry_osc(
+            0.0, 620.0, 1.0, 0.5, true, 0.5, aucun);
+        assert!(((x + w / 2.0) - (194.0 + 0.5 * (620.0 - 376.0))).abs() < 0.01);
+        let un = OscTools::from_options(
+            [Some(true), Some(false), Some(false), Some(false)]);
+        let (x, w) = bubble_geometry_osc(
+            0.0, 620.0, 1.0, 0.5, true, 0.5, un);
+        assert!(((x + w / 2.0) - (194.0 + 0.5 * (620.0 - 292.0))).abs() < 0.01);
+        // Flottante : les outils ne changent pas la piste.
+        assert_eq!(
+            bubble_geometry_osc(0.0, 1920.0, 1.0, 0.5, false, 0.5, aucun),
+            bubble_geometry(1920.0, 1.0, 0.5, false));
     }
 
     #[test]
@@ -382,19 +384,19 @@ mod tests {
         // la bulle se décale du même montant que la piste,
         // centre 50 % = géométrie historique exacte.
         let (x0, w0) = bubble_geometry(1920.0, 1.0, 0.5, false);
-        assert_eq!(bubble_geometry_osc(0.0, 1920.0, 1.0, 0.5, false, 0.5), (x0, w0));
-        let (x, w) = bubble_geometry_osc(0.0, 1920.0, 1.0, 0.5, false, 0.75);
+        assert_eq!(bubble_geometry_osc(0.0, 1920.0, 1.0, 0.5, false, 0.5, OscTools::default()), (x0, w0));
+        let (x, w) = bubble_geometry_osc(0.0, 1920.0, 1.0, 0.5, false, 0.75, OscTools::default());
         assert!((x - (x0 + 480.0)).abs() < 0.01, "{x} vs {}", x0 + 480.0);
         assert_eq!(w, w0);
         // Centre aberrant ou hors zone : borné comme
         // l'affichage, bulle toujours dans la zone.
         for center in [f32::NAN, -3.0, 4.0] {
-            let (x, w) = bubble_geometry_osc(0.0, 1920.0, 1.0, 0.5, false, center);
+            let (x, w) = bubble_geometry_osc(0.0, 1920.0, 1.0, 0.5, false, center, OscTools::default());
             assert!(x >= BUBBLE_EDGE_MARGIN && x + w <= 1920.0 - BUBBLE_EDGE_MARGIN + 0.01);
         }
         // Dockée : centre ignoré.
         assert_eq!(
-            bubble_geometry_osc(0.0, 1920.0, 1.0, 0.5, true, 0.9),
+            bubble_geometry_osc(0.0, 1920.0, 1.0, 0.5, true, 0.9, OscTools::default()),
             bubble_geometry(1920.0, 1.0, 0.5, true));
     }
 

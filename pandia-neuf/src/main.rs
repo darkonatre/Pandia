@@ -4572,7 +4572,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     // premier set_* / appel libmpv (anti-réentrance).
     let (animations, theme, show_title, osc_pos, hide_cursor, lang_en,
          sidebar_w, sidebar_settings_left, sidebar_playlist_left,
-         edge_to_edge, compact_interface, glass,
+         edge_to_edge, compact_interface, glass, osc_tools,
          history_group_folder,
          osc_delay, osc_center, osc_bottom, sc_specs, props, log, osd_text_size) = {
         let pr = prefs.borrow();
@@ -4598,6 +4598,11 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
              sidebar: pref_bool(
                  &pr,"interface.glass_sidebar",true),
          },
+         // Barre d'outils OSC personnalisable : modèle
+         // pur, absent/illisible = outil affiché.
+         pandia_neuf::layout::OscTools::from_options(
+             pandia_neuf::layout::OSC_TOOL_PREF_IDS.map(
+                 |id| pr.field(id).and_then(|f| f.as_bool()))),
          pref_choice(&pr,"interface.history_grouping")==1,
          (pref_num(&pr,"interface.osc_hide_delay",3.0)*1000.0) as u64,
          pref_num(&pr,"interface.osc_center_x",50.0) as f32 / 100.0,
@@ -4651,6 +4656,13 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     app.set_glass_osc(glass.osc);
     app.set_glass_osd(glass.osd);
     app.set_glass_sidebar(glass.sidebar);
+    // Outils OSC publiés à chaque application des
+    // préférences : basculer un interrupteur dans
+    // Réglages met la barre à jour sans relance.
+    app.set_osc_tool_pip(osc_tools.pip);
+    app.set_osc_tool_playlist(osc_tools.playlist);
+    app.set_osc_tool_quick_settings(osc_tools.quick_settings);
+    app.set_osc_tool_fullscreen(osc_tools.fullscreen);
     app.set_history_group_folder(history_group_folder);
     app.set_osd_text_size(osd_text_size);
     osc_delay_ms.set(osc_delay);
@@ -8156,6 +8168,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // 1/2 dockées, le reste flottant.
                             matches!(app.get_osc_position(), 1 | 2),
                             app.get_osc_center_frac(),
+                            // Même barre d'outils que
+                            // l'écran : la bulle dockée vise
+                            // la piste réellement dessinée.
+                            pandia_neuf::layout::OscTools {
+                                pip: app.get_osc_tool_pip(),
+                                playlist: app.get_osc_tool_playlist(),
+                                quick_settings:
+                                    app.get_osc_tool_quick_settings(),
+                                fullscreen: app.get_osc_tool_fullscreen(),
+                            },
                         );
                     // Anti-flood : micro-mouvements sans changement
                     // visible ne réécrivent pas les propriétés UI.

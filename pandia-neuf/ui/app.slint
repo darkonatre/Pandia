@@ -406,6 +406,10 @@ component OsdActionButton inherits Rectangle {
 // du flux existant côté Rust.
 component UpdateBanner inherits Rectangle {
     in property <string> version;
+    // Extrait des notes de version du paquet (deux
+    // puces au maximum, assainies côté Rust), vide pour
+    // un ancien paquet sans notes.
+    in property <string> notes: "";
     in property <bool> lang-en: false;
     in property <int> focused-index: -1;
     in property <bool> enabled: true;
@@ -416,7 +420,8 @@ component UpdateBanner inherits Rectangle {
     accessible-label: (root.lang-en
         ? "Pandia update " : "Mise à jour Pandia ")
         + root.version
-        + (root.lang-en ? " available" : " disponible");
+        + (root.lang-en ? " available" : " disponible")
+        + (root.notes != "" ? ". " + root.notes : "");
     accessible-live-region: polite;
     border-radius: 12px * root.k;
     background: Palette.surface-2;
@@ -452,13 +457,20 @@ component UpdateBanner inherits Rectangle {
                 font-size: 13px * root.k; font-weight: 700;
                 color: Palette.text; overflow: elide;
             }
+            if root.notes != "": Text {
+                accessible-role: none;
+                text: root.notes;
+                font-size: 12px * root.k;
+                color: Palette.text-secondary; overflow: elide;
+            }
             HorizontalLayout {
                 spacing: 8px * root.k;
                 OsdActionButton {
                     text: root.lang-en ? "Install…" : "Installer…";
-                    accessible-text: root.lang-en
+                    accessible-text: (root.lang-en
                         ? "Install the Pandia update"
-                        : "Installer la mise à jour Pandia";
+                        : "Installer la mise à jour Pandia")
+                        + (root.notes != "" ? ". " + root.notes : "");
                     focused: root.focused-index == 0;
                     enabled: root.enabled;
                     k: root.k; controls-dur: root.controls-dur;
@@ -544,6 +556,7 @@ export component App inherits Window {
     // éphémère ; le flux d'installation confirmé existant
     // reste seul maître de l'application du paquet.
     in-out property <string> update-banner-version: "";
+    in-out property <string> update-banner-notes: "";
     in-out property <int> update-banner-focus: -1;
     property <bool> update-banner-wanted:
         root.update-banner-version != "";
@@ -562,10 +575,13 @@ export component App inherits Window {
         }
     }
     property <string> update-banner-version-shown: "";
+    property <string> update-banner-notes-shown: "";
     changed update-banner-version => {
         if (root.update-banner-version != "") {
             root.update-banner-version-shown =
                 root.update-banner-version;
+            root.update-banner-notes-shown =
+                root.update-banner-notes;
         } else {
             root.update-banner-focus = -1;
         }
@@ -1034,7 +1050,7 @@ export component App inherits Window {
             ? root.osc-top-y + root.osc-dock-h + 10px * root.k
             : 48px * root.k)
         + (root.update-banner-wanted && root.has-media
-            ? 88px * root.k : 0px);
+            ? 104px * root.k : 0px);
     property <bool> url-shown: false;
     property <bool> delete-shown: false;
     property <bool> resume-wanted: root.resume-label != "";
@@ -1052,13 +1068,14 @@ export component App inherits Window {
             && !root.url-open ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         width: min(parent.width - 32px * root.k, 560px * root.k);
-        height: 76px * root.k;
+        height: 92px * root.k;
         x: (parent.width - self.width) / 2;
         y: root.music-mode || root.mini-mode ? 8px * root.k
             : root.osc-position == 2
                 ? root.osc-top-y + root.osc-dock-h + 10px * root.k
                 : 76px * root.k;
         version: root.update-banner-version-shown;
+        notes: root.update-banner-notes-shown;
         lang-en: root.lang-en;
         focused-index: root.update-banner-focus;
         enabled: root.update-banner-visible && root.has-media
@@ -2045,12 +2062,13 @@ export component App inherits Window {
             UpdateBanner {
                 visible: root.update-banner-shown && !root.has-media;
                 height: root.update-banner-wanted && !root.has-media
-                    ? 76px : 0px;
+                    ? 92px : 0px;
                 opacity: root.update-banner-wanted && !root.has-media
                     ? 1 : 0;
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
                 animate opacity { duration: root.fade-dur; easing: ease-in-out; }
                 version: root.update-banner-version-shown;
+        notes: root.update-banner-notes-shown;
                 lang-en: root.lang-en;
                 focused-index: root.update-banner-focus;
                 enabled: root.update-banner-wanted && !root.has-media
@@ -2523,7 +2541,7 @@ export component App inherits Window {
             x: parent.width - 108px * root.k;
             width: 60px * root.k;
             text: root.speed-shown;
-            font-size: 11px * root.k;
+            font-size: 12px * root.k;
             color: Palette.text-secondary;
             horizontal-alignment: right;
             vertical-alignment: center;
@@ -2790,7 +2808,7 @@ export component App inherits Window {
             opacity: root.music-mode && !root.music-controls-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             text: root.music-subtitle;
-            font-size: 11px * root.k; color: Palette.text-secondary;
+            font-size: 12px * root.k; color: Palette.text-secondary;
             horizontal-alignment: center; vertical-alignment: center;
             overflow: elide;
         }
@@ -2939,7 +2957,7 @@ export component App inherits Window {
             opacity: root.osc-labels-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             text: root.pos-label;
-            font-size: 11px * root.k;
+            font-size: 12px * root.k;
             font-family: "Consolas, DejaVu Sans Mono, monospace";
             color: Palette.text-secondary;
             vertical-alignment: center;
@@ -3094,7 +3112,7 @@ export component App inherits Window {
                 width: parent.width;
                 height: parent.height;
                 text: root.dur-label;
-                font-size: 11px * root.k;
+                font-size: 12px * root.k;
                 font-family: "Consolas, DejaVu Sans Mono, monospace";
                 color: dur-touch.has-hover ? Palette.text : Palette.text-secondary;
                 vertical-alignment: center;
@@ -3239,7 +3257,7 @@ export component App inherits Window {
                 x: 132px * root.k; width: 44px * root.k;
                 height: parent.height;
                 text: root.volume + " %";
-                font-size: 11px * root.k;
+                font-size: 12px * root.k;
                 font-family: "Consolas, DejaVu Sans Mono, monospace";
                 color: Palette.text;
                 horizontal-alignment: center;
@@ -3411,7 +3429,7 @@ export component App inherits Window {
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 text: root.chapter-shown;
-                font-size: 11px * root.k;
+                font-size: 12px * root.k;
                 color: Palette.text-soft;
                 horizontal-alignment: center;
                 overflow: elide;

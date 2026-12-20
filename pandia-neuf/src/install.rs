@@ -2616,7 +2616,7 @@ mod tests {
         let package = include_str!("../packaging/package.ps1");
         for attendu in ["PandiaNeuf.exe", "libmpv-2.dll", "install.ps1",
                         "uninstall.ps1", "update.ps1", "LICENCES.txt",
-                        "panda.ico.b64.txt", "SHA256SUMS.txt",
+                        "panda.ico.b64.txt", "SHA256SUMS.txt", "NOTES-VERSION.txt",
                         "VERSION.txt", "Get-FileHash", "Dry-run"] {
             assert!(package.contains(attendu), "package.ps1 sans {attendu}");
         }
@@ -2646,6 +2646,19 @@ mod tests {
                 "install valide le contenu du marqueur");
         assert!(update.contains("portable.txt invalide"),
                 "update valide le contenu du marqueur");
+        // Notes de version : produites et empreintées par
+        // package.ps1, autorisées et exigées dans les
+        // sommes si présentes par install/update, jamais
+        // copiées dans l'installation.
+        for (script, contenu) in [("install.ps1", install), ("update.ps1", update)] {
+            assert!(contenu.contains("NOTES-VERSION.txt"),
+                    "{script} connait NOTES-VERSION.txt");
+            assert!(contenu.contains("NOTES-VERSION.txt present dans le paquet mais absent de SHA256SUMS.txt")
+                    || contenu.contains("'NOTES-VERSION.txt'"),
+                    "{script} exige les notes dans les sommes si presentes");
+        }
+        assert!(!install.contains("Dest = 'NOTES-VERSION.txt'"),
+                "install ne copie jamais les notes du paquet");
         let copy_names = update.split("$CopyNames").nth(1).unwrap()
             .split(')').next().unwrap();
         assert!(!copy_names.contains("portable.txt"),

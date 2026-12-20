@@ -9,7 +9,7 @@
       sortie NOUVEAU ou vide (jamais d'ecrasement, jamais de
       suppression) : PandiaNeuf.exe, libmpv-2.dll, install.ps1,
       uninstall.ps1, update.ps1, LICENCES.txt, NOTICES-TIERS.txt,
-      panda.ico.b64.txt,
+      NOTES-VERSION.txt, panda.ico.b64.txt,
       README.md.
     - Ecrit VERSION.txt et SHA256SUMS.txt (empreintes de chaque
       fichier du paquet, sauf SHA256SUMS.txt lui-meme).
@@ -74,6 +74,7 @@ $Files = @(
     @{ Source = (Join-Path $ScriptDir 'update.ps1');    Dest = 'update.ps1' },
     @{ Source = (Join-Path $ScriptDir 'LICENCES.txt');  Dest = 'LICENCES.txt' },
     @{ Source = (Join-Path $ScriptDir 'NOTICES-TIERS.txt'); Dest = 'NOTICES-TIERS.txt' },
+    @{ Source = (Join-Path $ScriptDir 'NOTES-VERSION.txt'); Dest = 'NOTES-VERSION.txt' },
     @{ Source = (Join-Path $ScriptDir 'panda.ico.b64.txt'); Dest = 'panda.ico.b64.txt' },
     @{ Source = (Join-Path $ScriptDir 'README.md');     Dest = 'README.md' }
 )
@@ -136,6 +137,16 @@ function Assert-ExeVersionMatches([string]$Exe, [string]$ExpectedVersion) {
 }
 
 Assert-ExeVersionMatches $ExePath $Version
+# Notes de version : en-tete exacte de la version du paquet,
+# sinon le bandeau refuserait de les montrer ; paquet refuse
+# des l'assemblage plutot que notes muettes.
+$notesFirst = Get-Content -LiteralPath (Join-Path $ScriptDir 'NOTES-VERSION.txt') -TotalCount 1
+if (-not $notesFirst -or $notesFirst.Trim() -cne "PandiaNeuf $Version") {
+    throw "NOTES-VERSION.txt : premiere ligne 'PandiaNeuf $Version' attendue, trouvee '$notesFirst'. Paquet refuse, rien modifie."
+}
+if ((Get-Item -LiteralPath (Join-Path $ScriptDir 'NOTES-VERSION.txt')).Length -gt 8192) {
+    throw 'NOTES-VERSION.txt trop gros (8192 octets maximum) : paquet refuse, rien modifie.'
+}
 # L'icone versionnee en base64 doit decoder en vrai ICO des
 # l'assemblage : un paquet aux empreintes concordantes mais a
 # l'icone corrompue ne doit jamais etre produit.

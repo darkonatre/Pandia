@@ -921,8 +921,37 @@ fn present_package_files(dir: &std::path::Path) -> Vec<&'static str> {
         .collect()
 }
 
+/// Notes de version d'un paquet, lues bornées et sans
+/// lien comme VERSION.txt ; absentes ou invalides =
+/// aucune note, jamais un refus du paquet (anciens
+/// paquets sans le fichier restent proposables).
+fn read_package_notes(
+    dir: &std::path::Path,
+    candidate: &pandia_neuf::install::Version,
+) -> Vec<String> {
+    use pandia_neuf::update_trigger as ut;
+    let path = dir.join(ut::RELEASE_NOTES_FILE);
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return Vec::new();
+    };
+    if !meta.is_file()
+        || meta.file_type().is_symlink()
+        || meta.len() == 0
+        || meta.len() > ut::MAX_RELEASE_NOTES_BYTES
+    {
+        return Vec::new();
+    }
+    std::fs::read_to_string(&path)
+        .map(|text| ut::parse_release_notes(&text, candidate))
+        .unwrap_or_default()
+}
+
 enum WatchedUpdate {
-    Found(std::path::PathBuf, pandia_neuf::install::Version),
+    Found(
+        std::path::PathBuf,
+        pandia_neuf::install::Version,
+        Vec<String>,
+    ),
     None,
     Invalid(String),
 }
@@ -1013,7 +1042,9 @@ fn scan_watched_update(
         .collect();
     match ut::choose_best_package(current, borrowed) {
         Some((dir, version)) => {
-            WatchedUpdate::Found(std::path::PathBuf::from(dir), version)
+            let dir = std::path::PathBuf::from(dir);
+            let notes = read_package_notes(&dir, &version);
+            WatchedUpdate::Found(dir, version, notes)
         }
         None => WatchedUpdate::None,
     }
@@ -1059,7 +1090,7 @@ fn check_local_update(app: &App, update_folder: &str) {
     // choix manuel comme avant, raison dite si le dossier
     // surveillé est inutilisable ou sans nouveauté.
     let chosen = match scan_watched_update(update_folder, &current, &local_app_data) {
-        WatchedUpdate::Found(package, _) => package,
+        WatchedUpdate::Found(package, _, _) => package,
         watched => {
             if !update_folder.trim().is_empty() {
                 let reason = match watched {
@@ -1116,12 +1147,26 @@ fn check_local_update(app: &App, update_folder: &str) {
             return;
         }
     };
+    let notes = read_package_notes(&package, &candidate);
+    let notes_block = if notes.is_empty() {
+        "Aucune note fournie pour ce paquet.\n\n".to_string()
+    } else {
+        format!(
+            "Notes fournies par le paquet (origine non vérifiée) :\n{}\n\n",
+            notes
+                .iter()
+                .map(|note| format!("- {note}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    };
     let confirmed = rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Info)
         .set_title("Mise à jour de Pandia")
         .set_description(format!(
             "Paquet {candidate} trouvé (Pandia actuel : {current}).\n\
              Dossier du paquet : {}\n\n\
+             {notes_block}\
              Pandia va se fermer, appliquer la mise à jour avec sauvegarde \
              et retour arrière automatique en cas d'échec, puis se rouvrir.\n\
              L'intégrité du paquet est vérifiée par empreinte SHA256 \
@@ -6234,10 +6279,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let notice = match scan_watched_update(
                         &update_folder, &current, &local_app_data,
                     ) {
-                        WatchedUpdate::Found(_, candidate) => {
+                        WatchedUpdate::Found(_, candidate, notes) => {
                             if pandia_neuf::update_trigger::should_offer_update(
                                 &candidate, &ignored_update,
                             ) {
+                                app.set_update_banner_notes(
+                                    pandia_neuf::update_trigger::release_notes_excerpt(
+                                        &notes,
+                                    )
+                                    .into(),
+                                );
                                 app.set_update_banner_version(
                                     candidate.to_string().into());
                             }
@@ -17860,6 +17911,7 @@ mod tests {
             "is_network_path(folder, drive_is_remote)",
             "MAX_WATCHED_PACKAGES",
             "MAX_VERSION_BYTES",
+            "read_package_notes(", "parse_release_notes", "set_update_banner_notes(",
         ] {
             assert!(main.contains(requis),
                     "branchement mise à jour démarrage absent : {requis}");

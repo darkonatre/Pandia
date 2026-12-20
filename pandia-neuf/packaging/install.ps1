@@ -1369,7 +1369,7 @@ if (Test-Path -LiteralPath $sumsPath -PathType Leaf) {
     $allowedNames = @('PandiaNeuf.exe', 'libmpv-2.dll', 'install.ps1',
         'uninstall.ps1', 'update.ps1', 'LICENCES.txt', 'NOTICES-TIERS.txt',
         'panda.ico.b64.txt', 'panda.ico', 'panda.png',
-        'README.md', 'VERSION.txt', 'portable.txt')
+        'README.md', 'VERSION.txt', 'NOTES-VERSION.txt', 'portable.txt')
     $seenNames = @{}
     foreach ($rawLine in (Get-Content -LiteralPath $sumsPath)) {
         # Tolere CRLF/LF et espaces de fin (fichier passe par un
@@ -1467,6 +1467,10 @@ if ($versionFile) {
     }
     if (-not $sumsByName.ContainsKey($NoticesName)) {
         throw "Paquet incomplet : $NoticesName absent de SHA256SUMS.txt, notices tierces obligatoires. Rien modifie."
+    }
+    if ((Test-Path -LiteralPath (Join-Path $exeDir 'NOTES-VERSION.txt') -PathType Leaf) -and
+            -not $sumsByName.ContainsKey('NOTES-VERSION.txt')) {
+        throw 'Integrite refusee : NOTES-VERSION.txt present dans le paquet mais absent de SHA256SUMS.txt. Rien modifie.'
     }
     if ((Test-Path -LiteralPath $portableMarker -PathType Leaf) -and
             -not $sumsByName.ContainsKey('portable.txt')) {

@@ -104,6 +104,81 @@ pub fn assess_package(
 pub const MAX_WATCHED_PACKAGES: usize = 64;
 pub const MAX_VERSION_BYTES: u64 = 4096;
 
+/// Notes de version du paquet, façon Sparkle/IINA : fichier
+/// optionnel pour ne pas refuser les anciens paquets, mais
+/// toujours produit par package.ps1 et couvert par
+/// SHA256SUMS.txt. Première ligne « PandiaNeuf X.Y.Z »
+/// exactement comme VERSION.txt, puis puces « - … ».
+/// Le texte vient du paquet, donc non authentifié comme le
+/// reste : lecture bornée, en-tête de version revérifié,
+/// caractères de contrôle et marques bidi retirés, puces
+/// bornées et dédupliquées, aucun lien rendu cliquable.
+pub const RELEASE_NOTES_FILE: &str = "NOTES-VERSION.txt";
+pub const MAX_RELEASE_NOTES_BYTES: u64 = 8192;
+pub const MAX_RELEASE_NOTES: usize = 8;
+pub const MAX_RELEASE_NOTE_CHARS: usize = 160;
+
+pub fn parse_release_notes(text: &str, candidate: &Version) -> Vec<String> {
+    let mut lines = text.strip_prefix('\u{feff}').unwrap_or(text).lines();
+    let Some(header) = lines.next() else {
+        return Vec::new();
+    };
+    if parse_package_version(header) != Some(candidate.clone()) {
+        return Vec::new();
+    }
+    let mut notes: Vec<String> = Vec::new();
+    for line in lines {
+        let Some(bullet) = line.trim().strip_prefix("- ") else {
+            continue;
+        };
+        let cleaned: String = bullet
+            .chars()
+            .filter(|c| {
+                !c.is_control()
+                    && !matches!(
+                        c,
+                        '\u{200b}'..='\u{200f}'
+                            | '\u{202a}'..='\u{202e}'
+                            | '\u{2066}'..='\u{2069}'
+                            | '\u{feff}'
+                    )
+            })
+            .collect();
+        let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+        if cleaned.is_empty() {
+            continue;
+        }
+        let truncated: String = if cleaned.chars().count() > MAX_RELEASE_NOTE_CHARS {
+            let mut kept: String =
+                cleaned.chars().take(MAX_RELEASE_NOTE_CHARS - 1).collect();
+            kept.push('…');
+            kept
+        } else {
+            cleaned
+        };
+        if !notes.contains(&truncated) {
+            notes.push(truncated);
+            if notes.len() >= MAX_RELEASE_NOTES {
+                break;
+            }
+        }
+    }
+    notes
+}
+
+/// Extrait court du bandeau : deux premières puces au
+/// maximum, jointes par un point médian. Vide si aucune
+/// note valide, le bandeau garde alors sa forme d'avant.
+pub fn release_notes_excerpt(notes: &[String]) -> String {
+    if notes.is_empty() {
+        return "Aucune note fournie pour ce paquet.".to_string();
+    }
+    format!(
+        "Notes du paquet (non vérifiées) : {}",
+        notes.iter().take(2).cloned().collect::<Vec<_>>().join(" · ")
+    )
+}
+
 /// Meilleur paquet proposable d'un dossier surveillé :
 /// version stable strictement supérieure la plus haute,
 /// pièces complètes exigées pour chaque candidat (un
@@ -330,6 +405,55 @@ mod tests {
         assert_eq!(parse_banner_action("ignore"), Some(UpdateBannerAction::IgnoreVersion));
         assert_eq!(parse_banner_action(""), None);
         assert_eq!(parse_banner_action("INSTALL"), None);
+    }
+
+    #[test]
+    fn notes_de_version_bornees_et_assainies() {
+        let text = "PandiaNeuf 0.2.0\n\
+                    - Première nouveauté\u{202e} piégée\n\
+                    ligne libre ignorée\n\
+                    - Première nouveauté piégée\n\
+                    - Deuxième nouveauté\n\
+                    - \n";
+        let notes = parse_release_notes(text, &v("0.2.0"));
+        assert_eq!(
+            notes,
+            vec![
+                "Première nouveauté piégée".to_string(),
+                "Deuxième nouveauté".to_string(),
+            ]
+        );
+assert_eq!(
+            release_notes_excerpt(&notes),
+            "Notes du paquet (non vérifiées) : Première nouveauté piégée · Deuxième nouveauté"
+        );
+        assert_eq!(
+            release_notes_excerpt(&[]),
+            "Aucune note fournie pour ce paquet."
+        );
+        // En-tête d'une autre version : rien n'est montré,
+        // jamais les notes d'un autre paquet.
+        assert!(parse_release_notes(text, &v("0.3.0")).is_empty());
+        assert!(parse_release_notes("", &v("0.2.0")).is_empty());
+        // Bornes : huit puces, cent soixante caractères.
+        let mut long = String::from("PandiaNeuf 0.2.0\n");
+        for i in 0..12 {
+            long.push_str(&format!("- note {i} {}\n", "x".repeat(300)));
+        }
+        let notes = parse_release_notes(&long, &v("0.2.0"));
+        assert_eq!(notes.len(), MAX_RELEASE_NOTES);
+        assert!(notes
+            .iter()
+            .all(|n| n.chars().count() <= MAX_RELEASE_NOTE_CHARS));
+        // Le fichier versionné concorde avec la version
+        // réelle et porte de vraies puces.
+        let shipped = include_str!("../packaging/NOTES-VERSION.txt");
+        let current = Version::parse(crate::about::version()).unwrap();
+        let shipped_notes = parse_release_notes(shipped, &current);
+        assert!(shipped_notes.len() >= 5);
+        // Pas de dérive entre les notes du paquet et
+        // celles de la fenêtre À propos de cette version.
+        assert_eq!(shipped_notes[0], crate::about::content(false).notes[0]);
     }
 
     #[test]

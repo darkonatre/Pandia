@@ -73,6 +73,7 @@ pub fn content(lang_en: bool) -> AboutContent {
                 .into(),
             notes_title: format!("Release notes — {} (in progress)", version()),
             notes: vec![
+                "Package release notes in the update banner and confirmation.".into(),
                 "Actionable update banner at startup: Install, Later or Skip this version.".into(),
                 "Home recents: keyboard selection, resume progress and hover removal.".into(),
                 "Title path menu: parent folders, copy path and new window.".into(),
@@ -98,6 +99,7 @@ pub fn content(lang_en: bool) -> AboutContent {
                 .into(),
             notes_title: format!("Notes de version — {} (en construction)", version()),
             notes: vec![
+                "Notes de version du paquet dans le bandeau de mise à jour et la confirmation.".into(),
                 "Bandeau de mise à jour actionnable au démarrage : Installer, Plus tard ou Ignorer cette version.".into(),
                 "Récents de l’accueil : sélection clavier, progression de reprise et retrait au survol.".into(),
                 "Menu chemin du titre : dossiers parents, copie du chemin et nouvelle fenêtre.".into(),
@@ -336,8 +338,8 @@ mod tests {
             let mut vues = std::collections::HashSet::new();
             assert!(c.notes.iter().all(|n| vues.insert(n.clone())));
         }
-        assert!(content(false).notes[0].contains("Bandeau de mise à jour"));
-        assert!(content(true).notes[0].contains("update banner"));
+        assert!(content(false).notes[0].contains("Notes de version du paquet"));
+        assert!(content(true).notes[0].contains("release notes"));
         assert!(content(false).notes_title.contains("en construction"));
         assert!(content(true).notes_title.contains("in progress"));
         assert_ne!(content(false).notes, content(true).notes);

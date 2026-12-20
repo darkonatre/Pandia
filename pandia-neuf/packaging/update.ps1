@@ -85,7 +85,7 @@ $KnownFiles = @($ExeName, 'libmpv-2.dll', 'panda.ico', 'panda.png',
 # Fichiers pouvant figurer dans SHA256SUMS.txt d'un paquet.
 $PackageNames = @($ExeName, 'libmpv-2.dll', 'install.ps1',
     'uninstall.ps1', 'update.ps1', 'LICENCES.txt', 'NOTICES-TIERS.txt',
-    'panda.ico.b64.txt', 'README.md', 'VERSION.txt',
+    'panda.ico.b64.txt', 'README.md', 'VERSION.txt', 'NOTES-VERSION.txt',
     'portable.txt')
 # Fichiers du paquet copies dans l'installation.
 $CopyNames = @($ExeName, 'libmpv-2.dll', 'uninstall.ps1',
@@ -1341,7 +1341,7 @@ foreach ($rawLine in Get-Content -LiteralPath $sumsPath) {
     }
     $expectedHashes[$name] = $Matches[1].ToLowerInvariant()
 }
-foreach ($present in @($CopyNames + 'panda.ico.b64.txt')) {
+foreach ($present in @($CopyNames + 'panda.ico.b64.txt' + 'NOTES-VERSION.txt')) {
     if ((Test-Path -LiteralPath (Join-Path $SourceDir $present) -PathType Leaf) -and
             -not $expectedHashes.ContainsKey($present)) {
         throw "Integrite refusee : $present present dans le paquet mais absent de SHA256SUMS.txt. Rien modifie."

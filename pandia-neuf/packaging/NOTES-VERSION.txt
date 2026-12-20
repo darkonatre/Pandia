@@ -1,0 +1,9 @@
+PandiaNeuf 0.1.0
+- Notes de version du paquet dans le bandeau de mise à jour et la confirmation.
+- Bandeau de mise à jour actionnable au démarrage : Installer, Plus tard ou Ignorer cette version.
+- Récents de l’accueil : sélection clavier, progression de reprise et retrait au survol.
+- Menu chemin du titre : dossiers parents, copie du chemin et nouvelle fenêtre.
+- Fenêtres séparées Inspecteur, Journal, Réglages et Historique.
+- OSD capture actionnable : Révéler, Éditer et Supprimer.
+- Menu playlist complet : jouer ensuite, sous-titres associés et corbeille.
+- Coller des fichiers ou une adresse avec Ctrl+V, accueil compris.

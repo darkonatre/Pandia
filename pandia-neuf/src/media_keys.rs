@@ -608,10 +608,22 @@ mod win {
         // Attend la file de messages du thread. Si le
         // thread meurt avant (émetteur lâché), contrôleur
         // inerte et handle joint tout de suite.
-        match ready_rx.recv() {
+        // Attente bornée : un thread empêché de démarrer
+        // (injection AV, desktop heap) ne doit jamais
+        // geler le lancement avant app.run (fenêtre
+        // blanche du 20 déc. 2026). Timeout = contrôleur
+        // inerte journalisé, handle détaché sans join
+        // bloquant ; le thread, s'il démarre tard, boucle
+        // sans touches enregistrées et mourra au quit.
+        match ready_rx.recv_timeout(std::time::Duration::from_secs(2)) {
             Ok(thread_id) => Some(Inner { thread_id, handle: Some(handle) }),
-            Err(_) => {
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 let _ = handle.join();
+                status.lock().unwrap_or_else(|e| e.into_inner()).alive = false;
+                None
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                eprintln!("[pandia-neuf] touches média : thread muet après 2 s, contrôleur inerte");
                 status.lock().unwrap_or_else(|e| e.into_inner()).alive = false;
                 None
             }

@@ -5801,6 +5801,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             slint::LogicalSize::new(kept.w, kept.h),
         );
     }
+    startup_log("fenetres secondaires creees");
     // Publication de la fenêtre À propos : contenu
     // bilingue d'about.rs, section courante, langue et
     // animations synchronisées depuis la principale.
@@ -6148,6 +6149,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pandia_neuf::layout::WELCOME_H,
     ));
     refresh_recents(&app, &history);
+    startup_log("recents publies");
     let state = Rc::new(RefCell::new(PlayerState::new()));
     let metrics = Rc::new(RefCell::new(Metrics::new()));
     let osc_deadline = Rc::new(RefCell::new(Instant::now()));
@@ -6257,6 +6259,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (tx, rx) = std::sync::mpsc::sync_channel::<PlayerEvent>(256);
     app.set_volume(settings.volume as f32);
     apply_preferences(&app,&prefs,&player,&osc_delay_ms,&shortcuts);
+    startup_log("preferences appliquees");
     app.set_notice(engine_loading_notice(app.get_lang_en()).into());
     // Démarrage différé du moteur : la fenêtre d'accueil
     // doit apparaître dès le double-clic, avant le
@@ -6475,6 +6478,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    // Utilitaires au démarrage DIFFÉRÉS après le premier
+    // affichage (20 déc. 2026, fenêtre blanche figée chez
+    // Redouane, journal arrêté après App::new) : vérification
+    // bibliothèque (exists() séquentiel sur les récents, un
+    // chemin réseau/mappé mort peut attendre le timeout SMB
+    // par chemin), purge cache, rotation journal et scan
+    // mise à jour ne doivent jamais précéder le premier
+    // paint ni app.run. Minuterie répétée gardée vivante,
+    // drapeau one-shot, aucun arrêt/libération dans le rappel
+    // (being_activated Slint).
+    let _startup_utilities_timer = {
+        let weak = app.as_weak();
+        let prefs = prefs.clone();
+        let history = history.clone();
+        let history_path = history_path.clone();
+        let done = Rc::new(std::cell::Cell::new(false));
+        let timer = Rc::new(slint::Timer::default());
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(100),
+            move || {
+                if done.get()
+                    || !FIRST_FRAME.load(Ordering::Acquire)
+                {
+                    return;
+                }
+                done.set(true);
+                startup_log("utilitaires demarrage : debut");
+                let Some(app) = weak.upgrade() else { return };
     { // Utilitaires au démarrage + vérification bibliothèque.
         // Valeurs extraites puis emprunt relâché avant toute
         // E/S et tout appel interface (anti-réentrance).
@@ -6488,7 +6520,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
              pref_text(&pr,"general.ignored_update_version"))
         };
         if clear_cache {
-            let _=std::fs::remove_dir_all(Settings::data_dir().join("cache"));
+            // Renommer d'abord (instantané), supprimer sur
+            // un thread : un gros cache ne gèle jamais
+            // l'interface. Échec de renommage = cache laissé
+            // tel quel, jamais de suppression synchrone.
+            let cache = Settings::data_dir().join("cache");
+            let trash = Settings::data_dir().join(format!(
+                "cache-a-supprimer-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)));
+            if std::fs::rename(&cache, &trash).is_ok() {
+                std::thread::spawn(move || {
+                    let _ = std::fs::remove_dir_all(&trash);
+                });
+            }
         }
         let log=Settings::data_dir().join("pandia-neuf.log");
         if let Ok(meta)=std::fs::metadata(&log) {
@@ -6500,7 +6548,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let snapshot = {
                 let mut h=history.borrow_mut();
                 let before=h.recents.len();
-                h.recents.retain(|r| r.path.contains("://") || std::path::Path::new(&r.path).exists());
+                h.recents.retain(|r| r.path.contains("://")
+                    || pandia_neuf::launch::is_network_path(&r.path, drive_is_remote)
+                    || std::path::Path::new(&r.path).exists());
                 if h.recents.len()!=before { Some(h.clone()) } else { None }
             };
             if let Some(snapshot)=snapshot { let _=snapshot.save_to(&history_path); }
@@ -6560,6 +6610,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+                startup_log("utilitaires demarrage : fin");
+            },
+        );
+        timer
+    };
+    startup_log("utilitaires differes armes");
     let _timer = {
         let weak = app.as_weak();
         let state = state.clone();
@@ -17357,9 +17413,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // stop rend les suivantes inertes).
     let (media_key_tx, media_key_rx) =
         std::sync::mpsc::sync_channel::<pandia_neuf::media_keys::MediaKey>(16);
+    startup_log("touches media : debut");
     let media_keys = Rc::new(RefCell::new(
         pandia_neuf::media_keys::MediaKeys::start(media_key_tx),
     ));
+    startup_log("touches media : fin");
     // Now Playing Windows SMTC (smtc.rs) : overlay
     // système titre/artiste/état/position et boutons
     // routés vers les mêmes actions. SMTC actif, les
@@ -17686,12 +17744,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         timer
     };
 
+    startup_log("avant app.run");
     eprintln!(
         "[pandia-neuf] fenêtre prête en {:?} (données : {})",
         boot.elapsed(),
         settings_path.display()
     );
-    startup_log("avant app.run");
     let run_result = app.run();
     startup_log("app.run termine");
     // Touches média libérées en premier, même si la
@@ -17937,6 +17995,40 @@ mod tests {
             + frame;
         let run = main.find("let run_result = app.run();").expect("app.run");
         assert!(creation < run, "moteur lancé hors notificateur de rendu");
+    }
+
+    #[test]
+    fn utilitaires_demarrage_differes_apres_premier_frame() {
+        // Fenêtre blanche figée du 20 déc. 2026 : journal
+        // arrêté après App::new, avant app.run. Le bloc
+        // utilitaires (exists() séquentiel sur les récents,
+        // purge cache, scan mise à jour) ne doit plus
+        // précéder le premier affichage, et un chemin
+        // réseau n'est jamais testé ni élagué au démarrage.
+        let main = include_str!("main.rs");
+        for requis in [
+            "_startup_utilities_timer",
+            "utilitaires demarrage : debut",
+            "fenetres secondaires creees",
+            "recents publies",
+            "preferences appliquees",
+            "touches media : debut",
+        ] {
+            assert!(main.contains(requis), "garde démarrage disparue : {requis}");
+        }
+        let timer = main.find("_startup_utilities_timer")
+            .expect("minuterie utilitaires");
+        let verify = main.find("verify_library {")
+            .expect("vérification bibliothèque");
+        assert!(timer < verify, "utilitaires revenus avant le premier frame");
+        assert!(
+            main.contains(concat!(
+                "is_network_path(&r.path, drive_is_remote)",
+                "\n                    || std::path::Path::new(&r.path).exists()")),
+            "exists() réseau revenu au démarrage");
+        let media = include_str!("media_keys.rs");
+        assert!(media.contains("recv_timeout"),
+            "attente touches média redevenue non bornée");
     }
 
     #[test]

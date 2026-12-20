@@ -6527,8 +6527,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let title_target_timer = title_target.clone();
         let screenshot_timer_state = screenshot_state.clone();
         let engine_rx_timer = engine_rx.clone();
-        let osc_delay_timer = osc_delay_ms.clone();
-        let shortcuts_timer = shortcuts.clone();
         let event_tx_timer = tx.clone();
         // Dernier état périphériques audio notifié par
         // libmpv (propriétés observées) : liste parsée et
@@ -6700,9 +6698,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 app.get_volume() as f64);
                             *player_timer.borrow_mut() = Some(m);
                             ENGINE_LOADING.store(false, Ordering::Release);
-                            apply_preferences(
-                                &app, &prefs_timer, &player_timer,
-                                &osc_delay_timer, &shortcuts_timer);
+                            // Options moteur seulement :
+                            // l'interface a déjà reçu les
+                            // préférences au lancement, les
+                            // réappliquer entières dans un
+                            // rappel de minuterie perturbe
+                            // les minuteries Slint internes
+                            // (crash invalid key prouvé chez
+                            // Redouane le 20 déc. 2026).
+                            {
+                                let (props, log) = {
+                                    let pr = prefs_timer.borrow();
+                                    let log = if pref_bool(
+                                        &pr, "advanced.logging", false)
+                                    {
+                                        Settings::data_dir()
+                                            .join("pandia-neuf.log")
+                                            .to_string_lossy()
+                                            .into_owned()
+                                    } else {
+                                        String::new()
+                                    };
+                                    (pr.mpv_properties(), log)
+                                };
+                                if let Some(m) =
+                                    player_timer.borrow().as_ref()
+                                {
+                                    for (k, v) in props {
+                                        m.set_string(&k, &v);
+                                    }
+                                    m.set_string("log-file", &log);
+                                }
+                            }
                             if app.get_notice().as_str()
                                 == engine_loading_notice(app.get_lang_en())
                                 || app.get_notice().as_str()

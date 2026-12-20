@@ -40,6 +40,7 @@ pub mod layout;
 pub mod metrics;
 pub mod mpv;
 pub mod settings;
+pub mod settings_window;
 pub mod state;
 pub mod theme;
 pub mod tracks;

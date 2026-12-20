@@ -1270,3 +1270,20 @@ lecture :
   sidebars/réglages 80,25, total ≈ 80,6, annoncé
   **≈ 80 %**. Distribuable suivi séparément : environ
   69 %, inchangé (morceau ressemblance).
+- 20 déc. 2026, fenêtre Réglages séparée locale
+  (600×480 cahier §7 remplaçant le panneau latéral
+  11 onglets : navigation gauche tiers, recherche
+  toutes pages accents pliés par identifiant stable,
+  cartes par section, interrupteurs, géométrie gardée,
+  Échap recherche puis fermeture, modale texte propre ;
+  glyphes Windows, parcours Tab complet et preuve
+  écran restent) : **≈ 81 %**. Recalcul sans gonfler,
+  catégories précédentes (visuel 72, menus 89,
+  fonctions 95,375, animations 85, sidebars/réglages
+  80,25, musique/mini 75, lancement 58 ; total
+  ≈ 80,6) : gains pleins estimés visuel +2 et
+  sidebars/réglages +6, non prouvé PC comptés à
+  moitié, soit visuel 73 et sidebars/réglages 83,25,
+  total ≈ 81,3, annoncé **≈ 81 %**. Distribuable
+  suivi séparément : environ 69 %, inchangé
+  (morceau ressemblance).

@@ -105,9 +105,10 @@ mod tests {
     fn osd_live_unique_et_erreurs_modales_live() {
         let ui = ui();
         // Une seule copie OSD annoncée (les copies accueil /
-        // modale sont en none), plus l'erreur rognage et
-        // l'erreur delogo : trois régions live au total.
-        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 3,
+        // modale sont en none), plus l'erreur rognage,
+        // l'erreur delogo et la notice de la fenêtre
+        // Réglages séparée : quatre régions live au total.
+        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 4,
                    "régions live dupliquées ou perdues");
         assert!(ui.contains("accessible-label: root.notice;"),
                 "OSD live doit lire la notice courante, pas le texte de fondu");
@@ -136,9 +137,8 @@ mod tests {
             "checkable: it.checked.is_some(),",
             "has_submenu: !it.submenu.is_empty(),",
             "fn panel_row(",
-            "fn panel_header(",
             "SettingKind::Bool",
-            "f.scope.reason()",
+            "field.scope.reason()",
             "app.set_pos_secs(pos_secs);",
             "app.set_dur_secs(dur_secs);",
             "app.on_sidebar_set_width(move |width| {",

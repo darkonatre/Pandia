@@ -186,11 +186,12 @@ mod tests {
         // Régression vécue chez Redouane 18 déc. : ../assets/panda.png
         // existait en local Muse, jamais poussé, compilation cassée
         // chez lui. Le panda détouré vit dans rust/assets du dépôt.
-        // Sept usages : accueil, audio/musique, inspecteur,
+        // Huit usages : accueil, audio/musique, inspecteur,
         // carte À propos, titre du menu contextuel, fenêtre
-        // historique, barre de titre fine — même image.
+        // historique, barre de titre fine, fenêtre Réglages
+        // — même image.
         assert!(!UI.contains("../assets/panda.png"));
-        assert_eq!(UI.matches("../../rust/assets/panda_transparent.png").count(), 7);
+        assert_eq!(UI.matches("../../rust/assets/panda_transparent.png").count(), 8);
     }
 
     #[test]
@@ -224,7 +225,7 @@ mod tests {
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 10, "durées UI : {named:?}"); // + titre musique 6 s, glisser hauteur liste, fenêtre historique
+        assert_eq!(named.len(), 11, "durées UI : {named:?}"); // + titre musique 6 s, glisser hauteur liste, fenêtres historique et Réglages
         // Aucun `animate` en durée littérale : tous passent par
         // une propriété *-dur coupable. Exceptions 0 ms : l'OSD
         // asymétrique relevé (entrée immédiate, sortie 500 ms

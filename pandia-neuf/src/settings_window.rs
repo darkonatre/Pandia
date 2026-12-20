@@ -1,0 +1,447 @@
+//! Fenêtre Réglages séparée façon IINA (cahier §7) :
+//! modèle pur de recherche toutes pages et géométrie
+//! gardée. La fenêtre Slint ne fait qu'afficher les
+//! lignes calculées ici et renvoyer les gestes ; chaque
+//! ligne de champ porte son identifiant stable, donc un
+//! résultat de recherche édite toujours le bon champ,
+//! jamais un indice de page devenu périmé.
+
+use std::path::{Path, PathBuf};
+
+use crate::panels::{fold_text, Preferences, SettingKind};
+
+/// Dimensions du cahier IINA §7 : fenêtre 600×480,
+/// navigation gauche environ un tiers. Minimum Pandia
+/// assez large pour garder navigation + contenu lisibles.
+pub const SETTINGS_WINDOW_W: f32 = 600.0;
+pub const SETTINGS_WINDOW_H: f32 = 480.0;
+pub const SETTINGS_WINDOW_MIN_W: f32 = 480.0;
+pub const SETTINGS_WINDOW_MIN_H: f32 = 360.0;
+
+/// Une ligne affichée dans la fenêtre Réglages : en-tête
+/// de section (`field_id` absent) ou champ réel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsDisplayRow {
+    pub header: Option<String>,
+    pub field_id: Option<String>,
+    pub page_index: usize,
+    pub page_title: String,
+    pub section_title: String,
+}
+
+impl SettingsDisplayRow {
+    fn header(
+        label: String,
+        page_index: usize,
+        page_title: &str,
+        section_title: &str,
+    ) -> Self {
+        Self {
+            header: Some(label),
+            field_id: None,
+            page_index,
+            page_title: page_title.to_string(),
+            section_title: section_title.to_string(),
+        }
+    }
+
+    fn field(
+        field_id: &str,
+        page_index: usize,
+        page_title: &str,
+        section_title: &str,
+    ) -> Self {
+        Self {
+            header: None,
+            field_id: Some(field_id.to_string()),
+            page_index,
+            page_title: page_title.to_string(),
+            section_title: section_title.to_string(),
+        }
+    }
+}
+
+/// Recherche Réglages façon IINA : tous les mots exigés,
+/// casse et accents pliés par la table partagée du tri
+/// naturel/recherche historique. Le texte cherché couvre
+/// page, section, libellé, aide, choix proposés et
+/// identifiant stable ; jamais la valeur texte saisie par
+/// l'utilisateur (un chemin privé ne doit pas devenir un
+/// critère ni fuiter dans un résultat).
+fn field_matches(
+    page_title: &str,
+    section_title: &str,
+    field: &crate::panels::SettingField,
+    words: &[String],
+) -> bool {
+    if words.is_empty() {
+        return true;
+    }
+    let mut haystack = format!(
+        "{} {} {} {} {}",
+        page_title,
+        section_title,
+        field.label,
+        field.help.unwrap_or_default(),
+        field.id.replace(['.', '_'], " "),
+    );
+    if let SettingKind::Choice(options) = &field.kind {
+        for option in *options {
+            haystack.push(' ');
+            haystack.push_str(option);
+        }
+    }
+    if let Some(reason) = field.scope.reason() {
+        haystack.push(' ');
+        haystack.push_str(reason);
+    }
+    let haystack = fold_text(&haystack);
+    words.iter().all(|word| haystack.contains(word))
+}
+
+/// Lignes de la fenêtre Réglages.
+///
+/// Sans recherche : la page choisie seule, sections dans
+/// l'ordre du modèle. Avec recherche : toutes les pages,
+/// en-tête « Page · Section » seulement quand un champ du
+/// groupe correspond, ordre IINA conservé. Aucun résultat
+/// = liste vide, l'interface dit honnêtement qu'aucun
+/// réglage ne correspond.
+pub fn settings_display_rows(
+    prefs: &Preferences,
+    selected_page: usize,
+    query: &str,
+) -> Vec<SettingsDisplayRow> {
+    let words: Vec<String> = fold_text(query)
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    let mut rows = Vec::new();
+    if words.is_empty() {
+        let Some(page_index) = (!prefs.pages.is_empty())
+            .then(|| selected_page.min(prefs.pages.len() - 1))
+        else {
+            return rows;
+        };
+        let page = &prefs.pages[page_index];
+        for section in &page.sections {
+            rows.push(SettingsDisplayRow::header(
+                section.title.to_string(),
+                page_index,
+                page.title,
+                section.title,
+            ));
+            for field in &section.fields {
+                rows.push(SettingsDisplayRow::field(
+                    field.id,
+                    page_index,
+                    page.title,
+                    section.title,
+                ));
+            }
+        }
+        return rows;
+    }
+
+    for (page_index, page) in prefs.pages.iter().enumerate() {
+        for section in &page.sections {
+            let matching: Vec<_> = section
+                .fields
+                .iter()
+                .filter(|field| {
+                    field_matches(page.title, section.title, field, &words)
+                })
+                .collect();
+            if matching.is_empty() {
+                continue;
+            }
+            rows.push(SettingsDisplayRow::header(
+                format!("{} · {}", page.title, section.title),
+                page_index,
+                page.title,
+                section.title,
+            ));
+            for field in matching {
+                rows.push(SettingsDisplayRow::field(
+                    field.id,
+                    page_index,
+                    page.title,
+                    section.title,
+                ));
+            }
+        }
+    }
+    rows
+}
+
+/// Nombre de champs correspondant à une recherche, sans
+/// compter les en-têtes. Sert au pied de fenêtre honnête.
+pub fn settings_result_count(rows: &[SettingsDisplayRow]) -> usize {
+    rows.iter().filter(|row| row.field_id.is_some()).count()
+}
+
+/// Géométrie gardée de la fenêtre Réglages, même contrat
+/// que la fenêtre historique : taille bornée, position
+/// seulement si les deux coordonnées sont plausibles,
+/// réouverture entièrement visible sur l'écran le plus
+/// proche choisi par l'appelant.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SettingsWindowGeometry {
+    pub w: f32,
+    pub h: f32,
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+}
+
+impl Default for SettingsWindowGeometry {
+    fn default() -> Self {
+        Self {
+            w: SETTINGS_WINDOW_W,
+            h: SETTINGS_WINDOW_H,
+            x: None,
+            y: None,
+        }
+    }
+}
+
+impl SettingsWindowGeometry {
+    pub fn clamped(
+        w: f32,
+        h: f32,
+        x: Option<f32>,
+        y: Option<f32>,
+    ) -> Self {
+        let bound = |v: f32, min: f32, max: f32, fallback: f32| {
+            if v.is_finite() {
+                v.clamp(min, max)
+            } else {
+                fallback
+            }
+        };
+        let sane = |v: Option<f32>| {
+            v.filter(|v| v.is_finite() && v.abs() <= 32_768.0)
+        };
+        let (x, y) = match (sane(x), sane(y)) {
+            (Some(x), Some(y)) => (Some(x), Some(y)),
+            _ => (None, None),
+        };
+        Self {
+            w: bound(
+                w,
+                SETTINGS_WINDOW_MIN_W,
+                1600.0,
+                SETTINGS_WINDOW_W,
+            ),
+            h: bound(
+                h,
+                SETTINGS_WINDOW_MIN_H,
+                1200.0,
+                SETTINGS_WINDOW_H,
+            ),
+            x,
+            y,
+        }
+    }
+
+    pub fn restore_position(
+        &self,
+        work_x: f32,
+        work_y: f32,
+        work_w: f32,
+        work_h: f32,
+    ) -> Option<(f32, f32)> {
+        let (x, y) = (self.x?, self.y?);
+        if ![work_x, work_y, work_w, work_h]
+            .iter()
+            .all(|v| v.is_finite())
+            || work_w <= 0.0
+            || work_h <= 0.0
+        {
+            return None;
+        }
+        Some(crate::layout::clamp_window_position(
+            x, y, self.w, self.h, work_x, work_y, work_w, work_h,
+        ))
+    }
+
+    pub fn file() -> PathBuf {
+        crate::settings::Settings::data_dir()
+            .join("settings-window.txt")
+    }
+
+    fn serialize(&self) -> String {
+        match (self.x, self.y) {
+            (Some(x), Some(y)) => {
+                format!("schema=1\n{}\t{}\t{}\t{}\n", self.w, self.h, x, y)
+            }
+            _ => format!("schema=1\n{}\t{}\n", self.w, self.h),
+        }
+    }
+
+    fn parse(text: &str) -> Self {
+        for line in text.lines() {
+            if line.starts_with("schema=") {
+                continue;
+            }
+            let fields: Vec<&str> = line.split('\t').collect();
+            if fields.len() < 2 {
+                continue;
+            }
+            let (Ok(w), Ok(h)) = (
+                fields[0].trim().parse::<f32>(),
+                fields[1].trim().parse::<f32>(),
+            ) else {
+                continue;
+            };
+            let pos = |i: usize| {
+                fields
+                    .get(i)
+                    .and_then(|v| v.trim().parse::<f32>().ok())
+            };
+            return Self::clamped(w, h, pos(2), pos(3));
+        }
+        Self::default()
+    }
+
+    pub fn load_from(path: &Path) -> Self {
+        std::fs::read_to_string(path)
+            .map(|t| Self::parse(&t))
+            .unwrap_or_default()
+    }
+
+    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        crate::atomic_write::write_atomic(
+            path,
+            self.serialize().as_bytes(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field_ids(rows: &[SettingsDisplayRow]) -> Vec<&str> {
+        rows.iter()
+            .filter_map(|row| row.field_id.as_deref())
+            .collect()
+    }
+
+    #[test]
+    fn page_choisie_sections_et_champs_dans_l_ordre() {
+        let prefs = Preferences::new();
+        let rows = settings_display_rows(&prefs, 1, "");
+        assert_eq!(rows.first().unwrap().header.as_deref(), Some("Apparence"));
+        assert!(field_ids(&rows).contains(&"interface.compact_interface"));
+        assert!(rows.iter().all(|row| row.page_index == 1));
+        assert_eq!(
+            settings_result_count(&rows),
+            prefs.pages[1].field_count()
+        );
+        // Page hors limites : dernière page, jamais panic.
+        let rows = settings_display_rows(&prefs, 999, "  ");
+        assert!(rows.iter().all(|row| row.page_index == 10));
+    }
+
+    #[test]
+    fn recherche_toutes_pages_accents_et_mots() {
+        let prefs = Preferences::new();
+        let rows = settings_display_rows(&prefs, 0, "REPRENDRE lecture");
+        assert_eq!(
+            field_ids(&rows),
+            vec!["general.resume_playback"],
+            "accents/casse pliés, tous les mots exigés"
+        );
+        assert_eq!(
+            rows[0].header.as_deref(),
+            Some("Général · Lecture")
+        );
+
+        let rows = settings_display_rows(&prefs, 0, "sous titres delai");
+        assert!(field_ids(&rows).contains(&"subtitles.default_delay"));
+        assert!(rows
+            .iter()
+            .filter(|row| row.field_id.is_some())
+            .all(|row| row.page_title == "Sous-titres"));
+
+        // Choix proposé cherchable, valeur texte privée non.
+        let rows = settings_display_rows(&prefs, 0, "english");
+        assert!(field_ids(&rows).contains(&"general.language"));
+        let mut prefs = Preferences::new();
+        prefs
+            .field_mut("general.screenshot_folder")
+            .unwrap()
+            .set_text(r"D:\DossierPriveXYZ");
+        let rows =
+            settings_display_rows(&prefs, 0, "DossierPriveXYZ");
+        assert!(rows.is_empty(), "valeur texte jamais cherchée");
+    }
+
+    #[test]
+    fn recherche_sans_resultat_vide_et_ids_uniques() {
+        let prefs = Preferences::new();
+        assert!(settings_display_rows(&prefs, 0, "mot-inexistant-xyz")
+            .is_empty());
+        let rows = settings_display_rows(&prefs, 0, "a");
+        let mut ids = field_ids(&rows);
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), count, "aucun champ en double");
+        assert!(count > 20, "recherche large réelle : {count}");
+    }
+
+    #[test]
+    fn geometrie_bornee_parsee_et_restauree() {
+        let kept =
+            SettingsWindowGeometry::clamped(10.0, 9999.0, Some(50.0), Some(60.0));
+        assert_eq!(kept.w, SETTINGS_WINDOW_MIN_W);
+        assert_eq!(kept.h, 1200.0);
+        assert_eq!(kept.x, Some(50.0));
+        let parsed = SettingsWindowGeometry::parse(
+            "schema=1\n700\t520\t-100\t900\n",
+        );
+        assert_eq!((parsed.w, parsed.h), (700.0, 520.0));
+        assert_eq!(
+            parsed.restore_position(0.0, 0.0, 1920.0, 1040.0),
+            Some((0.0, 520.0)),
+            "fenêtre ramenée entièrement visible"
+        );
+        assert_eq!(
+            SettingsWindowGeometry::parse("n'importe quoi"),
+            SettingsWindowGeometry::default()
+        );
+        assert_eq!(
+            SettingsWindowGeometry::clamped(
+                f32::NAN,
+                f32::INFINITY,
+                Some(f32::NAN),
+                Some(10.0),
+            ),
+            SettingsWindowGeometry::default()
+        );
+    }
+
+    #[test]
+    fn fenetre_reglages_separee_source() {
+        let ui = include_str!("../ui/app.slint");
+        for requis in [
+            "export component SettingsWindow inherits Window",
+            "preferred-width: 600px;",
+            "preferred-height: 480px;",
+            "callback query-changed(string);",
+            "callback page-clicked(int);",
+            "callback row-clicked(int);",
+            "callback text-edit-accepted(string);",
+            "accessible-label: root.lang-en ? \"Search settings\"",
+            "accessible-live-region: polite;",
+            "item.kind == 2 ? 76px : 136px",
+        ] {
+            assert!(ui.contains(requis), "fenêtre Réglages incomplète : {requis}");
+        }
+        assert!(
+            !ui.contains("root.panel == 4"),
+            "ancien panneau Réglages revenu en doublon"
+        );
+    }
+}

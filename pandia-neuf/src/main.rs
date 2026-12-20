@@ -254,6 +254,78 @@ fn restore_history_window_position(
         .is_some()
 }
 
+/// Même contrat que la fenêtre historique pour les
+/// Réglages séparés : géométrie bornée gardée entre
+/// lancements, maximisée/réduite jamais écrasée,
+/// position illisible = ancienne position conservée.
+fn save_settings_window_geometry(window: &SettingsWindow) {
+    if window.window().is_maximized()
+        || window.window().is_minimized()
+    {
+        return;
+    }
+    use slint::winit_030::WinitWindowAccessor;
+    let size = window.window().size();
+    let scale = window.window().scale_factor().max(0.1);
+    let position = window
+        .window()
+        .with_winit_window(|w| w.outer_position().ok())
+        .flatten();
+    let previous =
+        pandia_neuf::settings_window::SettingsWindowGeometry::load_from(
+            &pandia_neuf::settings_window::SettingsWindowGeometry::file(),
+        );
+    let (x, y) = match position {
+        Some(pos) => (
+            Some(pos.x as f32 / scale),
+            Some(pos.y as f32 / scale),
+        ),
+        None => (previous.x, previous.y),
+    };
+    let kept =
+        pandia_neuf::settings_window::SettingsWindowGeometry::clamped(
+            size.width as f32 / scale,
+            size.height as f32 / scale,
+            x,
+            y,
+        );
+    if let Err(e) = kept.save_to(
+        &pandia_neuf::settings_window::SettingsWindowGeometry::file(),
+    ) {
+        eprintln!("[pandia-neuf] géométrie fenêtre réglages non gardée : {e}");
+    }
+}
+
+fn restore_settings_window_position(
+    window: &SettingsWindow,
+    kept: pandia_neuf::settings_window::SettingsWindowGeometry,
+) -> bool {
+    use slint::winit_030::{winit, WinitWindowAccessor};
+    let (Some(x), Some(y)) = (kept.x, kept.y) else {
+        return true;
+    };
+    let scale = window.window().scale_factor().max(0.1);
+    let work = work_rect_near(
+        scale,
+        x + kept.w / 2.0,
+        y + kept.h / 2.0,
+        monitor_rect(window.window(), scale),
+    );
+    let Some((x, y)) =
+        kept.restore_position(work.x, work.y, work.w, work.h)
+    else {
+        return true;
+    };
+    window
+        .window()
+        .with_winit_window(|w| {
+            w.set_outer_position(
+                winit::dpi::LogicalPosition::new(x, y),
+            );
+        })
+        .is_some()
+}
+
 fn recent_path(history: &History, index: Option<usize>) -> Option<String> {
     match index {
         Some(i) => history.recents.get(i).map(|r| r.path.clone()),
@@ -474,12 +546,6 @@ fn panel_action(label: String, accessible_label: String,
                 description: String, value: String) -> PanelRow {
     panel_row(label, accessible_label, description, value,
               0, false, false, false, true)
-}
-
-fn panel_header(title: &str) -> PanelRow {
-    panel_row(format!("— {title} —"), title.to_string(),
-              String::new(), String::new(),
-              1, false, false, true, false)
 }
 
 fn panel_value(label: String, accessible_label: &str,
@@ -4298,6 +4364,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Suppr retire, façon tableau IINA.
     let history_selected: Rc<RefCell<Option<String>>> =
         Rc::new(RefCell::new(None));
+    // Fenêtre Réglages séparée façon IINA (cahier §7) :
+    // page choisie, recherche toutes pages et carte
+    // lignes affichées → identifiants de champs réels,
+    // pour qu'un résultat filtré édite toujours le bon
+    // réglage. Édition texte issue de cette fenêtre
+    // suivie à part : un raccourci refusé rouvre sa
+    // modale, jamais celle de la fenêtre principale.
+    let settings_window_open =
+        Rc::new(std::cell::Cell::new(false));
+    let settings_page =
+        Rc::new(std::cell::Cell::new(0usize));
+    let settings_query: Rc<RefCell<String>> =
+        Rc::new(RefCell::new(String::new()));
+    let settings_row_map: Rc<RefCell<Vec<
+        pandia_neuf::settings_window::SettingsDisplayRow,
+    >>> = Rc::new(RefCell::new(Vec::new()));
+    let text_edit_from_settings =
+        Rc::new(std::cell::Cell::new(false));
     let track_store = Rc::new(RefCell::new(
         TrackChoices::load_from(&TrackChoices::file())));
     // Filtres enregistrés relus au lancement (saved-filters.txt,
@@ -4388,12 +4472,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             kept.w, kept.h,
         ));
     }
+    // Fenêtre Réglages séparée 600×480 façon IINA
+    // (cahier §7), créée masquée, montrée par le menu
+    // Pandia, le menu Sous-titres (page Sous-titres) et
+    // le raccourci réglages. La fermer la masque sans
+    // quitter Pandia.
+    let settings_window = SettingsWindow::new()?;
+    let settings_geometry = Rc::new(std::cell::Cell::new(
+        pandia_neuf::settings_window::SettingsWindowGeometry::load_from(
+            &pandia_neuf::settings_window::SettingsWindowGeometry::file(),
+        ),
+    ));
+    let settings_position_restored =
+        Rc::new(std::cell::Cell::new(false));
+    {
+        let kept = settings_geometry.get();
+        settings_window.window().set_size(slint::LogicalSize::new(
+            kept.w, kept.h,
+        ));
+    }
     {
         let weak_window = history_window.as_weak();
         let open_flag = history_window_open.clone();
         let position_restored = history_position_restored.clone();
+        let weak_settings = settings_window.as_weak();
+        let settings_open = settings_window_open.clone();
+        let settings_restored = settings_position_restored.clone();
         app.window().on_close_requested(move || {
             open_flag.set(false);
+            settings_open.set(false);
             if let Some(window) = weak_window.upgrade() {
                 // Jamais ouverte de la session : ne pas
                 // écraser la géométrie gardée par celle
@@ -4402,6 +4509,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // l'utilisateur).
                 if position_restored.get() {
                     save_history_window_geometry(&window);
+                }
+                let _ = window.hide();
+            }
+            if let Some(window) = weak_settings.upgrade() {
+                if settings_restored.get() {
+                    save_settings_window_geometry(&window);
                 }
                 let _ = window.hide();
             }
@@ -4421,6 +4534,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             if let Some(app) = weak.upgrade() {
                 disarm_history_clear(&app, &clear_confirm);
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+    {
+        let weak_window = settings_window.as_weak();
+        let open_flag = settings_window_open.clone();
+        settings_window.window().on_close_requested(move || {
+            open_flag.set(false);
+            if let Some(window) = weak_window.upgrade() {
+                save_settings_window_geometry(&window);
             }
             slint::CloseRequestResponse::HideWindow
         });
@@ -6496,6 +6620,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_window_open = history_window_open.clone();
         let history_selected = history_selected.clone();
         let weak_window = history_window.as_weak();
+        let settings_window_open = settings_window_open.clone();
+        let settings_page = settings_page.clone();
+        let settings_query = settings_query.clone();
+        let settings_row_map = settings_row_map.clone();
+        let weak_settings_window = settings_window.as_weak();
         Rc::new(move || {
             let Some(app) = weak.upgrade() else { return };
             let panel = app.get_panel(); let tab = app.get_panel_tab();
@@ -6664,6 +6793,151 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // qui glisse). Invisible hors écran ensuite, clics
             // coupés côté UI quand panel == 0. La fenêtre
             // historique, elle, vient d'être publiée ci-dessus.
+            // Fenêtre Réglages séparée publiée avant le
+            // retour panneau fermé : elle vit même sidebar
+            // fermée. Lignes calculées par le modèle pur
+            // (recherche toutes pages, carte identifiants),
+            // valeurs composées ici comme l'ancien panneau,
+            // emprunt relâché avant les set_*.
+            if settings_window_open.get() {
+                if let Some(window) = weak_settings_window.upgrade() {
+                    let en = app.get_lang_en();
+                    let query = settings_query.borrow().clone();
+                    let searching =
+                        query.split_whitespace().next().is_some();
+                    let (categories, display, rows, title, subtitle,
+                         count, selected, default_visible) = {
+                        let pr = prefs.borrow();
+                        let selected = settings_page.get()
+                            .min(pr.pages.len().saturating_sub(1));
+                        let display =
+                            pandia_neuf::settings_window::settings_display_rows(
+                                &pr, selected, &query);
+                        let count =
+                            pandia_neuf::settings_window::settings_result_count(
+                                &display) as i32;
+                        const ICONS: [&str; 11] = [
+                            "⚙", "◧", "▶", "♫", "≡", "◎",
+                            "⌨", "⌘", "⚒", "▦", "✦",
+                        ];
+                        let categories = pr.pages.iter().enumerate()
+                            .map(|(i, page)| SettingsCategory {
+                                label: page.title.into(),
+                                icon: ICONS.get(i).copied()
+                                    .unwrap_or("•").into(),
+                                accessible_label: page.title.into(),
+                            }).collect::<Vec<_>>();
+                        let rows = display.iter().map(|row| {
+                            if let Some(header) = &row.header {
+                                return panel_row(
+                                    header.clone(), header.clone(),
+                                    String::new(), String::new(),
+                                    1, false, false, true, false);
+                            }
+                            let Some(field) = row.field_id.as_deref()
+                                .and_then(|id| pr.field(id)) else {
+                                // Carte périmée : ligne
+                                // désactivée qui garde les
+                                // indices alignés, jamais un
+                                // autre champ édité.
+                                return panel_row(
+                                    "Réglage indisponible".into(),
+                                    "Réglage indisponible".into(),
+                                    String::new(), String::new(),
+                                    6, false, false, false, false);
+                            };
+                            use pandia_neuf::panels::SettingKind;
+                            let (v, kind, checkable, checked) =
+                                match &field.kind {
+                                    SettingKind::Bool => {
+                                        let b = field.as_bool()
+                                            .unwrap_or(false);
+                                        (if b { "activé".into() }
+                                             else { "coupé".into() },
+                                         2, true, b)
+                                    }
+                                    SettingKind::Choice(_) => (
+                                        field.selected_choice_label()
+                                            .unwrap_or_default()
+                                            .to_string(),
+                                        3, false, false),
+                                    SettingKind::Number { unit, .. } => (
+                                        field.as_number().map(|n| {
+                                            if unit.is_empty() {
+                                                format!("{n}")
+                                            } else {
+                                                format!("{n} {unit}")
+                                            }
+                                        }).unwrap_or_default(),
+                                        4, false, false),
+                                    SettingKind::Text => (
+                                        field.as_text()
+                                            .unwrap_or_default()
+                                            .to_string(),
+                                        5, false, false),
+                                };
+                            let mut description =
+                                field.help.unwrap_or_default().to_string();
+                            if let Some(reason) = field.scope.reason() {
+                                if !description.is_empty() {
+                                    description.push_str(" — ");
+                                }
+                                description.push_str(reason);
+                            }
+                            panel_row(
+                                field.label.to_string(),
+                                field.label.to_string(),
+                                description, v,
+                                kind, checkable, checked, false, true)
+                        }).collect::<Vec<PanelRow>>();
+                        let page = &pr.pages[selected];
+                        let title = if searching {
+                            if en { "Search results".to_string() }
+                            else { "Résultats de recherche".to_string() }
+                        } else {
+                            page.title.to_string()
+                        };
+                        let subtitle = if searching {
+                            if en {
+                                format!("{count} matching setting{}",
+                                    if count > 1 { "s" } else { "" })
+                            } else {
+                                format!("{count} réglage{} correspondant{}",
+                                    if count > 1 { "s" } else { "" },
+                                    if count > 1 { "s" } else { "" })
+                            }
+                        } else if let Some(note) = page.note {
+                            note.to_string()
+                        } else if en {
+                            "Changes apply immediately.".to_string()
+                        } else {
+                            "Modifications appliquées immédiatement.".to_string()
+                        };
+                        (categories, display, rows, title, subtitle,
+                         count, selected, selected == 0 && !searching)
+                    };
+                    *settings_row_map.borrow_mut() = display;
+                    settings_page.set(selected);
+                    window.set_categories(slint::ModelRc::new(
+                        slint::VecModel::from(categories)));
+                    window.set_rows(slint::ModelRc::new(
+                        slint::VecModel::from(rows)));
+                    window.set_selected_page(selected as i32);
+                    window.set_page_title(title.into());
+                    window.set_subtitle(subtitle.into());
+                    window.set_result_count(count);
+                    window.set_searching(searching);
+                    window.set_default_apps_visible(default_visible);
+                    window.set_lang_en(en);
+                    window.set_compact(app.get_compact_interface());
+                    window.set_animations_enabled(
+                        app.get_animations_enabled());
+                    window.set_notice(app.get_notice());
+                    if window.get_query().as_str() != query {
+                        window.set_query(query.into());
+                    }
+                }
+            }
             if panel == 0 { return; }
             let (title, tabs, items): (&str, Vec<String>, Vec<PanelRow>) = match panel {
                 1 => {
@@ -6922,53 +7196,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ("Réglages rapides", vec!["Mise en page".into(),"Vidéo".into(),"Audio".into(),"Sous-titres".into()], items)
                 }
                 3 => ("Historique", vec![], history_panel_items),
-                4 => {
-                    let pr = prefs.borrow();
-                    let tabs: Vec<String> = pr.pages.iter().map(|pg| pg.title.to_string()).collect();
-                    let page = &pr.pages[(tab.max(0) as usize).min(pr.pages.len()-1)];
-                    let mut items = Vec::new();
-                    for sec in &page.sections {
-                        items.push(panel_header(sec.title));
-                        for f in &sec.fields {
-                            use pandia_neuf::panels::SettingKind;
-                            let (v, kind, checkable, checked) = match &f.kind {
-                                SettingKind::Bool => {
-                                    let b = f.as_bool().unwrap_or(false);
-                                    (if b { "activé".into() } else { "coupé".into() },
-                                     2, true, b)
-                                }
-                                SettingKind::Choice(_) => (
-                                    f.selected_choice_label().unwrap_or_default().to_string(),
-                                    3, false, false),
-                                SettingKind::Number { unit, .. } => (
-                                    f.as_number().map(|n| {
-                                        if unit.is_empty() { format!("{n}") }
-                                        else { format!("{n} {unit}") }
-                                    }).unwrap_or_default(),
-                                    4, false, false),
-                                SettingKind::Text => (
-                                    f.as_text().unwrap_or_default().to_string(),
-                                    5, false, false),
-                            };
-                            // Aide + raison hors périmètre en
-                            // description : le clic reste possible
-                            // pour annoncer le refus honnêtement,
-                            // jamais une case morte sans explication.
-                            let mut description = f.help.unwrap_or_default().to_string();
-                            if let Some(reason) = f.scope.reason() {
-                                if !description.is_empty() {
-                                    description.push_str(" — ");
-                                }
-                                description.push_str(reason);
-                            }
-                            items.push(panel_row(
-                                format!("{} : {}", f.label, v),
-                                f.label.to_string(), description, v,
-                                kind, checkable, checked, false, true));
-                        }
-                    }
-                    ("Réglages", tabs, items)
-                }
                 _ => ("", vec![], vec![]),
             };
             // État playlist pour les actions de sidebar :
@@ -7070,6 +7297,235 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             window.invoke_focus_search();
         })
     };
+    // Ouverture de la fenêtre Réglages séparée façon
+    // IINA (cahier §7) : page demandée, recherche
+    // effacée pour montrer cette page, géométrie gardée
+    // restaurée à la première ouverture, focus recherche.
+    // Déjà ouverte : même fenêtre au premier plan, jamais
+    // une seconde.
+    let open_settings_window: Rc<dyn Fn(usize)> = {
+        let weak_window = settings_window.as_weak();
+        let open_flag = settings_window_open.clone();
+        let page = settings_page.clone();
+        let query = settings_query.clone();
+        let refresh = refresh_panel.clone();
+        let geometry = settings_geometry.clone();
+        let position_restored = settings_position_restored.clone();
+        Rc::new(move |requested_page| {
+            let Some(window) = weak_window.upgrade() else {
+                return;
+            };
+            page.set(requested_page.min(10));
+            query.borrow_mut().clear();
+            open_flag.set(true);
+            refresh();
+            if !position_restored.get()
+                && restore_settings_window_position(
+                    &window, geometry.get())
+            {
+                position_restored.set(true);
+            }
+            if let Err(e) = window.show() {
+                open_flag.set(false);
+                eprintln!("[pandia-neuf] fenêtre réglages : {e}");
+                return;
+            }
+            if !position_restored.get() {
+                restore_settings_window_position(
+                    &window, geometry.get());
+                position_restored.set(true);
+            }
+            {
+                use slint::winit_030::WinitWindowAccessor;
+                window.window().with_winit_window(|w| {
+                    w.focus_window();
+                });
+            }
+            window.invoke_focus_search();
+        })
+    };
+    {
+        // Gestes de la fenêtre Réglages : recherche, page,
+        // champ par identifiant stable (carte du modèle
+        // pur), Applications par défaut, fermeture =
+        // masquage, édition texte déléguée au même
+        // gestionnaire que la fenêtre principale.
+        let weak = app.as_weak();
+        let weak_window = settings_window.as_weak();
+        let open_flag = settings_window_open.clone();
+        let page = settings_page.clone();
+        let query = settings_query.clone();
+        let row_map = settings_row_map.clone();
+        let prefs = prefs.clone();
+        let player = player.clone();
+        let osc_delay_ms = osc_delay_ms.clone();
+        let shortcuts = shortcuts.clone();
+        let editing_field = editing_field.clone();
+        let text_from_settings = text_edit_from_settings.clone();
+        let refresh = refresh_panel.clone();
+        {
+            let open_flag = open_flag.clone();
+            let query = query.clone();
+            let refresh = refresh.clone();
+            settings_window.on_query_changed(move |text| {
+                if !open_flag.get() { return; }
+                *query.borrow_mut() = text.to_string();
+                refresh();
+            });
+        }
+        {
+            let open_flag = open_flag.clone();
+            let page = page.clone();
+            let query = query.clone();
+            let refresh = refresh.clone();
+            settings_window.on_page_clicked(move |index| {
+                if !open_flag.get() { return; }
+                page.set((index.max(0) as usize).min(10));
+                query.borrow_mut().clear();
+                refresh();
+            });
+        }
+        {
+            let weak = weak.clone();
+            let weak_window = weak_window.clone();
+            let open_flag = open_flag.clone();
+            let row_map = row_map.clone();
+            let prefs = prefs.clone();
+            let player = player.clone();
+            let osc_delay_ms = osc_delay_ms.clone();
+            let shortcuts = shortcuts.clone();
+            let editing_field = editing_field.clone();
+            let text_from_settings = text_from_settings.clone();
+            let refresh = refresh.clone();
+            settings_window.on_row_clicked(move |index| {
+                if !open_flag.get() { return; }
+                let Some(app) = weak.upgrade() else { return };
+                let Some(field_id) = row_map.borrow()
+                    .get(index.max(0) as usize)
+                    .and_then(|row| row.field_id.clone()) else {
+                    return;
+                };
+                // Même bascule/cycle que l'ancien panneau,
+                // mais par identifiant : un résultat de
+                // recherche édite toujours le bon champ.
+                let mut notice: Option<String> = None;
+                let mut animations_ui: Option<bool> = None;
+                let mut text_edit: Option<(String, String, String)> = None;
+                {
+                    let mut pr = prefs.borrow_mut();
+                    let Some(field) = pr.field_mut(&field_id) else {
+                        return;
+                    };
+                    if field.scope.is_out_of_scope() {
+                        notice = Some(format!(
+                            "{} : hors périmètre du lecteur",
+                            field.label));
+                    } else if let Some(b) = field.as_bool() {
+                        field.set_bool(!b);
+                        if field.id == "interface.animations" {
+                            animations_ui = Some(!b);
+                        }
+                    } else if let pandia_neuf::panels::SettingKind::Choice(opts) = field.kind {
+                        let cur = if let pandia_neuf::panels::SettingValue::Choice(c) = field.value { c } else { 0 };
+                        field.set_choice((cur + 1) % opts.len().max(1));
+                    } else if let pandia_neuf::panels::SettingKind::Number { step, min, max, .. } = field.kind {
+                        if let Some(v) = field.as_number() {
+                            let nv = if v + step > max { min } else { v + step };
+                            field.set_number(nv);
+                        }
+                    } else {
+                        text_edit = Some((
+                            field.id.to_string(),
+                            field.label.to_string(),
+                            field.as_text().unwrap_or("").to_string(),
+                        ));
+                    }
+                }
+                if let Some(n) = notice { app.set_notice(n.into()); }
+                if let Some(v) = animations_ui {
+                    app.set_animations_enabled(v);
+                }
+                if let Some((id, label, value)) = text_edit {
+                    *editing_field.borrow_mut() = id;
+                    text_from_settings.set(true);
+                    if let Some(window) = weak_window.upgrade() {
+                        window.set_text_edit_label(label.into());
+                        window.set_text_edit_value(value.into());
+                        window.set_text_edit_open(true);
+                        window.invoke_focus_text_edit();
+                    }
+                }
+                save_prefs(&prefs);
+                if field_id == "shortcuts.profile" {
+                    let prof = pref_choice(
+                        &prefs.borrow(), "shortcuts.profile");
+                    let vals: &[(&str, &str)] = match prof {
+                        1 => &[("shortcuts.play_pause", "Espace"), ("shortcuts.fullscreen", "F"), ("shortcuts.next", ">"), ("shortcuts.previous", "<"), ("shortcuts.chapter_next", "PageDown"), ("shortcuts.chapter_previous", "PageUp"), ("shortcuts.mute", "M"), ("shortcuts.screenshot", "S")],
+                        0 => &[("shortcuts.play_pause", "Espace"), ("shortcuts.fullscreen", "F"), ("shortcuts.next", "Maj+Droite"), ("shortcuts.previous", "Maj+Gauche"), ("shortcuts.chapter_next", "PageDown"), ("shortcuts.chapter_previous", "PageUp"), ("shortcuts.mute", "M"), ("shortcuts.screenshot", "S")],
+                        _ => &[],
+                    };
+                    {
+                        let mut pr = prefs.borrow_mut();
+                        for (id, v) in vals {
+                            if let Some(f) = pr.field_mut(id) {
+                                f.set_text(*v);
+                            }
+                        }
+                    }
+                    save_prefs(&prefs);
+                }
+                apply_preferences(
+                    &app, &prefs, &player, &osc_delay_ms, &shortcuts);
+                refresh();
+            });
+        }
+        {
+            // Réglages > Général : Applications par défaut
+            // Windows (default_apps.rs), choix jamais forcé,
+            // résultat dit dans cette fenêtre via la notice
+            // synchronisée au refresh.
+            let weak = weak.clone();
+            let open_flag = open_flag.clone();
+            let refresh = refresh.clone();
+            settings_window.on_open_default_apps(move || {
+                if !open_flag.get() { return; }
+                let Some(app) = weak.upgrade() else { return };
+                let outcome =
+                    pandia_neuf::default_apps::open_default_apps();
+                app.set_notice(
+                    pandia_neuf::default_apps::notice(
+                        outcome, app.get_lang_en()).into());
+                refresh();
+            });
+        }
+        {
+            let weak_window = weak_window.clone();
+            let open_flag = open_flag.clone();
+            settings_window.on_close_window(move || {
+                open_flag.set(false);
+                if let Some(window) = weak_window.upgrade() {
+                    save_settings_window_geometry(&window);
+                    let _ = window.hide();
+                }
+            });
+        }
+        {
+            let weak = weak.clone();
+            settings_window.on_text_edit_accepted(move |text| {
+                if let Some(app) = weak.upgrade() {
+                    app.invoke_text_edit_accepted(text);
+                }
+            });
+        }
+        {
+            let weak = weak.clone();
+            settings_window.on_text_edit_cancelled(move || {
+                if let Some(app) = weak.upgrade() {
+                    app.invoke_text_edit_cancelled();
+                }
+            });
+        }
+    }
     {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
         let music_tool = music_mode.clone();
@@ -7417,22 +7873,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
         app.on_panel_tab_clicked(move |i| { if let Some(app)=weak.upgrade() { app.set_panel_tab(i); } refresh(); });
-    }
-    {
-        // Réglages > Général : Applications par défaut
-        // Windows (default_apps.rs). Ouverture ciblée sur
-        // Pandia, repli page générale, échec/hors-Windows
-        // dits en notice dans la langue courante ; aucun
-        // registre écrit, choix jamais forcé.
-        let weak = app.as_weak();
-        app.on_open_default_apps(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let outcome =
-                pandia_neuf::default_apps::open_default_apps();
-            app.set_notice(
-                pandia_neuf::default_apps::notice(outcome, app.get_lang_en())
-                    .into());
-        });
     }
     {
         // Actions sidebar playlist façon IINA : monter,
@@ -8859,7 +9299,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let playlist = playlist.clone(); let quick = quick.clone(); let prefs = prefs.clone();
         let history = history.clone(); let player = player.clone(); let chapters = chapters.clone();
         let open_path = open_path.clone(); let osc_delay_ms = osc_delay_ms.clone();
-        let editing_field = editing_field.clone(); let player_apply = player.clone(); let shortcuts = shortcuts.clone();
+        let player_apply = player.clone(); let shortcuts = shortcuts.clone();
         let history_clear_confirm = history_clear_confirm.clone();
         let history_row_map = history_row_map.clone();
         let history_collapsed = history_collapsed.clone();
@@ -9019,56 +9459,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                                 None => {}
                             } }
-                (4, _) => { // bascule/cycle le champ cliqué (lignes sections ignorées)
-                            // Effets interface collectés, appliqués
-                            // emprunt relâché (anti-réentrance).
-                            let mut notice: Option<String> = None;
-                            let mut clicked_id: Option<String> = None;
-                            let mut animations_ui: Option<bool> = None;
-                            let mut text_edit: Option<(String, String, String)> = None;
-                            {
-                            let mut pr=prefs.borrow_mut();
-                            let page_i=(tab.max(0) as usize).min(pr.pages.len()-1);
-                            let mut n=0usize; let mut done=false;
-                            for sec in &mut pr.pages[page_i].sections { n+=1;
-                                for f in &mut sec.fields { if n==idx && !done {
-                                    clicked_id = Some(f.id.to_string());
-                                    if f.scope.is_out_of_scope() {
-                                        notice = Some(format!("{} : hors périmètre du lecteur", f.label));
-                                    } else if let Some(b)=f.as_bool() { f.set_bool(!b);
-                                        if f.id=="interface.animations" { animations_ui = Some(!b); } }
-                                    else if let pandia_neuf::panels::SettingKind::Choice(opts)=f.kind {
-                                        let cur=if let pandia_neuf::panels::SettingValue::Choice(c)=f.value {c} else {0};
-                                        f.set_choice((cur+1)%opts.len().max(1)); }
-                                    else if let pandia_neuf::panels::SettingKind::Number{step,..}=f.kind {
-                                        if let Some(v)=f.as_number() {
-                                            // Au max, on repart au min (cycle visible)
-                                            let nv = if v + step > match f.kind { pandia_neuf::panels::SettingKind::Number{max,..}=>max, _=>v } {
-                                                match f.kind { pandia_neuf::panels::SettingKind::Number{min,..}=>min, _=>v }
-                                            } else { v + step };
-                                            f.set_number(nv); } }
-                                    else { text_edit = Some((f.id.to_string(),
-                                        f.label.to_string(),
-                                        f.as_text().unwrap_or("").to_string())); }
-                                    done=true; } n+=1; } }
-                            }
-                            if let Some(n) = notice { app.set_notice(n.into()); }
-                            if let Some(v) = animations_ui { app.set_animations_enabled(v); }
-                            if let Some((id, label, value)) = text_edit {
-                                *editing_field.borrow_mut() = id;
-                                app.set_text_edit_label(label.into());
-                                app.set_text_edit_value(value.into());
-                                app.set_text_edit_open(true);
-                            }
-                            save_prefs(&prefs);
-                            if clicked_id.as_deref() == Some("shortcuts.profile") {
-                            { let prof=pref_choice(&prefs.borrow(),"shortcuts.profile");
-                              let vals: &[(&str,&str)] = match prof { 1=>&[("shortcuts.play_pause","Espace"),("shortcuts.fullscreen","F"),("shortcuts.next",">"),("shortcuts.previous","<"),("shortcuts.chapter_next","PageDown"),("shortcuts.chapter_previous","PageUp"),("shortcuts.mute","M"),("shortcuts.screenshot","S")],
-                                0=>&[("shortcuts.play_pause","Espace"),("shortcuts.fullscreen","F"),("shortcuts.next","Maj+Droite"),("shortcuts.previous","Maj+Gauche"),("shortcuts.chapter_next","PageDown"),("shortcuts.chapter_previous","PageUp"),("shortcuts.mute","M"),("shortcuts.screenshot","S")], _=>&[] };
-                              let mut pr=prefs.borrow_mut();
-                              for (id,v) in vals { if let Some(f)=pr.field_mut(id) { f.set_text(*v); } }
-                              drop(pr); save_prefs(&prefs); } }
-                            apply_preferences(&app,&prefs,&player_apply,&osc_delay_ms,&shortcuts); }
                 _ => {}
             }
             refresh();
@@ -9080,6 +9470,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let shortcuts=shortcuts.clone();
         let saved_filters_store=saved_filters_store.clone();
         let pending_saved_filter=pending_saved_filter.clone();
+        let weak_settings_window=settings_window.as_weak();
+        let text_from_settings=text_edit_from_settings.clone();
         app.on_text_edit_accepted(move |text| {
             let id=editing_field.borrow().clone();
             if id.is_empty() { return; }
@@ -9187,8 +9579,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 });
                 if let Err(message)=verdict {
                     if let Some(app)=weak.upgrade() { app.set_notice(message.into()); }
+                    // Saisie venue des Réglages : rouvrir sa
+                    // modale avec le message et la saisie,
+                    // pour corriger sans tout retaper.
+                    if text_from_settings.get() {
+                        if let Some(window)=weak_settings_window.upgrade() {
+                            window.set_text_edit_label(message.into());
+                            window.set_text_edit_value(text.clone());
+                            window.set_text_edit_open(true);
+                            window.invoke_focus_text_edit();
+                        }
+                    }
+                    refresh();
                     return;
                 }
+                text_from_settings.set(false);
                 { let mut pr=prefs.borrow_mut();
                   if let Some(f)=pr.field_mut(&id) { f.set_text(text.trim().to_string()); }
                   if let Some(f)=pr.field_mut("shortcuts.profile") { f.set_choice(2); } }
@@ -9215,6 +9620,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             if id=="general.screenshot_folder" && !text.trim().is_empty() { let _=std::fs::create_dir_all(text.trim()); }
+            text_from_settings.set(false);
             if let Some(app)=weak.upgrade() { apply_preferences(&app,&prefs,&player,&osc_delay_ms,&shortcuts); }
             refresh();
         });
@@ -9225,7 +9631,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // oublié, rien n'est enregistré en douce plus tard.
         let editing_field=editing_field.clone();
         let pending_saved_filter=pending_saved_filter.clone();
+        let text_from_settings=text_edit_from_settings.clone();
         app.on_text_edit_cancelled(move || {
+            text_from_settings.set(false);
             let id=editing_field.borrow().clone();
             if id=="video.filtres_enregistres.enregistrer"
                 || id=="audio.filtres_enregistres.enregistrer" {
@@ -9974,6 +10382,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let pending_saved_filter = pending_saved_filter.clone();
         let history_clear_confirm = history_clear_confirm.clone();
         let open_history_window = open_history_window.clone();
+        let open_settings_window = open_settings_window.clone();
         let history_searches = history_searches.clone();
         let paste_clipboard = paste_clipboard.clone();
         Rc::new(move |id: String| {
@@ -10172,7 +10581,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "pandia.a_propos" => open_about(&app),
                     "pandia.mises_a_jour" => check_local_update(&app),
                     "pandia.preferences" => {
-                        app.set_panel(4); app.set_panel_tab(0); refresh();
+                        open_settings_window(0);
                     }
                     "pandia.masquer" => app.window().set_minimized(true),
                     "pandia.quitter" => { let _ = slint::quit_event_loop(); }
@@ -10858,7 +11267,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "sous_titres.police" => {
                         // Page Sous-titres des Réglages (police, taille…).
-                        app.set_panel(4); app.set_panel_tab(4); refresh();
+                        open_settings_window(4);
                     }
                     // Fenêtre
                     "fenetre.reduire" => app.window().set_minimized(true),
@@ -12402,6 +12811,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let playlist_sel = playlist.clone();
         let refresh_sel = refresh_panel.clone();
         let open_history_window = open_history_window.clone();
+        let open_settings_window = open_settings_window.clone();
         let paste_clipboard = paste_clipboard.clone();
         app.on_key_event(move |key, ctrl, shift, alt, meta| {
             let Some(app) = weak_key.upgrade() else { return false };
@@ -12674,7 +13084,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 "mini" => app.invoke_tool_clicked("pip".into()),
                 "history" => open_history_window(),
-                "settings" => { app.set_panel(4); app.set_panel_tab(0); refresh(); }
+                "settings" => open_settings_window(0),
                 "playlist" => { app.set_panel(1); app.set_panel_tab(0); refresh(); }
                 "screenshot" => if let Some(m) = player.borrow().as_ref() { m.command(&["screenshot"]); },
                 "escape" => {

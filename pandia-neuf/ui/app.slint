@@ -77,6 +77,15 @@ export struct HistoryWindowRow {
     accessible-label: string,
 }
 
+// Une catégorie de la fenêtre Réglages séparée
+// (cahier §7) : glyphe redessiné, libellé IINA et
+// libellé accessible propre pour Narrator.
+export struct SettingsCategory {
+    label: string,
+    icon: string,
+    accessible-label: string,
+}
+
 component MenuPanel inherits Rectangle {
     in property <string> title;
     in property <[MenuRow]> items;
@@ -1259,10 +1268,6 @@ export component App inherits Window {
     // Bascule groupes historique date (false) /
     // dossier-site (true), persistée côté Rust.
     callback history-grouping(bool);
-    // Réglages > Général : ouvrir les Applications par
-    // défaut Windows pour choisir Pandia (jamais forcé,
-    // default_apps.rs). Rust ouvre et dit le résultat.
-    callback open-default-apps();
     callback menu-family(string);
     // Panneau visible (0 gauche, 1 cascade) + ligne.
     callback menu-item(int, int);
@@ -3854,44 +3859,6 @@ export component App inherits Window {
                             && root.playlist-selection-count > 0;
                         clicked => { root.playlist-action("remove-selected", 0); } } }
             }
-            // Pied de Réglages > Général (panel 4, onglet 0) :
-            // bouton Applications par défaut Windows, bleu
-            // Pandia, aide dessous. Hauteur 0 et clic gaté
-            // hors Général : aucun overlay invisible ne vole
-            // les clics (leçon delogo). Le choix reste dans
-            // Windows, jamais forcé par Pandia.
-            VerticalLayout {
-                visible: root.panel == 4 && root.panel-tab == 0;
-                height: root.panel == 4 && root.panel-tab == 0 ? (root.compact-interface ? 50px : 58px) : 0px;
-                spacing: 4px;
-                opacity: root.panel == 4 && root.panel-tab == 0 ? 1 : 0;
-                animate height { duration: root.controls-dur; easing: ease-in-out; }
-                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                Rectangle { height: root.panel-footer2-h; border-radius: root.compact-interface ? 7px : 9px;
-                    background: default-apps-touch.has-hover ? #5caeff : #3b9bff;
-                    animate background { duration: root.controls-dur; easing: ease-in-out; }
-                    Text { accessible-role: none; text: root.lang-en ? "Choose Pandia as default in Windows…"
-                                               : "Choisir Pandia par défaut dans Windows…";
-                           font-size: root.panel-footer-font; font-weight: 600; color: white;
-                           horizontal-alignment: center; vertical-alignment: center;
-                           overflow: elide; }
-                    default-apps-touch := TouchArea {
-                        accessible-role: button;
-                        accessible-label: root.lang-en
-                            ? "Choose Pandia as default in Windows…"
-                            : "Choisir Pandia par défaut dans Windows…";
-                        accessible-enabled: root.panel == 4 && root.panel-tab == 0;
-                        accessible-action-default => {
-                            if (root.panel == 4 && root.panel-tab == 0) { self.clicked(); }
-                        }
-                        enabled: root.panel == 4 && root.panel-tab == 0;
-                        clicked => { root.open-default-apps(); } } }
-                Text { height: root.compact-interface ? 18px : 20px;
-                       text: root.lang-en ? "Opens Windows Settings > Default apps. Pandia never forces this choice."
-                                          : "Ouvre Paramètres Windows > Applications par défaut. Pandia ne force jamais ce choix.";
-                       font-size: 10px; color: #93a3b8; wrap: word-wrap;
-                       horizontal-alignment: center; vertical-alignment: center; }
-            }
             // Pied de sidebar historique : « Tout effacer »
             // en deux temps (premier clic arme, libellé de
             // confirmation ; second efface). Grisé si
@@ -6280,6 +6247,602 @@ export component HistoryWindow inherits Window {
                                 clicked => {
                                     root.delete-open = false;
                                     root.delete-confirmed();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+// Fenêtre Réglages séparée façon IINA (cahier §7) :
+// 600×480, navigation gauche environ un tiers avec
+// recherche pilule et catégories à glyphes, sélection
+// en grande pilule bleue Pandia, zone droite avec grand
+// titre et champs regroupés par section. La recherche
+// couvre toutes les pages côté Rust
+// (settings_window.rs) ; cette fenêtre ne fait
+// qu'afficher les lignes calculées et renvoyer les
+// gestes. Fermeture = masquage, jamais quitter Pandia.
+// Édition texte dans cette fenêtre, pas de saut vers la
+// fenêtre principale.
+export component SettingsWindow inherits Window {
+    title: root.lang-en ? "Settings" : "Réglages";
+    preferred-width: 600px;
+    preferred-height: 480px;
+    min-width: 480px;
+    min-height: 360px;
+    background: #141a24;
+
+    in-out property <[SettingsCategory]> categories: [];
+    in-out property <[PanelRow]> rows: [];
+    in-out property <int> selected-page: 0;
+    in-out property <string> query: "";
+    in-out property <string> page-title: "";
+    in-out property <string> subtitle: "";
+    in-out property <int> result-count: 0;
+    in-out property <bool> searching: false;
+    in-out property <bool> lang-en: false;
+    in-out property <bool> compact: false;
+    in-out property <bool> animations-enabled: true;
+    in-out property <string> notice: "";
+    in-out property <bool> default-apps-visible: false;
+    in-out property <bool> text-edit-open: false;
+    in-out property <string> text-edit-label: "";
+    in-out property <string> text-edit-value: "";
+    property <duration> controls-dur: root.animations-enabled ? 200ms : 0ms;
+
+    callback query-changed(string);
+    callback page-clicked(int);
+    callback row-clicked(int);
+    callback open-default-apps();
+    callback close-window();
+    callback text-edit-accepted(string);
+    callback text-edit-cancelled();
+
+    public function focus-search() {
+        settings-search.focus();
+    }
+    public function focus-text-edit() {
+        settings-edit-input.focus();
+    }
+
+    fs := FocusScope {
+        capture-key-pressed(event) => {
+            if (root.text-edit-open) {
+                if (event.text == Key.Escape) {
+                    root.text-edit-open = false;
+                    root.text-edit-cancelled();
+                    settings-search.focus();
+                    return accept;
+                }
+                if (event.text == Key.Tab
+                        || event.text == Key.Backtab) {
+                    settings-edit-input.focus();
+                    return accept;
+                }
+                return reject;
+            }
+            if (event.text == Key.Escape) {
+                if (root.query != "") {
+                    root.query = "";
+                    root.query-changed("");
+                    settings-search.focus();
+                } else {
+                    root.close-window();
+                }
+                return accept;
+            }
+            if (event.modifiers.control
+                    && (event.text == "w" || event.text == "W")) {
+                root.close-window();
+                return accept;
+            }
+            return reject;
+        }
+        HorizontalLayout {
+            width: parent.width;
+            height: parent.height;
+            spacing: 0px;
+            // Navigation gauche : environ un tiers,
+            // bornée pour garder le contenu lisible au
+            // minimum 480×360.
+            Rectangle {
+                width: min(220px, max(168px, root.width / 3));
+                background: #101722;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        height: 34px;
+                        spacing: 9px;
+                        Image {
+                            accessible-role: none;
+                            source: @image-url("../../rust/assets/panda_transparent.png");
+                            width: 30px; height: 30px;
+                            image-fit: contain;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            accessible-role: none;
+                            text: root.lang-en ? "Settings" : "Réglages";
+                            font-size: 16px; font-weight: 700;
+                            color: white;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        height: 34px;
+                        border-radius: 17px;
+                        background: #ffffff14;
+                        border-width: 1px;
+                        border-color: settings-search.has-focus
+                            ? #3b9bff : #ffffff2e;
+                        animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+                        Text {
+                            accessible-role: none;
+                            visible: root.query == "";
+                            x: 14px; width: parent.width - 52px;
+                            text: root.lang-en
+                                ? "Search settings…"
+                                : "Rechercher un réglage…";
+                            font-size: 13px;
+                            color: #93a3b8;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        settings-search := TextInput {
+                            accessible-role: text-input;
+                            accessible-label: root.lang-en ? "Search settings"
+                                : "Rechercher dans les réglages";
+                            accessible-value: self.text;
+                            x: 14px;
+                            width: parent.width - 52px;
+                            height: parent.height;
+                            text <=> root.query;
+                            font-size: 13px;
+                            color: white;
+                            vertical-alignment: center;
+                            single-line: true;
+                            edited => { root.query-changed(self.text); }
+                            key-pressed(event) => {
+                                if (event.text == Key.Return) {
+                                    fs.focus();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                        }
+                        if root.query != "": Rectangle {
+                            x: parent.width - 34px;
+                            width: 26px; height: 26px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 13px;
+                            background: clear-settings-query-touch.has-hover
+                                ? #ffffff2e : transparent;
+                            Text {
+                                accessible-role: none;
+                                text: "✕"; color: white; font-size: 13px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            clear-settings-query-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.lang-en
+                                    ? "Clear search"
+                                    : "Effacer la recherche";
+                                accessible-action-default => { self.clicked(); }
+                                clicked => {
+                                    root.query = "";
+                                    root.query-changed("");
+                                    settings-search.focus();
+                                }
+                            }
+                        }
+                    }
+                    Flickable {
+                        vertical-stretch: 1;
+                        accessible-role: list;
+                        accessible-label: root.lang-en
+                            ? "Settings categories"
+                            : "Catégories de réglages";
+                        accessible-item-count: root.categories.length;
+                        content-height: (root.compact ? 34px : 40px)
+                            * root.categories.length;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 4px;
+                            for category[i] in root.categories: Rectangle {
+                                height: root.compact ? 30px : 36px;
+                                border-radius: self.height / 2;
+                                background: i == root.selected-page && !root.searching
+                                    ? #3b9bff
+                                    : category-touch.has-hover
+                                        ? #ffffff1f : transparent;
+                                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                                Rectangle {
+                                    x: 7px;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 24px; height: 24px;
+                                    border-radius: 7px;
+                                    background: i == root.selected-page && !root.searching
+                                        ? #ffffff33 : #ffffff14;
+                                    Text {
+                                        accessible-role: none;
+                                        text: category.icon;
+                                        font-size: 13px;
+                                        color: white;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                Text {
+                                    accessible-role: none;
+                                    x: 40px;
+                                    width: parent.width - 48px;
+                                    text: category.label;
+                                    font-size: root.compact ? 12px : 13px;
+                                    font-weight: i == root.selected-page && !root.searching ? 600 : 400;
+                                    color: white;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                category-touch := TouchArea {
+                                    accessible-role: list-item;
+                                    accessible-label: category.accessible-label;
+                                    accessible-item-selectable: true;
+                                    accessible-item-selected: i == root.selected-page && !root.searching;
+                                    accessible-item-index: i;
+                                    accessible-item-count: root.categories.length;
+                                    accessible-action-default => { self.clicked(); }
+                                    clicked => { root.page-clicked(i); }
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        accessible-role: none;
+                        text: root.lang-en
+                            ? "Search covers every page."
+                            : "La recherche couvre toutes les pages.";
+                        font-size: 11px;
+                        color: #93a3b8;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            // Zone droite : grand titre, sections et
+            // champs regroupés en cartes.
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding: 18px;
+                spacing: 10px;
+                Text {
+                    accessible-role: text;
+                    accessible-label: root.page-title;
+                    height: 30px;
+                    text: root.page-title;
+                    font-size: 22px; font-weight: 700;
+                    color: white;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.subtitle != "": Text {
+                    accessible-role: none;
+                    height: max(20px, self.preferred-height);
+                    text: root.subtitle;
+                    font-size: 12px;
+                    color: #93a3b8;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+                Flickable {
+                    vertical-stretch: 1;
+                    accessible-role: list;
+                    accessible-label: root.page-title;
+                    accessible-item-count: root.rows.length;
+                    content-height: settings-rows.preferred-height;
+                    settings-rows := VerticalLayout {
+                        width: parent.width;
+                        alignment: start;
+                        spacing: 6px;
+                        for item[i] in root.rows: Rectangle {
+                            height: item.header ? 28px
+                                : item.description != ""
+                                    ? (root.compact ? 54px : 62px)
+                                    : (root.compact ? 36px : 42px);
+                            border-radius: item.header ? 0px : 10px;
+                            background: item.header ? transparent
+                                : settings-row-touch.has-hover
+                                    ? #ffffff1f : #ffffff0d;
+                            border-width: item.header ? 0px : 1px;
+                            border-color: #ffffff14;
+                            animate background { duration: root.controls-dur; easing: ease-in-out; }
+                            if item.header: Text {
+                                accessible-role: text;
+                                accessible-label: item.accessible-label;
+                                x: 2px;
+                                width: parent.width - 4px;
+                                text: item.label;
+                                font-size: 12px; font-weight: 700;
+                                color: #8fc7ff;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if !item.header: Text {
+                                accessible-role: none;
+                                x: 12px;
+                                y: item.description != "" ? 5px : 0px;
+                                width: parent.width - 132px;
+                                height: item.description != "" ? 20px : parent.height;
+                                text: item.label;
+                                font-size: root.compact ? 12px : 13px;
+                                color: white;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if !item.header && item.description != "": Text {
+                                accessible-role: none;
+                                x: 12px;
+                                y: 27px;
+                                width: parent.width
+                                    - (item.kind == 2 ? 76px : 136px);
+                                height: parent.height - 31px;
+                                text: item.description;
+                                font-size: 11px;
+                                color: #93a3b8;
+                                wrap: word-wrap;
+                                overflow: elide;
+                            }
+                            if !item.header && item.kind != 2: Text {
+                                accessible-role: none;
+                                x: parent.width - 124px;
+                                width: 96px;
+                                height: parent.height;
+                                text: item.value;
+                                font-size: root.compact ? 12px : 13px;
+                                color: #c7d2e0;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if !item.header && item.kind != 2: Text {
+                                accessible-role: none;
+                                x: parent.width - 24px;
+                                width: 16px;
+                                height: parent.height;
+                                text: "›";
+                                font-size: 16px;
+                                color: #93a3b8;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            if !item.header && item.kind == 2: Rectangle {
+                                x: parent.width - 58px;
+                                y: (parent.height - self.height) / 2;
+                                width: 44px; height: 24px;
+                                border-radius: 12px;
+                                background: item.checked ? #3b9bff : #ffffff26;
+                                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                                Rectangle {
+                                    x: item.checked ? 22px : 2px;
+                                    y: 2px;
+                                    width: 20px; height: 20px;
+                                    border-radius: 10px;
+                                    background: white;
+                                    animate x { duration: root.controls-dur; easing: ease-in-out; }
+                                }
+                            }
+                            settings-row-touch := TouchArea {
+                                accessible-role: list-item;
+                                accessible-label: item.accessible-label;
+                                accessible-description: item.description;
+                                accessible-value: item.value;
+                                accessible-enabled: !item.header && item.enabled;
+                                accessible-checkable: item.checkable;
+                                accessible-checked: item.checked;
+                                accessible-item-index: i;
+                                accessible-item-count: root.rows.length;
+                                accessible-action-default => {
+                                    if (!item.header && item.enabled) {
+                                        root.row-clicked(i);
+                                    }
+                                }
+                                enabled: !item.header && item.enabled;
+                                clicked => { root.row-clicked(i); }
+                            }
+                        }
+                        if root.rows.length == 0: Rectangle {
+                            height: 96px;
+                            border-radius: 12px;
+                            background: #ffffff0d;
+                            border-width: 1px;
+                            border-color: #ffffff14;
+                            Text {
+                                accessible-role: text;
+                                accessible-label: root.lang-en
+                                    ? "No matching setting"
+                                    : "Aucun réglage correspondant";
+                                text: root.lang-en
+                                    ? "No matching setting"
+                                    : "Aucun réglage correspondant";
+                                font-size: 13px;
+                                color: #c7d2e0;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+                if root.default-apps-visible: VerticalLayout {
+                    spacing: 4px;
+                    Rectangle {
+                        height: 38px;
+                        border-radius: 9px;
+                        background: default-apps-touch.has-hover ? #5caeff : #3b9bff;
+                        animate background { duration: root.controls-dur; easing: ease-in-out; }
+                        Text {
+                            accessible-role: none;
+                            text: root.lang-en ? "Choose Pandia as default in Windows…"
+                                               : "Choisir Pandia par défaut dans Windows…";
+                            font-size: 13px; font-weight: 600; color: white;
+                            horizontal-alignment: center; vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        default-apps-touch := TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en
+                                ? "Choose Pandia as default in Windows…"
+                                : "Choisir Pandia par défaut dans Windows…";
+                            accessible-enabled: root.default-apps-visible;
+                            accessible-action-default => {
+                                if (root.default-apps-visible) { self.clicked(); }
+                            }
+                            enabled: root.default-apps-visible;
+                            clicked => { root.open-default-apps(); }
+                        }
+                    }
+                    Text {
+                        height: 28px;
+                        text: root.lang-en ? "Opens Windows Settings > Default apps. Pandia never forces this choice."
+                                          : "Ouvre Paramètres Windows > Applications par défaut. Pandia ne force jamais ce choix.";
+                        font-size: 10px; color: #93a3b8; wrap: word-wrap;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                }
+                if root.notice != "": Text {
+                    accessible-role: text;
+                    accessible-label: root.notice;
+                    accessible-live-region: polite;
+                    height: max(20px, self.preferred-height);
+                    text: root.notice;
+                    font-size: 12px;
+                    color: #ffd166;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        // Modale d'édition texte propre à cette fenêtre :
+        // fermée = invisible et clics coupés, jamais un
+        // overlay transparent qui avale les clics.
+        Rectangle {
+            visible: root.text-edit-open;
+            width: parent.width;
+            height: parent.height;
+            background: #10141ce6;
+            opacity: root.text-edit-open ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            accessible-role: groupbox;
+            accessible-label: root.text-edit-label;
+            TouchArea { enabled: root.text-edit-open; }
+            Rectangle {
+                width: min(460px, parent.width - 32px);
+                height: 196px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 14px;
+                background: #171d28;
+                border-width: 1px;
+                border-color: #ffffff2e;
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    Text {
+                        accessible-role: none;
+                        height: 44px;
+                        text: root.text-edit-label;
+                        font-size: 14px; font-weight: 700;
+                        color: white;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        height: 38px;
+                        border-radius: 8px;
+                        background: #ffffff14;
+                        border-width: 1px;
+                        border-color: #3b9bff;
+                        settings-edit-input := TextInput {
+                            accessible-role: text-input;
+                            accessible-label: root.text-edit-label;
+                            accessible-value: self.text;
+                            accessible-enabled: root.text-edit-open;
+                            enabled: root.text-edit-open;
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: parent.height;
+                            text <=> root.text-edit-value;
+                            font-size: 13px;
+                            color: white;
+                            vertical-alignment: center;
+                            single-line: true;
+                            accepted => {
+                                root.text-edit-open = false;
+                                root.text-edit-accepted(self.text);
+                                if (!root.text-edit-open) {
+                                    settings-search.focus();
+                                }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 10px;
+                        Rectangle {
+                            width: 110px; height: 34px;
+                            border-radius: 8px;
+                            background: #ffffff14;
+                            Text {
+                                accessible-role: none;
+                                text: root.lang-en ? "Cancel" : "Annuler";
+                                color: white; font-size: 13px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.lang-en ? "Cancel" : "Annuler";
+                                accessible-enabled: root.text-edit-open;
+                                accessible-action-default => {
+                                    if (root.text-edit-open) { self.clicked(); }
+                                }
+                                enabled: root.text-edit-open;
+                                clicked => {
+                                    root.text-edit-open = false;
+                                    root.text-edit-cancelled();
+                                    settings-search.focus();
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: 110px; height: 34px;
+                            border-radius: 8px;
+                            background: #3b9bff;
+                            Text {
+                                accessible-role: none;
+                                text: root.lang-en ? "Confirm" : "Valider";
+                                color: white; font-size: 13px; font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.lang-en ? "Confirm" : "Valider";
+                                accessible-enabled: root.text-edit-open;
+                                accessible-action-default => {
+                                    if (root.text-edit-open) { self.clicked(); }
+                                }
+                                enabled: root.text-edit-open;
+                                clicked => {
+                                    root.text-edit-open = false;
+                                    root.text-edit-accepted(settings-edit-input.text);
+                                    if (!root.text-edit-open) {
+                                        settings-search.focus();
+                                    }
                                 }
                             }
                         }

@@ -390,8 +390,8 @@ mod tests {
 
     #[test]
     fn bouton_branche_sans_overlay_invisible() {
-        // Garde source : bouton en pied de Réglages >
-        // Général seulement (panel 4, onglet 0), clic gaté
+        // Garde source : bouton en pied de la fenêtre
+        // Réglages > Général seulement, clic gaté
         // pareil (jamais d'overlay invisible qui avale les
         // clics, leçon delogo), callback branché côté Rust
         // sur l'ouverture réelle + notice langue courante,
@@ -399,23 +399,22 @@ mod tests {
         let ui = include_str!("../ui/app.slint");
         assert!(ui.contains("callback open-default-apps();"));
         assert!(ui.contains(
-            "height: root.panel == 4 && root.panel-tab == 0 ? (root.compact-interface ? 50px : 58px) : 0px;"
+            "if root.default-apps-visible: VerticalLayout"
         ));
         assert!(ui.contains(
-            "enabled: root.panel == 4 && root.panel-tab == 0;"
+            "enabled: root.default-apps-visible;"
         ));
         assert!(ui.contains("clicked => { root.open-default-apps(); }"));
         assert!(ui.contains(
             "root.lang-en ? \"Choose Pandia as default in Windows…\""
         ));
         let main = include_str!("main.rs");
-        assert!(main.contains("app.on_open_default_apps(move || {"));
+        assert!(main.contains("settings_window.on_open_default_apps(move || {"));
         assert!(main.contains(
             "pandia_neuf::default_apps::open_default_apps()"
         ));
-        assert!(main.contains(
-            "pandia_neuf::default_apps::notice(outcome, app.get_lang_en())"
-        ));
+        assert!(main.contains("pandia_neuf::default_apps::notice("));
+        assert!(main.contains("outcome, app.get_lang_en())"));
         let panels = include_str!("panels.rs");
         assert!(!panels.contains("default_apps"));
     }

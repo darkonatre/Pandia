@@ -1287,3 +1287,19 @@ lecture :
   total ≈ 81,3, annoncé **≈ 81 %**. Distribuable
   suivi séparément : environ 69 %, inchangé
   (morceau ressemblance).
+- 20 déc. 2026, OSD capture actionnable locale
+  (pilule élargie RÉVÉLER / ÉDITER / SUPPRIMER après
+  écriture prouvée, identité revérifiée, corbeille
+  récupérable, clavier/Narrator, 8 s gardées au
+  survol/focus ; preuve écran, associations Windows
+  du verbe edit et capture musique restent) :
+  **≈ 81 %**. Recalcul sans gonfler, catégories
+  précédentes (visuel 73, menus 89, fonctions
+  95,375, animations 85, sidebars/réglages 83,25,
+  musique/mini 75, lancement 58 ; total ≈ 81,3) :
+  gains pleins estimés visuel +1 et fonctions +0,5,
+  non prouvé PC comptés à moitié, soit visuel 73,5
+  et fonctions 95,625, total ≈ 81,5, annoncé
+  **≈ 81 %** à l'arrondi prudent. Distribuable
+  suivi séparément : environ 69 %, inchangé
+  (morceau ressemblance).

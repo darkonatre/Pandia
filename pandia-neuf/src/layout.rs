@@ -1185,10 +1185,14 @@ mod tests {
             assert!(!ui.contains(interdit),
                 "constante orpheline encore présente : {interdit}");
         }
-        // Comptage, pas seulement présence : les deux
-        // pilules OSD et les trois usages de la zone basse
-        // musique lisent la propriété dérivée unique.
-        assert_eq!(ui.matches("height: root.osd-pill-h;").count(), 2);
+        // Comptage, pas seulement présence : la pilule OSD
+        // principale (hauteur + rangée d'actions capture),
+        // son texte, ses boutons et la pilule au-dessus des
+        // modales lisent la propriété dérivée unique.
+        assert_eq!(ui.matches("root.osd-pill-h").count(), 4);
+        assert!(ui.contains(
+            "height: root.osd-pill-h\n            + (root.screenshot-actions-shown ? 42px * root.k : 0px);"
+        ));
         assert_eq!(ui.matches("root.music-bottom-h").count(), 3);
         // Position flottante lue par la barre, l'overlay
         // masquée et la bulle/bloc titre : source unique,

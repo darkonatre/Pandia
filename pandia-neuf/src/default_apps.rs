@@ -105,11 +105,21 @@ extern "system" {
 /// ajoutée), drapeau `SEE_MASK_FLAG_NO_UI` : en cas
 /// d'échec, Windows n'affiche pas sa propre boîte de
 /// dialogue, notre notice dit l'erreur avec son code.
-/// Appelants : URI constante du module, ou adresse
-/// http/https validée par `launch::is_browser_url`
-/// avant l'appel — jamais une saisie brute.
+/// Appelants : URI constante du module, adresse
+/// http/https validée par `launch::is_browser_url`, ou
+/// capture réservée et identité revérifiée par
+/// `screenshot::open_for_edit` — jamais une saisie brute.
+/// Le verbe est une constante de l'appelant (`open`/`edit`).
 #[cfg(windows)]
 pub(crate) fn shell_execute_open(uri: &str) -> Result<(), u32> {
+    shell_execute_verb("open", uri)
+}
+
+#[cfg(windows)]
+pub(crate) fn shell_execute_verb(
+    verb_name: &str,
+    uri: &str,
+) -> Result<(), u32> {
     use std::ffi::c_void;
 
     /// `SHELLEXECUTEINFOW` de `shellapi.h`, disposition
@@ -159,7 +169,8 @@ pub(crate) fn shell_execute_open(uri: &str) -> Result<(), u32> {
     const SEE_MASK_FLAG_NO_UI: u32 = 0x0000_0400;
     const SW_SHOWNORMAL: i32 = 1;
 
-    let verb: Vec<u16> = "open".encode_utf16().chain([0]).collect();
+    let verb: Vec<u16> =
+        verb_name.encode_utf16().chain([0]).collect();
     let file: Vec<u16> = uri.encode_utf16().chain([0]).collect();
     let mut info = ShellExecuteInfoW {
         cb_size: std::mem::size_of::<ShellExecuteInfoW>() as u32,

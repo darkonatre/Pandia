@@ -32,6 +32,7 @@ pub mod playlist_ops;
 pub mod power;
 pub mod resume;
 pub mod saved_filters;
+pub mod screenshot;
 pub mod seek_preview;
 pub mod single_instance;
 pub mod smtc;

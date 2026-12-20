@@ -242,6 +242,49 @@ component MenuPanel inherits Rectangle {
     }
 }
 
+// Bouton d'action de l'OSD capture façon IINA
+// (RÉVÉLER / ÉDITER / SUPPRIMER, cahier §9) : pilule
+// claire sur fond OSD sombre, bleu Pandia au survol et
+// au focus clavier, invocable par Narrator. Fermé, la
+// zone est coupée (enabled) : jamais invisible active.
+component ScreenshotActionButton inherits Rectangle {
+    in property <string> text;
+    in property <string> accessible-text;
+    in property <bool> focused: false;
+    in property <bool> enabled: true;
+    in property <float> k: 1.0;
+    in property <duration> controls-dur;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked();
+    width: 104px * root.k;
+    height: 30px * root.k;
+    border-radius: 15px * root.k;
+    background: touch.has-hover || root.focused
+        ? #2f7bff : #ffffff24;
+    border-width: root.focused ? 2px : 1px;
+    border-color: root.focused ? white : #ffffff55;
+    animate background { duration: root.controls-dur; easing: ease-in-out; }
+    Text {
+        accessible-role: none;
+        text: root.text;
+        font-size: min(12px * root.k, root.width / 7.5);
+        font-weight: 700;
+        color: white;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        accessible-role: button;
+        accessible-label: root.accessible-text;
+        accessible-enabled: root.enabled;
+        accessible-action-default => {
+            if (root.enabled) { self.clicked(); }
+        }
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component App inherits Window {
     title: "Pandia (neuf — prototype 0B)";
     preferred-width: 1280px;
@@ -262,6 +305,31 @@ export component App inherits Window {
     in-out property <int> osd-generation: 0;
     in-out property <float> osd-tick: -1;
     in-out property <bool> osd-muted: false;
+    // OSD capture actionnable façon IINA (cahier §9) :
+    // Rust n'ouvre les actions qu'après écriture prouvée
+    // et identité capturée (screenshot.rs). Survol et
+    // focus clavier gardent la pilule ; toute autre notice
+    // la retire côté Rust (libellé exact).
+    in-out property <bool> screenshot-actions-open: false;
+    property <bool> screenshot-hover-bg: false;
+    property <int> screenshot-hover-button: -1;
+    out property <bool> screenshot-actions-hover:
+        root.screenshot-hover-bg
+        || root.screenshot-hover-button >= 0;
+    in-out property <int> screenshot-focus: -1;
+    property <bool> screenshot-actions-shown:
+        root.screenshot-actions-open && root.has-media
+        && root.notice != "" && !root.crop-open
+        && !root.delogo-open && !root.delete-open
+        && !root.text-edit-open && !root.url-open
+        && !root.inspector-open && !root.about-open;
+    changed screenshot-actions-open => {
+        if (!root.screenshot-actions-open) {
+            root.screenshot-focus = -1;
+            root.screenshot-hover-bg = false;
+            root.screenshot-hover-button = -1;
+        }
+    }
     in-out property <string> metrics-line: "";
     in-out property <float> progress: 0;
     // Secondes arrondies publiées par Rust pour le curseur
@@ -1231,6 +1299,9 @@ export component App inherits Window {
     callback toggle-fullscreen();
     callback pointer-activity();
     callback tool-clicked(string);
+    // Action OSD capture : "reveal" / "edit" / "delete" /
+    // "dismiss", décodée et identité revérifiée côté Rust.
+    callback screenshot-action(string);
     callback key-action(string);
     // Touche normalisée + modificateurs -> action résolue
     // côté Rust (shortcuts.rs) ; true = touche consommée.
@@ -1523,6 +1594,49 @@ export component App inherits Window {
                     fs.focus(); return accept;
                 }
                 return reject;
+            }
+            // OSD capture actionnable : Échap la retire sans
+            // pause ni sortie plein écran, Tab/flèches
+            // parcourent Révéler/Éditer/Supprimer, Entrée ou
+            // Espace n'agit que bouton focalisé (sinon Espace
+            // reste lecture/pause). Menu ou panneau ouvert :
+            // leurs touches gardent la priorité.
+            if (root.screenshot-actions-shown
+                    && !root.menu-open && root.panel == 0
+                    && !event.modifiers.control
+                    && !event.modifiers.alt
+                    && !event.modifiers.meta) {
+                if (event.text == Key.Escape) {
+                    root.screenshot-action("dismiss");
+                    return accept;
+                }
+                if (event.text == Key.Tab || event.text == Key.Backtab) {
+                    root.screenshot-focus = event.modifiers.shift
+                        ? (root.screenshot-focus <= 0 ? 2
+                            : root.screenshot-focus - 1)
+                        : (root.screenshot-focus >= 2 ? 0
+                            : root.screenshot-focus + 1);
+                    return accept;
+                }
+                if (root.screenshot-focus >= 0
+                        && (event.text == Key.LeftArrow
+                            || event.text == Key.RightArrow)) {
+                    root.screenshot-focus = event.text == Key.LeftArrow
+                        ? (root.screenshot-focus <= 0 ? 2
+                            : root.screenshot-focus - 1)
+                        : (root.screenshot-focus >= 2 ? 0
+                            : root.screenshot-focus + 1);
+                    return accept;
+                }
+                if (root.screenshot-focus >= 0
+                        && (event.text == Key.Return
+                            || event.text == " ")) {
+                    root.screenshot-action(
+                        root.screenshot-focus == 0 ? "reveal"
+                        : root.screenshot-focus == 1 ? "edit"
+                        : "delete");
+                    return accept;
+                }
             }
             // Toute la résolution vit dans shortcuts.rs
             // (réservés menus, personnalisables, intégrés) :
@@ -2868,17 +2982,98 @@ export component App inherits Window {
         y: root.osd-y;
         animate y { duration: root.controls-dur; easing: ease-in-out; }
         width: min(parent.width - 64px, 560px * root.k);
-        height: root.osd-pill-h;
+        height: root.osd-pill-h
+            + (root.screenshot-actions-shown ? 42px * root.k : 0px);
+        animate height { duration: root.controls-dur; easing: ease-in-out; }
         border-radius: 16px * root.k;
         background: #10141cc7;
+        // Fond de la pilule actionnable : survol gardé par
+        // Rust (la pilule ne disparaît pas sous la main),
+        // clics bloqués pour ne pas mettre en pause.
+        TouchArea {
+            enabled: root.screenshot-actions-shown;
+            changed has-hover => {
+                root.screenshot-hover-bg = self.has-hover;
+            }
+            pointer-event(event) => { }
+        }
         Text {
             accessible-role: none;
+            x: 16px * root.k;
+            width: parent.width - 32px * root.k;
+            height: root.screenshot-actions-shown
+                ? root.osd-pill-h - 6px * root.k : parent.height;
             text: root.notice-shown;
             font-size: root.osd-text-size * 1px * root.k;
             color: white;
             horizontal-alignment: center;
             vertical-alignment: center;
             wrap: word-wrap;
+        }
+        if root.screenshot-actions-shown: HorizontalLayout {
+            x: (parent.width - self.width) / 2;
+            y: root.osd-pill-h - 2px * root.k;
+            width: min(336px * root.k,
+                max(0px, parent.width - 32px * root.k));
+            height: 30px * root.k;
+            spacing: 12px * root.k;
+            ScreenshotActionButton {
+                text: root.lang-en ? "REVEAL" : "RÉVÉLER";
+                accessible-text: root.lang-en
+                    ? "Reveal screenshot in Explorer"
+                    : "Révéler la capture dans l'Explorateur";
+                focused: root.screenshot-focus == 0;
+                enabled: root.screenshot-actions-shown;
+                k: root.k;
+                controls-dur: root.controls-dur;
+                width: max(0px,
+                    (parent.width - 24px * root.k) / 3);
+                changed hovered => {
+                    root.screenshot-hover-button = self.hovered
+                        ? 0
+                        : (root.screenshot-hover-button == 0
+                            ? -1 : root.screenshot-hover-button);
+                }
+                clicked => { root.screenshot-action("reveal"); }
+            }
+            ScreenshotActionButton {
+                text: root.lang-en ? "EDIT" : "ÉDITER";
+                accessible-text: root.lang-en
+                    ? "Edit screenshot"
+                    : "Éditer la capture";
+                focused: root.screenshot-focus == 1;
+                enabled: root.screenshot-actions-shown;
+                k: root.k;
+                controls-dur: root.controls-dur;
+                width: max(0px,
+                    (parent.width - 24px * root.k) / 3);
+                changed hovered => {
+                    root.screenshot-hover-button = self.hovered
+                        ? 1
+                        : (root.screenshot-hover-button == 1
+                            ? -1 : root.screenshot-hover-button);
+                }
+                clicked => { root.screenshot-action("edit"); }
+            }
+            ScreenshotActionButton {
+                text: root.lang-en ? "DELETE" : "SUPPRIMER";
+                accessible-text: root.lang-en
+                    ? "Move screenshot to trash"
+                    : "Mettre la capture à la corbeille";
+                focused: root.screenshot-focus == 2;
+                enabled: root.screenshot-actions-shown;
+                k: root.k;
+                controls-dur: root.controls-dur;
+                width: max(0px,
+                    (parent.width - 24px * root.k) / 3);
+                changed hovered => {
+                    root.screenshot-hover-button = self.hovered
+                        ? 2
+                        : (root.screenshot-hover-button == 2
+                            ? -1 : root.screenshot-hover-button);
+                }
+                clicked => { root.screenshot-action("delete"); }
+            }
         }
         if root.osd-bar-shown: Rectangle {
             accessible-role: none;

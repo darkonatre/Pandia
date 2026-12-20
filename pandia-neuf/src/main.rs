@@ -647,7 +647,9 @@ fn open_in_explorer(path: &std::path::Path, reveal: bool) -> Result<(), String> 
     let mut command = {
         let mut c = std::process::Command::new("explorer");
         if reveal {
-            c.arg(format!("/select,{}", path.display()));
+            // Guillemets internes exigés par l'analyseur
+            // d'Explorer dès que le chemin contient un espace.
+            c.arg(format!("/select,\"{}\"", path.display()));
         } else {
             c.arg(path);
         }
@@ -3000,6 +3002,127 @@ fn show_speed_osd(app:&App,prefs:&Rc<RefCell<Preferences>>,speed:f64){
     }
 }
 
+/// État OSD capture actionnable (screenshot.rs) : une seule
+/// capture annoncée à la fois, génération croissante pour
+/// qu'une écriture lente ne remplace jamais une capture plus
+/// récente.
+type ScreenshotState =
+    Rc<RefCell<Option<pandia_neuf::screenshot::ScreenshotActions>>>;
+
+/// Événements capture hors thread interface : réservation du
+/// chemin (dossier possiblement réseau) et attente d'écriture
+/// libmpv se font en arrière-plan, la commande libmpv et la
+/// publication OSD reviennent sur le thread UI par minuterie.
+enum ScreenshotEvent {
+    Prepared {
+        generation: u64,
+        path: std::path::PathBuf,
+        reserved: pandia_neuf::trash::FileIdentity,
+        format: pandia_neuf::screenshot::ScreenshotFormat,
+        lang_en: bool,
+    },
+    Ready {
+        generation: u64,
+        path: std::path::PathBuf,
+        identity: pandia_neuf::trash::FileIdentity,
+        lang_en: bool,
+    },
+    Failed {
+        generation: u64,
+        message: String,
+        placeholder: Option<(
+            std::path::PathBuf,
+            pandia_neuf::trash::FileIdentity,
+        )>,
+        lang_en: bool,
+    },
+}
+
+fn clear_screenshot_actions(app: &App, state: &ScreenshotState) {
+    *state.borrow_mut() = None;
+    app.set_screenshot_actions_open(false);
+    app.set_screenshot_focus(-1);
+}
+
+/// Lance une capture façon IINA : chemin unique réservé hors
+/// interface, puis `screenshot-to-file` sous-titres compris
+/// (même contenu que l'ancien `screenshot`), écriture prouvée
+/// avant l'OSD Révéler/Éditer/Supprimer.
+fn take_screenshot(
+    app: &App,
+    prefs: &Rc<RefCell<Preferences>>,
+    generation: &Rc<std::cell::Cell<u64>>,
+    tx: &std::sync::mpsc::Sender<ScreenshotEvent>,
+) {
+    let lang_en = app.get_lang_en();
+    if !app.get_has_media() {
+        app.set_notice(if lang_en {
+            "No media to screenshot".into()
+        } else {
+            "Aucun média à capturer".into()
+        });
+        return;
+    }
+    let next = generation.get().wrapping_add(1).max(1);
+    generation.set(next);
+    let (folder, format) = {
+        let pr = prefs.borrow();
+        (
+            pref_text(&pr, "general.screenshot_folder"),
+            pandia_neuf::screenshot::ScreenshotFormat::from_choice(
+                pref_choice(&pr, "video.screenshot_format"),
+            ),
+        )
+    };
+    let title = app.get_media_title().to_string();
+    app.set_notice(if lang_en {
+        "Taking screenshot…".into()
+    } else {
+        "Capture en cours…".into()
+    });
+    let tx = tx.clone();
+    std::thread::spawn(move || {
+        let current_dir = std::env::current_dir()
+            .unwrap_or_else(|_| Settings::data_dir());
+        let dir = pandia_neuf::screenshot::screenshot_dir(
+            &folder,
+            &current_dir,
+        );
+        // Unique court : `create_new` + séquence de
+        // collision protègent déjà contre tout écrasement,
+        // un long identifiant ne ferait qu'allonger le
+        // chemin complet.
+        let unique = format!(
+            "{}-{}",
+            next,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() % 1_000_000)
+                .unwrap_or(0)
+        );
+        let event = match pandia_neuf::screenshot::reserve_screenshot_path_with_identity(
+            &dir, &title, format, &unique,
+        ) {
+            Ok((path, reserved)) => ScreenshotEvent::Prepared {
+                generation: next,
+                path,
+                reserved,
+                format,
+                lang_en,
+            },
+            Err(e) => ScreenshotEvent::Failed {
+                generation: next,
+                message: format!(
+                    "Capture impossible dans le dossier choisi : {e}"
+                ),
+                placeholder: None,
+                lang_en,
+            },
+        };
+        let _ = tx.send(event);
+    });
+}
+
 /// Sauvegarde des préférences sur instantané possédé :
 /// l'emprunt ne traverse jamais l'E/S disque.
 fn save_prefs(prefs: &Rc<RefCell<Preferences>>) {
@@ -4569,6 +4692,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         CustomShortcuts::from_specs(
             pandia_neuf::shortcuts::DEFAULTS.map(|(_, v)| v))));
     let playlist = Rc::new(RefCell::new(Playlist::new()));
+    // OSD capture actionnable : état annoncé, génération et
+    // canal des événements hors interface (screenshot.rs).
+    let screenshot_state: ScreenshotState =
+        Rc::new(RefCell::new(None));
+    let screenshot_generation =
+        Rc::new(std::cell::Cell::new(0u64));
+    let (screenshot_tx, screenshot_rx) =
+        std::sync::mpsc::channel::<ScreenshotEvent>();
     let quick = Rc::new(RefCell::new(QuickSettings::new()));
     let prefs = Rc::new(RefCell::new({
         let mut pr = Preferences::new();
@@ -4665,6 +4796,141 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.set_volume(settings.volume as f32);
     apply_preferences(&app,&prefs,&player,&osc_delay_ms,&shortcuts);
+    // Minuterie capture : reçoit réservation et fin
+    // d'écriture hors interface, commande libmpv et publie
+    // l'OSD actionnable sur le thread UI. Une génération
+    // dépassée par une capture plus récente ne publie rien.
+    let _screenshot_timer = {
+        let weak = app.as_weak();
+        let player = player.clone();
+        let state = screenshot_state.clone();
+        let generation = screenshot_generation.clone();
+        let tx = screenshot_tx.clone();
+        let timer = Rc::new(slint::Timer::default());
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(50),
+            move || {
+                while let Ok(event) = screenshot_rx.try_recv() {
+                    let Some(app) = weak.upgrade() else { return };
+                    match event {
+                        ScreenshotEvent::Prepared {
+                            generation: gen,
+                            path,
+                            reserved,
+                            format,
+                            lang_en,
+                        } => {
+                            let path_text =
+                                path.to_string_lossy().to_string();
+                            let code = match player.borrow().as_ref() {
+                                Some(m) => m.command(&[
+                                    "screenshot-to-file",
+                                    &path_text,
+                                    "subtitles",
+                                ]),
+                                None => -1,
+                            };
+                            if code < 0 {
+                                pandia_neuf::screenshot::remove_reserved_placeholder(
+                                    &path, &reserved);
+                                if gen == generation.get() {
+                                    clear_screenshot_actions(
+                                        &app, &state);
+                                    app.set_notice(if lang_en {
+                                        "Screenshot impossible".into()
+                                    } else {
+                                        "Capture impossible".into()
+                                    });
+                                }
+                            } else {
+                                let tx = tx.clone();
+                                std::thread::spawn(move || {
+                                    let event =
+                                        match pandia_neuf::screenshot::wait_for_screenshot(
+                                            &path,
+                                            format,
+                                            &reserved,
+                                            std::time::Duration::from_secs(5),
+                                        ) {
+                                            Ok(identity) => {
+                                                ScreenshotEvent::Ready {
+                                                    generation: gen,
+                                                    path,
+                                                    identity,
+                                                    lang_en,
+                                                }
+                                            }
+                                            Err(message) => {
+                                                ScreenshotEvent::Failed {
+                                                    generation: gen,
+                                                    message,
+                                                    placeholder: Some((
+                                                        path, reserved,
+                                                    )),
+                                                    lang_en,
+                                                }
+                                            }
+                                        };
+                                    let _ = tx.send(event);
+                                });
+                            }
+                        }
+                        ScreenshotEvent::Ready {
+                            generation: gen,
+                            path,
+                            identity,
+                            lang_en,
+                        } => {
+                            if gen != generation.get() {
+                                continue;
+                            }
+                            let label =
+                                pandia_neuf::screenshot::saved_label(
+                                    lang_en)
+                                .to_string();
+                            *state.borrow_mut() = Some(
+                                pandia_neuf::screenshot::ScreenshotActions {
+                                    generation: gen,
+                                    label: label.clone(),
+                                    path,
+                                    identity,
+                                },
+                            );
+                            app.set_osd_progress(-1.0);
+                            app.set_osd_generation(
+                                app.get_osd_generation()
+                                    .wrapping_add(1));
+                            app.set_screenshot_focus(-1);
+                            app.set_screenshot_actions_open(true);
+                            app.set_notice(label.into());
+                        }
+                        ScreenshotEvent::Failed {
+                            generation: gen,
+                            message,
+                            placeholder,
+                            lang_en,
+                        } => {
+                            if let Some((path, reserved)) = placeholder {
+                                pandia_neuf::screenshot::remove_reserved_placeholder(
+                                    &path, &reserved);
+                            }
+                            if gen == generation.get() {
+                                clear_screenshot_actions(&app, &state);
+                                app.set_notice(if lang_en {
+                                    format!("Screenshot failed: {message}")
+                                        .into()
+                                } else {
+                                    message.into()
+                                });
+                            }
+                        }
+                    }
+                }
+            },
+        );
+        timer
+    };
     // Hauteur playlist musique restaurée du réglage
     // persisté : le premier dépliage la retrouve, le
     // curseur accessible l'annonce.
@@ -4779,6 +5045,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_window_open_timer = history_window_open.clone();
         let history_window_timer = history_window.as_weak();
         let row_target_timer = row_target.clone();
+        let screenshot_timer_state = screenshot_state.clone();
         // Dernier état périphériques audio notifié par
         // libmpv (propriétés observées) : liste parsée et
         // courant, `None` externe = pas encore notifié.
@@ -5856,17 +6123,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             // OSD : sortie après le délai réglé (défaut 3 s),
-            // fondu de sortie 500 ms côté UI (IINA)
+            // fondu de sortie 500 ms côté UI (IINA). L'OSD
+            // capture actionnable vit au moins 8 s, gardée au
+            // survol et au focus clavier, et meurt dès qu'une
+            // autre notice remplace son libellé exact.
             let notice = app.get_notice().to_string();
             if !notice.is_empty() && notice != app.get_osd_progress_label().as_str() {
                 app.set_osd_progress(-1.0);
             }
+            let screenshot_live = {
+                let state = screenshot_timer_state.borrow();
+                match state.as_ref() {
+                    Some(actions) if actions.lives_under(&notice) => {
+                        true
+                    }
+                    Some(_) => {
+                        drop(state);
+                        clear_screenshot_actions(
+                            &app, &screenshot_timer_state);
+                        false
+                    }
+                    None => false,
+                }
+            };
             let notice_gen = app.get_osd_generation();
             if notice != notice_seen || notice_gen != notice_gen_seen { notice_seen = notice.clone(); notice_gen_seen = notice_gen; notice_since = Instant::now(); }
-            else if !notice.is_empty()
-                && osd_settings(&prefs_timer.borrow())
-                    .expired(notice_since.elapsed().as_secs_f64()) {
-                app.set_notice("".into());
+            else if screenshot_live
+                && (app.get_screenshot_actions_hover()
+                    || app.get_screenshot_focus() >= 0) {
+                notice_since = Instant::now();
+            }
+            else if !notice.is_empty() {
+                let settings =
+                    osd_settings(&prefs_timer.borrow());
+                let delay = if screenshot_live {
+                    settings.hide_delay_s.max(8.0)
+                } else {
+                    settings.hide_delay_s
+                };
+                if notice_since.elapsed().as_secs_f64() >= delay {
+                    if screenshot_live {
+                        clear_screenshot_actions(
+                            &app, &screenshot_timer_state);
+                    }
+                    app.set_notice("".into());
+                }
             }
             // Auto-masquage façon IINA : visible en pause,
             // fondu 250 ms après 2,5 s sans pointeur en lecture.
@@ -7525,6 +7826,97 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             });
         }
+    }
+    {
+        // Actions OSD capture façon IINA : identité revérifiée
+        // avant chaque geste, corbeille récupérable seulement,
+        // aucune action sur un fichier remplacé entre-temps.
+        let weak = app.as_weak();
+        let screenshot_action_state = screenshot_state.clone();
+        app.on_screenshot_action(move |action| {
+            let Some(app) = weak.upgrade() else { return };
+            let lang_en = app.get_lang_en();
+            if action.as_str() == "dismiss" {
+                clear_screenshot_actions(
+                    &app, &screenshot_action_state);
+                app.set_notice("".into());
+                return;
+            }
+            let Some(actions) =
+                screenshot_action_state.borrow().clone()
+            else {
+                return;
+            };
+            if !actions.lives_under(&app.get_notice()) {
+                clear_screenshot_actions(
+                    &app, &screenshot_action_state);
+                return;
+            }
+            if let Err(message) = actions.verify() {
+                clear_screenshot_actions(
+                    &app, &screenshot_action_state);
+                app.set_notice(message.into());
+                return;
+            }
+            let result: Result<String, String> = match action.as_str() {
+                "reveal" => open_in_explorer(&actions.path, true)
+                    .map(|_| if lang_en {
+                        "Screenshot revealed in Explorer".into()
+                    } else {
+                        "Capture révélée dans l'Explorateur".into()
+                    }),
+                "edit" => pandia_neuf::screenshot::open_for_edit(
+                    &actions.path)
+                .map(|outcome| match (outcome, lang_en) {
+                    (
+                        pandia_neuf::screenshot::EditOutcome::Editor,
+                        false,
+                    ) => "Capture ouverte dans l'éditeur d'image".into(),
+                    (
+                        pandia_neuf::screenshot::EditOutcome::Editor,
+                        true,
+                    ) => "Screenshot opened in the image editor".into(),
+                    (
+                        pandia_neuf::screenshot::EditOutcome::DefaultApp,
+                        false,
+                    ) => "Capture ouverte dans l'application par défaut (aucun éditeur enregistré)".into(),
+                    (
+                        pandia_neuf::screenshot::EditOutcome::DefaultApp,
+                        true,
+                    ) => "Screenshot opened in the default app (no editor registered)".into(),
+                }),
+                "delete" => {
+                    let path_text =
+                        actions.path.to_string_lossy().to_string();
+                    match pandia_neuf::trash::history_candidate(
+                        &path_text)
+                    {
+                        Err(refusal) => {
+                            Err(refusal.message_fr().to_string())
+                        }
+                        Ok(_) => {
+                            pandia_neuf::trash::move_to_trash_verified(
+                                &actions.path,
+                                &actions.identity,
+                            )
+                            .map(|_| if lang_en {
+                                "Screenshot moved to trash".into()
+                            } else {
+                                "Capture mise à la corbeille".into()
+                            })
+                            .map_err(|e| e.message().to_string())
+                        }
+                    }
+                }
+                _ => return,
+            };
+            clear_screenshot_actions(
+                &app, &screenshot_action_state);
+            app.set_notice(match result {
+                Ok(message) => message.into(),
+                Err(message) => message.into(),
+            });
+        });
     }
     {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
@@ -10385,6 +10777,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let open_settings_window = open_settings_window.clone();
         let history_searches = history_searches.clone();
         let paste_clipboard = paste_clipboard.clone();
+        let screenshot_generation_dispatch =
+            screenshot_generation.clone();
+        let screenshot_tx_dispatch = screenshot_tx.clone();
         Rc::new(move |id: String| {
             let Some(app) = weak.upgrade() else { return };
             use pandia_neuf::actions::{
@@ -10755,22 +11150,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "lecture.capture" => {
                         if player.borrow().is_none() {
                             app.set_notice("libmpv indisponible : capture impossible".into());
-                        } else if cmd(&["screenshot"]) < 0 {
-                            app.set_notice("Capture impossible".into());
                         } else {
-                            app.set_notice("Capture enregistrée".into());
+                            take_screenshot(
+                                &app,
+                                &prefs,
+                                &screenshot_generation_dispatch,
+                                &screenshot_tx_dispatch,
+                            );
                         }
                     }
                     "lecture.dossier_captures" => {
                         let folder = pref_text(&prefs.borrow(), "general.screenshot_folder");
-                        let dir = if folder.trim().is_empty() {
-                            std::env::current_dir()
-                                .unwrap_or_else(|_| Settings::data_dir())
-                        } else {
-                            let dir = std::path::PathBuf::from(folder.trim());
-                            let _ = std::fs::create_dir_all(&dir);
-                            dir
-                        };
+                        let current_dir = std::env::current_dir()
+                            .unwrap_or_else(|_| Settings::data_dir());
+                        // Même dossier effectif que la capture,
+                        // chemin relatif compris.
+                        let dir = pandia_neuf::screenshot::screenshot_dir(
+                            &folder, &current_dir);
+                        let _ = std::fs::create_dir_all(&dir);
                         if let Err(e) = open_in_explorer(&dir, false) {
                             app.set_notice(e.into());
                         }
@@ -12813,6 +13210,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let open_history_window = open_history_window.clone();
         let open_settings_window = open_settings_window.clone();
         let paste_clipboard = paste_clipboard.clone();
+        let screenshot_generation_key =
+            screenshot_generation.clone();
+        let screenshot_tx_key = screenshot_tx.clone();
         app.on_key_event(move |key, ctrl, shift, alt, meta| {
             let Some(app) = weak_key.upgrade() else { return false };
             if meta {
@@ -13086,7 +13486,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "history" => open_history_window(),
                 "settings" => open_settings_window(0),
                 "playlist" => { app.set_panel(1); app.set_panel_tab(0); refresh(); }
-                "screenshot" => if let Some(m) = player.borrow().as_ref() { m.command(&["screenshot"]); },
+                "screenshot" => {
+                    if player.borrow().is_none() {
+                        app.set_notice("libmpv indisponible : capture impossible".into());
+                    } else {
+                        take_screenshot(
+                            &app,
+                            &prefs_key,
+                            &screenshot_generation_key,
+                            &screenshot_tx_key,
+                        );
+                    }
+                }
                 "escape" => {
                     if app.get_menu_open() {
                         *menu_nav_action.borrow_mut() = None;
@@ -14433,11 +14844,15 @@ mod tests {
     fn osd_progression_barre_dans_pilule() {
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         // Deux pilules (normale + modale), chacune avec sa
-        // barre enfant : le motif pilule>texte>barre doit
-        // apparaître deux fois, jamais barre sœur fenêtre.
+        // barre enfant : jamais barre sœur fenêtre. La
+        // pilule normale porte en plus la rangée d'actions
+        // capture entre texte et barre.
         assert_eq!(ui.matches("if root.osd-bar-shown: Rectangle {").count(), 2);
-        assert_eq!(ui.matches("wrap: word-wrap;\n        }\n        if root.osd-bar-shown").count(), 2,
-            "barre OSD hors pilule");
+        assert_eq!(ui.matches("wrap: word-wrap;\n        }\n        if root.osd-bar-shown").count(), 1,
+            "barre OSD modale hors pilule");
+        assert!(ui.contains(
+            "if root.screenshot-actions-shown: HorizontalLayout {"
+        ));
         assert!(ui.contains("root.notice-shown == root.osd-progress-label"));
     }
     #[test]

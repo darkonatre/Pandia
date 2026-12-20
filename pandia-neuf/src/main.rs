@@ -6229,7 +6229,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let prefs = prefs.clone();
                 let osc_delay_ms = osc_delay_ms.clone();
                 let shortcuts = shortcuts.clone();
-                let poll_timer_inner = poll_timer.clone();
+                let _poll_timer_keepalive = poll_timer.clone();
                 let event_tx = tx.clone();
                 let poll = Rc::new(slint::Timer::default());
                 let poll_stop = poll.clone();
@@ -6247,7 +6247,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         };
                         poll_stop.stop();
-                        *poll_timer_inner.borrow_mut() = None;
+                        // Ne jamais libérer la minuterie
+                        // dans son propre rappel : Slint
+                        // panique (being_activated, prouvé
+                        // chez Redouane le 20 déc. 2026).
+                        // Arrêtée, elle reste gardée par
+                        // poll_timer pour la session.
                         let Some(app) = weak.upgrade() else {
                             ENGINE_LOADING.store(false, Ordering::Release);
                             return;

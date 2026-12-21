@@ -1897,3 +1897,12 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   filtres enregistrés et preuve écran/DPI restent) :
   recalcul ≈ 87,0, annoncé prudemment **≈ 87 %**, non
   vu écran compté moitié. Distribuable ≈ 80 %.
+- 21 déc. 2026, filtres enregistrés en anglais quand
+  l'interface est en anglais (notices appliquer/
+  supprimer/enregistrer, modale de nom, erreurs de
+  validation par modèles exacts, notice de relecture
+  avec compte conservé ; limite nommée « filtres
+  enregistrés hors périmètre » fermée ; menus encore
+  FR, erreur inconnue et preuve écran restent) :
+  recalcul ≈ 87,1, annoncé prudemment **≈ 87 %**,
+  non vu écran compté moitié. Distribuable ≈ 80 %.

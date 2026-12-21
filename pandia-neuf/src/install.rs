@@ -2502,6 +2502,14 @@ mod tests {
         let uninstall = include_str!("../packaging/uninstall.ps1");
         assert!(uninstall.contains("'LICENCES.txt'"),
                 "uninstall.ps1 retire les licences (liste blanche)");
+        // Journaux miroirs a cote de l'executable installe :
+        // connus de la desinstallation, sinon dossier laisse
+        // en place et code partiel (preuve isolee 21 dec.).
+        for journal in ["'pandia-startup.log'",
+                        "'pandia-neuf-crash.log'"] {
+            assert!(uninstall.contains(journal),
+                    "uninstall.ps1 retire {journal} (liste blanche)");
+        }
         // Notices tierces completes : inventaire du graphe
         // Windows reel, AccessKit (aucun fichier de licence
         // livre dans ses crates) couvert par les textes

@@ -1778,3 +1778,11 @@ lecture :
   **≈ 85 %** inchangé. Distribuable à recalculer après
   preuves PC, sans gonfler ; signature, licence
   produit, hébergeur/clé réels et autre PC restent.
+- 21 déc. 2026, preuve installation isolée
+  Pandia-Setup + correctif journaux désinstallation
+  (morceau distribuable, aucun gain de ressemblance
+  compté) : **≈ 85 %** inchangé. Distribuable
+  recalculé après preuve isolée : environ 74 % →
+  environ 80 % ; signature, licence produit,
+  hébergeur/clé réels, compte Redouane et autre PC
+  restent.

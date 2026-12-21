@@ -2245,6 +2245,21 @@ impl Preferences {
                         "La lecture se met en pause dès la mise en veille de Windows ou le verrouillage de la session (changement d'utilisateur compris), et reprend au réveil ou au déverrouillage seulement si c'est ce réglage qui l'avait mise en pause ; une pause manuelle n'est jamais reprise. Si « Empêcher la veille pendant la lecture » est actif, Windows ne se met pas en veille tout seul pendant un film : ce réglage couvre alors la veille demandée à la main et le verrouillage.",
                     ),
                 ]),
+                section("Liste de lecture", vec![
+                    // Ajout automatique du dossier façon
+                    // IINA (cahier §7 Général) : ouvrir un
+                    // seul fichier local met les médias de
+                    // même famille de son dossier dans la
+                    // playlist, ordre naturel, fichier
+                    // ouvert à sa place. Activé par défaut
+                    // comme IINA ; l'aide dit les bornes.
+                    bool_field_help(
+                        "general.auto_add_folder",
+                        "Ajouter automatiquement les fichiers du même dossier à la liste de lecture",
+                        true,
+                        "Quand tu ouvres un seul fichier local, les autres médias de même famille de son dossier (films avec un film, morceaux avec un morceau) rejoignent la liste de lecture en ordre naturel, épisode 2 avant épisode 10 : fichier suivant et précédent marchent tout de suite, 500 fichiers au plus autour de celui ouvert. Dossiers réseau, adresses, ouvertures multiples et listes de lecture ouvertes ne sont pas concernés. Coupe ce réglage pour ouvrir un fichier seul, comme avant.",
+                    ),
+                ]),
                 section("Fichiers", vec![
                     // Transparence Jump List (jump_list.rs) :
                     // l'historique alimente aussi Windows, et
@@ -4402,6 +4417,9 @@ mod tests {
     fn defauts_facon_iina() {
         let prefs = Preferences::new();
         assert_eq!(prefs.field("general.resume_playback").unwrap().as_bool(), Some(true));
+        // Ajout automatique du dossier façon IINA :
+        // activé par défaut, coupable dans Général.
+        assert_eq!(prefs.field("general.auto_add_folder").unwrap().as_bool(), Some(true));
         // Pause/reprise IINA : cinq opt-in coupés.
         for id in ["general.pause_when_minimized", "general.pause_when_inactive",
                    "general.play_on_fullscreen_enter",

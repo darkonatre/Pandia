@@ -8658,26 +8658,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
     };
-    // Ouverture directe d'un chemin (récents, historique,
-    // menus) : aucun titre annoncé, repli habituel.
-    let open_path: Rc<dyn Fn(std::path::PathBuf)> = {
-        let open_item = open_item.clone();
-        Rc::new(move |path: std::path::PathBuf| {
-            open_item(pandia_neuf::launch::LaunchItem::new(
-                path.to_string_lossy().into_owned()));
-        })
-    };
-
     // File d'attente façon IINA (ouverture multiple) : les
     // éléments suivants rejoignent la playlist et la playlist
     // mpv en `append`, sans voler la lecture en cours.
     // Doublons déjà en liste enrichis ; absents d'une liste
     // gardés grisés, jamais écartés en silence.
-    let queue_items: Rc<dyn Fn(Vec<pandia_neuf::launch::LaunchItem>)> = {
+    // `announce` faux = mise en file silencieuse comptée
+    // (ajout du dossier : une seule notice pour l'ensemble,
+    // jamais deux notices partielles qui s'écrasent).
+    let queue_items_counted: Rc<
+        dyn Fn(Vec<pandia_neuf::launch::LaunchItem>, bool) -> usize,
+    > = {
         let player = player.clone();
         let playlist_q = playlist.clone();
         let weak = app.as_weak();
-        Rc::new(move |items: Vec<pandia_neuf::launch::LaunchItem>| {
+        Rc::new(move |items: Vec<pandia_neuf::launch::LaunchItem>,
+                      announce: bool| {
             let mut queued = 0usize;
             let mut queued_missing = 0usize;
             for item in items {
@@ -8725,7 +8721,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
-            if queued > 0 {
+            if announce && queued > 0 {
                 if let Some(app) = weak.upgrade() {
                     app.set_notice(if queued_missing > 0 {
                         format!(
@@ -8736,6 +8732,132 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }.into());
                 }
             }
+            queued
+        })
+    };
+    let queue_items: Rc<dyn Fn(Vec<pandia_neuf::launch::LaunchItem>)> = {
+        let queue_items_counted = queue_items_counted.clone();
+        Rc::new(move |items| {
+            queue_items_counted(items, true);
+        })
+    };
+
+    // Ajout automatique du dossier façon IINA (cahier
+    // §7 Général, réglage `general.auto_add_folder`
+    // activé par défaut) : ouvrir UN fichier local met
+    // les médias de même famille de son dossier dans la
+    // playlist, ordre naturel, fichier ouvert à sa place
+    // (avant en file, puis lui, puis après : la playlist
+    // affichée et le miroir libmpv restent dans l'ordre
+    // du dossier). Gardes : réglage coupé, flux, non-média,
+    // dossier réseau (UNC/lettre mappée, jamais de scan
+    // qui gèle), fichier absent, moteur pas encore prêt
+    // (l'ouverture en attente garde le fichier seul) ou
+    // dossier sans autre média = ouverture seule comme
+    // avant. Les ouvertures multiples ne passent pas par
+    // ici ; une liste dépliée à un seul média suit le
+    // même chemin qu'un fichier seul.
+    let open_with_folder: Rc<
+        dyn Fn(pandia_neuf::launch::LaunchItem),
+    > = {
+        let open_item = open_item.clone();
+        let queue_items_counted = queue_items_counted.clone();
+        let prefs_folder = prefs.clone();
+        let player_folder = player.clone();
+        let weak_folder = app.as_weak();
+        Rc::new(move |item: pandia_neuf::launch::LaunchItem| {
+            let enabled = pref_bool(
+                &prefs_folder.borrow(), "general.auto_add_folder", true);
+            let path = std::path::Path::new(&item.path);
+            if !enabled
+                || pandia_neuf::launch::is_stream_url(&item.path)
+                || !pandia_neuf::launch::is_media_path(path)
+                || pandia_neuf::launch::is_network_path(
+                    &item.path, drive_is_remote)
+                || !path.is_file()
+                || player_folder
+                    .try_borrow()
+                    .map(|p| p.is_none())
+                    .unwrap_or(true)
+            {
+                open_item(item);
+                return;
+            }
+            let (folder, truncated) =
+                pandia_neuf::launch::scan_same_folder_media(path);
+            // Dossier tronqué dit, jamais tu : la notice
+            // part après l'ouverture (elle écrase celle
+            // de mise en file, plus importante).
+            let truncated_notice = |app: &App| {
+                app.set_notice(if app.get_lang_en() {
+                    "Very large folder: folder playlist may be incomplete"
+                        .to_string()
+                } else {
+                    "Dossier très grand : liste du dossier                      peut-être incomplète".to_string()
+                }.into());
+            };
+            let chosen_key =
+                pandia_neuf::launch::dedup_key(&item.path);
+            let Some(index) = folder.iter().position(|candidate| {
+                pandia_neuf::launch::dedup_key(candidate) == chosen_key
+            }) else {
+                open_item(item);
+                if truncated {
+                    if let Some(app) = weak_folder.upgrade() {
+                        truncated_notice(&app);
+                    }
+                }
+                return;
+            };
+            if folder.len() <= 1 {
+                open_item(item);
+                if truncated {
+                    if let Some(app) = weak_folder.upgrade() {
+                        truncated_notice(&app);
+                    }
+                }
+                return;
+            }
+            let to_items = |paths: &[String]| {
+                paths.iter()
+                    .map(|candidate| {
+                        pandia_neuf::launch::LaunchItem::new(
+                            candidate.clone())
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let queued_before =
+                queue_items_counted(to_items(&folder[..index]), false);
+            open_item(item);
+            let queued_after =
+                queue_items_counted(to_items(&folder[index + 1..]), false);
+            let queued = queued_before + queued_after;
+            if queued > 0 {
+                if let Some(app) = weak_folder.upgrade() {
+                    app.set_notice(if app.get_lang_en() {
+                        format!(
+                            "Folder playlist: {queued} other file(s)                              queued, previous/next ready")
+                    } else {
+                        format!(
+                            "Liste du dossier : {queued} autre(s)                              fichier(s) en file, précédent/suivant prêts")
+                    }.into());
+                }
+            }
+            if truncated {
+                if let Some(app) = weak_folder.upgrade() {
+                    truncated_notice(&app);
+                }
+            }
+        })
+    };
+    // Récents, historique et menus ouvrent un fichier
+    // seul : même ajout du dossier, aucun titre annoncé,
+    // repli nom de fichier habituel.
+    let open_path: Rc<dyn Fn(std::path::PathBuf)> = {
+        let open_with_folder = open_with_folder.clone();
+        Rc::new(move |path: std::path::PathBuf| {
+            open_with_folder(pandia_neuf::launch::LaunchItem::new(
+                path.to_string_lossy().into_owned()));
         })
     };
 
@@ -8836,11 +8958,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dyn Fn(Vec<pandia_neuf::launch::LaunchItem>),
     > = {
         let open_item = open_item.clone();
+        let open_with_folder = open_with_folder.clone();
         let open_url_item = open_url_item.clone();
         let queue_items = queue_items.clone();
         let url_new_window = url_new_window.clone();
         let weak = app.as_weak();
         Rc::new(move |items: Vec<pandia_neuf::launch::LaunchItem>| {
+            // Un seul élément porté (dialogue, dépôt,
+            // lancement, instance unique, coller) :
+            // ajout du dossier façon IINA. Plusieurs
+            // éléments = ordre donné respecté, aucun
+            // scan de dossier.
+            if items.len() == 1
+                && !pandia_neuf::launch::is_stream_url(&items[0].path)
+                && !url_new_window.get()
+            {
+                let item = items.into_iter().next()
+                    .expect("un élément présent");
+                open_with_folder(item);
+                return;
+            }
             let mut items = items;
             for item in &mut items {
                 item.missing =
@@ -18240,6 +18377,26 @@ mod tests {
         assert_eq!(first.as_deref(), Some("D:/film.mkv"));
         history.borrow_mut().touch("D:/film.mkv", "Film", false);
         assert_eq!(recent_path(&history.borrow(), Some(99)), None);
+    }
+
+    #[test]
+    fn ajout_dossier_cable_ouverture_unique_seulement() {
+        // Garde de câblage : l'ajout du dossier passe par
+        // open_with_folder (réglage, réseau et moteur
+        // gardés), open_path récents/historique y route,
+        // et la sélection multiple garde son ordre donné.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for needle in [
+            "\"general.auto_add_folder\"",
+            "scan_same_folder_media(path)",
+            "is_network_path(",
+            "queue_items_counted(to_items(&folder[..index]), false)",
+            "queue_items_counted(to_items(&folder[index + 1..]), false)",
+            "if items.len() == 1",
+            "open_with_folder(item);",
+        ] {
+            assert!(main.contains(needle), "câblage absent : {needle}");
+        }
     }
 
     #[test]

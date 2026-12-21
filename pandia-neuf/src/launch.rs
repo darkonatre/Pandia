@@ -1356,6 +1356,120 @@ pub fn scan_associated_subtitles(
     (associated, truncated)
 }
 
+/// Bornes de l'ajout automatique du dossier façon IINA
+/// (Réglages > Général > Liste de lecture, cahier §7) :
+/// entrées de dossier lues au plus, médias gardés au
+/// plus. Le scan ne tourne qu'à l'ouverture d'UN fichier
+/// local (jamais flux, UNC ni lettre réseau mappée :
+/// l'appelant tranche avant), donc borné = jamais de gel
+/// d'interface sur un dossier géant.
+pub const MAX_FOLDER_SCAN_ENTRIES: usize = 2_000;
+pub const MAX_FOLDER_PLAYLIST_ITEMS: usize = MAX_LAUNCH_ITEMS;
+
+/// Médias du même dossier que le fichier ouvert (pur,
+/// testable) : même famille seulement (un film n'attire
+/// pas les MP3 du dossier, un morceau n'attire pas les
+/// films), ordre naturel insensible à la casse (épisode
+/// 2 avant 10), dédoublonnés casse libre, fichiers
+/// cachés (nom en `.`) écartés. Le fichier ouvert doit
+/// être dans la liste : absent (course, scan incomplet),
+/// la liste rendue est vide et l'appelant ouvre le
+/// fichier seul comme avant, jamais une playlist sans
+/// lui. Au-delà de la borne, fenêtre centrée sur le
+/// fichier ouvert (autant d'avant que d'après) plutôt
+/// que les 500 premiers : précédent/suivant restent
+/// vrais des deux côtés.
+pub fn folder_media_names(
+    chosen_file_name: &str,
+    names: impl IntoIterator<Item = String>,
+) -> Vec<String> {
+    let chosen = std::path::Path::new(chosen_file_name);
+    if !is_media_path(chosen) {
+        return Vec::new();
+    }
+    let chosen_audio = is_audio_path(chosen);
+    // HashSet, jamais un Vec balayé : le dédoublonnage
+    // d'un gros dossier ne doit pas coûter O(n²) sur le
+    // thread interface (audit conseil).
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        if name.starts_with('.') {
+            continue;
+        }
+        let candidate = std::path::Path::new(&name);
+        if !is_media_path(candidate)
+            || is_audio_path(candidate) != chosen_audio
+        {
+            continue;
+        }
+        if !seen.insert(name.to_lowercase()) {
+            continue;
+        }
+        out.push(name);
+    }
+    out.sort_by(|a, b| {
+        natural_cmp(a, b).then_with(|| a.cmp(b))
+    });
+    let Some(index) = out.iter().position(|name| {
+        name.eq_ignore_ascii_case(chosen_file_name)
+    }) else {
+        return Vec::new();
+    };
+    if out.len() > MAX_FOLDER_PLAYLIST_ITEMS {
+        let half = MAX_FOLDER_PLAYLIST_ITEMS / 2;
+        let start = index
+            .saturating_sub(half)
+            .min(out.len() - MAX_FOLDER_PLAYLIST_ITEMS);
+        out.drain(..start);
+        out.truncate(MAX_FOLDER_PLAYLIST_ITEMS);
+    }
+    out
+}
+
+/// Scan borné du dossier du fichier ouvert (local
+/// seulement, l'appelant a déjà écarté flux/réseau) :
+/// chemins complets des médias de même famille dans
+/// l'ordre naturel, fichier ouvert compris, et `true`
+/// si le dossier dépassait la borne de lecture (liste
+/// possiblement incomplète, dite par notice plutôt que
+/// tue — audit conseil). Vide si le dossier est
+/// illisible ou le fichier absent du scan : l'appelant
+/// ouvre alors le fichier seul.
+pub fn scan_same_folder_media(
+    chosen_path: &std::path::Path,
+) -> (Vec<String>, bool) {
+    let (Some(dir), Some(file_name)) =
+        (chosen_path.parent(), chosen_path.file_name())
+    else {
+        return (Vec::new(), false);
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (Vec::new(), false);
+    };
+    let mut names: Vec<String> = Vec::new();
+    let mut truncated = false;
+    for (read, entry) in entries.enumerate() {
+        if read >= MAX_FOLDER_SCAN_ENTRIES {
+            truncated = true;
+            break;
+        }
+        let Ok(entry) = entry else { continue };
+        // Fichiers seulement : un dossier nommé
+        // `ep2.mkv` n'est pas un épisode.
+        if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            continue;
+        }
+        names.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    let chosen_name = file_name.to_string_lossy();
+    let media = folder_media_names(&chosen_name, names)
+        .into_iter()
+        .map(|name| dir.join(&name).to_string_lossy().into_owned())
+        .collect();
+    (media, truncated)
+}
+
 /// Piste de sous-titre externe déjà chargée pour ce
 /// fichier (comparaison Windows casse/séparateurs) :
 /// redéposer le même sous-titre le resélectionne au lieu
@@ -1694,6 +1808,67 @@ mod tests {
     fn rien_d_ouvrable() {
         assert!(split_first(launch_items(v(&["--help", "x.txt"]))).is_none());
         assert!(split_first(Vec::<LaunchItem>::new()).is_none());
+    }
+
+    #[test]
+    fn dossier_meme_famille_ordre_naturel() {
+        // Film ouvert : films du dossier en ordre naturel
+        // (2 avant 10), MP3/sous-titres/notes/cachés et
+        // doublon de casse écartés.
+        let names = vec![
+            "ep10.mkv".to_string(), "ep2.mkv".to_string(),
+            "EP2.MKV".to_string(), "ep1.mp4".to_string(),
+            "musique.mp3".to_string(), "ep2.fr.srt".to_string(),
+            "notes.txt".to_string(), ".cache.mkv".to_string(),
+        ];
+        assert_eq!(
+            folder_media_names("ep2.mkv", names),
+            vec!["ep1.mp4", "ep2.mkv", "ep10.mkv"]);
+        // Morceau ouvert : audio seulement.
+        let names = vec![
+            "b.flac".to_string(), "a.mp3".to_string(),
+            "film.mkv".to_string(),
+        ];
+        assert_eq!(
+            folder_media_names("a.mp3", names),
+            vec!["a.mp3", "b.flac"]);
+    }
+
+    #[test]
+    fn dossier_choisi_absent_ou_non_media_vide() {
+        // Course/scan incomplet : jamais de playlist sans
+        // le fichier ouvert, l'appelant ouvre seul.
+        assert!(folder_media_names(
+            "ep3.mkv",
+            vec!["ep1.mkv".to_string(), "ep2.mkv".to_string()])
+            .is_empty());
+        assert!(folder_media_names(
+            "notes.txt",
+            vec!["notes.txt".to_string(), "ep1.mkv".to_string()])
+            .is_empty());
+        assert!(folder_media_names("ep1.mkv", Vec::<String>::new())
+            .is_empty());
+    }
+
+    #[test]
+    fn dossier_borne_fenetre_centree_sur_le_choisi() {
+        // 600 épisodes, ouvert le 400e : fenêtre de 500
+        // centrée, précédent et suivant existent des deux
+        // côtés, jamais les 500 premiers.
+        let names: Vec<String> = (1..=600)
+            .map(|i| format!("ep{i}.mkv")).collect();
+        let out = folder_media_names("ep400.mkv", names);
+        assert_eq!(out.len(), MAX_FOLDER_PLAYLIST_ITEMS);
+        assert_eq!(out.first().map(String::as_str), Some("ep101.mkv"));
+        assert_eq!(out.last().map(String::as_str), Some("ep600.mkv"));
+        assert!(out.iter().any(|n| n == "ep399.mkv"));
+        assert!(out.iter().any(|n| n == "ep401.mkv"));
+        // Ouvert le premier : fenêtre depuis le début.
+        let names: Vec<String> = (1..=600)
+            .map(|i| format!("ep{i}.mkv")).collect();
+        let out = folder_media_names("ep1.mkv", names);
+        assert_eq!(out.first().map(String::as_str), Some("ep1.mkv"));
+        assert_eq!(out.last().map(String::as_str), Some("ep500.mkv"));
     }
 
     #[test]

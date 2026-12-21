@@ -1708,3 +1708,24 @@ lecture :
   Distribuable suivi séparément : environ 74 %,
   inchangé (canal réseau, signature, licence produit
   restent).
+- 21 déc. 2026, position sous-titres touche r prouvée
+  à l'écran de Redouane (validation vers 01 h 56 :
+  sous-titres montent pas à pas) : confirmation du
+  morceau déjà compté à moitié, grille non regonflée
+  au-delà, **≈ 84 %** inchangé. Distribuable environ
+  74 %.
+- 21 déc. 2026, ajout automatique du dossier à la
+  playlist façon IINA en local (un seul fichier local
+  ouvert = médias de même famille du dossier en ordre
+  naturel, fichier à sa place, réglage Général activé
+  par défaut coupable, scan borné 2 000 et fenêtre 500
+  centrée, dossier réseau écarté, tronqué dit par
+  notice ; scan synchrone borné, remplacement IINA de
+  la playlist existante et preuve écran restent) :
+  **≈ 84 %**, arrondi prudent inchangé. Recalcul sans
+  gonfler : gain plein estimé fonctions +0,5 et
+  sidebars/réglages +0,5, non prouvé écran compté à
+  moitié et pondéré, total toujours ≈ 84,9 annoncé
+  **≈ 84 %**. Distribuable suivi séparément : environ
+  74 %, inchangé (canal réseau, signature, licence
+  produit restent).

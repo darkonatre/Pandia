@@ -68,56 +68,57 @@ pub const EQ_LEGACY_GAINS_DB: [f64; 10] =
 pub struct EqPreset {
     pub id: &'static str,
     pub label: &'static str,
+    pub label_en: &'static str,
     pub gains: [f64; 10],
 }
 
 /// Les 22 préréglages d'IINA, dans son ordre (Plat en
 /// tête). Gains en dB, bornés ±12 par construction.
 pub const EQ_PRESETS: &[EqPreset] = &[
-    EqPreset { id: "flat", label: "Plat",
+    EqPreset { id: "flat", label: "Plat", label_en: "Flat",
         gains: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
-    EqPreset { id: "acoustic", label: "Acoustique",
+    EqPreset { id: "acoustic", label: "Acoustique", label_en: "Acoustic",
         gains: [5.0, 4.9, 3.95, 1.05, 2.15, 1.75, 3.5, 4.1, 3.55, 2.15] },
-    EqPreset { id: "classical", label: "Classique",
+    EqPreset { id: "classical", label: "Classique", label_en: "Classical",
         gains: [4.75, 3.75, 3.0, 2.5, -1.5, -1.5, 0.0, 2.25, 3.25, 3.75] },
-    EqPreset { id: "dance", label: "Danse",
+    EqPreset { id: "dance", label: "Danse", label_en: "Dance",
         gains: [3.57, 6.55, 4.99, 0.0, 1.92, 3.65, 5.15, 4.54, 3.59, 0.0] },
-    EqPreset { id: "deep", label: "Profond",
+    EqPreset { id: "deep", label: "Profond", label_en: "Deep",
         gains: [4.95, 3.55, 1.75, 1.0, 2.85, 2.5, 1.45, -2.15, -3.55, -4.6] },
-    EqPreset { id: "electronic", label: "Électronique",
+    EqPreset { id: "electronic", label: "Électronique", label_en: "Electronic",
         gains: [4.25, 3.8, 1.2, 0.0, -2.15, 2.25, 0.85, 1.25, 3.95, 4.8] },
-    EqPreset { id: "hip_hop", label: "Hip-hop",
+    EqPreset { id: "hip_hop", label: "Hip-hop", label_en: "Hip-Hop",
         gains: [5.0, 4.25, 1.5, 3.0, -1.0, -1.0, 1.5, -0.5, 2.0, 3.0] },
-    EqPreset { id: "increase_bass", label: "Basses renforcées",
+    EqPreset { id: "increase_bass", label: "Basses renforcées", label_en: "Bass Booster",
         gains: [5.5, 4.25, 3.5, 2.5, 1.25, 0.0, 0.0, 0.0, 0.0, 0.0] },
-    EqPreset { id: "increase_treble", label: "Aigus renforcés",
+    EqPreset { id: "increase_treble", label: "Aigus renforcés", label_en: "Treble Booster",
         gains: [0.0, 0.0, 0.0, 0.0, 0.0, 1.25, 2.5, 3.5, 4.25, 5.5] },
-    EqPreset { id: "increase_vocal", label: "Voix renforcée",
+    EqPreset { id: "increase_vocal", label: "Voix renforcée", label_en: "Vocal Booster",
         gains: [-1.5, -3.0, -3.0, 1.5, 3.75, 3.75, 3.0, 1.5, 0.0, -1.5] },
-    EqPreset { id: "jazz", label: "Jazz",
+    EqPreset { id: "jazz", label: "Jazz", label_en: "Jazz",
         gains: [4.0, 3.0, 1.5, 2.25, -1.5, -1.5, 0.0, 1.5, 3.0, 3.75] },
-    EqPreset { id: "latin", label: "Latin",
+    EqPreset { id: "latin", label: "Latin", label_en: "Latin",
         gains: [4.5, 3.0, 0.0, 0.0, -1.5, -1.5, -1.5, 0.0, 3.0, 4.5] },
     // Clé IINA « loundness » (sic) ; libellé affiché corrigé.
-    EqPreset { id: "loudness", label: "Loudness",
+    EqPreset { id: "loudness", label: "Loudness", label_en: "Loudness",
         gains: [6.0, 4.0, 0.0, 0.0, -2.0, 0.0, -1.0, -5.0, 5.0, 1.0] },
-    EqPreset { id: "lounge", label: "Lounge",
+    EqPreset { id: "lounge", label: "Lounge", label_en: "Lounge",
         gains: [-3.0, -1.5, -0.5, 1.5, 4.0, 2.5, 0.0, -1.5, 2.0, 1.0] },
-    EqPreset { id: "piano", label: "Piano",
+    EqPreset { id: "piano", label: "Piano", label_en: "Piano",
         gains: [3.0, 2.0, 0.0, 2.5, 3.0, 1.5, 3.5, 4.5, 3.0, 3.5] },
-    EqPreset { id: "pop", label: "Pop",
+    EqPreset { id: "pop", label: "Pop", label_en: "Pop",
         gains: [-1.5, -1.0, 0.0, 2.0, 4.0, 4.0, 2.0, 0.0, -1.0, -1.5] },
-    EqPreset { id: "rnb", label: "R&B",
+    EqPreset { id: "rnb", label: "R&B", label_en: "R&B",
         gains: [2.62, 6.92, 5.65, 1.33, -2.19, -1.5, 2.32, 2.65, 3.0, 3.75] },
-    EqPreset { id: "reduce_bass", label: "Basses réduites",
+    EqPreset { id: "reduce_bass", label: "Basses réduites", label_en: "Bass Reducer",
         gains: [-5.5, -4.25, -3.5, -2.5, -1.25, 0.0, 0.0, 0.0, 0.0, 0.0] },
-    EqPreset { id: "reduce_treble", label: "Aigus réduits",
+    EqPreset { id: "reduce_treble", label: "Aigus réduits", label_en: "Treble Reducer",
         gains: [0.0, 0.0, 0.0, 0.0, 0.0, -1.25, -2.5, -3.5, -4.25, -5.5] },
-    EqPreset { id: "rock", label: "Rock",
+    EqPreset { id: "rock", label: "Rock", label_en: "Rock",
         gains: [5.0, 4.0, 3.0, 1.5, -0.5, -1.0, 0.5, 2.5, 3.5, 4.5] },
-    EqPreset { id: "small_speaker", label: "Petit haut-parleur",
+    EqPreset { id: "small_speaker", label: "Petit haut-parleur", label_en: "Small Speakers",
         gains: [5.5, 4.25, 3.5, 2.5, 1.25, 0.0, -1.25, -2.5, -3.5, -4.25] },
-    EqPreset { id: "spoken_word", label: "Parole",
+    EqPreset { id: "spoken_word", label: "Parole", label_en: "Spoken Word",
         gains: [-3.46, -0.47, 0.0, 0.69, 3.46, 4.61, 4.84, 4.28, 2.54, 0.0] },
 ];
 
@@ -125,6 +126,7 @@ pub const EQ_PRESETS: &[EqPreset] = &[
 /// aucun préréglage (bande réglée à la main, migration) :
 /// le « Custom » du menu IINA.
 pub const EQ_CUSTOM_LABEL: &str = "Personnalisé";
+pub const EQ_CUSTOM_LABEL_EN: &str = "Custom";
 
 /// Gain assaini : borné ±12 dB, non fini (NaN, infini,
 /// mutation directe corrompue) ramené à 0, jamais une
@@ -169,9 +171,26 @@ pub fn preset_index(gains: [f64; 10]) -> Option<usize> {
 /// Nom affiché du réglage courant : préréglage exact ou
 /// « Personnalisé ».
 pub fn preset_label(gains: [f64; 10]) -> &'static str {
+    preset_label_lang(gains, false)
+}
+
+/// Même nom dans la langue de l'interface : les noms
+/// anglais sont ceux du menu IINA, les gains ne bougent
+/// jamais avec la langue.
+pub fn preset_label_lang(gains: [f64; 10], lang_en: bool) -> &'static str {
     preset_index(gains)
-        .map(|index| EQ_PRESETS[index].label)
-        .unwrap_or(EQ_CUSTOM_LABEL)
+        .map(|index| {
+            if lang_en {
+                EQ_PRESETS[index].label_en
+            } else {
+                EQ_PRESETS[index].label
+            }
+        })
+        .unwrap_or(if lang_en {
+            EQ_CUSTOM_LABEL_EN
+        } else {
+            EQ_CUSTOM_LABEL
+        })
 }
 
 /// Préréglage suivant (`delta` positif) ou précédent
@@ -232,13 +251,46 @@ pub fn preset_label_with_user(
     gains: [f64; 10],
     user: &[EqUserPreset],
 ) -> String {
+    preset_label_with_user_lang(gains, user, false)
+}
+
+/// Nom affiché d'un profil utilisateur dans la langue de
+/// l'interface, sans jamais changer le nom stocké :
+/// « Mon réglage N » devient « My Setting N » en anglais,
+/// tout autre nom reste tel quel.
+pub fn user_preset_display_name(name: &str, lang_en: bool) -> String {
+    if lang_en {
+        if let Some(number) = name.strip_prefix(EQ_USER_PRESET_PREFIX) {
+            if number.parse::<usize>().is_ok() {
+                return format!("My Setting {number}");
+            }
+        }
+    }
+    name.to_string()
+}
+
+/// Même nom courant, profils utilisateur compris, dans la
+/// langue de l'interface.
+pub fn preset_label_with_user_lang(
+    gains: [f64; 10],
+    user: &[EqUserPreset],
+    lang_en: bool,
+) -> String {
     if let Some(index) = preset_index(gains) {
-        return EQ_PRESETS[index].label.to_string();
+        return if lang_en {
+            EQ_PRESETS[index].label_en.to_string()
+        } else {
+            EQ_PRESETS[index].label.to_string()
+        };
     }
     if let Some(index) = user_preset_index(gains, user) {
-        return user[index].name.clone();
+        return user_preset_display_name(&user[index].name, lang_en);
     }
-    EQ_CUSTOM_LABEL.to_string()
+    if lang_en {
+        EQ_CUSTOM_LABEL_EN.to_string()
+    } else {
+        EQ_CUSTOM_LABEL.to_string()
+    }
 }
 
 /// Parcours complet : les 22 préréglages IINA puis les
@@ -757,6 +809,35 @@ mod tests {
             })
             .collect();
         assert_eq!(save_user_preset(&mut full, custom), None);
+    }
+
+    #[test]
+    fn libelles_anglais_prereglages_et_profils() {
+        assert_eq!(preset_label_lang([0.0; 10], true), "Flat");
+        assert_eq!(
+            preset_label_lang(EQ_PRESETS[7].gains, true),
+            "Bass Booster"
+        );
+        assert_eq!(
+            preset_label_lang(EQ_LEGACY_GAINS_DB, true),
+            EQ_CUSTOM_LABEL_EN
+        );
+        let user = vec![EqUserPreset {
+            name: "Mon réglage 3".into(),
+            gains: EQ_LEGACY_GAINS_DB,
+        }];
+        assert_eq!(
+            preset_label_with_user_lang(EQ_LEGACY_GAINS_DB, &user, true),
+            "My Setting 3"
+        );
+        assert_eq!(
+            preset_label_with_user_lang(EQ_LEGACY_GAINS_DB, &user, false),
+            "Mon réglage 3"
+        );
+        assert_eq!(user_preset_display_name("Libre", true), "Libre");
+        for preset in EQ_PRESETS {
+            assert!(!preset.label_en.is_empty(), "{}", preset.id);
+        }
     }
 
     #[test]

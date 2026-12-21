@@ -950,14 +950,18 @@ fn panel_row(label: String, accessible_label: String,
 /// `apply_quick_slider`, `quick_slider_value` et le
 /// champ numérique, la réinitialisation devient la
 /// ligne 4 du panneau Audio.
-fn panel_equalizer(gains: [f64; 10], user: &[pandia_neuf::equalizer::EqUserPreset]) -> PanelRow {
+fn panel_equalizer(gains: [f64; 10], user: &[pandia_neuf::equalizer::EqUserPreset], lang_en: bool) -> PanelRow {
     use pandia_neuf::equalizer as eq;
     let gains = eq::sanitize_gains(gains);
     let mut row = panel_row(
-        "Égaliseur".into(),
-        "Égaliseur 10 bandes".into(),
-        "Curseurs verticaux de 32 hertz à 16 kilohertz, entre moins 12 et plus 12 décibels".into(),
-        eq::preset_label_with_user(gains, user).into(),
+        if lang_en { "Equalizer" } else { "Égaliseur" }.into(),
+        if lang_en { "10-band equalizer" } else { "Égaliseur 10 bandes" }.into(),
+        if lang_en {
+            "Vertical sliders from 32 hertz to 16 kilohertz, between minus 12 and plus 12 decibels"
+        } else {
+            "Curseurs verticaux de 32 hertz à 16 kilohertz, entre moins 12 et plus 12 décibels"
+        }.into(),
+        eq::preset_label_with_user_lang(gains, user, lang_en).into(),
         8, false, false, false, true);
     row.eq_gains = slint::ModelRc::new(
         slint::VecModel::from(
@@ -2595,14 +2599,17 @@ fn apply_equalizer_gains(
             app.set_notice(notice.into());
         }
     } else if has_player {
-        app.set_notice(
+        app.set_notice(if app.get_lang_en() {
+            "Equalizer saved, but not applied to the current sound"
+        } else {
             "Égaliseur enregistré, mais non appliqué au son en cours"
-                .into(),
-        );
+        }.into());
     } else if notice.is_some() {
-        app.set_notice(
-            "Égaliseur enregistré pour le prochain lancement".into(),
-        );
+        app.set_notice(if app.get_lang_en() {
+            "Equalizer saved for the next launch"
+        } else {
+            "Égaliseur enregistré pour le prochain lancement"
+        }.into());
     }
 }
 
@@ -2617,6 +2624,7 @@ fn equalizer_panel_action(
     prefs: &Rc<RefCell<Preferences>>,
     idx: usize,
     delta: i32,
+    lang_en: bool,
 ) -> Option<([f64; 10], Option<String>)> {
     use pandia_neuf::equalizer as eq;
     let mut gains = eq::sanitize_gains(prefs.borrow().equalizer_gains);
@@ -2625,14 +2633,19 @@ fn equalizer_panel_action(
             let user = prefs.borrow().equalizer_user_presets.clone();
             gains = eq::cycle_preset_with_user(gains, &user, delta);
             let notice = format!(
-                "Égaliseur : {}",
-                eq::preset_label_with_user(gains, &user)
+                "{} : {}",
+                if lang_en { "Equalizer" } else { "Égaliseur" },
+                eq::preset_label_with_user_lang(gains, &user, lang_en)
             );
             Some((gains, Some(notice)))
         }
         4 => Some((
             [0.0; 10],
-            Some("Égaliseur réinitialisé à plat".into()),
+            Some(if lang_en {
+                "Equalizer reset to flat".into()
+            } else {
+                "Égaliseur réinitialisé à plat".into()
+            }),
         )),
         // Enregistrer le réglage courant comme profil
         // utilisateur : gains inchangés, la persistance
@@ -2650,11 +2663,20 @@ fn equalizer_panel_action(
                 saved
             };
             let notice = match saved {
-                Some(name) => {
-                    format!("Profil égaliseur enregistré : {name}")
-                }
-                None => "Profil égaliseur déjà enregistré ou limite atteinte"
-                    .to_string(),
+                Some(name) => format!(
+                    "{} : {}",
+                    if lang_en {
+                        "Equalizer profile saved"
+                    } else {
+                        "Profil égaliseur enregistré"
+                    },
+                    eq::user_preset_display_name(&name, lang_en)
+                ),
+                None => if lang_en {
+                    "Equalizer profile already saved or limit reached"
+                } else {
+                    "Profil égaliseur déjà enregistré ou limite atteinte"
+                }.to_string(),
             };
             Some((gains, Some(notice)))
         }
@@ -2667,11 +2689,20 @@ fn equalizer_panel_action(
                 gains,
             );
             let notice = match deleted {
-                Some(name) => {
-                    format!("Profil égaliseur supprimé : {name}")
-                }
-                None => "Aucun profil utilisateur à supprimer"
-                    .to_string(),
+                Some(name) => format!(
+                    "{} : {}",
+                    if lang_en {
+                        "Equalizer profile deleted"
+                    } else {
+                        "Profil égaliseur supprimé"
+                    },
+                    eq::user_preset_display_name(&name, lang_en)
+                ),
+                None => if lang_en {
+                    "No user profile to delete"
+                } else {
+                    "Aucun profil utilisateur à supprimer"
+                }.to_string(),
             };
             Some((gains, Some(notice)))
         }
@@ -11738,8 +11769,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .borrow()
                                 .equalizer_user_presets
                                 .clone();
-                            let preset_name = eq::preset_label_with_user(
-                                gains, &user_presets);
+                            let lang_en = app.get_lang_en();
+                            let preset_name = eq::preset_label_with_user_lang(
+                                gains, &user_presets, lang_en);
                             let mut rows = vec![
                             // Délai en curseur glissant
                             // façon IINA (cahier §5, champ
@@ -11747,9 +11779,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // entaille au zéro, anciennes
                             // rangées +/− retirées sans
                             // doublon, clic libellé +0,1 s.
-                            panel_stepper_precise("Délai".into(),
-                                "Délai audio".into(),
-                                "Entre moins 10 et plus 10 secondes, curseur glissant au dixième de seconde, clic pour augmenter de 0,1 seconde".into(),
+                            panel_stepper_precise(
+                                if lang_en { "Delay" } else { "Délai" }.into(),
+                                if lang_en { "Audio delay" } else { "Délai audio" }.into(),
+                                if lang_en {
+                                    "Between minus 10 and plus 10 seconds, slider in tenths of a second, click to increase by 0.1 second"
+                                } else {
+                                    "Entre moins 10 et plus 10 secondes, curseur glissant au dixième de seconde, clic pour augmenter de 0,1 seconde"
+                                }.into(),
                                 pandia_neuf::panels::format_delay_secs(q.audio_delay_secs()),
                                 q.audio_delay_secs(),
                                 pandia_neuf::panels::DELAY_MIN_SECS,
@@ -11757,23 +11794,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 pandia_neuf::panels::DELAY_NARRATOR_STEP_SECS,
                                 pandia_neuf::panels::DELAY_DRAG_STEP_SECS,
                                 " s", true),
-                            panel_value(format!("Volume : {} %", app.get_volume() as i32),
+                            panel_value(format!("Volume{} {} %", if lang_en { "" } else { " :" }, app.get_volume() as i32),
                                 "Volume", format!("{} %", app.get_volume() as i32), 4),
                             panel_stepper(
-                                format!("Préréglage égaliseur : {preset_name}"),
-                                "Préréglage de l'égaliseur".into(),
-                                format!(
-                                    "22 préréglages façon IINA et {} profil(s) utilisateur, boutons moins et plus pour parcourir, clic pour le suivant",
-                                    user_presets.len()),
+                                if lang_en {
+                                    format!("Equalizer preset: {preset_name}")
+                                } else {
+                                    format!("Préréglage égaliseur : {preset_name}")
+                                },
+                                if lang_en { "Equalizer preset" } else { "Préréglage de l'égaliseur" }.into(),
+                                if lang_en {
+                                    format!(
+                                        "22 IINA-style presets and {} user profile(s), minus and plus buttons to browse, click for the next one",
+                                        user_presets.len())
+                                } else {
+                                    format!(
+                                        "22 préréglages façon IINA et {} profil(s) utilisateur, boutons moins et plus pour parcourir, clic pour le suivant",
+                                        user_presets.len())
+                                },
                                 preset_name.clone().into(),
                                 0.0, 0.0, 0.0, 1.0, "", false),
-                            panel_equalizer(gains, &user_presets),
+                            panel_equalizer(gains, &user_presets, lang_en),
                             ];
                             rows.push(panel_action_enabled(
-                                "Réinitialiser l'égaliseur".into(),
-                                "Réinitialiser l'égaliseur à plat".into(),
+                                if lang_en { "Reset equalizer" } else { "Réinitialiser l'égaliseur" }.into(),
+                                if lang_en { "Reset equalizer to flat" } else { "Réinitialiser l'égaliseur à plat" }.into(),
                                 if eq::is_flat(gains) {
-                                    "Déjà plat".into()
+                                    if lang_en { "Already flat" } else { "Déjà plat" }.into()
                                 } else {
                                     String::new()
                                 },
@@ -11789,25 +11836,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 && user_presets.len()
                                     < eq::EQ_USER_PRESETS_MAX;
                             rows.push(panel_action_enabled(
-                                "Enregistrer comme profil".into(),
-                                "Enregistrer le réglage égaliseur comme profil utilisateur".into(),
+                                if lang_en { "Save as profile" } else { "Enregistrer comme profil" }.into(),
+                                if lang_en { "Save the equalizer setting as a user profile" } else { "Enregistrer le réglage égaliseur comme profil utilisateur" }.into(),
                                 if can_save {
-                                    "Le réglage courant devient un profil parcouru après les préréglages IINA".into()
+                                    if lang_en { "The current setting becomes a profile browsed after the IINA presets" } else { "Le réglage courant devient un profil parcouru après les préréglages IINA" }.into()
                                 } else if is_user {
-                                    "Déjà enregistré comme profil".into()
+                                    if lang_en { "Already saved as a profile" } else { "Déjà enregistré comme profil" }.into()
                                 } else if user_presets.len()
                                     >= eq::EQ_USER_PRESETS_MAX
                                 {
-                                    "Limite de profils atteinte".into()
+                                    if lang_en { "Profile limit reached" } else { "Limite de profils atteinte" }.into()
                                 } else {
-                                    "Réglez une bande pour créer un profil".into()
+                                    if lang_en { "Adjust a band to create a profile" } else { "Réglez une bande pour créer un profil" }.into()
                                 },
                                 can_save));
                             if is_user {
                                 rows.push(panel_action_enabled(
-                                    format!("Supprimer le profil {preset_name}"),
-                                    format!("Supprimer le profil égaliseur {preset_name}"),
-                                    "Le son actuel ne change pas".into(),
+                                    if lang_en {
+                                        format!("Delete profile {preset_name}")
+                                    } else {
+                                        format!("Supprimer le profil {preset_name}")
+                                    },
+                                    if lang_en {
+                                        format!("Delete equalizer profile {preset_name}")
+                                    } else {
+                                        format!("Supprimer le profil égaliseur {preset_name}")
+                                    },
+                                    if lang_en { "The current sound does not change" } else { "Le son actuel ne change pas" }.into(),
                                     true));
                             }
                             rows
@@ -15084,7 +15139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // du préréglage ou réinitialisation,
                             // bandes par leurs colonnes.
                             if let Some((gains, notice)) =
-                                equalizer_panel_action(&prefs, idx, 1)
+                                equalizer_panel_action(&prefs, idx, 1, app.get_lang_en())
                             {
                                 apply_equalizer_gains(
                                     &app, &prefs, &player_apply,
@@ -15204,7 +15259,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // parcours des 22 préréglages comme avant.
             if tab == 2 && idx == 2 {
                 if let Some((gains, notice)) =
-                    equalizer_panel_action(&prefs, idx, delta.signum())
+                    equalizer_panel_action(&prefs, idx, delta.signum(), app.get_lang_en())
                 {
                     apply_equalizer_gains(
                         &app, &prefs, &player,

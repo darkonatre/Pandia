@@ -1855,3 +1855,14 @@ lecture :
   preuve écran restent) : recalcul ≈ 86,5, annoncé
   prudemment **≈ 86 %**, non vu écran compté moitié.
   Distribuable ≈ 80 %.
+- 21 déc. 2026, onglet Audio du panneau rapide en
+  anglais quand l'interface est en anglais (délai,
+  volume, préréglage, bloc égaliseur, réinitialiser,
+  enregistrer, supprimer, libellés Narrator, 22 noms
+  de préréglages anglais IINA, Custom, My Setting N
+  affiché sans changer le nom stocké, notices EN ;
+  limite nommée « libellés FR seulement » fermée pour
+  cet onglet ; autres onglets FR et preuve écran
+  restent) : recalcul ≈ 86,6, annoncé prudemment
+  **≈ 86 %**, non vu écran compté moitié.
+  Distribuable ≈ 80 %.

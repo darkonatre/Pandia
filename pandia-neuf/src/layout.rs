@@ -2331,6 +2331,34 @@ mod tests {
         assert!(!ui.contains(
             "M 8 1 L 8 4 M 8 12 L 8 15 M 1 8 L 4 8"),
             "ancien glyphe étoile des réglages revenu");
+        // Police Windows 11 partout (demande Redouane
+        // 21 déc. 2026) : les six fenêtres portent la
+        // pile Segoe UI Variable avec repli propre, et
+        // plus aucune famille explicite concurrente.
+        assert_eq!(
+            ui.matches("default-font-family: \"Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif\";").count(),
+            6, "police Segoe UI Variable sur les six fenêtres");
+        assert!(!ui.contains("Consolas"),
+            "ancienne police explicite revenue");
+        // Menus sans rectangles : coche et chevron de
+        // cascade dessinés en formes, raccourci à droite,
+        // aucun glyphe texte collé au libellé côté Rust.
+        for requis in [
+            "commands: \"M 1 5.5 L 4.5 9 L 11 1\";",
+            "commands: \"M 1 1 L 5 5 L 1 9\";",
+            "if !item.separator && item.has-submenu: Path {",
+            "if !item.separator && item.shortcut != \"\": Text {",
+        ] {
+            assert!(ui.contains(requis), "garde menus sans rectangles absente : {requis}");
+        }
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        assert!(!main.contains("\\u{25b8}") || main.matches("\\u{25b8}").count() == 1,
+            "chevron texte revenu dans les libellés de menu");
+        // Bloc du haut unifié : barre de menus opaque
+        // même fond que le titre, plus de vidéo qui
+        // transparaît sous les menus.
+        assert!(ui.contains("background: Palette.surface;\n        Rectangle {\n            accessible-role: none;\n            y: parent.height - 1px;"),
+            "barre de menus opaque unifiée absente");
         // Les quatre zones gardent leurs conditions
         // actuelles (média, barre montrée, rangée montrée).
         assert_eq!(

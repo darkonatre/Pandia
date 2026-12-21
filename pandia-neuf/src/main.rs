@@ -818,12 +818,12 @@ fn row_snapshot(
 /// pour le rendu (texte atténué, trait de séparation).
 fn menu_rows(items: &[pandia_neuf::menus::MenuItem]) -> Vec<MenuRow> {
     items.iter().map(|it| MenuRow {
-        label: if it.separator { String::new() } else {
-            format!("{}{}{}{}", if it.checked == Some(true) { "\u{2713} " } else { "   " },
-                it.label,
-                if it.submenu.is_empty() { "" } else { "  \u{25b8}" },
-                it.shortcut.as_ref().map(|sc| format!("   {sc}")).unwrap_or_default())
-        }.into(),
+        // Libellé seul : coche, chevron de cascade et
+        // raccourci sont dessinés/placés par MenuPanel
+        // (formes Slint), jamais collés en glyphes texte
+        // que la police peut rendre en rectangle (défaut
+        // signalé par Redouane le 21 déc. 2026).
+        label: if it.separator { String::new() } else { it.label.clone() }.into(),
         enabled: it.enabled && !it.separator,
         separator: it.separator,
         accessible_label: if it.separator { String::new() } else { it.label.clone() }.into(),

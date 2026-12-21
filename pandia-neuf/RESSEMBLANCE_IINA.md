@@ -1786,3 +1786,12 @@ lecture :
   environ 80 % ; signature, licence produit,
   hébergeur/clé réels, compte Redouane et autre PC
   restent.
+- 21 déc. 2026, re-preuve isolée complète
+  Pandia-Setup après correctif journaux (installation,
+  lancement installé 15 s, désinstallation code 0,
+  dossier retiré, données conservées ; morceau
+  distribuable, aucun gain de ressemblance compté) :
+  **≈ 85 %** inchangé. Distribuable confirmé après
+  re-preuve propre : environ **80 %** ; signature,
+  licence produit, hébergeur/clé réels, compte
+  Redouane et autre PC restent.

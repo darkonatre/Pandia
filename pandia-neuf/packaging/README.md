@@ -7,7 +7,10 @@ scripts PowerShell de ce dossier sont les seuls à toucher au disque
 et au registre. Installation et désinstallation réelles prouvées
 chez Redouane en profil isolé le 18 déc. 2026 (cycle complet,
 raccourcis et clés HKCU vérifiés puis retirés) ; assemblage du
-paquet et installation depuis le paquet restent à prouver.
+paquet, installateur unique Pandia-Setup, installation depuis le
+paquet, lancement installé et désinstallation propre prouvés en
+profil isolé le 21 déc. 2026 (re-preuve complète après correctif
+des journaux de démarrage connus de la désinstallation).
 
 ## Principes
 

@@ -11687,20 +11687,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let selected = settings_page.get()
                             .min(pr.pages.len().saturating_sub(1));
                         let display =
-                            pandia_neuf::settings_window::settings_display_rows(
-                                &pr, selected, &query);
+                            pandia_neuf::settings_window::settings_display_rows_lang(
+                                &pr, selected, &query, en);
                         let count =
                             pandia_neuf::settings_window::settings_result_count(
                                 &display) as i32;
                         let categories = pr.pages.iter()
                             .map(|page| SettingsCategory {
-                                label: page.title.into(),
+                                label: pandia_neuf::settings_window::page_title_lang(
+                                    page.id, page.title, en).into(),
                                 // Glyphe dessiné côté interface
                                 // par identifiant stable de page,
                                 // jamais un symbole texte rendu
                                 // par la police ni un index.
                                 icon_kind: pandia_neuf::settings_window::category_icon_kind(page.id),
-                                accessible_label: page.title.into(),
+                                accessible_label: pandia_neuf::settings_window::page_title_lang(
+                                    page.id, page.title, en).into(),
                             }).collect::<Vec<_>>();
                         let rows = display.iter().map(|row| {
                             if let Some(header) = &row.header {
@@ -11715,9 +11717,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 // désactivée qui garde les
                                 // indices alignés, jamais un
                                 // autre champ édité.
+                                let unavailable = if en {
+                                    "This setting is unavailable"
+                                } else {
+                                    "Réglage indisponible"
+                                };
                                 return panel_row(
-                                    "Réglage indisponible".into(),
-                                    "Réglage indisponible".into(),
+                                    unavailable.into(),
+                                    unavailable.into(),
                                     String::new(), String::new(),
                                     6, false, false, false, false);
                             };
@@ -11727,8 +11734,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     SettingKind::Bool => {
                                         let b = field.as_bool()
                                             .unwrap_or(false);
-                                        (if b { "activé".into() }
-                                             else { "coupé".into() },
+                                        (match (b, en) {
+                                             (true, true) => "on",
+                                             (false, true) => "off",
+                                             (true, false) => "activé",
+                                             (false, false) => "coupé",
+                                         }.into(),
                                          2, true, b)
                                     }
                                     SettingKind::Choice(_) => (
@@ -11793,7 +11804,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if en { "Search results".to_string() }
                             else { "Résultats de recherche".to_string() }
                         } else {
-                            page.title.to_string()
+                            pandia_neuf::settings_window::page_title_lang(
+                                page.id, page.title, en).to_string()
                         };
                         let subtitle = if searching {
                             if en {
@@ -11804,7 +11816,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     if count > 1 { "s" } else { "" },
                                     if count > 1 { "s" } else { "" })
                             }
-                        } else if let Some(note) = page.note {
+                        } else if let Some(note) =
+                            pandia_neuf::settings_window::page_note_lang(
+                                page.id, page.note, en) {
                             note.to_string()
                         } else if en {
                             "Changes apply immediately.".to_string()

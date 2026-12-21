@@ -1934,3 +1934,13 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   écran/DPI et libellés catégories EN restent) :
   recalcul ≈ 87,5, annoncé prudemment **≈ 87 %**,
   non vu écran compté moitié. Distribuable ≈ 80 %.
+- 21 déc. 2026, coquille de la fenêtre Réglages en
+  anglais quand l'interface est en anglais (11
+  catégories par id stable, titre de page, en-têtes
+  de sections page et recherche, Narrator catégorie,
+  on/off, ligne indisponible, notes hors périmètre,
+  recherche bilingue FR/EN ; limite nommée « libellés
+  catégories EN » fermée ; libellés/aides de champs
+  FR et preuve écran restent) : recalcul ≈ 87,6,
+  annoncé prudemment **≈ 87 %**, non vu écran compté
+  moitié. Distribuable ≈ 80 %.

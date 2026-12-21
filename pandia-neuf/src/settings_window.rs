@@ -69,6 +69,7 @@ impl SettingsDisplayRow {
 /// l'utilisateur (un chemin privé ne doit pas devenir un
 /// critère ni fuiter dans un résultat).
 fn field_matches(
+    page_id: &str,
     page_title: &str,
     section_title: &str,
     field: &crate::panels::SettingField,
@@ -77,10 +78,15 @@ fn field_matches(
     if words.is_empty() {
         return true;
     }
+    // Page et section cherchables dans les deux langues
+    // quelle que soit l'interface : « updates » retrouve
+    // la section Mises à jour, « mises a jour » aussi.
     let mut haystack = format!(
-        "{} {} {} {} {}",
+        "{} {} {} {} {} {} {}",
         page_title,
+        page_title_lang(page_id, page_title, true),
         section_title,
+        section_title_lang(section_title, true),
         field.label,
         field.help.unwrap_or_default(),
         field.id.replace(['.', '_'], " "),
@@ -136,6 +142,103 @@ pub fn category_icon_kind(page_id: &str) -> i32 {
     }
 }
 
+/// Titre de catégorie Réglages dans la langue de
+/// l'interface, par identifiant stable de page comme
+/// les glyphes : réordonner les pages ne décale pas les
+/// libellés. Page inconnue = titre français d'origine,
+/// jamais un libellé inventé ; français inchangé.
+pub fn page_title_lang<'a>(
+    page_id: &str,
+    fr_title: &'a str,
+    lang_en: bool,
+) -> &'a str {
+    if !lang_en {
+        return fr_title;
+    }
+    match page_id {
+        "general" => "General",
+        "interface" => "Interface",
+        "video" => "Video",
+        "audio" => "Audio",
+        "subtitles" => "Subtitles",
+        "network" => "Network",
+        "controls" => "Controls",
+        "shortcuts" => "Key Bindings",
+        "advanced" => "Advanced",
+        "modules" => "Plugins",
+        "utilities" => "Utilities",
+        _ => fr_title,
+    }
+}
+
+/// Titre de section Réglages en anglais. Les titres de
+/// section n'ont pas d'identifiant stable : la table
+/// couvre tous les titres du modèle (test de couverture
+/// ci-dessous), un titre futur inconnu passe tel quel
+/// plutôt que d'être mal traduit. Même titre français
+/// sur deux pages (Apparence, Lecture) = même anglais.
+pub fn section_title_lang(fr_title: &str, lang_en: bool) -> &str {
+    if !lang_en {
+        return fr_title;
+    }
+    match fr_title {
+        "Lecture" => "Playback",
+        "Liste de lecture" => "Playlist",
+        "Fichiers" => "Files",
+        "Mises à jour" => "Updates",
+        "Apparence" => "Appearance",
+        "Contrôles à l'écran" => "On-Screen Controller",
+        "Affichage à l'écran (OSD)" => "On-Screen Display (OSD)",
+        "Miniatures" => "Thumbnails",
+        "Panneau latéral" => "Sidebar",
+        "Décodage" => "Decoding",
+        "Image par défaut" => "Image Defaults",
+        "Captures" => "Screenshots",
+        "Volume" => "Volume",
+        "Sortie" => "Output",
+        "Langues" => "Languages",
+        "Chargement" => "Loading",
+        "Synchronisation" => "Synchronization",
+        "Lecture réseau" => "Network Playback",
+        "Proxy" => "Proxy",
+        "Souris" => "Mouse",
+        "Recherche" => "Seek",
+        "Profil" => "Profile",
+        "Audio et image" => "Audio and Screenshot",
+        "Moteur de lecture" => "Playback Engine",
+        "Journaux" => "Logs",
+        "Plugins" => "Plugins",
+        "Entretien" => "Maintenance",
+        "Bibliothèque" => "Library",
+        _ => fr_title,
+    }
+}
+
+/// Note de page hors périmètre (Réseau, Modules) en
+/// anglais, par identifiant stable. Page sans note ou
+/// inconnue = note d'origine telle quelle.
+pub fn page_note_lang<'a>(
+    page_id: &str,
+    fr_note: Option<&'a str>,
+    lang_en: bool,
+) -> Option<&'a str> {
+    if !lang_en {
+        return fr_note;
+    }
+    match page_id {
+        "network" => Some(
+            "Page shown as in IINA, but out of scope: \
+             Pandia plays local files, with no network \
+             playback or proxy.",
+        ),
+        "modules" => Some(
+            "Page shown as in IINA, but out of scope: \
+             Pandia has no plugin system.",
+        ),
+        _ => fr_note,
+    }
+}
+
 pub fn browse_folder_field(id: &str) -> bool {
     BROWSE_FOLDER_FIELD_IDS.contains(&id)
 }
@@ -186,6 +289,20 @@ pub fn settings_display_rows(
     selected_page: usize,
     query: &str,
 ) -> Vec<SettingsDisplayRow> {
+    settings_display_rows_lang(prefs, selected_page, query, false)
+}
+
+/// Même modèle, en-têtes et titres de page/section dans
+/// la langue de l'interface. La recherche reste
+/// bilingue (page et section cherchables en français et
+/// en anglais), les identifiants de champs et l'ordre
+/// ne changent jamais avec la langue.
+pub fn settings_display_rows_lang(
+    prefs: &Preferences,
+    selected_page: usize,
+    query: &str,
+    lang_en: bool,
+) -> Vec<SettingsDisplayRow> {
     let words: Vec<String> = fold_text(query)
         .split_whitespace()
         .map(str::to_string)
@@ -198,19 +315,22 @@ pub fn settings_display_rows(
             return rows;
         };
         let page = &prefs.pages[page_index];
+        let page_title = page_title_lang(page.id, page.title, lang_en);
         for section in &page.sections {
+            let section_title =
+                section_title_lang(section.title, lang_en);
             rows.push(SettingsDisplayRow::header(
-                section.title.to_string(),
+                section_title.to_string(),
                 page_index,
-                page.title,
-                section.title,
+                page_title,
+                section_title,
             ));
             for field in &section.fields {
                 rows.push(SettingsDisplayRow::field(
                     field.id,
                     page_index,
-                    page.title,
-                    section.title,
+                    page_title,
+                    section_title,
                 ));
             }
         }
@@ -218,29 +338,38 @@ pub fn settings_display_rows(
     }
 
     for (page_index, page) in prefs.pages.iter().enumerate() {
+        let page_title = page_title_lang(page.id, page.title, lang_en);
         for section in &page.sections {
+            let section_title =
+                section_title_lang(section.title, lang_en);
             let matching: Vec<_> = section
                 .fields
                 .iter()
                 .filter(|field| {
-                    field_matches(page.title, section.title, field, &words)
+                    field_matches(
+                        page.id,
+                        page.title,
+                        section.title,
+                        field,
+                        &words,
+                    )
                 })
                 .collect();
             if matching.is_empty() {
                 continue;
             }
             rows.push(SettingsDisplayRow::header(
-                format!("{} · {}", page.title, section.title),
+                format!("{page_title} · {section_title}"),
                 page_index,
-                page.title,
-                section.title,
+                page_title,
+                section_title,
             ));
             for field in matching {
                 rows.push(SettingsDisplayRow::field(
                     field.id,
                     page_index,
-                    page.title,
-                    section.title,
+                    page_title,
+                    section_title,
                 ));
             }
         }
@@ -410,6 +539,86 @@ mod tests {
         assert_eq!(kinds, [0, 1, 2, 3, 4, 9, 5, 6, 7, 10, 8]);
         assert_eq!(category_icon_kind("page-future"), 0);
         assert_eq!(category_icon_kind(""), 0);
+    }
+
+    #[test]
+    fn categories_et_sections_en_anglais_couverture_complete() {
+        let prefs = Preferences::new();
+        let labels: Vec<&str> = prefs.pages.iter()
+            .map(|page| page_title_lang(page.id, page.title, true))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "General", "Interface", "Video", "Audio",
+                "Subtitles", "Network", "Controls",
+                "Key Bindings", "Advanced", "Plugins",
+                "Utilities",
+            ]
+        );
+        // Français strictement inchangé, page inconnue
+        // jamais renommée.
+        for page in &prefs.pages {
+            assert_eq!(
+                page_title_lang(page.id, page.title, false),
+                page.title
+            );
+        }
+        assert_eq!(page_title_lang("page-future", "Future", true), "Future");
+        // Chaque section du modèle a sa traduction :
+        // aucun en-tête français ne fuit en anglais,
+        // sauf les titres identiques dans les deux
+        // langues (Volume, Proxy, Plugins).
+        for page in &prefs.pages {
+            for section in &page.sections {
+                let en = section_title_lang(section.title, true);
+                assert!(
+                    en != section.title
+                        || ["Volume", "Proxy", "Plugins"]
+                            .contains(&section.title),
+                    "section sans traduction : {}",
+                    section.title
+                );
+                assert_eq!(
+                    section_title_lang(section.title, false),
+                    section.title
+                );
+            }
+        }
+        assert_eq!(section_title_lang("Section future", true), "Section future");
+        // Notes hors périmètre traduites, autres pages
+        // sans note inventée.
+        assert!(page_note_lang("network", Some("fr"), true)
+            .unwrap()
+            .contains("out of scope"));
+        assert!(page_note_lang("modules", Some("fr"), true)
+            .unwrap()
+            .contains("no plugin system"));
+        assert_eq!(page_note_lang("general", None, true), None);
+        assert_eq!(page_note_lang("network", Some("fr"), false), Some("fr"));
+        // En-têtes de page et de recherche en anglais,
+        // mêmes champs dans le même ordre qu'en français.
+        let rows_en =
+            settings_display_rows_lang(&prefs, 0, "", true);
+        assert_eq!(rows_en[0].header.as_deref(), Some("Playback"));
+        assert!(rows_en.iter().all(|row| row.page_title == "General"));
+        let rows_fr = settings_display_rows(&prefs, 0, "");
+        assert_eq!(field_ids(&rows_en), field_ids(&rows_fr));
+        // Recherche bilingue : l'anglais retrouve la
+        // section, le français aussi, en-tête anglais.
+        for query in ["general updates", "general mises a jour"] {
+            let rows =
+                settings_display_rows_lang(&prefs, 0, query, true);
+            assert!(
+                rows.iter().any(|row| {
+                    row.header.as_deref() == Some("General · Updates")
+                }),
+                "{query} -> en-tête anglais"
+            );
+        }
+        let rows =
+            settings_display_rows_lang(&prefs, 0, "subtitles synchronization", true);
+        assert!(field_ids(&rows).contains(&"subtitles.default_delay"));
     }
 
     #[test]

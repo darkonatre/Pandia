@@ -1917,3 +1917,13 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   preuve écran restent) : recalcul ≈ 87,3, annoncé
   prudemment **≈ 87 %**, non vu écran compté moitié.
   Distribuable ≈ 80 %.
+- 21 déc. 2026, menus contextuels ligne et titre en
+  anglais quand l'interface est en anglais (playlist/
+  historique/récents et chemin du titre, raisons grisées
+  EN branchées ouverture/refresh/dispatch, noms
+  utilisateur jamais traduits, FR inchangé ; limite
+  nommée « menus contextuels ligne/titre FR » fermée ;
+  changement de langue menu ouvert et preuve écran
+  restent) : recalcul ≈ 87,4, annoncé prudemment
+  **≈ 87 %**, non vu écran compté moitié.
+  Distribuable ≈ 80 %.

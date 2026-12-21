@@ -9334,6 +9334,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // menu vidéo ; cible périmée = pas de
                         // menu de ligne, refresh échoue et le
                         // menu se ferme proprement.
+                        let lang_en = ctx.lang_en;
                         let row_open = menu_nav_timer
                             .try_borrow()
                             .map(|slot| {
@@ -9367,7 +9368,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .filter(|target| {
                                     target.still_valid(&current)
                                 })
-                                .map(pandia_neuf::context_menu::title_path_menu)
+                                .map(|target| {
+                                    pandia_neuf::context_menu::title_path_menu_lang(
+                                        target, lang_en)
+                                })
                             {
                                 menus.push(menu);
                             }
@@ -9441,7 +9445,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                              pandia_neuf::launch::is_browser_url))
                                     }
                                 };
-                                pandia_neuf::context_menu::row_menu(
+                                pandia_neuf::context_menu::row_menu_lang(
                                     target.kind,
                                     target.index,
                                     count,
@@ -9455,6 +9459,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     play_next_selected,
                                     browser_enabled,
                                     &target.subtitles,
+                                    lang_en,
                                 )
                             });
                             if let Some(row) = row {
@@ -16360,7 +16365,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             let Some(target) =
-                pandia_neuf::context_menu::title_path_target(&identity)
+                pandia_neuf::context_menu::title_path_target_lang(&identity, app.get_lang_en())
             else {
                 app.set_notice(if app.get_lang_en() {
                     "Media path cannot be shown".into()
@@ -16766,7 +16771,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                  pandia_neuf::launch::is_browser_url))
                         }
                     };
-                    pandia_neuf::context_menu::row_menu(
+                    pandia_neuf::context_menu::row_menu_lang(
                         target.kind,
                         target.index,
                         count,
@@ -16780,6 +16785,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         play_next_selected,
                         browser_enabled,
                         &target.subtitles,
+                        app.get_lang_en(),
                     )
                 });
                 let Some(row) = row else {
@@ -16816,7 +16822,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &current_path_menu.borrow());
                 let Some(menu) = target.as_ref()
                     .filter(|target| target.still_valid(&current))
-                    .map(pandia_neuf::context_menu::title_path_menu)
+                    .map(|target| {
+                        pandia_neuf::context_menu::title_path_menu_lang(
+                            target, app.get_lang_en())
+                    })
                 else {
                     *menu_nav.borrow_mut() = None;
                     publish_menu(&app, None, 0.0);
@@ -19427,8 +19436,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         (TitlePathKind::Stream, Some(_)) => {
                             app.set_notice(
                                 TitlePathAction::Ancestor(n)
-                                    .disabled_reason()
-                                    .unwrap_or("Entrée indisponible")
+                                    .disabled_reason_lang(en)
+                                    .unwrap_or(if en { "Entry unavailable" } else { "Entrée indisponible" })
                                     .into());
                         }
                         _ => app.set_notice(if en {
@@ -19479,8 +19488,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     } else {
                         app.set_notice(
                             TitlePathAction::OpenBrowser
-                                .disabled_reason()
-                                .unwrap_or("Entrée indisponible")
+                                .disabled_reason_lang(en)
+                                .unwrap_or(if en { "Entry unavailable" } else { "Entrée indisponible" })
                                 .into());
                     }
                 }
@@ -19494,8 +19503,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 TitlePathAction::Ellipsis
                 | TitlePathAction::Info => {
                     app.set_notice(
-                        action.disabled_reason()
-                            .unwrap_or("Entrée indisponible")
+                        action.disabled_reason_lang(en)
+                            .unwrap_or(if en { "Entry unavailable" } else { "Entrée indisponible" })
                             .into());
                 }
             }
@@ -19550,13 +19559,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // Entrée grisée : raison de ligne (bornes
                     // playlist), sinon raison du registre,
                     // sinon indisponible dans cet état.
+                    let en = app.get_lang_en();
                     if let Some(raison) =
                         pandia_neuf::context_menu::RowAction::parse(&id)
-                            .and_then(|action| action.disabled_reason())
+                            .and_then(|action| {
+                                action.disabled_reason_lang(en)
+                            })
                             .or_else(|| {
                                 pandia_neuf::context_menu::TitlePathAction::parse(&id)
                                     .and_then(|action| {
-                                        action.disabled_reason()
+                                        action.disabled_reason_lang(en)
                                     })
                             })
                     {
@@ -19567,7 +19579,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         Some(pandia_neuf::actions::MenuActionClass::Grisee(raison)) => {
                             app.set_notice(raison.into());
                         }
-                        _ => app.set_notice("Entrée indisponible dans cet état".into()),
+                        _ => app.set_notice(if en {
+                            "Entry unavailable in this state".into()
+                        } else {
+                            "Entrée indisponible dans cet état".into()
+                        }),
                     }
                 }
                 _ => publish_menu(&app, view, menu_scroll.get()),

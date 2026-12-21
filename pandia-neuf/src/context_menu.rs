@@ -79,10 +79,16 @@ impl RowKind {
     }
 
     pub fn title(self) -> &'static str {
-        match self {
-            Self::Playlist => "Playlist",
-            Self::History => "Historique",
-            Self::Home => "Récents",
+        self.title_lang(false)
+    }
+
+    pub fn title_lang(self, lang_en: bool) -> &'static str {
+        match (self, lang_en) {
+            (Self::Playlist, _) => "Playlist",
+            (Self::History, true) => "History",
+            (Self::History, false) => "Historique",
+            (Self::Home, true) => "Recents",
+            (Self::Home, false) => "Récents",
         }
     }
 }
@@ -123,13 +129,23 @@ pub enum SubtitleBlock {
 impl SubtitleBlock {
     /// Raison courte accolée au libellé grisé.
     pub fn label_reason(self) -> &'static str {
-        match self {
-            Self::Stream => "flux distant",
-            Self::Missing => "fichier introuvable",
-            Self::AudioOnly => "audio seul",
-            Self::NotVideo => "pas une vidéo locale",
-            Self::Network => "dossier réseau non scanné",
-            Self::NoneFound => "aucun dans le dossier",
+        self.label_reason_lang(false)
+    }
+
+    pub fn label_reason_lang(self, lang_en: bool) -> &'static str {
+        match (self, lang_en) {
+            (Self::Stream, true) => "remote stream",
+            (Self::Stream, false) => "flux distant",
+            (Self::Missing, true) => "file not found",
+            (Self::Missing, false) => "fichier introuvable",
+            (Self::AudioOnly, true) => "audio only",
+            (Self::AudioOnly, false) => "audio seul",
+            (Self::NotVideo, true) => "not a local video",
+            (Self::NotVideo, false) => "pas une vidéo locale",
+            (Self::Network, true) => "network folder not scanned",
+            (Self::Network, false) => "dossier réseau non scanné",
+            (Self::NoneFound, true) => "none in folder",
+            (Self::NoneFound, false) => "aucun dans le dossier",
         }
     }
 
@@ -174,18 +190,33 @@ impl Default for RowSubtitles {
 impl RowSubtitles {
     /// Libellé du parent « Sous-titres associés ».
     pub fn parent_label(&self) -> String {
+        self.parent_label_lang(false)
+    }
+
+    pub fn parent_label_lang(&self, lang_en: bool) -> String {
+        let base = if lang_en {
+            "Associated Subtitles"
+        } else {
+            "Sous-titres associés"
+        };
         match self.block {
             Some(SubtitleBlock::NoneFound) if self.truncated => {
-                "Sous-titres associés — aucun trouvé (dossier trop grand, scan partiel)"
-                    .to_string()
+                if lang_en {
+                    format!("{base} — none found (folder too large, partial scan)")
+                } else {
+                    format!("{base} — aucun trouvé (dossier trop grand, scan partiel)")
+                }
             }
             Some(block) => format!(
-                "Sous-titres associés — {}", block.label_reason()),
+                "{base} — {}", block.label_reason_lang(lang_en)),
             None if self.truncated => {
-                "Sous-titres associés (dossier trop grand, liste partielle)"
-                    .to_string()
+                if lang_en {
+                    format!("{base} (folder too large, partial list)")
+                } else {
+                    format!("{base} (dossier trop grand, liste partielle)")
+                }
             }
-            None => "Sous-titres associés".to_string(),
+            None => base.to_string(),
         }
     }
 
@@ -392,6 +423,35 @@ impl RowAction {
             Self::RemoveSubtitle => None,
         }
     }
+
+    pub fn disabled_reason_lang(
+        self,
+        lang_en: bool,
+    ) -> Option<&'static str> {
+        if !lang_en {
+            return self.disabled_reason();
+        }
+        match self {
+            Self::MoveUp => Some("Already at the top of the list: nothing to move up"),
+            Self::MoveDown => Some("Already at the bottom of the list: nothing to move down"),
+            Self::Play => Some("Item not found or list not expanded: dimmed, cannot play, can be removed from the list"),
+            Self::PlayNext => Some("Already playing, already next, not found, or nothing is playing"),
+            Self::CopyAddress => None,
+            Self::OpenBrowser => Some("Open in Browser: http/https addresses only"),
+            Self::Remove => None,
+            Self::SelectAll => Some("The whole list is already selected"),
+            Self::RemoveSelected => Some("Select items first (Ctrl+click)"),
+            Self::MoveSelectedUp => Some("No selected item can move up"),
+            Self::MoveSelectedDown => Some("No selected item can move down"),
+            Self::Trash => Some("Cannot move this item to the Trash (stream, network, missing file or link): nothing was deleted"),
+            Self::OpenNewWindow => Some("Item not found: nothing to open in a new window"),
+            Self::ShowExplorer => Some("File not found or remote stream: nothing to show in Explorer"),
+            Self::SubtitlesParent => Some("Associated subtitles unavailable for this item: see the reason in the menu"),
+            Self::AssociatedSubtitle(_) => None,
+            Self::AddSubtitle => Some("Cannot add subtitles for this item (stream, missing file or audio only)"),
+            Self::RemoveSubtitle => None,
+        }
+    }
 }
 
 fn row_item(
@@ -449,6 +509,29 @@ pub fn playlist_row_menu(
     browser_enabled: bool,
     subtitles: &RowSubtitles,
 ) -> Option<Menu> {
+    playlist_row_menu_lang(
+        index, count, current, missing, selected_count,
+        can_move_selected_up, can_move_selected_down,
+        trash_enabled, is_stream, play_next_selected,
+        browser_enabled, subtitles, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn playlist_row_menu_lang(
+    index: usize,
+    count: usize,
+    current: Option<usize>,
+    missing: bool,
+    selected_count: usize,
+    can_move_selected_up: bool,
+    can_move_selected_down: bool,
+    trash_enabled: bool,
+    is_stream: bool,
+    play_next_selected: Option<(usize, bool)>,
+    browser_enabled: bool,
+    subtitles: &RowSubtitles,
+    lang_en: bool,
+) -> Option<Menu> {
     if index >= count {
         return None;
     }
@@ -460,17 +543,26 @@ pub fn playlist_row_menu(
         None => !missing
             && current.is_some_and(|cur| index != cur && index != cur + 1),
     };
+    let tr = |fr: &'static str, en: &'static str| {
+        if lang_en { en } else { fr }
+    };
     let play_next_label = match play_next_selected {
         Some((n, _)) if n > 1 => {
-            format!("Jouer ensuite les {n} éléments sélectionnés")
+            if lang_en {
+                format!("Play the {n} Selected Items Next")
+            } else {
+                format!("Jouer ensuite les {n} éléments sélectionnés")
+            }
         }
-        Some((1, _)) => "Jouer ensuite l’élément sélectionné".to_string(),
-        _ => "Jouer ensuite".to_string(),
+        Some((1, _)) => tr(
+            "Jouer ensuite l’élément sélectionné",
+            "Play the Selected Item Next").to_string(),
+        _ => tr("Jouer ensuite", "Play Next").to_string(),
     };
     let mut items = vec![
         row_item(
             RowAction::Play,
-            if missing { "Lire — introuvable" } else { "Lire" },
+            if missing { tr("Lire — introuvable", "Play — Not Found") } else { tr("Lire", "Play") },
             !missing,
             Some(current == Some(index)),
         ),
@@ -482,7 +574,7 @@ pub fn playlist_row_menu(
         ),
         row_item(
             RowAction::OpenNewWindow,
-            "Ouvrir dans une nouvelle fenêtre",
+            tr("Ouvrir dans une nouvelle fenêtre", "Open in New Window"),
             !missing,
             None,
         ),
@@ -495,26 +587,32 @@ pub fn playlist_row_menu(
         if selected_count > 1 {
             row_item(
                 RowAction::MoveSelectedUp,
-                &format!(
-                    "Monter les {selected_count} éléments sélectionnés"),
+                &if lang_en {
+                    format!("Move Up the {selected_count} Selected Items")
+                } else {
+                    format!("Monter les {selected_count} éléments sélectionnés")
+                },
                 can_move_selected_up,
                 None,
             )
         } else {
-            row_item(RowAction::MoveUp, "Monter", index > 0, None)
+            row_item(RowAction::MoveUp, tr("Monter", "Move Up"), index > 0, None)
         },
         if selected_count > 1 {
             row_item(
                 RowAction::MoveSelectedDown,
-                &format!(
-                    "Descendre les {selected_count} éléments sélectionnés"),
+                &if lang_en {
+                    format!("Move Down the {selected_count} Selected Items")
+                } else {
+                    format!("Descendre les {selected_count} éléments sélectionnés")
+                },
                 can_move_selected_down,
                 None,
             )
         } else {
             row_item(
                 RowAction::MoveDown,
-                "Descendre",
+                tr("Descendre", "Move Down"),
                 index + 1 < count,
                 None,
             )
@@ -522,21 +620,24 @@ pub fn playlist_row_menu(
         separator(2),
         row_item(
             RowAction::Remove,
-            "Retirer de la liste",
+            tr("Retirer de la liste", "Remove from List"),
             true,
             None,
         ),
         row_item(
             RowAction::RemoveSelected,
-            &format!(
-                "Retirer les {selected_count} éléments sélectionnés"),
+            &if lang_en {
+                format!("Remove the {selected_count} Selected Items")
+            } else {
+                format!("Retirer les {selected_count} éléments sélectionnés")
+            },
             selected_count > 1,
             None,
         ),
         separator(3),
         row_item(
             RowAction::SelectAll,
-            "Tout sélectionner",
+            tr("Tout sélectionner", "Select All"),
             selected_count < count,
             None,
         ),
@@ -549,7 +650,7 @@ pub fn playlist_row_menu(
     // une association mémorisée existe à retirer.
     let mut parent = row_item(
         RowAction::SubtitlesParent,
-        &subtitles.parent_label(),
+        &subtitles.parent_label_lang(lang_en),
         subtitles.block.is_none() && !subtitles.associated.is_empty(),
         None,
     );
@@ -579,7 +680,7 @@ pub fn playlist_row_menu(
     items.push(parent);
     items.push(row_item(
         RowAction::AddSubtitle,
-        "Ajouter un fichier de sous-titres…",
+        tr("Ajouter un fichier de sous-titres…", "Add Subtitle File…"),
         subtitles.can_add(),
         None,
     ));
@@ -593,7 +694,11 @@ pub fn playlist_row_menu(
             .unwrap_or(memorized.as_str());
         items.push(row_item(
             RowAction::RemoveSubtitle,
-            &format!("Mauvais sous-titre — ne plus associer ({name})"),
+            &if lang_en {
+                format!("Remove Subtitle Association ({name})")
+            } else {
+                format!("Mauvais sous-titre — ne plus associer ({name})")
+            },
             true,
             None,
         ));
@@ -602,33 +707,33 @@ pub fn playlist_row_menu(
     if is_stream {
         items.push(row_item(
             RowAction::OpenBrowser,
-            "Ouvrir dans le navigateur",
+            tr("Ouvrir dans le navigateur", "Open in Browser"),
             browser_enabled,
             None,
         ));
         items.push(row_item(
             RowAction::CopyAddress,
-            "Copier l’adresse",
+            tr("Copier l’adresse", "Copy Address"),
             true,
             None,
         ));
     } else {
         items.push(row_item(
             RowAction::ShowExplorer,
-            "Afficher dans l’Explorateur",
+            tr("Afficher dans l’Explorateur", "Show in Explorer"),
             !missing,
             None,
         ));
         items.push(row_item(
             RowAction::Trash,
-            "Déplacer dans la corbeille…",
+            tr("Déplacer dans la corbeille…", "Move to Trash…"),
             trash_enabled,
             None,
         ));
     }
     Some(Menu {
         id: ROW_CONTEXT_MENU_ID.to_string(),
-        label: RowKind::Playlist.title().to_string(),
+        label: RowKind::Playlist.title_lang(lang_en).to_string(),
         items,
     })
 }
@@ -649,66 +754,83 @@ pub fn history_row_menu(
     browser_enabled: bool,
     title: &str,
 ) -> Option<Menu> {
+    history_row_menu_lang(
+        index, count, trash_enabled, is_stream,
+        browser_enabled, title, false)
+}
+
+pub fn history_row_menu_lang(
+    index: usize,
+    count: usize,
+    trash_enabled: bool,
+    is_stream: bool,
+    browser_enabled: bool,
+    title: &str,
+    lang_en: bool,
+) -> Option<Menu> {
     if index >= count {
         return None;
     }
+    let tr = |fr: &'static str, en: &'static str| {
+        if lang_en { en } else { fr }
+    };
     // Flux : rien à montrer dans l'Explorateur ni à
     // jeter ; navigateur http/https et copie d'adresse
     // comme la playlist, jamais d'entrée morte.
     let items = if is_stream {
         vec![
-            row_item(RowAction::Play, "Ouvrir", true, None),
+            row_item(RowAction::Play, tr("Ouvrir", "Open"), true, None),
             row_item(
                 RowAction::OpenNewWindow,
-                "Ouvrir dans une nouvelle fenêtre",
+                tr("Ouvrir dans une nouvelle fenêtre", "Open in New Window"),
                 true,
                 None,
             ),
             row_item(
                 RowAction::OpenBrowser,
-                "Ouvrir dans le navigateur",
+                tr("Ouvrir dans le navigateur", "Open in Browser"),
                 browser_enabled,
                 None,
             ),
             row_item(
                 RowAction::CopyAddress,
-                "Copier l’adresse",
+                tr("Copier l’adresse", "Copy Address"),
                 true,
                 None,
             ),
             separator(1),
             row_item(
                 RowAction::Remove,
-                "Retirer de l’historique",
+                tr("Retirer de l’historique", "Remove from History"),
                 true,
                 None,
             ),
         ]
     } else {
         vec![
-            row_item(RowAction::Play, "Ouvrir", true, None),
+            row_item(RowAction::Play, tr("Ouvrir", "Open"), true, None),
             row_item(
                 RowAction::OpenNewWindow,
-                "Ouvrir dans une nouvelle fenêtre",
+                tr("Ouvrir dans une nouvelle fenêtre", "Open in New Window"),
                 true,
                 None,
             ),
             row_item(
                 RowAction::ShowExplorer,
-                "Afficher dans l’Explorateur",
+                tr("Afficher dans l’Explorateur", "Show in Explorer"),
                 true,
                 None,
             ),
             separator(1),
             row_item(
                 RowAction::Remove,
-                "Retirer de l’historique",
+                tr("Retirer de l’historique", "Remove from History"),
                 true,
                 None,
             ),
             row_item(
                 RowAction::Trash,
-                "Déplacer dans la corbeille…",
+                tr("Déplacer dans la corbeille…", "Move to Trash…"),
                 trash_enabled,
                 None,
             ),
@@ -737,17 +859,42 @@ pub fn row_menu(
     browser_enabled: bool,
     subtitles: &RowSubtitles,
 ) -> Option<Menu> {
+    row_menu_lang(
+        kind, index, count, current, missing,
+        selected_count, can_move_selected_up,
+        can_move_selected_down, trash_enabled, is_stream,
+        play_next_selected, browser_enabled, subtitles, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn row_menu_lang(
+    kind: RowKind,
+    index: usize,
+    count: usize,
+    current: Option<usize>,
+    missing: bool,
+    selected_count: usize,
+    can_move_selected_up: bool,
+    can_move_selected_down: bool,
+    trash_enabled: bool,
+    is_stream: bool,
+    play_next_selected: Option<(usize, bool)>,
+    browser_enabled: bool,
+    subtitles: &RowSubtitles,
+    lang_en: bool,
+) -> Option<Menu> {
     match kind {
         RowKind::Playlist => {
-            playlist_row_menu(
+            playlist_row_menu_lang(
                 index, count, current, missing, selected_count,
                 can_move_selected_up, can_move_selected_down,
                 trash_enabled, is_stream,
-                play_next_selected, browser_enabled, subtitles)
+                play_next_selected, browser_enabled, subtitles,
+                lang_en)
         }
-        RowKind::History | RowKind::Home => history_row_menu(
+        RowKind::History | RowKind::Home => history_row_menu_lang(
             index, count, trash_enabled, is_stream,
-            browser_enabled, kind.title()),
+            browser_enabled, kind.title_lang(lang_en), lang_en),
     }
 }
 
@@ -1040,9 +1187,15 @@ impl TitlePathTarget {
     }
 
     pub fn title(&self) -> &'static str {
-        match self.kind {
-            TitlePathKind::Local => "Chemin du fichier",
-            TitlePathKind::Stream => "Adresse du flux",
+        self.title_lang(false)
+    }
+
+    pub fn title_lang(&self, lang_en: bool) -> &'static str {
+        match (self.kind, lang_en) {
+            (TitlePathKind::Local, true) => "File Path",
+            (TitlePathKind::Local, false) => "Chemin du fichier",
+            (TitlePathKind::Stream, true) => "Stream Address",
+            (TitlePathKind::Stream, false) => "Adresse du flux",
         }
     }
 }
@@ -1118,6 +1271,25 @@ impl TitlePathAction {
             Self::Reveal | Self::Copy | Self::NewWindow => None,
         }
     }
+
+    pub fn disabled_reason_lang(
+        self,
+        lang_en: bool,
+    ) -> Option<&'static str> {
+        if !lang_en {
+            return self.disabled_reason();
+        }
+        match self {
+            Self::Ancestor(_) => Some(
+                "Stream folder: opening in the browser is http/https only"),
+            Self::OpenBrowser => Some(
+                "Open in Browser: http/https addresses only"),
+            Self::Ellipsis => Some(
+                "Intermediate folders hidden to keep the menu readable"),
+            Self::Info => Some("Currently playing item"),
+            Self::Reveal | Self::Copy | Self::NewWindow => None,
+        }
+    }
 }
 
 /// Le clic sur le titre doit-il ouvrir le menu chemin ?
@@ -1142,6 +1314,7 @@ fn title_label(raw: &str, fallback: &str) -> String {
 /// sans fin.
 fn cap_title_entries(
     mut entries: Vec<TitlePathEntry>,
+    lang_en: bool,
 ) -> Vec<TitlePathEntry> {
     const MAX: usize = 20;
     if entries.len() <= MAX {
@@ -1150,7 +1323,7 @@ fn cap_title_entries(
     let root = entries.pop().expect("entrées non vides");
     entries.truncate(MAX - 2);
     entries.push(TitlePathEntry {
-        label: "… dossiers intermédiaires masqués".into(),
+        label: if lang_en { "… intermediate folders hidden" } else { "… dossiers intermédiaires masqués" }.into(),
         target: String::new(),
         kind: TitlePathEntryKind::Ellipsis,
     });
@@ -1158,7 +1331,7 @@ fn cap_title_entries(
     entries
 }
 
-fn local_title_target(identity: &str) -> Option<TitlePathTarget> {
+fn local_title_target(identity: &str, lang_en: bool) -> Option<TitlePathTarget> {
     // Chemins d'appareil Windows : jamais un média, jamais
     // proposés à l'Explorateur.
     if identity.starts_with("\\\\.\\") || identity.starts_with("//./") {
@@ -1262,17 +1435,17 @@ fn local_title_target(identity: &str) -> Option<TitlePathTarget> {
             current.push_str(component);
         }
         let label = if component == ".." {
-            "Dossier parent (..)".to_string()
+            if lang_en { "Parent Folder (..)" } else { "Dossier parent (..)" }.to_string()
         } else if component == "." {
-            "Dossier courant (.)".to_string()
+            if lang_en { "Current Folder (.)" } else { "Dossier courant (.)" }.to_string()
         } else {
-            title_label(component, "Dossier sans nom")
+            title_label(component, if lang_en { "Unnamed Folder" } else { "Dossier sans nom" })
         };
         cumulative.push((label, current.clone()));
     }
     let file_label = title_label(
         components.last().expect("composants non vides"),
-        "Fichier sans nom",
+        if lang_en { "Unnamed File" } else { "Fichier sans nom" },
     );
     let mut entries = vec![TitlePathEntry {
         label: file_label,
@@ -1289,7 +1462,7 @@ fn local_title_target(identity: &str) -> Option<TitlePathTarget> {
     Some(TitlePathTarget {
         identity: identity.to_string(),
         kind: TitlePathKind::Local,
-        entries: cap_title_entries(entries),
+        entries: cap_title_entries(entries, lang_en),
         browser_enabled: false,
     })
 }
@@ -1299,7 +1472,7 @@ fn local_title_target(identity: &str) -> Option<TitlePathTarget> {
 /// encodés (un séparateur caché ne doit pas dessiner un
 /// faux dossier), et le nettoyage des libellés retire
 /// contrôles et caractères de direction.
-fn stream_segment_label(raw: &str) -> String {
+fn stream_segment_label(raw: &str, lang_en: bool) -> String {
     let bytes = raw.as_bytes();
     let mut decoded: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -1325,11 +1498,11 @@ fn stream_segment_label(raw: &str) -> String {
     }
     title_label(
         &String::from_utf8_lossy(&decoded),
-        "Segment sans nom",
+        if lang_en { "Unnamed Segment" } else { "Segment sans nom" },
     )
 }
 
-fn stream_title_target(identity: &str) -> Option<TitlePathTarget> {
+fn stream_title_target(identity: &str, lang_en: bool) -> Option<TitlePathTarget> {
     let (scheme, rest) = identity.split_once("://")?;
     let authority_end = rest
         .find(['/', '?', '#'])
@@ -1354,7 +1527,7 @@ fn stream_title_target(identity: &str) -> Option<TitlePathTarget> {
     let mut entries: Vec<TitlePathEntry> = Vec::new();
     if let Some(last) = segments.last() {
         entries.push(TitlePathEntry {
-            label: stream_segment_label(last),
+            label: stream_segment_label(last, lang_en),
             target: identity.to_string(),
             kind: TitlePathEntryKind::Current,
         });
@@ -1366,14 +1539,14 @@ fn stream_title_target(identity: &str) -> Option<TitlePathTarget> {
                 segments[..depth].join("/")
             );
             entries.push(TitlePathEntry {
-                label: stream_segment_label(segments[depth - 1]),
+                label: stream_segment_label(segments[depth - 1], lang_en),
                 target,
                 kind: TitlePathEntryKind::Ancestor,
             });
         }
     }
     entries.push(TitlePathEntry {
-        label: title_label(host, "Hôte sans nom"),
+        label: title_label(host, if lang_en { "Unnamed Host" } else { "Hôte sans nom" }),
         target: format!("{scheme}://{host}/"),
         kind: if segments.is_empty() {
             TitlePathEntryKind::Current
@@ -1384,7 +1557,7 @@ fn stream_title_target(identity: &str) -> Option<TitlePathTarget> {
     Some(TitlePathTarget {
         identity: identity.to_string(),
         kind: TitlePathKind::Stream,
-        entries: cap_title_entries(entries),
+        entries: cap_title_entries(entries, lang_en),
         browser_enabled: crate::launch::is_browser_url(identity),
     })
 }
@@ -1395,14 +1568,21 @@ fn stream_title_target(identity: &str) -> Option<TitlePathTarget> {
 /// identité démesurée) : l'appelant dit le refus plutôt
 /// que d'ouvrir un menu vide ou faux.
 pub fn title_path_target(identity: &str) -> Option<TitlePathTarget> {
+    title_path_target_lang(identity, false)
+}
+
+pub fn title_path_target_lang(
+    identity: &str,
+    lang_en: bool,
+) -> Option<TitlePathTarget> {
     let identity = identity.trim();
     if identity.is_empty() || identity.len() > 65_536 {
         return None;
     }
     if crate::launch::is_stream_url(identity) {
-        stream_title_target(identity)
+        stream_title_target(identity, lang_en)
     } else {
-        local_title_target(identity)
+        local_title_target(identity, lang_en)
     }
 }
 
@@ -1434,6 +1614,16 @@ fn title_item(
 /// requête, les autres schémas restent grisés avec
 /// raison. Copie et nouvelle fenêtre toujours réelles.
 pub fn title_path_menu(target: &TitlePathTarget) -> Menu {
+    title_path_menu_lang(target, false)
+}
+
+pub fn title_path_menu_lang(
+    target: &TitlePathTarget,
+    lang_en: bool,
+) -> Menu {
+    let tr = |fr: &'static str, en: &'static str| {
+        if lang_en { en } else { fr }
+    };
     let mut items: Vec<MenuItem> = Vec::new();
     for (index, entry) in target.entries.iter().enumerate() {
         let item = match entry.kind {
@@ -1443,7 +1633,7 @@ pub fn title_path_menu(target: &TitlePathTarget) -> Menu {
                     entry.label.clone(),
                     true,
                     Some(true),
-                    Some("Explorateur"),
+                    Some(tr("Explorateur", "Explorer")),
                     Some(entry.target.clone()),
                 ),
                 TitlePathKind::Stream => title_item(
@@ -1468,8 +1658,8 @@ pub fn title_path_menu(target: &TitlePathTarget) -> Menu {
                     enabled,
                     None,
                     Some(match target.kind {
-                        TitlePathKind::Local => "Dossier",
-                        TitlePathKind::Stream => "Navigateur",
+                        TitlePathKind::Local => tr("Dossier", "Folder"),
+                        TitlePathKind::Stream => tr("Navigateur", "Browser"),
                     }),
                     Some(entry.target.clone()),
                 )
@@ -1498,8 +1688,8 @@ pub fn title_path_menu(target: &TitlePathTarget) -> Menu {
     items.push(title_item(
         TitlePathAction::Copy,
         match target.kind {
-            TitlePathKind::Local => "Copier le chemin complet",
-            TitlePathKind::Stream => "Copier l’adresse",
+            TitlePathKind::Local => tr("Copier le chemin complet", "Copy Full Path"),
+            TitlePathKind::Stream => tr("Copier l’adresse", "Copy Address"),
         }
         .into(),
         true,
@@ -1510,7 +1700,7 @@ pub fn title_path_menu(target: &TitlePathTarget) -> Menu {
     if target.kind == TitlePathKind::Stream {
         items.push(title_item(
             TitlePathAction::OpenBrowser,
-            "Ouvrir dans le navigateur".into(),
+            tr("Ouvrir dans le navigateur", "Open in Browser").into(),
             target.browser_enabled,
             None,
             None,
@@ -1519,7 +1709,7 @@ pub fn title_path_menu(target: &TitlePathTarget) -> Menu {
     }
     items.push(title_item(
         TitlePathAction::NewWindow,
-        "Ouvrir dans une nouvelle fenêtre".into(),
+        tr("Ouvrir dans une nouvelle fenêtre", "Open in New Window").into(),
         true,
         None,
         None,
@@ -1527,7 +1717,7 @@ pub fn title_path_menu(target: &TitlePathTarget) -> Menu {
     ));
     Menu {
         id: TITLE_PATH_MENU_ID.to_string(),
-        label: target.title().to_string(),
+        label: target.title_lang(lang_en).to_string(),
         items,
     }
 }
@@ -2653,4 +2843,71 @@ mod tests {
             "clic droit ligne qui lit tout de suite"
         );
     }
+    #[test]
+    fn menus_ligne_et_titre_en_anglais() {
+        let subtitles = RowSubtitles {
+            associated: vec!["/films/Mon Film.fr.srt".into()],
+            memorized: Some("/films/Mon Film.fr.srt".into()),
+            block: None,
+            truncated: false,
+        };
+        let menu = playlist_row_menu_lang(
+            1, 3, Some(0), false, 2, true, true, true, false,
+            Some((2, true)), false, &subtitles, true).unwrap();
+        assert_eq!(menu.label, "Playlist");
+        let labels: Vec<&str> = menu.items.iter()
+            .filter(|i| !i.separator)
+            .map(|i| i.label.as_str()).collect();
+        assert!(labels.contains(&"Play"));
+        assert!(labels.contains(&"Play the 2 Selected Items Next"));
+        assert!(labels.contains(&"Open in New Window"));
+        assert!(labels.contains(&"Move Up the 2 Selected Items"));
+        assert!(labels.contains(&"Remove the 2 Selected Items"));
+        assert!(labels.contains(&"Select All"));
+        assert!(labels.contains(&"Associated Subtitles"));
+        assert!(labels.contains(&"Add Subtitle File…"));
+        assert!(labels.contains(
+            &"Remove Subtitle Association (Mon Film.fr.srt)"));
+        assert!(labels.contains(&"Show in Explorer"));
+        assert!(labels.contains(&"Move to Trash…"));
+        // Nom de fichier utilisateur jamais traduit.
+        let parent = menu.items.iter()
+            .find(|i| i.id == "contexte.ligne.sous-titres").unwrap();
+        assert_eq!(parent.submenu[0].label, "Mon Film.fr.srt");
+        assert!(RowAction::MoveUp.disabled_reason_lang(true)
+            .unwrap().contains("top of the list"));
+
+        let history = row_menu_lang(
+            RowKind::History, 0, 1, None, false, 1, true, true,
+            true, true, None, true, &RowSubtitles::default(), true)
+            .unwrap();
+        assert_eq!(history.label, "History");
+        let labels: Vec<&str> = history.items.iter()
+            .filter(|i| !i.separator)
+            .map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["Open", "Open in New Window",
+            "Open in Browser", "Copy Address",
+            "Remove from History"]);
+        let recents = row_menu_lang(
+            RowKind::Home, 0, 1, None, false, 1, true, true,
+            true, false, None, false, &RowSubtitles::default(), true)
+            .unwrap();
+        assert_eq!(recents.label, "Recents");
+
+        let target = title_path_target_lang(
+            "C:\\Films\\Mon Film.mkv", true).unwrap();
+        assert_eq!(target.title_lang(true), "File Path");
+        let menu = title_path_menu_lang(&target, true);
+        assert_eq!(menu.label, "File Path");
+        let labels: Vec<&str> = menu.items.iter()
+            .filter(|i| !i.separator)
+            .map(|i| i.label.as_str()).collect();
+        assert!(labels.contains(&"Mon Film.mkv"));
+        assert!(labels.contains(&"Copy Full Path"));
+        assert!(labels.contains(&"Open in New Window"));
+        assert_eq!(menu.items[0].shortcut.as_deref(), Some("Explorer"));
+        assert!(TitlePathAction::Ellipsis.disabled_reason_lang(true)
+            .unwrap().contains("Intermediate folders"));
+    }
+
 }

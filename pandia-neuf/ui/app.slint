@@ -71,10 +71,13 @@ export struct PanelRow {
     step-max: float,
     // Curseur glissant (kind 7 numérique) : pas Narrator
     // (10 ajustement vidéo, 1 dB égaliseur, 5 % position
-    // sous-titres), suffixe de la valeur pendant le
-    // glisser et signe + explicite si le domaine est
-    // bipolaire signé (dB). Hors curseur : 1 / "" / faux.
+    // et taille sous-titres, 0,5 s délais), précision du
+    // glisser (1 partout, 0,1 s délais), suffixe de la
+    // valeur pendant le glisser et signe + explicite si
+    // le domaine est bipolaire signé (dB, délais). Hors
+    // curseur : 1 / 1 / "" / faux.
     step-step: float,
+    step-precision: float,
     step-suffix: string,
     step-signed: bool,
 }
@@ -724,14 +727,34 @@ component SidebarPanel inherits Rectangle {
                 root.slider-drag-start, true);
         }
     }
-    // Valeur entière bornée depuis la fraction du
-    // pointeur sur la piste : miroir de
-    // panels::slider_value_from_fraction.
+    // Valeur bornée depuis la fraction du pointeur sur
+    // la piste, quantifiée à la précision du domaine
+    // (1 partout, 0,1 s délais) : miroir de
+    // panels::slider_value_from_fraction_step.
     function slider-at(minimum: float, maximum: float,
-            fraction: float) -> float {
-        return max(minimum, min(maximum,
-            round(minimum + max(0, min(1, fraction))
-                * (maximum - minimum))));
+            precision: float, fraction: float) -> float {
+        let raw = minimum + max(0, min(1, fraction))
+            * (maximum - minimum);
+        return precision > 0
+            ? max(minimum, min(maximum,
+                minimum + round((raw - minimum) / precision)
+                    * precision))
+            : minimum;
+    }
+    // Texte de glisser : entier partout, un dixième à
+    // virgule pour les délais (précision < 1), miroir de
+    // panels::format_delay_secs sans le suffixe porté
+    // par la ligne.
+    function slider-text(value: float, precision: float,
+            signed: bool) -> string {
+        if (precision < 1) {
+            let tenths = round(abs(value) * 10);
+            let whole = floor(tenths / 10);
+            return (value > 0 ? "+" : value < 0 ? "−" : "")
+                + whole + "," + (tenths - whole * 10);
+        }
+        return (signed && value > 0 ? "+" : "")
+            + round(value);
     }
     public function cancel-playlist-drag() {
         root.playlist-dragging = false;
@@ -1555,11 +1578,11 @@ component SidebarPanel inherits Rectangle {
                             - (root.compact ? 8px : 10px);
                         width: panel-row.slider-value-w;
                         text: panel-row.slider-dragging
-                            ? ((item.step-signed
-                                && panel-row.slider-value > 0
-                                ? "+" : "")
-                                + round(panel-row.slider-value)
-                                + item.step-suffix)
+                            ? root.slider-text(
+                                panel-row.slider-value,
+                                item.step-precision,
+                                item.step-signed)
+                                + item.step-suffix
                             : item.value;
                         font-size: root.panel-row-font;
                         font-family:
@@ -1631,6 +1654,7 @@ component SidebarPanel inherits Rectangle {
                                 root.slider-drag-value =
                                     root.slider-at(item.step-min,
                                         item.step-max,
+                                        item.step-precision,
                                         self.mouse-x / self.width);
                                 root.panel-set(i,
                                     root.slider-drag-value, false);
@@ -1656,6 +1680,7 @@ component SidebarPanel inherits Rectangle {
                                 root.pointer-activity();
                                 let v = root.slider-at(
                                     item.step-min, item.step-max,
+                                    item.step-precision,
                                     self.mouse-x / self.width);
                                 if (v != root.slider-drag-value) {
                                     root.slider-drag-value = v;

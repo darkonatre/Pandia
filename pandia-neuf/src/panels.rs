@@ -1563,8 +1563,24 @@ pub const ADJUSTMENT_MIN: i32 = -100;
 pub const ADJUSTMENT_MAX: i32 = 100;
 pub const DELAY_MIN_SECS: f64 = -10.0;
 pub const DELAY_MAX_SECS: f64 = 10.0;
+/// Précision du glisser des délais audio/sous-titres
+/// façon IINA (champ délai du panneau rapide) : un
+/// dixième de seconde, jamais une fraction que les
+/// anciennes rangées +/− de 0,1 s n'auraient pas produite.
+pub const DELAY_DRAG_STEP_SECS: f64 = 0.1;
+/// Pas Narrator/molette des délais : un demi-seconde,
+/// assez grand pour traverser la plage sans répéter
+/// deux cents fois le dixième du glisser.
+pub const DELAY_NARRATOR_STEP_SECS: f64 = 0.5;
 pub const SUB_SCALE_MIN: f64 = 0.5;
 pub const SUB_SCALE_MAX: f64 = 2.0;
+/// Taille des sous-titres en pour cent dans le panneau
+/// rapide (curseur 50..200 %, pas Narrator 5 %) : même
+/// plage que le champ Réglages, convertie en facteur
+/// mpv `sub-scale` à l'application.
+pub const SUB_SCALE_MIN_PERCENT: f64 = 50.0;
+pub const SUB_SCALE_MAX_PERCENT: f64 = 200.0;
+pub const SUB_SCALE_NARRATOR_STEP_PERCENT: f64 = 5.0;
 /// Position verticale des sous-titres façon IINA
 /// (propriété mpv `sub-pos`) : 0 = haut de l'image,
 /// 100 = bas (défaut mpv/IINA), pas du panneau rapide.
@@ -1622,18 +1638,40 @@ pub fn slider_fraction(value: f64, min: f64, max: f64) -> f64 {
     ((value.clamp(min, max) - min) / (max - min)).clamp(0.0, 1.0)
 }
 
+/// Valeur quantifiée d'un curseur du panneau rapide :
+/// bornée aux extrêmes sans rebouclage, arrondie au pas
+/// du domaine depuis le minimum (1 dB, 1 point
+/// d'ajustement, 1 % de position ou de taille, 0,1 s de
+/// délai) pour que le glisser, Narrator SetValue et la
+/// molette ne produisent jamais de fraction que les
+/// setters refuseraient ou arrondiraient en silence.
+/// Valeur ou pas aberrants = minimum, jamais un saut
+/// inventé ; zéro négatif normalisé pour l'affichage.
+pub fn slider_quantize(value: f64, min: f64, max: f64, step: f64) -> f64 {
+    if !min.is_finite() || !max.is_finite() || max <= min {
+        return if min.is_finite() { min } else { 0.0 };
+    }
+    if !value.is_finite() || !step.is_finite() || step <= 0.0 {
+        return min;
+    }
+    let quantized =
+        (min + ((value.clamp(min, max) - min) / step).round() * step)
+            .clamp(min, max);
+    if quantized == 0.0 {
+        0.0
+    } else {
+        quantized
+    }
+}
+
 /// Valeur d'un curseur du panneau rapide depuis la
-/// fraction du pointeur sur la piste : bornée aux
-/// extrêmes sans rebouclage, arrondie au pas entier du
-/// domaine (1 dB, 1 point d'ajustement, 1 % de position)
-/// pour que le glisser ne produise jamais de fraction
-/// que les setters refuseraient ou arrondiraient en
-/// silence. Fraction aberrante = valeur minimale,
-/// jamais un saut inventé.
-pub fn slider_value_from_fraction(
+/// fraction du pointeur sur la piste, au pas du domaine.
+/// Fraction aberrante = valeur minimale.
+pub fn slider_value_from_fraction_step(
     fraction: f64,
     min: f64,
     max: f64,
+    step: f64,
 ) -> f64 {
     if !min.is_finite() || !max.is_finite() || max <= min {
         return if min.is_finite() { min } else { 0.0 };
@@ -1643,7 +1681,39 @@ pub fn slider_value_from_fraction(
     } else {
         0.0
     };
-    (min + fraction * (max - min)).round().clamp(min, max)
+    slider_quantize(min + fraction * (max - min), min, max, step)
+}
+
+/// Même valeur au pas entier historique (ajustements
+/// vidéo, égaliseur, positions) : un seul modèle.
+pub fn slider_value_from_fraction(
+    fraction: f64,
+    min: f64,
+    max: f64,
+) -> f64 {
+    slider_value_from_fraction_step(fraction, min, max, 1.0)
+}
+
+/// Délai affiché dans le panneau rapide : un dixième,
+/// virgule française, signe explicite hors zéro
+/// (« +0,3 s », « −1,0 s », « 0,0 s »). Miroir du texte
+/// de glisser de `ui/app.slint`.
+pub fn format_delay_secs(value: f64) -> String {
+    let quantized = slider_quantize(
+        value,
+        DELAY_MIN_SECS,
+        DELAY_MAX_SECS,
+        DELAY_DRAG_STEP_SECS,
+    );
+    let tenths = (quantized.abs() * 10.0).round() as i64;
+    let sign = if quantized > 0.0 {
+        "+"
+    } else if quantized < 0.0 {
+        "−"
+    } else {
+        ""
+    };
+    format!("{sign}{},{} s", tenths / 10, tenths % 10)
 }
 
 fn clamp_f64(value: f64, min: f64, max: f64, fallback: f64) -> f64 {
@@ -4442,6 +4512,51 @@ mod tests {
                 assert!((slider_fraction(v, min, max) - f).abs() <= 1.0 / (max - min) + 1e-9);
             }
         }
+        // Délais fractionnaires : dixième exact, bornes
+        // tenues, centre = zéro sans signe négatif.
+        assert_eq!(
+            slider_value_from_fraction_step(
+                0.5,
+                DELAY_MIN_SECS,
+                DELAY_MAX_SECS,
+                DELAY_DRAG_STEP_SECS
+            ),
+            0.0
+        );
+        assert!(
+            (slider_quantize(0.26, DELAY_MIN_SECS, DELAY_MAX_SECS, DELAY_DRAG_STEP_SECS)
+                - 0.3)
+                .abs()
+                < 1e-9
+        );
+        assert_eq!(
+            slider_quantize(-99.0, DELAY_MIN_SECS, DELAY_MAX_SECS, DELAY_DRAG_STEP_SECS),
+            DELAY_MIN_SECS
+        );
+        assert_eq!(
+            slider_quantize(f64::NAN, DELAY_MIN_SECS, DELAY_MAX_SECS, DELAY_DRAG_STEP_SECS),
+            DELAY_MIN_SECS
+        );
+        assert_eq!(
+            slider_quantize(1.0, DELAY_MIN_SECS, DELAY_MAX_SECS, 0.0),
+            DELAY_MIN_SECS
+        );
+        assert_eq!(format_delay_secs(0.0), "0,0 s");
+        assert_eq!(format_delay_secs(0.26), "+0,3 s");
+        assert_eq!(format_delay_secs(-1.04), "−1,0 s");
+        assert_eq!(format_delay_secs(99.0), "+10,0 s");
+        assert_eq!(format_delay_secs(f64::NAN), "−10,0 s");
+        // Taille sous-titres en pour cent : pas entier du
+        // glisser, plage Réglages 50..200.
+        assert_eq!(
+            slider_value_from_fraction_step(
+                0.5,
+                SUB_SCALE_MIN_PERCENT,
+                SUB_SCALE_MAX_PERCENT,
+                1.0
+            ),
+            125.0
+        );
     }
 
     #[test]

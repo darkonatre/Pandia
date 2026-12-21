@@ -932,6 +932,7 @@ fn panel_row(label: String, accessible_label: String,
         step_min: 0.0,
         step_max: 0.0,
         step_step: 1.0,
+        step_precision: 1.0,
         step_suffix: "".into(),
         step_signed: false,
     }
@@ -961,6 +962,25 @@ fn panel_stepper(label: String, accessible_label: String,
     row.step_step = step_step as f32;
     row.step_suffix = step_suffix.into();
     row.step_signed = step_signed;
+    row
+}
+
+/// Même curseur à précision fractionnaire (délais
+/// 0,1 s) : le pas Narrator reste porté par
+/// `panel_stepper`, seule la quantification du glisser
+/// change, un seul modèle de ligne.
+#[allow(clippy::too_many_arguments)]
+fn panel_stepper_precise(label: String, accessible_label: String,
+                 description: String, value: String,
+                 step_value: f64, step_min: f64,
+                 step_max: f64, step_step: f64,
+                 step_precision: f64,
+                 step_suffix: &str,
+                 step_signed: bool) -> PanelRow {
+    let mut row = panel_stepper(label, accessible_label,
+        description, value, step_value, step_min, step_max,
+        step_step, step_suffix, step_signed);
+    row.step_precision = step_precision as f32;
     row
 }
 
@@ -2549,8 +2569,8 @@ fn apply_equalizer_gains(
 }
 
 /// Décode une action égaliseur du panneau rapide Audio
-/// (indices des lignes : 4 préréglage, 5..14 bandes,
-/// 15 réinitialiser ; `delta` = sens du pas, clic de
+/// (indices des lignes : 2 préréglage, 3..12 bandes,
+/// 13 réinitialiser ; `delta` = sens du pas, clic de
 /// ligne = +1). `None` hors égaliseur. Notice seulement
 /// pour préréglage/réinitialisation : un pas de bande se
 /// lit dans la ligne et la valeur Narrator, pas en OSD
@@ -2563,7 +2583,7 @@ fn equalizer_panel_action(
     use pandia_neuf::equalizer as eq;
     let mut gains = eq::sanitize_gains(prefs.borrow().equalizer_gains);
     match idx {
-        4 => {
+        2 => {
             gains = eq::cycle_preset(gains, delta);
             let notice = format!(
                 "Égaliseur : {}",
@@ -2571,11 +2591,11 @@ fn equalizer_panel_action(
             );
             Some((gains, Some(notice)))
         }
-        5..=14 => {
-            eq::step_band(&mut gains, idx - 5, delta)?;
+        3..=12 => {
+            eq::step_band(&mut gains, idx - 3, delta)?;
             Some((gains, None))
         }
-        15 => Some((
+        13 => Some((
             [0.0; 10],
             Some("Égaliseur réinitialisé à plat".into()),
         )),
@@ -2584,7 +2604,7 @@ fn equalizer_panel_action(
 }
 
 /// Pose absolue d'une bande d'égaliseur depuis le
-/// curseur glissant (indices 5..14, valeur déjà arrondie
+/// curseur glissant (indices 3..12, valeur déjà arrondie
 /// au décibel par l'interface, rebornée ici). `None`
 /// hors bandes. Aucune notice : la valeur se lit dans la
 /// ligne et chez Narrator, pas en OSD à chaque décibel.
@@ -2594,11 +2614,11 @@ fn equalizer_panel_set(
     value: f64,
 ) -> Option<[f64; 10]> {
     use pandia_neuf::equalizer as eq;
-    if !(5..=14).contains(&idx) {
+    if !(3..=12).contains(&idx) {
         return None;
     }
     let mut gains = eq::sanitize_gains(prefs.borrow().equalizer_gains);
-    eq::set_band(&mut gains, idx - 5, value)?;
+    eq::set_band(&mut gains, idx - 3, value)?;
     Some(gains)
 }
 
@@ -2606,8 +2626,10 @@ fn equalizer_panel_set(
 /// rapide (glisser, Narrator SetValue) ou son pas
 /// Narrator converti en pose par l'appelant. Onglets :
 /// 1 Vidéo indices 3..7 ajustements -100..100, 2 Audio
-/// indices 5..14 bandes d'égaliseur -12..12 dB,
-/// 3 Sous-titres indices 6 et 8 positions 0..100.
+/// indice 0 délai -10..10 s au dixième et indices 3..12
+/// bandes d'égaliseur -12..12 dB, 3 Sous-titres indice 0
+/// taille 50..200 %, indice 1 délai au dixième et
+/// indices 2 et 4 positions 0..100.
 /// `final_value` faux pendant le glisser : application
 /// directe à libmpv, ni sauvegarde disque ni notice ;
 /// vrai au relâchement, à l'annulation Échap (valeur de
@@ -2656,6 +2678,28 @@ fn apply_quick_slider(
             }
             true
         }
+        2 if idx == 0 => {
+            // Délai audio façon IINA : quantifié au
+            // dixième ici aussi, jamais la fraction brute
+            // d'un SetValue Narrator.
+            let value = pandia_neuf::panels::slider_quantize(
+                value,
+                pandia_neuf::panels::DELAY_MIN_SECS,
+                pandia_neuf::panels::DELAY_MAX_SECS,
+                pandia_neuf::panels::DELAY_DRAG_STEP_SECS,
+            );
+            let props = {
+                let mut q = quick.borrow_mut();
+                q.set_audio_delay_secs(value);
+                q.to_mpv_properties()
+            };
+            if let Some(m) = player.borrow().as_ref() {
+                for (k, v) in props {
+                    m.set_string(k, &v);
+                }
+            }
+            true
+        }
         2 => {
             let Some(gains) = equalizer_panel_set(prefs, idx, value)
             else {
@@ -2667,10 +2711,44 @@ fn apply_quick_slider(
             );
             true
         }
-        3 if idx == 6 || idx == 8 => {
+        3 if idx == 0 || idx == 1 => {
+            // Taille en pour cent (50..200, facteur mpv à
+            // l'application) et délai au dixième : même
+            // quantification que le glisser.
+            let props = {
+                let mut q = quick.borrow_mut();
+                if idx == 0 {
+                    let percent =
+                        pandia_neuf::panels::slider_quantize(
+                            value,
+                            pandia_neuf::panels::SUB_SCALE_MIN_PERCENT,
+                            pandia_neuf::panels::SUB_SCALE_MAX_PERCENT,
+                            1.0,
+                        );
+                    q.set_sub_scale(percent / 100.0);
+                } else {
+                    let value =
+                        pandia_neuf::panels::slider_quantize(
+                            value,
+                            pandia_neuf::panels::DELAY_MIN_SECS,
+                            pandia_neuf::panels::DELAY_MAX_SECS,
+                            pandia_neuf::panels::DELAY_DRAG_STEP_SECS,
+                        );
+                    q.set_sub_delay_secs(value);
+                }
+                q.to_mpv_properties()
+            };
+            if let Some(m) = player.borrow().as_ref() {
+                for (k, v) in props {
+                    m.set_string(k, &v);
+                }
+            }
+            true
+        }
+        3 if idx == 2 || idx == 4 => {
             let (pos, secondary) = {
                 let mut q = quick.borrow_mut();
-                if idx == 6 {
+                if idx == 2 {
                     (q.set_sub_pos(value.round()), false)
                 } else {
                     (q.set_secondary_sub_pos(value.round()), true)
@@ -2727,7 +2805,8 @@ fn apply_quick_slider(
 
 /// Valeur courante d'un curseur du panneau rapide, pour
 /// convertir un pas Narrator (-1/+1) en pose absolue au
-/// pas du domaine (10 vidéo, 1 dB, 5 %). `None` hors
+/// pas du domaine (10 vidéo, 0,5 s délais, 1 dB,
+/// 5 % taille/positions). `None` hors
 /// curseur.
 fn quick_slider_value(
     prefs: &Rc<RefCell<Preferences>>,
@@ -2745,15 +2824,27 @@ fn quick_slider_value(
             7 => Some((q.hue() as f64, 10.0)),
             _ => None,
         },
-        2 if (5..=14).contains(&idx) => {
+        2 if idx == 0 => Some((
+            q.audio_delay_secs(),
+            pandia_neuf::panels::DELAY_NARRATOR_STEP_SECS,
+        )),
+        2 if (3..=12).contains(&idx) => {
             let gains = pandia_neuf::equalizer::sanitize_gains(
                 prefs.borrow().equalizer_gains,
             );
-            Some((gains[idx - 5], 1.0))
+            Some((gains[idx - 3], 1.0))
         }
         3 => match idx {
-            6 => Some((q.sub_pos(), pandia_neuf::panels::SUB_POS_STEP)),
-            8 => Some((
+            0 => Some((
+                q.sub_scale() * 100.0,
+                pandia_neuf::panels::SUB_SCALE_NARRATOR_STEP_PERCENT,
+            )),
+            1 => Some((
+                q.sub_delay_secs(),
+                pandia_neuf::panels::DELAY_NARRATOR_STEP_SECS,
+            )),
+            2 => Some((q.sub_pos(), pandia_neuf::panels::SUB_POS_STEP)),
+            4 => Some((
                 q.secondary_sub_pos(),
                 pandia_neuf::panels::SUB_POS_STEP,
             )),
@@ -11556,8 +11647,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // dérivé des gains persistés,
                             // bandes au pas de 1 dB borné
                             // ±12, réinitialisation à plat.
-                            // Indices : 4 préréglage, 5..14
-                            // bandes, 15 réinitialiser —
+                            // Indices : 0 délai, 1 volume,
+                            // 2 préréglage, 3..12 bandes,
+                            // 13 réinitialiser —
                             // décodés par le même gestionnaire
                             // pour clic, boutons −/+ et
                             // Narrator (panel-step).
@@ -11565,14 +11657,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let gains = eq::sanitize_gains(
                                 prefs.borrow().equalizer_gains);
                             let mut rows = vec![
-                            panel_value(format!("Délai audio : {} s", q.audio_delay_secs()),
-                                "Délai audio", format!("{} secondes", q.audio_delay_secs()), 4),
-                            panel_action("Délai audio +0,1 s".into(),
-                                "Augmenter le délai audio de 0,1 seconde".into(),
-                                String::new(), String::new()),
-                            panel_action("Délai audio −0,1 s".into(),
-                                "Diminuer le délai audio de 0,1 seconde".into(),
-                                String::new(), String::new()),
+                            // Délai en curseur glissant
+                            // façon IINA (cahier §5, champ
+                            // délai) : -10..10 s au dixième,
+                            // entaille au zéro, anciennes
+                            // rangées +/− retirées sans
+                            // doublon, clic libellé +0,1 s.
+                            panel_stepper_precise("Délai".into(),
+                                "Délai audio".into(),
+                                "Entre moins 10 et plus 10 secondes, curseur glissant au dixième de seconde, clic pour augmenter de 0,1 seconde".into(),
+                                pandia_neuf::panels::format_delay_secs(q.audio_delay_secs()),
+                                q.audio_delay_secs(),
+                                pandia_neuf::panels::DELAY_MIN_SECS,
+                                pandia_neuf::panels::DELAY_MAX_SECS,
+                                pandia_neuf::panels::DELAY_NARRATOR_STEP_SECS,
+                                pandia_neuf::panels::DELAY_DRAG_STEP_SECS,
+                                " s", true),
                             panel_value(format!("Volume : {} %", app.get_volume() as i32),
                                 "Volume", format!("{} %", app.get_volume() as i32), 4),
                             panel_stepper(
@@ -11609,32 +11709,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             rows
                         }
                         _ => vec![
-                            panel_value(
-                                format!("Taille sous-titres : {} %", (q.sub_scale()*100.0) as i32),
-                                "Taille des sous-titres",
-                                format!("{} %", (q.sub_scale()*100.0) as i32), 4),
-                            panel_action("Taille +10 %".into(),
-                                "Augmenter la taille des sous-titres de 10 %".into(),
-                                String::new(), String::new()),
-                            panel_action("Taille −10 %".into(),
-                                "Diminuer la taille des sous-titres de 10 %".into(),
-                                String::new(), String::new()),
-                            panel_value(format!("Délai sous-titres : {} s", q.sub_delay_secs()),
-                                "Délai des sous-titres",
-                                format!("{} secondes", q.sub_delay_secs()), 4),
-                            panel_action("Délai +0,1 s".into(),
-                                "Augmenter le délai des sous-titres de 0,1 seconde".into(),
-                                String::new(), String::new()),
-                            panel_action("Délai −0,1 s".into(),
-                                "Diminuer le délai des sous-titres de 0,1 seconde".into(),
-                                String::new(), String::new()),
+                            // Taille et délai en curseurs
+                            // glissants façon IINA (cahier
+                            // §5 : échelle et délai des
+                            // sous-titres), anciennes
+                            // rangées +/− retirées sans
+                            // doublon. Indices : 0 taille,
+                            // 1 délai, 2 position, 3 reset,
+                            // 4 secondaire, 5 reset.
+                            panel_stepper("Taille".into(),
+                                "Taille des sous-titres".into(),
+                                "Entre 50 et 200 pour cent, curseur glissant au pour cent près, clic pour augmenter de 10 pour cent".into(),
+                                format!("{} %", (q.sub_scale()*100.0).round() as i32),
+                                q.sub_scale() * 100.0,
+                                pandia_neuf::panels::SUB_SCALE_MIN_PERCENT,
+                                pandia_neuf::panels::SUB_SCALE_MAX_PERCENT,
+                                pandia_neuf::panels::SUB_SCALE_NARRATOR_STEP_PERCENT,
+                                " %", false),
+                            panel_stepper_precise("Délai".into(),
+                                "Délai des sous-titres".into(),
+                                "Entre moins 10 et plus 10 secondes, curseur glissant au dixième de seconde, clic pour augmenter de 0,1 seconde".into(),
+                                pandia_neuf::panels::format_delay_secs(q.sub_delay_secs()),
+                                q.sub_delay_secs(),
+                                pandia_neuf::panels::DELAY_MIN_SECS,
+                                pandia_neuf::panels::DELAY_MAX_SECS,
+                                pandia_neuf::panels::DELAY_NARRATOR_STEP_SECS,
+                                pandia_neuf::panels::DELAY_DRAG_STEP_SECS,
+                                " s", true),
                             // Position verticale façon IINA
                             // (cahier §5) : 100 = bas, monter
                             // diminue. Même préférence que
                             // Réglages > Sous-titres, gardée
                             // après fermeture.
                             // Positions en curseurs glissants
-                            // (indices 6 et 8, 0 haut, 100 bas,
+                            // (indices 2 et 4, 0 haut, 100 bas,
                             // pas Narrator 5, glisser au pour
                             // cent près), réinitialisations
                             // gardées en actions séparées.
@@ -14866,8 +14974,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 7=>{ { let v=q.hue()+10; q.set_hue(v); }; } _=>{ q.reset_adjustments(); } }
                             let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } }
                 (2, 2) => {
-                            // Égaliseur (4 préréglage, 5..14
-                            // bandes, 15 réinitialiser) : clic
+                            // Égaliseur (2 préréglage, 3..12
+                            // bandes, 13 réinitialiser) : clic
                             // = pas +1, même chemin que les
                             // boutons −/+ et Narrator.
                             if let Some((gains, notice)) =
@@ -14879,27 +14987,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     gains, notice, true);
                             } else {
                             let mut q=quick.borrow_mut();
-                            match idx { 1=>{ { let v=q.audio_delay_secs()+0.1; q.set_audio_delay_secs(v); }; } 2=>{ { let v=q.audio_delay_secs()-0.1; q.set_audio_delay_secs(v); }; } _=>{} }
+                            match idx { 0=>{ { let v=pandia_neuf::panels::slider_quantize(q.audio_delay_secs()+0.1, pandia_neuf::panels::DELAY_MIN_SECS, pandia_neuf::panels::DELAY_MAX_SECS, pandia_neuf::panels::DELAY_DRAG_STEP_SECS); q.set_audio_delay_secs(v); }; } _=>{} }
                             let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } } }
                 (2, _) => { let mut q=quick.borrow_mut();
-                            // Positions en curseurs (6 et 8,
+                            // Taille/délai/positions en
+                            // curseurs (0, 1, 2 et 4,
                             // glisser/pas/SetValue par
                             // apply_quick_slider, clic de
-                            // libellé = descendre de 5 comme
-                            // les autres curseurs avancent d'un
-                            // pas), réinitiali-
-                            // sations 7 bas et 9 haut : même
+                            // libellé = avancer d'un pas
+                            // historique), réinitiali-
+                            // sations 3 bas et 5 haut : même
                             // préférence que Réglages >
                             // Sous-titres, écrite tout de suite
                             // pour survivre à la fermeture.
                             let mut new_pos: Option<f64> = None;
                             let mut new_secondary_pos: Option<f64> = None;
-                            match idx { 1=>{ { let v=q.sub_scale()+0.1; q.set_sub_scale(v); }; } 2=>{ { let v=q.sub_scale()-0.1; q.set_sub_scale(v); }; }
-                                4=>{ { let v=q.sub_delay_secs()+0.1; q.set_sub_delay_secs(v); }; } 5=>{ { let v=q.sub_delay_secs()-0.1; q.set_sub_delay_secs(v); }; }
-                                6=>{ let v=pandia_neuf::panels::sub_pos_step(q.sub_pos(),1); new_pos=Some(q.set_sub_pos(v)); }
-                                7=>{ new_pos=Some(q.set_sub_pos(pandia_neuf::panels::SUB_POS_DEFAULT)); }
-                                8=>{ let v=pandia_neuf::panels::secondary_sub_pos_step(q.secondary_sub_pos(),1); new_secondary_pos=Some(q.set_secondary_sub_pos(v)); }
-                                9=>{ new_secondary_pos=Some(q.set_secondary_sub_pos(pandia_neuf::panels::SECONDARY_SUB_POS_DEFAULT)); }
+                            match idx { 0=>{ { let v=pandia_neuf::panels::slider_quantize(q.sub_scale()*100.0+10.0, pandia_neuf::panels::SUB_SCALE_MIN_PERCENT, pandia_neuf::panels::SUB_SCALE_MAX_PERCENT, 1.0)/100.0; q.set_sub_scale(v); }; }
+                                1=>{ { let v=pandia_neuf::panels::slider_quantize(q.sub_delay_secs()+0.1, pandia_neuf::panels::DELAY_MIN_SECS, pandia_neuf::panels::DELAY_MAX_SECS, pandia_neuf::panels::DELAY_DRAG_STEP_SECS); q.set_sub_delay_secs(v); }; }
+                                2=>{ let v=pandia_neuf::panels::sub_pos_step(q.sub_pos(),1); new_pos=Some(q.set_sub_pos(v)); }
+                                3=>{ new_pos=Some(q.set_sub_pos(pandia_neuf::panels::SUB_POS_DEFAULT)); }
+                                4=>{ let v=pandia_neuf::panels::secondary_sub_pos_step(q.secondary_sub_pos(),1); new_secondary_pos=Some(q.set_secondary_sub_pos(v)); }
+                                5=>{ new_secondary_pos=Some(q.set_secondary_sub_pos(pandia_neuf::panels::SECONDARY_SUB_POS_DEFAULT)); }
                                 _=>{} }
                             let props=q.to_mpv_properties(); drop(q);
                             if let Some(pos)=new_pos {
@@ -14989,7 +15097,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let tab = app.get_settings_tab();
             // Préréglage égaliseur : boutons −/+ seuls,
             // parcours des 22 préréglages comme avant.
-            if tab == 2 && idx == 4 {
+            if tab == 2 && idx == 2 {
                 if let Some((gains, notice)) =
                     equalizer_panel_action(&prefs, idx, delta.signum())
                 {
@@ -21356,8 +21464,9 @@ mod tests {
 
     #[test]
     fn curseurs_panneau_rapide_cables() {
-        // Garde source : les trois familles de curseurs
-        // (vidéo 3..7, égaliseur 5..14, positions 6/8)
+        // Garde source : les familles de curseurs
+        // (vidéo 3..7, délai audio 0, égaliseur 3..12,
+        // taille/délai/positions sous-titres 0/1/2/4)
         // passent par la même pose bornée, le glisser ne
         // sauvegarde ni ne republie qu'au final, Échap
         // restaure le départ, Narrator a pas et SetValue.
@@ -21371,6 +21480,10 @@ mod tests {
             "panel_stepper(\"Luminosité\".into()",
             "panel_stepper(\"Position\".into()",
             "panel_stepper(\"Secondaire\".into()",
+            "panel_stepper(\"Taille\".into()",
+            "panel_stepper_precise(\"Délai\".into()",
+            "format_delay_secs(q.audio_delay_secs())",
+            "format_delay_secs(q.sub_delay_secs())",
         ] {
             assert!(main.contains(requis),
                     "branchement curseur absent : {requis}");
@@ -21381,6 +21494,8 @@ mod tests {
             "cancel-slider-drag()",
             "accessible-action-set-value(value)",
             "root.slider-at(item.step-min,",
+            "item.step-precision,",
+            "root.slider-text(",
             "Palette.accent-fill",
         ] {
             assert!(ui.contains(requis),
@@ -21392,5 +21507,15 @@ mod tests {
                 "ancienne rangée monter encore présente");
         assert!(!main.contains(concat!("Position : descen", "dre")),
                 "ancienne rangée descendre encore présente");
+        // Plus de rangées +/− délai/taille : les curseurs
+        // les remplacent sans doublon.
+        for ancien in [
+            concat!("Délai audio +", "0,1 s"),
+            concat!("Délai +", "0,1 s"),
+            concat!("Taille +", "10 %"),
+        ] {
+            assert!(!main.contains(ancien),
+                    "ancienne rangée encore présente : {ancien}");
+        }
     }
 }

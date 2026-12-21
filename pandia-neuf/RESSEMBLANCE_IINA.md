@@ -1817,3 +1817,8 @@ lecture :
   Distribuable suivi séparément : environ 80 %,
   inchangé (signature, licence produit, hébergeur/clé
   réels, compte Redouane et autre PC restent).
+- 21 déc. 2026, curseurs fractionnaires délai audio,
+  taille et délai sous-titres (glisser 0,1 s / 1 %,
+  texte virgule, anciennes rangées +/- retirées) :
+  recalcul ≈ 86,0, annoncé prudemment **≈ 85 %**,
+  non vu écran compté moitié. Distribuable ≈ 80 %.

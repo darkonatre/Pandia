@@ -1866,3 +1866,12 @@ lecture :
   restent) : recalcul ≈ 86,6, annoncé prudemment
   **≈ 86 %**, non vu écran compté moitié.
   Distribuable ≈ 80 %.
+- 21 déc. 2026, engrenage des réglages rapides de la
+  barre redessiné maison (contour fermé huit dents
+  plates + trou central remplaçant le soleil à huit
+  rayons lu comme une étoile par Redouane, même
+  emplacement 16 × k, trait 1,6, bleu Pandia panneau
+  ouvert, garde anti-retour de l'ancien chemin ;
+  preuve écran et arrondis fins restent) : recalcul
+  ≈ 86,7, annoncé prudemment **≈ 86 %**, non vu écran
+  compté moitié. Distribuable ≈ 80 %.

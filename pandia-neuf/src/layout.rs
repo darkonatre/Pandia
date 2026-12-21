@@ -2315,6 +2315,22 @@ mod tests {
         ] {
             assert!(ui.contains(requis), "garde outils OSC absente : {requis}");
         }
+        // Engrenage des réglages rapides : contour denté
+        // fermé redessiné maison, trou central, bleu
+        // Pandia panneau ouvert ; l'ancien soleil à huit
+        // rayons (lu comme une étoile) ne revient pas.
+        for requis in [
+            "commands: \"M 6.40 2.84 L 6.80 1.00 L 9.20 1.00 L 9.60 2.84",
+            "L 1.00 9.20 L 1.00 6.80 L 2.84 6.40",
+            "width: 4.8px * root.k; height: 4.8px * root.k;",
+            "stroke: root.settings-panel == 2 ? Palette.accent : Palette.text;",
+            "border-color: root.settings-panel == 2 ? Palette.accent : Palette.text;",
+        ] {
+            assert!(ui.contains(requis), "garde engrenage absente : {requis}");
+        }
+        assert!(!ui.contains(
+            "M 8 1 L 8 4 M 8 12 L 8 15 M 1 8 L 4 8"),
+            "ancien glyphe étoile des réglages revenu");
         // Les quatre zones gardent leurs conditions
         // actuelles (média, barre montrée, rangée montrée).
         assert_eq!(

@@ -760,9 +760,10 @@ fn arm_delete_confirmation(
             return false;
         }
     };
-    let message = pandia_neuf::trash::confirmation_message(
+    let message = pandia_neuf::trash::confirmation_message_lang(
         &candidate.file_name,
         candidate.readonly,
+        app.get_lang_en(),
     );
     *pending_delete.borrow_mut() = Some((candidate, identity, from_history));
     let mut confirm = delete_confirm.get();
@@ -5823,7 +5824,9 @@ fn max_volume(prefs:&Rc<RefCell<Preferences>>)->f64{
 }
 fn show_volume_osd(app:&App,prefs:&Rc<RefCell<Preferences>>,volume:f64,muted:bool){
     let max=max_volume(prefs); let volume=volume.clamp(0.0,max);
-    let label=if muted { format!("Son coupé · volume {} %",volume.round() as i64) } else { format!("Volume : {} %",volume.round() as i64) };
+    let label=if app.get_lang_en() {
+        if muted { format!("Muted · volume {}%",volume.round() as i64) } else { format!("Volume: {}%",volume.round() as i64) }
+    } else if muted { format!("Son coupé · volume {} %",volume.round() as i64) } else { format!("Volume : {} %",volume.round() as i64) };
     if show_osd_progress(app,prefs,pandia_neuf::osd_settings::OsdCategory::Volume,label,
         pandia_neuf::osd_settings::volume_fraction(volume,max)) {
         app.set_osd_tick(if max>100.0 {(100.0/max) as f32} else {-1.0});
@@ -5832,7 +5835,11 @@ fn show_volume_osd(app:&App,prefs:&Rc<RefCell<Preferences>>,volume:f64,muted:boo
 }
 fn show_speed_osd(app:&App,prefs:&Rc<RefCell<Preferences>>,speed:f64){
     if show_osd_progress(app,prefs,pandia_neuf::osd_settings::OsdCategory::Speed,
-        format!("Vitesse : {}×",pandia_neuf::menus::fr_number(speed)),
+        if app.get_lang_en() {
+            format!("Speed: {}×",pandia_neuf::menus::fr_number(speed).replace(',', "."))
+        } else {
+            format!("Vitesse : {}×",pandia_neuf::menus::fr_number(speed))
+        },
         pandia_neuf::osd_settings::speed_fraction(speed)) {
         app.set_osd_tick(1.0/3.0);
     }
@@ -17528,16 +17535,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         match apply_loop_mode(&player, mode) {
                             Ok(()) => {
                                 playlist.borrow_mut().set_loop_mode(mode);
-                                app.set_notice(match mode {
-                                    pandia_neuf::panels::LoopMode::Off => {
-                                        "Boucle désactivée".into()
-                                    }
-                                    pandia_neuf::panels::LoopMode::File => {
-                                        "Boucler le fichier en cours".into()
-                                    }
-                                    pandia_neuf::panels::LoopMode::Playlist => {
-                                        "Boucler la playlist".into()
-                                    }
+                                app.set_notice(match (mode, app.get_lang_en()) {
+                                    (pandia_neuf::panels::LoopMode::Off, false) => "Boucle désactivée".into(),
+                                    (pandia_neuf::panels::LoopMode::Off, true) => "Loop off".into(),
+                                    (pandia_neuf::panels::LoopMode::File, false) => "Boucler le fichier en cours".into(),
+                                    (pandia_neuf::panels::LoopMode::File, true) => "Loop current file".into(),
+                                    (pandia_neuf::panels::LoopMode::Playlist, false) => "Boucler la playlist".into(),
+                                    (pandia_neuf::panels::LoopMode::Playlist, true) => "Loop playlist".into(),
                                 });
                             }
                             Err(message) => app.set_notice(message.into()),

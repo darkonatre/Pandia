@@ -2931,7 +2931,7 @@ component SidebarPanel inherits Rectangle {
                 background: clear-touch.has-hover && root.items.length > 1
                     && root.panel-current-index >= 0 ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                Text { accessible-role: none; text: "Vider sauf en cours"; font-size: root.panel-footer-font;
+                Text { accessible-role: none; text: root.lang-en ? "Clear except current" : "Vider sauf en cours"; font-size: root.panel-footer-font;
                        color: root.items.length > 1 && root.panel-current-index >= 0
                            ? Palette.text : Palette.veil-25;
                        horizontal-alignment: center; vertical-alignment: center; }
@@ -5097,7 +5097,7 @@ export component App inherits Window {
             VerticalLayout {
                 alignment: center; spacing: 12px;
                 HorizontalLayout { alignment: center;
-                    Text { accessible-role: none; text: "Ouvrir une adresse"; font-size: 14px; font-weight: 700; color: Palette.text; } }
+                    Text { accessible-role: none; text: root.lang-en ? "Open a URL" : "Ouvrir une adresse"; font-size: 14px; font-weight: 700; color: Palette.text; } }
                 HorizontalLayout { alignment: center;
                     Rectangle {
                         width: 420px; height: 36px; border-radius: 8px;
@@ -5116,7 +5116,7 @@ export component App inherits Window {
                 }
                 HorizontalLayout { alignment: center; spacing: 10px;
                     Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.veil-08;
-                        Text { accessible-role: none; text: "Annuler"; color: Palette.text; font-size: 13px;
+                        Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 13px;
                                horizontal-alignment: center; vertical-alignment: center; }
                         TouchArea {
                             accessible-role: button;
@@ -5125,7 +5125,7 @@ export component App inherits Window {
                             accessible-action-default => { if (!root.has-media && root.url-open) { self.clicked(); } }
                             enabled: !root.has-media && root.url-open; clicked => { root.url-open = false; fs.focus(); } } }
                     Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.accent-fill;
-                        Text { accessible-role: none; text: "Ouvrir"; color: Palette.on-accent; font-size: 13px; font-weight: 600;
+                        Text { accessible-role: none; text: root.lang-en ? "Open" : "Ouvrir"; color: Palette.on-accent; font-size: 13px; font-weight: 600;
                                horizontal-alignment: center; vertical-alignment: center; }
                         TouchArea {
                             accessible-role: button;
@@ -7033,7 +7033,7 @@ export component App inherits Window {
         background: Palette.surface-a90;
         TouchArea { enabled: root.has-media && root.url-open; }
         VerticalLayout { alignment: center; spacing: 12px;
-            HorizontalLayout { alignment: center; Text { accessible-role: none; text: "Ouvrir une adresse"; font-size: 14px; font-weight: 700; color: Palette.text; } }
+            HorizontalLayout { alignment: center; Text { accessible-role: none; text: root.lang-en ? "Open a URL" : "Ouvrir une adresse"; font-size: 14px; font-weight: 700; color: Palette.text; } }
             HorizontalLayout { alignment: center;
                 Rectangle { width: 420px; height: 36px; border-radius: 8px; background: Palette.veil-08; border-width: 1px; border-color: Palette.focus;
                     url-input2 := TextInput {
@@ -7053,7 +7053,7 @@ export component App inherits Window {
                         accepted => { root.url-open = false; root.open-url(self.text); fs.focus(); } } } }
             HorizontalLayout { alignment: center; spacing: 10px;
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.veil-08;
-                    Text { accessible-role: none; text: "Annuler"; color: Palette.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea {
                         accessible-role: button;
                         accessible-label: root.lang-en ? "Cancel" : "Annuler";
@@ -7061,7 +7061,7 @@ export component App inherits Window {
                         accessible-action-default => { if (root.has-media && root.url-open) { self.clicked(); } }
                         enabled: root.has-media && root.url-open; clicked => { root.url-open = false; fs.focus(); } } }
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.accent-fill;
-                    Text { accessible-role: none; text: "Ouvrir"; color: Palette.on-accent; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { accessible-role: none; text: root.lang-en ? "Open" : "Ouvrir"; color: Palette.on-accent; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea {
                         accessible-role: button;
                         accessible-label: root.lang-en ? "Open" : "Ouvrir";
@@ -7122,7 +7122,7 @@ export component App inherits Window {
                         accepted => { root.text-edit-open = false; root.text-edit-accepted(self.text); if (!root.text-edit-open) { fs.focus(); } } } } }
             HorizontalLayout { alignment: center; spacing: 10px;
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.veil-08;
-                    Text { accessible-role: none; text: "Annuler"; color: Palette.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea {
                         accessible-role: button;
                         accessible-label: root.lang-en ? "Cancel" : "Annuler";
@@ -7130,7 +7130,7 @@ export component App inherits Window {
                         accessible-action-default => { if (root.text-edit-open) { self.clicked(); } }
                         enabled: root.text-edit-open; clicked => { root.text-edit-open = false; root.text-edit-cancelled(); fs.focus(); } } }
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.accent-fill;
-                    Text { accessible-role: none; text: "Valider"; color: Palette.on-accent; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { accessible-role: none; text: root.lang-en ? "Confirm" : "Valider"; color: Palette.on-accent; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea {
                         accessible-role: button;
                         accessible-label: root.lang-en ? "Confirm" : "Valider";
@@ -7154,7 +7154,7 @@ export component App inherits Window {
         background: Palette.surface-a90;
         TouchArea { enabled: root.delete-open; }
         VerticalLayout { x: 0px; y: 0px; width: parent.width; height: parent.height; alignment: center; spacing: 12px;
-            HorizontalLayout { alignment: center; Text { accessible-role: none; text: "Mettre ce fichier à la corbeille ?"; font-size: 14px; font-weight: 700; color: Palette.text; } }
+            HorizontalLayout { alignment: center; Text { accessible-role: none; text: root.lang-en ? "Move this file to the trash?" : "Mettre ce fichier à la corbeille ?"; font-size: 14px; font-weight: 700; color: Palette.text; } }
             HorizontalLayout { alignment: center;
                 Text { accessible-role: none; text: root.delete-message; width: min(520px, parent.width - 48px); font-size: 13px; color: Palette.text-bright; horizontal-alignment: center; wrap: word-wrap; } }
             HorizontalLayout { alignment: center; spacing: 10px;
@@ -7167,7 +7167,7 @@ export component App inherits Window {
                         opacity: root.delete-open && !root.delete-focus-trash ? 1 : 0;
                         animate opacity { duration: root.controls-dur; easing: ease-in-out; } }
                     Rectangle { width: parent.width; height: parent.height; border-radius: 8px; background: Palette.veil-08;
-                        Text { accessible-role: none; text: "Annuler"; color: Palette.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
                         TouchArea {
                             accessible-role: button;
                             accessible-label: root.lang-en ? "Cancel" : "Annuler";
@@ -7182,7 +7182,7 @@ export component App inherits Window {
                         opacity: root.delete-open && root.delete-focus-trash ? 1 : 0;
                         animate opacity { duration: root.controls-dur; easing: ease-in-out; } }
                     Rectangle { width: parent.width; height: parent.height; border-radius: 8px; background: Palette.accent-fill;
-                        Text { accessible-role: none; text: "Mettre à la corbeille"; color: Palette.on-accent; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { accessible-role: none; text: root.lang-en ? "Move to trash" : "Mettre à la corbeille"; color: Palette.on-accent; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                         TouchArea {
                             accessible-role: button;
                             accessible-label: root.lang-en ? "Move to trash" : "Mettre à la corbeille";
@@ -9773,7 +9773,7 @@ export component LogWindow inherits Window {
                 HistoryPillButton {
                     controls-dur: root.controls-dur;
                     width: 56px;
-                    text: "Infos";
+                    text: root.lang-en ? "Info" : "Infos";
                     accessible-text: root.lang-en
                         ? "Show info lines only"
                         : "Afficher les infos seulement";

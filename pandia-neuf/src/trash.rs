@@ -524,14 +524,32 @@ fn eligibility_inner(
 /// possible, mais rien ne sera forcé (attribut jamais
 /// retiré par Pandia).
 pub fn confirmation_message(file_name: &str, readonly: bool) -> String {
-    let mut message = format!(
-        "« {} » sera déplacé dans la corbeille. Vous pourrez le récupérer là-bas : ce n'est pas une suppression définitive.",
-        display_file_name(file_name)
-    );
+    confirmation_message_lang(file_name, readonly, false)
+}
+
+/// Même message dans la langue de l'interface ; le nom
+/// du fichier n'est jamais traduit.
+pub fn confirmation_message_lang(
+    file_name: &str,
+    readonly: bool,
+    lang_en: bool,
+) -> String {
+    let name = display_file_name(file_name);
+    let mut message = if lang_en {
+        format!(
+            "\u{201c}{name}\u{201d} will be moved to the trash. You can recover it there: this is not a permanent deletion."
+        )
+    } else {
+        format!(
+            "« {name} » sera déplacé dans la corbeille. Vous pourrez le récupérer là-bas : ce n'est pas une suppression définitive."
+        )
+    };
     if readonly {
-        message.push_str(
-            " Attention : ce fichier est en lecture seule. Windows peut refuser de le mettre à la corbeille ; Pandia ne forcera rien (l'attribut lecture seule ne sera pas retiré).",
-        );
+        message.push_str(if lang_en {
+            " Warning: this file is read-only. Windows may refuse to move it to the trash; Pandia will not force anything (the read-only attribute will not be removed)."
+        } else {
+            " Attention : ce fichier est en lecture seule. Windows peut refuser de le mettre à la corbeille ; Pandia ne forcera rien (l'attribut lecture seule ne sera pas retiré)."
+        });
     }
     message
 }
@@ -1692,6 +1710,19 @@ mod tests {
         let msg = confirmation_message("film\u{202e}gpj.mkv\n", false);
         assert!(!msg.contains('\u{202e}'), "{msg:?}");
         assert!(!msg.contains('\n'), "{msg:?}");
+    }
+
+    #[test]
+    fn confirmation_anglaise_nom_jamais_traduit() {
+        let msg = confirmation_message_lang("Mon Film 2024.mkv", true, true);
+        assert!(msg.contains("Mon Film 2024.mkv"), "{msg}");
+        assert!(msg.contains("moved to the trash"), "{msg}");
+        assert!(msg.contains("not a permanent deletion"), "{msg}");
+        assert!(msg.contains("read-only"), "{msg}");
+        assert!(!msg.contains("corbeille"), "{msg}");
+        // Français strictement inchangé par la variante.
+        assert_eq!(confirmation_message_lang("a.mkv", false, false),
+                   confirmation_message("a.mkv", false));
     }
 
     #[test]

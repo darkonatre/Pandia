@@ -1973,3 +1973,12 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   restent) : recalcul ≈ 87,9, annoncé prudemment
   **≈ 87 %**, non vu écran compté moitié.
   Distribuable ≈ 80 %.
+- 21 déc. 2026, dernières surfaces visibles en anglais
+  quand l'interface est en anglais (modales URL/édition/
+  corbeille visible = Narrator, message corbeille EN nom
+  jamais traduit, pied playlist, filtre Journal, OSD
+  volume/vitesse point décimal, boucle menu ; limite
+  nommée « surfaces visibles FR en interface EN » fermée ;
+  erreurs profondes FR et preuve écran/Narrator restent) :
+  recalcul ≈ 88,0, annoncé prudemment **≈ 87 %**, non
+  vu écran compté moitié. Distribuable ≈ 80 %.

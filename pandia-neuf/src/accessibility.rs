@@ -171,4 +171,36 @@ mod tests {
         }
         assert!(total >= 5, "images panda introuvables ({total})");
     }
+    #[test]
+    fn surfaces_visibles_principales_anglaises() {
+        // Modales URL/édition/corbeille, pied playlist,
+        // filtre Journal : visible = même langue que
+        // Narrator, jamais français en dur.
+        let ui = ui();
+        for needle in [
+            "text: root.lang-en ? \"Open a URL\" : \"Ouvrir une adresse\";",
+            "text: root.lang-en ? \"Cancel\" : \"Annuler\";",
+            "text: root.lang-en ? \"Open\" : \"Ouvrir\";",
+            "text: root.lang-en ? \"Confirm\" : \"Valider\";",
+            "text: root.lang-en ? \"Move this file to the trash?\"",
+            "text: root.lang-en ? \"Move to trash\" : \"Mettre à la corbeille\";",
+            "text: root.lang-en ? \"Clear except current\" : \"Vider sauf en cours\";",
+            "text: root.lang-en ? \"Info\" : \"Infos\";",
+        ] {
+            assert!(ui.contains(needle), "surface visible non traduite : {needle}");
+        }
+        for gone in [
+            "text: \"Ouvrir une adresse\";",
+            "text: \"Annuler\";",
+            "text: \"Vider sauf en cours\";",
+            "text: \"Infos\";",
+        ] {
+            assert!(!ui.contains(gone), "texte français en dur revenu : {gone}");
+        }
+        // OSD volume/vitesse et boucle menu suivent la langue.
+        for needle in ["Muted · volume", "Volume: {}", "Speed: {}×",
+                       "confirmation_message_lang("] {
+            assert!(MAIN.contains(needle), "OSD non traduit : {needle}");
+        }
+    }
 }

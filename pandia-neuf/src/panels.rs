@@ -2424,7 +2424,14 @@ impl Preferences {
                     // vers les deux à la lecture.
                     choice_field("interface.sidebar_position_settings", "Position sidebar Réglages", &["Droite", "Gauche"], 0),
                     choice_field("interface.sidebar_position_playlist", "Position sidebar Playlist/Chapitres", &["Droite", "Gauche"], 0),
-                    number_field("interface.sidebar_width", "Largeur du panneau", 360.0, 300.0, 500.0, 10.0, "px"),
+                    number_field("interface.sidebar_width", "Largeur sidebar Réglages", 360.0, 300.0, 500.0, 10.0, "px"),
+                    // Largeur propre à la playlist : les
+                    // deux sidebars simultanées se
+                    // redimensionnent chacune sans déplacer
+                    // l'autre. Absente d'un ancien fichier,
+                    // elle hérite de la largeur unique
+                    // ci-dessus à la lecture.
+                    number_field("interface.sidebar_width_playlist", "Largeur sidebar Playlist/Chapitres", 360.0, 300.0, 500.0, 10.0, "px"),
                     // Groupes historique façon IINA
                     // (cahier §4) : même valeur que le
                     // basculeur Date / Dossier du panneau
@@ -2627,6 +2634,10 @@ impl Preferences {
         // ancienne invalide : ignorée, défauts gardés.
         let mut legacy_sidebar: Option<usize> = None;
         let mut explicit_sidebar = [false; 2];
+        // Largeur playlist absente d'un ancien fichier :
+        // hérite de la largeur unique existante, explicite
+        // playlist gagnante quel que soit l'ordre des lignes.
+        let mut explicit_playlist_width = false;
         for line in text.lines() {
             let Some((id, v)) = line.split_once('=') else { continue };
             if id == "schema" { continue; }
@@ -2646,6 +2657,10 @@ impl Preferences {
                 "interface.sidebar_position_playlist" => {
                     explicit_sidebar[1] |=
                         v.trim().parse::<usize>().is_ok_and(|c| c <= 1);
+                }
+                "interface.sidebar_width_playlist" => {
+                    explicit_playlist_width |=
+                        v.trim().parse::<f64>().is_ok_and(|n| n.is_finite());
                 }
                 _ => {}
             }
@@ -2673,6 +2688,17 @@ impl Preferences {
                     }
                     f.set_text(t);
                 }
+            }
+        }
+        if !explicit_playlist_width {
+            let inherited = self
+                .field("interface.sidebar_width")
+                .and_then(|f| f.as_number());
+            if let (Some(width), Some(f)) = (
+                inherited,
+                self.field_mut("interface.sidebar_width_playlist"),
+            ) {
+                f.set_number(width);
             }
         }
         if let Some(legacy) = legacy_sidebar {
@@ -4575,6 +4601,43 @@ mod tests {
             "valeur illisible = outil affiché");
         assert_eq!(d.field("interface.osc_tool_playlist").unwrap().as_bool(), Some(false),
             "choix explicite voisin conservé");
+    }
+
+    #[test]
+    fn sidebar_largeur_playlist_heritee_puis_independante() {
+        let widths = |p: &Preferences| (
+            p.field("interface.sidebar_width").unwrap().as_number(),
+            p.field("interface.sidebar_width_playlist")
+                .unwrap().as_number(),
+        );
+        // Ancien fichier, largeur unique 420 : la playlist
+        // hérite, aucun saut visuel à la mise à jour.
+        let mut p = Preferences::new();
+        p.deserialize("interface.sidebar_width=420\n");
+        assert_eq!(widths(&p), (Some(420.0), Some(420.0)));
+        // Explicite playlist gagnante quel que soit l'ordre.
+        for text in [
+            "interface.sidebar_width=420\ninterface.sidebar_width_playlist=310\n",
+            "interface.sidebar_width_playlist=310\ninterface.sidebar_width=420\n",
+        ] {
+            let mut p = Preferences::new();
+            p.deserialize(text);
+            assert_eq!(widths(&p), (Some(420.0), Some(310.0)), "{text}");
+        }
+        // Playlist illisible : héritage, jamais un défaut
+        // qui écraserait la largeur choisie.
+        let mut p = Preferences::new();
+        p.deserialize(
+            "interface.sidebar_width=420\ninterface.sidebar_width_playlist=nimporte\n");
+        assert_eq!(widths(&p), (Some(420.0), Some(420.0)));
+        // Aller-retour : deux largeurs distinctes persistées.
+        let mut a = Preferences::new();
+        a.field_mut("interface.sidebar_width").unwrap().set_number(400.0);
+        a.field_mut("interface.sidebar_width_playlist")
+            .unwrap().set_number(320.0);
+        let mut b = Preferences::new();
+        b.deserialize(&a.serialize());
+        assert_eq!(widths(&b), (Some(400.0), Some(320.0)));
     }
 
     #[test]

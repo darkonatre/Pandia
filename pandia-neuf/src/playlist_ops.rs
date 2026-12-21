@@ -719,7 +719,7 @@ mod tests {
         // compact) : aucune formule de ligne en dur.
         assert!(ui.contains("/ root.panel-row-pitch"));
         assert!(ui.contains("height: root.panel-row-h;"));
-        assert!(ui.contains("content-height: root.panel != 0 ? root.panel-items.length * root.panel-row-pitch : 0px;"));
+        assert!(ui.contains("content-height: root.open ? root.items.length * root.panel-row-pitch : 0px;"));
         assert!(!ui.contains("* 36px"), "pas en dur dans le contenu");
         assert!(!ui.contains("/ 36px"), "pas en dur dans le glisser");
         for requis in [
@@ -730,7 +730,7 @@ mod tests {
             // Seuil franchi = glisser verrouillé + clic
             // supprimé ; clicked consomme le verrou au lieu
             // de lire, nouvel appui le remet à zéro.
-            "root.playlist-dragging = true;\n                                        root.playlist-drag-suppress-click = true;",
+            "root.playlist-dragging = true;\n                                    root.playlist-drag-suppress-click = true;",
             "if (root.playlist-drag-suppress-click) {",
             // Modificateurs capturés à l'appui, candidat
             // glisser seulement sans Ctrl/Maj (sélection).
@@ -749,19 +749,19 @@ mod tests {
             // Échap annule le geste sans dépôt ni lecture,
             // les raccourcis sont avalés pendant le glisser,
             // le clic droit annule aussi.
-            "if (root.playlist-drag-from >= 0 && event.text == Key.Escape) {",
+            "if (playlist-sidebar.playlist-drag-pressed && event.text == Key.Escape) {",
             "root.playlist-drag-cancelled = true;",
             "if (root.playlist-dragging) {",
-            "&& root.playlist-dragging\n                                    && root.playlist-drag-from == i) {",
+            "&& root.playlist-dragging\n                                && root.playlist-drag-from == i) {",
             // Clic simple : candidat effacé avant le
             // refresh de panel-item, pas de geste fantôme.
-            "root.playlist-drag-from = -1;\n                                    root.playlist-drag-target = -1;\n                                    root.panel-item(i);",
+            "root.playlist-drag-from = -1;\n                                root.playlist-drag-target = -1;\n                                root.panel-item(i);",
             // Indicateur bleu Pandia et fantôme, sans
             // TouchArea propre.
             "root.playlist-drag-target != root.playlist-drag-from: Rectangle {",
-            "background: Palette.accent-fill;\n                    opacity: root.playlist-drag-outside ? 0.25 : 1;",
+            "background: Palette.accent-fill;\n                opacity: root.playlist-drag-outside ? 0.25 : 1;",
             "if root.playlist-drag-multi: Text {",
-            "root.panel-items[root.playlist-drag-from].label;",
+            "root.items[root.playlist-drag-from].label;",
             "text: root.playlist-selection-count",
             "root.playlist-drag-multi =",
             "item.selected",
@@ -769,25 +769,25 @@ mod tests {
             "(root.playlist-drag-multi && item.selected)",
             "border-width: 1px; border-color: Palette.accent;",
             // Curseur de saisie en playlist seulement.
-            "root.playlist-mode && root.panel-items.length > 1 ? grab : default;",
+            "root.playlist-mode && root.items.length > 1 ? grab : default;",
             // Boutons de survol masqués pendant le glisser.
             "opacity: !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover) ? 1 : 0;",
             // Boutons actifs seulement visibles (survol) et
             // hors glisser : invisibles, leur TouchArea ne
             // doit pas avaler l'appui qui démarre le
             // glisser (tactile sans survol compris).
-            "enabled: root.panel != 0 && i > 0 && !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover);",
-            "enabled: root.panel != 0 && i + 1 < root.panel-items.length && !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover);",
-            "enabled: root.panel != 0 && !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover);",
+            "enabled: root.open && i > 0 && !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover);",
+            "enabled: root.open && i + 1 < root.items.length && !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover);",
+            "enabled: root.open && !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover);",
             // Menu de ligne au clic droit seulement bouton
             // gauche relâché : candidat glisser avant seuil
             // + clic droit ne doit pas ouvrir le menu que
             // le relâchement gauche lirait par-dessus.
-            "&& !root.playlist-dragging\n                                    && !self.pressed\n                                    && (root.playlist-mode || root.history-mode)) {",
+            "&& !root.playlist-dragging\n                                && !self.pressed\n                                && (root.playlist-mode || root.history-mode)) {",
             // Auto-défilement aux bords pendant le glisser,
             // cible recalculée en coordonnées du contenu.
             "playlist-autoscroll-timer := Timer {",
-            "running: root.playlist-dragging\n            && !root.playlist-drag-cancelled\n            && !root.playlist-drag-outside\n            && root.playlist-mode;",
+            "running: playlist-dragging\n            && !playlist-drag-cancelled\n            && !playlist-drag-outside\n            && playlist-mode;",
             "panel-flick.content-y =\n                    min(0px, panel-flick.content-y + 10px);",
             "- panel-flick.content-y",
         ] {
@@ -909,7 +909,7 @@ mod tests {
             ": root.playlist-mode && item.selected ? Palette.veil-18",
             "? Palette.veil-55 : Palette.accent-soft-40;",
             // Narrator : item-selected = sélection.
-            "accessible-item-selected: (root.playlist-mode\n                                    || root.history-mode)\n                                && item.selected;",
+            "accessible-item-selected: (root.playlist-mode\n                                || root.history-mode)\n                            && item.selected;",
             // Ctrl/Maj+clic : sélection seule, pas panel-item.
             "root.playlist-select-click(i,",
             "callback playlist-select-click(int, bool, bool);",

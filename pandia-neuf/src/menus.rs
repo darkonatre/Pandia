@@ -110,7 +110,12 @@ pub struct MenuContext {
     /// Volume 0..=130 façon IINA.
     pub volume: f64,
     pub muted: bool,
-    pub sidebar: Sidebar,
+    /// Deux sidebars simultanées façon IINA : emplacement
+    /// Playlist/Chapitres et emplacement famille Réglages,
+    /// coches indépendantes (les deux peuvent être cochées
+    /// en même temps, chacune son onglet).
+    pub playlist_sidebar: Option<Sidebar>,
+    pub settings_sidebar: Option<Sidebar>,
     /// Mini-lecteur actif.
     pub mini: bool,
     /// Incrustation (Picture in Picture) active.
@@ -213,7 +218,8 @@ impl Default for MenuContext {
             speed: 1.0,
             volume: 100.0,
             muted: false,
-            sidebar: Sidebar::None,
+            playlist_sidebar: None,
+            settings_sidebar: None,
             mini: false,
             pip: false,
             music_mode: false,
@@ -1088,7 +1094,7 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
                 "lecture.panneau_playlist",
                 "Afficher le panneau des listes de lecture",
             )
-            .checked(ctx.sidebar == Sidebar::Playlist),
+            .checked(ctx.playlist_sidebar == Some(Sidebar::Playlist)),
             MenuItem::new(
                 "lecture.boucle_playlist",
                 "Lire la liste de lecture en boucle",
@@ -1119,7 +1125,7 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
                 "Afficher le panneau des chapitres",
             )
             .enabled(ctx.chapter_count > 0)
-            .checked(ctx.sidebar == Sidebar::Chapters),
+            .checked(ctx.playlist_sidebar == Some(Sidebar::Chapters)),
             MenuItem::new("lecture.chapitres", "Chapitres")
                 .enabled(ctx.chapter_count > 0)
                 .submenu(numbered(
@@ -1139,7 +1145,7 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
                 "lecture.panneau_historique",
                 "Afficher le panneau de l’historique",
             )
-            .checked(ctx.sidebar == Sidebar::History),
+            .checked(ctx.settings_sidebar == Some(Sidebar::History)),
             MenuItem::separator("lecture.sep.8"),
             MenuItem::new("lecture.chapitre_suivant", "Chapitre suivant")
                 .shortcut("PageDown")
@@ -1281,7 +1287,7 @@ fn menu_video(ctx: &MenuContext, media: bool) -> Menu {
         "Vidéo",
         vec![
             MenuItem::new("video.panneau", "Afficher le panneau vidéo")
-                .checked(ctx.sidebar == Sidebar::Video),
+                .checked(ctx.settings_sidebar == Some(Sidebar::Video)),
             MenuItem::separator("video.sep.1"),
             MenuItem::new("video.boucler_pistes", "Boucler les pistes vidéo")
                 .enabled(media && ctx.video_track_count > 1),
@@ -1477,7 +1483,7 @@ fn menu_audio(ctx: &MenuContext, media: bool) -> Menu {
         "Audio",
         vec![
             MenuItem::new("audio.panneau", "Afficher le panneau audio")
-                .checked(ctx.sidebar == Sidebar::Audio),
+                .checked(ctx.settings_sidebar == Some(Sidebar::Audio)),
             MenuItem::separator("audio.sep.1"),
             MenuItem::new("audio.boucler_pistes", "Boucler les pistes audio")
                 .enabled(media && ctx.audio_track_count > 1),
@@ -1604,7 +1610,7 @@ fn menu_sous_titres(ctx: &MenuContext, media: bool) -> Menu {
                 "sous_titres.panneau",
                 "Afficher le panneau des sous-titres",
             )
-            .checked(ctx.sidebar == Sidebar::Subtitles),
+            .checked(ctx.settings_sidebar == Some(Sidebar::Subtitles)),
             MenuItem::separator("sous_titres.sep.1"),
             MenuItem::new("sous_titres.boucler", "Boucler les sous-titres")
                 .enabled(media && ctx.subtitle_track_count > 1),
@@ -1716,7 +1722,7 @@ fn menu_plugin(ctx: &MenuContext) -> Menu {
                 "Afficher/Masquer le panneau des plugins",
             )
             .enabled(false)
-            .checked(ctx.sidebar == Sidebar::Plugins),
+            .checked(ctx.settings_sidebar == Some(Sidebar::Plugins)),
             MenuItem::separator("plugin.sep.1"),
             MenuItem::new("plugin.outil_developpeur", "Outil développeur")
                 .enabled(false)
@@ -1920,7 +1926,10 @@ mod tests {
         ctx.mini = true;
         ctx.loop_ab = true;
         ctx.loop_playlist = true;
-        ctx.sidebar = Sidebar::Audio;
+        ctx.settings_sidebar = Some(Sidebar::Audio);
+        // Deux sidebars simultanées : la coche playlist
+        // coexiste avec la coche réglages rapides.
+        ctx.playlist_sidebar = Some(Sidebar::Playlist);
         ctx.aspect = AspectRatio::R16_9;
         ctx.rotation = Rotation::Deg90;
         let menus = build_menus(&ctx);
@@ -1932,6 +1941,7 @@ mod tests {
             "lecture.boucle_ab",
             "lecture.boucle_playlist",
             "audio.panneau",
+            "lecture.panneau_playlist",
             "video.format.16_9",
             "video.rotation.90",
             "audio.piste.2",
@@ -1942,6 +1952,8 @@ mod tests {
         }
         for id in [
             "lecture.boucle_fichier",
+            "lecture.panneau_chapitres",
+            "lecture.panneau_historique",
             "video.panneau",
             "video.format.defaut",
             "sous_titres.piste.aucune",

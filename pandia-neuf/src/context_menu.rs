@@ -226,14 +226,20 @@ impl RowTarget {
     /// l'ordre.
     pub fn still_valid(
         &self,
-        panel: i32,
-        tab: i32,
+        panels: crate::layout::DualPanels,
+        playlist_tab: i32,
         current: &[String],
     ) -> bool {
+        // Deux sidebars simultanées : la cible reste valide
+        // tant que SON panneau est ouvert (playlist onglet
+        // Playlist, ou historique), même si l'autre famille
+        // est ouverte et focalisée à côté.
         (match self.kind {
-            // Accueil : panneau fermé (0), aucun onglet.
-            RowKind::Home => panel == 0,
-            kind => RowKind::for_panel(panel, tab) == Some(kind),
+            RowKind::Home => !panels.any_open(),
+            RowKind::Playlist => {
+                panels.playlist_open && playlist_tab == 0
+            }
+            RowKind::History => panels.settings_panel == 3,
         })
             && current == self.snapshot.as_slice()
             && current.get(self.index).map(String::as_str)
@@ -836,8 +842,7 @@ pub fn keyboard_context_anchor(
     target: KeyboardContextTarget,
     window_w: f32,
     window_h: f32,
-    sidebar_left: bool,
-    sidebar_w: f32,
+    panel_x: f32,
 ) -> (f32, f32) {
     let sane = |v: f32, fallback: f32| {
         if v.is_finite() && v > 0.0 { v } else { fallback }
@@ -845,25 +850,29 @@ pub fn keyboard_context_anchor(
     let w = sane(window_w, 560.0);
     let h = sane(window_h, 440.0);
     let clamp = |v: f32, max: f32| v.clamp(8.0, (max - 8.0).max(8.0));
+    // x réel du panneau visé (deux sidebars, même côté
+    // compris) : l'ancre tombe dans sa colonne, jamais
+    // dans la sidebar voisine ni sur la vidéo.
+    let panel_x = if panel_x.is_finite() {
+        panel_x.clamp(0.0, w)
+    } else {
+        0.0
+    };
     match target {
         KeyboardContextTarget::Home(index) => (
             clamp(64.0, w),
             clamp(176.0 + index as f32 * 32.0, h),
         ),
         KeyboardContextTarget::Playlist(index) => {
-            let side_w = sane(sidebar_w, 360.0).min(w * 0.9);
-            let x = if sidebar_left { 48.0 } else { w - side_w + 48.0 };
-            (clamp(x, w), clamp(128.0 + index as f32 * 36.0, h))
+            (clamp(panel_x + 48.0, w), clamp(128.0 + index as f32 * 36.0, h))
         }
         KeyboardContextTarget::History(row) => {
-            // Même sidebar, recherche et basculeur de
-            // groupes en plus au-dessus des lignes :
-            // ancre approximative décalée d'autant, bornée
-            // comme les autres (la ligne exacte peut être
-            // défilée, le menu reste dans la fenêtre).
-            let side_w = sane(sidebar_w, 360.0).min(w * 0.9);
-            let x = if sidebar_left { 48.0 } else { w - side_w + 48.0 };
-            (clamp(x, w), clamp(192.0 + row as f32 * 36.0, h))
+            // Recherche et basculeur de groupes au-dessus
+            // des lignes : ancre approximative décalée
+            // d'autant, bornée comme les autres (la ligne
+            // exacte peut être défilée, le menu reste dans
+            // la fenêtre).
+            (clamp(panel_x + 48.0, w), clamp(192.0 + row as f32 * 36.0, h))
         }
         KeyboardContextTarget::Video => (clamp(w / 2.0, w), clamp(h / 2.0, h)),
     }
@@ -1527,7 +1536,7 @@ pub fn title_path_menu(target: &TitlePathTarget) -> Menu {
 mod tests {
     use super::*;
     use crate::actions::{classify_menu_id, MenuActionClass};
-    use crate::menus::{build_menus, Sidebar};
+    use crate::menus::build_menus;
 
     fn media_ctx() -> MenuContext {
         MenuContext {
@@ -1541,7 +1550,6 @@ mod tests {
             subtitle_track_count: 2,
             current_audio_track: Some(0),
             current_subtitle_track: Some(1),
-            sidebar: Sidebar::None,
             libmpv_available: true,
             ..MenuContext::default()
         }
@@ -2187,14 +2195,22 @@ mod tests {
             snapshot: liste.clone(),
             subtitles: RowSubtitles::default(),
         };
-        assert!(cible.still_valid(1, 0, &liste));
+        let dual = |playlist_open, settings_panel, focus| {
+            crate::layout::DualPanels {
+                playlist_open, settings_panel, focus,
+            }
+        };
+        assert!(cible.still_valid(dual(true, 0, 1), 0, &liste));
+        // Deux sidebars : réglages ouverts et focalisés à
+        // côté, la cible playlist reste valide.
+        assert!(cible.still_valid(dual(true, 2, 2), 0, &liste));
         // Liste bougée, même ailleurs : refus.
         let mut bougee = liste.clone();
         bougee.swap(0, 2);
-        assert!(!cible.still_valid(1, 0, &bougee));
-        assert!(!cible.still_valid(1, 0, &liste[..2]));
-        assert!(!cible.still_valid(3, 0, &liste));
-        assert!(!cible.still_valid(1, 1, &liste));
+        assert!(!cible.still_valid(dual(true, 0, 1), 0, &bougee));
+        assert!(!cible.still_valid(dual(true, 0, 1), 0, &liste[..2]));
+        assert!(!cible.still_valid(dual(false, 3, 3), 0, &liste));
+        assert!(!cible.still_valid(dual(true, 0, 1), 1, &liste));
         // Doublons du même chemin : un déplacement entre
         // occurrences change l'empreinte dès qu'un autre
         // élément bouge, et un échange de deux occurrences
@@ -2212,9 +2228,9 @@ mod tests {
             snapshot: doublons.clone(),
             subtitles: RowSubtitles::default(),
         };
-        assert!(cible_doublon.still_valid(1, 0, &doublons));
+        assert!(cible_doublon.still_valid(dual(true, 0, 1), 0, &doublons));
         let retiree = vec!["D:/a.mkv".to_string(), "D:/film.mkv".into()];
-        assert!(!cible_doublon.still_valid(1, 0, &retiree));
+        assert!(!cible_doublon.still_valid(dual(true, 0, 1), 0, &retiree));
         let histo = RowTarget {
             kind: RowKind::History,
             index: 0,
@@ -2222,8 +2238,11 @@ mod tests {
             snapshot: liste.clone(),
             subtitles: RowSubtitles::default(),
         };
-        assert!(histo.still_valid(3, 0, &liste));
-        assert!(!histo.still_valid(1, 0, &liste));
+        assert!(histo.still_valid(dual(false, 3, 3), 0, &liste));
+        // Playlist ouverte à côté, historique focalisé ou
+        // non : valide tant que l'historique est ouvert.
+        assert!(histo.still_valid(dual(true, 3, 1), 0, &liste));
+        assert!(!histo.still_valid(dual(true, 0, 1), 0, &liste));
         // Accueil : panneau fermé seulement, aucun média,
         // aucune modale.
         assert!(should_open_home_context(false, false));
@@ -2280,19 +2299,25 @@ mod tests {
             keyboard_context_target(
                 true, 0, 0, true, None, None, None, None),
             None);
+        // Playlist à droite (x 440) : ancre dans sa colonne.
         let (x, y) = keyboard_context_anchor(
-            KeyboardContextTarget::Playlist(50), 800.0, 600.0, false, 360.0);
+            KeyboardContextTarget::Playlist(50), 800.0, 600.0, 440.0);
         assert!(x > 400.0 && x < 800.0 && y <= 592.0);
+        // Même côté, réglages internes (x 360) : ancre dans
+        // la colonne réglages, pas dans la playlist externe.
+        let (x, _) = keyboard_context_anchor(
+            KeyboardContextTarget::History(0), 1200.0, 600.0, 360.0);
+        assert!(x > 360.0 && x < 720.0);
         // Ancre historique bornée des deux côtés, fenêtre
         // minuscule comprise.
         let (x, y) = keyboard_context_anchor(
-            KeyboardContextTarget::History(50), 800.0, 600.0, true, 360.0);
+            KeyboardContextTarget::History(50), 800.0, 600.0, 0.0);
         assert!(x >= 8.0 && x < 400.0 && y <= 592.0);
         let (x, y) = keyboard_context_anchor(
-            KeyboardContextTarget::History(3), 200.0, 150.0, false, 360.0);
+            KeyboardContextTarget::History(3), 200.0, 150.0, 0.0);
         assert!(x >= 8.0 && x <= 192.0 && y >= 8.0 && y <= 142.0);
         let (x, y) = keyboard_context_anchor(
-            KeyboardContextTarget::Video, f32::NAN, f32::INFINITY, true, f32::NAN);
+            KeyboardContextTarget::Video, f32::NAN, f32::INFINITY, f32::NAN);
         assert!(x.is_finite() && y.is_finite());
         let accueil = RowTarget {
             kind: RowKind::Home,
@@ -2301,8 +2326,14 @@ mod tests {
             snapshot: liste.clone(),
             subtitles: RowSubtitles::default(),
         };
-        assert!(accueil.still_valid(0, 0, &liste));
-        assert!(!accueil.still_valid(3, 0, &liste));
+        let dual = |playlist_open, settings_panel, focus| {
+            crate::layout::DualPanels {
+                playlist_open, settings_panel, focus,
+            }
+        };
+        assert!(accueil.still_valid(dual(false, 0, 0), 0, &liste));
+        assert!(!accueil.still_valid(dual(false, 3, 3), 0, &liste));
+        assert!(!accueil.still_valid(dual(true, 0, 1), 0, &liste));
     }
 
     #[test]

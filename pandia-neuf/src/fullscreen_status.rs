@@ -264,7 +264,7 @@ mod tests {
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         let debut = ui.find("Heure + batterie plein écran façon IINA : pilule").expect("pilule");
         let reste = &ui[debut..];
-        let fin = reste.find("\n    // Sidebar 360").expect("fin pilule");
+        let fin = reste.find("\n    // Deux sidebars").expect("fin pilule");
         let pilule = &reste[..fin];
         assert!(!pilule.contains("TouchArea {"), "pilule bloquant les clics");
         assert!(

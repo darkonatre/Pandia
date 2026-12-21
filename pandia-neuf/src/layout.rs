@@ -380,13 +380,35 @@ pub fn sidebar_drag_width_side(
     window_w: f32,
     left: bool,
 ) -> f32 {
+    sidebar_drag_width_dual(start, delta_px, k, window_w, left, 0.0)
+}
+
+/// Même glisser quand l'autre sidebar est aussi ouverte
+/// (deux sidebars simultanées façon IINA) : le plafond
+/// tient compte de la largeur affichée de l'autre panneau,
+/// le total des deux ne dépasse jamais 90 % de la fenêtre,
+/// donc aucune largeur invisible n'est persistée. Autre
+/// panneau fermé (`other_display_w = 0`) : historique exact.
+pub fn sidebar_drag_width_dual(
+    start: f32,
+    delta_px: f32,
+    k: f32,
+    window_w: f32,
+    left: bool,
+    other_display_w: f32,
+) -> f32 {
     let delta_px = if left { -delta_px } else { delta_px };
     let start = sidebar_width(start);
     if !delta_px.is_finite() || !window_w.is_finite() || window_w <= 0.0 {
         return start;
     }
+    let other = if other_display_w.is_finite() {
+        other_display_w.clamp(0.0, window_w * 0.9)
+    } else {
+        0.0
+    };
     let k = sidebar_k(k);
-    let cap = (window_w * 0.9 / k).floor();
+    let cap = ((window_w * 0.9 - other) / k).floor();
     if cap < SIDEBAR_MIN {
         return start;
     }
@@ -394,31 +416,220 @@ pub fn sidebar_drag_width_side(
     (start - delta_px / k).round().clamp(SIDEBAR_MIN, upper)
 }
 
-/// Zone vidéo restante sidebar ouverte : (x, largeur) en
-/// px logiques. Droite : la zone part de 0 et se resserre ;
-/// gauche : elle commence après le panneau. Fermée ou
-/// fenêtre invalide : fenêtre entière (0 si invalide).
-/// Même formule d'affichage que l'interface
-/// (`min(réglage × k, 90 % fenêtre)`), source unique pour
-/// OSC dockée/flottante, bulle seek et heure plein écran.
-pub fn video_zone(
+/// Un emplacement de sidebar ouverte : côté choisi par
+/// famille et largeur réglée propre à la famille
+/// (300–500, défaut 360 chacune, comme les deux positions
+/// IINA §5). `None` = famille fermée.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SidebarSlot {
+    pub left: bool,
+    pub setting: f32,
+}
+
+/// Géométrie des deux sidebars simultanées façon IINA
+/// (cahier §5 : Playlist/Chapitres d'un côté, Réglages
+/// rapides de l'autre, positions par famille). Même côté
+/// choisi pour les deux familles : elles se rangent côte à
+/// côte sans se recouvrir, playlist contre le bord de la
+/// fenêtre et réglages vers la vidéo — jamais de
+/// superposition. Largeurs affichées : réglage × k chacune,
+/// total plafonné à 90 % de la fenêtre par réduction
+/// proportionnelle des deux (le rapport des largeurs
+/// choisies est gardé, aucune ne disparaît avant l'autre) ;
+/// un seul panneau ouvert = plafond historique 90 % exact.
+/// Zone vidéo = ce qui reste entre les totaux gauche et
+/// droit. Source unique pour l'interface Slint (mêmes
+/// formules), l'OSC dockée/flottante, la bulle seek,
+/// l'heure plein écran et les marges bord-à-bord.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DualSidebarLayout {
+    pub playlist_x: f32,
+    pub playlist_w: f32,
+    pub settings_x: f32,
+    pub settings_w: f32,
+    pub left_total: f32,
+    pub right_total: f32,
+    pub video_x: f32,
+    pub video_w: f32,
+}
+
+pub fn dual_sidebar_layout(
     window_w: f32,
-    sidebar_setting: f32,
     k: f32,
-    panel_open: bool,
-    left: bool,
-) -> (f32, f32) {
+    playlist: Option<SidebarSlot>,
+    settings: Option<SidebarSlot>,
+) -> DualSidebarLayout {
     if !window_w.is_finite() || window_w <= 0.0 {
-        return (0.0, 0.0);
+        return DualSidebarLayout::default();
     }
-    if !panel_open {
-        return (0.0, window_w);
-    }
-    let sidebar = sidebar_display_width(sidebar_setting, k, window_w);
-    if left {
-        (sidebar, (window_w - sidebar).max(0.0))
+    let k = sidebar_k(k);
+    let desired = |slot: Option<SidebarSlot>| {
+        slot.map(|s| sidebar_width(s.setting) * k).unwrap_or(0.0)
+    };
+    let (want_p, want_s) = (desired(playlist), desired(settings));
+    let total_want = want_p + want_s;
+    let cap = window_w * 0.9;
+    let scale = if total_want > cap && total_want > 0.0 {
+        cap / total_want
     } else {
-        (0.0, (window_w - sidebar).max(0.0))
+        1.0
+    };
+    let (playlist_w, settings_w) = (want_p * scale, want_s * scale);
+    let left_total = (if playlist.is_some_and(|s| s.left) {
+        playlist_w
+    } else {
+        0.0
+    }) + (if settings.is_some_and(|s| s.left) {
+        settings_w
+    } else {
+        0.0
+    });
+    let right_total = (if playlist.is_some_and(|s| !s.left) {
+        playlist_w
+    } else {
+        0.0
+    }) + (if settings.is_some_and(|s| !s.left) {
+        settings_w
+    } else {
+        0.0
+    });
+    // Playlist contre le bord, réglages vers la vidéo quand
+    // les deux familles partagent un côté.
+    let playlist_x = match playlist {
+        Some(s) if s.left => 0.0,
+        Some(_) => window_w - playlist_w,
+        None => 0.0,
+    };
+    let settings_x = match settings {
+        Some(s) if s.left => {
+            if playlist.is_some_and(|p| p.left) {
+                playlist_w
+            } else {
+                0.0
+            }
+        }
+        Some(_) => {
+            window_w
+                - settings_w
+                - if playlist.is_some_and(|p| !p.left) {
+                    playlist_w
+                } else {
+                    0.0
+                }
+        }
+        None => 0.0,
+    };
+    DualSidebarLayout {
+        playlist_x,
+        playlist_w,
+        settings_x,
+        settings_w,
+        left_total,
+        right_total,
+        video_x: left_total,
+        video_w: (window_w - left_total - right_total).max(0.0),
+    }
+}
+
+/// État des deux emplacements de panneaux : playlist/
+/// chapitres (1) et famille Réglages (2 rapides, 3
+/// historique, un seul des deux à la fois dans son
+/// emplacement). `focus` = dernier panneau ouvert ou
+/// touché, celui que le clavier (Échap, flèches historique,
+/// sélection playlist, menu contextuel clavier) vise ;
+/// fermer le panneau focalisé rend le focus à l'autre
+/// encore ouvert, jamais à un panneau fermé.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DualPanels {
+    pub playlist_open: bool,
+    pub settings_panel: i32,
+    pub focus: i32,
+}
+
+impl DualPanels {
+    pub fn any_open(self) -> bool {
+        self.playlist_open || self.settings_panel != 0
+    }
+
+    pub fn is_open(self, panel: i32) -> bool {
+        match panel {
+            1 => self.playlist_open,
+            2 | 3 => self.settings_panel == panel,
+            _ => false,
+        }
+    }
+
+    /// Ouvre (ou remplace dans son emplacement) un panneau
+    /// sans toucher à l'autre famille ; il prend le focus.
+    pub fn open(mut self, panel: i32) -> Self {
+        match panel {
+            1 => self.playlist_open = true,
+            2 | 3 => self.settings_panel = panel,
+            _ => return self,
+        }
+        self.focus = panel;
+        self
+    }
+
+    /// Bascule d'un panneau : ouvert = fermé lui seul,
+    /// fermé = ouvert sans fermer l'autre famille.
+    pub fn toggle(self, panel: i32) -> Self {
+        if self.is_open(panel) {
+            self.close(panel)
+        } else {
+            self.open(panel)
+        }
+    }
+
+    pub fn close(mut self, panel: i32) -> Self {
+        match panel {
+            1 => self.playlist_open = false,
+            2 | 3 => {
+                if self.settings_panel == panel {
+                    self.settings_panel = 0;
+                }
+            }
+            _ => {}
+        }
+        if !self.is_open(self.focus) {
+            self.focus = if self.playlist_open {
+                1
+            } else {
+                self.settings_panel
+            };
+        }
+        self
+    }
+
+    pub fn close_all(self) -> Self {
+        Self::default()
+    }
+
+    /// Un clic dans un panneau ouvert lui donne le focus
+    /// clavier ; un panneau fermé ne le prend jamais.
+    pub fn focus_panel(mut self, panel: i32) -> Self {
+        if self.is_open(panel) {
+            self.focus = panel;
+        }
+        self
+    }
+
+    /// Échap ferme un seul niveau : le panneau focalisé
+    /// d'abord, l'autre au second Échap. `None` = aucun
+    /// panneau, l'appelant garde son sens suivant (plein
+    /// écran).
+    pub fn escape(self) -> Option<Self> {
+        if self.focus != 0 && self.is_open(self.focus) {
+            Some(self.close(self.focus))
+        } else if self.playlist_open {
+            // Focus incohérent (ne devrait pas arriver) :
+            // un seul niveau quand même, jamais tout fermer.
+            Some(self.close(1))
+        } else if self.settings_panel != 0 {
+            Some(self.close(self.settings_panel))
+        } else {
+            None
+        }
     }
 }
 
@@ -570,8 +781,8 @@ pub fn osc_drag_position_snapped(
 /// Famille de sidebar au sens du panneau Layout IINA
 /// (cahier §5 : « Sidebar Position — Settings / Playlist
 /// and Chapters / Plugins », choix gauche/droite pour
-/// chaque famille). Pandia n'a qu'un panneau partagé à la
-/// fois et pas de plugins (hors périmètre) : deux familles
+/// chaque famille, affichées simultanément). Pas de
+/// plugins (hors périmètre) : deux familles
 /// réelles, jamais un choix Plugins inerte. Le panneau
 /// Playlist/Chapitres (1) suit sa propre position ; les
 /// réglages rapides (2), l'historique (3) et les Réglages
@@ -605,6 +816,21 @@ pub fn sidebar_pref_id(kind: SidebarKind) -> &'static str {
 /// Côté effectif du panneau courant : chaque famille garde
 /// son choix, ouvrir la playlist à gauche ne déplace pas
 /// les réglages restés à droite, et inversement.
+/// Réglage persisté de largeur d'une famille (300–500,
+/// défaut 360) : chaque sidebar se redimensionne sans
+/// déplacer l'autre, comme ses positions. L'ancien réglage
+/// unique `interface.sidebar_width` reste celui de la
+/// famille Réglages et alimente la playlist à la première
+/// lecture si sa largeur propre est absente (panels.rs).
+pub fn sidebar_width_pref_id(kind: SidebarKind) -> &'static str {
+    match kind {
+        SidebarKind::Settings => "interface.sidebar_width",
+        SidebarKind::PlaylistChapters => {
+            "interface.sidebar_width_playlist"
+        }
+    }
+}
+
 pub fn sidebar_left_for_panel(
     panel: i32,
     settings_left: bool,
@@ -641,41 +867,35 @@ pub const OSC_ZONES_SUM: f32 = 108.0 + 120.0 + 96.0 + 24.0;
 /// Marges latérales libmpv du bord-à-bord coupé (Layout
 /// IINA, cahier §5) : `(video-margin-ratio-left,
 /// video-margin-ratio-right)`. Bord-à-bord activé (défaut),
-/// panneau fermé ou playlist musique dépliée (liste pleine
-/// largeur sous le carré, aucun côté à réserver) : `(0, 0)`,
-/// la vidéo passe sous le panneau comme jusqu'ici.
-/// Coupé et panneau ouvert : la vidéo est contenue hors du
-/// panneau, la marge du côté du panneau vaut exactement
-/// largeur affichée / largeur fenêtre (même formule que
-/// `sidebar_display_width` : réglage × k plafonné à 90 %),
-/// l'autre côté reste à 0. Fenêtre invalide : `(0, 0)`,
-/// jamais un ratio inventé. La marge basse musique
+/// aucun panneau ou géométrie musique/mini verrouillée :
+/// `(0, 0)`, la vidéo passe sous les panneaux. Coupé :
+/// la vidéo est contenue entre les sidebars ouvertes,
+/// chaque marge vaut exactement le total affiché de son
+/// côté / largeur fenêtre (même géométrie que
+/// `dual_sidebar_layout`, deux panneaux du même côté
+/// additionnés). Fenêtre invalide : `(0, 0)`, jamais un
+/// ratio inventé. La marge basse musique
 /// (`video-margin-ratio-bottom`) n'est pas touchée ici :
-/// les deux réserves se composent côté libmpv.
+/// les réserves se composent côté libmpv.
 pub fn edge_to_edge_margins(
     edge_to_edge: bool,
-    panel_open: bool,
-    music_expanded: bool,
-    sidebar_left: bool,
-    sidebar_setting: f32,
+    music_locked: bool,
+    playlist: Option<SidebarSlot>,
+    settings: Option<SidebarSlot>,
     k: f32,
     window_w: f32,
 ) -> (f64, f64) {
-    if edge_to_edge || !panel_open || music_expanded {
+    if edge_to_edge || music_locked {
         return (0.0, 0.0);
     }
     if !window_w.is_finite() || window_w <= 0.0 {
         return (0.0, 0.0);
     }
-    let ratio = f64::from(
-        (sidebar_display_width(sidebar_setting, k, window_w) / window_w)
-            .clamp(0.0, 0.9),
-    );
-    if sidebar_left {
-        (ratio, 0.0)
-    } else {
-        (0.0, ratio)
-    }
+    let layout = dual_sidebar_layout(window_w, k, playlist, settings);
+    (
+        f64::from((layout.left_total / window_w).clamp(0.0, 0.9)),
+        f64::from((layout.right_total / window_w).clamp(0.0, 0.9)),
+    )
 }
 
 /// Contexte d'éligibilité de « Ajuster la fenêtre à la
@@ -726,8 +946,9 @@ pub fn fit_available(ctx: FitContext) -> bool {
 /// ratio du film (réduction proportionnelle seulement,
 /// jamais d'agrandissement au-delà du natif, sauf plancher
 /// d'usage ci-dessous). Panneau ouvert et bord-à-bord
-/// coupé (`sidebar_setting = Some(réglage)`) : la largeur
-/// totale ajoute la sidebar affichée à la taille obtenue,
+/// coupé (`sidebar_settings` = largeurs réglées des
+/// sidebars ouvertes) : la largeur totale ajoute les
+/// sidebars affichées à la taille obtenue,
 /// pour que la zone vidéo contenue garde la taille visée ;
 /// bord-à-bord activé ou panneau fermé (`None`) : la
 /// fenêtre vaut la vidéo seule, le panneau recouvre.
@@ -754,7 +975,7 @@ pub fn fit_window_size(
     min_h: f32,
     max_w: f32,
     max_h: f32,
-    sidebar_setting: Option<f32>,
+    sidebar_settings: &[f32],
 ) -> Option<(f32, f32)> {
     let plausible = |v: f32| v.is_finite() && v > 0.0 && v <= 32_768.0;
     if !plausible(video_w) || !plausible(video_h)
@@ -766,11 +987,13 @@ pub fn fit_window_size(
     let min_h = if plausible(min_h) { min_h.min(max_h) } else { 0.0 };
     // Sidebar affichée pour une largeur totale candidate ;
     // 0 sans réserve latérale.
-    let sidebar_at = |total_w: f32| match sidebar_setting {
-        Some(setting) => {
-            sidebar_display_width(setting, proportion_k(total_w), total_w)
-        }
-        None => 0.0,
+    let sidebar_at = |total_w: f32| {
+        let k = proportion_k(total_w);
+        let desired: f32 = sidebar_settings
+            .iter()
+            .map(|setting| sidebar_width(*setting) * k)
+            .sum();
+        desired.min(total_w * 0.9)
     };
     let mut total_w = video_w.min(max_w);
     let mut height = video_h.min(max_h);
@@ -1204,18 +1427,120 @@ mod tests {
         assert_eq!(sidebar_drag_width_side(420.0, 50.0, 1.0, f32::NAN, true), 420.0);
     }
     #[test]
-    fn zone_video_sidebar_gauche_droite() {
-        // Chez Redouane 1920, k 1,27, sidebar 360 : affichée
-        // 457,2 ; zone 1 462,8 des deux côtés, x miroir.
-        let (x, w) = video_zone(1920.0, 360.0, 1.27, true, false);
-        assert_eq!(x, 0.0); assert!((w - 1462.8).abs() < 0.1);
-        let (x, w) = video_zone(1920.0, 360.0, 1.27, true, true);
-        assert!((x - 457.2).abs() < 0.1); assert!((w - 1462.8).abs() < 0.1);
-        // Fermée : fenêtre entière, côté indifférent.
-        assert_eq!(video_zone(1920.0, 360.0, 1.27, false, true), (0.0, 1920.0));
-        // Petite fenêtre : plafond 90 %, zone jamais négative.
-        assert_eq!(video_zone(400.0, 500.0, 1.0, true, true), (360.0, 40.0));
-        assert_eq!(video_zone(f32::NAN, 360.0, 1.0, true, true), (0.0, 0.0));
+    fn deux_sidebars_simultanees_geometrie() {
+        let slot = |left, setting| Some(SidebarSlot { left, setting });
+        // Aucune : zone = fenêtre entière.
+        let l = dual_sidebar_layout(1920.0, 1.27, None, None);
+        assert_eq!((l.video_x, l.video_w), (0.0, 1920.0));
+        // Une seule (historique exact) : 360 × 1,27 = 457,2,
+        // zone 1 462,8, x miroir selon le côté.
+        let l = dual_sidebar_layout(1920.0, 1.27, None, slot(false, 360.0));
+        assert_eq!(l.video_x, 0.0);
+        assert!((l.video_w - 1462.8).abs() < 0.1);
+        assert!((l.settings_x - (1920.0 - 457.2)).abs() < 0.1);
+        let l = dual_sidebar_layout(1920.0, 1.27, slot(true, 360.0), None);
+        assert!((l.video_x - 457.2).abs() < 0.1);
+        assert!((l.video_w - 1462.8).abs() < 0.1);
+        assert_eq!(l.playlist_x, 0.0);
+        // Deux simultanées opposées façon IINA : playlist
+        // gauche, réglages droite, vidéo contenue entre les
+        // deux, largeurs propres à chaque famille.
+        let l = dual_sidebar_layout(
+            1920.0, 1.0, slot(true, 300.0), slot(false, 500.0));
+        assert_eq!((l.playlist_x, l.playlist_w), (0.0, 300.0));
+        assert_eq!((l.settings_x, l.settings_w), (1420.0, 500.0));
+        assert_eq!((l.video_x, l.video_w), (300.0, 1120.0));
+        // Même côté gauche : côte à côte sans recouvrement,
+        // playlist contre le bord, réglages vers la vidéo.
+        let l = dual_sidebar_layout(
+            1920.0, 1.0, slot(true, 300.0), slot(true, 400.0));
+        assert_eq!((l.playlist_x, l.settings_x), (0.0, 300.0));
+        assert_eq!((l.video_x, l.video_w), (700.0, 1220.0));
+        // Même côté droite, miroir exact.
+        let l = dual_sidebar_layout(
+            1920.0, 1.0, slot(false, 300.0), slot(false, 400.0));
+        assert_eq!((l.playlist_x, l.settings_x), (1620.0, 1220.0));
+        assert_eq!((l.video_x, l.video_w), (0.0, 1220.0));
+        // Fenêtre étroite : total plafonné à 90 % par
+        // réduction proportionnelle (rapport 300:500 gardé),
+        // zone jamais négative, aucune sidebar écrasée seule.
+        let l = dual_sidebar_layout(
+            800.0, 1.0, slot(true, 300.0), slot(false, 500.0));
+        assert!((l.playlist_w + l.settings_w - 720.0).abs() < 0.1);
+        assert!((l.playlist_w / l.settings_w - 0.6).abs() < 0.001);
+        assert!((l.video_w - 80.0).abs() < 0.1);
+        // Une seule petite fenêtre : plafond 90 % historique.
+        let l = dual_sidebar_layout(400.0, 1.0, slot(true, 500.0), None);
+        assert_eq!((l.video_x, l.video_w), (360.0, 40.0));
+        // Invalides assainis, jamais de géométrie inventée.
+        assert_eq!(dual_sidebar_layout(f32::NAN, 1.0, slot(true, 360.0), None),
+                   DualSidebarLayout::default());
+        let l = dual_sidebar_layout(
+            1920.0, f32::NAN, slot(true, f32::NAN), None);
+        assert_eq!(l.playlist_w, 360.0);
+    }
+    #[test]
+    fn deux_sidebars_etat_focus_echap() {
+        let p = DualPanels::default();
+        assert!(!p.any_open());
+        assert_eq!(p.escape(), None);
+        // Ouvrir la playlist puis les réglages rapides : les
+        // deux restent, focus au dernier ouvert.
+        let p = p.open(1).open(2);
+        assert!(p.is_open(1) && p.is_open(2));
+        assert_eq!(p.focus, 2);
+        // Historique remplace les rapides dans leur
+        // emplacement, playlist intacte.
+        let p = p.open(3);
+        assert!(p.is_open(1) && p.is_open(3) && !p.is_open(2));
+        // Échap ferme le focalisé seul, focus rendu à
+        // l'autre ; second Échap ferme le dernier.
+        let p = p.escape().unwrap();
+        assert!(p.is_open(1) && !p.is_open(3));
+        assert_eq!(p.focus, 1);
+        let p = p.escape().unwrap();
+        assert!(!p.any_open() && p.focus == 0);
+        // Bascule : fermer la playlist ne touche pas les
+        // réglages, rouvrir ne les ferme pas non plus.
+        let p = DualPanels::default().open(2).toggle(1).toggle(1);
+        assert!(p.is_open(2) && !p.is_open(1));
+        assert_eq!(p.focus, 2);
+        let p = p.toggle(1);
+        assert!(p.is_open(1) && p.is_open(2));
+        // Clic focalise un panneau ouvert seulement.
+        assert_eq!(p.focus_panel(2).focus, 2);
+        assert_eq!(p.focus_panel(3).focus, 1);
+        // Inconnus ignorés, aucun état inventé.
+        assert_eq!(p.open(99), p);
+        assert_eq!(p.close(99), p);
+    }
+    #[test]
+    fn sidebar_glisser_autre_panneau_ouvert() {
+        // Autre panneau affiché 457,2 : plafond total 90 %
+        // de 1920 = 1728, reste 1270,8 / k 1,27 = 1000,
+        // borné 500 comme d'habitude sur grande fenêtre.
+        assert_eq!(
+            sidebar_drag_width_dual(360.0, -127.0, 1.27, 1920.0, false, 457.2),
+            460.0);
+        // Fenêtre 1000, autre 400 affichés : plafond
+        // (900 − 400) / 1 = 500, élargir au-delà refusé.
+        assert_eq!(
+            sidebar_drag_width_dual(360.0, -10_000.0, 1.0, 1000.0, false, 400.0),
+            500.0);
+        // Fenêtre 800, autre 400 : plafond 320, le glisser
+        // ne persiste aucune largeur invisible.
+        assert_eq!(
+            sidebar_drag_width_dual(300.0, -10_000.0, 1.0, 800.0, false, 400.0),
+            320.0);
+        // Départ déjà au-dessus du plafond (fenêtre rétrécie) :
+        // pas d'écrasement, rétrécir suit le pointeur.
+        assert_eq!(
+            sidebar_drag_width_dual(460.0, 20.0, 1.0, 800.0, false, 400.0),
+            440.0);
+        // Autre aberrant = fermé, historique exact.
+        assert_eq!(
+            sidebar_drag_width_dual(360.0, -127.0, 1.27, 1920.0, false, f32::NAN),
+            460.0);
     }
     #[test]
     fn sidebar_position_par_famille_iina() {
@@ -1243,6 +1568,10 @@ mod tests {
                    "interface.sidebar_position_settings");
         assert_eq!(sidebar_pref_id(SidebarKind::PlaylistChapters),
                    "interface.sidebar_position_playlist");
+        assert_eq!(sidebar_width_pref_id(SidebarKind::Settings),
+                   "interface.sidebar_width");
+        assert_eq!(sidebar_width_pref_id(SidebarKind::PlaylistChapters),
+                   "interface.sidebar_width_playlist");
     }
     #[test]
     fn sidebar_double_clic_retour_360() {
@@ -1251,39 +1580,59 @@ mod tests {
     }
     #[test]
     fn bord_a_bord_marges_contenues() {
-        // Coupé, panneau droite chez Redouane : marge droite
+        let slot = |left, setting| Some(SidebarSlot { left, setting });
+        // Coupé, réglages droite chez Redouane : marge droite
         // = affichée 457,2 / 1920, gauche 0. Gauche miroir.
-        let (l, r) = edge_to_edge_margins(false, true, false, false, 360.0, 1.27, 1920.0);
+        let (l, r) = edge_to_edge_margins(
+            false, false, None, slot(false, 360.0), 1.27, 1920.0);
         assert_eq!(l, 0.0);
         assert!((r - 457.2 / 1920.0).abs() < 0.0001, "droite {r}");
-        let (l, r) = edge_to_edge_margins(false, true, false, true, 360.0, 1.27, 1920.0);
+        let (l, r) = edge_to_edge_margins(
+            false, false, slot(true, 360.0), None, 1.27, 1920.0);
         assert!((l - 457.2 / 1920.0).abs() < 0.0001, "gauche {l}");
         assert_eq!(r, 0.0);
-        // Réactivé, fermé, musique dépliée : zéro des deux
-        // côtés, quel que soit le côté du panneau.
-        for (edge, open, expanded) in
-            [(true, true, false), (false, false, false), (false, true, true)]
-        {
+        // Deux sidebars opposées : une marge de chaque côté,
+        // vidéo contenue entre les deux.
+        let (l, r) = edge_to_edge_margins(
+            false, false, slot(true, 300.0), slot(false, 500.0),
+            1.0, 1920.0);
+        assert!((l - 300.0 / 1920.0).abs() < 0.0001);
+        assert!((r - 500.0 / 1920.0).abs() < 0.0001);
+        // Même côté : les deux largeurs s'additionnent du
+        // même côté, rien en face.
+        let (l, r) = edge_to_edge_margins(
+            false, false, slot(true, 300.0), slot(true, 400.0),
+            1.0, 1920.0);
+        assert!((l - 700.0 / 1920.0).abs() < 0.0001);
+        assert_eq!(r, 0.0);
+        // Réactivé, aucun panneau, musique/mini verrouillé :
+        // zéro des deux côtés.
+        for (edge, locked, playlist, settings) in [
+            (true, false, slot(true, 360.0), slot(false, 360.0)),
+            (false, false, None, None),
+            (false, true, slot(true, 360.0), slot(false, 360.0)),
+        ] {
             assert_eq!(
-                edge_to_edge_margins(edge, open, expanded, true, 360.0, 1.27, 1920.0),
-                (0.0, 0.0)
-            );
-            assert_eq!(
-                edge_to_edge_margins(edge, open, expanded, false, 360.0, 1.27, 1920.0),
+                edge_to_edge_margins(edge, locked, playlist, settings, 1.27, 1920.0),
                 (0.0, 0.0)
             );
         }
-        // Petite fenêtre : plafond 90 % de l'affichage, la
-        // marge suit le plafond, jamais au-delà.
-        let (_, r) = edge_to_edge_margins(false, true, false, false, 500.0, 1.0, 400.0);
-        assert!((r - 0.9).abs() < 0.0001);
+        // Petite fenêtre deux panneaux : total plafonné
+        // 90 %, marges proportionnelles, jamais au-delà.
+        let (l, r) = edge_to_edge_margins(
+            false, false, slot(true, 300.0), slot(false, 500.0),
+            1.0, 800.0);
+        assert!((l + r - 0.9).abs() < 0.0001);
+        assert!((l / r - 0.6).abs() < 0.001);
         // Fenêtre invalide ou réglage aberrant : zéro ou
         // défaut assaini, jamais de ratio inventé.
         assert_eq!(
-            edge_to_edge_margins(false, true, false, false, 360.0, 1.0, f32::NAN),
+            edge_to_edge_margins(
+                false, false, None, slot(false, 360.0), 1.0, f32::NAN),
             (0.0, 0.0)
         );
-        let (_, r) = edge_to_edge_margins(false, true, false, false, f32::NAN, f32::NAN, 1920.0);
+        let (_, r) = edge_to_edge_margins(
+            false, false, None, slot(false, f32::NAN), f32::NAN, 1920.0);
         assert!((r - 360.0 / 1920.0).abs() < 0.0001);
     }
 
@@ -1531,7 +1880,8 @@ mod tests {
             "root.music-chrome-revealed = false;",
             "&& root.chrome-wanted",
             "property <bool> menu-bar-wanted: root.chrome-wanted",
-            "if (root.panel != 0) { root.music-chrome-revealed = false; }",
+            "if (root.playlist-open) {",
+            "if (root.settings-panel != 0) {",
             "y: root.music-mode ? 0px : 40px * root.k;",
             "height: root.music-mode ? parent.height",
             "&& self.mouse-y > 76px * root.k) {",
@@ -1560,41 +1910,41 @@ mod tests {
     fn ajuster_fenetre_native_bornee_ecran() {
         // Native sous l'écran : taille exacte du film.
         assert_eq!(
-            fit_window_size(1280.0, 720.0, 320.0, 200.0, 1900.0, 1015.0, None),
+            fit_window_size(1280.0, 720.0, 320.0, 200.0, 1900.0, 1015.0, &[]),
             Some((1280.0, 720.0))
         );
         // 4K sur écran 1920 borné 1900×1015 : réduction au
         // ratio, hauteur d'abord ici.
-        let (w, h) = fit_window_size(3840.0, 2160.0, 320.0, 200.0, 1900.0, 1015.0, None)
+        let (w, h) = fit_window_size(3840.0, 2160.0, 320.0, 200.0, 1900.0, 1015.0, &[])
             .unwrap();
         assert!((h - 1015.0).abs() < 0.5, "hauteur {h}");
         assert!((w / h - 3840.0 / 2160.0).abs() < 0.001);
         assert!(w <= 1900.0);
         // Vertical : hauteur bornée, ratio gardé.
-        let (w, h) = fit_window_size(720.0, 1280.0, 320.0, 200.0, 1900.0, 1015.0, None)
+        let (w, h) = fit_window_size(720.0, 1280.0, 320.0, 200.0, 1900.0, 1015.0, &[])
             .unwrap();
         assert!((h - 1015.0).abs() < 0.5);
         assert!((w - 571.0).abs() < 1.0, "largeur {w}");
         // Minuscule : plancher d'usage proportionnel.
-        let (w, h) = fit_window_size(160.0, 90.0, 320.0, 200.0, 1900.0, 1015.0, None)
+        let (w, h) = fit_window_size(160.0, 90.0, 320.0, 200.0, 1900.0, 1015.0, &[])
             .unwrap();
         assert!((h - 200.0).abs() < 0.5);
         assert!(w >= 320.0);
         // Invalides : refus, aucune taille devinée.
         for (vw, vh) in [(0.0, 720.0), (1280.0, -1.0), (f32::NAN, 720.0)] {
             assert_eq!(
-                fit_window_size(vw, vh, 320.0, 200.0, 1900.0, 1015.0, None),
+                fit_window_size(vw, vh, 320.0, 200.0, 1900.0, 1015.0, &[]),
                 None
             );
         }
         assert_eq!(
-            fit_window_size(1280.0, 720.0, 320.0, 200.0, f32::NAN, 1015.0, None),
+            fit_window_size(1280.0, 720.0, 320.0, 200.0, f32::NAN, 1015.0, &[]),
             None
         );
         // Bornes minuscules : pas de panique de clamp,
         // l'écran gagne sur le plancher.
         assert_eq!(
-            fit_window_size(1280.0, 720.0, 320.0, 200.0, 0.5, 0.5, None),
+            fit_window_size(1280.0, 720.0, 320.0, 200.0, 0.5, 0.5, &[]),
             Some((0.5, 0.5))
         );
     }
@@ -1605,7 +1955,7 @@ mod tests {
         // native + sidebar affichée À LA TAILLE FINALE (k
         // recalculé), donc zone vidéo contenue = native.
         let (w, h) = fit_window_size(
-            1280.0, 720.0, 320.0, 200.0, 1900.0, 1015.0, Some(360.0),
+            1280.0, 720.0, 320.0, 200.0, 1900.0, 1015.0, &[360.0],
         )
         .unwrap();
         assert_eq!(h, 720.0);
@@ -1616,17 +1966,29 @@ mod tests {
         // Borné écran avec sidebar : totale dans l'écran,
         // zone = totale - sidebar finale, ratio du film.
         let (w, h) = fit_window_size(
-            1920.0, 1080.0, 320.0, 200.0, 1900.0, 1015.0, Some(360.0),
+            1920.0, 1080.0, 320.0, 200.0, 1900.0, 1015.0, &[360.0],
         )
         .unwrap();
         assert!(w <= 1900.0 && h <= 1015.0, "{w}×{h}");
         let sidebar = sidebar_display_width(360.0, proportion_k(w), w);
         assert!(((w - sidebar) / h - 1920.0 / 1080.0).abs() < 0.002,
             "zone {}×{h}", w - sidebar);
+        // Deux sidebars ouvertes : totale = vidéo native +
+        // les deux affichées à la taille finale.
+        let (w, h) = fit_window_size(
+            1280.0, 720.0, 320.0, 200.0, 2560.0, 1440.0,
+            &[300.0, 400.0],
+        )
+        .unwrap();
+        assert_eq!(h, 720.0);
+        let sidebars = (300.0 + 400.0) * proportion_k(w);
+        assert!((w - sidebars.min(w * 0.9) - 1280.0).abs() < 1.0,
+            "totale {w}, sidebars {sidebars}, zone {}",
+            w - sidebars.min(w * 0.9));
         // Bord-à-bord activé / panneau fermé : pas de
         // réserve, totale = vidéo seule.
         assert_eq!(
-            fit_window_size(1280.0, 720.0, 320.0, 200.0, 1900.0, 1015.0, None),
+            fit_window_size(1280.0, 720.0, 320.0, 200.0, 1900.0, 1015.0, &[]),
             Some((1280.0, 720.0))
         );
     }
@@ -1702,13 +2064,13 @@ mod tests {
             // Pas dynamique partout : contenu, glisser,
             // indicateurs, auto-défilement. Aucun 36 en dur
             // dans la géométrie des lignes.
-            "content-height: root.panel != 0 ? root.panel-items.length * root.panel-row-pitch : 0px;",
+            "content-height: root.open ? root.items.length * root.panel-row-pitch : 0px;",
             "spacing: root.panel-row-spacing;",
-            "height: root.panel-row-h; border-radius: root.compact-interface ? 6px : 8px;",
+            "height: root.panel-row-h; border-radius: root.compact ? 6px : 8px;",
             "/ root.panel-row-pitch))",
             "root.playlist-drag-insert * root.panel-row-pitch",
-            "+ panel-flick.height - root.panel-row-pitch",
-            "root.playlist-drag-from * root.panel-row-pitch",
+            "+ panel-flick.height - panel-row-pitch",
+            "playlist-drag-from * panel-row-pitch",
         ] {
             assert!(ui.contains(requis), "garde UI layout absente : {requis}");
         }

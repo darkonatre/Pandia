@@ -398,7 +398,8 @@ mod tests {
             ": root.glass-osc ? Palette.surface-a78 : Palette.surface;",
             "background: root.glass-osc ? Palette.surface-a90 : Palette.surface;",
             "background: root.glass-osd ? Palette.surface-a78 : Palette.surface;",
-            "background: root.glass-sidebar ? Palette.panel-a85 : Palette.surface-2;",
+            "background: root.glass ? Palette.panel-a85 : Palette.surface-2;",
+            "glass: root.glass-sidebar;",
             "? Palette.veil-35 : Palette.veil-18;",
         ] {
             assert!(ui.contains(requis),
@@ -517,9 +518,9 @@ mod tests {
         // Régression vécue chez Redouane : Git Windows convertit
         // en CRLF, les motifs multi-lignes LF échouaient.
         let crlf = UI.replace("\r\n", "\n").replace('\n', "\r\n");
-        assert!(!crlf.contains("enabled: root.panel != 0;\n            changed mouse-x"));
+        assert!(!crlf.contains("enabled: root.open;\n        // Clic dans le vide du panneau : il devient le"));
         let normalise = crlf.replace("\r\n", "\n");
-        assert!(normalise.contains("enabled: root.panel != 0;\n            changed mouse-x"));
+        assert!(normalise.contains("enabled: root.open;\n        // Clic dans le vide du panneau : il devient le"));
     }
 
 #[test]
@@ -539,8 +540,21 @@ mod tests {
     fn app_slint_toute_animation_respecte_le_reglage() {
         // Chaque durée nommée est coupée à 0 ms par le réglage.
         let mut named = Vec::new();
-        for line in UI.lines() {
-            let line = line.trim();
+        let lines: Vec<&str> = UI.lines().collect();
+        for (index, raw) in lines.iter().enumerate() {
+            // Définition sur deux lignes (composant sidebar) :
+            // la condition animations-enabled peut suivre.
+            let mut joined = raw.trim().to_string();
+            if joined.starts_with("property <duration>")
+                && !joined.ends_with(';')
+            {
+                for next in lines.iter().skip(index + 1).take(5) {
+                    joined.push(' ');
+                    joined.push_str(next.trim());
+                    if next.trim().ends_with(';') { break; }
+                }
+            }
+            let line = joined.as_str();
             if line.starts_with("property <duration>") {
                 // sidebar-x-dur et music-list-*-dur dérivent
                 // de durées déjà coupables et tombent à 0
@@ -549,8 +563,9 @@ mod tests {
                 assert!(
                     (line.contains("root.animations-enabled ?")
                         && line.contains(": 0ms;"))
-                        || line == "property <duration> sidebar-x-dur: root.sidebar-dragging || root.music-expanded || root.sidebar-side-switch ? 0ms : root.sidebar-dur;"
+                        || line == "property <duration> sidebar-x-dur:"
                         || line == "property <duration> music-list-dur: root.music-list-dragging ? 0ms : root.sidebar-dur;"
+                        || line == "property <duration> music-list-dur: root.sidebar-dur;"
                         || line == "property <duration> music-list-edge-dur: root.music-list-dragging ? 0ms : root.controls-dur;",
                     "durée non coupable : {line}"
                 );
@@ -566,7 +581,7 @@ mod tests {
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 14, "durées UI : {named:?}"); // + titre musique 6 s, glisser hauteur liste, fenêtres historique, Réglages, Journal, Inspecteur et À propos
+        assert_eq!(named.len(), 15, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + titre musique 6 s + fenêtres historique, Réglages, Journal, Inspecteur et À propos
         // Aucun `animate` en durée littérale : tous passent par
         // une propriété *-dur coupable. Exceptions 0 ms : l'OSD
         // asymétrique relevé (entrée immédiate, sortie 500 ms
@@ -605,12 +620,12 @@ mod tests {
             // Panneaux de menu (composant MenuPanel, menu et
             // cascade) : zones et liste coupées quand fermés.
             "enabled: root.open",
-            "enabled: root.panel != 0",
+            "enabled: root.open",
             "interactive: !root.has-media",
             "interactive: root.open",
-            "interactive: root.panel != 0",
+            "interactive: root.open",
             "content-height: root.open ?",
-            "content-height: root.panel != 0 ?",
+            "content-height: root.open ?",
             "content-height: root.has-media ? 0px :",
         ] {
             assert!(UI.contains(requis), "garde clics absente : {requis}");
@@ -618,23 +633,21 @@ mod tests {
         // La sidebar glisse vraiment : fermée = hors écran à
         // droite, ouverte = à sa place, animée 240 ms.
         assert!(UI.contains(
-            "x: root.music-expanded ? 0px"
+            "panel-x: root.music-expanded"
         ));
-        assert!(UI.contains(
-            ": (root.panel != 0 ? parent.width - self.width : parent.width);"
-        ));
-        assert!(UI.contains(
-            "? (root.panel != 0 ? 0px : -self.width)"
-        ));
+        assert!(UI.contains("x: root.panel-x;"));
+        assert!(UI.contains("? root.playlist-panel-x"));
+        assert!(UI.contains("? root.settings-panel-x"));
         assert!(UI.contains("animate x { duration: root.sidebar-x-dur; easing: ease-in; }"));
         // Le contenu du panneau survit à la fermeture le temps
         // du glissement de sortie (refresh ne vide pas à 0).
         let main = include_str!("main.rs");
-        assert!(main.contains("if panel == 0 { return; }"));
+        assert!(main.contains("if panels.playlist_open {"));
+        assert!(main.contains("if panels.settings_panel != 0 {"));
         // Défilement remis à zéro à l'ouverture (listes
         // toujours présentes pour les fondus).
         assert!(UI.contains("changed open => { if (root.open) { flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } }"));
-        assert!(UI.contains("panel-flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant);"));
+        assert!(UI.contains("panel-flick.scroll-to("));
         // Réveil OSC au survol libre : `moved` ne part que
         // bouton pressé, changed mouse-x/y voit le mouvement
         // (vidéo, fond OSC, overlay OSC masqué, menus).
@@ -756,7 +769,7 @@ mod tests {
         // piste pleine largeur dans seek_preview.
         let main = include_str!("main.rs").replace("\r\n", "\n");
         assert!(main.contains("matches!(app.get_osc_position(), 1 | 2)"));
-        assert!(main.contains("pandia_neuf::layout::video_zone("));
+        assert!(main.contains("dual_sidebar_geometry(&app"));
         assert!(main.contains("pandia_neuf::seek_preview::bubble_geometry_osc("));
         let seek = include_str!("seek_preview.rs").replace("\r\n", "\n");
         assert!(seek.contains("let osc_w = if docked {"));
@@ -780,7 +793,7 @@ mod tests {
         let main = include_str!("main.rs").replace("\r\n", "\n");
         let ui = UI.replace("\r\n", "\n");
         for garde in [
-            "!app.get_menu_open() && app.get_panel() == 0",
+            "!app.get_menu_open() && !any_panel_open(&app)",
             "!app.get_url_open() && !app.get_text_edit_open()",
         ] {
             assert!(main.contains(garde), "garde auto-masquage absente : {garde}");
@@ -788,7 +801,7 @@ mod tests {
         // Fonds bloquants : sidebar, menu et les trois modales
         // consomment leurs clics (sinon pause vidéo / bouton
         // d'accueil déclenché à travers le fondu).
-        assert!(ui.contains("enabled: root.panel != 0;\n            changed mouse-x"));
+        assert!(ui.contains("enabled: root.open;\n        // Clic dans le vide du panneau : il devient le"));
         // Fond bloquant des panneaux de menu (MenuPanel) :
         // clic droit bloqué dans le panneau, survol = réveil.
         assert!(ui.contains(
@@ -848,7 +861,7 @@ mod tests {
         // ease-out dans l'interface.
         assert!(ui.contains("x: root.tab-slide;"));
         assert!(ui.contains("animate x { duration: root.tabs-dur; easing: ease-in-out; }"));
-        assert!(ui.contains("root.panel != 0 && root.animations-enabled"));
+        assert!(ui.contains("root.open && root.animations-enabled"));
         assert!(!ui.contains("ease-out"), "ease-out restant");
         assert_eq!(AnimElement::Controls.easing(), "ease-in-out");
     }
@@ -861,26 +874,33 @@ mod tests {
         let ui = UI.replace("\r\n", "\n");
         for requis in [
             "callback sidebar-drag-started();",
+            "callback sidebar-drag-started(int);",
             "callback sidebar-drag-moved(float);",
+            "callback sidebar-drag-moved(int, float);",
             "callback sidebar-drag-ended(float);",
+            "callback sidebar-drag-ended(int, float);",
             "callback sidebar-drag-cancelled();",
+            "callback sidebar-drag-cancelled(int);",
             "callback sidebar-reset();",
+            "callback sidebar-reset(int);",
             "property <bool> sidebar-dragging: false;",
-            "property <duration> sidebar-x-dur: root.sidebar-dragging || root.music-expanded || root.sidebar-side-switch ? 0ms : root.sidebar-dur;",
+            "property <duration> sidebar-x-dur:",
+            "root.sidebar-dragging || root.music-expanded",
+            "|| root.side-switch",
             "animate x { duration: root.sidebar-x-dur; easing: ease-in; }",
-            "x: root.sidebar-left && !root.music-expanded ? parent.width - 12px : 0;",
+            "x: root.left && !root.music-expanded ? parent.width - 12px : 0;",
             "background: Palette.accent-fill;",
-            "opacity: root.panel != 0 && !root.music-expanded && (sidebar-edge-touch.has-hover || root.sidebar-dragging) ? 1 : 0;",
+            "opacity: root.open && !root.music-expanded && (sidebar-edge-touch.has-hover || root.sidebar-dragging) ? 1 : 0;",
             "mouse-cursor: ew-resize;",
             "event.button == PointerEventButton.left",
-            "event.kind == PointerEventKind.up\n                        && event.button == PointerEventButton.left",
+            "event.kind == PointerEventKind.up\n                    && event.button == PointerEventButton.left",
             "self.mouse-x + self.absolute-position.x",
             "root.sidebar-drag-ended(",
             "root.sidebar-drag-cancelled();",
             "double-clicked => { root.sidebar-reset(); }",
             // Fermeture en plein glisser : flag coupé, le
             // prochain glissement d'ouverture garde ses 240 ms.
-            "else { root.sidebar-dragging = false; }",
+            "root.sidebar-dragging = false;",
         ] {
             assert!(ui.contains(requis), "garde glisser sidebar absente : {requis}");
         }
@@ -889,16 +909,26 @@ mod tests {
         // zone de glisser toujours active (overlay invisible).
         let debut = ui.find("sidebar-edge-touch := TouchArea").expect("prise sidebar");
         let zone = &ui[debut..debut + 1200.min(ui.len() - debut)];
-        assert!(zone.contains("enabled: root.panel != 0 && !root.music-expanded;"), "prise active panneau fermé ou déplié");
+        assert!(zone.contains("enabled: root.open && !root.music-expanded;"), "prise active panneau fermé ou déplié");
         assert!(!zone.contains("enabled: true"), "prise toujours active");
-        assert!(ui.contains(
-            ": (root.panel != 0 ? parent.width - self.width : parent.width);"
-        ));
-        assert!(ui.contains("? (root.panel != 0 ? 0px : -self.width)"));
+        assert!(ui.contains("x: root.panel-x;"));
         assert!(ui.contains("in-out property <bool> sidebar-settings-left: false;"));
         assert!(ui.contains("in-out property <bool> sidebar-playlist-left: false;"));
-        assert!(ui.contains("out property <bool> sidebar-left: root.panel == 1"));
-        assert!(ui.contains("root.sidebar-side-switch = true;"));
+        assert!(ui.contains("left: root.sidebar-playlist-left;"));
+        // Deux sidebars simultanées : deux instances du
+        // composant, totaux par côté, aucun panneau partagé.
+        assert_eq!(ui.matches(":= SidebarPanel {").count(), 2,
+            "deux instances SidebarPanel attendues");
+        for requis in [
+            "playlist-sidebar := SidebarPanel {",
+            "settings-sidebar := SidebarPanel {",
+            "property <length> sidebar-left-total:",
+            "property <length> sidebar-right-total:",
+            "in-out property <int> panel-focus: 0;",
+        ] {
+            assert!(ui.contains(requis), "garde dual absente : {requis}");
+        }
+        assert!(ui.contains("side-switch: root.playlist-side-switch;"));
         // Câblage Rust : logique pure, persistance à la fin
         // du geste seulement, restauration si annulation ou
         // panneau fermé, réglage existant réutilisé.
@@ -909,13 +939,13 @@ mod tests {
             "app.on_sidebar_drag_ended(",
             "app.on_sidebar_drag_cancelled(",
             "app.on_sidebar_reset(",
-            "pandia_neuf::layout::sidebar_drag_width_side(",
+            "pandia_neuf::layout::sidebar_drag_width_dual(",
             "pandia_neuf::layout::sidebar_reset_width()",
-            "persist_sidebar_width(&app, &prefs_end, width);",
-            "if app.get_panel() == 0 { app.set_sidebar_w(start); return; }",
-            "app.get_sidebar_left()",
-            "sidebar_pref_id(pandia_neuf::layout::SidebarKind::Settings)",
-            "sidebar_pref_id(pandia_neuf::layout::SidebarKind::PlaylistChapters)",
+            "persist_sidebar_width(&app, &prefs_end, panel, width);",
+            "if !dual_panels(&app).is_open(panel) { return; }",
+            "sidebar_family_left(&app, panel)",
+            "sidebar_width_pref_id(kind)",
+            "pandia_neuf::layout::SidebarKind::PlaylistChapters",
         ] {
             assert!(main.contains(requis), "câblage glisser absent : {requis}");
         }

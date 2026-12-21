@@ -713,7 +713,8 @@ mod menu_registry_tests {
             speed: 1.5,
             volume: 50.0,
             muted: true,
-            sidebar: Sidebar::Playlist,
+            playlist_sidebar: Some(Sidebar::Playlist),
+            settings_sidebar: Some(Sidebar::Video),
             mini: true,
             pip: true,
             music_mode: true,
@@ -857,14 +858,14 @@ mod menu_registry_tests {
             (
                 "panneau_audio_encodage_cp1252",
                 MenuContext {
-                    sidebar: Sidebar::Audio,
+                    settings_sidebar: Some(Sidebar::Audio),
                     subtitle_encoding: SubtitleEncoding::Windows1252,
                     ..p.clone()
                 },
             ),
             (
                 "panneau_sous_titres",
-                MenuContext { sidebar: Sidebar::Subtitles, ..p.clone() },
+                MenuContext { settings_sidebar: Some(Sidebar::Subtitles), ..p.clone() },
             ),
             // Filtres enregistrés sans média : appliquer et
             // enregistrer grisés, supprimer (local) actif,

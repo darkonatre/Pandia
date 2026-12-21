@@ -43,7 +43,9 @@ mod tests {
             "visible: root.seek-bubble-shown;",
             "visible: root.notice-a11y-shown;",
             "visible: root.fs-status-shown;",
-            "visible: root.panel-shown;",
+            "visible: root.shown;",
+            "shown: root.playlist-shown;",
+            "shown: root.settings-shown;",
             "visible: root.menu-bar-shown;",
             "visible: root.url-shown && !root.has-media;",
             "visible: root.url-shown && root.has-media;",
@@ -73,7 +75,7 @@ mod tests {
             // Menus : état coché/déplié/sélectionné porté.
             "accessible-checkable: item.checkable;",
             "accessible-label: item.accessible-label;",
-            "accessible-item-selectable: root.playlist-mode\n                                || (root.history-mode && !item.header);",
+            "accessible-item-selectable: root.playlist-mode\n                            || (root.history-mode && !item.header);",
             "accessible-checked: item.checked;",
             "accessible-expandable: item.has-submenu;",
             "accessible-item-selected: i == root.selected;",
@@ -83,9 +85,9 @@ mod tests {
             "accessible-label: item.accessible-label;",
             "accessible-checkable: item.checkable;",
             "accessible-label: item.accessible-label;",
-            "accessible-item-selectable: root.playlist-mode\n                                || (root.history-mode && !item.header);",
-            "accessible-label: root.lang-en ? \"Sidebar width\"",
-            "root.sidebar-set-width(root.sidebar-w + 10)",
+            "accessible-item-selectable: root.playlist-mode\n                            || (root.history-mode && !item.header);",
+            "accessible-label: (root.lang-en ? \"Sidebar width: \" : \"Largeur de la sidebar : \") + root.title;",
+            "root.sidebar-set-width(root.width-setting + 10)",
             // Prise bas playlist musique : curseur nommé.
             "accessible-label: root.lang-en ? \"Music playlist height\"",
             "root.music-list-set-height(root.music-list-h + 10)",
@@ -121,9 +123,11 @@ mod tests {
     #[test]
     fn lignes_panneau_typees_pas_des_chaines() {
         let ui = ui();
-        assert!(ui.contains("in-out property <[PanelRow]> panel-items: [];"));
-        assert!(!ui.contains("property <[string]> panel-items"),
-                "panel-items redevenu [string] : sémantique perdue");
+        assert!(ui.contains("in-out property <[PanelRow]> playlist-items: [];"));
+        assert!(ui.contains("in-out property <[PanelRow]> settings-items: [];"));
+        assert!(ui.contains("in property <[PanelRow]> items: [];"));
+        assert!(!ui.contains("property <[string]> playlist-items"),
+                "playlist-items redevenu [string] : sémantique perdue");
         for needle in [
             "accessible-label: string,",
             "checkable: bool,",
@@ -145,7 +149,7 @@ mod tests {
             "field.scope.reason()",
             "app.set_pos_secs(pos_secs);",
             "app.set_dur_secs(dur_secs);",
-            "app.on_sidebar_set_width(move |width| {",
+            "app.on_sidebar_set_width(move |panel, width| {",
             "app.on_music_list_set_height(move |height| {",
         ] {
             assert!(MAIN.contains(needle), "alimentation Rust absente : {needle}");

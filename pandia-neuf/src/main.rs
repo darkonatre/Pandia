@@ -213,7 +213,6 @@ fn startup_log_init() {
 }
 
 fn startup_log(stage: &str) {
-    use std::io::Write;
     #[cfg(windows)]
     {
         extern "system" {
@@ -2168,10 +2167,18 @@ fn fit_window_to_video(
         );
     };
     let bounds = window_bounds(app);
-    let sidebar_setting = if app.get_panel() != 0 && !app.get_edge_to_edge() {
-        Some(app.get_sidebar_w())
+    // Bord-à-bord coupé : les deux sidebars ouvertes sont
+    // contenues hors de la zone vidéo, leurs largeurs
+    // réglées s'ajoutent à la totale (point fixe layout).
+    let sidebar_settings: Vec<f32> = if app.get_edge_to_edge() {
+        Vec::new()
     } else {
-        None
+        let (playlist, settings) = sidebar_slots(app);
+        [playlist, settings]
+            .into_iter()
+            .flatten()
+            .map(|slot| slot.setting)
+            .collect()
     };
     let Some((w, h)) = pandia_neuf::layout::fit_window_size(
         video_w as f32,
@@ -2180,7 +2187,7 @@ fn fit_window_to_video(
         bounds.min_h,
         bounds.max_w,
         bounds.max_h,
-        sidebar_setting,
+        &sidebar_settings,
     ) else {
         return Err(
             "Ajuster la fenêtre à la vidéo : dimensions de la vidéo inconnues pour le moment",
@@ -4197,14 +4204,158 @@ fn window_logical_w(app: &App) -> f32 {
     app.window().size().width as f32 / app.window().scale_factor().max(0.1)
 }
 
+/// État des deux sidebars simultanées lu sur l'interface
+/// (modèle pur `layout::DualPanels`) : emplacement
+/// Playlist/Chapitres (1), emplacement famille Réglages
+/// (2 rapides, 3 historique), focus clavier.
+fn dual_panels(app: &App) -> pandia_neuf::layout::DualPanels {
+    pandia_neuf::layout::DualPanels {
+        playlist_open: app.get_playlist_open(),
+        settings_panel: app.get_settings_panel(),
+        focus: app.get_panel_focus(),
+    }
+}
+
+fn apply_dual_panels(
+    app: &App,
+    state: pandia_neuf::layout::DualPanels,
+) {
+    app.set_playlist_open(state.playlist_open);
+    app.set_settings_panel(state.settings_panel);
+    app.set_panel_focus(state.focus);
+}
+
+/// Ouvre un panneau dans son emplacement sans fermer
+/// l'autre famille (deux sidebars simultanées façon IINA),
+/// onglet posé, focus au panneau ouvert.
+fn open_panel(app: &App, panel: i32, tab: i32) {
+    apply_dual_panels(app, dual_panels(app).open(panel));
+    match panel {
+        1 => app.set_playlist_tab(tab),
+        2 | 3 => app.set_settings_tab(tab),
+        _ => {}
+    }
+}
+
+/// Bascule un panneau : ouvert = fermé lui seul, fermé =
+/// ouvert à l'onglet donné sans toucher l'autre famille.
+fn toggle_panel(app: &App, panel: i32, tab: i32) {
+    if dual_panels(app).is_open(panel) {
+        apply_dual_panels(app, dual_panels(app).close(panel));
+    } else {
+        open_panel(app, panel, tab);
+    }
+}
+
+fn close_panel_slot(app: &App, panel: i32) {
+    apply_dual_panels(app, dual_panels(app).close(panel));
+}
+
+fn close_all_panels(app: &App) {
+    apply_dual_panels(app, dual_panels(app).close_all());
+}
+
+fn any_panel_open(app: &App) -> bool {
+    dual_panels(app).any_open()
+}
+
+/// Panneau focalisé et son onglet, pour le clavier et les
+/// menus qui visent un seul panneau à la fois.
+fn focused_panel(app: &App) -> (i32, i32) {
+    let focus = app.get_panel_focus();
+    let tab = match focus {
+        1 => app.get_playlist_tab(),
+        2 | 3 => app.get_settings_tab(),
+        _ => 0,
+    };
+    (focus, tab)
+}
+
+/// Emplacements géométriques des sidebars ouvertes pour
+/// `layout::dual_sidebar_layout` : playlist exclue quand
+/// elle est la liste musique dépliée pleine largeur sous
+/// le carré, réglages comptés même en musique.
+fn sidebar_slots(
+    app: &App,
+) -> (
+    Option<pandia_neuf::layout::SidebarSlot>,
+    Option<pandia_neuf::layout::SidebarSlot>,
+) {
+    use pandia_neuf::layout::SidebarSlot;
+    let playlist = (app.get_playlist_open() && !app.get_music_mode())
+        .then(|| SidebarSlot {
+            left: app.get_sidebar_playlist_left(),
+            setting: app.get_sidebar_playlist_w(),
+        });
+    let settings = (app.get_settings_panel() != 0).then(|| SidebarSlot {
+        left: app.get_sidebar_settings_left(),
+        setting: app.get_sidebar_w(),
+    });
+    (playlist, settings)
+}
+
+fn dual_sidebar_geometry(
+    app: &App,
+    window_w: f32,
+    k: f32,
+) -> pandia_neuf::layout::DualSidebarLayout {
+    let (playlist, settings) = sidebar_slots(app);
+    pandia_neuf::layout::dual_sidebar_layout(
+        window_w, k, playlist, settings)
+}
+
+
+fn set_sidebar_family_width(app: &App, panel: i32, width: f32) {
+    if panel == 1 {
+        app.set_sidebar_playlist_w(width);
+    } else {
+        app.set_sidebar_w(width);
+    }
+}
+
+fn sidebar_family_left(app: &App, panel: i32) -> bool {
+    if panel == 1 {
+        app.get_sidebar_playlist_left()
+    } else {
+        app.get_sidebar_settings_left()
+    }
+}
+
+/// Largeur affichée de l'autre sidebar ouverte (0 fermée),
+/// pour le plafond du glisser : le total des deux ne
+/// dépasse jamais 90 % de la fenêtre.
+fn other_sidebar_display(app: &App, panel: i32, window_w: f32) -> f32 {
+    let geometry = dual_sidebar_geometry(app, window_w, app.get_k());
+    if panel == 1 {
+        geometry.settings_w
+    } else {
+        geometry.playlist_w
+    }
+}
+
 /// Applique et persiste une largeur de sidebar issue du
-/// glisser ou du double-clic : réglage existant
-/// `interface.sidebar_width`, affichage immédiat, écriture
-/// disque une seule fois par geste (jamais par pixel).
-fn persist_sidebar_width(app: &App, prefs: &Rc<RefCell<Preferences>>, width: f32) {
+/// glisser ou du double-clic, par famille (1 playlist,
+/// 2 réglages) : réglage propre à la famille, affichage
+/// immédiat, écriture disque une seule fois par geste
+/// (jamais par pixel).
+fn persist_sidebar_width(
+    app: &App,
+    prefs: &Rc<RefCell<Preferences>>,
+    panel: i32,
+    width: f32,
+) {
     let width = pandia_neuf::layout::sidebar_width(width);
-    app.set_sidebar_w(width);
-    if let Some(f) = prefs.borrow_mut().field_mut("interface.sidebar_width") {
+    let kind = pandia_neuf::layout::sidebar_kind(panel);
+    match kind {
+        pandia_neuf::layout::SidebarKind::PlaylistChapters => {
+            app.set_sidebar_playlist_w(width)
+        }
+        pandia_neuf::layout::SidebarKind::Settings => {
+            app.set_sidebar_w(width)
+        }
+    }
+    let id = pandia_neuf::layout::sidebar_width_pref_id(kind);
+    if let Some(f) = prefs.borrow_mut().field_mut(id) {
         f.set_number(width as f64);
     }
     save_prefs(prefs);
@@ -4230,13 +4381,8 @@ fn osc_dragged_position(
     delta_y: f32,
 ) -> (f32, f32, bool, bool) {
     let window_w = window_logical_w(app);
-    let (_, zone_w) = pandia_neuf::layout::video_zone(
-        window_w,
-        app.get_sidebar_w(),
-        app.get_k(),
-        app.get_panel() != 0,
-        app.get_sidebar_left(),
-    );
+    let zone_w =
+        dual_sidebar_geometry(app, window_w, app.get_k()).video_w;
     let osc_w = (460.0 * app.get_k()).min((zone_w - 32.0).max(0.0)).max(0.0);
     let osc_h = pandia_neuf::layout::chrome_density(app.get_compact_interface())
         .osc_float_h
@@ -4330,7 +4476,7 @@ fn apply_music_list_result(
 ) {
     app.set_music_list_would_hide(result.would_hide);
     if result.close_panel {
-        app.set_panel(0);
+        close_panel_slot(app, 1);
     }
     if let Some(height) = result.persist {
         persist_music_playlist_height(app, prefs, height);
@@ -5100,7 +5246,8 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     // Instantané possédé complet, emprunt relâché avant le
     // premier set_* / appel libmpv (anti-réentrance).
     let (animations, theme, show_title, osc_pos, hide_cursor, lang_en,
-         sidebar_w, sidebar_settings_left, sidebar_playlist_left,
+         sidebar_w, sidebar_playlist_w,
+         sidebar_settings_left, sidebar_playlist_left,
          edge_to_edge, compact_interface, glass, osc_tools,
          history_group_folder,
          osc_delay, osc_center, osc_bottom, sc_specs, props, log, osd_text_size) = {
@@ -5115,6 +5262,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
          pref_bool(&pr,"interface.hide_cursor",true),
          pref_choice(&pr,"general.language")==2,
          pref_num(&pr,"interface.sidebar_width",360.0) as f32,
+         pref_num(&pr,"interface.sidebar_width_playlist",360.0) as f32,
          pref_choice(&pr,pandia_neuf::layout::sidebar_pref_id(
              pandia_neuf::layout::SidebarKind::Settings))==1,
          pref_choice(&pr,pandia_neuf::layout::sidebar_pref_id(
@@ -5160,26 +5308,21 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     app.set_lang_en(lang_en);
     app.set_home_line(pandia_neuf::about::home_line(lang_en).into());
     app.set_sidebar_w(sidebar_w);
+    app.set_sidebar_playlist_w(sidebar_playlist_w);
     // Positions par famille (Layout IINA) : publier les
-    // deux côtés, l'interface dérive le côté effectif du
-    // panneau courant. Bascule du panneau ouvert = saut
-    // direct sans traversée ; fermé, le côté garé suit la
-    // famille Réglages (repos), sauf juste après une
-    // fermeture playlist encore en glissement, où le saut
-    // invisible est aussi coupé par le même drapeau.
-    let panel = app.get_panel();
-    let effective = pandia_neuf::layout::sidebar_left_for_panel(
-        panel, sidebar_settings_left, sidebar_playlist_left);
-    if app.get_sidebar_left() != effective {
-        app.set_sidebar_side_switch(true);
+    // deux côtés, chaque sidebar simultanée garde le sien.
+    // Bascule d'une famille ouverte = saut direct sans
+    // traversée d'écran (drapeau par famille posé avant le
+    // changement), l'autre sidebar ne bouge pas ; fermée,
+    // elle reste garée hors écran de son nouveau côté.
+    if app.get_sidebar_playlist_left() != sidebar_playlist_left {
+        app.set_playlist_side_switch(true);
+    }
+    if app.get_sidebar_settings_left() != sidebar_settings_left {
+        app.set_settings_side_switch(true);
     }
     app.set_sidebar_settings_left(sidebar_settings_left);
     app.set_sidebar_playlist_left(sidebar_playlist_left);
-    app.set_sidebar_last_left(if panel == 0 {
-        sidebar_settings_left
-    } else {
-        effective
-    });
     app.set_edge_to_edge(edge_to_edge);
     app.set_compact_interface(compact_interface);
     app.set_glass_osc(glass.osc);
@@ -6358,10 +6501,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let aspect_lock = Rc::new(std::cell::Cell::new(
         pandia_neuf::aspect_lock::AspectLock::new()));
     let url_new_window = Rc::new(std::cell::Cell::new(false));
-    // Glisser du bord de la sidebar : largeur de réglage
-    // capturée à la prise, None hors glisser. Cell Copy,
-    // aucun emprunt ne traverse un appel interface.
-    let sidebar_drag: Rc<std::cell::Cell<Option<f32>>> =
+    // Glisser du bord d'une sidebar : famille (1 playlist,
+    // 2 réglages) et largeur de réglage capturées à la
+    // prise, None hors glisser. Cell Copy, aucun emprunt
+    // ne traverse un appel interface.
+    let sidebar_drag: Rc<std::cell::Cell<Option<(i32, f32)>>> =
         Rc::new(std::cell::Cell::new(None));
     // Glisser de la barre OSC flottante : fractions de
     // départ capturées à la prise, None hors glisser.
@@ -7427,8 +7571,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     &history,
                                 );
                                 if !target.still_valid(
-                                    app.get_panel(),
-                                    app.get_panel_tab(),
+                                    dual_panels(&app),
+                                    app.get_playlist_tab(),
                                     &current,
                                 ) {
                                     return None;
@@ -7755,7 +7899,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let ctx = window_context(&app);
                 let transition = music_timer
                     .borrow_mut()
-                    .sync_playlist(app.get_panel() == 1, &ctx);
+                    .sync_playlist(app.get_playlist_open(), &ctx);
                 if transition.action != pandia_neuf::music_mode::WindowAction::None {
                     apply_music_transition(
                         &app, &music_timer, transition,
@@ -7789,14 +7933,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // et reste telle quelle.
             {
                 let win_w = logical_window_size(&app).w;
+                let (playlist_slot, settings_slot) =
+                    sidebar_slots(&app);
                 let desired = pandia_neuf::layout::edge_to_edge_margins(
                     app.get_edge_to_edge(),
-                    app.get_panel() != 0,
                     music_timer.borrow().playlist_expanded()
                         || music_timer.borrow().is_active()
                         || music_timer.borrow().is_mini(),
-                    app.get_sidebar_left(),
-                    app.get_sidebar_w(),
+                    playlist_slot,
+                    settings_slot,
                     pandia_neuf::layout::proportion_k(win_w),
                     win_w,
                 );
@@ -8233,7 +8378,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // soit le chemin de fermeture) ou que le délai de
             // confirmation est écoulé, libellé réaffiché.
             if app.get_history_clear_armed()
-                && ((app.get_panel() != 3
+                && ((app.get_settings_panel() != 3
                         && !history_window_open_timer.get())
                     || history_clear_timer
                         .get()
@@ -8341,7 +8486,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // disparaissait derrière la sidebar en cours d'usage.
             let deadline = *osc_deadline.borrow();
             if has_media && !paused && !app.get_seek_hover_visible()
-                && !app.get_menu_open() && app.get_panel() == 0
+                && !app.get_menu_open() && !any_panel_open(&app)
                 && !app.get_url_open() && !app.get_text_edit_open()
                 && !app.get_delete_open() && !app.get_crop_open()
                 && !app.get_delogo_open()
@@ -9109,7 +9254,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_path = history_path.clone();
         app.on_remove_recent(move |i| {
             let Some(app) = weak.upgrade() else { return };
-            if app.get_has_media() || app.get_panel() != 0 {
+            if app.get_has_media() || any_panel_open(&app) {
                 return;
             }
             if let Ok(index) = usize::try_from(i) {
@@ -9125,7 +9270,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history = history.clone();
         app.on_show_recent(move |i| {
             let Some(app) = weak.upgrade() else { return };
-            if app.get_has_media() || app.get_panel() != 0 {
+            if app.get_has_media() || any_panel_open(&app) {
                 return;
             }
             let path = usize::try_from(i).ok().and_then(|i| {
@@ -9243,21 +9388,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let chapter = p.chapter_label.unwrap_or_default();
                     let window_w = app.window().size().width as f32
                         / app.window().scale_factor().max(0.1);
-                    // Sidebar ouverte : la barre (dockée
+                    // Sidebars ouvertes : la barre (dockée
                     // pleine zone, flottante dans la zone,
                     // déplacée ou centrée) vise la zone vidéo
-                    // restante, décalée si le panneau est à
-                    // gauche ; la bulle suit la même zone et
-                    // le centre réel de la barre
-                    // (layout::video_zone, bubble_geometry_osc).
+                    // restante entre les deux panneaux ; la
+                    // bulle suit la même zone et le centre
+                    // réel de la barre
+                    // (layout::dual_sidebar_layout,
+                    // bubble_geometry_osc).
+                    let geometry = dual_sidebar_geometry(
+                        &app, window_w, app.get_k());
                     let (zone_x, zone_w) =
-                        pandia_neuf::layout::video_zone(
-                            window_w,
-                            app.get_sidebar_w(),
-                            app.get_k(),
-                            app.get_panel() != 0,
-                            app.get_sidebar_left(),
-                        );
+                        (geometry.video_x, geometry.video_w);
                     let (bubble_x, bubble_w) =
                         pandia_neuf::seek_preview::bubble_geometry_osc(
                             zone_x,
@@ -9394,7 +9536,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let aspect_lock_refresh = aspect_lock.clone();
         Rc::new(move || {
             let Some(app) = weak.upgrade() else { return };
-            let panel = app.get_panel(); let tab = app.get_panel_tab();
+            let panels = dual_panels(&app);
             // À propos ouvert : langue/animations changées
             // ailleurs republiées, section conservée.
             if about_window_open.get() {
@@ -9426,7 +9568,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // « Tout effacer » ne survit ni à la fermeture ni
             // au changement de panneau, fenêtre historique
             // fermée comprise.
-            if panel != 3 && !history_window_open.get() {
+            if panels.settings_panel != 3
+                && !history_window_open.get() {
                 disarm_history_clear(&app, &history_clear_confirm);
             }
             // Historique calculé une fois, publié au panneau
@@ -9789,8 +9932,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
-            if panel == 0 { return; }
-            let (title, tabs, items): (&str, Vec<String>, Vec<PanelRow>) = match panel {
+            // Contenu construit par emplacement : les deux
+            // sidebars simultanées publient chacune titre,
+            // onglets et lignes. Emplacement fermé : contenu
+            // gardé tel quel pour le glissement de sortie,
+            // republication à la réouverture.
+            let build_panel =
+                |panel: i32, tab: i32| -> (&str, Vec<String>, Vec<PanelRow>) {
+                    match panel {
                 1 => {
                     if tab == 1 {
                         // Chapitres réels libmpv
@@ -10017,11 +10166,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     if app.get_sidebar_settings_left() { "gauche" } else { "droite" },
                                     app.get_sidebar_w() as i32), 4),
                             panel_value(
-                                format!("Sidebar Playlist : {}",
-                                    if app.get_sidebar_playlist_left() { "gauche" } else { "droite" }),
+                                format!("Sidebar Playlist : {} {}",
+                                    if app.get_sidebar_playlist_left() { "gauche" } else { "droite" },
+                                    app.get_sidebar_playlist_w() as i32),
                                 "Sidebar Playlist/Chapitres",
-                                format!("{} — clic pour changer de côté",
-                                    if app.get_sidebar_playlist_left() { "gauche" } else { "droite" }), 4),
+                                format!("{}, {} pixels — clic pour changer de côté",
+                                    if app.get_sidebar_playlist_left() { "gauche" } else { "droite" },
+                                    app.get_sidebar_playlist_w() as i32), 4),
                         ],
                         1 => vec![
                             panel_value(format!("Format d'image : {}", q.aspect_ratio.label()),
@@ -10144,13 +10295,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     };
                     ("Réglages rapides", vec!["Mise en page".into(),"Vidéo".into(),"Audio".into(),"Sous-titres".into()], items)
                 }
-                3 => ("Historique", vec![], history_panel_items),
-                _ => ("", vec![], vec![]),
-            };
+                        3 => ("Historique", vec![],
+                              history_panel_items.clone()),
+                        _ => ("", vec![], vec![]),
+                    }
+                };
+            if panels.playlist_open {
+                let (title, tabs, items) =
+                    build_panel(1, app.get_playlist_tab());
+                app.set_playlist_title(title.into());
+                app.set_playlist_tabs(slint::ModelRc::new(
+                    slint::VecModel::from(tabs.into_iter()
+                        .map(slint::SharedString::from)
+                        .collect::<Vec<_>>())));
+                app.set_playlist_items(slint::ModelRc::new(
+                    slint::VecModel::from(items)));
+            }
+            if panels.settings_panel != 0 {
+                let (title, tabs, items) = build_panel(
+                    panels.settings_panel, app.get_settings_tab());
+                app.set_settings_title(title.into());
+                app.set_settings_tabs(slint::ModelRc::new(
+                    slint::VecModel::from(tabs.into_iter()
+                        .map(slint::SharedString::from)
+                        .collect::<Vec<_>>())));
+                app.set_settings_items(slint::ModelRc::new(
+                    slint::VecModel::from(items)));
+            }
             // État playlist pour les actions de sidebar :
             // seulement onglet Playlist, sinon aucune
             // action de ligne ni pied de panneau.
-            if panel == 1 && tab == 0 {
+            if panels.playlist_open && app.get_playlist_tab() == 0 {
                 let pl = playlist.borrow();
                 app.set_playlist_mode(true);
                 app.set_playlist_shuffled(pl.is_shuffled());
@@ -10193,10 +10368,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             // Actions historique seulement sur son panneau :
             // retrait au survol et pied « Tout effacer ».
-            app.set_history_mode(panel == 3);
-            app.set_panel_title(title.into());
-            app.set_panel_tabs(slint::ModelRc::new(slint::VecModel::from(tabs.into_iter().map(slint::SharedString::from).collect::<Vec<_>>())));
-            app.set_panel_items(slint::ModelRc::new(slint::VecModel::from(items)));
+            app.set_history_mode(panels.settings_panel == 3);
         })
     };
     // Ouverture de la fenêtre historique séparée façon
@@ -11147,15 +11319,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(app) = weak.upgrade() else { return };
             match name.as_str() {
                 "playlist" => {
-                    app.set_panel(if app.get_panel()==1 {0} else {1});
-                    app.set_panel_tab(0);
+                    toggle_panel(&app, 1, 0);
                     // En musique, déplier/replier tout de suite
                     // au geste (hauteur préférée / carré, §8) ;
                     // la minuterie réconcilie les autres chemins.
                     let ctx = window_context(&app);
                     let transition = music_tool
                         .borrow_mut()
-                        .sync_playlist(app.get_panel() == 1, &ctx);
+                        .sync_playlist(app.get_playlist_open(), &ctx);
                     if transition.action
                         != pandia_neuf::music_mode::WindowAction::None
                     {
@@ -11164,7 +11335,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             always_on_top_tool.get(), &aspect_lock_tool);
                     }
                 }
-                "quick" => { app.set_panel(if app.get_panel()==2 {0} else {2}); app.set_panel_tab(1); }
+                "quick" => toggle_panel(&app, 2, 1),
                 // Mini/PiP (music_mode.rs) : depuis la musique,
                 // suspension 300×200 au même endroit et retour
                 // au carré exact ; depuis un film, retour
@@ -11219,13 +11390,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let music_close = music_mode.clone();
         let always_on_top_close = always_on_top.clone();
         let aspect_lock_close = aspect_lock.clone();
-        app.on_close_panel(move || {
+        app.on_close_panel(move |panel| {
             if let Some(app) = weak.upgrade() {
-                app.set_panel(0);
-                // Croix du panneau en musique dépliée :
-                // replier au carré immédiatement.
+                close_panel_slot(&app, panel);
+                // Croix playlist en musique dépliée :
+                // replier au carré immédiatement ; croix
+                // réglages : la liste musique reste dépliée.
                 let ctx = window_context(&app);
-                let transition = music_close.borrow_mut().sync_playlist(false, &ctx);
+                let transition = music_close.borrow_mut()
+                    .sync_playlist(app.get_playlist_open(), &ctx);
                 if transition.action
                     != pandia_neuf::music_mode::WindowAction::None
                 {
@@ -11249,57 +11422,77 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // par refresh après chaque geste terminé.
         let weak = app.as_weak(); let drag = sidebar_drag.clone();
         let prefs_start = prefs.clone();
-        app.on_sidebar_drag_started(move || {
+        app.on_sidebar_drag_started(move |panel| {
             let Some(app) = weak.upgrade() else { return };
-            if app.get_panel() == 0 { drag.set(None); return; }
+            if !dual_panels(&app).is_open(panel) {
+                drag.set(None); return;
+            }
+            let id = pandia_neuf::layout::sidebar_width_pref_id(
+                pandia_neuf::layout::sidebar_kind(panel));
             let start = pandia_neuf::layout::sidebar_width(
-                pref_num(&prefs_start.borrow(), "interface.sidebar_width", 360.0) as f32);
-            drag.set(Some(start));
+                pref_num(&prefs_start.borrow(), id, 360.0) as f32);
+            drag.set(Some((panel, start)));
         });
         let weak = app.as_weak(); let drag = sidebar_drag.clone();
-        app.on_sidebar_drag_moved(move |delta| {
+        app.on_sidebar_drag_moved(move |panel, delta| {
             let Some(app) = weak.upgrade() else { return };
-            let Some(start) = drag.get() else { return };
-            if app.get_panel() == 0 { return; }
-            app.set_sidebar_w(pandia_neuf::layout::sidebar_drag_width_side(
-                start, delta, app.get_k(), window_logical_w(&app),
-                app.get_sidebar_left()));
+            let Some((drag_panel, start)) = drag.get() else { return };
+            if drag_panel != panel
+                || !dual_panels(&app).is_open(panel) { return; }
+            let window_w = window_logical_w(&app);
+            set_sidebar_family_width(&app, panel,
+                pandia_neuf::layout::sidebar_drag_width_dual(
+                    start, delta, app.get_k(), window_w,
+                    sidebar_family_left(&app, panel),
+                    other_sidebar_display(&app, panel, window_w)));
         });
         let weak = app.as_weak(); let drag = sidebar_drag.clone();
         let prefs_end = prefs.clone(); let refresh = refresh_panel.clone();
-        app.on_sidebar_drag_ended(move |delta| {
+        app.on_sidebar_drag_ended(move |panel, delta| {
             let Some(app) = weak.upgrade() else { return };
-            let Some(start) = drag.take() else { return };
-            if app.get_panel() == 0 { app.set_sidebar_w(start); return; }
-            let width = pandia_neuf::layout::sidebar_drag_width_side(
-                start, delta, app.get_k(), window_logical_w(&app),
-                app.get_sidebar_left());
+            let Some((drag_panel, start)) = drag.take() else { return };
+            if drag_panel != panel { return; }
+            if !dual_panels(&app).is_open(panel) {
+                set_sidebar_family_width(&app, panel, start);
+                return;
+            }
+            let window_w = window_logical_w(&app);
+            let width = pandia_neuf::layout::sidebar_drag_width_dual(
+                start, delta, app.get_k(), window_w,
+                sidebar_family_left(&app, panel),
+                other_sidebar_display(&app, panel, window_w));
             if width != start {
-                persist_sidebar_width(&app, &prefs_end, width);
+                persist_sidebar_width(&app, &prefs_end, panel, width);
                 refresh();
             } else {
-                app.set_sidebar_w(start);
+                set_sidebar_family_width(&app, panel, start);
             }
         });
         let weak = app.as_weak(); let drag = sidebar_drag.clone();
-        app.on_sidebar_drag_cancelled(move || {
+        app.on_sidebar_drag_cancelled(move |panel| {
             let Some(app) = weak.upgrade() else { return };
-            if let Some(start) = drag.take() { app.set_sidebar_w(start); }
+            if let Some((drag_panel, start)) = drag.take() {
+                if drag_panel == panel {
+                    set_sidebar_family_width(&app, panel, start);
+                }
+            }
         });
         let weak = app.as_weak(); let drag = sidebar_drag.clone();
         let prefs_reset = prefs.clone(); let refresh = refresh_panel.clone();
-        app.on_sidebar_reset(move || {
+        app.on_sidebar_reset(move |panel| {
             let Some(app) = weak.upgrade() else { return };
-            if app.get_panel() == 0 { return; }
+            if !dual_panels(&app).is_open(panel) { return; }
             drag.set(None);
             let width = pandia_neuf::layout::sidebar_reset_width();
+            let id = pandia_neuf::layout::sidebar_width_pref_id(
+                pandia_neuf::layout::sidebar_kind(panel));
             let current = pref_num(&prefs_reset.borrow(),
-                "interface.sidebar_width", 360.0) as f32;
+                id, 360.0) as f32;
             if current != width {
-                persist_sidebar_width(&app, &prefs_reset, width);
+                persist_sidebar_width(&app, &prefs_reset, panel, width);
                 refresh();
             } else {
-                app.set_sidebar_w(width);
+                set_sidebar_family_width(&app, panel, width);
             }
         });
     }
@@ -11309,17 +11502,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // souris, pas de 10 px côté Narrator.
         let weak = app.as_weak(); let prefs_width = prefs.clone();
         let refresh = refresh_panel.clone();
-        app.on_sidebar_set_width(move |width| {
+        app.on_sidebar_set_width(move |panel, width| {
             let Some(app) = weak.upgrade() else { return };
-            if app.get_panel() == 0 || !width.is_finite() { return; }
-            let width = pandia_neuf::layout::sidebar_width(width);
+            if !dual_panels(&app).is_open(panel)
+                || !width.is_finite() { return; }
+            // Même plafond que le glisser : total des deux
+            // sidebars ≤ 90 % de la fenêtre, aucune largeur
+            // invisible persistée par le curseur accessible.
+            let window_w = window_logical_w(&app);
+            let other = other_sidebar_display(&app, panel, window_w);
+            let cap = ((window_w * 0.9 - other)
+                / app.get_k().clamp(1.0, 1.38)).floor();
+            if cap < pandia_neuf::layout::SIDEBAR_MIN { return; }
+            let width = pandia_neuf::layout::sidebar_width(width)
+                .min(cap);
+            let id = pandia_neuf::layout::sidebar_width_pref_id(
+                pandia_neuf::layout::sidebar_kind(panel));
             let current = pref_num(&prefs_width.borrow(),
-                "interface.sidebar_width", 360.0) as f32;
+                id, 360.0) as f32;
             if current != width {
-                persist_sidebar_width(&app, &prefs_width, width);
+                persist_sidebar_width(&app, &prefs_width, panel, width);
                 refresh();
             } else {
-                app.set_sidebar_w(width);
+                set_sidebar_family_width(&app, panel, width);
             }
         });
     }
@@ -11468,7 +11673,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let refresh = refresh_panel.clone();
         app.on_music_list_reset(move || {
             let Some(app) = weak.upgrade() else { return };
-            if app.get_panel() != 1 { return; }
+            if !app.get_playlist_open() { return; }
             let ctx = window_context(&app);
             let result = music_drag.borrow_mut().reset_playlist_height(&ctx);
             apply_music_list_result(
@@ -11484,7 +11689,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let refresh = refresh_panel.clone();
         app.on_music_list_set_height(move |height| {
             let Some(app) = weak.upgrade() else { return };
-            if app.get_panel() != 1 || !height.is_finite() { return; }
+            if !app.get_playlist_open() || !height.is_finite() { return; }
             let ctx = window_context(&app);
             let result = music_drag.borrow_mut().set_playlist_height(height, &ctx);
             apply_music_list_result(
@@ -11495,7 +11700,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
-        app.on_panel_tab_clicked(move |i| { if let Some(app)=weak.upgrade() { app.set_panel_tab(i); } refresh(); });
+        app.on_panel_tab_clicked(move |panel, i| {
+            if let Some(app) = weak.upgrade() {
+                match panel {
+                    1 => app.set_playlist_tab(i),
+                    2 | 3 => app.set_settings_tab(i),
+                    _ => {}
+                }
+            }
+            refresh();
+        });
     }
     {
         // Actions sidebar playlist façon IINA : monter,
@@ -11523,7 +11737,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(app) = weak.upgrade() else { return };
             // Callback périmé après changement d'onglet :
             // aucune action playlist hors de sa sidebar.
-            if app.get_panel() != 1 || app.get_panel_tab() != 0 {
+            if !app.get_playlist_open() || app.get_playlist_tab() != 0 {
                 return;
             }
             let before_model = playlist.borrow().clone();
@@ -12058,7 +12272,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.set_has_media(false);
                         app.set_audio_only(false);
                                 if go_home {
-                            app.set_panel(0);
+                            close_all_panels(&app);
                         }
                         let transition = music_playlist.borrow_mut().on_close();
                         apply_music_transition(
@@ -12101,7 +12315,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 current_path.borrow_mut().clear();
                                 app.set_has_media(false);
                                 app.set_audio_only(false);
-                                                app.set_panel(0);
+                                                close_all_panels(&app);
                                 let transition = music_playlist.borrow_mut().on_close();
                                 apply_music_transition(
                                     &app, &music_playlist, transition,
@@ -12135,7 +12349,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // jamais un silence.
                 if action.as_str() == "add" && index == 0 {
                     let Some(app) = weak_add.upgrade() else { return };
-                    if app.get_panel() != 1 || app.get_panel_tab() != 0 {
+                    if !app.get_playlist_open() || app.get_playlist_tab() != 0 {
                         return;
                     }
                     let mut extensions: Vec<&str> =
@@ -12196,7 +12410,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let refresh = refresh_panel.clone();
             app.on_playlist_select_click(move |index, ctrl, shift| {
                 let Some(app) = weak.upgrade() else { return };
-                if app.get_panel() != 1 || app.get_panel_tab() != 0 {
+                if !app.get_playlist_open() || app.get_playlist_tab() != 0 {
                     return;
                 }
                 let Ok(index) = usize::try_from(index) else { return };
@@ -12227,7 +12441,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(app) = weak.upgrade() else { return };
             // Callback périmé après fermeture/changement de
             // panneau : aucune action hors de l'Historique.
-            if app.get_panel() != 3
+            if app.get_settings_panel() != 3
                 && !history_window_open.get()
             {
                 return;
@@ -12251,7 +12465,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // retirer une autre ligne ne la déplace pas.
             // Sauvegarde en échec = entrée restaurée et
             // sélection toujours là, aucun voisin inventé.
-            let was_selected = app.get_panel() == 3
+            let was_selected = app.get_settings_panel() == 3
                 && history_sidebar_selection.borrow().display_row(
                     &history.borrow().recents,
                     &history_row_map.borrow(),
@@ -12303,7 +12517,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.on_history_clear(move || {
             use pandia_neuf::history::ClearPress;
             let Some(app) = weak.upgrade() else { return };
-            if app.get_panel() != 3
+            if app.get_settings_panel() != 3
                 && !history_window_open.get()
             {
                 disarm_history_clear(&app, &history_clear_confirm);
@@ -12365,7 +12579,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_window_open = history_window_open.clone();
         app.on_history_query_changed(move |query| {
             let Some(app) = weak.upgrade() else { return };
-            if app.get_panel() != 3
+            if app.get_settings_panel() != 3
                 && !history_window_open.get()
             {
                 return;
@@ -12387,7 +12601,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_window_open = history_window_open.clone();
         app.on_history_expand_all(move |expand| {
             let Some(app) = weak.upgrade() else { return };
-            if app.get_panel() != 3
+            if app.get_settings_panel() != 3
                 && !history_window_open.get()
             {
                 return;
@@ -12444,7 +12658,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_window_open = history_window_open.clone();
         app.on_history_grouping(move |folder| {
             let Some(app) = weak.upgrade() else { return };
-            if app.get_panel() != 3
+            if app.get_settings_panel() != 3
                 && !history_window_open.get()
             {
                 return;
@@ -13093,9 +13307,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let state_panel = state.clone();
         let music_panel = music_mode.clone();
         let aspect_lock_panel = aspect_lock.clone();
-        app.on_panel_item(move |i| {
+        app.on_panel_item(move |panel, i| {
             let Some(app) = weak.upgrade() else { return };
-            let (panel, tab, idx) = (app.get_panel(), app.get_panel_tab(), i.max(0) as usize);
+            // Callback périmé d'un panneau fermé : rien,
+            // l'autre sidebar ouverte n'est pas visée.
+            if !dual_panels(&app).is_open(panel) { return; }
+            let tab = match panel {
+                1 => app.get_playlist_tab(),
+                _ => app.get_settings_tab(),
+            };
+            let idx = i.max(0) as usize;
             match (panel, tab) {
                 (1, 0) => {
                     // Entrée absente grisée façon IINA :
@@ -13218,26 +13439,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 _ => "flottante",
                             }).into()); }
                             // 10/11 : positions par famille
-                            // (Layout IINA). Le panneau rapide
-                            // ouvert est famille Réglages :
-                            // basculer Réglages le déplace en
-                            // saut direct, basculer Playlist
-                            // ne bouge rien à l'écran.
+                            // (Layout IINA), deux sidebars
+                            // simultanées : basculer une
+                            // famille ouverte la déplace en
+                            // saut direct sans traversée,
+                            // l'autre sidebar reste en place
+                            // (même côté = côte à côte).
                             10 => { let v=!app.get_sidebar_settings_left();
-                            app.set_sidebar_side_switch(true);
+                            app.set_settings_side_switch(true);
                             app.set_sidebar_settings_left(v);
-                            app.set_sidebar_last_left(v);
                             if let Some(f)=prefs.borrow_mut().field_mut(pandia_neuf::layout::sidebar_pref_id(pandia_neuf::layout::SidebarKind::Settings)) { f.set_choice(if v {1} else {0}); }
                             save_prefs(&prefs);
                             app.set_notice(format!("Sidebar Réglages : {}", if v { "gauche" } else { "droite" }).into()); }
                             11 => { let v=!app.get_sidebar_playlist_left();
+                            app.set_playlist_side_switch(true);
                             app.set_sidebar_playlist_left(v);
                             if let Some(f)=prefs.borrow_mut().field_mut(pandia_neuf::layout::sidebar_pref_id(pandia_neuf::layout::SidebarKind::PlaylistChapters)) { f.set_choice(if v {1} else {0}); }
                             save_prefs(&prefs);
-                            // Bascule invisible à l'écran (le
-                            // panneau ouvert est Réglages) :
-                            // la notice dit le nouveau côté,
-                            // lue aussi par Narrator (OSD live).
+                            // Notice du nouveau côté, lue
+                            // aussi par Narrator (OSD live),
+                            // playlist ouverte ou non.
                             app.set_notice(format!("Sidebar Playlist/Chapitres : {}", if v { "gauche" } else { "droite" }).into()); }
                             _ => {} } }
                 (2, 1) => { let mut q=quick.borrow_mut();
@@ -13600,8 +13821,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 || app.get_url_open();
             let Some(kind) =
                 pandia_neuf::context_menu::should_open_row_context(
-                    app.get_panel(),
-                    app.get_panel_tab(),
+                    focused_panel(&app).0,
+                    focused_panel(&app).1,
                     modal_open,
                 )
             else {
@@ -13709,7 +13930,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 || app.get_url_open();
             if !pandia_neuf::context_menu::should_open_home_context(
                 app.get_has_media(), modal_open)
-                || app.get_panel() != 0
+                || any_panel_open(&app)
             {
                 return;
             }
@@ -14040,14 +14261,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 muted, loop_file, loop_playlist,
                 deinterlace, delogo, hide_subtitles: hide_subs,
                 audio_delay_s: audio_delay, subtitle_delay_s: sub_delay,
-                sidebar: match (app.get_panel(), app.get_panel_tab()) {
-                    (1, 1) => pandia_neuf::menus::Sidebar::Chapters,
-                    (1, _) => pandia_neuf::menus::Sidebar::Playlist,
-                    (3, _) => pandia_neuf::menus::Sidebar::History,
-                    (2, 2) => pandia_neuf::menus::Sidebar::Audio,
-                    (2, 3) => pandia_neuf::menus::Sidebar::Subtitles,
-                    (2, _) => pandia_neuf::menus::Sidebar::Video,
-                    _ => pandia_neuf::menus::Sidebar::None,
+                playlist_sidebar: if app.get_playlist_open() {
+                    Some(if app.get_playlist_tab() == 1 {
+                        pandia_neuf::menus::Sidebar::Chapters
+                    } else {
+                        pandia_neuf::menus::Sidebar::Playlist
+                    })
+                } else {
+                    None
+                },
+                settings_sidebar: match (
+                    app.get_settings_panel(), app.get_settings_tab()) {
+                    (3, _) => Some(pandia_neuf::menus::Sidebar::History),
+                    (2, 2) => Some(pandia_neuf::menus::Sidebar::Audio),
+                    (2, 3) => {
+                        Some(pandia_neuf::menus::Sidebar::Subtitles)
+                    }
+                    (2, _) => Some(pandia_neuf::menus::Sidebar::Video),
+                    _ => None,
                 },
                 always_on_top: always_on_top.get(),
                 lock_aspect: aspect_lock_menu.get().is_enabled(),
@@ -14119,8 +14350,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &history.borrow(),
                     );
                     if !target.still_valid(
-                        app.get_panel(),
-                        app.get_panel_tab(),
+                        dual_panels(&app),
+                        app.get_playlist_tab(),
                         &current,
                     ) {
                         return None;
@@ -14753,7 +14984,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         current_path.borrow_mut().clear();
                         app.set_has_media(false);
                         app.set_audio_only(false);
-                                app.set_panel(0);
+                                close_all_panels(&app);
                         let transition = music_dispatch.borrow_mut().on_close();
                         apply_music_transition(
                             &app, &music_dispatch, transition,
@@ -14769,7 +15000,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         current_path.borrow_mut().clear();
                         app.set_has_media(false);
                         app.set_audio_only(false);
-                                app.set_panel(0);
+                                close_all_panels(&app);
                         let transition = music_dispatch.borrow_mut().on_close();
                         apply_music_transition(
                             &app, &music_dispatch, transition,
@@ -14862,17 +15093,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         refresh();
                     }
                     "lecture.panneau_playlist" => {
-                        app.set_panel(1); app.set_panel_tab(0); refresh();
+                        open_panel(&app, 1, 0); refresh();
                     }
                     "lecture.panneau_chapitres" => {
-                        app.set_panel(1); app.set_panel_tab(1); refresh();
+                        open_panel(&app, 1, 1); refresh();
                     }
                     "lecture.panneau_historique" => {
                         // Bascule : coché = panneau ouvert,
                         // re-cliquer le referme sans pause,
                         // comme Échap et la croix du panneau.
-                        app.set_panel(
-                            if app.get_panel() == 3 { 0 } else { 3 });
+                        toggle_panel(&app, 3, 0);
                         refresh();
                     }
                     // Suivant/précédent sautent les absents
@@ -14888,7 +15118,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "lecture.chapitre_precedent" => { cmd(&["add", "chapter", "-1"]); }
                     // Vidéo
                     "video.panneau" => {
-                        app.set_panel(2); app.set_panel_tab(1); refresh();
+                        open_panel(&app, 2, 1); refresh();
                     }
                     "video.boucler_pistes" => { cmd(&["cycle", "video"]); }
                     "video.taille_moitie" | "video.taille_normale"
@@ -15132,7 +15362,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "video.desentrelacer" => { cmd(&["cycle", "deinterlace"]); }
                     "video.filtres" => {
-                        app.set_panel(2); app.set_panel_tab(1); refresh();
+                        open_panel(&app, 2, 1); refresh();
                     }
                     "video.filtres_enregistres.enregistrer" => {
                         open_save_saved_filter(
@@ -15144,7 +15374,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     // Audio
                     "audio.panneau" => {
-                        app.set_panel(2); app.set_panel_tab(2); refresh();
+                        open_panel(&app, 2, 2); refresh();
                     }
                     "audio.boucler_pistes" => {
                         if cmd(&["cycle", "audio"]) >= 0 {
@@ -15195,7 +15425,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         refresh();
                     }
                     "audio.filtres" => {
-                        app.set_panel(2); app.set_panel_tab(2); refresh();
+                        open_panel(&app, 2, 2); refresh();
                     }
                     "audio.filtres_enregistres.enregistrer" => {
                         open_save_saved_filter(
@@ -15207,7 +15437,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     // Sous-titres
                     "sous_titres.panneau" => {
-                        app.set_panel(2); app.set_panel_tab(3); refresh();
+                        open_panel(&app, 2, 3); refresh();
                     }
                     "sous_titres.boucler" => {
                         if cmd(&["cycle", "sub"]) >= 0 {
@@ -16154,7 +16384,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     app.set_has_media(false);
                     app.set_audio_only(false);
-                        app.set_panel(0);
+                        close_all_panels(&app);
                     let transition = music_trash.borrow_mut().on_close();
                     apply_music_transition(
                         &app, &music_trash, transition,
@@ -16228,8 +16458,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &history.borrow(),
             );
             if !target.still_valid(
-                app.get_panel(),
-                app.get_panel_tab(),
+                dual_panels(&app),
+                app.get_playlist_tab(),
                 &current,
             ) {
                 app.set_notice(
@@ -16280,12 +16510,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Lire/Ouvrir : même geste que le clic gauche
                 // sur la ligne.
                 (RowKind::History, RowAction::Play) => {
-                    app.invoke_panel_item(history_row)
+                    app.invoke_panel_item(3, history_row)
                 }
                 (RowKind::Home, RowAction::Play) => {
                     app.invoke_open_recent(index)
                 }
-                (_, RowAction::Play) => app.invoke_panel_item(index),
+                (_, RowAction::Play) => app.invoke_panel_item(1, index),
                 (RowKind::Playlist, RowAction::PlayNext) => {
                     app.invoke_playlist_action("play-next".into(), index)
                 }
@@ -17181,8 +17411,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(target) =
                     pandia_neuf::context_menu::keyboard_context_target(
                         app.get_has_media(),
-                        app.get_panel(),
-                        app.get_panel_tab(),
+                        focused_panel(&app).0,
+                        focused_panel(&app).1,
                         modal_open,
                         home_selected,
                         playlist_selected,
@@ -17190,13 +17420,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         history_selected_row,
                     )
                 {
+                    let window_w = window_logical_w(&app);
+                    let geometry =
+                        dual_sidebar_geometry(&app, window_w, app.get_k());
+                    let panel_x = match target {
+                        pandia_neuf::context_menu::KeyboardContextTarget::Playlist(_) =>
+                            geometry.playlist_x,
+                        pandia_neuf::context_menu::KeyboardContextTarget::History(_) =>
+                            geometry.settings_x,
+                        _ => 0.0,
+                    };
                     let (x, y) =
                         pandia_neuf::context_menu::keyboard_context_anchor(
                             target,
-                            window_logical_w(&app),
+                            window_w,
                             window_logical_h(&app),
-                            app.get_sidebar_left(),
-                            app.get_sidebar_w() * app.get_k(),
+                            panel_x,
                         );
                     use pandia_neuf::context_menu::KeyboardContextTarget;
                     match target {
@@ -17250,7 +17489,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // pause, sans fermer le panneau ni sortir du
             // plein écran. Sans sélection, les deux touches
             // gardent leur sens habituel ci-dessous.
-            if app.get_panel() == 1 && app.get_panel_tab() == 0
+            if app.get_panel_focus() == 1 && app.get_playlist_open() && app.get_playlist_tab() == 0
                 && ctrl && !shift && !alt && !menu_was_open
                 && matches!(key.as_str(), "a" | "A")
                 && playlist_sel.borrow_mut().select_all() > 0
@@ -17263,7 +17502,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // (équivalent clavier du glisser multi-lignes,
             // même chemin vérifié libmpv). Sans sélection,
             // Alt+flèches garde son sens habituel ci-dessous.
-            if app.get_panel() == 1 && app.get_panel_tab() == 0
+            if app.get_panel_focus() == 1 && app.get_playlist_open() && app.get_playlist_tab() == 0
                 && alt && !ctrl && !shift && !menu_was_open
                 && matches!(key.as_str(), "Up" | "Down")
                 && playlist_sel.borrow().has_selection()
@@ -17276,7 +17515,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }, 0);
                 return true;
             }
-            if app.get_panel() == 1 && app.get_panel_tab() == 0
+            if app.get_panel_focus() == 1 && app.get_playlist_open() && app.get_playlist_tab() == 0
                 && !ctrl && !alt && !menu_was_open
             {
                 if key.as_str() == "Delete" && !shift
@@ -17311,7 +17550,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // sélectionnent. Maj/Ctrl/Alt+flèches gardent
             // leurs raccourcis de lecture, modale ouverte
             // = rien ne traverse.
-            if app.get_panel() == 3 && app.get_history_mode()
+            if app.get_panel_focus() == 3
+                && app.get_settings_panel() == 3
+                && app.get_history_mode()
                 && !menu_was_open && !ctrl && !alt && !shift
                 && !app.get_url_open()
                 && !app.get_crop_open() && !app.get_delogo_open()
@@ -17372,7 +17613,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             &history_row_map_key.borrow(),
                         );
                     if let Some(row) = row {
-                        app.invoke_panel_item(row as i32);
+                        app.invoke_panel_item(3, row as i32);
                         return true;
                     }
                 }
@@ -17398,7 +17639,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // aucun média, panneau, menu ni modale, sinon
             // les touches gardent leur sens de lecture
             // (Haut/Bas = volume pendant un film).
-            if !app.get_has_media() && app.get_panel() == 0
+            if !app.get_has_media() && !any_panel_open(&app)
                 && !menu_was_open && !ctrl && !alt && !shift
                 && !app.get_url_open()
                 && !app.get_crop_open() && !app.get_delogo_open()
@@ -17508,7 +17749,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     current_path.borrow_mut().clear();
                     app.set_has_media(false);
                     app.set_audio_only(false);
-                        app.set_panel(0);
+                        close_all_panels(&app);
                     let transition = music_key.borrow_mut().on_close();
                     apply_music_transition(
                         &app, &music_key, transition,
@@ -17521,8 +17762,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_text_edit_value(pandia_neuf::fmt_time(pos).into());
                     app.set_text_edit_open(true);
                 }
-                "video-filters" => { app.set_panel(2); app.set_panel_tab(1); refresh(); }
-                "audio-filters" => { app.set_panel(2); app.set_panel_tab(2); refresh(); }
+                "video-filters" => { open_panel(&app, 2, 1); refresh(); }
+                "audio-filters" => { open_panel(&app, 2, 2); refresh(); }
                 "minimize" => app.window().set_minimized(true),
                 "inspector" => toggle_inspector_window(),
                 "logs" => open_log_window(),
@@ -17587,7 +17828,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "mini" => app.invoke_tool_clicked("pip".into()),
                 "history" => open_history_window(),
                 "settings" => open_settings_window(0),
-                "playlist" => { app.set_panel(1); app.set_panel_tab(0); refresh(); }
+                "playlist" => { open_panel(&app, 1, 0); refresh(); }
                 "screenshot" => {
                     if player.borrow().is_none() {
                         app.set_notice("libmpv indisponible : capture impossible".into());
@@ -17605,7 +17846,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         *menu_nav_action.borrow_mut() = None;
                         publish_menu(&app, None, 0.0);
                     }
-                    else if app.get_panel() != 0 { app.set_panel(0); }
+                    else if let Some(state) =
+                        dual_panels(&app).escape()
+                    {
+                        // Un seul niveau : le panneau
+                        // focalisé d'abord, l'autre sidebar
+                        // au second Échap.
+                        apply_dual_panels(&app, state);
+                        refresh();
+                    }
                     else if app.window().is_fullscreen() {
                         app.window().set_fullscreen(false);
                     }
@@ -19216,7 +19465,7 @@ mod tests {
             "root.playlist-action(\"sort-name\", 0)",
             "root.playlist-action(\"sort-path\", 0)",
             "root.playlist-action(\"add\", 0)",
-            "enabled: root.panel != 0 && root.playlist-mode;",
+            "enabled: root.open && root.playlist-mode;",
         ] {
             assert!(ui.contains(requis),
                     "interface barre playlist absente : {requis}");
@@ -19244,7 +19493,7 @@ mod tests {
             "\"music-return\" => {",
             // Playlist dépliée §8 : réconciliation tous
             // chemins + marge vidéo basse pochette.
-            ".sync_playlist(app.get_panel() == 1, &ctx)",
+            ".sync_playlist(app.get_playlist_open(), &ctx)",
             ".sync_playlist(false, &ctx)",
             "video-margin-ratio-bottom",
             "WindowAction::MusicPlaylist(rect)",
@@ -19255,7 +19504,7 @@ mod tests {
             ".end_playlist_drag(delta, &ctx)",
             ".cancel_playlist_drag(&ctx)",
             "interface.music_playlist_height",
-            "app.set_panel(0);",
+            "close_all_panels(&app);",
             "playlist_margin_ratio()",
             // Fenêtre musique animée : glissement 240 ms,
             // contraintes différées, poll suspendu pendant.
@@ -19294,7 +19543,7 @@ mod tests {
             // Liste dépliée sous le carré à hauteur tirée,
             // en-tête/onglets masqués, prise sidebar inerte.
             "property <bool> music-expanded: root.music-mode",
-            "max(0px, parent.height - 300px * root.k)",
+            "max(0px, root.height - 300px * root.k)",
             "height: root.music-expanded",
             "property <float> music-list-slide: 0;",
             "animate music-list-slide { duration: root.music-list-dur; easing: ease-in; }",
@@ -19306,8 +19555,8 @@ mod tests {
             "callback music-list-set-height(float);",
             "mouse-cursor: ns-resize;",
             "root.music-list-would-hide ? Palette.danger : Palette.accent-fill",
-            "enabled: root.music-expanded && root.panel == 1;",
-            "enabled: root.panel != 0 && !root.music-expanded;",
+            "enabled: root.music-expanded && root.panel-id == 1;",
+            "enabled: root.open && !root.music-expanded;",
         ] {
             assert!(ui.contains(requis),
                     "interface musique absente : {requis}");
@@ -19435,7 +19684,7 @@ mod tests {
             "remove_history_entry_at(&app, &history, &history_path, index)",
             "sel.move_by(&history.recents, delta)",
             "app.invoke_remove_recent(index as i32)",
-            "!app.get_has_media() && app.get_panel() == 0",
+            "!app.get_has_media() && !any_panel_open(&app)",
             "app.on_recent_context_menu",
             "app.on_show_recent",
             "should_open_home_context(",

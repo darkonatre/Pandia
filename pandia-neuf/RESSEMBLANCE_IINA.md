@@ -1729,3 +1729,21 @@ lecture :
   **≈ 84 %**. Distribuable suivi séparément : environ
   74 %, inchangé (canal réseau, signature, licence
   produit restent).
+- 21 déc. 2026, deux sidebars simultanées façon IINA
+  en local (Playlist/Chapitres + Réglages rapides ou
+  Historique ouverts ensemble, positions et largeurs
+  par famille, même côté côte à côte sans
+  recouvrement stable, plafond total 90 % par
+  réduction proportionnelle, focus par panneau, Échap
+  un niveau, coches indépendantes, musique sans
+  recouvrement, Narrator par titre avec plafond réel ;
+  limite nommée « un seul panneau partagé » fermée ;
+  chevauchement transitoire d'animation même côté,
+  ordre UIA fixe et preuve écran restent) : **≈ 85 %**.
+  Recalcul sans gonfler : gains pleins estimés
+  sidebars/réglages +3, visuel +0,5, menus +0,25,
+  musique/mini +0,5, non prouvé écran comptés à
+  moitié et pondérés, total ≈ 85,2 annoncé **≈ 85 %**.
+  Distribuable suivi séparément : environ 74 %,
+  inchangé (canal réseau, signature, licence produit
+  restent).

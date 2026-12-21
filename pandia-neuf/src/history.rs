@@ -1726,26 +1726,26 @@ mod tests {
         assert!(ui.contains("callback history-clear();"));
         assert!(ui.contains("if root.history-mode && !item.header: Rectangle {"));
         assert!(ui.contains(
-            "enabled: root.panel == 3 && root.history-mode && (pi-touch.has-hover || hist-rm-touch.has-hover);"
+            "enabled: root.open && root.panel-id == 3 && root.history-mode && (pi-touch.has-hover || hist-rm-touch.has-hover);"
         ));
         assert!(ui.contains("clicked => { root.history-remove(i); }"));
         assert!(ui.contains("height: root.history-mode ? root.panel-footer2-h : 0px;"));
         assert!(ui.contains(
-            "enabled: root.panel == 3 && root.history-mode\n                            && root.history-count > 0;"
+            "enabled: root.open && root.panel-id == 3 && root.history-mode\n                        && root.history-count > 0;"
         ));
         // Recherche historique : champ gaté panneau 3,
         // callback dédié, aucun champ invisible actif.
         assert!(ui.contains("callback history-query-changed(string);"));
         assert!(ui.contains(
-            "enabled: root.panel == 3 && root.history-mode;\n                    x: 14px;"
+            "enabled: root.open && root.panel-id == 3 && root.history-mode;"
         ));
         assert!(ui.contains("clicked => { root.history-clear(); }"));
         assert!(ui.contains("root.history-clear-armed ? \"Confirmer l’effacement ?\" : \"Tout effacer\""));
         // Côté Rust : mode posé depuis le panneau réel,
         // callbacks refusés hors panneau 3, désarmement à
         // la fermeture/changement de panneau.
-        assert!(main.contains("app.set_history_mode(panel == 3);"));
-        assert!(main.contains("if app.get_panel() != 3"));
+        assert!(main.contains("app.set_history_mode(panels.settings_panel == 3);"));
+        assert!(main.contains("if app.get_settings_panel() != 3"));
         assert!(main.contains("!history_window_open.get()"));
         assert!(main.contains("history_clear_confirm.get().disarm()")
             || main.contains("confirm.disarm()"));
@@ -1767,7 +1767,7 @@ mod tests {
         assert!(ui.contains(
             "root.history-mode && item.selected ? Palette.accent-soft-35"));
         assert!(ui.contains(
-            "accessible-item-selectable: root.playlist-mode\n                                || (root.history-mode && !item.header);"));
+            "accessible-item-selectable: root.playlist-mode\n                            || (root.history-mode && !item.header);"));
         assert!(ui.contains("changed history-selected-row => {"));
         assert!(ui.contains(
             "accessible-expandable: root.history-mode"));
@@ -1775,12 +1775,12 @@ mod tests {
         assert!(main.contains("HistorySelection"));
         assert!(main.contains("app.set_history_selected_row"));
         assert!(main.contains(
-            "app.get_panel() == 3 && app.get_history_mode()"));
-        assert!(main.contains("app.invoke_panel_item(row as i32)"));
+            "app.get_panel_focus() == 3"));
+        assert!(main.contains("app.invoke_panel_item(3, row as i32)"));
         assert!(main.contains(
             "app.invoke_history_remove(row as i32)"));
         assert!(main.contains("\"lecture.panneau_historique\""));
-        assert!(main.contains("if app.get_panel() == 3 { 0 } else { 3 }"));
+        assert!(main.contains("toggle_panel(&app, 3, 0);"));
         // Recherche focalisée préservée : Entrée/Échap du
         // champ rendent le focus, aucune interception des
         // flèches d'édition dans le champ.
@@ -2501,7 +2501,7 @@ mod tests {
             "root.move-selection-page(true);",
             "root.move-selection-page(false);",
             "out property <length> list-viewport-h:\n        history-flickable.height;",
-            "out property <length> panel-viewport-h:\n        panel-flick.height;",
+            "out property <length> panel-viewport-h:\n        settings-sidebar.viewport-h;",
             "out property <length> recent-viewport-h:\n        recent-flick.height;",
             "content-height: root.has-media ? 0px : root.recent-rows.length * 32px;",
             "height: 32px; border-radius: 4px;",

@@ -2273,6 +2273,17 @@ pub struct Preferences {
     /// Persistés par la ligne `audio.equalizer_gains` du
     /// fichier de préférences (serialize/deserialize).
     pub equalizer_gains: [f64; 10],
+    /// Profils égaliseur enregistrés par l'utilisateur
+    /// (equalizer.rs), parcourus après les 22
+    /// préréglages IINA dans le panneau rapide Audio.
+    /// Persistés par les lignes
+    /// `audio.equalizer_user_preset.N` du fichier de
+    /// préférences, plafond
+    /// `EQ_USER_PRESETS_MAX`.
+    pub equalizer_user_presets: Vec<crate::equalizer::EqUserPreset>,
+    /// Prochain numéro de profil utilisateur, persisté
+    /// pour ne jamais réattribuer un nom supprimé.
+    pub equalizer_user_preset_next: usize,
 }
 
 const OUT_NETWORK: Scope =
@@ -2821,7 +2832,7 @@ impl Preferences {
                 ]),
             ]),
         ];
-        Self { pages, equalizer_gains: [0.0; 10] }
+        Self { pages, equalizer_gains: [0.0; 10], equalizer_user_presets: Vec::new(), equalizer_user_preset_next: 1 }
     }
 
     pub fn page(&self, id: &str) -> Option<&SettingsPage> {
@@ -2877,6 +2888,24 @@ impl Preferences {
             "audio.equalizer_gains={}\n",
             crate::equalizer::serialize_gains(self.equalizer_gains)
         ));
+        for (index, preset) in self
+            .equalizer_user_presets
+            .iter()
+            .take(crate::equalizer::EQ_USER_PRESETS_MAX)
+            .enumerate()
+        {
+            out.push_str(&format!(
+                "audio.equalizer_user_preset.{}={}\n",
+                index + 1,
+                crate::equalizer::serialize_user_preset(preset)
+            ));
+        }
+        if self.equalizer_user_preset_next > 1 {
+            out.push_str(&format!(
+                "audio.equalizer_user_preset_next={}\n",
+                self.equalizer_user_preset_next
+            ));
+        }
         out
     }
     pub fn deserialize(&mut self, text: &str) {
@@ -2946,6 +2975,48 @@ impl Preferences {
                     }
                     continue;
                 }
+                "audio.equalizer_user_preset_next" => {
+                    if let Ok(n) = v.trim().parse::<usize>() {
+                        if n >= 1 {
+                            self.equalizer_user_preset_next =
+                                self.equalizer_user_preset_next.max(n);
+                        }
+                    }
+                    continue;
+                }
+                id if id.starts_with("audio.equalizer_user_preset.") => {
+                    // Profils utilisateur : relecture
+                    // défensive, plafond, aucun doublon de
+                    // nom ni de courbe, ordre du fichier
+                    // gardé. Ligne illisible ignorée.
+                    let parsed =
+                        crate::equalizer::parse_user_preset(v);
+                    if parsed.is_none() {
+                        eprintln!(
+                            "[pandia-neuf] profil égaliseur illisible, ligne ignorée"
+                        );
+                    }
+                    if let Some(preset) = parsed {
+                        let duplicate = self
+                            .equalizer_user_presets
+                            .iter()
+                            .any(|kept| {
+                                kept.name == preset.name
+                                    || crate::equalizer::user_preset_index(
+                                        preset.gains,
+                                        std::slice::from_ref(kept),
+                                    )
+                                    .is_some()
+                            });
+                        if !duplicate
+                            && self.equalizer_user_presets.len()
+                                < crate::equalizer::EQ_USER_PRESETS_MAX
+                        {
+                            self.equalizer_user_presets.push(preset);
+                        }
+                    }
+                    continue;
+                }
                 _ => {}
             }
             let Some(f) = self.field_mut(id.trim()) else { continue };
@@ -3008,6 +3079,8 @@ impl Preferences {
     }
     pub fn reset_all(&mut self) {
         self.equalizer_gains = [0.0; 10];
+        self.equalizer_user_presets.clear();
+        self.equalizer_user_preset_next = 1;
         for field in self
             .pages
             .iter_mut()
@@ -5216,11 +5289,44 @@ mod tests {
         // Plus aucun champ égaliseur dans les Réglages :
         // panneau rapide Audio seul, pas de doublon.
         assert!(Preferences::new().field("audio.equalizer_enabled").is_none());
-        // Réinitialisation complète : gains remis à plat.
+        // Profils utilisateur : aller-retour, doublons de
+        // nom/courbe et lignes corrompues écartés.
+        let mut p = Preferences::new();
+        p.equalizer_user_presets = vec![
+            crate::equalizer::EqUserPreset {
+                name: "Mon réglage 1".into(),
+                gains: crate::equalizer::EQ_LEGACY_GAINS_DB,
+            },
+            crate::equalizer::EqUserPreset {
+                name: "Mon réglage 3".into(),
+                gains: [1.0; 10],
+            },
+        ];
+        let text = p.serialize();
+        assert!(text.contains(
+            "audio.equalizer_user_preset.1=Mon réglage 1|3,3,2,1,0,0,0,1,2,3\n"
+        ), "{text}");
+        let mut q = Preferences::new();
+        q.deserialize(&text);
+        assert_eq!(q.equalizer_user_presets, p.equalizer_user_presets);
+        let mut r = Preferences::new();
+        r.deserialize(concat!(
+            "audio.equalizer_user_preset.1=Mon réglage 1|3,3,2,1,0,0,0,1,2,3\n",
+            "audio.equalizer_user_preset.2=Mon réglage 1|1,1,1,1,1,1,1,1,1,1\n",
+            "audio.equalizer_user_preset.3=Mon réglage 2|3,3,2,1,0,0,0,1,2,3\n",
+            "audio.equalizer_user_preset.4=Libre|1,1,1,1,1,1,1,1,1,1\n",
+            "audio.equalizer_user_preset.5=Mon réglage 4|1,2,3\n",
+        ));
+        assert_eq!(r.equalizer_user_presets.len(), 1);
+        assert_eq!(r.equalizer_user_presets[0].name, "Mon réglage 1");
+        // Réinitialisation complète : gains remis à plat
+        // et profils utilisateur effacés.
         let mut p = Preferences::new();
         p.equalizer_gains = crate::equalizer::EQ_LEGACY_GAINS_DB;
+        p.equalizer_user_presets = q.equalizer_user_presets.clone();
         p.reset_all();
         assert_eq!(p.equalizer_gains, [0.0; 10]);
+        assert!(p.equalizer_user_presets.is_empty());
     }
 
     #[test]

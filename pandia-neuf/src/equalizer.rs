@@ -189,6 +189,183 @@ pub fn cycle_preset(gains: [f64; 10], delta: i32) -> [f64; 10] {
     EQ_PRESETS[index as usize].gains
 }
 
+/// Profil égaliseur enregistré par l'utilisateur : nom
+/// affiché dans le parcours des préréglages et gains
+/// exacts. Le nom est généré (« Mon réglage N »), jamais
+/// saisi librement : aucun échappement à inventer dans le
+/// fichier de préférences, aucun doublon de nom possible.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EqUserPreset {
+    pub name: String,
+    pub gains: [f64; 10],
+}
+
+/// Nombre maximal de profils utilisateur gardés : borne
+/// le fichier de préférences et le parcours au pas à pas.
+pub const EQ_USER_PRESETS_MAX: usize = 12;
+
+/// Préfixe des noms générés, suivi du numéro.
+pub const EQ_USER_PRESET_PREFIX: &str = "Mon réglage ";
+
+/// Gains égaux à l'arrondi de persistance près, même
+/// tolérance que la reconnaissance des préréglages.
+fn gains_match(a: [f64; 10], b: [f64; 10]) -> bool {
+    sanitize_gains(a)
+        .iter()
+        .zip(sanitize_gains(b).iter())
+        .all(|(x, y)| (x - y).abs() < 0.005)
+}
+
+/// Index du profil utilisateur dont les gains
+/// correspondent exactement, `None` sinon.
+pub fn user_preset_index(
+    gains: [f64; 10],
+    user: &[EqUserPreset],
+) -> Option<usize> {
+    user.iter().position(|preset| gains_match(preset.gains, gains))
+}
+
+/// Nom affiché du réglage courant en tenant compte des
+/// profils utilisateur : préréglage IINA exact, sinon
+/// profil utilisateur exact, sinon « Personnalisé ».
+pub fn preset_label_with_user(
+    gains: [f64; 10],
+    user: &[EqUserPreset],
+) -> String {
+    if let Some(index) = preset_index(gains) {
+        return EQ_PRESETS[index].label.to_string();
+    }
+    if let Some(index) = user_preset_index(gains, user) {
+        return user[index].name.clone();
+    }
+    EQ_CUSTOM_LABEL.to_string()
+}
+
+/// Parcours complet : les 22 préréglages IINA puis les
+/// profils utilisateur, en bouclant aux extrémités.
+/// Depuis un réglage personnalisé non enregistré,
+/// avancer repart de Plat et reculer du dernier élément
+/// du parcours (dernier profil, sinon dernier IINA).
+pub fn cycle_preset_with_user(
+    gains: [f64; 10],
+    user: &[EqUserPreset],
+    delta: i32,
+) -> [f64; 10] {
+    let total = EQ_PRESETS.len() + user.len();
+    let current = preset_index(gains)
+        .or_else(|| {
+            user_preset_index(gains, user)
+                .map(|index| EQ_PRESETS.len() + index)
+        });
+    let index = match current {
+        Some(current) => {
+            (current as i32 + delta.signum())
+                .rem_euclid(total as i32) as usize
+        }
+        None if delta >= 0 => 0,
+        None => total - 1,
+    };
+    if index < EQ_PRESETS.len() {
+        EQ_PRESETS[index].gains
+    } else {
+        user[index - EQ_PRESETS.len()].gains
+    }
+}
+
+/// Enregistre les gains courants comme nouveau profil
+/// utilisateur et renvoie son nom. Refus (`None`) si le
+/// réglage est déjà un préréglage IINA ou un profil
+/// enregistré (aucun doublon), ou si le plafond est
+/// atteint. Le numéro suit le plus grand suffixe
+/// existant : un nom supprimé n'est jamais réattribué à
+/// une autre courbe dans la même liste.
+pub fn save_user_preset(
+    user: &mut Vec<EqUserPreset>,
+    gains: [f64; 10],
+) -> Option<String> {
+    let mut next = 0;
+    save_user_preset_counted(user, gains, &mut next)
+}
+
+/// Même enregistrement, avec compteur persistant du
+/// prochain numéro : supprimer le profil au plus grand
+/// numéro puis en enregistrer un autre ne réattribue
+/// jamais le même nom à une autre courbe, même après
+/// redémarrage. Le compteur est relevé au moins au-delà
+/// du plus grand suffixe existant (ancien fichier sans
+/// compteur, compteur corrompu trop bas).
+pub fn save_user_preset_counted(
+    user: &mut Vec<EqUserPreset>,
+    gains: [f64; 10],
+    next_number: &mut usize,
+) -> Option<String> {
+    if user.len() >= EQ_USER_PRESETS_MAX
+        || preset_index(gains).is_some()
+        || user_preset_index(gains, user).is_some()
+    {
+        return None;
+    }
+    let next = (*next_number).max(
+        user.iter()
+            .filter_map(|preset| {
+                preset
+                    .name
+                    .strip_prefix(EQ_USER_PRESET_PREFIX)?
+                    .parse::<usize>()
+                    .ok()
+            })
+            .max()
+            .unwrap_or(0)
+            + 1,
+    );
+    *next_number = next + 1;
+    let name = format!("{EQ_USER_PRESET_PREFIX}{next}");
+    user.push(EqUserPreset {
+        name: name.clone(),
+        gains: sanitize_gains(gains),
+    });
+    Some(name)
+}
+
+/// Supprime le profil utilisateur correspondant aux
+/// gains courants et renvoie son nom, `None` si le
+/// réglage courant n'est aucun profil enregistré. Les
+/// gains courants eux-mêmes ne changent pas : le son
+/// entendu reste, seul le nom disparaît du parcours.
+pub fn delete_user_preset(
+    user: &mut Vec<EqUserPreset>,
+    gains: [f64; 10],
+) -> Option<String> {
+    let index = user_preset_index(gains, user)?;
+    Some(user.remove(index).name)
+}
+
+/// Sérialisation persistée d'un profil : « nom|gains »,
+/// gains au format de [`serialize_gains`]. Le nom
+/// généré ne contient ni `|` ni retour de ligne.
+pub fn serialize_user_preset(preset: &EqUserPreset) -> String {
+    format!("{}|{}", preset.name, serialize_gains(preset.gains))
+}
+
+/// Relecture défensive d'un profil persisté : nom au
+/// format généré exact (« Mon réglage N », N ≥ 1) et
+/// 10 gains relus par [`parse_gains`]. Tout le reste
+/// refuse la ligne entière, jamais un profil deviné.
+pub fn parse_user_preset(text: &str) -> Option<EqUserPreset> {
+    let (name, gains) = text.trim().split_once('|')?;
+    let number: usize = name
+        .strip_prefix(EQ_USER_PRESET_PREFIX)?
+        .parse()
+        .ok()?;
+    if number == 0 || name.len() > 32 {
+        return None;
+    }
+    Some(EqUserPreset {
+        name: name.to_string(),
+        gains: parse_gains(gains)?,
+    })
+}
+
 /// Décale une bande de `steps` pas d'1 dB, borné ±12
 /// sans rebouclage (au bord, le pas est sans effet, la
 /// ligne l'annonce). Renvoie le nouveau gain assaini,
@@ -492,6 +669,94 @@ mod tests {
         ] {
             assert_eq!(parse_gains(bad), None, "{bad:?} accepté");
         }
+    }
+
+
+    #[test]
+    fn profils_utilisateur_cycle_persistance_et_refus() {
+        let mut user: Vec<EqUserPreset> = Vec::new();
+        let custom = EQ_LEGACY_GAINS_DB;
+        // Enregistrement, nom généré, aucun doublon.
+        assert_eq!(
+            save_user_preset(&mut user, custom).as_deref(),
+            Some("Mon réglage 1")
+        );
+        assert_eq!(save_user_preset(&mut user, custom), None);
+        // Un préréglage IINA ne se réenregistre pas.
+        assert_eq!(save_user_preset(&mut user, EQ_PRESETS[1].gains), None);
+        assert_eq!(preset_label_with_user(custom, &user), "Mon réglage 1");
+        // Parcours complet : dernier IINA -> profil -> Plat,
+        // et retour arrière depuis Plat vers le profil.
+        let parole = EQ_PRESETS[21].gains;
+        assert_eq!(cycle_preset_with_user(parole, &user, 1), custom);
+        assert_eq!(
+            cycle_preset_with_user(custom, &user, 1),
+            EQ_PRESETS[0].gains
+        );
+        assert_eq!(
+            cycle_preset_with_user(EQ_PRESETS[0].gains, &user, -1),
+            custom
+        );
+        // Personnalisé non enregistré : reculer vise le
+        // dernier élément du parcours.
+        let mut other = custom;
+        other[0] += 1.0;
+        assert_eq!(preset_label_with_user(other, &user), EQ_CUSTOM_LABEL);
+        assert_eq!(cycle_preset_with_user(other, &user, -1), custom);
+        // Persistance aller-retour et refus entiers.
+        let text = serialize_user_preset(&user[0]);
+        assert_eq!(parse_user_preset(&text), Some(user[0].clone()));
+        for bad in [
+            "Mon réglage 0|0,0,0,0,0,0,0,0,0,0",
+            "Libre|0,0,0,0,0,0,0,0,0,0",
+            "Mon réglage 2|1,2,3",
+            "Mon réglage 2",
+            "Mon réglage x|0,0,0,0,0,0,0,0,0,0",
+        ] {
+            assert_eq!(parse_user_preset(bad), None, "{bad:?} accepté");
+        }
+        // Suppression du profil courant, nom jamais
+        // réattribué dans la même liste après suppression
+        // d'un profil plus ancien.
+        assert_eq!(
+            save_user_preset(&mut user, other).as_deref(),
+            Some("Mon réglage 2")
+        );
+        assert_eq!(
+            delete_user_preset(&mut user, custom).as_deref(),
+            Some("Mon réglage 1")
+        );
+        assert_eq!(delete_user_preset(&mut user, custom), None);
+        let mut third = other;
+        third[1] += 1.0;
+        assert_eq!(
+            save_user_preset(&mut user, third).as_deref(),
+            Some("Mon réglage 3")
+        );
+        // Compteur persistant : supprimer le plus grand
+        // numéro ne le réattribue jamais.
+        let mut counted: Vec<EqUserPreset> = Vec::new();
+        let mut next_number = 0;
+        assert_eq!(
+            save_user_preset_counted(&mut counted, custom, &mut next_number)
+                .as_deref(),
+            Some("Mon réglage 1")
+        );
+        assert_eq!(next_number, 2);
+        delete_user_preset(&mut counted, custom);
+        assert_eq!(
+            save_user_preset_counted(&mut counted, other, &mut next_number)
+                .as_deref(),
+            Some("Mon réglage 2")
+        );
+        // Plafond dur.
+        let mut full: Vec<EqUserPreset> = (0..EQ_USER_PRESETS_MAX)
+            .map(|i| EqUserPreset {
+                name: format!("{EQ_USER_PRESET_PREFIX}{}", i + 1),
+                gains: [i as f64 * 0.5 + 0.25; 10],
+            })
+            .collect();
+        assert_eq!(save_user_preset(&mut full, custom), None);
     }
 
     #[test]

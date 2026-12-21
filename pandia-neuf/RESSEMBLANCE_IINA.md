@@ -1844,3 +1844,14 @@ lecture :
   compté moitié (gains pleins estimés
   sidebars/réglages +2, visuel +1, pondérés).
   Distribuable ≈ 80 %.
+- 21 déc. 2026, profils utilisateur de l'égaliseur
+  en local (enregistrer un réglage personnalisé comme
+  « Mon réglage N » compteur persistant, plafond 12,
+  parcours 22 préréglages IINA puis profils en boucle,
+  suppression du profil courant son inchangé,
+  persistance défensive doublons/corruption écartés ;
+  limite nommée « profils utilisateur » fermée ;
+  renommage libre, confirmation de suppression et
+  preuve écran restent) : recalcul ≈ 86,5, annoncé
+  prudemment **≈ 86 %**, non vu écran compté moitié.
+  Distribuable ≈ 80 %.

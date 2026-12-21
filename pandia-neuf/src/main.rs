@@ -950,14 +950,14 @@ fn panel_row(label: String, accessible_label: String,
 /// `apply_quick_slider`, `quick_slider_value` et le
 /// champ numérique, la réinitialisation devient la
 /// ligne 4 du panneau Audio.
-fn panel_equalizer(gains: [f64; 10]) -> PanelRow {
+fn panel_equalizer(gains: [f64; 10], user: &[pandia_neuf::equalizer::EqUserPreset]) -> PanelRow {
     use pandia_neuf::equalizer as eq;
     let gains = eq::sanitize_gains(gains);
     let mut row = panel_row(
         "Égaliseur".into(),
         "Égaliseur 10 bandes".into(),
         "Curseurs verticaux de 32 hertz à 16 kilohertz, entre moins 12 et plus 12 décibels".into(),
-        eq::preset_label(gains).into(),
+        eq::preset_label_with_user(gains, user).into(),
         8, false, false, false, true);
     row.eq_gains = slint::ModelRc::new(
         slint::VecModel::from(
@@ -2608,7 +2608,8 @@ fn apply_equalizer_gains(
 
 /// Décode une action égaliseur du panneau rapide Audio
 /// (indices des lignes : 2 préréglage, 3 bloc vertical,
-/// 4 réinitialiser ; `delta` = sens du pas, clic de
+/// 4 réinitialiser, 5 enregistrer un profil utilisateur,
+/// 6 supprimer le profil courant ; `delta` = sens du pas, clic de
 /// ligne = +1). Les bandes passent par les rappels
 /// 3+bande de `apply_quick_slider`, jamais par le clic
 /// de la ligne bloc. `None` hors égaliseur.
@@ -2621,10 +2622,11 @@ fn equalizer_panel_action(
     let mut gains = eq::sanitize_gains(prefs.borrow().equalizer_gains);
     match idx {
         2 => {
-            gains = eq::cycle_preset(gains, delta);
+            let user = prefs.borrow().equalizer_user_presets.clone();
+            gains = eq::cycle_preset_with_user(gains, &user, delta);
             let notice = format!(
                 "Égaliseur : {}",
-                eq::preset_label(gains)
+                eq::preset_label_with_user(gains, &user)
             );
             Some((gains, Some(notice)))
         }
@@ -2632,6 +2634,47 @@ fn equalizer_panel_action(
             [0.0; 10],
             Some("Égaliseur réinitialisé à plat".into()),
         )),
+        // Enregistrer le réglage courant comme profil
+        // utilisateur : gains inchangés, la persistance
+        // de l'appelant écrit aussi la liste des profils.
+        5 => {
+            let saved = {
+                let mut pr = prefs.borrow_mut();
+                let mut next = pr.equalizer_user_preset_next;
+                let saved = eq::save_user_preset_counted(
+                    &mut pr.equalizer_user_presets,
+                    gains,
+                    &mut next,
+                );
+                pr.equalizer_user_preset_next = next;
+                saved
+            };
+            let notice = match saved {
+                Some(name) => {
+                    format!("Profil égaliseur enregistré : {name}")
+                }
+                None => "Profil égaliseur déjà enregistré ou limite atteinte"
+                    .to_string(),
+            };
+            Some((gains, Some(notice)))
+        }
+        // Supprimer le profil utilisateur courant : le
+        // son entendu ne change pas, seul le nom sort
+        // du parcours des préréglages.
+        6 => {
+            let deleted = eq::delete_user_preset(
+                &mut prefs.borrow_mut().equalizer_user_presets,
+                gains,
+            );
+            let notice = match deleted {
+                Some(name) => {
+                    format!("Profil égaliseur supprimé : {name}")
+                }
+                None => "Aucun profil utilisateur à supprimer"
+                    .to_string(),
+            };
+            Some((gains, Some(notice)))
+        }
         _ => None,
     }
 }
@@ -11691,6 +11734,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             use pandia_neuf::equalizer as eq;
                             let gains = eq::sanitize_gains(
                                 prefs.borrow().equalizer_gains);
+                            let user_presets = prefs
+                                .borrow()
+                                .equalizer_user_presets
+                                .clone();
+                            let preset_name = eq::preset_label_with_user(
+                                gains, &user_presets);
                             let mut rows = vec![
                             // Délai en curseur glissant
                             // façon IINA (cahier §5, champ
@@ -11711,13 +11760,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             panel_value(format!("Volume : {} %", app.get_volume() as i32),
                                 "Volume", format!("{} %", app.get_volume() as i32), 4),
                             panel_stepper(
-                                format!("Préréglage égaliseur : {}",
-                                    eq::preset_label(gains)),
+                                format!("Préréglage égaliseur : {preset_name}"),
                                 "Préréglage de l'égaliseur".into(),
-                                "22 préréglages façon IINA, boutons moins et plus pour parcourir, clic pour le suivant".into(),
-                                eq::preset_label(gains).into(),
+                                format!(
+                                    "22 préréglages façon IINA et {} profil(s) utilisateur, boutons moins et plus pour parcourir, clic pour le suivant",
+                                    user_presets.len()),
+                                preset_name.clone().into(),
                                 0.0, 0.0, 0.0, 1.0, "", false),
-                            panel_equalizer(gains),
+                            panel_equalizer(gains, &user_presets),
                             ];
                             rows.push(panel_action_enabled(
                                 "Réinitialiser l'égaliseur".into(),
@@ -11728,6 +11778,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     String::new()
                                 },
                                 !eq::is_flat(gains)));
+                            // Profils utilisateur : enregistrer
+                            // seulement un réglage personnalisé
+                            // non déjà nommé, supprimer
+                            // seulement le profil courant.
+                            let is_user = eq::user_preset_index(
+                                gains, &user_presets).is_some();
+                            let can_save = !is_user
+                                && eq::preset_index(gains).is_none()
+                                && user_presets.len()
+                                    < eq::EQ_USER_PRESETS_MAX;
+                            rows.push(panel_action_enabled(
+                                "Enregistrer comme profil".into(),
+                                "Enregistrer le réglage égaliseur comme profil utilisateur".into(),
+                                if can_save {
+                                    "Le réglage courant devient un profil parcouru après les préréglages IINA".into()
+                                } else if is_user {
+                                    "Déjà enregistré comme profil".into()
+                                } else if user_presets.len()
+                                    >= eq::EQ_USER_PRESETS_MAX
+                                {
+                                    "Limite de profils atteinte".into()
+                                } else {
+                                    "Réglez une bande pour créer un profil".into()
+                                },
+                                can_save));
+                            if is_user {
+                                rows.push(panel_action_enabled(
+                                    format!("Supprimer le profil {preset_name}"),
+                                    format!("Supprimer le profil égaliseur {preset_name}"),
+                                    "Le son actuel ne change pas".into(),
+                                    true));
+                            }
                             rows
                         }
                         _ => vec![

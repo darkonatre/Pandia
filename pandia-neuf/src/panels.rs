@@ -4624,7 +4624,7 @@ mod tests {
             "field_mut(field)",
             "quick.borrow_mut().set_sub_pos(pref_num(",
             "if field_id == \"subtitles.position\"",
-            "panel_stepper(\"Secondaire\".into()",
+            "if lang_en { \"Secondary\" } else { \"Secondaire\" }",
             "Secondaire : réinitialiser (haut)",
             "\"subtitles.secondary_position\"",
         ] {

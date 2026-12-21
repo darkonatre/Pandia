@@ -1027,16 +1027,158 @@ fn panel_stepper_precise(label: String, accessible_label: String,
 }
 
 /// Ligne interrupteur du panneau Layout : libellé
-/// visuel « Nom : activé/coupé », Narrator entend le
-/// nom, la description et l'état coché séparément.
-fn panel_toggle(label: &str, description: &str, on: bool)
-    -> PanelRow {
+/// visuel « Nom : activé/coupé » (« Name: on/off » en
+/// anglais), Narrator entend le nom, la description et
+/// l'état coché séparément.
+fn panel_toggle(label: &str, description: &str, on: bool,
+                lang_en: bool) -> PanelRow {
+    let state = match (on, lang_en) {
+        (true, true) => "on",
+        (false, true) => "off",
+        (true, false) => "activé",
+        (false, false) => "coupé",
+    };
     panel_row(
-        format!("{label} : {}", if on { "activé" } else { "coupé" }),
+        if lang_en {
+            format!("{label}: {state}")
+        } else {
+            format!("{label} : {state}")
+        },
         label.to_string(),
         description.to_string(),
-        if on { "activé".into() } else { "coupé".into() },
+        state.into(),
         2, true, on, false, true)
+}
+
+/// Valeur du thème du panneau rapide : Système/Clair/
+/// Sombre en français (source `theme::theme_label`),
+/// System/Light/Dark en anglais, même choix persisté.
+fn quick_theme_label(choice: usize, lang_en: bool)
+    -> &'static str {
+    if lang_en {
+        match choice { 1 => "Light", 2 => "Dark", _ => "System" }
+    } else {
+        pandia_neuf::theme::theme_label(choice)
+    }
+}
+
+/// Refus d'ajustement fenêtre-vidéo du panneau rapide :
+/// même ordre de raisons que `layout::fit_refusal`
+/// (source française), texte anglais quand l'interface
+/// est en anglais, `None` si l'action peut partir.
+fn quick_fit_refusal(ctx: pandia_neuf::layout::FitContext,
+                     lang_en: bool) -> Option<&'static str> {
+    if !lang_en {
+        return pandia_neuf::layout::fit_refusal(ctx);
+    }
+    if ctx.music {
+        Some("Fit window to video: size locked in music mode")
+    } else if ctx.mini {
+        Some("Fit window to video: size locked in mini player")
+    } else if ctx.fullscreen {
+        Some("Fit window to video: exit full screen first")
+    } else if !ctx.has_media || ctx.audio_only || !ctx.has_video {
+        Some("Fit window to video: only with a video playing")
+    } else {
+        None
+    }
+}
+
+/// Format d'image du panneau rapide : seuls
+/// « Automatique » et la virgule de « 2,35:1 » changent
+/// en anglais, les ratios chiffrés sont identiques.
+fn quick_aspect_label(label: &'static str, lang_en: bool)
+    -> &'static str {
+    match (label, lang_en) {
+        ("Automatique", true) => "Automatic",
+        ("2,35:1", true) => "2.35:1",
+        _ => label,
+    }
+}
+
+/// Notices après clic des lignes Layout du panneau
+/// rapide : même action et même persistance, seul le
+/// texte suit la langue de l'interface ; français
+/// inchangé quand `lang_en` est faux.
+fn quick_theme_notice(choice: usize, lang_en: bool)
+    -> String {
+    if lang_en {
+        format!("Theme: {}",
+                quick_theme_label(choice, true))
+    } else {
+        format!("Thème : {}",
+                quick_theme_label(choice, false))
+    }
+}
+
+fn quick_fit_success_notice(w: i32, h: i32,
+                            lang_en: bool) -> String {
+    if lang_en {
+        format!("Window fitted to video: {w}×{h}")
+    } else {
+        format!("Fenêtre ajustée à la vidéo : {w}×{h}")
+    }
+}
+
+/// Traduction bornée des refus connus de
+/// `fit_window_to_video` (ceux de `layout::fit_refusal`,
+/// mêmes textes anglais que `quick_fit_refusal`, plus
+/// les dimensions inconnues) : le menu Vidéo garde le
+/// français d'origine, un refus inconnu passe tel quel.
+fn quick_fit_refusal_notice<'a>(refusal: &'a str,
+                                lang_en: bool) -> &'a str {
+    if !lang_en {
+        return refusal;
+    }
+    match refusal {
+        "Ajuster la fenêtre à la vidéo : taille verrouillée en mode musique" =>
+            "Fit window to video: size locked in music mode",
+        "Ajuster la fenêtre à la vidéo : taille verrouillée en mini-lecteur" =>
+            "Fit window to video: size locked in mini player",
+        "Ajuster la fenêtre à la vidéo : sortir du plein écran d'abord" =>
+            "Fit window to video: exit full screen first",
+        "Ajuster la fenêtre à la vidéo : seulement avec une vidéo en cours" =>
+            "Fit window to video: only with a video playing",
+        "Ajuster la fenêtre à la vidéo : dimensions de la vidéo inconnues pour le moment" =>
+            "Fit window to video: video dimensions unknown for now",
+        _ => refusal,
+    }
+}
+
+fn quick_controls_notice(position: i32, lang_en: bool)
+    -> String {
+    if lang_en {
+        format!("Controls position: {}", match position {
+            1 => "docked at the bottom",
+            2 => "docked at the top",
+            _ => "floating",
+        })
+    } else {
+        format!("Position des contrôles : {}",
+                match position {
+                    1 => "dockée en bas",
+                    2 => "dockée en haut",
+                    _ => "flottante",
+                })
+    }
+}
+
+fn quick_sidebar_notice(settings: bool, left: bool,
+                        lang_en: bool) -> String {
+    match (settings, lang_en) {
+        (true, true) => format!(
+            "Settings sidebar: {}",
+            if left { "left" } else { "right" }),
+        (false, true) => format!(
+            "Playlist/Chapters sidebar: {}",
+            if left { "left" } else { "right" }),
+        (true, false) => format!(
+            "Sidebar Réglages : {}",
+            if left { "gauche" } else { "droite" }),
+        (false, false) => format!(
+            "Sidebar Playlist/Chapitres : {}",
+            if left { "gauche" } else { "droite" }),
+    }
 }
 
 fn panel_action(label: String, accessible_label: String,
@@ -11581,6 +11723,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 2 => {
                     let q = quick.borrow();
+                    let lang_en = app.get_lang_en();
                     let animations = app.get_animations_enabled();
                     // Panneau Layout IINA (cahier §5) :
                     // compact, bord-à-bord et ajustement
@@ -11594,57 +11737,121 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.get_music_mode(), app.get_mini_mode(),
                     );
                     let fit_refusal =
-                        pandia_neuf::layout::fit_refusal(fit_ctx);
+                        quick_fit_refusal(fit_ctx, lang_en);
+                    let theme_value = quick_theme_label(
+                        pref_choice(&prefs.borrow(),
+                            "interface.theme"), lang_en);
+                    let aspect_value = quick_aspect_label(
+                        q.aspect_ratio.label(), lang_en);
                     let items = match tab {
                         0 => vec![
                             panel_row(
-                                format!("Thème : {} (bleu Pandia)",
-                                    pandia_neuf::theme::theme_label(
-                                        pref_choice(&prefs.borrow(),"interface.theme"))),
-                                "Thème".into(),
-                                "Système suit Windows, Clair et Sombre sont forcés ; clic pour changer".into(),
-                                pandia_neuf::theme::theme_label(
-                                    pref_choice(&prefs.borrow(),"interface.theme")).into(),
+                                if lang_en {
+                                    format!("Theme: {theme_value} (Pandia blue)")
+                                } else {
+                                    format!("Thème : {theme_value} (bleu Pandia)")
+                                },
+                                if lang_en { "Theme" } else { "Thème" }.into(),
+                                if lang_en {
+                                    "System follows Windows, Light and Dark are forced; click to change"
+                                } else {
+                                    "Système suit Windows, Clair et Sombre sont forcés ; clic pour changer"
+                                }.into(),
+                                theme_value.into(),
                                 3, false, false, false, true),
                             panel_row(
-                                format!("Interface compacte : {}", if compact {"activée"} else {"coupée"}),
-                                "Interface compacte".into(),
-                                "Resserre panneaux, barre de contrôle et menus".into(),
-                                if compact { "activée".into() } else { "coupée".into() },
+                                if lang_en {
+                                    format!("Compact interface: {}",
+                                        if compact { "on" } else { "off" })
+                                } else {
+                                    format!("Interface compacte : {}",
+                                        if compact { "activée" } else { "coupée" })
+                                },
+                                if lang_en { "Compact interface" } else { "Interface compacte" }.into(),
+                                if lang_en {
+                                    "Tightens panels, the control bar and menus"
+                                } else {
+                                    "Resserre panneaux, barre de contrôle et menus"
+                                }.into(),
+                                match (compact, lang_en) {
+                                    (true, true) => "on",
+                                    (false, true) => "off",
+                                    (true, false) => "activée",
+                                    (false, false) => "coupée",
+                                }.into(),
                                 2, true, compact, false, true),
                             panel_row(
-                                format!("Vidéo bord à bord : {}", if edge {"activée"} else {"coupée"}),
-                                "Vidéo bord à bord".into(),
-                                if edge {
-                                    "La vidéo passe sous le panneau latéral ouvert".into()
+                                if lang_en {
+                                    format!("Edge-to-edge video: {}",
+                                        if edge { "on" } else { "off" })
                                 } else {
-                                    "La vidéo reste contenue hors du panneau latéral ouvert".into()
+                                    format!("Vidéo bord à bord : {}",
+                                        if edge { "activée" } else { "coupée" })
                                 },
-                                if edge { "activée".into() } else { "coupée".into() },
+                                if lang_en { "Edge-to-edge video" } else { "Vidéo bord à bord" }.into(),
+                                match (edge, lang_en) {
+                                    (true, true) =>
+                                        "The video extends under the open sidebar",
+                                    (false, true) =>
+                                        "The video stays contained outside the open sidebar",
+                                    (true, false) =>
+                                        "La vidéo passe sous le panneau latéral ouvert",
+                                    (false, false) =>
+                                        "La vidéo reste contenue hors du panneau latéral ouvert",
+                                }.into(),
+                                match (edge, lang_en) {
+                                    (true, true) => "on",
+                                    (false, true) => "off",
+                                    (true, false) => "activée",
+                                    (false, false) => "coupée",
+                                }.into(),
                                 2, true, edge, false, true),
                             panel_toggle(
-                                "Verre des contrôles",
-                                "Barre flottante translucide teintée par la vidéo ; coupé, fond opaque uni",
-                                app.get_glass_osc()),
+                                if lang_en { "Controls glass" } else { "Verre des contrôles" },
+                                if lang_en {
+                                    "Translucent floating bar tinted by the video; off, solid opaque background"
+                                } else {
+                                    "Barre flottante translucide teintée par la vidéo ; coupé, fond opaque uni"
+                                },
+                                app.get_glass_osc(), lang_en),
                             panel_toggle(
-                                "Verre des messages",
-                                "Messages à l'écran translucides teintés par la vidéo ; coupé, fond opaque uni",
-                                app.get_glass_osd()),
+                                if lang_en { "Messages glass" } else { "Verre des messages" },
+                                if lang_en {
+                                    "Translucent on-screen messages tinted by the video; off, solid opaque background"
+                                } else {
+                                    "Messages à l'écran translucides teintés par la vidéo ; coupé, fond opaque uni"
+                                },
+                                app.get_glass_osd(), lang_en),
                             panel_toggle(
-                                "Verre du panneau latéral",
-                                "Panneau latéral translucide teinté par la vidéo ; coupé, fond opaque uni",
-                                app.get_glass_sidebar()),
+                                if lang_en { "Sidebar glass" } else { "Verre du panneau latéral" },
+                                if lang_en {
+                                    "Translucent sidebar tinted by the video; off, solid opaque background"
+                                } else {
+                                    "Panneau latéral translucide teinté par la vidéo ; coupé, fond opaque uni"
+                                },
+                                app.get_glass_sidebar(), lang_en),
                             panel_row(
                                 match fit_dims {
                                     Some((w, h)) if fit_refusal.is_none() =>
-                                        format!("Ajuster la fenêtre à la vidéo ({w}×{h})"),
-                                    _ => "Ajuster la fenêtre à la vidéo".into(),
+                                        if lang_en {
+                                            format!("Fit window to video ({w}×{h})")
+                                        } else {
+                                            format!("Ajuster la fenêtre à la vidéo ({w}×{h})")
+                                        },
+                                    _ => if lang_en {
+                                        "Fit window to video".into()
+                                    } else {
+                                        "Ajuster la fenêtre à la vidéo".into()
+                                    },
                                 },
-                                "Ajuster la fenêtre à la vidéo".into(),
+                                if lang_en { "Fit window to video" } else { "Ajuster la fenêtre à la vidéo" }.into(),
                                 match (fit_refusal, fit_dims) {
                                     (Some(refusal), _) => refusal.into(),
-                                    (None, Some((w, h))) => format!(
-                                        "Taille native de la vidéo, {w} par {h}, bornée à l'écran"),
+                                    (None, Some((w, h))) => if lang_en {
+                                        format!("Native video size, {w} by {h}, bounded to the screen")
+                                    } else {
+                                        format!("Taille native de la vidéo, {w} par {h}, bornée à l'écran")
+                                    },
                                     (None, None) => String::new(),
                                 },
                                 match fit_dims {
@@ -11653,101 +11860,180 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 },
                                 0, false, false, false, fit_refusal.is_none()),
                             panel_toggle(
-                                "Verrouiller l'aspect de la fenêtre",
-                                "La fenêtre garde la forme du film quand on la redimensionne ; vidéo en cours seulement",
-                                aspect_lock_refresh.get().is_enabled()),
+                                if lang_en { "Lock window aspect ratio" } else { "Verrouiller l'aspect de la fenêtre" },
+                                if lang_en {
+                                    "The window keeps the film's shape when resized; only while a video is playing"
+                                } else {
+                                    "La fenêtre garde la forme du film quand on la redimensionne ; vidéo en cours seulement"
+                                },
+                                aspect_lock_refresh.get().is_enabled(), lang_en),
                             panel_row(
-                                format!("Animations : {}", if animations {"activées"} else {"coupées"}),
+                                if lang_en {
+                                    format!("Animations: {}",
+                                        if animations { "on" } else { "off" })
+                                } else {
+                                    format!("Animations : {}",
+                                        if animations { "activées" } else { "coupées" })
+                                },
                                 "Animations".into(), String::new(),
-                                if animations { "activées".into() } else { "coupées".into() },
+                                match (animations, lang_en) {
+                                    (true, true) => "on",
+                                    (false, true) => "off",
+                                    (true, false) => "activées",
+                                    (false, false) => "coupées",
+                                }.into(),
                                 2, true, animations, false, true),
                             panel_value(
-                                format!("Barre : {}", match app.get_osc_position() {
-                                    1 => "dockée en bas",
-                                    2 => "dockée en haut",
-                                    _ => "flottante",
-                                }),
-                                "Position des contrôles",
-                                format!("{} — clic pour changer",
-                                    match app.get_osc_position() {
+                                if lang_en {
+                                    format!("Bar: {}", match app.get_osc_position() {
+                                        1 => "docked at the bottom",
+                                        2 => "docked at the top",
+                                        _ => "floating",
+                                    })
+                                } else {
+                                    format!("Barre : {}", match app.get_osc_position() {
                                         1 => "dockée en bas",
                                         2 => "dockée en haut",
                                         _ => "flottante",
-                                    }), 3),
+                                    })
+                                },
+                                if lang_en { "Controls position" } else { "Position des contrôles" },
+                                if lang_en {
+                                    format!("{} — click to change",
+                                        match app.get_osc_position() {
+                                            1 => "docked at the bottom",
+                                            2 => "docked at the top",
+                                            _ => "floating",
+                                        })
+                                } else {
+                                    format!("{} — clic pour changer",
+                                        match app.get_osc_position() {
+                                            1 => "dockée en bas",
+                                            2 => "dockée en haut",
+                                            _ => "flottante",
+                                        })
+                                }, 3),
                             // Positions par famille (Layout
                             // IINA §5) : Réglages et Playlist/
                             // Chapitres chacun leur côté, clic
                             // bascule la famille visée seule.
                             panel_value(
-                                format!("Sidebar Réglages : {} {}",
-                                    if app.get_sidebar_settings_left() { "gauche" } else { "droite" },
-                                    app.get_sidebar_w() as i32),
-                                "Sidebar Réglages",
-                                format!("{}, {} pixels — clic pour changer de côté",
-                                    if app.get_sidebar_settings_left() { "gauche" } else { "droite" },
-                                    app.get_sidebar_w() as i32), 4),
+                                if lang_en {
+                                    format!("Settings sidebar: {} {}",
+                                        if app.get_sidebar_settings_left() { "left" } else { "right" },
+                                        app.get_sidebar_w() as i32)
+                                } else {
+                                    format!("Sidebar Réglages : {} {}",
+                                        if app.get_sidebar_settings_left() { "gauche" } else { "droite" },
+                                        app.get_sidebar_w() as i32)
+                                },
+                                if lang_en { "Settings sidebar" } else { "Sidebar Réglages" },
+                                if lang_en {
+                                    format!("{}, {} pixels — click to switch sides",
+                                        if app.get_sidebar_settings_left() { "left" } else { "right" },
+                                        app.get_sidebar_w() as i32)
+                                } else {
+                                    format!("{}, {} pixels — clic pour changer de côté",
+                                        if app.get_sidebar_settings_left() { "gauche" } else { "droite" },
+                                        app.get_sidebar_w() as i32)
+                                }, 4),
                             panel_value(
-                                format!("Sidebar Playlist : {} {}",
-                                    if app.get_sidebar_playlist_left() { "gauche" } else { "droite" },
-                                    app.get_sidebar_playlist_w() as i32),
-                                "Sidebar Playlist/Chapitres",
-                                format!("{}, {} pixels — clic pour changer de côté",
-                                    if app.get_sidebar_playlist_left() { "gauche" } else { "droite" },
-                                    app.get_sidebar_playlist_w() as i32), 4),
+                                if lang_en {
+                                    format!("Playlist sidebar: {} {}",
+                                        if app.get_sidebar_playlist_left() { "left" } else { "right" },
+                                        app.get_sidebar_playlist_w() as i32)
+                                } else {
+                                    format!("Sidebar Playlist : {} {}",
+                                        if app.get_sidebar_playlist_left() { "gauche" } else { "droite" },
+                                        app.get_sidebar_playlist_w() as i32)
+                                },
+                                if lang_en { "Playlist/Chapters sidebar" } else { "Sidebar Playlist/Chapitres" },
+                                if lang_en {
+                                    format!("{}, {} pixels — click to switch sides",
+                                        if app.get_sidebar_playlist_left() { "left" } else { "right" },
+                                        app.get_sidebar_playlist_w() as i32)
+                                } else {
+                                    format!("{}, {} pixels — clic pour changer de côté",
+                                        if app.get_sidebar_playlist_left() { "gauche" } else { "droite" },
+                                        app.get_sidebar_playlist_w() as i32)
+                                }, 4),
                         ],
                         1 => vec![
-                            panel_value(format!("Format d'image : {}", q.aspect_ratio.label()),
-                                "Format d'image", q.aspect_ratio.label().to_string(), 3),
-                            panel_value(format!("Rotation : {}°", q.rotation.degrees()),
-                                "Rotation", format!("{} degrés", q.rotation.degrees()), 3),
-                            panel_value(format!("Vitesse : {}×", q.speed()),
-                                "Vitesse", format!("{}×", q.speed()), 4),
+                            panel_value(
+                                if lang_en {
+                                    format!("Aspect ratio: {aspect_value}")
+                                } else {
+                                    format!("Format d'image : {aspect_value}")
+                                },
+                                if lang_en { "Aspect ratio" } else { "Format d'image" },
+                                aspect_value.to_string(), 3),
+                            panel_value(
+                                if lang_en {
+                                    format!("Rotation: {}°", q.rotation.degrees())
+                                } else {
+                                    format!("Rotation : {}°", q.rotation.degrees())
+                                },
+                                "Rotation",
+                                if lang_en {
+                                    format!("{} degrees", q.rotation.degrees())
+                                } else {
+                                    format!("{} degrés", q.rotation.degrees())
+                                }, 3),
+                            panel_value(
+                                if lang_en {
+                                    format!("Speed: {}×", q.speed())
+                                } else {
+                                    format!("Vitesse : {}×", q.speed())
+                                },
+                                if lang_en { "Speed" } else { "Vitesse" },
+                                format!("{}×", q.speed()), 4),
                             // Ajustements d'image en curseurs
                             // glissants façon IINA (indices
                             // 3..7, -100..100, pas Narrator 10,
                             // glisser au point près).
-                            panel_stepper("Luminosité".into(),
-                                "Luminosité".into(),
-                                "Entre moins 100 et plus 100, curseur glissant, clic pour augmenter de 10".into(),
+                            panel_stepper(if lang_en { "Brightness" } else { "Luminosité" }.into(),
+                                if lang_en { "Brightness" } else { "Luminosité" }.into(),
+                                if lang_en { "Between minus 100 and plus 100, slider, click to increase by 10" } else { "Entre moins 100 et plus 100, curseur glissant, clic pour augmenter de 10" }.into(),
                                 format!("{}", q.brightness()),
                                 q.brightness() as f64,
                                 pandia_neuf::panels::ADJUSTMENT_MIN as f64,
                                 pandia_neuf::panels::ADJUSTMENT_MAX as f64,
                                 10.0, "", true),
-                            panel_stepper("Contraste".into(),
-                                "Contraste".into(),
-                                "Entre moins 100 et plus 100, curseur glissant, clic pour augmenter de 10".into(),
+                            panel_stepper(if lang_en { "Contrast" } else { "Contraste" }.into(),
+                                if lang_en { "Contrast" } else { "Contraste" }.into(),
+                                if lang_en { "Between minus 100 and plus 100, slider, click to increase by 10" } else { "Entre moins 100 et plus 100, curseur glissant, clic pour augmenter de 10" }.into(),
                                 format!("{}", q.contrast()),
                                 q.contrast() as f64,
                                 pandia_neuf::panels::ADJUSTMENT_MIN as f64,
                                 pandia_neuf::panels::ADJUSTMENT_MAX as f64,
                                 10.0, "", true),
-                            panel_stepper("Saturation".into(),
-                                "Saturation".into(),
-                                "Entre moins 100 et plus 100, curseur glissant, clic pour augmenter de 10".into(),
+                            panel_stepper(if lang_en { "Saturation" } else { "Saturation" }.into(),
+                                if lang_en { "Saturation" } else { "Saturation" }.into(),
+                                if lang_en { "Between minus 100 and plus 100, slider, click to increase by 10" } else { "Entre moins 100 et plus 100, curseur glissant, clic pour augmenter de 10" }.into(),
                                 format!("{}", q.saturation()),
                                 q.saturation() as f64,
                                 pandia_neuf::panels::ADJUSTMENT_MIN as f64,
                                 pandia_neuf::panels::ADJUSTMENT_MAX as f64,
                                 10.0, "", true),
-                            panel_stepper("Gamma".into(),
-                                "Gamma".into(),
-                                "Entre moins 100 et plus 100, curseur glissant, clic pour augmenter de 10".into(),
+                            panel_stepper(if lang_en { "Gamma" } else { "Gamma" }.into(),
+                                if lang_en { "Gamma" } else { "Gamma" }.into(),
+                                if lang_en { "Between minus 100 and plus 100, slider, click to increase by 10" } else { "Entre moins 100 et plus 100, curseur glissant, clic pour augmenter de 10" }.into(),
                                 format!("{}", q.gamma()),
                                 q.gamma() as f64,
                                 pandia_neuf::panels::ADJUSTMENT_MIN as f64,
                                 pandia_neuf::panels::ADJUSTMENT_MAX as f64,
                                 10.0, "", true),
-                            panel_stepper("Teinte".into(),
-                                "Teinte".into(),
-                                "Entre moins 100 et plus 100, curseur glissant, clic pour augmenter de 10".into(),
+                            panel_stepper(if lang_en { "Hue" } else { "Teinte" }.into(),
+                                if lang_en { "Hue" } else { "Teinte" }.into(),
+                                if lang_en { "Between minus 100 and plus 100, slider, click to increase by 10" } else { "Entre moins 100 et plus 100, curseur glissant, clic pour augmenter de 10" }.into(),
                                 format!("{}", q.hue()),
                                 q.hue() as f64,
                                 pandia_neuf::panels::ADJUSTMENT_MIN as f64,
                                 pandia_neuf::panels::ADJUSTMENT_MAX as f64,
                                 10.0, "", true),
-                            panel_action("Réinitialiser l'image".into(),
-                                "Réinitialiser l'image".into(),
+                            panel_action(
+                                if lang_en { "Reset image" } else { "Réinitialiser l'image" }.into(),
+                                if lang_en { "Reset image" } else { "Réinitialiser l'image" }.into(),
                                 String::new(), String::new()),
                         ],
                         2 => {
@@ -11876,18 +12162,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // doublon. Indices : 0 taille,
                             // 1 délai, 2 position, 3 reset,
                             // 4 secondaire, 5 reset.
-                            panel_stepper("Taille".into(),
-                                "Taille des sous-titres".into(),
-                                "Entre 50 et 200 pour cent, curseur glissant au pour cent près, clic pour augmenter de 10 pour cent".into(),
+                            panel_stepper(
+                                if lang_en { "Size" } else { "Taille" }.into(),
+                                if lang_en { "Subtitle size" } else { "Taille des sous-titres" }.into(),
+                                if lang_en {
+                                    "Between 50 and 200 percent, slider to the nearest percent, click to increase by 10 percent"
+                                } else {
+                                    "Entre 50 et 200 pour cent, curseur glissant au pour cent près, clic pour augmenter de 10 pour cent"
+                                }.into(),
                                 format!("{} %", (q.sub_scale()*100.0).round() as i32),
                                 q.sub_scale() * 100.0,
                                 pandia_neuf::panels::SUB_SCALE_MIN_PERCENT,
                                 pandia_neuf::panels::SUB_SCALE_MAX_PERCENT,
                                 pandia_neuf::panels::SUB_SCALE_NARRATOR_STEP_PERCENT,
                                 " %", false),
-                            panel_stepper_precise("Délai".into(),
-                                "Délai des sous-titres".into(),
-                                "Entre moins 10 et plus 10 secondes, curseur glissant au dixième de seconde, clic pour augmenter de 0,1 seconde".into(),
+                            panel_stepper_precise(
+                                if lang_en { "Delay" } else { "Délai" }.into(),
+                                if lang_en { "Subtitle delay" } else { "Délai des sous-titres" }.into(),
+                                if lang_en {
+                                    "Between minus 10 and plus 10 seconds, slider in tenths of a second, click to increase by 0.1 second"
+                                } else {
+                                    "Entre moins 10 et plus 10 secondes, curseur glissant au dixième de seconde, clic pour augmenter de 0,1 seconde"
+                                }.into(),
                                 pandia_neuf::panels::format_delay_secs(q.sub_delay_secs()),
                                 q.sub_delay_secs(),
                                 pandia_neuf::panels::DELAY_MIN_SECS,
@@ -11906,18 +12202,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // cent près), réinitialisations
                             // gardées en actions séparées.
                             panel_stepper("Position".into(),
-                                "Position verticale des sous-titres".into(),
-                                "0 en haut de l'image, 100 en bas, curseur glissant au pour cent près, clic pour descendre de 5 pour cent".into(),
+                                if lang_en { "Subtitle vertical position" } else { "Position verticale des sous-titres" }.into(),
+                                if lang_en {
+                                    "0 at the top of the frame, 100 at the bottom, slider to the nearest percent, click to move down by 5 percent"
+                                } else {
+                                    "0 en haut de l'image, 100 en bas, curseur glissant au pour cent près, clic pour descendre de 5 pour cent"
+                                }.into(),
                                 format!("{} %", q.sub_pos() as i32),
                                 q.sub_pos(),
                                 pandia_neuf::panels::SUB_POS_MIN,
                                 pandia_neuf::panels::SUB_POS_MAX,
                                 pandia_neuf::panels::SUB_POS_STEP,
                                 " %", false),
-                            panel_action_enabled("Position : réinitialiser (bas)".into(),
-                                "Remettre les sous-titres en bas de l'image".into(),
+                            panel_action_enabled(
+                                if lang_en { "Position: reset (bottom)" } else { "Position : réinitialiser (bas)" }.into(),
+                                if lang_en { "Move subtitles to the bottom of the frame" } else { "Remettre les sous-titres en bas de l'image" }.into(),
                                 if q.sub_pos() != pandia_neuf::panels::SUB_POS_DEFAULT {
                                     String::new()
+                                } else if lang_en {
+                                    "Already at the bottom of the frame".into()
                                 } else {
                                     "Déjà en bas de l'image".into()
                                 },
@@ -11925,26 +12228,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // Secondaire façon IINA/mpv :
                             // haut par défaut, même curseur,
                             // même persistance partagée.
-                            panel_stepper("Secondaire".into(),
-                                "Position verticale du sous-titre secondaire".into(),
-                                "0 en haut de l'image, 100 en bas, curseur glissant au pour cent près, clic pour descendre de 5 pour cent".into(),
+                            panel_stepper(
+                                if lang_en { "Secondary" } else { "Secondaire" }.into(),
+                                if lang_en { "Secondary subtitle vertical position" } else { "Position verticale du sous-titre secondaire" }.into(),
+                                if lang_en {
+                                    "0 at the top of the frame, 100 at the bottom, slider to the nearest percent, click to move down by 5 percent"
+                                } else {
+                                    "0 en haut de l'image, 100 en bas, curseur glissant au pour cent près, clic pour descendre de 5 pour cent"
+                                }.into(),
                                 format!("{} %", q.secondary_sub_pos() as i32),
                                 q.secondary_sub_pos(),
                                 pandia_neuf::panels::SUB_POS_MIN,
                                 pandia_neuf::panels::SUB_POS_MAX,
                                 pandia_neuf::panels::SUB_POS_STEP,
                                 " %", false),
-                            panel_action_enabled("Secondaire : réinitialiser (haut)".into(),
-                                "Remettre le sous-titre secondaire en haut de l'image".into(),
+                            panel_action_enabled(
+                                if lang_en { "Secondary: reset (top)" } else { "Secondaire : réinitialiser (haut)" }.into(),
+                                if lang_en { "Move the secondary subtitle to the top of the frame" } else { "Remettre le sous-titre secondaire en haut de l'image" }.into(),
                                 if q.secondary_sub_pos() != pandia_neuf::panels::SECONDARY_SUB_POS_DEFAULT {
                                     String::new()
+                                } else if lang_en {
+                                    "Already at the top of the frame".into()
                                 } else {
                                     "Déjà en haut de l'image".into()
                                 },
                                 q.secondary_sub_pos() != pandia_neuf::panels::SECONDARY_SUB_POS_DEFAULT),
                         ],
                     };
-                    ("Réglages rapides", vec!["Mise en page".into(),"Vidéo".into(),"Audio".into(),"Sous-titres".into()], items)
+                    (if lang_en { "Quick Settings" } else { "Réglages rapides" },
+                     if lang_en {
+                         vec!["Layout".into(), "Video".into(),
+                              "Audio".into(), "Subtitles".into()]
+                     } else {
+                         vec!["Mise en page".into(), "Vidéo".into(),
+                              "Audio".into(), "Sous-titres".into()]
+                     }, items)
                 }
                         3 => ("Historique", vec![],
                               history_panel_items.clone()),
@@ -15043,8 +15361,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(f)=prefs.borrow_mut().field_mut("interface.theme") { f.set_choice(v); }
                             save_prefs(&prefs);
                             apply_preferences(&app,&prefs,&player_apply,&osc_delay_ms,&shortcuts);
-                            app.set_notice(format!("Thème : {}",
-                                pandia_neuf::theme::theme_label(v)).into()); }
+                            app.set_notice(quick_theme_notice(
+                                v, app.get_lang_en()).into()); }
                             1 => { let v=!app.get_compact_interface();
                             if let Some(f)=prefs.borrow_mut().field_mut("interface.compact_interface") { f.set_bool(v); }
                             save_prefs(&prefs);
@@ -15076,10 +15394,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 music_panel.borrow().is_active(),
                                 music_panel.borrow().is_mini(),
                             ) {
-                                Ok((w, h)) => app.set_notice(format!(
-                                    "Fenêtre ajustée à la vidéo : {}×{}",
-                                    w.round() as i32, h.round() as i32).into()),
-                                Err(refusal) => app.set_notice(refusal.into()),
+                                Ok((w, h)) => app.set_notice(
+                                    quick_fit_success_notice(
+                                        w.round() as i32,
+                                        h.round() as i32,
+                                        app.get_lang_en()).into()),
+                                Err(refusal) => app.set_notice(
+                                    quick_fit_refusal_notice(
+                                        refusal,
+                                        app.get_lang_en()).into()),
                             } }
                             7 => {
                             // Même chemin que le menu Vidéo
@@ -15097,11 +15420,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(f)=prefs.borrow_mut().field_mut("interface.osc_position") { f.set_choice(v as usize); }
                             save_prefs(&prefs);
                             apply_preferences(&app,&prefs,&player_apply,&osc_delay_ms,&shortcuts);
-                            app.set_notice(format!("Position des contrôles : {}", match v {
-                                1 => "dockée en bas",
-                                2 => "dockée en haut",
-                                _ => "flottante",
-                            }).into()); }
+                            app.set_notice(quick_controls_notice(
+                                v, app.get_lang_en()).into()); }
                             // 10/11 : positions par famille
                             // (Layout IINA), deux sidebars
                             // simultanées : basculer une
@@ -15114,7 +15434,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             app.set_sidebar_settings_left(v);
                             if let Some(f)=prefs.borrow_mut().field_mut(pandia_neuf::layout::sidebar_pref_id(pandia_neuf::layout::SidebarKind::Settings)) { f.set_choice(if v {1} else {0}); }
                             save_prefs(&prefs);
-                            app.set_notice(format!("Sidebar Réglages : {}", if v { "gauche" } else { "droite" }).into()); }
+                            app.set_notice(quick_sidebar_notice(
+                                true, v, app.get_lang_en()).into()); }
                             11 => { let v=!app.get_sidebar_playlist_left();
                             app.set_playlist_side_switch(true);
                             app.set_sidebar_playlist_left(v);
@@ -15123,7 +15444,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // Notice du nouveau côté, lue
                             // aussi par Narrator (OSD live),
                             // playlist ouverte ou non.
-                            app.set_notice(format!("Sidebar Playlist/Chapitres : {}", if v { "gauche" } else { "droite" }).into()); }
+                            app.set_notice(quick_sidebar_notice(
+                                false, v, app.get_lang_en()).into()); }
                             _ => {} } }
                 (2, 1) => { let mut q=quick.borrow_mut();
                             match idx { 0=>{ let all=pandia_neuf::panels::AspectRatio::ALL; let i=all.iter().position(|a| *a==q.aspect_ratio).unwrap_or(0); q.aspect_ratio=all[(i+1)%all.len()]; } 1=>{ q.rotation=q.rotation.cycle(); }
@@ -20427,6 +20749,248 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panneau_rapide_anglais_layout_video_sous_titres() {
+        // Aides pures : valeurs textuelles EN/FR du
+        // panneau rapide (thème, format, refus), français
+        // inchangé quand lang_en est faux.
+        assert_eq!(quick_theme_label(0, true), "System");
+        assert_eq!(quick_theme_label(1, true), "Light");
+        assert_eq!(quick_theme_label(2, true), "Dark");
+        assert_eq!(quick_theme_label(99, true), "System");
+        assert_eq!(quick_theme_label(0, false), "Système");
+        assert_eq!(quick_theme_label(1, false), "Clair");
+        assert_eq!(quick_theme_label(2, false), "Sombre");
+        assert_eq!(quick_aspect_label("Automatique", true),
+                   "Automatic");
+        assert_eq!(quick_aspect_label("2,35:1", true), "2.35:1");
+        assert_eq!(quick_aspect_label("16:9", true), "16:9");
+        assert_eq!(quick_aspect_label("Automatique", false),
+                   "Automatique");
+        assert_eq!(quick_aspect_label("2,35:1", false), "2,35:1");
+        use pandia_neuf::layout::FitContext;
+        let ok = FitContext { has_media: true, has_video: true,
+                              ..Default::default() };
+        assert_eq!(quick_fit_refusal(ok, true), None);
+        assert_eq!(quick_fit_refusal(ok, false), None);
+        for (ctx, en) in [
+            (FitContext { music: true, ..ok },
+             "Fit window to video: size locked in music mode"),
+            (FitContext { mini: true, ..ok },
+             "Fit window to video: size locked in mini player"),
+            (FitContext { fullscreen: true, ..ok },
+             "Fit window to video: exit full screen first"),
+            (FitContext::default(),
+             "Fit window to video: only with a video playing"),
+            (FitContext { audio_only: true, ..ok },
+             "Fit window to video: only with a video playing"),
+        ] {
+            assert_eq!(quick_fit_refusal(ctx, true), Some(en));
+            // Français : exactement la source layout.
+            assert_eq!(quick_fit_refusal(ctx, false),
+                       pandia_neuf::layout::fit_refusal(ctx));
+        }
+        // Notices après clic des lignes Layout (2,0) :
+        // thème, ajustement fenêtre (succès et refus),
+        // position des contrôles, côtés des sidebars.
+        // Anglais complet, français inchangé.
+        assert_eq!(quick_theme_notice(0, true),
+                   "Theme: System");
+        assert_eq!(quick_theme_notice(1, true),
+                   "Theme: Light");
+        assert_eq!(quick_theme_notice(2, true),
+                   "Theme: Dark");
+        assert_eq!(quick_theme_notice(0, false),
+                   "Thème : Système");
+        assert_eq!(quick_theme_notice(1, false),
+                   "Thème : Clair");
+        assert_eq!(quick_theme_notice(2, false),
+                   "Thème : Sombre");
+        assert_eq!(quick_fit_success_notice(1280, 720, true),
+                   "Window fitted to video: 1280×720");
+        assert_eq!(quick_fit_success_notice(1280, 720, false),
+                   "Fenêtre ajustée à la vidéo : 1280×720");
+        for (fr, en) in [
+            ("Ajuster la fenêtre à la vidéo : taille verrouillée en mode musique",
+             "Fit window to video: size locked in music mode"),
+            ("Ajuster la fenêtre à la vidéo : taille verrouillée en mini-lecteur",
+             "Fit window to video: size locked in mini player"),
+            ("Ajuster la fenêtre à la vidéo : sortir du plein écran d'abord",
+             "Fit window to video: exit full screen first"),
+            ("Ajuster la fenêtre à la vidéo : seulement avec une vidéo en cours",
+             "Fit window to video: only with a video playing"),
+            ("Ajuster la fenêtre à la vidéo : dimensions de la vidéo inconnues pour le moment",
+             "Fit window to video: video dimensions unknown for now"),
+        ] {
+            assert_eq!(quick_fit_refusal_notice(fr, true), en);
+            assert_eq!(quick_fit_refusal_notice(fr, false), fr);
+        }
+        // Traduction bornée : un refus inconnu passe tel
+        // quel dans les deux langues, rien d'inventé.
+        assert_eq!(quick_fit_refusal_notice("Refus futur", true),
+                   "Refus futur");
+        assert_eq!(quick_fit_refusal_notice("Refus futur", false),
+                   "Refus futur");
+        assert_eq!(quick_controls_notice(0, true),
+                   "Controls position: floating");
+        assert_eq!(quick_controls_notice(1, true),
+                   "Controls position: docked at the bottom");
+        assert_eq!(quick_controls_notice(2, true),
+                   "Controls position: docked at the top");
+        assert_eq!(quick_controls_notice(0, false),
+                   "Position des contrôles : flottante");
+        assert_eq!(quick_controls_notice(1, false),
+                   "Position des contrôles : dockée en bas");
+        assert_eq!(quick_controls_notice(2, false),
+                   "Position des contrôles : dockée en haut");
+        assert_eq!(quick_sidebar_notice(true, true, true),
+                   "Settings sidebar: left");
+        assert_eq!(quick_sidebar_notice(true, false, true),
+                   "Settings sidebar: right");
+        assert_eq!(quick_sidebar_notice(false, true, true),
+                   "Playlist/Chapters sidebar: left");
+        assert_eq!(quick_sidebar_notice(false, false, true),
+                   "Playlist/Chapters sidebar: right");
+        assert_eq!(quick_sidebar_notice(true, true, false),
+                   "Sidebar Réglages : gauche");
+        assert_eq!(quick_sidebar_notice(true, false, false),
+                   "Sidebar Réglages : droite");
+        assert_eq!(quick_sidebar_notice(false, true, false),
+                   "Sidebar Playlist/Chapitres : gauche");
+        assert_eq!(quick_sidebar_notice(false, false, false),
+                   "Sidebar Playlist/Chapitres : droite");
+
+        // Interrupteur Layout : libellé visible, libellé
+        // accessible, description et valeur Narrator.
+        let en = panel_toggle("Controls glass", "desc", true, true);
+        assert_eq!(en.label.as_str(), "Controls glass: on");
+        assert_eq!(en.accessible_label.as_str(), "Controls glass");
+        assert_eq!(en.description.as_str(), "desc");
+        assert_eq!(en.value.as_str(), "on");
+        let en_off = panel_toggle("Controls glass", "desc",
+                                  false, true);
+        assert_eq!(en_off.label.as_str(), "Controls glass: off");
+        assert_eq!(en_off.value.as_str(), "off");
+        let fr = panel_toggle("Verre des contrôles", "desc",
+                              true, false);
+        assert_eq!(fr.label.as_str(),
+                   "Verre des contrôles : activé");
+        assert_eq!(fr.value.as_str(), "activé");
+        let fr_off = panel_toggle("Verre des contrôles", "desc",
+                                  false, false);
+        assert_eq!(fr_off.label.as_str(),
+                   "Verre des contrôles : coupé");
+        assert_eq!(fr_off.value.as_str(), "coupé");
+
+        // Garde source sur la région du panneau 2 :
+        // chaque libellé principal des onglets Layout,
+        // Video et Subtitles est branché lang_en avec sa
+        // forme française conservée, titre et onglets
+        // compris ; aucune forme française inconditionnelle
+        // d'avant ne doit revenir.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let debut = main.find(concat!(
+            "2 => {\n                    let q = quick",
+            ".borrow();")).expect("panneau 2");
+        let fin = main[debut..].find(concat!(
+            "3 => (\"Histor", "ique\""))
+            .expect("fin panneau 2") + debut;
+        let panneau = &main[debut..fin];
+        for paire in [
+            "if lang_en { \"Quick Settings\" } else { \"Réglages rapides\" }",
+            "vec![\"Layout\".into(), \"Video\".into(),",
+            "\"Audio\".into(), \"Subtitles\".into()]",
+            "vec![\"Mise en page\".into(), \"Vidéo\".into(),",
+            "\"Audio\".into(), \"Sous-titres\".into()]",
+            "if lang_en { \"Theme\" } else { \"Thème\" }",
+            "if lang_en { \"Compact interface\" } else { \"Interface compacte\" }",
+            "if lang_en { \"Edge-to-edge video\" } else { \"Vidéo bord à bord\" }",
+            "if lang_en { \"Controls glass\" } else { \"Verre des contrôles\" }",
+            "if lang_en { \"Messages glass\" } else { \"Verre des messages\" }",
+            "if lang_en { \"Sidebar glass\" } else { \"Verre du panneau latéral\" }",
+            "if lang_en { \"Fit window to video\" } else { \"Ajuster la fenêtre à la vidéo\" }",
+            "if lang_en { \"Lock window aspect ratio\" } else { \"Verrouiller l'aspect de la fenêtre\" }",
+            "if lang_en { \"Controls position\" } else { \"Position des contrôles\" }",
+            "if lang_en { \"Settings sidebar\" } else { \"Sidebar Réglages\" }",
+            "if lang_en { \"Playlist/Chapters sidebar\" } else { \"Sidebar Playlist/Chapitres\" }",
+            "if lang_en { \"Aspect ratio\" } else { \"Format d'image\" }",
+            "if lang_en { \"Speed\" } else { \"Vitesse\" }",
+            "if lang_en { \"Brightness\" } else { \"Luminosité\" }",
+            "if lang_en { \"Contrast\" } else { \"Contraste\" }",
+            "if lang_en { \"Hue\" } else { \"Teinte\" }",
+            "if lang_en { \"Saturation\" } else { \"Saturation\" }",
+            "if lang_en { \"Gamma\" } else { \"Gamma\" }",
+            "if lang_en { \"Reset image\" } else { \"Réinitialiser l'image\" }",
+            "if lang_en { \"Size\" } else { \"Taille\" }",
+            "if lang_en { \"Subtitle size\" } else { \"Taille des sous-titres\" }",
+            "if lang_en { \"Subtitle delay\" } else { \"Délai des sous-titres\" }",
+            "if lang_en { \"Subtitle vertical position\" } else { \"Position verticale des sous-titres\" }",
+            "if lang_en { \"Secondary\" } else { \"Secondaire\" }",
+            "if lang_en { \"Secondary subtitle vertical position\" } else { \"Position verticale du sous-titre secondaire\" }",
+            "\"docked at the bottom\"",
+            "\"docked at the top\"",
+            "\"floating\"",
+            "pixels — click to switch sides",
+            "\"Already at the bottom of the frame\"",
+            "\"Already at the top of the frame\"",
+        ] {
+            assert!(panneau.contains(paire),
+                    "libellé panneau rapide absent : {paire}");
+        }
+        for inconditionnel in [
+            concat!("(\"Réglages rapides\", vec![\"Mise",
+                    " en page\""),
+            concat!("format!(\"Thème : {} (bleu",
+                    " Pandia)\""),
+            concat!("panel_toggle(\n                                ",
+                    "\"Verre des contrôles\""),
+            concat!("panel_stepper(\"Taille\"",
+                    ".into()"),
+            concat!("panel_action(\"Réinitialiser",
+                    " l'image\".into()"),
+        ] {
+            assert!(!panneau.contains(inconditionnel),
+                    "français inconditionnel revenu : {inconditionnel}");
+        }
+
+        // Garde source du gestionnaire Layout (2,0) :
+        // chaque notice après clic passe par son aide
+        // bilingue avec app.get_lang_en(), aucune notice
+        // française inconditionnelle d'avant ne revient
+        // dans cette région (le menu Vidéo, hors région,
+        // garde son français).
+        let debut = main.find("(2, 0) => { match idx {")
+            .expect("gestionnaire Layout (2,0)");
+        let fin = main[debut..].find("(2, 1) =>")
+            .expect("fin gestionnaire Layout") + debut;
+        let gestionnaire = &main[debut..fin];
+        for branchement in [
+            "quick_theme_notice(\n                                v, app.get_lang_en())",
+            "quick_fit_success_notice(",
+            "quick_fit_refusal_notice(",
+            "quick_controls_notice(\n                                v, app.get_lang_en())",
+            "quick_sidebar_notice(\n                                true, v, app.get_lang_en())",
+            "quick_sidebar_notice(\n                                false, v, app.get_lang_en())",
+        ] {
+            assert!(gestionnaire.contains(branchement),
+                    "notice Layout non branchée : {branchement}");
+        }
+        assert_eq!(gestionnaire.matches("app.get_lang_en()")
+                       .count(), 6,
+                   "six notices Layout attendues en (2,0)");
+        for inconditionnel in [
+            "format!(\"Thème : {}\"",
+            "\"Fenêtre ajustée à la vidéo : {}×{}\"",
+            "Err(refusal) => app.set_notice(refusal.into())",
+            "format!(\"Position des contrôles : {}\"",
+            "format!(\"Sidebar Réglages : {}\"",
+            "format!(\"Sidebar Playlist/Chapitres : {}\"",
+        ] {
+            assert!(!gestionnaire.contains(inconditionnel),
+                    "notice française inconditionnelle revenue : {inconditionnel}");
+        }
+    }
     #[test]
     fn recent_path_relache_emprunt_avant_borrow_mut() {
         // Reproduit le crash du 17 déc. : extraire puis
@@ -21678,11 +22242,11 @@ mod tests {
             "app.on_panel_set(",
             "app.on_panel_set_text(",
             "parse_slider_input(&text)",
-            "panel_stepper(\"Luminosité\".into()",
+            "if lang_en { \"Brightness\" } else { \"Luminosité\" }",
             "panel_stepper(\"Position\".into()",
-            "panel_stepper(\"Secondaire\".into()",
-            "panel_stepper(\"Taille\".into()",
-            "panel_stepper_precise(\"Délai\".into()",
+            "if lang_en { \"Secondary\" } else { \"Secondaire\" }",
+            "if lang_en { \"Size\" } else { \"Taille\" }",
+            "if lang_en { \"Subtitle delay\" } else { \"Délai des sous-titres\" }",
             "panel_equalizer(gains)",
             "fn panel_equalizer(",
             "format_delay_secs(q.audio_delay_secs())",

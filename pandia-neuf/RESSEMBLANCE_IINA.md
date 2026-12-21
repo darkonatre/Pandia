@@ -1878,3 +1878,13 @@ lecture :
 
 ## 21 déc. 2026 — police Segoe UI Variable, bloc du haut unifié, menus sans rectangles
 Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses sur prémisses contredites écartées). Ressemblance environ **86 %** inchangée, distribuable environ **80 %** inchangé. 796 tests verts en local, windows-gnu OK, preuve PC/écran en attente (SSH fermé pendant réparation Windows).
+- 21 déc. 2026, panneau rapide entièrement en
+  anglais quand l'interface est en anglais (titre
+  Quick Settings, onglets Layout/Video/Audio/
+  Subtitles, lignes Layout/Video/Subtitles,
+  descriptions Narrator, valeurs on/off, notices
+  après clic Layout ; limite nommée « autres
+  onglets FR » fermée ; notices menu Vidéo FR et
+  preuve écran restent) : recalcul ≈ 86,8, annoncé
+  prudemment **≈ 86 %**, non vu écran compté moitié.
+  Distribuable ≈ 80 %.

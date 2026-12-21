@@ -2618,7 +2618,7 @@ fn equalizer_panel_set(
         return None;
     }
     let mut gains = eq::sanitize_gains(prefs.borrow().equalizer_gains);
-    eq::set_band(&mut gains, idx - 3, value)?;
+    eq::set_band(&mut gains, idx - 3, value.round())?;
     Some(gains)
 }
 
@@ -10945,7 +10945,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // lignes ne sont pas reconstruites sous le
             // pointeur, la valeur locale Slint pilote la
             // pastille ; le relâchement final republie.
-            if app.get_quick_slider_dragging() {
+            if app.get_quick_slider_dragging()
+                || app.get_quick_slider_editing()
+            {
                 return;
             }
             let panels = dual_panels(&app);
@@ -15152,6 +15154,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             {
                 refresh();
             }
+        });
+    }
+    {
+        // Champ numérique noir d'un curseur du panneau
+        // rapide : texte analysé par le modèle pur, puis
+        // même pose bornée/quantifiée que le glisser.
+        // Saisie invalide ou ligne hors curseur : notice
+        // honnête et republication de la valeur réelle,
+        // jamais un réglage inventé. Callback périmé
+        // d'un panneau fermé : rien.
+        let weak = app.as_weak();
+        let refresh = refresh_panel.clone();
+        let prefs = prefs.clone();
+        let quick_text = quick.clone();
+        let player = player.clone();
+        let state_text = state.clone();
+        app.on_panel_set_text(move |panel, i, text| {
+            let Some(app) = weak.upgrade() else { return };
+            if panel != 2 { return; }
+            if !dual_panels(&app).is_open(panel) { return; }
+            let idx = i.max(0) as usize;
+            let tab = app.get_settings_tab();
+            let applied = pandia_neuf::panels::parse_slider_input(&text)
+                .is_some_and(|value| {
+                    apply_quick_slider(
+                        &app, &prefs, &quick_text, &player,
+                        state_text.borrow().has_media,
+                        tab, idx, value, true,
+                    )
+                });
+            if !applied {
+                app.set_notice(if app.get_lang_en() {
+                    "Invalid value: nothing changed"
+                } else {
+                    "Valeur invalide : rien n'a changé"
+                }.into());
+            }
+            refresh();
         });
     }
     {
@@ -21477,6 +21517,8 @@ mod tests {
             "fn quick_slider_value(",
             "fn equalizer_panel_set(",
             "app.on_panel_set(",
+            "app.on_panel_set_text(",
+            "parse_slider_input(&text)",
             "panel_stepper(\"Luminosité\".into()",
             "panel_stepper(\"Position\".into()",
             "panel_stepper(\"Secondaire\".into()",
@@ -21491,6 +21533,10 @@ mod tests {
         for requis in [
             "callback panel-set(int, float, bool);",
             "callback panel-set(int, int, float, bool);",
+            "callback panel-set-text(int, string);",
+            "callback panel-set-text(int, int, string);",
+            "commit-slider-edit(i, self.text)",
+            "cancel-slider-edit()",
             "cancel-slider-drag()",
             "accessible-action-set-value(value)",
             "root.slider-at(item.step-min,",

@@ -719,6 +719,28 @@ component SidebarPanel inherits Rectangle {
     property <bool> slider-drag-cancelled: false;
     out property <bool> slider-drag-active:
         root.slider-drag-index >= 0 && !root.slider-drag-cancelled;
+    // Champ numérique noir du curseur (cahier §5) : une
+    // seule ligne en édition à la fois, texte local non
+    // reconstruit par la republication des lignes.
+    // Entrée ou perte de focus valide une fois côté Rust
+    // (analyse, bornes, précision du domaine) ; Échap
+    // annule sans appliquer ; saisie invalide = retour
+    // à la valeur réelle republiée par Rust.
+    property <int> slider-edit-index: -1;
+    property <string> slider-edit-text: "";
+    out property <bool> slider-edit-active:
+        root.slider-edit-index >= 0;
+    public function cancel-slider-edit() {
+        root.slider-edit-index = -1;
+        root.slider-edit-text = "";
+    }
+    function commit-slider-edit(index: int, text: string) {
+        if (root.slider-edit-index == index) {
+            root.slider-edit-index = -1;
+            root.slider-edit-text = "";
+            root.panel-set-text(index, text);
+        }
+    }
     public function cancel-slider-drag() {
         if (root.slider-drag-index >= 0
                 && !root.slider-drag-cancelled) {
@@ -824,6 +846,9 @@ component SidebarPanel inherits Rectangle {
     // final vrai au relâchement, à l'annulation Échap et
     // pour Narrator SetValue (sauvegarde + republication).
     callback panel-set(int, float, bool);
+    // Saisie du champ numérique d'un curseur : texte brut
+    // analysé et borné côté Rust, jamais deviné ici.
+    callback panel-set-text(int, string);
     callback panel-tab-clicked(int);
     callback close-panel();
     callback panel-touched();
@@ -861,6 +886,7 @@ component SidebarPanel inherits Rectangle {
         root.playlist-drag-outside = false;
         root.slider-drag-index = -1;
         root.slider-drag-cancelled = false;
+        root.cancel-slider-edit();
         root.playlist-drag-multi = false;
         root.playlist-drag-rank = -1;
         root.playlist-drag-from = -1;
@@ -888,6 +914,7 @@ component SidebarPanel inherits Rectangle {
         root.playlist-drag-outside = false;
         root.slider-drag-index = -1;
         root.slider-drag-cancelled = false;
+        root.cancel-slider-edit();
         root.playlist-drag-multi = false;
         root.playlist-drag-rank = -1;
         root.playlist-drag-from = -1;
@@ -1252,6 +1279,7 @@ component SidebarPanel inherits Rectangle {
                     property <length> slider-track-x:
                         (root.compact ? 8px : 10px)
                         + self.slider-label-w + 6px;
+                    property <bool> slider-value-hover: false;
                     property <length> slider-value-w:
                         root.compact ? 50px : 56px;
                     property <length> slider-track-w: max(40px,
@@ -1572,25 +1600,114 @@ component SidebarPanel inherits Rectangle {
                             border-color: Palette.veil-35;
                         }
                     }
-                    if panel-row.slider-row: Text {
-                        accessible-role: none;
+                    // Champ numérique noir façon IINA (cahier
+                    // §5) : clic = édition de la valeur,
+                    // Entrée/perte de focus = validation
+                    // Rust, Échap = annulation. Au repos, la
+                    // valeur suit le glisser en direct.
+                    if panel-row.slider-row: Rectangle {
                         x: parent.width - panel-row.slider-value-w
                             - (root.compact ? 8px : 10px);
+                        y: (parent.height - self.height) / 2;
                         width: panel-row.slider-value-w;
-                        text: panel-row.slider-dragging
-                            ? root.slider-text(
-                                panel-row.slider-value,
-                                item.step-precision,
-                                item.step-signed)
-                                + item.step-suffix
-                            : item.value;
-                        font-size: root.panel-row-font;
-                        font-family:
-                            "Consolas, DejaVu Sans Mono, monospace";
-                        color: Palette.text;
-                        horizontal-alignment: right;
-                        vertical-alignment: center;
-                        overflow: elide;
+                        height: root.compact ? 22px : 24px;
+                        border-radius: 5px;
+                        background: Palette.surface-soft;
+                        border-width: 1px;
+                        border-color: root.slider-edit-index == i
+                            || panel-row.slider-value-hover
+                            ? Palette.focus : Palette.veil-18;
+                        if root.slider-edit-index != i: Text {
+                            accessible-role: none;
+                            x: 4px; width: parent.width - 8px;
+                            text: panel-row.slider-dragging
+                                ? root.slider-text(
+                                    panel-row.slider-value,
+                                    item.step-precision,
+                                    item.step-signed)
+                                    + item.step-suffix
+                                : item.value;
+                            font-size: root.panel-row-font;
+                            font-family:
+                                "Consolas, DejaVu Sans Mono, monospace";
+                            color: item.enabled
+                                ? Palette.text : Palette.text-muted;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if root.slider-edit-index != i:
+                        slider-value-touch := TouchArea {
+                            accessible-role: button;
+                            accessible-label: (root.lang-en
+                                ? "Edit value: " : "Modifier la valeur : ")
+                                + item.accessible-label;
+                            accessible-value: item.value;
+                            accessible-description: root.lang-en
+                                ? "Enter confirms, Escape cancels"
+                                : "Entrée valide, Échap annule";
+                            accessible-enabled: root.open && item.enabled;
+                            accessible-action-default => {
+                                if (root.open && item.enabled) {
+                                    root.slider-edit-text = item.value;
+                                    root.slider-edit-index = i;
+                                }
+                            }
+                            enabled: root.open && item.enabled;
+                            mouse-cursor: text;
+                            changed has-hover => {
+                                panel-row.slider-value-hover =
+                                    self.has-hover;
+                            }
+                            clicked => {
+                                root.pointer-activity();
+                                root.slider-edit-text = item.value;
+                                root.slider-edit-index = i;
+                            }
+                        }
+                        if root.slider-edit-index == i: TextInput {
+                            accessible-role: text-input;
+                            accessible-label: (root.lang-en
+                                ? "Value: " : "Valeur : ")
+                                + item.accessible-label;
+                            accessible-value: self.text;
+                            accessible-description: root.lang-en
+                                ? "Enter confirms, Escape cancels"
+                                : "Entrée valide, Échap annule";
+                            accessible-enabled: root.open && item.enabled;
+                            enabled: root.open && item.enabled;
+                            x: 4px; width: parent.width - 8px;
+                            height: parent.height;
+                            text <=> root.slider-edit-text;
+                            font-size: root.panel-row-font;
+                            font-family:
+                                "Consolas, DejaVu Sans Mono, monospace";
+                            color: Palette.text;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            single-line: true;
+                            init => {
+                                self.focus();
+                                self.select-all();
+                            }
+                            accepted => {
+                                root.commit-slider-edit(i, self.text);
+                                root.focus-player();
+                            }
+                            changed has-focus => {
+                                if (!self.has-focus) {
+                                    root.commit-slider-edit(i, self.text);
+                                }
+                            }
+                            key-pressed(event) => {
+                                if (event.text == Key.Escape) {
+                                    root.cancel-slider-edit();
+                                    root.focus-player();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                        }
                     }
                     // Zone du curseur : vrai slider Narrator
                     // (valeur/bornes/pas du domaine,
@@ -2730,6 +2847,8 @@ export component App inherits Window {
     // republication reprend au relâchement final.
     out property <bool> quick-slider-dragging:
         settings-sidebar.slider-drag-active;
+    out property <bool> quick-slider-editing:
+        settings-sidebar.slider-edit-active;
     out property <bool> any-panel-open:
         root.playlist-open || root.settings-panel != 0;
     // Sidebar playlist (panel 1, onglet 0) : actions par
@@ -3594,6 +3713,7 @@ export component App inherits Window {
     // Pose absolue d'un curseur du panneau rapide
     // (panneau, indice, valeur, final) : voir SidebarPanel.
     callback panel-set(int, int, float, bool);
+    callback panel-set-text(int, int, string);
     callback panel-tab-clicked(int, int);
     // Action playlist : "up"/"down"/"remove" + indice de
     // ligne, "shuffle"/"clear"/"sort-name"/"sort-path"/
@@ -3737,6 +3857,13 @@ export component App inherits Window {
                 // panneau recréerait les lignes sous le
                 // pointeur. Échap ci-dessus reste la sortie.
                 return accept;
+            }
+            if (settings-sidebar.slider-edit-active) {
+                // Frappe dans le champ numérique : le champ
+                // consomme le texte, Échap y annule ; tout
+                // ce qui remonte ici ne doit pas devenir un
+                // raccourci lecteur.
+                return reject;
             }
             if (playlist-sidebar.music-list-drag-active && event.text == Key.Escape) {
                 // Échap pendant le glisser du bord bas de la
@@ -5899,6 +6026,9 @@ export component App inherits Window {
         panel-set(i, v, f) => {
             root.panel-focus = 1; root.panel-set(1, i, v, f);
         }
+        panel-set-text(i, t) => {
+            root.panel-focus = 1; root.panel-set-text(1, i, t);
+        }
         panel-tab-clicked(i) => {
             root.panel-focus = 1; root.panel-tab-clicked(1, i);
         }
@@ -5983,6 +6113,10 @@ export component App inherits Window {
         panel-set(i, v, f) => {
             root.panel-focus = root.settings-panel;
             root.panel-set(root.settings-panel, i, v, f);
+        }
+        panel-set-text(i, t) => {
+            root.panel-focus = root.settings-panel;
+            root.panel-set-text(root.settings-panel, i, t);
         }
         panel-tab-clicked(i) => {
             root.panel-focus = root.settings-panel;

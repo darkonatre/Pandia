@@ -1694,6 +1694,51 @@ pub fn slider_value_from_fraction(
     slider_value_from_fraction_step(fraction, min, max, 1.0)
 }
 
+/// Saisie du champ numérique noir d'un curseur du
+/// panneau rapide (cahier §5) : nombre décimal simple,
+/// virgule ou point, signe +/− (moins typographique
+/// accepté), suffixe d'unité facultatif parmi %, dB et
+/// s, espaces autour tolérés. Tout le reste est refusé
+/// (`None`) : vide, lettres, notation scientifique,
+/// infini, séparateurs multiples ou saisie trop longue.
+/// La valeur rendue n'est pas bornée ici : la pose du
+/// domaine (`apply_quick_slider`) borne et quantifie
+/// exactement comme le glisser et Narrator SetValue.
+pub fn parse_slider_input(text: &str) -> Option<f64> {
+    let mut s = text.trim().replace('\u{2212}', "-");
+    if s.is_empty() || s.chars().count() > 32 {
+        return None;
+    }
+    let lower = s.to_lowercase();
+    for suffix in ["db", "%", "s"] {
+        if lower.ends_with(suffix) {
+            s.truncate(s.len() - suffix.len());
+            s = s.trim_end().to_string();
+            break;
+        }
+    }
+    if s.is_empty() {
+        return None;
+    }
+    let normalized = if s.contains(',') && !s.contains('.') {
+        s.replace(',', ".")
+    } else {
+        s
+    };
+    let body = normalized
+        .strip_prefix('+')
+        .or_else(|| normalized.strip_prefix('-'))
+        .unwrap_or(&normalized);
+    if body.is_empty()
+        || body.matches('.').count() > 1
+        || !body.chars().all(|c| c.is_ascii_digit() || c == '.')
+        || !body.chars().any(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    normalized.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
 /// Délai affiché dans le panneau rapide : un dixième,
 /// virgule française, signe explicite hors zéro
 /// (« +0,3 s », « −1,0 s », « 0,0 s »). Miroir du texte
@@ -4557,6 +4602,21 @@ mod tests {
             ),
             125.0
         );
+        // Champ numérique : virgule/point, signes, unités
+        // facultatives ; le reste est refusé sans valeur
+        // inventée, la borne reste à la pose du domaine.
+        assert_eq!(parse_slider_input("42"), Some(42.0));
+        assert_eq!(parse_slider_input(" +0,3 s "), Some(0.3));
+        assert_eq!(parse_slider_input("−1.0s"), Some(-1.0));
+        assert_eq!(parse_slider_input("-6 dB"), Some(-6.0));
+        assert_eq!(parse_slider_input("125 %"), Some(125.0));
+        assert_eq!(parse_slider_input("999"), Some(999.0));
+        for invalid in [
+            "", " ", "+", "-", ".", ",", "abc", "1,2,3", "1.2.3",
+            "1e3", "inf", "NaN", "12 px", "%", "1 2",
+        ] {
+            assert_eq!(parse_slider_input(invalid), None, "{invalid:?}");
+        }
     }
 
     #[test]

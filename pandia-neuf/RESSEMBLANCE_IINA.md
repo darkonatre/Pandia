@@ -1822,3 +1822,12 @@ lecture :
   texte virgule, anciennes rangées +/- retirées) :
   recalcul ≈ 86,0, annoncé prudemment **≈ 85 %**,
   non vu écran compté moitié. Distribuable ≈ 80 %.
+- 21 déc. 2026, champs numériques noirs éditables
+  des curseurs du panneau rapide (clic valeur,
+  Entrée/perte focus validation unique, Échap annule,
+  analyse virgule/point/suffixes, invalide notice +
+  valeur réelle, Narrator bouton + champ nommé ;
+  limite nommée « pas de champ numérique » fermée ;
+  égaliseur vertical dédié et preuve écran restent) :
+  recalcul ≈ 86,1, annoncé prudemment **≈ 85 %**,
+  non vu écran compté moitié. Distribuable ≈ 80 %.

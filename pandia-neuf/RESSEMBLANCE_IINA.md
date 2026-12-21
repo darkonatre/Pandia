@@ -1953,3 +1953,14 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   valeurs texte raccourcis FR et preuve écran restent) :
   recalcul ≈ 87,7, annoncé prudemment **≈ 87 %**, non
   vu écran compté moitié. Distribuable ≈ 80 %.
+- 21 déc. 2026, glyphes d'action dessinés maison
+  arrondis en local (composant unique 17 formes,
+  25 branchements sidebar/playlist/historique/
+  accueil/fenêtre historique/Réglages/À propos,
+  marqueur playlist dessiné, tri/mélange glyphe +
+  libellé, mélange anglais visible, chevrons
+  historique dessinés ; planche inspectée, tri/
+  boucle-un/musique corrigés après audit ; preuve
+  écran/DPI/Narrator restent) : recalcul ≈ 87,8,
+  annoncé prudemment **≈ 87 %**, non vu écran
+  compté moitié. Distribuable ≈ 80 %.

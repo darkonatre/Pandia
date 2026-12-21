@@ -11915,12 +11915,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                              let mut row = panel_action(
                                  match &duration {
                                      Some(d) => format!(
-                                         "{}{}. {} · {d}",
-                                         if current {"▶ "} else {"  "},
+                                         "{}. {} · {d}",
                                          i+1, it.title),
                                      None => format!(
-                                         "{}{}. {}",
-                                         if current {"▶ "} else {"  "},
+                                         "{}. {}",
                                          i+1, it.title),
                                  },
                                  it.title.clone(),

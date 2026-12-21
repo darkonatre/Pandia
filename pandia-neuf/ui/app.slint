@@ -243,6 +243,90 @@ export global Palette {
     out property <color> selected-a95: high-contrast ? hc-highlight : light ? #d9eafff2 : #1b2740f2;
 }
 
+// Petits glyphes d'action dessinés maison, arrondis et
+// harmonieux, aux mêmes emplacements que les anciens
+// symboles texte : aucun rendu dépendant de la police,
+// aucun asset Apple/IINA copié. kind : 0 fermer/effacer/
+// retirer, 1 moins, 2 plus, 3 monter, 4 descendre,
+// 5 chevron droit, 6 puce pleine, 7 boucle, 8 boucle
+// un fichier, 9 tri, 10 mélange, 11 musique, 12 flux,
+// 13 lecture, 14 tout déplier, 15 tout replier,
+// 16 chevron bas. Le composant ne porte
+// aucune zone tactile et reste muet pour Narrator : les
+// boutons parents gardent leurs libellés accessibles.
+component DrawnGlyph inherits Rectangle {
+    in property <int> kind: 0;
+    in property <color> glyph-color: Palette.text;
+    in property <length> glyph-size: 12px;
+    in property <length> glyph-stroke: 1.5px;
+    accessible-role: none;
+    background: transparent;
+    Path {
+        accessible-role: none;
+        x: (parent.width - root.glyph-size) / 2;
+        y: (parent.height - root.glyph-size) / 2;
+        width: root.glyph-size;
+        height: root.glyph-size;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        fill: root.kind == 6 || root.kind == 13
+            ? root.glyph-color : transparent;
+        stroke: root.kind == 6 || root.kind == 13
+            ? transparent : root.glyph-color;
+        stroke-width: root.kind == 8 ? 1.3px : root.glyph-stroke;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: root.kind == 1
+            ? "M3.5 8 H12.5"
+            : root.kind == 2
+            ? "M8 3.5 V12.5 M3.5 8 H12.5"
+            : root.kind == 3
+            ? "M8 12.7 V4 M4.6 7.3 Q8 3.9 11.4 7.3"
+            : root.kind == 4
+            ? "M8 3.3 V12 M4.6 8.7 Q8 12.1 11.4 8.7"
+            : root.kind == 5
+            ? "M6 3.5 L10.5 8 L6 12.5"
+            : root.kind == 6
+            ? "M8 5 a3 3 0 1 0 0.01 0"
+            : root.kind == 7
+            ? "M12.9 5.4 A5.1 5.1 0 1 0 13.3 9.2 M13.5 2.7 V5.7 H10.5"
+            : root.kind == 8
+            ? "M9.2 5.2 A4 4 0 1 0 9.6 8.4 M9.8 3 V5.5 H7.3 M11.8 6.4 L13.1 5.2 V11.8"
+            : root.kind == 9
+            ? "M4.8 12.5 V3.8 M3.1 6.2 Q4.8 3.8 6.5 6.2 M11.2 3.5 V12.2 M9.5 9.8 Q11.2 12.2 12.9 9.8"
+            : root.kind == 10
+            ? "M3 5 Q7 5 9 8 Q11 11 13 11 M3 11 Q7 11 9 8 Q11 5 13 5 M11 3.5 L13 5 L11 6.5 M11 9.5 L13 11 L11 12.5"
+            : root.kind == 11
+            ? "M7 12 V4.2 Q9.8 3.4 12.6 4.8 V10.6"
+            : root.kind == 12
+            ? "M8 2.8 a5.2 5.2 0 1 0 0.01 0 M8 6.4 a1.6 1.6 0 1 0 0.01 0"
+            : root.kind == 13
+            ? "M5.5 3.8 Q5.5 3 6.3 3.5 L12.2 7.4 Q12.9 8 12.2 8.6 L6.3 12.5 Q5.5 13 5.5 12.2 Z"
+            : root.kind == 14
+            ? "M4 3.5 L8 7 L12 3.5 M4 8.5 L8 12 L12 8.5"
+            : root.kind == 15
+            ? "M3.5 4 L7 8 L3.5 12 M8.5 4 L12 8 L8.5 12"
+            : root.kind == 16
+            ? "M3.5 6 L8 10.5 L12.5 6"
+            : "M4.2 4.2 L11.8 11.8 M11.8 4.2 L4.2 11.8";
+    }
+    // Têtes de notes pleines : un contour de 1,5 px
+    // comblerait leur vide à petite taille et les
+    // rendrait irrégulières.
+    if root.kind == 11: Path {
+        accessible-role: none;
+        x: (parent.width - root.glyph-size) / 2;
+        y: (parent.height - root.glyph-size) / 2;
+        width: root.glyph-size;
+        height: root.glyph-size;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        fill: root.glyph-color;
+        stroke: transparent;
+        commands: "M3.2 12.2 a2 1.7 0 1 0 4 0 a2 1.7 0 1 0 -4 0 M8.8 10.7 a2 1.7 0 1 0 4 0 a2 1.7 0 1 0 -4 0";
+    }
+}
+
 component MenuPanel inherits Rectangle {
     in property <string> title;
     in property <[MenuRow]> items;
@@ -1110,8 +1194,9 @@ component SidebarPanel inherits Rectangle {
             Rectangle { width: root.panel-header-h; height: root.panel-header-h; border-radius: root.panel-header-h / 2;
                 background: close-touch.has-hover ? Palette.veil-18 : Palette.veil-08;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                Text { accessible-role: none; text: "✕"; color: Palette.text; font-size: root.compact ? 11px : 13px;
-                       horizontal-alignment: center; vertical-alignment: center; }
+                DrawnGlyph { kind: 0; glyph-color: Palette.text;
+                             glyph-size: root.compact ? 11px : 13px;
+                             width: parent.width; height: parent.height; }
                 close-touch := TouchArea {
                     accessible-role: button;
                     accessible-label: (root.lang-en ? "Close panel: " : "Fermer le panneau : ") + root.title;
@@ -1217,11 +1302,9 @@ component SidebarPanel inherits Rectangle {
                 border-radius: 13px;
                 background: hist-clear-query-touch.has-hover
                     ? Palette.veil-18 : transparent;
-                Text { accessible-role: none; text: "✕";
-                       color: Palette.text;
-                       font-size: root.panel-row-font;
-                       horizontal-alignment: center;
-                       vertical-alignment: center; }
+                DrawnGlyph { kind: 0; glyph-color: Palette.text;
+                             glyph-size: 12px;
+                             width: parent.width; height: parent.height; }
                 hist-clear-query-touch := TouchArea {
                     accessible-role: button;
                     accessible-label: root.lang-en
@@ -1407,9 +1490,14 @@ component SidebarPanel inherits Rectangle {
                            text: item.label;
                            font-size: root.panel-row-font; color: Palette.text;
                            vertical-alignment: center; overflow: elide; }
-                    if !item.header && item.kind != 8: Text { accessible-role: none; x: root.compact ? 8px : 10px;
+                    if root.playlist-mode && i == root.panel-current-index: DrawnGlyph {
+                           kind: 13; x: root.compact ? 6px : 7px; width: 12px;
+                           height: parent.height; glyph-size: 10px;
+                           glyph-color: item.missing ? Palette.veil-35 : Palette.accent; }
+                    if !item.header && item.kind != 8: Text { accessible-role: none;
+                           x: root.playlist-mode ? (root.compact ? 20px : 22px) : (root.compact ? 8px : 10px);
                            width: panel-row.slider-row ? panel-row.slider-label-w
-                               : parent.width - (root.playlist-mode || item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : (root.compact ? 16px : 20px));
+                               : parent.width - (root.playlist-mode ? (root.compact ? 102px : 116px) : item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : (root.compact ? 16px : 20px));
                            text: item.label;
                            font-size: root.panel-row-font;
                            color: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.veil-40
@@ -2446,9 +2534,9 @@ component SidebarPanel inherits Rectangle {
                         Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact ? 6px : 7px;
                             y: (parent.height - self.height) / 2;
                             background: minus-touch.has-hover && item.enabled && !(item.step-max > item.step-min && item.step-value <= item.step-min) ? Palette.veil-18 : Palette.veil-08;
-                            Text { accessible-role: none; text: "−"; font-size: root.compact ? 13px : 15px;
-                                   color: item.enabled && !(item.step-max > item.step-min && item.step-value <= item.step-min) ? Palette.text : Palette.veil-25;
-                                   horizontal-alignment: center; vertical-alignment: center; }
+                            DrawnGlyph { kind: 1; glyph-size: root.compact ? 12px : 14px;
+                                         glyph-color: item.enabled && !(item.step-max > item.step-min && item.step-value <= item.step-min) ? Palette.text : Palette.veil-25;
+                                         width: parent.width; height: parent.height; }
                             minus-touch := TouchArea {
                                 accessible-role: button;
                                 accessible-label: (root.lang-en ? "Decrease: " : "Diminuer : ")
@@ -2465,9 +2553,9 @@ component SidebarPanel inherits Rectangle {
                         Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact ? 6px : 7px;
                             y: (parent.height - self.height) / 2;
                             background: plus-touch.has-hover && item.enabled && !(item.step-max > item.step-min && item.step-value >= item.step-max) ? Palette.veil-18 : Palette.veil-08;
-                            Text { accessible-role: none; text: "+"; font-size: root.compact ? 13px : 15px;
-                                   color: item.enabled && !(item.step-max > item.step-min && item.step-value >= item.step-max) ? Palette.text : Palette.veil-25;
-                                   horizontal-alignment: center; vertical-alignment: center; }
+                            DrawnGlyph { kind: 2; glyph-size: root.compact ? 12px : 14px;
+                                         glyph-color: item.enabled && !(item.step-max > item.step-min && item.step-value >= item.step-max) ? Palette.text : Palette.veil-25;
+                                         width: parent.width; height: parent.height; }
                             plus-touch := TouchArea {
                                 accessible-role: button;
                                 accessible-label: (root.lang-en ? "Increase: " : "Augmenter : ")
@@ -2498,9 +2586,9 @@ component SidebarPanel inherits Rectangle {
                             opacity: !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover) ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                             background: up-touch.has-hover && i > 0 ? Palette.veil-18 : transparent;
-                            Text { accessible-role: none; text: "↑"; font-size: root.compact ? 11px : 13px;
-                                   color: i > 0 ? Palette.text : Palette.veil-25;
-                                   horizontal-alignment: center; vertical-alignment: center; }
+                            DrawnGlyph { kind: 3; glyph-size: root.compact ? 12px : 14px;
+                                         glyph-color: i > 0 ? Palette.text : Palette.veil-25;
+                                         width: parent.width; height: parent.height; }
                             up-touch := TouchArea {
                                 accessible-role: button;
                                 accessible-label: (root.lang-en ? "Move up: " : "Monter : ")
@@ -2527,9 +2615,9 @@ component SidebarPanel inherits Rectangle {
                             opacity: !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover) ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                             background: down-touch.has-hover && i + 1 < root.items.length ? Palette.veil-18 : transparent;
-                            Text { accessible-role: none; text: "↓"; font-size: root.compact ? 11px : 13px;
-                                   color: i + 1 < root.items.length ? Palette.text : Palette.veil-25;
-                                   horizontal-alignment: center; vertical-alignment: center; }
+                            DrawnGlyph { kind: 4; glyph-size: root.compact ? 12px : 14px;
+                                         glyph-color: i + 1 < root.items.length ? Palette.text : Palette.veil-25;
+                                         width: parent.width; height: parent.height; }
                             down-touch := TouchArea {
                                 accessible-role: button;
                                 accessible-label: (root.lang-en ? "Move down: " : "Descendre : ")
@@ -2560,8 +2648,8 @@ component SidebarPanel inherits Rectangle {
                             opacity: !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover) ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                             background: rm-touch.has-hover ? Palette.danger-soft-20 : transparent;
-                            Text { accessible-role: none; text: "✕"; font-size: root.panel-row-font; color: Palette.text;
-                                   horizontal-alignment: center; vertical-alignment: center; }
+                            DrawnGlyph { kind: 0; glyph-color: Palette.text; glyph-size: 12px;
+                                         width: parent.width; height: parent.height; }
                             rm-touch := TouchArea {
                                 accessible-role: button;
                                 accessible-label: (root.lang-en
@@ -2599,8 +2687,8 @@ component SidebarPanel inherits Rectangle {
                         opacity: pi-touch.has-hover || hist-rm-touch.has-hover ? 1 : 0;
                         animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                         background: hist-rm-touch.has-hover ? Palette.danger-soft-20 : transparent;
-                        Text { accessible-role: none; text: "✕"; font-size: root.panel-row-font; color: Palette.text;
-                               horizontal-alignment: center; vertical-alignment: center; }
+                        DrawnGlyph { kind: 0; glyph-color: Palette.text; glyph-size: 12px;
+                                     width: parent.width; height: parent.height; }
                         hist-rm-touch := TouchArea {
                             accessible-role: button;
                             accessible-label: (root.lang-en
@@ -2691,11 +2779,10 @@ component SidebarPanel inherits Rectangle {
                 background: root.playlist-loop-mode != 0 ? Palette.accent-fill
                     : loop-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                Text { accessible-role: none;
-                       text: root.playlist-loop-mode == 1 ? "↻¹" : "↻";
-                       font-size: root.compact ? 12px : 14px; font-weight: 600;
-                       color: root.playlist-loop-mode != 0 ? Palette.on-accent : Palette.text;
-                       horizontal-alignment: center; vertical-alignment: center; }
+                DrawnGlyph { kind: root.playlist-loop-mode == 1 ? 8 : 7;
+                             glyph-size: root.compact ? 15px : 17px;
+                             glyph-color: root.playlist-loop-mode != 0 ? Palette.on-accent : Palette.text;
+                             width: parent.width; height: parent.height; }
                 loop-touch := TouchArea {
                     accessible-role: button;
                     accessible-label: root.playlist-loop-mode == 1
@@ -2715,11 +2802,16 @@ component SidebarPanel inherits Rectangle {
                 background: root.playlist-sort-mode == 1 ? Palette.accent-fill
                     : sort-name-touch.has-hover && root.items.length > 1 ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                Text { accessible-role: none;
-                       text: root.lang-en ? "⇅ Name" : "⇅ Nom";
-                       font-size: root.panel-footer-font; font-weight: 600;
-                       color: root.playlist-sort-mode == 1 ? Palette.on-accent : root.items.length <= 1 ? Palette.text-muted : Palette.text;
-                       horizontal-alignment: center; vertical-alignment: center; }
+                HorizontalLayout { width: parent.width; height: parent.height;
+                                   alignment: center; spacing: 4px;
+                    DrawnGlyph { kind: 9; width: 16px; height: parent.height;
+                                 glyph-size: 14px;
+                                 glyph-color: root.playlist-sort-mode == 1 ? Palette.on-accent : root.items.length <= 1 ? Palette.text-muted : Palette.text; }
+                    Text { accessible-role: none;
+                           text: root.lang-en ? "Name" : "Nom";
+                           font-size: root.panel-footer-font; font-weight: 600;
+                           color: root.playlist-sort-mode == 1 ? Palette.on-accent : root.items.length <= 1 ? Palette.text-muted : Palette.text;
+                           vertical-alignment: center; } }
                 sort-name-touch := TouchArea {
                     accessible-role: button;
                     accessible-label: root.playlist-sort-mode == 1
@@ -2740,11 +2832,16 @@ component SidebarPanel inherits Rectangle {
                 background: root.playlist-sort-mode == 2 ? Palette.accent-fill
                     : sort-path-touch.has-hover && root.items.length > 1 ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                Text { accessible-role: none;
-                       text: root.lang-en ? "⇅ Path" : "⇅ Chemin";
-                       font-size: root.panel-footer-font; font-weight: 600;
-                       color: root.playlist-sort-mode == 2 ? Palette.on-accent : root.items.length <= 1 ? Palette.text-muted : Palette.text;
-                       horizontal-alignment: center; vertical-alignment: center; }
+                HorizontalLayout { width: parent.width; height: parent.height;
+                                   alignment: center; spacing: 4px;
+                    DrawnGlyph { kind: 9; width: 16px; height: parent.height;
+                                 glyph-size: 14px;
+                                 glyph-color: root.playlist-sort-mode == 2 ? Palette.on-accent : root.items.length <= 1 ? Palette.text-muted : Palette.text; }
+                    Text { accessible-role: none;
+                           text: root.lang-en ? "Path" : "Chemin";
+                           font-size: root.panel-footer-font; font-weight: 600;
+                           color: root.playlist-sort-mode == 2 ? Palette.on-accent : root.items.length <= 1 ? Palette.text-muted : Palette.text;
+                           vertical-alignment: center; } }
                 sort-path-touch := TouchArea {
                     accessible-role: button;
                     accessible-label: root.playlist-sort-mode == 2
@@ -2764,9 +2861,9 @@ component SidebarPanel inherits Rectangle {
             Rectangle { width: 38px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
                 background: add-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                Text { accessible-role: none; text: "+";
-                       font-size: root.compact ? 14px : 16px; font-weight: 600; color: Palette.text;
-                       horizontal-alignment: center; vertical-alignment: center; }
+                DrawnGlyph { kind: 2; glyph-color: Palette.text;
+                             glyph-size: root.compact ? 14px : 16px; glyph-stroke: 1.7px;
+                             width: parent.width; height: parent.height; }
                 add-touch := TouchArea {
                     accessible-role: button;
                     accessible-label: root.lang-en
@@ -2800,10 +2897,18 @@ component SidebarPanel inherits Rectangle {
                 background: root.playlist-shuffled ? Palette.accent-fill
                     : shuffle-touch.has-hover && root.items.length > 2 ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                Text { accessible-role: none; text: root.playlist-shuffled ? "⇄  Ordre d’origine" : "⇄  Mélanger";
-                       font-size: root.panel-footer-font; font-weight: 600;
-                       color: root.playlist-shuffled ? Palette.on-accent : root.items.length > 2 ? Palette.text : Palette.text-muted;
-                       horizontal-alignment: center; vertical-alignment: center; }
+                HorizontalLayout { width: parent.width; height: parent.height;
+                                   alignment: center; spacing: 6px;
+                    DrawnGlyph { kind: 10; width: 18px; height: parent.height;
+                                 glyph-size: 16px;
+                                 glyph-color: root.playlist-shuffled ? Palette.on-accent : root.items.length > 2 ? Palette.text : Palette.text-muted; }
+                    Text { accessible-role: none;
+                           text: root.playlist-shuffled
+                               ? (root.lang-en ? "Original order" : "Ordre d’origine")
+                               : (root.lang-en ? "Shuffle" : "Mélanger");
+                           font-size: root.panel-footer-font; font-weight: 600;
+                           color: root.playlist-shuffled ? Palette.on-accent : root.items.length > 2 ? Palette.text : Palette.text-muted;
+                           vertical-alignment: center; } }
                 shuffle-touch := TouchArea {
                     accessible-role: button;
                     accessible-label: root.playlist-shuffled
@@ -4886,10 +4991,9 @@ export component App inherits Window {
                             x: 8px; width: parent.width - 16px; spacing: 10px;
                             // Icône 20 par nature : vidéo, audio,
                             // flux (glyphes redessinés, bleu Pandia).
-                            Text { accessible-role: none; width: 20px;
-                                   text: row.kind == 1 ? "♪" : row.kind == 2 ? "◎" : "▶";
-                                   font-size: 13px; color: Palette.accent;
-                                   horizontal-alignment: center; vertical-alignment: center; }
+                            DrawnGlyph { kind: row.kind == 1 ? 11 : row.kind == 2 ? 12 : 13;
+                                         width: 20px; height: parent.height;
+                                         glyph-size: 15px; glyph-color: Palette.accent; }
                             Text { accessible-role: none; text: row.title; font-size: 13px; color: Palette.text;
                                    vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                             Text { accessible-role: none; text: row.detail; font-size: 11px; color: Palette.text-secondary;
@@ -4939,8 +5043,8 @@ export component App inherits Window {
                                 opacity: !root.has-media
                                     && (row-touch.has-hover || show-touch.has-hover || remove-touch.has-hover || row.selected) ? 1 : 0;
                                 background: remove-touch.has-hover ? Palette.veil-20 : Palette.veil-08;
-                                Text { accessible-role: none; text: "✕"; font-size: 11px; color: Palette.text;
-                                       horizontal-alignment: center; vertical-alignment: center; }
+                                DrawnGlyph { kind: 0; glyph-color: Palette.text; glyph-size: 10px;
+                                             width: parent.width; height: parent.height; }
                                 remove-touch := TouchArea {
                                     accessible-role: button;
                                     accessible-label: (root.lang-en
@@ -7733,6 +7837,7 @@ export component App inherits Window {
 // asset Apple/IINA.
 component HistoryPillButton inherits Rectangle {
     in property <string> text;
+    in property <int> glyph-kind: -1;
     in property <string> accessible-text;
     in property <bool> active: false;
     in property <bool> danger: false;
@@ -7746,7 +7851,13 @@ component HistoryPillButton inherits Rectangle {
         : root.active ? Palette.accent-fill
         : touch.has-hover && root.enabled ? Palette.veil-18 : Palette.veil-08;
     animate background { duration: root.controls-dur; easing: ease-in-out; }
-    Text {
+    if root.glyph-kind >= 0: DrawnGlyph {
+        kind: root.glyph-kind;
+        width: parent.width; height: parent.height;
+        glyph-size: 15px;
+        glyph-color: !root.enabled ? Palette.text-muted : root.danger || root.active ? Palette.on-accent : Palette.text;
+    }
+    if root.glyph-kind < 0: Text {
         accessible-role: none;
         text: root.text;
         font-size: 12px; font-weight: 600;
@@ -8158,11 +8269,9 @@ export component HistoryWindow inherits Window {
                         border-radius: 13px;
                         background: clear-query-touch.has-hover
                             ? Palette.veil-18 : transparent;
-                        Text {
-                            accessible-role: none;
-                            text: "✕"; color: Palette.text; font-size: 13px;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                        DrawnGlyph {
+                            kind: 0; glyph-color: Palette.text; glyph-size: 12px;
+                            width: parent.width; height: parent.height;
                         }
                         clear-query-touch := TouchArea {
                             accessible-role: button;
@@ -8273,7 +8382,8 @@ export component HistoryWindow inherits Window {
                     width: root.width >= 620px ? 118px : 44px;
                     text: root.width >= 620px
                         ? (root.lang-en ? "Expand all" : "Tout déplier")
-                        : "▾▾";
+                        : "";
+                    glyph-kind: root.width >= 620px ? -1 : 14;
                     accessible-text: root.lang-en
                         ? "Expand all history groups"
                         : "Tout déplier les groupes de l’historique";
@@ -8285,7 +8395,8 @@ export component HistoryWindow inherits Window {
                     width: root.width >= 620px ? 118px : 44px;
                     text: root.width >= 620px
                         ? (root.lang-en ? "Collapse all" : "Tout replier")
-                        : "▸▸";
+                        : "";
+                    glyph-kind: root.width >= 620px ? -1 : 15;
                     accessible-text: root.lang-en
                         ? "Collapse all history groups"
                         : "Tout replier les groupes de l’historique";
@@ -8411,12 +8522,17 @@ export component HistoryWindow inherits Window {
                                 padding-left: 12px;
                                 padding-right: 12px;
                                 spacing: 10px;
+                                if item.header: DrawnGlyph {
+                                    kind: item.collapsed ? 5 : 16;
+                                    width: 14px; height: parent.height;
+                                    glyph-size: 11px;
+                                    glyph-color: Palette.accent;
+                                }
                                 Text {
                                     accessible-role: none;
                                     horizontal-stretch: 1;
                                     text: item.header
-                                        ? (item.collapsed ? "▸ " : "▾ ")
-                                            + item.media + " · " + item.count
+                                        ? item.media + " · " + item.count
                                         : item.media;
                                     font-size: 13px;
                                     font-weight: item.header ? 700 : 400;
@@ -8455,13 +8571,9 @@ export component HistoryWindow inherits Window {
                                             || remove-touch.has-hover
                                             ? 1 : 0;
                                         animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                                        Text {
-                                            accessible-role: none;
-                                            text: "✕";
-                                            color: Palette.text;
-                                            font-size: 13px;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
+                                        DrawnGlyph {
+                                            kind: 0; glyph-color: Palette.text; glyph-size: 12px;
+                                            width: parent.width; height: parent.height;
                                         }
                                         remove-touch := TouchArea {
                                             accessible-role: button;
@@ -8930,11 +9042,9 @@ export component SettingsWindow inherits Window {
                             border-radius: 13px;
                             background: clear-settings-query-touch.has-hover
                                 ? Palette.veil-18 : transparent;
-                            Text {
-                                accessible-role: none;
-                                text: "✕"; color: Palette.text; font-size: 13px;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                            DrawnGlyph {
+                                kind: 0; glyph-color: Palette.text; glyph-size: 12px;
+                                width: parent.width; height: parent.height;
                             }
                             clear-settings-query-touch := TouchArea {
                                 accessible-role: button;
@@ -9161,16 +9271,13 @@ export component SettingsWindow inherits Window {
                                 overflow: elide;
                             }
                             if !item.header && item.kind != 2
-                                    && !item.browse: Text {
-                                accessible-role: none;
+                                    && !item.browse: DrawnGlyph {
+                                kind: 5;
                                 x: parent.width - 24px;
                                 width: 16px;
                                 height: parent.height;
-                                text: "›";
-                                font-size: 16px;
-                                color: Palette.text-secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                                glyph-size: 14px;
+                                glyph-color: Palette.text-secondary;
                             }
                             if !item.header && item.kind == 2: Rectangle {
                                 x: parent.width - 58px;
@@ -9606,11 +9713,9 @@ export component LogWindow inherits Window {
                         border-radius: 13px;
                         background: clear-query-touch.has-hover
                             ? Palette.veil-18 : transparent;
-                        Text {
-                            accessible-role: none;
-                            text: "✕"; color: Palette.text; font-size: 13px;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                        DrawnGlyph {
+                            kind: 0; glyph-color: Palette.text; glyph-size: 12px;
+                            width: parent.width; height: parent.height;
                         }
                         clear-query-touch := TouchArea {
                             accessible-role: button;
@@ -9989,11 +10094,9 @@ export component InspectorWindow inherits Window {
                         border-radius: 13px;
                         background: clear-query-touch.has-hover
                             ? Palette.veil-18 : transparent;
-                        Text {
-                            accessible-role: none;
-                            text: "✕"; color: Palette.text; font-size: 13px;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                        DrawnGlyph {
+                            kind: 0; glyph-color: Palette.text; glyph-size: 12px;
+                            width: parent.width; height: parent.height;
                         }
                         clear-query-touch := TouchArea {
                             accessible-role: button;
@@ -10337,13 +10440,12 @@ export component AboutWindow inherits Window {
                         }
                         for note[i] in root.notes: HorizontalLayout {
                             spacing: 8px;
-                            Text {
-                                accessible-role: none;
+                            DrawnGlyph {
+                                kind: 6;
                                 width: 14px;
-                                text: "•";
-                                font-size: 13px; font-weight: 700;
-                                color: Palette.accent;
-                                horizontal-alignment: center;
+                                height: 18px;
+                                glyph-size: 6px;
+                                glyph-color: Palette.accent;
                             }
                             Text {
                                 accessible-role: list-item;

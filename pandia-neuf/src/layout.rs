@@ -2355,6 +2355,66 @@ mod tests {
             "branchement glyphes catégories absent");
         assert!(!main.contains("const ICONS: [&str; 11]"),
             "anciens symboles texte de catégories revenus");
+        // Petits glyphes d'action : un seul composant
+        // dessiné maison arrondi remplace les symboles
+        // texte fermer/effacer/retirer, pas à pas,
+        // monter/descendre, boucle, tri, mélange,
+        // nature des récents, dépliage historique,
+        // chevron Réglages et puces À propos, aux mêmes
+        // emplacements et avec les mêmes couleurs
+        // d'état ; aucun asset copié, aucune zone
+        // tactile ni libellé Narrator nouveau.
+        for requis in [
+            "component DrawnGlyph inherits Rectangle {",
+            "commands: root.kind == 1",
+            "root.kind == 7",
+            "root.kind == 10",
+            "root.kind == 13",
+            "root.kind == 16",
+            "if root.playlist-mode && i == root.panel-current-index: DrawnGlyph {",
+            "kind: root.playlist-loop-mode == 1 ? 8 : 7;",
+            "kind: row.kind == 1 ? 11 : row.kind == 2 ? 12 : 13;",
+            "glyph-kind: root.width >= 620px ? -1 : 14;",
+            "glyph-kind: root.width >= 620px ? -1 : 15;",
+            "kind: item.collapsed ? 5 : 16;",
+            "(root.lang-en ? \"Original order\" : \"Ordre d’origine\")",
+            "(root.lang-en ? \"Shuffle\" : \"Mélanger\")",
+            // Corrections d'audit : pointes du tri
+            // écartées, boucle-un allégée, têtes de
+            // notes pleines plutôt que contours empâtés.
+            "\"M4.8 12.5 V3.8 M3.1 6.2 Q4.8 3.8 6.5 6.2 M11.2 3.5 V12.2 M9.5 9.8 Q11.2 12.2 12.9 9.8\"",
+            "stroke-width: root.kind == 8 ? 1.3px : root.glyph-stroke;",
+            "if root.kind == 11: Path {",
+        ] {
+            assert!(ui.contains(requis),
+                "garde glyphes dessinés absente : {requis}");
+        }
+        assert!(ui.matches("DrawnGlyph {").count() >= 25,
+            "branchements glyphes dessinés incomplets");
+        for symbole in [
+            "text: \"✕\"", "text: \"↑\"", "text: \"↓\"",
+            "text: \"›\"", "text: \"•\"", "text: \"−\"",
+            "\"↻\"", "\"⇅ ", "\"⇄ ", "\"♪\"", "\"◎\"",
+            "\"▶\"", "\"▾▾\"", "\"▸▸\"", "\"▸ \"", "\"▾ \"",
+        ] {
+            assert!(!ui.contains(symbole),
+                "symbole texte d'action revenu : {symbole}");
+        }
+        assert!(!main.contains("▶"),
+            "marqueur texte du film en cours revenu");
+        // Un futur kind inconnu ne doit pas retomber
+        // silencieusement sur le X : tout littéral de
+        // branchement reste dans l'inventaire 0..=16
+        // dessiné par le composant.
+        for (pos, _) in ui.match_indices("kind: ") {
+            let reste = &ui[pos + "kind: ".len()..];
+            let chiffres: String = reste.chars()
+                .take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(kind) = chiffres.parse::<i32>() {
+                assert!((0..=16).contains(&kind),
+                    "kind de glyphe inconnu : {kind}");
+            }
+        }
         // Police Windows 11 partout (demande Redouane
         // 21 déc. 2026) : les six fenêtres portent la
         // pile Segoe UI Variable avec repli propre, et

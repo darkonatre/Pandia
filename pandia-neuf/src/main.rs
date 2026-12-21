@@ -11743,7 +11743,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                          2, true, b)
                                     }
                                     SettingKind::Choice(_) => (
-                                        field.selected_choice_label()
+                                        pandia_neuf::settings_window::field_choice_label_lang(
+                                            field, en)
                                             .unwrap_or_default()
                                             .to_string(),
                                         3, false, false),
@@ -11752,7 +11753,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                             if unit.is_empty() {
                                                 format!("{n}")
                                             } else {
-                                                format!("{n} {unit}")
+                                                format!("{n} {}", pandia_neuf::settings_window::unit_lang(unit, en))
                                             }
                                         }).unwrap_or_default(),
                                         4, false, false),
@@ -11763,16 +11764,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         5, false, false),
                                 };
                             let mut description =
-                                field.help.unwrap_or_default().to_string();
-                            if let Some(reason) = field.scope.reason() {
+                                pandia_neuf::settings_window::field_help_lang(
+                                    field, en)
+                                    .unwrap_or_default().to_string();
+                            if let Some(reason) =
+                                pandia_neuf::settings_window::scope_reason_lang(
+                                    field, en) {
                                 if !description.is_empty() {
                                     description.push_str(" — ");
                                 }
                                 description.push_str(reason);
                             }
+                            let label =
+                                pandia_neuf::settings_window::field_label_lang(
+                                    field, en);
                             let mut row = panel_row(
-                                field.label.to_string(),
-                                field.label.to_string(),
+                                label.to_string(),
+                                label.to_string(),
                                 description, v,
                                 kind, checkable, checked, false, true);
                             if pandia_neuf::settings_window::browse_folder_field(field.id) {
@@ -11785,16 +11793,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 row.browse_label = match (en, current.is_empty()) {
                                     (true, true) => format!(
                                         "Browse… — {}, no folder chosen",
-                                        field.label),
+                                        label),
                                     (true, false) => format!(
                                         "Browse… — {}, currently {current}",
-                                        field.label),
+                                        label),
                                     (false, true) => format!(
                                         "Parcourir… — {}, aucun dossier choisi",
-                                        field.label),
+                                        label),
                                     (false, false) => format!(
                                         "Parcourir… — {}, actuellement {current}",
-                                        field.label),
+                                        label),
                                 }.into();
                             }
                             row
@@ -13246,9 +13254,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return;
                     };
                     if field.scope.is_out_of_scope() {
-                        notice = Some(format!(
-                            "{} : hors périmètre du lecteur",
-                            field.label));
+                        let en = app.get_lang_en();
+                        notice = Some(if en {
+                            format!(
+                                "{}: out of scope for the player",
+                                pandia_neuf::settings_window::field_label_lang(
+                                    field, true))
+                        } else {
+                            format!(
+                                "{} : hors périmètre du lecteur",
+                                field.label)
+                        });
                     } else if let Some(b) = field.as_bool() {
                         field.set_bool(!b);
                         if field.id == "interface.animations" {
@@ -13265,7 +13281,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     } else {
                         text_edit = Some((
                             field.id.to_string(),
-                            field.label.to_string(),
+                            pandia_neuf::settings_window::field_label_lang(
+                                field, app.get_lang_en()).to_string(),
                             field.as_text().unwrap_or("").to_string(),
                         ));
                     }
@@ -13372,7 +13389,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return;
                     };
                     if field.scope.is_out_of_scope() { return; }
-                    (field.label.to_string(),
+                    (pandia_neuf::settings_window::field_label_lang(
+                        field, app.get_lang_en()).to_string(),
                      field.as_text().unwrap_or("").to_string())
                 };
                 let mut dialog = rfd::FileDialog::new()

@@ -1944,3 +1944,12 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   FR et preuve écran restent) : recalcul ≈ 87,6,
   annoncé prudemment **≈ 87 %**, non vu écran compté
   moitié. Distribuable ≈ 80 %.
+- 21 déc. 2026, champs de la fenêtre Réglages en
+  anglais quand l'interface est en anglais (105 champs
+  libellé Title Case IINA, aide, choix, raison hors
+  périmètre et unité par identifiant stable, recherche
+  bilingue, valeurs stockées et français inchangés ;
+  limite nommée « libellés/aides de champs FR » fermée ;
+  valeurs texte raccourcis FR et preuve écran restent) :
+  recalcul ≈ 87,7, annoncé prudemment **≈ 87 %**, non
+  vu écran compté moitié. Distribuable ≈ 80 %.

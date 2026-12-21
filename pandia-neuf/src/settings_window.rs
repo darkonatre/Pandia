@@ -81,20 +81,33 @@ fn field_matches(
     // Page et section cherchables dans les deux langues
     // quelle que soit l'interface : « updates » retrouve
     // la section Mises à jour, « mises a jour » aussi.
+    // Libellé, aide et choix cherchables en français et
+    // en anglais quelle que soit l'interface, comme la
+    // page et la section ci-dessus.
     let mut haystack = format!(
-        "{} {} {} {} {} {} {}",
+        "{} {} {} {} {} {} {} {} {}",
         page_title,
         page_title_lang(page_id, page_title, true),
         section_title,
         section_title_lang(section_title, true),
         field.label,
+        field_label_lang(field, true),
         field.help.unwrap_or_default(),
+        field_help_lang(field, true).unwrap_or_default(),
         field.id.replace(['.', '_'], " "),
     );
     if let SettingKind::Choice(options) = &field.kind {
         for option in *options {
             haystack.push(' ');
             haystack.push_str(option);
+        }
+        if let Some(en_options) =
+            field_en(field.id).and_then(|en| en.options)
+        {
+            for option in en_options {
+                haystack.push(' ');
+                haystack.push_str(option);
+            }
         }
     }
     if browse_folder_field(field.id) {
@@ -105,6 +118,10 @@ fn field_matches(
     if let Some(reason) = field.scope.reason() {
         haystack.push(' ');
         haystack.push_str(reason);
+        haystack.push(' ');
+        haystack.push_str(
+            scope_reason_lang(field, true).unwrap_or_default(),
+        );
     }
     let haystack = fold_text(&haystack);
     words.iter().all(|word| haystack.contains(word))
@@ -211,6 +228,360 @@ pub fn section_title_lang(fr_title: &str, lang_en: bool) -> &str {
         "Entretien" => "Maintenance",
         "Bibliothèque" => "Library",
         _ => fr_title,
+    }
+}
+
+
+/// Traduction anglaise d'un champ Réglages, par
+/// identifiant stable : libellé, aide et choix affichés.
+/// Les valeurs stockées (index de choix, texte saisi,
+/// nombre) ne changent jamais avec la langue ; un champ
+/// futur inconnu garde son libellé d'origine plutôt
+/// qu'un libellé inventé, et le test de couverture
+/// ci-dessous signale tout champ du modèle sans entrée.
+struct FieldEn {
+    label: &'static str,
+    help: Option<&'static str>,
+    options: Option<&'static [&'static str]>,
+}
+
+const fn fen(label: &'static str) -> FieldEn {
+    FieldEn { label, help: None, options: None }
+}
+const fn fen_help(label: &'static str, help: &'static str) -> FieldEn {
+    FieldEn { label, help: Some(help), options: None }
+}
+const fn fen_choice(
+    label: &'static str,
+    options: &'static [&'static str],
+) -> FieldEn {
+    FieldEn { label, help: None, options: Some(options) }
+}
+const fn fen_choice_help(
+    label: &'static str,
+    options: &'static [&'static str],
+    help: &'static str,
+) -> FieldEn {
+    FieldEn { label, help: Some(help), options: Some(options) }
+}
+
+fn field_en(id: &str) -> Option<FieldEn> {
+    Some(match id {
+        "general.resume_playback" => fen("Resume Playback Where It Left Off"),
+        "general.quit_after_playback" => fen("Quit After Playback Ends"),
+        "general.remember_volume" => fen("Remember Volume Between Playbacks"),
+        "general.prevent_sleep" => fen("Prevent Sleep During Playback"),
+        "general.pause_when_minimized" => fen_help(
+            "Pause When the Window is Minimized, Resume When Restored",
+            "Playback pauses when Pandia is minimized, and resumes when restored only if this setting paused it.",
+        ),
+        "general.pause_when_inactive" => fen_help(
+            "Pause When Another App Comes to the Foreground, Resume on Return",
+            "Playback pauses when another app comes to the foreground, and resumes on return only if this setting paused it. Pandia's separate windows and dialogs count as active; working on another display counts as another app.",
+        ),
+        "general.play_on_fullscreen_enter" => fen_help(
+            "Play When Entering Full Screen",
+            "Also starts playback that was manually paused before entering full screen.",
+        ),
+        "general.pause_on_fullscreen_exit" => fen("Pause When Exiting Full Screen"),
+        "general.pause_on_system_away" => fen_help(
+            "Pause on Sleep or Lock, Resume on Wake or Unlock",
+            "Playback pauses as soon as Windows sleeps or the session locks (including switching users), and resumes on wake or unlock only if this setting paused it; a manual pause is never resumed. If \u{201c}Prevent sleep during playback\u{201d} is on, Windows does not sleep by itself during a movie: this setting then covers manually requested sleep and locking.",
+        ),
+        "general.auto_add_folder" => fen_help(
+            "Automatically Add Files From the Same Folder to the Playlist",
+            "When you open a single local file, other media of the same kind from its folder (movies with a movie, tracks with a track) join the playlist in natural order, episode 2 before episode 10: next and previous file work right away, up to 500 files around the opened one. Network folders, addresses, multiple opens and opened playlists are not affected. Turn this off to open a single file, as before.",
+        ),
+        "general.record_history" => fen_help(
+            "Record Playback History",
+            "Also feeds the global Windows Recent folder and Pandia's Jump List (local and local-network/NAS media actually played, never in portable mode). A click in the Jump List relaunches Pandia; a click in the Recent folder follows the Windows association for the file type, not necessarily Pandia. Turning this off or clearing Pandia history does not erase Windows entries already added: remove them by right-clicking the Jump List or in Windows settings.",
+        ),
+        "general.screenshot_folder" => fen("Screenshot Folder"),
+        "general.language" => fen_choice(
+            "Language",
+            &["System", "Fran\u{e7}ais", "English"],
+        ),
+        "general.check_updates" => fen_help(
+            "Check for Updates on Launch",
+            "On launch, Pandia checks the network channel below if configured (at most once every 24 hours), otherwise the local package folder, and tells you if a newer complete version is waiting. Nothing is downloaded or installed without your confirmation: the launch banner offers Install, Later or Ignore this version. The Pandia menu always checks immediately.",
+        ),
+        "general.update_manifest_url" => fen_help(
+            "Update Manifest Address (HTTPS)",
+            "Sparkle-style network channel: HTTPS address of the signed manifest served by the distribution, with no query (?…) or credentials. Empty = no network access, only the local folder below is checked. No personal data is sent: one GET request for the manifest, then, only after your confirmation, one per package file, with possible HTTPS redirects to a content delivery host (CDN) whose signed address may carry a query. Neutral \u{201c}Pandia\u{201d} user agent, no identifier, no cookie.",
+        ),
+        "general.update_channel" => fen_choice_help(
+            "Update Channel",
+            &["Stable", "Beta"],
+            "Stable refuses prereleases, Beta accepts them. The signed manifest must announce the same channel, otherwise it is refused. No downgrade in either case.",
+        ),
+        "general.update_public_key" => fen_help(
+            "Signature Public Key (Ed25519, Hexadecimal)",
+            "Public key that verifies the manifest signature before any download: without it, the network channel refuses to download. Several keys separated by commas during a rotation. If the distribution embeds its key in Pandia, that key takes precedence and this field is ignored.",
+        ),
+        "general.update_folder" => fen_help(
+            "Update Package Folder",
+            "Absolute local folder containing Pandia packages (or a package itself), for example D:\\packages. Checked only if the network channel above is not configured. Network folders are ignored so launch never freezes. A local package is not authenticated by signature: only watch a folder of your own.",
+        ),
+        "general.ignored_update_version" => fen_help(
+            "Ignored Update Version",
+            "Filled in by the \u{201c}Ignore this version\u{201d} button in the launch banner: that exact version will no longer be offered on launch, a newer one will. Clear this field to see it again. The Pandia > Check for Updates… menu remains always available.",
+        ),
+        "interface.theme" => fen_choice("Theme", &["System", "Light", "Dark"]),
+        "interface.animations" => fen("Interface Animations"),
+        "interface.show_title_bar" => fen("Show Title Bar"),
+        "interface.compact_interface" => fen_help(
+            "Compact Interface",
+            "Tightens sidebars, the controller bar and menus: denser rows, text and tabs, like Compact Interface in IINA.",
+        ),
+        "interface.edge_to_edge" => fen_help(
+            "Edge-to-Edge Video",
+            "On: video runs under the open sidebar. Off: it stays contained outside the sidebar, like Edge-to-Edge Video turned off in IINA.",
+        ),
+        "interface.glass_osc" => fen_help(
+            "Liquid Glass Controller",
+            "Translucent floating controller bar tinted by the video, like Liquid Glass in IINA. Off: plain opaque background. The docked bar and music area stay opaque.",
+        ),
+        "interface.glass_osd" => fen_help(
+            "Liquid Glass Messages",
+            "Translucent on-screen messages tinted by the video, like Liquid Glass in IINA. Off: plain opaque background.",
+        ),
+        "interface.glass_sidebar" => fen_help(
+            "Liquid Glass Sidebar",
+            "Translucent sidebar tinted by the video, like Liquid Glass in IINA. Off: plain opaque background.",
+        ),
+        "interface.osc_position" => fen_choice(
+            "Controller Position",
+            &["Floating", "Docked at Bottom", "Docked at Top"],
+        ),
+        "interface.osc_tool_pip" => fen_help(
+            "Toolbar: Show Mini / PiP",
+            "Mini / PiP button in the controller bar. Hidden, the feature stays available in menus and from the keyboard.",
+        ),
+        "interface.osc_tool_playlist" => fen_help(
+            "Toolbar: Show Playlist and Chapters",
+            "Playlist and Chapters button in the controller bar. Hidden, the feature stays available in menus and from the keyboard.",
+        ),
+        "interface.osc_tool_quick_settings" => fen_help(
+            "Toolbar: Show Quick Settings",
+            "Quick Settings button in the controller bar. Hidden, the feature stays available in menus and from the keyboard.",
+        ),
+        "interface.osc_tool_fullscreen" => fen_help(
+            "Toolbar: Show Full Screen",
+            "Full Screen button in the controller bar. Hidden, the feature stays available in menus and from the keyboard.",
+        ),
+        "interface.osc_center_x" => fen("Floating Controller Horizontal Center"),
+        "interface.osc_bottom_y" => fen("Floating Controller Bottom Edge"),
+        "interface.osc_hide_delay" => fen("Hide Controller After"),
+        "interface.hide_cursor" => fen("Hide Cursor in Full Screen"),
+        "interface.show_remaining_time" => fen("Show Remaining Time (or Click the Duration)"),
+        "interface.osd_enabled" => fen("Current On-Screen Messages (Errors and Confirmations Always Shown)"),
+        "interface.osd_show_start" => fen("Start / Resume Message"),
+        "interface.osd_show_seek" => fen("Seek Message (Go To…)"),
+        "interface.osd_show_volume" => fen("Volume / Mute Message with Progress"),
+        "interface.osd_show_speed" => fen("Speed Message with Progress"),
+        "interface.osd_hide_delay" => fen("Hide Messages After"),
+        "interface.osd_text_size" => fen("Message Text Size"),
+        "interface.thumbnails_enabled" => fen_help(
+            "Thumbnail Previews on Progress Bar Hover",
+            "Hovering the timeline shows a picture of the targeted moment above the time, as in IINA. It is made in the background by a second silent engine, without touching your playback. Off: time and chapter only, as before.",
+        ),
+        "interface.thumbnails_cache" => fen_help(
+            "Keep Thumbnails in Memory",
+            "Pictures already made stay in memory (bounded) so they reappear instantly when you return to the same spot. Nothing is written to disk: closing Pandia erases them.",
+        ),
+        "interface.thumbnails_remote" => fen_help(
+            "Thumbnails for Remote Files",
+            "Off by default as in IINA: for an address or network folder, Pandia does not reopen the source in the background. On, the second silent engine rereads the same remote source to make the picture, which can load the network.",
+        ),
+        "interface.thumbnail_width" => fen("Thumbnail Width"),
+        "interface.sidebar_position_settings" => fen_choice(
+            "Settings Sidebar Position",
+            &["Right", "Left"],
+        ),
+        "interface.sidebar_position_playlist" => fen_choice(
+            "Playlist/Chapters Sidebar Position",
+            &["Right", "Left"],
+        ),
+        "interface.sidebar_width" => fen("Settings Sidebar Width"),
+        "interface.sidebar_width_playlist" => fen("Playlist/Chapters Sidebar Width"),
+        "interface.history_grouping" => fen_choice(
+            "History Grouping",
+            &["By Date", "By Folder or Site"],
+        ),
+        "interface.music_playlist_height" => fen("Music Playlist Height"),
+        "video.hardware_decoding" => fen_choice(
+            "Hardware Decoding",
+            &["Auto", "Enabled", "Disabled"],
+        ),
+        "video.deinterlace" => fen("Deinterlacing"),
+        "video.default_aspect" => fen_choice(
+            "Aspect Ratio",
+            &["Auto", "16:9", "16:10", "4:3", "3:2", "21:9", "2.35:1", "1:1"],
+        ),
+        "video.default_rotation" => fen_choice(
+            "Rotation",
+            &["0\u{b0}", "90\u{b0}", "180\u{b0}", "270\u{b0}"],
+        ),
+        "video.screenshot_format" => fen_choice(
+            "Screenshot Format",
+            &["PNG", "JPEG"],
+        ),
+        "video.screenshot_quality" => fen("JPEG Quality"),
+        "audio.max_volume" => fen("Maximum Volume"),
+        "audio.normalize" => fen("Volume Normalization"),
+        "audio.output_device" => fen("Output Device"),
+        "audio.default_delay" => fen("Default Audio Delay"),
+        "audio.preferred_languages" => fen("Preferred Languages"),
+        "subtitles.auto_load" => fen_choice(
+            "Load External Subtitles",
+            &["Always", "If None Embedded", "Never"],
+        ),
+        "subtitles.preferred_languages" => fen("Preferred Languages"),
+        "subtitles.font" => fen("Font (Empty = System)"),
+        "subtitles.font_scale" => fen("Relative Size"),
+        "subtitles.text_color" => fen("Text Color"),
+        "subtitles.background" => fen("Background Behind Text"),
+        "subtitles.position" => fen("Vertical Position (100 = Bottom)"),
+        "subtitles.secondary_position" => fen("Secondary Position (0 = Top)"),
+        "subtitles.default_delay" => fen("Default Delay"),
+        "network.youtube_dl" => fen("Video Site Support (yt-dlp)"),
+        "network.cache_size" => fen("Network Cache"),
+        "network.proxy_host" => fen("HTTP Proxy Server"),
+        "network.proxy_port" => fen("Proxy Port"),
+        "controls.click_action" => fen_choice(
+            "Single Click",
+            &["Play / Pause", "Full Screen", "Do nothing"],
+        ),
+        "controls.double_click_action" => fen_choice(
+            "Double Click",
+            &["Full Screen", "Play / Pause", "Do nothing"],
+        ),
+        "controls.scroll_action" => fen_choice(
+            "Scroll Wheel",
+            &["Volume", "Seek in video", "Do nothing"],
+        ),
+        "controls.scroll_sensitivity" => fen("Scroll Sensitivity"),
+        "controls.seek_forward" => fen("Seek Forward"),
+        "controls.seek_backward" => fen("Seek Backward"),
+        "controls.gestures" => fen("Trackpad Gestures"),
+        "shortcuts.profile" => fen_choice(
+            "Key Binding Profile",
+            &["IINA Default", "mpv Default", "Custom"],
+        ),
+        "shortcuts.play_pause" => fen("Play / Pause"),
+        "shortcuts.fullscreen" => fen("Full Screen"),
+        "shortcuts.next" => fen("Next Item"),
+        "shortcuts.previous" => fen("Previous Item"),
+        "shortcuts.chapter_next" => fen("Next Chapter"),
+        "shortcuts.chapter_previous" => fen("Previous Chapter"),
+        "shortcuts.mute" => fen("Mute"),
+        "shortcuts.screenshot" => fen("Screenshot"),
+        "advanced.mpv_options" => fen("Additional mpv Options"),
+        "advanced.memory_cache" => fen("Memory Cache"),
+        "advanced.logging" => fen("Enable Logging"),
+        "advanced.log_level" => fen_choice(
+            "Log Level",
+            &["Errors", "Warnings", "Info", "Debug"],
+        ),
+        "modules.plugins_enabled" => fen("Enable Plugins"),
+        "modules.plugins_folder" => fen("Plugins Folder"),
+        "modules.check_plugin_updates" => fen("Check for Plugin Updates"),
+        "utilities.clear_cache_on_start" => fen("Clear Cache on Launch"),
+        "utilities.keep_logs_days" => fen("Keep Logs"),
+        "utilities.verify_library_on_start" => fen("Verify Library on Launch"),
+        "utilities.export_folder" => fen("Export Folder"),
+        _ => return None,
+    })
+}
+
+/// Libellé de champ dans la langue de l'interface.
+/// Français strictement inchangé, champ inconnu tel quel.
+pub fn field_label_lang<'a>(
+    field: &'a crate::panels::SettingField,
+    lang_en: bool,
+) -> &'a str {
+    if !lang_en {
+        return field.label;
+    }
+    field_en(field.id).map(|en| en.label).unwrap_or(field.label)
+}
+
+/// Aide de champ dans la langue de l'interface. Une aide
+/// anglaise n'existe que si le champ a une aide française
+/// (test de couverture) : jamais d'aide inventée ni
+/// d'aide française fuyant en interface anglaise.
+pub fn field_help_lang<'a>(
+    field: &'a crate::panels::SettingField,
+    lang_en: bool,
+) -> Option<&'a str> {
+    if !lang_en {
+        return field.help;
+    }
+    match field.help {
+        None => None,
+        Some(fr) => Some(
+            field_en(field.id)
+                .and_then(|en| en.help)
+                .unwrap_or(fr),
+        ),
+    }
+}
+
+/// Choix sélectionné affiché dans la langue de
+/// l'interface. L'index stocké ne change jamais ; un
+/// champ non-choix ou un index hors limites rend `None`
+/// comme `selected_choice_label`.
+pub fn field_choice_label_lang<'a>(
+    field: &'a crate::panels::SettingField,
+    lang_en: bool,
+) -> Option<&'a str> {
+    let fr = field.selected_choice_label()?;
+    if !lang_en {
+        return Some(fr);
+    }
+    let index = match field.value {
+        crate::panels::SettingValue::Choice(index) => index,
+        _ => return Some(fr),
+    };
+    Some(
+        field_en(field.id)
+            .and_then(|en| en.options)
+            .and_then(|options| options.get(index).copied())
+            .unwrap_or(fr),
+    )
+}
+
+/// Raison hors périmètre dans la langue de l'interface,
+/// par famille de page : réseau ou plugins, les deux
+/// seules raisons du modèle.
+pub fn scope_reason_lang<'a>(
+    field: &'a crate::panels::SettingField,
+    lang_en: bool,
+) -> Option<&'a str> {
+    let fr = field.scope.reason()?;
+    if !lang_en {
+        return Some(fr);
+    }
+    Some(if field.id.starts_with("network.") {
+        "network playback not included: Pandia plays local files"
+    } else if field.id.starts_with("modules.") {
+        "plugin system not included in the player"
+    } else {
+        fr
+    })
+}
+
+/// Unité de champ numérique dans la langue de
+/// l'interface : seuls Mio et jours changent, les
+/// symboles %, s, px et × sont déjà universels.
+pub fn unit_lang(unit: &str, lang_en: bool) -> &str {
+    if !lang_en {
+        return unit;
+    }
+    match unit {
+        "Mio" => "MiB",
+        "jours" => "days",
+        other => other,
     }
 }
 
@@ -619,6 +990,208 @@ mod tests {
         let rows =
             settings_display_rows_lang(&prefs, 0, "subtitles synchronization", true);
         assert!(field_ids(&rows).contains(&"subtitles.default_delay"));
+    }
+
+
+    #[test]
+    fn champs_reglages_en_anglais_couverture_complete() {
+        let prefs = Preferences::new();
+        let mut count = 0;
+        for page in &prefs.pages {
+            for field in page.fields() {
+                count += 1;
+                let en = field_en(field.id).unwrap_or_else(|| {
+                    panic!("champ sans traduction : {}", field.id)
+                });
+                // Français strictement inchangé.
+                assert_eq!(field_label_lang(field, false), field.label);
+                assert_eq!(field_help_lang(field, false), field.help);
+                assert_eq!(
+                    field_choice_label_lang(field, false),
+                    field.selected_choice_label()
+                );
+                // Libellé anglais réel, sans accent français
+                // qui signerait une fuite, sauf homographes.
+                assert_eq!(field_label_lang(field, true), en.label);
+                assert!(
+                    !en.label.chars().any(|c| "àâäéèêëîïôöùûüç"
+                        .contains(c)),
+                    "libellé anglais suspect : {} -> {}",
+                    field.id,
+                    en.label
+                );
+                assert!(
+                    en.label != field.label
+                        || ["Rotation"].contains(&field.label),
+                    "libellé non traduit : {}",
+                    field.id
+                );
+                // Aide : présence strictement parallèle.
+                assert_eq!(
+                    en.help.is_some(),
+                    field.help.is_some(),
+                    "aide non parallèle : {}",
+                    field.id
+                );
+                if let Some(help) = en.help {
+                    assert_eq!(field_help_lang(field, true), Some(help));
+                    assert!(
+                        !help.chars().any(|c| "àâäéèêëîïôöùûüç"
+                            .contains(c)),
+                        "aide anglaise suspecte : {}",
+                        field.id
+                    );
+                } else {
+                    assert_eq!(field_help_lang(field, true), None);
+                }
+                // Choix : même nombre, chaque index affiché
+                // en anglais sans changer l'index stocké.
+                match (&field.kind, en.options) {
+                    (SettingKind::Choice(fr_options), Some(en_options)) => {
+                        assert_eq!(
+                            en_options.len(),
+                            fr_options.len(),
+                            "choix non parallèles : {}",
+                            field.id
+                        );
+                        for (index, expected) in
+                            en_options.iter().enumerate()
+                        {
+                            let mut probe = field.clone();
+                            assert!(probe.set_choice(index));
+                            assert_eq!(
+                                field_choice_label_lang(&probe, true),
+                                Some(*expected),
+                                "{} choix {index}",
+                                field.id
+                            );
+                            assert_eq!(
+                                field_choice_label_lang(&probe, false),
+                                Some(fr_options[index])
+                            );
+                        }
+                    }
+                    (SettingKind::Choice(_), None) => {
+                        panic!("choix sans traduction : {}", field.id)
+                    }
+                    (_, Some(_)) => {
+                        panic!("options sur non-choix : {}", field.id)
+                    }
+                    (_, None) => {}
+                }
+                // Raison hors périmètre traduite, jamais la
+                // phrase française en interface anglaise.
+                if let Some(fr_reason) = field.scope.reason() {
+                    let en_reason =
+                        scope_reason_lang(field, true).unwrap();
+                    assert_ne!(en_reason, fr_reason, "{}", field.id);
+                    assert_eq!(
+                        scope_reason_lang(field, false),
+                        Some(fr_reason)
+                    );
+                }
+            }
+        }
+        assert_eq!(count, prefs.field_count());
+        assert!(count >= 100, "modèle réel : {count} champs");
+        // Identifiants uniques : aucune collision de table.
+        let mut ids: Vec<&str> = prefs
+            .pages
+            .iter()
+            .flat_map(|page| page.fields())
+            .map(|field| field.id)
+            .collect();
+        let total_ids = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), total_ids, "identifiant en double");
+        // Toutes les unités du modèle ont leur forme
+        // anglaise connue, aucune unité surprise.
+        for page in &prefs.pages {
+            for field in page.fields() {
+                if let SettingKind::Number { unit, .. } = field.kind {
+                    assert!(
+                        ["", "%", "s", "px", "×", "Mio", "jours"]
+                            .contains(&unit),
+                        "unité inconnue : {} {unit}",
+                        field.id
+                    );
+                    let en_unit = unit_lang(unit, true);
+                    assert!(
+                        !en_unit.chars().any(|c| "àâäéèêëîïôöùûüç"
+                            .contains(c)),
+                        "unité anglaise suspecte : {unit}"
+                    );
+                }
+            }
+        }
+        // Lire en anglais ne change ni valeurs stockées
+        // ni sérialisation, et le français reste la source.
+        let before = prefs.serialize();
+        for page in &prefs.pages {
+            for field in page.fields() {
+                let _ = field_label_lang(field, true);
+                let _ = field_help_lang(field, true);
+                let _ = field_choice_label_lang(field, true);
+                let _ = scope_reason_lang(field, true);
+            }
+        }
+        assert_eq!(prefs.serialize(), before);
+        // Branchements réels dans la fenêtre : ligne,
+        // Parcourir/Narrator, modale texte, notice hors
+        // périmètre et titre du sélecteur passent par la
+        // table, jamais par le libellé français direct.
+        let main = include_str!("main.rs");
+        for needle in [
+            "field_choice_label_lang(",
+            "field_help_lang(",
+            "scope_reason_lang(",
+            "field_label_lang(\n                                    field, en)",
+            "out of scope for the player",
+            "Browse… — {}, currently {current}",
+        ] {
+            assert!(main.contains(needle), "branchement absent : {needle}");
+        }
+        // Unités : Mio et jours traduits, symboles intacts.
+        assert_eq!(unit_lang("Mio", true), "MiB");
+        assert_eq!(unit_lang("jours", true), "days");
+        assert_eq!(unit_lang("Mio", false), "Mio");
+        assert_eq!(unit_lang("%", true), "%");
+        assert_eq!(unit_lang("s", true), "s");
+        // Recherche bilingue sur libellé, aide et choix :
+        // l'anglais retrouve le champ, le français aussi,
+        // quelle que soit la langue d'interface.
+        for (query, id) in [
+            ("resume playback", "general.resume_playback"),
+            ("reprendre lecture", "general.resume_playback"),
+            ("thumbnail previews hover", "interface.thumbnails_enabled"),
+            ("miniatures survol", "interface.thumbnails_enabled"),
+            ("hardware decoding enabled", "video.hardware_decoding"),
+            ("decodage materiel active", "video.hardware_decoding"),
+            ("signed manifest", "general.update_manifest_url"),
+            ("manifeste signe", "general.update_manifest_url"),
+            ("network playback not included", "network.cache_size"),
+            ("lecture reseau non incluse", "network.cache_size"),
+        ] {
+            for lang_en in [true, false] {
+                let rows = settings_display_rows_lang(
+                    &prefs, 0, query, lang_en,
+                );
+                assert!(
+                    field_ids(&rows).contains(&id),
+                    "{query} (en={lang_en}) -> {id}"
+                );
+            }
+        }
+        // Exemples IINA attendus, valeurs stockées intactes.
+        let theme = prefs.field("interface.theme").unwrap();
+        assert_eq!(field_label_lang(theme, true), "Theme");
+        assert_eq!(field_choice_label_lang(theme, true), Some("System"));
+        let language = prefs.field("general.language").unwrap();
+        assert_eq!(
+            field_choice_label_lang(language, true),
+            Some("System")
+        );
     }
 
     #[test]

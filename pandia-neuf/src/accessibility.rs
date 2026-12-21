@@ -147,7 +147,7 @@ mod tests {
             "has_submenu: !it.submenu.is_empty(),",
             "fn panel_row(",
             "SettingKind::Bool",
-            "field.scope.reason()",
+            "scope_reason_lang(",
             "app.set_pos_secs(pos_secs);",
             "app.set_dur_secs(dur_secs);",
             "app.on_sidebar_set_width(move |panel, width| {",

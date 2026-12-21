@@ -719,14 +719,14 @@ mod tests {
         // compact) : aucune formule de ligne en dur.
         assert!(ui.contains("/ root.panel-row-pitch"));
         assert!(ui.contains("height: root.panel-row-h;"));
-        assert!(ui.contains("content-height: root.open ? root.items.length * root.panel-row-pitch : 0px;"));
+        assert!(ui.contains("content-height: root.open\n                ? root.items.length * root.panel-row-pitch"));
         assert!(!ui.contains("* 36px"), "pas en dur dans le contenu");
         assert!(!ui.contains("/ 36px"), "pas en dur dans le glisser");
         for requis in [
             "callback playlist-move-to(int, int);",
             // Flickable : pan souris coupé en playlist
             // seulement, molette et autres panneaux intacts.
-            "mouse-drag-pan-enabled: !root.playlist-mode\n                && !root.slider-drag-active;",
+            "mouse-drag-pan-enabled: !root.playlist-mode\n                && !root.slider-drag-active\n                && !root.eq-block;",
             // Seuil franchi = glisser verrouillé + clic
             // supprimé ; clicked consomme le verrou au lieu
             // de lire, nouvel appui le remet à zéro.

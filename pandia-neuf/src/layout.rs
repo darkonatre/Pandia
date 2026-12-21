@@ -2115,9 +2115,9 @@ mod tests {
             // Pas dynamique partout : contenu, glisser,
             // indicateurs, auto-défilement. Aucun 36 en dur
             // dans la géométrie des lignes.
-            "content-height: root.open ? root.items.length * root.panel-row-pitch : 0px;",
+            "content-height: root.open\n                ? root.items.length * root.panel-row-pitch",
             "spacing: root.panel-row-spacing;",
-            "height: root.panel-row-h; border-radius: root.compact ? 6px : 8px;",
+            "height: item.kind == 8\n                        ? root.eq-row-h : root.panel-row-h;",
             "/ root.panel-row-pitch))",
             "root.playlist-drag-insert * root.panel-row-pitch",
             "+ panel-flick.height - panel-row-pitch",

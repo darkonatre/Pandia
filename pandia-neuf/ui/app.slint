@@ -26,8 +26,10 @@ export struct MenuRow {
 // (en-tête, case, choix, nombre, texte, valeur, aide).
 // kind : 0 action/liste, 1 en-tête, 2 case, 3 choix,
 // 4 nombre, 5 texte, 6 information, 7 pas à pas −/+
-// (égaliseur : boutons visibles, rôle curseur Narrator
-// quand step-min < step-max, incrément/décrément).
+// (rôle curseur Narrator quand step-min < step-max,
+// incrément/décrément), 8 bloc égaliseur vertical
+// dédié façon IINA (10 bandes dans une seule ligne
+// haute, anciennes lignes horizontales retirées).
 export struct PanelRow {
     label: string,
     accessible-label: string,
@@ -80,6 +82,15 @@ export struct PanelRow {
     step-precision: float,
     step-suffix: string,
     step-signed: bool,
+    // Bloc égaliseur vertical (kind 8 seulement, vide
+    // ailleurs) : gains assainis -12..12 dB, valeurs
+    // affichées exactes sans suffixe (« +3,95 », champ
+    // noir éditable par colonne) et étiquettes courtes
+    // des fréquences, tous composés côté Rust depuis
+    // equalizer.rs, jamais devinés ici.
+    eq-gains: [float],
+    eq-values: [string],
+    eq-labels: [string],
 }
 
 // Une ligne de récents de l'accueil (cahier §3 :
@@ -656,6 +667,13 @@ component SidebarPanel inherits Rectangle {
     // promise). Plancher 300 : en dessous Rust refuse.
     in property <float> width-max: 500;
     in property <bool> music-expanded: false;
+    // Onglet Audio du panneau rapide : une ligne haute
+    // kind 8 (égaliseur vertical) remplace dix lignes,
+    // la hauteur de contenu défilant en tient compte.
+    in property <bool> eq-block: false;
+    property <length> eq-row-h: root.compact ? 158px : 186px;
+    property <length> eq-track-h: root.compact ? 92px : 118px;
+    property <length> eq-track-y: root.compact ? 30px : 34px;
     in property <bool> compact: false;
     in property <bool> lang-en: false;
     in property <bool> glass: true;
@@ -730,6 +748,17 @@ component SidebarPanel inherits Rectangle {
     property <string> slider-edit-text: "";
     out property <bool> slider-edit-active:
         root.slider-edit-index >= 0;
+    // Refocus clavier égaliseur : un pas clavier republie
+    // les lignes et peut recréer les colonnes ; la colonne
+    // recréée reprend le focus à sa naissance si la
+    // demande est encore fraîche (minuterie courte, jamais
+    // de vol de focus tardif sur un refresh sans rapport).
+    property <int> eq-focus-index: -1;
+    eq-focus-timer := Timer {
+        interval: 300ms;
+        running: root.eq-focus-index >= 0;
+        triggered => { root.eq-focus-index = -1; }
+    }
     public function cancel-slider-edit() {
         root.slider-edit-index = -1;
         root.slider-edit-text = "";
@@ -887,6 +916,7 @@ component SidebarPanel inherits Rectangle {
         root.slider-drag-index = -1;
         root.slider-drag-cancelled = false;
         root.cancel-slider-edit();
+        root.eq-focus-index = -1;
         root.playlist-drag-multi = false;
         root.playlist-drag-rank = -1;
         root.playlist-drag-from = -1;
@@ -915,6 +945,7 @@ component SidebarPanel inherits Rectangle {
         root.slider-drag-index = -1;
         root.slider-drag-cancelled = false;
         root.cancel-slider-edit();
+        root.eq-focus-index = -1;
         root.playlist-drag-multi = false;
         root.playlist-drag-rank = -1;
         root.playlist-drag-from = -1;
@@ -1247,12 +1278,23 @@ component SidebarPanel inherits Rectangle {
             // autres panneaux gardent le glisser-défiler.
             // Tactile : Slint garde le pan tactile, le
             // réordonnancement au doigt n'est pas promis.
+            // Onglet Audio : le glisser vertical des
+            // bandes est parallèle au défilement, le pan
+            // souris est coupé pour ne pas voler le geste
+            // (molette et trackpad défilent toujours).
             mouse-drag-pan-enabled: !root.playlist-mode
-                && !root.slider-drag-active;
-            content-height: root.open ? root.items.length * root.panel-row-pitch : 0px;
+                && !root.slider-drag-active
+                && !root.eq-block;
+            content-height: root.open
+                ? root.items.length * root.panel-row-pitch
+                    + (root.eq-block
+                        ? root.eq-row-h - root.panel-row-h : 0px)
+                : 0px;
             VerticalLayout { alignment: start; spacing: root.panel-row-spacing;
                 for item[i] in root.items: panel-row := Rectangle {
-                    height: root.panel-row-h; border-radius: root.compact ? 6px : 8px;
+                    height: item.kind == 8
+                        ? root.eq-row-h : root.panel-row-h;
+                    border-radius: root.compact ? 6px : 8px;
                     // Curseur glissant du panneau rapide façon
                     // IINA (cahier §5 : curseurs blancs ovales,
                     // bleu pour l'actif — bleu Pandia gardé) :
@@ -1317,7 +1359,7 @@ component SidebarPanel inherits Rectangle {
                            text: item.label;
                            font-size: root.panel-row-font; color: Palette.text;
                            vertical-alignment: center; overflow: elide; }
-                    if !item.header: Text { accessible-role: none; x: root.compact ? 8px : 10px;
+                    if !item.header && item.kind != 8: Text { accessible-role: none; x: root.compact ? 8px : 10px;
                            width: panel-row.slider-row ? panel-row.slider-label-w
                                : parent.width - (root.playlist-mode || item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : (root.compact ? 16px : 20px));
                            text: item.label;
@@ -1340,6 +1382,7 @@ component SidebarPanel inherits Rectangle {
                         accessible-description: item.description;
                         accessible-value: item.value;
                         accessible-enabled: root.open && item.enabled
+                            && item.kind != 8
                             && !(item.kind == 7
                                 && item.step-max > item.step-min);
                         accessible-checkable: item.checkable;
@@ -1378,8 +1421,11 @@ component SidebarPanel inherits Rectangle {
                         // prend la piste, cette zone-ci garde
                         // libellé et valeur (clic = avancer
                         // d'un pas du domaine, comme les
-                        // anciennes lignes).
-                        enabled: root.open && item.enabled;
+                        // anciennes lignes). Bloc égaliseur
+                        // kind 8 : fond inerte, les colonnes
+                        // portent seules les gestes.
+                        enabled: root.open && item.enabled
+                            && item.kind != 8;
                         // Playlist : la ligne se saisit
                         // (grab, grabbing pendant le
                         // glisser) ; ailleurs curseur normal.
@@ -1827,8 +1873,519 @@ component SidebarPanel inherits Rectangle {
                             return reject;
                         }
                     }
+                    // Égaliseur vertical dédié façon IINA
+                    // (cahier §5 Audio) : une carte, dix
+                    // colonnes 32 Hz..16 kHz, curseurs
+                    // verticaux -12..+12 dB, champ noir
+                    // éditable au-dessus, fréquence
+                    // dessous, échelle +12/0/-12 à gauche
+                    // quand la sidebar le permet. Même
+                    // pose que les anciennes lignes
+                    // horizontales (indices de rappel
+                    // 3+bande, glisser direct sans
+                    // republication, Échap restaure,
+                    // molette un pas par cran, Narrator
+                    // slider, clavier après focus) ;
+                    // préréglage et réinitialisation
+                    // restent les lignes voisines, aucun
+                    // doublon.
+                    if item.kind == 8: Rectangle {
+                        x: 4px; y: 4px;
+                        width: parent.width - 8px;
+                        height: parent.height - 8px;
+                        border-radius: root.compact ? 6px : 8px;
+                        background: Palette.surface-soft;
+                        border-width: 1px;
+                        border-color: Palette.veil-18;
+                        property <length> eq-gutter:
+                            parent.width < 300px ? 0px : 26px;
+                        property <length> eq-col-w:
+                            (self.width - self.eq-gutter - 8px) / 10;
+                        // Échelle dB, décorative : Narrator
+                        // lit valeur et bornes par colonne.
+                        if self.eq-gutter > 0px: Text {
+                            accessible-role: none;
+                            x: 2px; width: 22px;
+                            y: root.eq-track-y - 6px;
+                            text: "+12"; font-size: 9px;
+                            color: Palette.text-muted;
+                            horizontal-alignment: right;
+                        }
+                        if self.eq-gutter > 0px: Text {
+                            accessible-role: none;
+                            x: 2px; width: 22px;
+                            y: root.eq-track-y
+                                + root.eq-track-h / 2 - 6px;
+                            text: "0"; font-size: 9px;
+                            color: Palette.text-muted;
+                            horizontal-alignment: right;
+                        }
+                        if self.eq-gutter > 0px: Text {
+                            accessible-role: none;
+                            x: 2px; width: 22px;
+                            y: root.eq-track-y
+                                + root.eq-track-h - 6px;
+                            text: "-12"; font-size: 9px;
+                            color: Palette.text-muted;
+                            horizontal-alignment: right;
+                        }
+                        // Filet du zéro traversant les pistes.
+                        Rectangle {
+                            accessible-role: none;
+                            x: parent.eq-gutter + 4px;
+                            width: parent.width
+                                - parent.eq-gutter - 8px;
+                            y: root.eq-track-y
+                                + root.eq-track-h / 2;
+                            height: 1px;
+                            background: Palette.veil-18;
+                        }
+                        for gain[b] in item.eq-gains:
+                        eq-col := Rectangle {
+                            x: parent.eq-gutter + 4px
+                                + b * parent.eq-col-w;
+                            width: parent.eq-col-w;
+                            height: parent.height;
+                            border-radius: 6px;
+                            border-width: eq-focus.has-focus
+                                ? 1px : 0px;
+                            border-color: Palette.focus;
+                            property <bool> eq-dragging:
+                                root.slider-drag-index == 3 + b
+                                && !root.slider-drag-cancelled;
+                            property <float> eq-value:
+                                self.eq-dragging
+                                ? root.slider-drag-value : gain;
+                            property <float> eq-frac:
+                                max(0, min(1,
+                                    (self.eq-value + 12) / 24));
+                            property <length> eq-thumb-cy:
+                                (1 - self.eq-frac)
+                                    * (root.eq-track-h - 10px)
+                                + 5px;
+                            property <bool> eq-hover: false;
+                            property <duration> eq-anim-dur:
+                                self.eq-dragging
+                                ? 0ms : root.controls-dur;
+                            eq-focus := FocusScope {
+                                width: parent.width;
+                                height: parent.height;
+                                enabled: root.open && item.enabled;
+                                init => {
+                                    if (root.eq-focus-index == b) {
+                                        root.eq-focus-index = -1;
+                                        self.focus();
+                                    }
+                                }
+                                key-pressed(event) => {
+                                    if (!root.open
+                                            || !item.enabled
+                                            || root.slider-edit-index
+                                                == 3 + b) {
+                                        return reject;
+                                    }
+                                    root.eq-focus-index = b;
+                                    if (event.text
+                                            == Key.UpArrow
+                                            || event.text
+                                                == Key.RightArrow) {
+                                        root.panel-step(3 + b, 1);
+                                        self.focus();
+                                        return accept;
+                                    }
+                                    if (event.text
+                                            == Key.DownArrow
+                                            || event.text
+                                                == Key.LeftArrow) {
+                                        root.panel-step(3 + b, -1);
+                                        self.focus();
+                                        return accept;
+                                    }
+                                    if (event.text == Key.PageUp) {
+                                        root.panel-set(3 + b,
+                                            min(12,
+                                                eq-col.eq-value + 3),
+                                            true);
+                                        self.focus();
+                                        return accept;
+                                    }
+                                    if (event.text
+                                            == Key.PageDown) {
+                                        root.panel-set(3 + b,
+                                            max(-12,
+                                                eq-col.eq-value - 3),
+                                            true);
+                                        self.focus();
+                                        return accept;
+                                    }
+                                    if (event.text == Key.Home) {
+                                        root.panel-set(3 + b,
+                                            -12, true);
+                                        self.focus();
+                                        return accept;
+                                    }
+                                    if (event.text == Key.End) {
+                                        root.panel-set(3 + b,
+                                            12, true);
+                                        self.focus();
+                                        return accept;
+                                    }
+                                    if (event.text == Key.Escape
+                                            && eq-col.eq-dragging) {
+                                        root.cancel-slider-drag();
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+                                // Champ noir de la bande :
+                                // même édition que les
+                                // curseurs horizontaux.
+                                Rectangle {
+                                    x: 1px;
+                                    width: parent.width - 2px;
+                                    y: 6px;
+                                    height: root.compact
+                                        ? 18px : 20px;
+                                    border-radius: 5px;
+                                    background: Palette.surface;
+                                    border-width: 1px;
+                                    border-color:
+                                        root.slider-edit-index
+                                            == 3 + b
+                                        || eq-col.eq-hover
+                                        ? Palette.focus
+                                        : Palette.veil-18;
+                                    if root.slider-edit-index
+                                            != 3 + b: Text {
+                                        accessible-role: none;
+                                        x: 1px;
+                                        width: parent.width - 2px;
+                                        text: eq-col.eq-dragging
+                                            ? root.slider-text(
+                                                eq-col.eq-value,
+                                                1, true)
+                                            : item.eq-values[b];
+                                        font-size: eq-col.width < 28px
+                                            ? 8px
+                                            : root.compact
+                                                ? 9px : 10px;
+                                        font-family:
+                                            "Consolas, DejaVu Sans Mono, monospace";
+                                        color: item.enabled
+                                            ? Palette.text
+                                            : Palette.text-muted;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    if root.slider-edit-index
+                                            != 3 + b:
+                                    TouchArea {
+                                        accessible-role: button;
+                                        accessible-label:
+                                            (root.lang-en
+                                                ? "Edit value: Equalizer "
+                                                : "Modifier la valeur : Égaliseur ")
+                                            + item.eq-labels[b]
+                                            + " Hz";
+                                        accessible-value:
+                                            item.eq-values[b]
+                                            + " dB";
+                                        accessible-description:
+                                            root.lang-en
+                                            ? "Enter confirms, Escape cancels"
+                                            : "Entrée valide, Échap annule";
+                                        accessible-enabled:
+                                            root.open
+                                            && item.enabled;
+                                        accessible-action-default => {
+                                            if (root.open
+                                                    && item.enabled) {
+                                                root.slider-edit-text
+                                                    = item.eq-values[b];
+                                                root.slider-edit-index
+                                                    = 3 + b;
+                                            }
+                                        }
+                                        enabled: root.open
+                                            && item.enabled;
+                                        mouse-cursor: text;
+                                        changed has-hover => {
+                                            eq-col.eq-hover
+                                                = self.has-hover;
+                                        }
+                                        clicked => {
+                                            root.pointer-activity();
+                                            root.slider-edit-text
+                                                = item.eq-values[b];
+                                            root.slider-edit-index
+                                                = 3 + b;
+                                        }
+                                    }
+                                    if root.slider-edit-index
+                                            == 3 + b: TextInput {
+                                        accessible-role: text-input;
+                                        accessible-label:
+                                            (root.lang-en
+                                                ? "Value: Equalizer "
+                                                : "Valeur : Égaliseur ")
+                                            + item.eq-labels[b]
+                                            + " Hz";
+                                        accessible-value: self.text;
+                                        accessible-description:
+                                            root.lang-en
+                                            ? "Enter confirms, Escape cancels"
+                                            : "Entrée valide, Échap annule";
+                                        accessible-enabled:
+                                            root.open
+                                            && item.enabled;
+                                        enabled: root.open
+                                            && item.enabled;
+                                        x: 1px;
+                                        width: parent.width - 2px;
+                                        height: parent.height;
+                                        text <=> root.slider-edit-text;
+                                        font-size: eq-col.width < 28px
+                                            ? 8px
+                                            : root.compact
+                                                ? 9px : 10px;
+                                        font-family:
+                                            "Consolas, DejaVu Sans Mono, monospace";
+                                        color: Palette.text;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        single-line: true;
+                                        init => {
+                                            self.focus();
+                                            self.select-all();
+                                        }
+                                        accepted => {
+                                            root.commit-slider-edit(
+                                                3 + b, self.text);
+                                            root.focus-player();
+                                        }
+                                        changed has-focus => {
+                                            if (!self.has-focus) {
+                                                root.commit-slider-edit(
+                                                    3 + b, self.text);
+                                            }
+                                        }
+                                        key-pressed(event) => {
+                                            if (event.text
+                                                    == Key.Escape) {
+                                                root.cancel-slider-edit();
+                                                root.focus-player();
+                                                return accept;
+                                            }
+                                            return reject;
+                                        }
+                                    }
+                                }
+                                // Piste verticale : voile,
+                                // remplissage bleu Pandia
+                                // depuis le zéro, pastille
+                                // ovale blanche du thème.
+                                Rectangle {
+                                    accessible-role: none;
+                                    x: (parent.width - 4px) / 2;
+                                    y: root.eq-track-y;
+                                    width: 4px;
+                                    height: root.eq-track-h;
+                                    border-radius: 2px;
+                                    background: Palette.veil-20;
+                                }
+                                Rectangle {
+                                    accessible-role: none;
+                                    x: (parent.width - 4px) / 2;
+                                    y: root.eq-track-y
+                                        + min(root.eq-track-h / 2,
+                                            eq-col.eq-thumb-cy);
+                                    width: 4px;
+                                    height: max(0px,
+                                        eq-col.eq-thumb-cy
+                                            > root.eq-track-h / 2
+                                        ? eq-col.eq-thumb-cy
+                                            - root.eq-track-h / 2
+                                        : root.eq-track-h / 2
+                                            - eq-col.eq-thumb-cy);
+                                    border-radius: 2px;
+                                    background: Palette.accent-fill;
+                                    animate y { duration: eq-col.eq-anim-dur; easing: ease-in-out; }
+                                    animate height { duration: eq-col.eq-anim-dur; easing: ease-in-out; }
+                                }
+                                Rectangle {
+                                    accessible-role: none;
+                                    x: (parent.width - 16px) / 2;
+                                    y: root.eq-track-y
+                                        + eq-col.eq-thumb-cy - 5px;
+                                    width: 16px; height: 10px;
+                                    border-radius: 5px;
+                                    background: Palette.text;
+                                    border-width: 1px;
+                                    border-color: eq-col.eq-hover
+                                        || eq-focus.has-focus
+                                        ? Palette.focus
+                                        : Palette.veil-35;
+                                    animate y { duration: eq-col.eq-anim-dur; easing: ease-in-out; }
+                                }
+                                // Fréquence sous la piste.
+                                Text {
+                                    accessible-role: none;
+                                    x: 0px; width: parent.width;
+                                    y: root.eq-track-y
+                                        + root.eq-track-h + 4px;
+                                    height: 14px;
+                                    text: item.eq-labels[b];
+                                    font-size: root.compact
+                                        ? 9px : 10px;
+                                    color: Palette.text-muted;
+                                    horizontal-alignment: center;
+                                    overflow: elide;
+                                }
+                                // Zone curseur verticale :
+                                // vrai slider Narrator et
+                                // glisser souris/tactile,
+                                // haut = +12 dB.
+                                TouchArea {
+                                    accessible-role: slider;
+                                    accessible-label:
+                                        (root.lang-en
+                                            ? "Equalizer "
+                                            : "Égaliseur ")
+                                        + item.eq-labels[b] + " Hz";
+                                    accessible-description:
+                                        root.lang-en
+                                        ? "Between minus 12 and plus 12 decibels, vertical slider, arrow keys after focus"
+                                        : "Entre moins 12 et plus 12 décibels, curseur vertical, flèches après focus";
+                                    accessible-value:
+                                        eq-col.eq-value;
+                                    accessible-value-minimum: -12;
+                                    accessible-value-maximum: 12;
+                                    accessible-value-step: 1;
+                                    accessible-enabled:
+                                        root.open && item.enabled;
+                                    accessible-action-default => {
+                                        if (root.open
+                                                && item.enabled) {
+                                            root.panel-step(3 + b, 1);
+                                        }
+                                    }
+                                    accessible-action-increment => {
+                                        if (root.open
+                                                && item.enabled) {
+                                            root.panel-step(3 + b, 1);
+                                        }
+                                    }
+                                    accessible-action-decrement => {
+                                        if (root.open
+                                                && item.enabled) {
+                                            root.panel-step(3 + b, -1);
+                                        }
+                                    }
+                                    accessible-action-set-value(value) => {
+                                        if (root.open
+                                                && item.enabled
+                                                && value.is-float()) {
+                                            root.panel-set(3 + b,
+                                                max(-12, min(12,
+                                                    value.to-float())),
+                                                true);
+                                        }
+                                    }
+                                    enabled: root.open
+                                        && item.enabled;
+                                    x: 0px; width: parent.width;
+                                    y: root.eq-track-y;
+                                    height: root.eq-track-h;
+                                    mouse-cursor: pointer;
+                                    changed has-hover => {
+                                        eq-col.eq-hover
+                                            = self.has-hover;
+                                        if (self.has-hover) {
+                                            root.pointer-activity();
+                                        }
+                                    }
+                                    pointer-event(event) => {
+                                        if (event.kind
+                                                == PointerEventKind.down
+                                                && event.button
+                                                    == PointerEventButton.left) {
+                                            root.pointer-activity();
+                                            root.slider-drag-index
+                                                = 3 + b;
+                                            root.slider-drag-cancelled
+                                                = false;
+                                            root.slider-drag-start
+                                                = gain;
+                                            root.slider-drag-value
+                                                = root.slider-at(
+                                                    -12, 12, 1,
+                                                    1 - (self.mouse-y
+                                                        - 5px)
+                                                        / (self.height
+                                                            - 10px));
+                                            root.panel-set(3 + b,
+                                                root.slider-drag-value,
+                                                false);
+                                        } else if ((event.kind
+                                                == PointerEventKind.up
+                                                || event.kind
+                                                    == PointerEventKind.cancel)
+                                                && root.slider-drag-index
+                                                    == 3 + b) {
+                                            let cancelled
+                                                = root.slider-drag-cancelled;
+                                            let v
+                                                = root.slider-drag-value;
+                                            root.slider-drag-index
+                                                = -1;
+                                            root.slider-drag-cancelled
+                                                = false;
+                                            if (!cancelled) {
+                                                root.panel-set(3 + b,
+                                                    v, true);
+                                            }
+                                        }
+                                    }
+                                    moved => {
+                                        if (self.pressed
+                                                && root.slider-drag-index
+                                                    == 3 + b
+                                                && !root.slider-drag-cancelled) {
+                                            root.pointer-activity();
+                                            let v = root.slider-at(
+                                                -12, 12, 1,
+                                                1 - (self.mouse-y
+                                                    - 5px)
+                                                    / (self.height
+                                                        - 10px));
+                                            if (v != root.slider-drag-value) {
+                                                root.slider-drag-value
+                                                    = v;
+                                                root.panel-set(3 + b,
+                                                    v, false);
+                                            }
+                                        }
+                                    }
+                                    scroll-event(event) => {
+                                        if (root.open
+                                                && item.enabled
+                                                && event.delta-y
+                                                    != 0) {
+                                            root.pointer-activity();
+                                            root.panel-step(3 + b,
+                                                event.delta-y > 0
+                                                    ? 1 : -1);
+                                            return accept;
+                                        }
+                                        return reject;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     // Boutons −/+ toujours visibles d'une
-                    // ligne pas à pas (égaliseur 10 bandes,
+                    // ligne pas à pas (préréglage égaliseur,
                     // préréglage) : même géométrie que les
                     // actions playlist, au-dessus du clic de
                     // ligne (qui vaut +1). Au bord, le bouton
@@ -6076,6 +6633,8 @@ export component App inherits Window {
         width-setting: root.sidebar-w;
         width-max: root.settings-width-max;
         music-expanded: false;
+        eq-block: root.settings-panel == 2
+            && root.settings-tab == 2;
         compact: root.compact-interface;
         lang-en: root.lang-en;
         glass: root.glass-sidebar;

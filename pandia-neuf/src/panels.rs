@@ -1694,6 +1694,36 @@ pub fn slider_value_from_fraction(
     slider_value_from_fraction_step(fraction, min, max, 1.0)
 }
 
+/// Valeur d'un curseur vertical (bloc égaliseur) depuis
+/// la position du pointeur sur la piste : haut = maximum,
+/// bas = minimum, centre de la pastille aligné sur le
+/// pointeur (demi-pastille retirée aux deux bouts, comme
+/// le miroir Slint `1 - (mouse-y - 5px) / (height - 10px)`).
+/// Pointeur hors piste borné sans rebouclage, géométrie
+/// ou position aberrante = minimum, jamais un saut.
+pub fn slider_value_from_vertical_pointer(
+    pointer_y: f64,
+    track_height: f64,
+    thumb_height: f64,
+    min: f64,
+    max: f64,
+    step: f64,
+) -> f64 {
+    if !pointer_y.is_finite()
+        || !track_height.is_finite()
+        || !thumb_height.is_finite()
+        || thumb_height < 0.0
+        || track_height <= thumb_height
+    {
+        return slider_value_from_fraction_step(
+            f64::NAN, min, max, step);
+    }
+    let fraction = 1.0
+        - (pointer_y - thumb_height / 2.0)
+            / (track_height - thumb_height);
+    slider_value_from_fraction_step(fraction, min, max, step)
+}
+
 /// Saisie du champ numérique noir d'un curseur du
 /// panneau rapide (cahier §5) : nombre décimal simple,
 /// virgule ou point, signe +/− (moins typographique
@@ -4602,6 +4632,23 @@ mod tests {
             ),
             125.0
         );
+        // Curseur vertical égaliseur : haut = +12, bas =
+        // -12, centre = 0, hors piste borné, géométrie
+        // aberrante = minimum sans saut inventé.
+        let vertical = |y: f64| {
+            slider_value_from_vertical_pointer(
+                y, 118.0, 10.0, -12.0, 12.0, 1.0)
+        };
+        assert_eq!(vertical(5.0), 12.0);
+        assert_eq!(vertical(113.0), -12.0);
+        assert_eq!(vertical(59.0), 0.0);
+        assert_eq!(vertical(-50.0), 12.0);
+        assert_eq!(vertical(500.0), -12.0);
+        assert_eq!(vertical(f64::NAN), -12.0);
+        assert_eq!(
+            slider_value_from_vertical_pointer(
+                10.0, 10.0, 10.0, -12.0, 12.0, 1.0),
+            -12.0);
         // Champ numérique : virgule/point, signes, unités
         // facultatives ; le reste est refusé sans valeur
         // inventée, la borne reste à la pose du domaine.

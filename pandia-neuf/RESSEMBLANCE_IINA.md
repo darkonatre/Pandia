@@ -1831,3 +1831,16 @@ lecture :
   égaliseur vertical dédié et preuve écran restent) :
   recalcul ≈ 86,1, annoncé prudemment **≈ 85 %**,
   non vu écran compté moitié. Distribuable ≈ 80 %.
+- 21 déc. 2026, égaliseur vertical dédié façon IINA
+  en local (bloc unique 10 colonnes 32 Hz..16 kHz
+  remplaçant les lignes horizontales, curseurs
+  verticaux ±12 dB, champ noir exact par colonne,
+  fréquences et échelle, préréglage/réinitialisation
+  voisins, glisser/Échap/molette/clavier/Narrator ;
+  limite nommée « égaliseur vertical dédié » fermée ;
+  texte tronqué en très étroit, pan souris coupé
+  onglet Audio et preuve écran restent) : recalcul
+  ≈ 86,4, annoncé prudemment **≈ 86 %**, non vu écran
+  compté moitié (gains pleins estimés
+  sidebars/réglages +2, visuel +1, pondérés).
+  Distribuable ≈ 80 %.

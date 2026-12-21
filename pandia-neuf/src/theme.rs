@@ -567,7 +567,8 @@ mod tests {
                         || line == "property <duration> sidebar-x-dur:"
                         || line == "property <duration> music-list-dur: root.music-list-dragging ? 0ms : root.sidebar-dur;"
                         || line == "property <duration> music-list-dur: root.sidebar-dur;"
-                        || line == "property <duration> music-list-edge-dur: root.music-list-dragging ? 0ms : root.controls-dur;",
+                        || line == "property <duration> music-list-edge-dur: root.music-list-dragging ? 0ms : root.controls-dur;"
+                        || line == "property <duration> eq-anim-dur: self.eq-dragging ? 0ms : root.controls-dur;",
                     "durée non coupable : {line}"
                 );
                 named.push(line.to_string());
@@ -582,7 +583,7 @@ mod tests {
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 15, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + titre musique 6 s + fenêtres historique, Réglages, Journal, Inspecteur et À propos
+        assert_eq!(named.len(), 16, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + titre musique 6 s + fenêtres historique, Réglages, Journal, Inspecteur et À propos
         // Aucun `animate` en durée littérale : tous passent par
         // une propriété *-dur coupable. Exceptions 0 ms : l'OSD
         // asymétrique relevé (entrée immédiate, sortie 500 ms
@@ -594,7 +595,7 @@ mod tests {
             if line.starts_with("animate ") {
                 animates += 1;
                 assert!(
-                    line.contains("duration: root.") && line.contains("-dur"),
+                    (line.contains("duration: root.") || line.contains("duration: eq-col.eq-anim-dur")) && line.contains("-dur"),
                     "animate hors réglage : {line}"
                 );
                 if line.contains("ms") {

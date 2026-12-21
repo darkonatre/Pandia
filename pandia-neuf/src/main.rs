@@ -935,7 +935,45 @@ fn panel_row(label: String, accessible_label: String,
         step_precision: 1.0,
         step_suffix: "".into(),
         step_signed: false,
+        eq_gains: Default::default(),
+        eq_values: Default::default(),
+        eq_labels: Default::default(),
     }
+}
+
+/// Bloc égaliseur vertical dédié façon IINA (kind 8) :
+/// une seule ligne haute portant les 10 gains assainis,
+/// leurs valeurs exactes sans suffixe pour le champ noir
+/// de chaque colonne et les étiquettes de fréquences.
+/// Remplace les dix anciennes lignes horizontales ; les
+/// rappels de bande gardent leurs indices 3+bande pour
+/// `apply_quick_slider`, `quick_slider_value` et le
+/// champ numérique, la réinitialisation devient la
+/// ligne 4 du panneau Audio.
+fn panel_equalizer(gains: [f64; 10]) -> PanelRow {
+    use pandia_neuf::equalizer as eq;
+    let gains = eq::sanitize_gains(gains);
+    let mut row = panel_row(
+        "Égaliseur".into(),
+        "Égaliseur 10 bandes".into(),
+        "Curseurs verticaux de 32 hertz à 16 kilohertz, entre moins 12 et plus 12 décibels".into(),
+        eq::preset_label(gains).into(),
+        8, false, false, false, true);
+    row.eq_gains = slint::ModelRc::new(
+        slint::VecModel::from(
+            gains.iter().map(|g| *g as f32).collect::<Vec<_>>()));
+    row.eq_values = slint::ModelRc::new(
+        slint::VecModel::from(
+            gains.iter()
+                .map(|g| slint::SharedString::from(
+                    eq::format_gain_value(*g)))
+                .collect::<Vec<_>>()));
+    row.eq_labels = slint::ModelRc::new(
+        slint::VecModel::from(
+            eq::EQ_BAND_LABELS.iter()
+                .map(|l| slint::SharedString::from(*l))
+                .collect::<Vec<_>>()));
+    row
 }
 
 /// Ligne pas à pas (kind 7) : curseur glissant visible
@@ -2569,12 +2607,11 @@ fn apply_equalizer_gains(
 }
 
 /// Décode une action égaliseur du panneau rapide Audio
-/// (indices des lignes : 2 préréglage, 3..12 bandes,
-/// 13 réinitialiser ; `delta` = sens du pas, clic de
-/// ligne = +1). `None` hors égaliseur. Notice seulement
-/// pour préréglage/réinitialisation : un pas de bande se
-/// lit dans la ligne et la valeur Narrator, pas en OSD
-/// à chaque décibel.
+/// (indices des lignes : 2 préréglage, 3 bloc vertical,
+/// 4 réinitialiser ; `delta` = sens du pas, clic de
+/// ligne = +1). Les bandes passent par les rappels
+/// 3+bande de `apply_quick_slider`, jamais par le clic
+/// de la ligne bloc. `None` hors égaliseur.
 fn equalizer_panel_action(
     prefs: &Rc<RefCell<Preferences>>,
     idx: usize,
@@ -2591,11 +2628,7 @@ fn equalizer_panel_action(
             );
             Some((gains, Some(notice)))
         }
-        3..=12 => {
-            eq::step_band(&mut gains, idx - 3, delta)?;
-            Some((gains, None))
-        }
-        13 => Some((
+        4 => Some((
             [0.0; 10],
             Some("Égaliseur réinitialisé à plat".into()),
         )),
@@ -11644,17 +11677,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 String::new(), String::new()),
                         ],
                         2 => {
-                            // Égaliseur 10 bandes façon IINA
-                            // (equalizer.rs) : préréglage
-                            // dérivé des gains persistés,
-                            // bandes au pas de 1 dB borné
-                            // ±12, réinitialisation à plat.
-                            // Indices : 0 délai, 1 volume,
-                            // 2 préréglage, 3..12 bandes,
-                            // 13 réinitialiser —
-                            // décodés par le même gestionnaire
-                            // pour clic, boutons −/+ et
-                            // Narrator (panel-step).
+                            // Égaliseur vertical dédié façon
+                            // IINA (equalizer.rs) : préréglage
+                            // dérivé des gains persistés, bloc
+                            // 10 bandes verticales ±12 dB au
+                            // pas de 1 dB, réinitialisation à
+                            // plat. Lignes : 0 délai, 1 volume,
+                            // 2 préréglage, 3 bloc vertical,
+                            // 4 réinitialiser ; rappels de
+                            // bande 3+bande inchangés pour
+                            // glisser, molette, clavier,
+                            // Narrator et champ numérique.
                             use pandia_neuf::equalizer as eq;
                             let gains = eq::sanitize_gains(
                                 prefs.borrow().equalizer_gains);
@@ -11684,21 +11717,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 "22 préréglages façon IINA, boutons moins et plus pour parcourir, clic pour le suivant".into(),
                                 eq::preset_label(gains).into(),
                                 0.0, 0.0, 0.0, 1.0, "", false),
+                            panel_equalizer(gains),
                             ];
-                            for (band, freq) in
-                                eq::EQ_FREQUENCIES_HZ.iter().enumerate()
-                            {
-                                rows.push(panel_stepper(
-                                    format!("{} Hz",
-                                        eq::EQ_BAND_LABELS[band]),
-                                    format!("Égaliseur {freq} hertz"),
-                                    format!("Bande {freq} hertz, entre moins 12 et plus 12 décibels, curseur glissant au décibel près, clic pour augmenter de 1 décibel"),
-                                    eq::format_gain(gains[band]),
-                                    gains[band],
-                                    eq::EQ_GAIN_MIN_DB,
-                                    eq::EQ_GAIN_MAX_DB,
-                                    1.0, " dB", true));
-                            }
                             rows.push(panel_action_enabled(
                                 "Réinitialiser l'égaliseur".into(),
                                 "Réinitialiser l'égaliseur à plat".into(),
@@ -14976,10 +14996,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 7=>{ { let v=q.hue()+10; q.set_hue(v); }; } _=>{ q.reset_adjustments(); } }
                             let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } }
                 (2, 2) => {
-                            // Égaliseur (2 préréglage, 3..12
-                            // bandes, 13 réinitialiser) : clic
-                            // = pas +1, même chemin que les
-                            // boutons −/+ et Narrator.
+                            // Égaliseur (2 préréglage, 3 bloc
+                            // vertical inerte au clic de ligne,
+                            // 4 réinitialiser) : clic = pas +1
+                            // du préréglage ou réinitialisation,
+                            // bandes par leurs colonnes.
                             if let Some((gains, notice)) =
                                 equalizer_panel_action(&prefs, idx, 1)
                             {
@@ -21505,7 +21526,8 @@ mod tests {
     #[test]
     fn curseurs_panneau_rapide_cables() {
         // Garde source : les familles de curseurs
-        // (vidéo 3..7, délai audio 0, égaliseur 3..12,
+        // (vidéo 3..7, délai audio 0, égaliseur vertical
+        // bloc ligne 3 et rappels de bande 3..12,
         // taille/délai/positions sous-titres 0/1/2/4)
         // passent par la même pose bornée, le glisser ne
         // sauvegarde ni ne republie qu'au final, Échap
@@ -21524,6 +21546,8 @@ mod tests {
             "panel_stepper(\"Secondaire\".into()",
             "panel_stepper(\"Taille\".into()",
             "panel_stepper_precise(\"Délai\".into()",
+            "panel_equalizer(gains)",
+            "fn panel_equalizer(",
             "format_delay_secs(q.audio_delay_secs())",
             "format_delay_secs(q.sub_delay_secs())",
         ] {
@@ -21543,6 +21567,15 @@ mod tests {
             "item.step-precision,",
             "root.slider-text(",
             "Palette.accent-fill",
+            "eq-gains: [float],",
+            "if item.kind == 8: Rectangle {",
+            "for gain[b] in item.eq-gains:",
+            "root.panel-set(3 + b,",
+            "root.panel-step(3 + b,",
+            "root.commit-slider-edit(\n                                                3 + b, self.text)",
+            "accessible-value-minimum: -12;",
+            "Key.PageUp",
+            "eq-block: root.settings-panel == 2",
         ] {
             assert!(ui.contains(requis),
                     "interface curseur absente : {requis}");
@@ -21553,6 +21586,11 @@ mod tests {
                 "ancienne rangée monter encore présente");
         assert!(!main.contains(concat!("Position : descen", "dre")),
                 "ancienne rangée descendre encore présente");
+        // Plus de lignes horizontales de bandes : le bloc
+        // vertical les remplace sans doublon.
+        assert!(!main.contains(concat!(
+            concat!("EQ_FREQUENCIES_HZ.iter()", ".enumerate()"))),
+            "anciennes lignes de bandes encore présentes");
         // Plus de rangées +/− délai/taille : les curseurs
         // les remplacent sans doublon.
         for ancien in [

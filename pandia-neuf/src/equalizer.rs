@@ -275,12 +275,16 @@ pub fn managed_audio_chain(normalize: bool, gains: [f64; 10]) -> String {
     filters.join(",")
 }
 
-/// Gain affiché en français : « +3 dB », « −2,5 dB »,
-/// « 0 dB » (virgule décimale, vrai signe moins).
-pub fn format_gain(gain: f64) -> String {
+/// Valeur seule du gain, sans suffixe : « +3 »,
+/// « −2,5 », « 0 » (virgule décimale, vrai signe
+/// moins). C'est le champ noir étroit au-dessus de
+/// chaque curseur vertical du bloc égaliseur ; la
+/// saisie relue par `panels::parse_slider_input`
+/// accepte exactement cette forme.
+pub fn format_gain_value(gain: f64) -> String {
     let gain = sanitize_gain(gain);
     if gain == 0.0 {
-        return "0 dB".to_string();
+        return "0".to_string();
     }
     let mut number = format!("{:.2}", gain.abs());
     while number.ends_with('0') {
@@ -291,10 +295,16 @@ pub fn format_gain(gain: f64) -> String {
     }
     let number = number.replace('.', ",");
     if gain > 0.0 {
-        format!("+{number} dB")
+        format!("+{number}")
     } else {
-        format!("−{number} dB")
+        format!("−{number}")
     }
+}
+
+/// Gain affiché en français : « +3 dB », « −2,5 dB »,
+/// « 0 dB ».
+pub fn format_gain(gain: f64) -> String {
+    format!("{} dB", format_gain_value(gain))
 }
 
 /// Sérialisation persistée : 10 gains séparés par des
@@ -493,5 +503,14 @@ mod tests {
         assert_eq!(format_gain(3.95), "+3,95 dB");
         assert_eq!(format_gain(99.0), "+12 dB");
         assert_eq!(format_gain(f64::NAN), "0 dB");
+        // Champ noir du curseur vertical : même valeur
+        // exacte sans suffixe, relisible telle quelle.
+        assert_eq!(format_gain_value(0.0), "0");
+        assert_eq!(format_gain_value(3.95), "+3,95");
+        assert_eq!(format_gain_value(-12.0), "−12");
+        assert_eq!(
+            crate::panels::parse_slider_input(
+                &format_gain_value(-2.5)),
+            Some(-2.5));
     }
 }

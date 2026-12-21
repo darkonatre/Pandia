@@ -1181,6 +1181,136 @@ fn quick_sidebar_notice(settings: bool, left: bool,
     }
 }
 
+/// Notices du menu Vidéo et de ses éditeurs : même
+/// action, même persistance, seul le texte suit la
+/// langue ; français inchangé quand `lang_en` est faux.
+fn video_notice<'a>(fr: &'a str, en: &'a str,
+                    lang_en: bool) -> &'a str {
+    if lang_en { en } else { fr }
+}
+
+fn video_size_locked_notice(lang_en: bool) -> &'static str {
+    video_notice(
+        "Taille verrouillée en mode musique/mini",
+        "Size locked in music/mini mode", lang_en)
+}
+
+fn video_aspect_lock_notice(state: u8, lang_en: bool)
+    -> &'static str {
+    match (state, lang_en) {
+        (0, true) => "Aspect lock off: window is free",
+        (0, false) =>
+            "Verrouillage de l’aspect coupé : fenêtre libre",
+        (1, true) => "Window aspect locked to the video",
+        (1, false) =>
+            "Aspect de la fenêtre verrouillé sur le film",
+        (_, true) =>
+            "Aspect lock: only with a video playing",
+        (_, false) =>
+            "Verrouillage de l’aspect : seulement avec une vidéo en cours",
+    }
+}
+
+fn crop_info_notice(w: u32, h: u32, lang_en: bool)
+    -> String {
+    if lang_en {
+        format!("Source image {w} × {h} · margins from each edge")
+    } else {
+        format!("Image source {w} × {h} · marges depuis chaque bord")
+    }
+}
+
+fn delogo_info_notice(w: u32, h: u32, lang_en: bool)
+    -> String {
+    if lang_en {
+        format!("Source image {w} × {h} · logo area, at least 1 px border")
+    } else {
+        format!("Image source {w} × {h} · zone du logo, 1 px de bord minimum")
+    }
+}
+
+/// Traduction bornée des erreurs connues des éditeurs
+/// rognage/delogo (modèles exacts de custom_crop.rs et
+/// delogo.rs) : une erreur inconnue passe telle quelle,
+/// rien d'inventé, valeurs et bornes conservées.
+fn video_editor_error(error: &str, lang_en: bool)
+    -> String {
+    if !lang_en {
+        return error.to_string();
+    }
+    let field_en = |field: &'static str| -> &'static str { match field {
+        "Gauche" => "Left",
+        "Droite" => "Right",
+        "Haut" => "Top",
+        "Bas" => "Bottom",
+        "Largeur" => "Width",
+        "Hauteur" => "Height",
+        other => other,
+    } };
+    for field in ["Gauche", "Droite", "Haut", "Bas",
+                  "X", "Y", "Largeur", "Hauteur"] {
+        if let Some(rest) = error.strip_prefix(field) {
+            if let Some(value) = rest
+                .strip_prefix(" : valeur invalide « ")
+                .and_then(|r| r.strip_suffix(
+                    " » (nombre ≥ 0 attendu)")) {
+                return format!(
+                    "{}: invalid value “{}” (number ≥ 0 expected)",
+                    field_en(field), value);
+            }
+            if rest == " : marge invalide (nombre ≥ 0 attendu, NaN refusé)" {
+                return format!(
+                    "{}: invalid margin (number ≥ 0 expected, NaN rejected)",
+                    field_en(field));
+            }
+            if rest == " : valeur invalide (nombre ≥ 0 attendu, NaN refusé)" {
+                return format!(
+                    "{}: invalid value (number ≥ 0 expected, NaN rejected)",
+                    field_en(field));
+            }
+        }
+    }
+    if let Some(n) = error
+        .strip_prefix("Gauche + Droite laisse moins de ")
+        .and_then(|r| r.strip_suffix(
+            " px de large : image vide ou presque refusée")) {
+        return format!(
+            "Left + Right leaves less than {n} px wide: empty or near-empty image rejected");
+    }
+    if let Some(n) = error
+        .strip_prefix("Haut + Bas laisse moins de ")
+        .and_then(|r| r.strip_suffix(
+            " px de haut : image vide ou presque refusée")) {
+        return format!(
+            "Top + Bottom leaves less than {n} px high: empty or near-empty image rejected");
+    }
+    if let Some(rest) = error.strip_prefix(
+        "Zone hors image : X + Largeur ≤ ") {
+        if let Some((w, h)) = rest.split_once(
+            " px et Y + Hauteur ≤ ") {
+            if let Some(h) = h.strip_suffix(" px") {
+                return format!(
+                    "Area outside the image: X + Width ≤ {w} px and Y + Height ≤ {h} px");
+            }
+        }
+    }
+    match error {
+        "Dimensions de la vidéo inconnues pour le moment" =>
+            "Video dimensions unknown for now".into(),
+        "Zone restante trop petite : rognage refusé" =>
+            "Remaining area too small: crop rejected".into(),
+        "Largeur et hauteur doivent être supérieures à 0 (ou tout à zéro pour retirer le delogo)" =>
+            "Width and height must be greater than 0 (or all zero to remove the delogo)".into(),
+        "Zone hors image : X + Largeur et Y + Hauteur doivent rester sous 100 %" =>
+            "Area outside the image: X + Width and Y + Height must stay under 100%".into(),
+        "Zone trop au bord : laisser au moins 1 px tout autour (libmpv l'exige)" =>
+            "Area too close to the edge: leave at least 1 px all around (libmpv requires it)".into(),
+        "Zone trop petite : delogo refusé" =>
+            "Area too small: delogo rejected".into(),
+        _ => error.to_string(),
+    }
+}
+
 fn panel_action(label: String, accessible_label: String,
                 description: String, value: String) -> PanelRow {
     panel_row(label, accessible_label, description, value,
@@ -2578,8 +2708,8 @@ fn toggle_aspect_lock(
         // Retour libre immédiat, aucune taille imposée.
         lock.deactivate();
         lock_cell.set(lock);
-        app.set_notice(
-            "Verrouillage de l’aspect coupé : fenêtre libre".into());
+        app.set_notice(video_aspect_lock_notice(
+            0, app.get_lang_en()).into());
         return;
     }
     // Revérifié au clic (menu/panneau peut être périmé) :
@@ -2610,11 +2740,11 @@ fn toggle_aspect_lock(
             if let Some(snap) = snap {
                 apply_window_size(app, lock_cell, snap);
             }
-            app.set_notice(
-                "Aspect de la fenêtre verrouillé sur le film".into());
+            app.set_notice(video_aspect_lock_notice(
+                1, app.get_lang_en()).into());
         }
-        None => app.set_notice(
-            "Verrouillage de l’aspect : seulement avec une vidéo en cours".into()),
+        None => app.set_notice(video_aspect_lock_notice(
+            2, app.get_lang_en()).into()),
     }
 }
 
@@ -6169,7 +6299,7 @@ fn apply_saved_filter(
         return;
     }
     if player.borrow().is_none() {
-        app.set_notice("libmpv indisponible".into());
+        app.set_notice(video_notice("libmpv indisponible", "libmpv unavailable", app.get_lang_en()).into());
         return;
     }
     let chain = match validate_chain(&snapshot.chain) {
@@ -6314,7 +6444,7 @@ fn open_save_saved_filter(
         return;
     }
     if player.borrow().is_none() {
-        app.set_notice("libmpv indisponible".into());
+        app.set_notice(video_notice("libmpv indisponible", "libmpv unavailable", app.get_lang_en()).into());
         return;
     }
     if store.borrow().is_full(kind) {
@@ -17263,8 +17393,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     | "video.taille_double" => {
                         if music_dispatch.borrow().is_active()
                             || music_dispatch.borrow().is_mini() {
-                            app.set_notice(
-                                "Taille verrouillée en mode musique/mini".into());
+                            app.set_notice(video_size_locked_notice(
+                                app.get_lang_en()).into());
                         } else {
                         let width = match id.as_str() {
                             "video.taille_moitie" => 640.0,
@@ -17293,8 +17423,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "video.ajuster_ecran" => {
                         if music_dispatch.borrow().is_active()
                             || music_dispatch.borrow().is_mini() {
-                            app.set_notice(
-                                "Taille verrouillée en mode musique/mini".into());
+                            app.set_notice(video_size_locked_notice(
+                                app.get_lang_en()).into());
                         } else {
                             app.window().set_maximized(true);
                         }
@@ -17315,17 +17445,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             music_dispatch.borrow().is_active(),
                             music_dispatch.borrow().is_mini(),
                         ) {
-                            Ok((w, h)) => app.set_notice(format!(
-                                "Fenêtre ajustée à la vidéo : {}×{}",
-                                w.round() as i32, h.round() as i32).into()),
-                            Err(refusal) => app.set_notice(refusal.into()),
+                            Ok((w, h)) => app.set_notice(
+                                quick_fit_success_notice(
+                                    w.round() as i32,
+                                    h.round() as i32,
+                                    app.get_lang_en()).into()),
+                            Err(refusal) => app.set_notice(
+                                quick_fit_refusal_notice(
+                                    refusal,
+                                    app.get_lang_en()).into()),
                         }
                     }
                     "video.taille_augmenter" | "video.taille_diminuer" => {
                         if music_dispatch.borrow().is_active()
                             || music_dispatch.borrow().is_mini() {
-                            app.set_notice(
-                                "Taille verrouillée en mode musique/mini".into());
+                            app.set_notice(video_size_locked_notice(
+                                app.get_lang_en()).into());
                         } else {
                         let factor = if id == "video.taille_augmenter" { 1.1 } else { 1.0 / 1.1 };
                         let size = app.window().size();
@@ -17409,22 +17544,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if app.get_crop_open() || app.get_delogo_open() {
                             // Déjà un éditeur ouvert : rien à rouvrir.
                         } else if !state.borrow().has_media || app.get_audio_only() {
-                            app.set_notice(
-                                "Rognage personnalisé : seulement avec une vidéo en cours".into());
+                            app.set_notice(video_notice(
+                                "Rognage personnalisé : seulement avec une vidéo en cours",
+                                "Custom crop: only with a video playing",
+                                app.get_lang_en()).into());
                         } else if player.borrow().is_none() {
-                            app.set_notice("libmpv indisponible".into());
+                            app.set_notice(video_notice("libmpv indisponible", "libmpv unavailable", app.get_lang_en()).into());
                         } else {
                             match source_dims(&player) {
-                                None => app.set_notice(
-                                    "Rognage personnalisé : dimensions de la vidéo inconnues pour le moment".into()),
+                                None => app.set_notice(video_notice(
+                                    "Rognage personnalisé : dimensions de la vidéo inconnues pour le moment",
+                                    "Custom crop: video dimensions unknown for now",
+                                    app.get_lang_en()).into()),
                                 Some(source) => {
                                     let previous = player.borrow().as_ref()
                                         .and_then(|m| m.get_string("video-crop"))
                                         .unwrap_or_default();
                                     match pandia_neuf::custom_crop::CropEditorSession::open(
                                         &previous, source) {
-                                        None => app.set_notice(
-                                            "Rognage personnalisé : dimensions de la vidéo inconnues pour le moment".into()),
+                                        None => app.set_notice(video_notice(
+                                            "Rognage personnalisé : dimensions de la vidéo inconnues pour le moment",
+                                            "Custom crop: video dimensions unknown for now",
+                                            app.get_lang_en()).into()),
                                         Some(session) => {
                                             let fields = pandia_neuf::custom_crop::format_fields(
                                                 session.insets(),
@@ -17436,9 +17577,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                             app.set_crop_bottom(fields[3].clone().into());
                                             app.set_crop_unit_px(false);
                                             app.set_crop_error("".into());
-                                            app.set_crop_info(format!(
-                                                "Image source {} × {} · marges depuis chaque bord",
-                                                source.0, source.1).into());
+                                            app.set_crop_info(crop_info_notice(
+                                                source.0, source.1,
+                                                app.get_lang_en()).into());
                                             app.set_crop_focus(0);
                                             app.set_crop_open(true);
                                         }
@@ -17460,22 +17601,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if app.get_delogo_open() || app.get_crop_open() {
                             // Déjà un éditeur ouvert : rien à rouvrir.
                         } else if !state.borrow().has_media || app.get_audio_only() {
-                            app.set_notice(
-                                "Delogo : seulement avec une vidéo en cours".into());
+                            app.set_notice(video_notice(
+                                "Delogo : seulement avec une vidéo en cours",
+                                "Delogo: only with a video playing",
+                                app.get_lang_en()).into());
                         } else if player.borrow().is_none() {
-                            app.set_notice("libmpv indisponible".into());
+                            app.set_notice(video_notice("libmpv indisponible", "libmpv unavailable", app.get_lang_en()).into());
                         } else {
                             match source_dims(&player) {
-                                None => app.set_notice(
-                                    "Delogo : dimensions de la vidéo inconnues pour le moment".into()),
+                                None => app.set_notice(video_notice(
+                                    "Delogo : dimensions de la vidéo inconnues pour le moment",
+                                    "Delogo: video dimensions unknown for now",
+                                    app.get_lang_en()).into()),
                                 Some(source) => {
                                     let previous = player.borrow().as_ref()
                                         .and_then(|m| m.get_string("vf"))
                                         .unwrap_or_default();
                                     match pandia_neuf::delogo::DelogoEditorSession::open(
                                         &previous, source) {
-                                        None => app.set_notice(
-                                            "Delogo : dimensions de la vidéo inconnues pour le moment".into()),
+                                        None => app.set_notice(video_notice(
+                                            "Delogo : dimensions de la vidéo inconnues pour le moment",
+                                            "Delogo: video dimensions unknown for now",
+                                            app.get_lang_en()).into()),
                                         Some(session) => {
                                             let fields = pandia_neuf::delogo::format_fields(
                                                 session.zone(),
@@ -17487,9 +17634,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                             app.set_delogo_h(fields[3].clone().into());
                                             app.set_delogo_unit_px(false);
                                             app.set_delogo_error("".into());
-                                            app.set_delogo_info(format!(
-                                                "Image source {} × {} · zone du logo, 1 px de bord minimum",
-                                                source.0, source.1).into());
+                                            app.set_delogo_info(delogo_info_notice(
+                                                source.0, source.1,
+                                                app.get_lang_en()).into());
                                             app.set_delogo_focus(0);
                                             app.set_delogo_open(true);
                                         }
@@ -17528,7 +17675,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .pick_file()
                         {
                             if player.borrow().is_none() {
-                                app.set_notice("libmpv indisponible".into());
+                                app.set_notice(video_notice("libmpv indisponible", "libmpv unavailable", app.get_lang_en()).into());
                             } else if cmd(&["audio-add",
                                             &path.to_string_lossy(), "select"]) < 0 {
                                 app.set_notice("Piste audio externe refusée".into());
@@ -17608,7 +17755,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .pick_file()
                         {
                             if player.borrow().is_none() {
-                                app.set_notice("libmpv indisponible".into());
+                                app.set_notice(video_notice("libmpv indisponible", "libmpv unavailable", app.get_lang_en()).into());
                             } else if cmd(&["sub-add",
                                             &path.to_string_lossy(), "select"]) < 0 {
                                 app.set_notice("Fichier de sous-titres refusé".into());
@@ -17659,8 +17806,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "fenetre.agrandir" => {
                         if music_dispatch.borrow().is_active()
                             || music_dispatch.borrow().is_mini() {
-                            app.set_notice(
-                                "Taille verrouillée en mode musique/mini".into());
+                            app.set_notice(video_size_locked_notice(
+                                app.get_lang_en()).into());
                         } else {
                             let maximized = app.window().is_maximized();
                             app.window().set_maximized(!maximized);
@@ -17845,11 +17992,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if set_video_crop(&player, &value) {
                         app.set_crop_error("".into());
                     } else {
-                        app.set_crop_error(
-                            "libmpv a refusé l’aperçu du rognage".into());
+                        app.set_crop_error(video_notice(
+                            "libmpv a refusé l’aperçu du rognage", "libmpv rejected the crop preview",
+                            app.get_lang_en()).into());
                     }
                 }
-                Some(Err(e)) => app.set_crop_error(e.into()),
+                Some(Err(e)) => app.set_crop_error(video_editor_error(&e, app.get_lang_en()).into()),
             }
         });
     }
@@ -17869,22 +18017,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 None => {}
                 // Champs invalides : erreur affichée, éditeur
                 // ouvert, aperçu valide précédent intact.
-                Some(Err(e)) => app.set_crop_error(e.into()),
+                Some(Err(e)) => app.set_crop_error(video_editor_error(&e, app.get_lang_en()).into()),
                 Some(Ok(outcome)) => {
                     if set_video_crop(&player, &outcome.value) {
                         *crop_session.borrow_mut() = None;
                         app.set_crop_error("".into());
                         app.set_crop_open(false);
-                        app.set_notice(if outcome.unchanged {
-                            "Rognage inchangé"
-                        } else if outcome.custom {
-                            "Rognage personnalisé appliqué"
-                        } else {
-                            "Rognage retiré"
-                        }.into());
+                        app.set_notice(video_notice(
+                            if outcome.unchanged {
+                                "Rognage inchangé"
+                            } else if outcome.custom {
+                                "Rognage personnalisé appliqué"
+                            } else {
+                                "Rognage retiré"
+                            },
+                            if outcome.unchanged {
+                                "Crop unchanged"
+                            } else if outcome.custom {
+                                "Custom crop applied"
+                            } else {
+                                "Crop removed"
+                            },
+                            app.get_lang_en()).into());
                     } else {
-                        app.set_crop_error(
-                            "libmpv a refusé ce rognage : rien n’a été appliqué".into());
+                        app.set_crop_error(video_notice(
+                            "libmpv a refusé ce rognage : rien n’a été appliqué", "libmpv rejected this crop: nothing was applied",
+                            app.get_lang_en()).into());
                     }
                 }
             }
@@ -17908,10 +18066,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_crop_error("".into());
             app.set_crop_open(false);
             if !restored {
-                app.set_notice(
-                    "Restauration du rognage d’origine refusée par libmpv".into());
+                app.set_notice(video_notice(
+                    "Restauration du rognage d’origine refusée par libmpv",
+                    "Restoring the original crop was rejected by libmpv",
+                    app.get_lang_en()).into());
             } else if edited {
-                app.set_notice("Rognage inchangé".into());
+                app.set_notice(video_notice(
+                    "Rognage inchangé", "Crop unchanged",
+                    app.get_lang_en()).into());
             }
         });
     }
@@ -17938,8 +18100,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if set_video_crop(&player, &value) {
                     app.set_crop_error("".into());
                 } else {
-                    app.set_crop_error(
-                        "libmpv a refusé la réinitialisation du rognage".into());
+                    app.set_crop_error(video_notice(
+                        "libmpv a refusé la réinitialisation du rognage", "libmpv rejected the crop reset",
+                        app.get_lang_en()).into());
                 }
             }
         });
@@ -17961,7 +18124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match result {
                 None => {}
                 // Champs invalides : erreur, unité inchangée.
-                Some(Err(e)) => app.set_crop_error(e.into()),
+                Some(Err(e)) => app.set_crop_error(video_editor_error(&e, app.get_lang_en()).into()),
                 Some(Ok((fields, value))) => {
                     app.set_crop_unit_px(to_px);
                     app.set_crop_left(fields[0].clone().into());
@@ -17971,8 +18134,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if set_video_crop(&player, &value) {
                         app.set_crop_error("".into());
                     } else {
-                        app.set_crop_error(
-                            "libmpv a refusé l’aperçu du rognage".into());
+                        app.set_crop_error(video_notice(
+                            "libmpv a refusé l’aperçu du rognage", "libmpv rejected the crop preview",
+                            app.get_lang_en()).into());
                     }
                 }
             }
@@ -18005,8 +18169,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // dimensions, erreur affichée et rien n'est écrit.
             let Some(dims) = source_dims(&player)
                 .filter(|(w, h)| *w >= 3 && *h >= 3) else {
-                app.set_delogo_error(
-                    "Delogo : dimensions de la vidéo inconnues pour le moment".into());
+                app.set_delogo_error(video_notice(
+                    "Delogo : dimensions de la vidéo inconnues pour le moment", "Delogo: video dimensions unknown for now",
+                    app.get_lang_en()).into());
                 return;
             };
             let result = {
@@ -18020,11 +18185,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if set_vf_chain(&player, &value) {
                         app.set_delogo_error("".into());
                     } else {
-                        app.set_delogo_error(
-                            "libmpv a refusé l’aperçu du delogo".into());
+                        app.set_delogo_error(video_notice(
+                            "libmpv a refusé l’aperçu du delogo", "libmpv rejected the delogo preview",
+                            app.get_lang_en()).into());
                     }
                 }
-                Some(Err(e)) => app.set_delogo_error(e.into()),
+                Some(Err(e)) => app.set_delogo_error(video_editor_error(&e, app.get_lang_en()).into()),
             }
         });
     }
@@ -18039,8 +18205,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // dimensions, erreur affichée et rien n'est écrit.
             let Some(dims) = source_dims(&player)
                 .filter(|(w, h)| *w >= 3 && *h >= 3) else {
-                app.set_delogo_error(
-                    "Delogo : dimensions de la vidéo inconnues pour le moment".into());
+                app.set_delogo_error(video_notice(
+                    "Delogo : dimensions de la vidéo inconnues pour le moment", "Delogo: video dimensions unknown for now",
+                    app.get_lang_en()).into());
                 return;
             };
             let result = {
@@ -18052,22 +18219,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 None => {}
                 // Champs invalides : erreur affichée, éditeur
                 // ouvert, aperçu valide précédent intact.
-                Some(Err(e)) => app.set_delogo_error(e.into()),
+                Some(Err(e)) => app.set_delogo_error(video_editor_error(&e, app.get_lang_en()).into()),
                 Some(Ok(outcome)) => {
                     if set_vf_chain(&player, &outcome.vf) {
                         *delogo_session.borrow_mut() = None;
                         app.set_delogo_error("".into());
                         app.set_delogo_open(false);
-                        app.set_notice(if outcome.unchanged {
-                            "Delogo inchangé"
-                        } else if outcome.active {
-                            "Delogo appliqué"
-                        } else {
-                            "Delogo retiré"
-                        }.into());
+                        app.set_notice(video_notice(
+                            if outcome.unchanged {
+                                "Delogo inchangé"
+                            } else if outcome.active {
+                                "Delogo appliqué"
+                            } else {
+                                "Delogo retiré"
+                            },
+                            if outcome.unchanged {
+                                "Delogo unchanged"
+                            } else if outcome.active {
+                                "Delogo applied"
+                            } else {
+                                "Delogo removed"
+                            },
+                            app.get_lang_en()).into());
                     } else {
-                        app.set_delogo_error(
-                            "libmpv a refusé ce delogo : rien n’a été appliqué".into());
+                        app.set_delogo_error(video_notice(
+                            "libmpv a refusé ce delogo : rien n’a été appliqué", "libmpv rejected this delogo: nothing was applied",
+                            app.get_lang_en()).into());
                     }
                 }
             }
@@ -18091,10 +18268,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_delogo_error("".into());
             app.set_delogo_open(false);
             if !restored {
-                app.set_notice(
-                    "Restauration des filtres d’origine refusée par libmpv".into());
+                app.set_notice(video_notice(
+                    "Restauration des filtres d’origine refusée par libmpv",
+                    "Restoring the original filters was rejected by libmpv",
+                    app.get_lang_en()).into());
             } else if edited {
-                app.set_notice("Delogo inchangé".into());
+                app.set_notice(video_notice(
+                    "Delogo inchangé", "Delogo unchanged",
+                    app.get_lang_en()).into());
             }
         });
     }
@@ -18121,8 +18302,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if set_vf_chain(&player, &value) {
                     app.set_delogo_error("".into());
                 } else {
-                    app.set_delogo_error(
-                        "libmpv a refusé la réinitialisation du delogo".into());
+                    app.set_delogo_error(video_notice(
+                        "libmpv a refusé la réinitialisation du delogo", "libmpv rejected the delogo reset",
+                        app.get_lang_en()).into());
                 }
             }
         });
@@ -18138,8 +18320,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // dimensions, erreur affichée et rien n'est écrit.
             let Some(dims) = source_dims(&player)
                 .filter(|(w, h)| *w >= 3 && *h >= 3) else {
-                app.set_delogo_error(
-                    "Delogo : dimensions de la vidéo inconnues pour le moment".into());
+                app.set_delogo_error(video_notice(
+                    "Delogo : dimensions de la vidéo inconnues pour le moment", "Delogo: video dimensions unknown for now",
+                    app.get_lang_en()).into());
                 return;
             };
             let result = {
@@ -18152,7 +18335,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match result {
                 None => {}
                 // Champs invalides : erreur, unité inchangée.
-                Some(Err(e)) => app.set_delogo_error(e.into()),
+                Some(Err(e)) => app.set_delogo_error(video_editor_error(&e, app.get_lang_en()).into()),
                 Some(Ok((fields, value))) => {
                     app.set_delogo_unit_px(to_px);
                     app.set_delogo_x(fields[0].clone().into());
@@ -18162,8 +18345,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if set_vf_chain(&player, &value) {
                         app.set_delogo_error("".into());
                     } else {
-                        app.set_delogo_error(
-                            "libmpv a refusé l’aperçu du delogo".into());
+                        app.set_delogo_error(video_notice(
+                            "libmpv a refusé l’aperçu du delogo", "libmpv rejected the delogo preview",
+                            app.get_lang_en()).into());
                     }
                 }
             }
@@ -20989,6 +21173,79 @@ mod tests {
         ] {
             assert!(!gestionnaire.contains(inconditionnel),
                     "notice française inconditionnelle revenue : {inconditionnel}");
+        }
+    }
+
+    #[test]
+    fn menu_video_et_editeurs_anglais() {
+        // Notices directes du menu Vidéo, verrou d'aspect
+        // partagé, informations et erreurs des éditeurs
+        // rognage/delogo : anglais complet, français
+        // inchangé, valeurs conservées.
+        assert_eq!(video_size_locked_notice(true),
+                   "Size locked in music/mini mode");
+        assert_eq!(video_size_locked_notice(false),
+                   "Taille verrouillée en mode musique/mini");
+        assert_eq!(video_aspect_lock_notice(0, true),
+                   "Aspect lock off: window is free");
+        assert_eq!(video_aspect_lock_notice(1, true),
+                   "Window aspect locked to the video");
+        assert_eq!(video_aspect_lock_notice(2, true),
+                   "Aspect lock: only with a video playing");
+        assert_eq!(video_aspect_lock_notice(0, false),
+                   "Verrouillage de l’aspect coupé : fenêtre libre");
+        assert_eq!(crop_info_notice(1920, 1080, true),
+                   "Source image 1920 × 1080 · margins from each edge");
+        assert_eq!(crop_info_notice(1920, 1080, false),
+                   "Image source 1920 × 1080 · marges depuis chaque bord");
+        assert_eq!(delogo_info_notice(1920, 1080, true),
+                   "Source image 1920 × 1080 · logo area, at least 1 px border");
+        for (fr, en) in [
+            ("Gauche : valeur invalide « abc » (nombre ≥ 0 attendu)",
+             "Left: invalid value “abc” (number ≥ 0 expected)"),
+            ("Largeur : valeur invalide (nombre ≥ 0 attendu, NaN refusé)",
+             "Width: invalid value (number ≥ 0 expected, NaN rejected)"),
+            ("Haut : marge invalide (nombre ≥ 0 attendu, NaN refusé)",
+             "Top: invalid margin (number ≥ 0 expected, NaN rejected)"),
+            ("Gauche + Droite laisse moins de 16 px de large : image vide ou presque refusée",
+             "Left + Right leaves less than 16 px wide: empty or near-empty image rejected"),
+            ("Zone hors image : X + Largeur ≤ 1920 px et Y + Hauteur ≤ 1080 px",
+             "Area outside the image: X + Width ≤ 1920 px and Y + Height ≤ 1080 px"),
+            ("Zone trop au bord : laisser au moins 1 px tout autour (libmpv l'exige)",
+             "Area too close to the edge: leave at least 1 px all around (libmpv requires it)"),
+            ("Dimensions de la vidéo inconnues pour le moment",
+             "Video dimensions unknown for now"),
+        ] {
+            assert_eq!(video_editor_error(fr, true), en);
+            assert_eq!(video_editor_error(fr, false), fr);
+        }
+        assert_eq!(video_editor_error("Erreur future", true),
+                   "Erreur future");
+        // Garde source : branchements réels menu/éditeurs
+        // et libellés Slint bilingues, aucun retour des
+        // formes françaises inconditionnelles ciblées.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for requis in [
+            "video_size_locked_notice(\n                                app.get_lang_en())",
+            "quick_fit_success_notice(\n                                    w.round() as i32,",
+            "video_editor_error(&e, app.get_lang_en())",
+            "crop_info_notice(\n                                                source.0, source.1,",
+            "delogo_info_notice(\n                                                source.0, source.1,",
+        ] {
+            assert!(main.contains(requis),
+                    "branchement menu Vidéo absent : {requis}");
+        }
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        for requis in [
+            "root.lang-en ? \"Custom crop\" : \"Rognage personnalisé\"",
+            "root.lang-en ? \"Delogo — logo area\" : \"Delogo — zone du logo\"",
+            "root.lang-en ? \"Reset\" : \"Réinitialiser\"",
+            "root.lang-en ? \"Apply\" : \"Appliquer\"",
+            "Live preview · Tab: next field",
+        ] {
+            assert!(ui.contains(requis),
+                    "libellé éditeur absent : {requis}");
         }
     }
     #[test]

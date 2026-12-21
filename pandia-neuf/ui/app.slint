@@ -6183,27 +6183,28 @@ export component App inherits Window {
                 border-radius: 12px * root.k;
                 background: gear-touch.has-hover ? Palette.veil-12 : transparent;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
-                // Engrenage redessiné maison (contour
-                // denté fermé à huit dents plates et trou
-                // central), jamais l'ancien soleil à huit
-                // rayons lu comme une étoile. Bleu Pandia
-                // quand le panneau est ouvert, comme la
-                // playlist ; aucun asset Apple/IINA.
+                // Engrenage redessiné maison, harmonieux
+                // et arrondi : huit dents en courbes
+                // douces, vallées rondes et trou central,
+                // lisible en petit comme en grand. Bleu
+                // Pandia quand le panneau est ouvert,
+                // comme la playlist ; aucun asset
+                // Apple/IINA copié.
                 Path {
                     x: 4px * root.k; y: (parent.height - 16px * root.k) / 2;
                     width: 16px * root.k; height: 16px * root.k;
                     viewbox-width: 16; viewbox-height: 16;
                     stroke: root.settings-panel == 2 ? Palette.accent : Palette.text;
                     stroke-width: 1.6px;
-                    commands: "M 6.40 2.84 L 6.80 1.00 L 9.20 1.00 L 9.60 2.84 L 10.07 3.01 L 10.52 3.22 L 12.10 2.20 L 13.80 3.90 L 12.78 5.48 L 12.99 5.93 L 13.16 6.40 L 15.00 6.80 L 15.00 9.20 L 13.16 9.60 L 12.99 10.07 L 12.78 10.52 L 13.80 12.10 L 12.10 13.80 L 10.52 12.78 L 10.07 12.99 L 9.60 13.16 L 9.20 15.00 L 6.80 15.00 L 6.40 13.16 L 5.93 12.99 L 5.48 12.78 L 3.90 13.80 L 2.20 12.10 L 3.22 10.52 L 3.01 10.07 L 2.84 9.60 L 1.00 9.20 L 1.00 6.80 L 2.84 6.40 L 3.01 5.93 L 3.22 5.48 L 2.20 3.90 L 3.90 2.20 L 5.48 3.22 L 5.93 3.01 Z";
+                    commands: "M 5.95 3.06 Q 6.40 3.07 6.71 2.81 C 6.62 2.01 6.67 1.18 7.02 1.02 Q 8.00 0.82 8.98 1.02 C 9.33 1.18 9.38 2.01 9.29 2.81 Q 9.60 3.07 10.05 3.06 Q 10.35 3.38 10.76 3.41 C 11.26 2.78 11.89 2.24 12.24 2.37 Q 13.08 2.92 13.63 3.76 C 13.76 4.11 13.22 4.74 12.59 5.24 Q 12.62 5.65 12.94 5.95 Q 12.93 6.40 13.19 6.71 C 13.99 6.62 14.82 6.67 14.98 7.02 Q 15.18 8.00 14.98 8.98 C 14.82 9.33 13.99 9.38 13.19 9.29 Q 12.93 9.60 12.94 10.05 Q 12.62 10.35 12.59 10.76 C 13.22 11.26 13.76 11.89 13.63 12.24 Q 13.08 13.08 12.24 13.63 C 11.89 13.76 11.26 13.22 10.76 12.59 Q 10.35 12.62 10.05 12.94 Q 9.60 12.93 9.29 13.19 C 9.38 13.99 9.33 14.82 8.98 14.98 Q 8.00 15.18 7.02 14.98 C 6.67 14.82 6.62 13.99 6.71 13.19 Q 6.40 12.93 5.95 12.94 Q 5.65 12.62 5.24 12.59 C 4.74 13.22 4.11 13.76 3.76 13.63 Q 2.92 13.08 2.37 12.24 C 2.24 11.89 2.78 11.26 3.41 10.76 Q 3.38 10.35 3.06 10.05 Q 3.07 9.60 2.81 9.29 C 2.01 9.38 1.18 9.33 1.02 8.98 Q 0.82 8.00 1.02 7.02 C 1.18 6.67 2.01 6.62 2.81 6.71 Q 3.07 6.40 3.06 5.95 Q 3.38 5.65 3.41 5.24 C 2.78 4.74 2.24 4.11 2.37 3.76 Q 2.92 2.92 3.76 2.37 C 4.11 2.24 4.74 2.78 5.24 3.41 Q 5.65 3.38 5.95 3.06 Z";
                 }
                 Rectangle {
-                    x: (parent.width - 4.8px * root.k) / 2;
-                    y: (parent.height - 4.8px * root.k) / 2;
-                    width: 4.8px * root.k; height: 4.8px * root.k;
+                    x: (parent.width - 4.3px * root.k) / 2;
+                    y: (parent.height - 4.3px * root.k) / 2;
+                    width: 4.3px * root.k; height: 4.3px * root.k;
                     border-width: 1.6px;
                     border-color: root.settings-panel == 2 ? Palette.accent : Palette.text;
-                    border-radius: 2.4px * root.k;
+                    border-radius: 2.15px * root.k;
                 }
                 gear-touch := TouchArea {
                     accessible-role: button;
@@ -7130,7 +7131,7 @@ export component App inherits Window {
         }
         Rectangle {
             accessible-role: groupbox;
-            accessible-label: "Rognage personnalisé";
+            accessible-label: root.lang-en ? "Custom crop" : "Rognage personnalisé";
             opacity: root.crop-open ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             // Fond bloquant sans action : un clic hors carte
@@ -7151,7 +7152,7 @@ export component App inherits Window {
                     width: parent.width - 32px; height: parent.height - 32px;
                     spacing: 10px;
                     HorizontalLayout { height: 28px; spacing: 10px;
-                        Text { accessible-role: none; text: "Rognage personnalisé"; font-size: 14px;
+                        Text { accessible-role: none; text: root.lang-en ? "Custom crop" : "Rognage personnalisé"; font-size: 14px;
                                font-weight: 700; color: Palette.text; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
                         // Bascule d'unité % / px (conversion côté
@@ -7214,7 +7215,7 @@ export component App inherits Window {
                     }
                     HorizontalLayout { spacing: 10px;
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { accessible-role: none; text: root.crop-unit-px ? "Gauche (px)" : "Gauche (%)";
+                            Text { accessible-role: none; text: root.crop-unit-px ? (root.lang-en ? "Left (px)" : "Gauche (px)") : (root.lang-en ? "Left (%)" : "Gauche (%)");
                                    font-size: 12px; color: Palette.text-soft; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
                                 border-width: 1px;
@@ -7222,7 +7223,7 @@ export component App inherits Window {
                                 animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                                 crop-left-input := TextInput {
                                     accessible-role: text-input;
-                                    accessible-label: root.crop-unit-px ? "Gauche (px)" : "Gauche (%)";
+                                    accessible-label: root.crop-unit-px ? (root.lang-en ? "Left (px)" : "Gauche (px)") : (root.lang-en ? "Left (%)" : "Gauche (%)");
                                     accessible-value: self.text;
                                     accessible-enabled: root.crop-open;
                                     enabled: root.crop-open;
@@ -7240,7 +7241,7 @@ export component App inherits Window {
                                     }
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { accessible-role: none; text: root.crop-unit-px ? "Droite (px)" : "Droite (%)";
+                            Text { accessible-role: none; text: root.crop-unit-px ? (root.lang-en ? "Right (px)" : "Droite (px)") : (root.lang-en ? "Right (%)" : "Droite (%)");
                                    font-size: 12px; color: Palette.text-soft; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
                                 border-width: 1px;
@@ -7248,7 +7249,7 @@ export component App inherits Window {
                                 animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                                 crop-right-input := TextInput {
                                     accessible-role: text-input;
-                                    accessible-label: root.crop-unit-px ? "Droite (px)" : "Droite (%)";
+                                    accessible-label: root.crop-unit-px ? (root.lang-en ? "Right (px)" : "Droite (px)") : (root.lang-en ? "Right (%)" : "Droite (%)");
                                     accessible-value: self.text;
                                     accessible-enabled: root.crop-open;
                                     enabled: root.crop-open;
@@ -7266,7 +7267,7 @@ export component App inherits Window {
                                     }
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { accessible-role: none; text: root.crop-unit-px ? "Haut (px)" : "Haut (%)";
+                            Text { accessible-role: none; text: root.crop-unit-px ? (root.lang-en ? "Top (px)" : "Haut (px)") : (root.lang-en ? "Top (%)" : "Haut (%)");
                                    font-size: 12px; color: Palette.text-soft; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
                                 border-width: 1px;
@@ -7274,7 +7275,7 @@ export component App inherits Window {
                                 animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                                 crop-top-input := TextInput {
                                     accessible-role: text-input;
-                                    accessible-label: root.crop-unit-px ? "Haut (px)" : "Haut (%)";
+                                    accessible-label: root.crop-unit-px ? (root.lang-en ? "Top (px)" : "Haut (px)") : (root.lang-en ? "Top (%)" : "Haut (%)");
                                     accessible-value: self.text;
                                     accessible-enabled: root.crop-open;
                                     enabled: root.crop-open;
@@ -7292,7 +7293,7 @@ export component App inherits Window {
                                     }
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { accessible-role: none; text: root.crop-unit-px ? "Bas (px)" : "Bas (%)";
+                            Text { accessible-role: none; text: root.crop-unit-px ? (root.lang-en ? "Bottom (px)" : "Bas (px)") : (root.lang-en ? "Bottom (%)" : "Bas (%)");
                                    font-size: 12px; color: Palette.text-soft; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
                                 border-width: 1px;
@@ -7300,7 +7301,7 @@ export component App inherits Window {
                                 animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                                 crop-bottom-input := TextInput {
                                     accessible-role: text-input;
-                                    accessible-label: root.crop-unit-px ? "Bas (px)" : "Bas (%)";
+                                    accessible-label: root.crop-unit-px ? (root.lang-en ? "Bottom (px)" : "Bas (px)") : (root.lang-en ? "Bottom (%)" : "Bas (%)");
                                     accessible-value: self.text;
                                     accessible-enabled: root.crop-open;
                                     enabled: root.crop-open;
@@ -7322,11 +7323,11 @@ export component App inherits Window {
                         Rectangle { width: 130px; height: 32px; border-radius: 8px;
                             background: crop-reset-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { accessible-role: none; text: "Réinitialiser"; color: Palette.text; font-size: 13px;
+                            Text { accessible-role: none; text: root.lang-en ? "Reset" : "Réinitialiser"; color: Palette.text; font-size: 13px;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             crop-reset-touch := TouchArea {
                                 accessible-role: button;
-                                accessible-label: "Réinitialiser";
+                                accessible-label: root.lang-en ? "Reset" : "Réinitialiser";
                                 accessible-enabled: root.crop-open;
                                 accessible-action-default => { if (root.crop-open) { self.clicked(); } }
                                 enabled: root.crop-open;
@@ -7335,11 +7336,11 @@ export component App inherits Window {
                         Rectangle { width: 110px; height: 32px; border-radius: 8px;
                             background: crop-cancel-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { accessible-role: none; text: "Annuler"; color: Palette.text; font-size: 13px;
+                            Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 13px;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             crop-cancel-touch := TouchArea {
                                 accessible-role: button;
-                                accessible-label: "Annuler";
+                                accessible-label: root.lang-en ? "Cancel" : "Annuler";
                                 accessible-enabled: root.crop-open;
                                 accessible-action-default => { if (root.crop-open) { self.clicked(); } }
                                 enabled: root.crop-open;
@@ -7347,11 +7348,11 @@ export component App inherits Window {
                         Rectangle { width: 120px; height: 32px; border-radius: 8px;
                             background: crop-apply-touch.pressed ? Palette.accent-fill-pressed : Palette.accent-fill;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { accessible-role: none; text: "Appliquer"; color: Palette.on-accent; font-size: 13px; font-weight: 600;
+                            Text { accessible-role: none; text: root.lang-en ? "Apply" : "Appliquer"; color: Palette.on-accent; font-size: 13px; font-weight: 600;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             crop-apply-touch := TouchArea {
                                 accessible-role: button;
-                                accessible-label: "Appliquer";
+                                accessible-label: root.lang-en ? "Apply" : "Appliquer";
                                 accessible-enabled: root.crop-open;
                                 accessible-action-default => { if (root.crop-open) { self.clicked(); } }
                                 enabled: root.crop-open;
@@ -7361,7 +7362,7 @@ export component App inherits Window {
                     }
                     Text {
                         height: 14px;
-                        text: "Aperçu en direct · Tab : champ suivant · Entrée : appliquer · Échap : annuler";
+                        text: root.lang-en ? "Live preview · Tab: next field · Enter: apply · Esc: cancel" : "Aperçu en direct · Tab : champ suivant · Entrée : appliquer · Échap : annuler";
                         font-size: 11px; color: Palette.text-secondary;
                         horizontal-alignment: center; vertical-alignment: center;
                         overflow: elide;
@@ -7412,7 +7413,7 @@ export component App inherits Window {
         }
         Rectangle {
             accessible-role: groupbox;
-            accessible-label: "Delogo — zone du logo";
+            accessible-label: root.lang-en ? "Delogo — logo area" : "Delogo — zone du logo";
             opacity: root.delogo-open ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             // Fond bloquant sans action : un clic hors carte
@@ -7433,7 +7434,7 @@ export component App inherits Window {
                     width: parent.width - 32px; height: parent.height - 32px;
                     spacing: 10px;
                     HorizontalLayout { height: 28px; spacing: 10px;
-                        Text { accessible-role: none; text: "Delogo — zone du logo"; font-size: 14px;
+                        Text { accessible-role: none; text: root.lang-en ? "Delogo — logo area" : "Delogo — zone du logo"; font-size: 14px;
                                font-weight: 700; color: Palette.text; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
                         // Bascule d'unité % / px (conversion côté
@@ -7548,7 +7549,7 @@ export component App inherits Window {
                                     }
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { accessible-role: none; text: root.delogo-unit-px ? "Largeur (px)" : "Largeur (%)";
+                            Text { accessible-role: none; text: root.delogo-unit-px ? (root.lang-en ? "Width (px)" : "Largeur (px)") : (root.lang-en ? "Width (%)" : "Largeur (%)");
                                    font-size: 12px; color: Palette.text-soft; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
                                 border-width: 1px;
@@ -7556,7 +7557,7 @@ export component App inherits Window {
                                 animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                                 delogo-w-input := TextInput {
                                     accessible-role: text-input;
-                                    accessible-label: root.delogo-unit-px ? "Largeur (px)" : "Largeur (%)";
+                                    accessible-label: root.delogo-unit-px ? (root.lang-en ? "Width (px)" : "Largeur (px)") : (root.lang-en ? "Width (%)" : "Largeur (%)");
                                     accessible-value: self.text;
                                     accessible-enabled: root.delogo-open;
                                     enabled: root.delogo-open;
@@ -7574,7 +7575,7 @@ export component App inherits Window {
                                     }
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { accessible-role: none; text: root.delogo-unit-px ? "Hauteur (px)" : "Hauteur (%)";
+                            Text { accessible-role: none; text: root.delogo-unit-px ? (root.lang-en ? "Height (px)" : "Hauteur (px)") : (root.lang-en ? "Height (%)" : "Hauteur (%)");
                                    font-size: 12px; color: Palette.text-soft; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
                                 border-width: 1px;
@@ -7582,7 +7583,7 @@ export component App inherits Window {
                                 animate border-color { duration: root.controls-dur; easing: ease-in-out; }
                                 delogo-h-input := TextInput {
                                     accessible-role: text-input;
-                                    accessible-label: root.delogo-unit-px ? "Hauteur (px)" : "Hauteur (%)";
+                                    accessible-label: root.delogo-unit-px ? (root.lang-en ? "Height (px)" : "Hauteur (px)") : (root.lang-en ? "Height (%)" : "Hauteur (%)");
                                     accessible-value: self.text;
                                     accessible-enabled: root.delogo-open;
                                     enabled: root.delogo-open;
@@ -7604,11 +7605,11 @@ export component App inherits Window {
                         Rectangle { width: 130px; height: 32px; border-radius: 8px;
                             background: delogo-reset-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { accessible-role: none; text: "Réinitialiser"; color: Palette.text; font-size: 13px;
+                            Text { accessible-role: none; text: root.lang-en ? "Reset" : "Réinitialiser"; color: Palette.text; font-size: 13px;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             delogo-reset-touch := TouchArea {
                                 accessible-role: button;
-                                accessible-label: "Réinitialiser";
+                                accessible-label: root.lang-en ? "Reset" : "Réinitialiser";
                                 accessible-enabled: root.delogo-open;
                                 accessible-action-default => { if (root.delogo-open) { self.clicked(); } }
                                 enabled: root.delogo-open;
@@ -7617,11 +7618,11 @@ export component App inherits Window {
                         Rectangle { width: 110px; height: 32px; border-radius: 8px;
                             background: delogo-cancel-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { accessible-role: none; text: "Annuler"; color: Palette.text; font-size: 13px;
+                            Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 13px;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             delogo-cancel-touch := TouchArea {
                                 accessible-role: button;
-                                accessible-label: "Annuler";
+                                accessible-label: root.lang-en ? "Cancel" : "Annuler";
                                 accessible-enabled: root.delogo-open;
                                 accessible-action-default => { if (root.delogo-open) { self.clicked(); } }
                                 enabled: root.delogo-open;
@@ -7629,11 +7630,11 @@ export component App inherits Window {
                         Rectangle { width: 120px; height: 32px; border-radius: 8px;
                             background: delogo-apply-touch.pressed ? Palette.accent-fill-pressed : Palette.accent-fill;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
-                            Text { accessible-role: none; text: "Appliquer"; color: Palette.on-accent; font-size: 13px; font-weight: 600;
+                            Text { accessible-role: none; text: root.lang-en ? "Apply" : "Appliquer"; color: Palette.on-accent; font-size: 13px; font-weight: 600;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             delogo-apply-touch := TouchArea {
                                 accessible-role: button;
-                                accessible-label: "Appliquer";
+                                accessible-label: root.lang-en ? "Apply" : "Appliquer";
                                 accessible-enabled: root.delogo-open;
                                 accessible-action-default => { if (root.delogo-open) { self.clicked(); } }
                                 enabled: root.delogo-open;
@@ -7643,7 +7644,7 @@ export component App inherits Window {
                     }
                     Text {
                         height: 14px;
-                        text: "Aperçu en direct · Tab : champ suivant · Entrée : appliquer · Échap : annuler";
+                        text: root.lang-en ? "Live preview · Tab: next field · Enter: apply · Esc: cancel" : "Aperçu en direct · Tab : champ suivant · Entrée : appliquer · Échap : annuler";
                         font-size: 11px; color: Palette.text-secondary;
                         horizontal-alignment: center; vertical-alignment: center;
                         overflow: elide;

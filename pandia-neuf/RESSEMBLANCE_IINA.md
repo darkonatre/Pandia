@@ -1888,3 +1888,12 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   preuve écran restent) : recalcul ≈ 86,8, annoncé
   prudemment **≈ 86 %**, non vu écran compté moitié.
   Distribuable ≈ 80 %.
+- 21 déc. 2026, menu Vidéo et éditeurs rognage/delogo
+  en anglais quand l'interface est en anglais, plus
+  engrenage des réglages rapides harmonieux et arrondi
+  redessiné maison (dents/vallées en courbes, trou
+  central, rendu grand/petit inspecté ; limite nommée
+  « notices du menu Vidéo FR » fermée ; erreur inconnue,
+  filtres enregistrés et preuve écran/DPI restent) :
+  recalcul ≈ 87,0, annoncé prudemment **≈ 87 %**, non
+  vu écran compté moitié. Distribuable ≈ 80 %.

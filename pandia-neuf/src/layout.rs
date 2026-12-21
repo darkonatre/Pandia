@@ -2315,14 +2315,15 @@ mod tests {
         ] {
             assert!(ui.contains(requis), "garde outils OSC absente : {requis}");
         }
-        // Engrenage des réglages rapides : contour denté
-        // fermé redessiné maison, trou central, bleu
-        // Pandia panneau ouvert ; l'ancien soleil à huit
-        // rayons (lu comme une étoile) ne revient pas.
+        // Engrenage des réglages rapides : contour
+        // harmonieux et arrondi redessiné maison, dents
+        // et vallées en courbes, trou central, bleu
+        // Pandia panneau ouvert ; ni l'ancien soleil à
+        // huit rayons ni le polygone anguleux ne reviennent.
         for requis in [
-            "commands: \"M 6.40 2.84 L 6.80 1.00 L 9.20 1.00 L 9.60 2.84",
-            "L 1.00 9.20 L 1.00 6.80 L 2.84 6.40",
-            "width: 4.8px * root.k; height: 4.8px * root.k;",
+            "commands: \"M 5.95 3.06 Q 6.40 3.07 6.71 2.81 C",
+            "Q 3.38 5.65 3.41 5.24 C 2.78 4.74 2.24 4.11 2.37 3.76",
+            "width: 4.3px * root.k; height: 4.3px * root.k;",
             "stroke: root.settings-panel == 2 ? Palette.accent : Palette.text;",
             "border-color: root.settings-panel == 2 ? Palette.accent : Palette.text;",
         ] {
@@ -2331,6 +2332,8 @@ mod tests {
         assert!(!ui.contains(
             "M 8 1 L 8 4 M 8 12 L 8 15 M 1 8 L 4 8"),
             "ancien glyphe étoile des réglages revenu");
+        assert!(!ui.contains("M 6.40 2.84 L 6.80 1.00"),
+            "ancien engrenage anguleux revenu");
         // Police Windows 11 partout (demande Redouane
         // 21 déc. 2026) : les six fenêtres portent la
         // pile Segoe UI Variable avec repli propre, et

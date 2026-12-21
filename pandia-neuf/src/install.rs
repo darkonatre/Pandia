@@ -794,6 +794,14 @@ pub fn uninstall_plan() -> UninstallPlan {
 /// vérification est désactivée proprement, sans erreur.
 pub const UPDATE_MANIFEST_URL: &str = "";
 
+/// Clé publique Ed25519 du manifeste signé (hexadécimal),
+/// volontairement vide : aucune clé de production n'est
+/// générée ni conservée tant que la distribution n'a pas
+/// choisi son hébergement et sa clé. Renseignée à la
+/// distribution, elle prime sur le réglage utilisateur
+/// (voir `update_network::NetworkConfig::resolve`).
+pub const UPDATE_PUBLIC_KEY_HEX: &str = "";
+
 /// Canal de mise à jour, séparé de l'ancien Pandia comme le
 /// reste de l'identité. Stable refuse les préversions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2154,6 +2162,7 @@ mod tests {
     fn canal_separe_et_url_vide() {
         // Aucune URL inventée : désactivé par défaut.
         assert_eq!(UPDATE_MANIFEST_URL, "");
+        assert_eq!(UPDATE_PUBLIC_KEY_HEX, "");
         assert!(!UpdateConfig::default().is_configured());
         assert_eq!(
             initial_update_state(&UpdateConfig::default()),
@@ -2670,6 +2679,51 @@ mod tests {
                         "ne decode pas en ICO valide"] {
             assert!(package.contains(attendu),
                     "package.ps1 sans {attendu}");
+        }
+    }
+    #[test]
+    fn installateur_unique_setup_verifie() {
+        // Garde lancement : fichier unique Pandia-Setup genere
+        // par package.ps1 -Setup (souche Rust legere setup/ sans
+        // dependance + charge utile annexee verifiee par
+        // empreinte avant extraction), choix explicites jamais
+        // forces, PowerShell systeme cache, aucun processus tue,
+        // refus downgrade/corruption. Format partage entre
+        // package.ps1 et setup/src/lib.rs : magie identique des
+        // deux cotes, version de la souche synchronisee avec
+        // l'application.
+        let package = include_str!("../packaging/package.ps1");
+        for attendu in ["[switch]$Setup", "Pandia-Setup-", "PANDIA-SETUP-V1",
+                        "Setup et Portable sont incompatibles",
+                        "portant deja une charge utile",
+                        "refus d'ecraser : $SetupPath",
+                        "SHA256 du Setup"] {
+            assert!(package.contains(attendu), "package.ps1 sans {attendu}");
+        }
+        let lib = include_str!("../setup/src/lib.rs");
+        for attendu in ["PANDIA-SETUP-V1", "PAYLOAD_FILES",
+                        "RefuseDowngrade", "liste blanche", "panda-setup.ico",
+                        "associations: false"] {
+            assert!(lib.contains(attendu), "setup/src/lib.rs sans {attendu}");
+        }
+        let main = include_str!("../setup/src/main.rs");
+        for attendu in ["ExecutionPolicy", "CREATE_NO_WINDOW",
+                        "windows_subsystem", "SETUP_ICON_NAME",
+                        "Aucun processus n'est arrêté"] {
+            assert!(main.contains(attendu), "setup/src/main.rs sans {attendu}");
+        }
+        // Aucune dependance dans la souche : legerete reelle.
+        let cargo = include_str!("../setup/Cargo.toml");
+        assert!(!cargo.contains("[dependencies]"),
+                "souche Setup sans dependance");
+        // Version synchronisee souche/application.
+        let version = env!("CARGO_PKG_VERSION");
+        assert!(cargo.contains(&format!("version = \"{version}\"")),
+                "version setup/Cargo.toml synchronisee avec l'application");
+        // Le README packaging documente le fichier unique.
+        let readme = include_str!("../packaging/README.md");
+        for attendu in ["Pandia-Setup", "-Setup", "double-clic"] {
+            assert!(readme.contains(attendu), "README packaging sans {attendu}");
         }
     }
     #[test]

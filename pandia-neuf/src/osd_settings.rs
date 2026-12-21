@@ -34,7 +34,7 @@ pub struct OsdSettings {
     /// Délai avant masquage, secondes (1 à 10).
     pub hide_delay_s: f64,
     /// Taille du texte OSD, px logiques avant facteur k
-    /// (10 à 24 ; défaut 14, rendu historique inchangé).
+    /// (10 à 24 ; défaut 20 relevé cahier §9).
     pub text_size: f64,
 }
 
@@ -47,7 +47,7 @@ impl Default for OsdSettings {
             show_volume: true,
             show_speed: true,
             hide_delay_s: 3.0,
-            text_size: 14.0,
+            text_size: 20.0,
         }
     }
 }
@@ -126,13 +126,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defauts_rendu_historique() {
+    fn defauts_releves_cahier() {
         let s = OsdSettings::default();
         assert!(s.should_show(OsdCategory::Start));
         assert!(s.should_show(OsdCategory::Seek));
         assert!(s.should_show(OsdCategory::Other));
         assert_eq!(s.hide_delay_s, 3.0);
-        assert_eq!(s.text_size, 14.0);
+        assert_eq!(s.text_size, 20.0);
         assert!(!s.expired(2.9));
         assert!(s.expired(3.0));
     }
@@ -159,7 +159,7 @@ mod tests {
     fn valeurs_aberrantes_assainies() {
         let s = OsdSettings::sanitized(true, true, true, true, true, f64::NAN, f64::INFINITY);
         assert_eq!(s.hide_delay_s, 3.0);
-        assert_eq!(s.text_size, 14.0);
+        assert_eq!(s.text_size, 20.0);
         let s = OsdSettings::sanitized(true, true, true, true, true, 0.0, 2.0);
         assert_eq!(s.hide_delay_s, 1.0);
         assert_eq!(s.text_size, 10.0);

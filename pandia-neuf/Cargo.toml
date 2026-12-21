@@ -20,12 +20,29 @@ slint = { version = "1.9", default-features = false, features = [
 ] }
 libloading = "0.8"
 rfd = "0.15"
+# Canal de mise à jour réseau : client HTTPS synchrone
+# sobre (TLS du système : Schannel sous Windows, aucun
+# gzip pour des tailles exactes), vérification Ed25519
+# du manifeste signé et SHA-256 des fichiers, le tout en
+# Rust pur (ring écarté : sa compilation C casse la
+# vérification croisée windows-gnu sans mingw). Aucune
+# autre dépendance réseau ; désactivé tant qu'aucune URL
+# ni clé ne sont configurées à la distribution.
+ureq = { version = "2.12", default-features = false, features = ["native-tls"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+sha2 = { version = "0.10", default-features = false }
 
 # Heure locale Unix (localtime_r) : définitions C officielles
 # plutôt qu'un struct tm recopié, dont la forme varie selon
 # la libc. Windows passe par GetLocalTime, sans dépendance.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+# Aléa système pour les clés de test jetables (générées en
+# mémoire, jamais écrites) et l'outil de distribution
+# examples/update_manifest.rs. Jamais dans le binaire livré.
+getrandom = "0.3"
 
 [build-dependencies]
 slint-build = "1.9"
@@ -35,3 +52,4 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
+

@@ -70,7 +70,7 @@ mod tests {
             "accessible-value-maximum: root.dur-secs;",
             "if (root.has-media && root.osc-shown) { root.seek-rel(10); }",
             "if (root.has-media && root.osc-shown) { root.seek-rel(-10); }",
-            "accessible-value-maximum: 130;",
+            "accessible-value-maximum: root.volume-max;",
             "accessible-action-set-value(value) => {",
             // Menus : état coché/déplié/sélectionné porté.
             "accessible-checkable: item.checkable;",
@@ -112,9 +112,10 @@ mod tests {
         // Réglages séparée et les pieds compteurs des
         // fenêtres Journal et Inspecteur séparées, plus le
         // bandeau mise à jour (une seule de ses deux
-        // instances accueil/lecture est visible à la fois) :
-        // sept régions live.
-        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 7,
+        // instances accueil/lecture est visible à la fois)
+        // et progression de téléchargement réseau :
+        // huit régions live.
+        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 8,
                    "régions live dupliquées ou perdues");
         assert!(ui.contains("accessible-label: root.notice;"),
                 "OSD live doit lire la notice courante, pas le texte de fondu");

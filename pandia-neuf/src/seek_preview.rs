@@ -12,8 +12,9 @@ pub const BUBBLE_WIDTH_PT: f32 = 240.0;
 /// Marge minimale de la bulle aux bords de la fenêtre.
 pub const BUBBLE_EDGE_MARGIN: f32 = 8.0;
 /// Géométrie OSC partagée avec `ui/app.slint` : barre
-/// flottante 460 × k, piste décalée de 66 × k (12 marge +
-/// 46 temps + 8 écart), piste = barre − 132 × k. Dockée =
+/// flottante 460 × k, piste décalée de 58 × k (8 marge
+/// basse relevée + 46 temps + 4 écart), piste = barre
+/// − 116 × k, soit 344 à largeur cible. Dockée =
 /// rangée unique façon IINA (transport 120, temps 46,
 /// timeline, durée 46, volume 108, outils personnalisables
 /// 24 × nombre, marges 12, écarts 8) : décalage, retrait
@@ -24,8 +25,8 @@ pub const BUBBLE_EDGE_MARGIN: f32 = 8.0;
 /// piste −376 sans trou. Étiquettes temps/durée retirées
 /// sous 360 × k (piste décalée de 140 × k, barre − 152 × k).
 pub const OSC_WIDTH_PT: f32 = 460.0;
-pub const TRACK_OFFSET_PT: f32 = 66.0;
-pub const TRACK_INSET_PT: f32 = 132.0;
+pub const TRACK_OFFSET_PT: f32 = 58.0;
+pub const TRACK_INSET_PT: f32 = 116.0;
 
 /// Position et largeur de la bulle, centrée sur le curseur
 /// et bornée dans la zone OSC (`window_w` = largeur de

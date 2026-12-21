@@ -1,4 +1,5 @@
 PandiaNeuf 0.1.0
+- Canal de mise à jour réseau signé (désactivé tant que la distribution ne le configure pas).
 - Notes de version du paquet dans le bandeau de mise à jour et la confirmation.
 - Bandeau de mise à jour actionnable au démarrage : Installer, Plus tard ou Ignorer cette version.
 - Récents de l’accueil : sélection clavier, progression de reprise et retrait au survol.

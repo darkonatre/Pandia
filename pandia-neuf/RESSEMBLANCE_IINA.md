@@ -1764,3 +1764,17 @@ lecture :
   ≈ 85,6 annoncé **≈ 85 %**. Distribuable suivi
   séparément : environ 74 %, inchangé (canal réseau,
   signature, licence produit restent).
+- 21 déc. 2026, égaliseur audio 10 bandes façon IINA
+  en local (fréquences et 22 préréglages IINA vérifiés,
+  panneau rapide pas 1 dB boutons grisés aux bornes,
+  migration et chaîne gérée unique ; curseurs glissants,
+  profils utilisateur et preuve écran restent) :
+  **≈ 85 %**, arrondi prudent inchangé. Distribuable
+  suivi séparément : environ 74 % avant installateur
+  unique et canal réseau ci-dessous.
+- 21 déc. 2026, installateur unique Pandia-Setup et
+  canal de mise à jour réseau signé en local (morceaux
+  distribuable, aucun gain de ressemblance compté) :
+  **≈ 85 %** inchangé. Distribuable à recalculer après
+  preuves PC, sans gonfler ; signature, licence
+  produit, hébergeur/clé réels et autre PC restent.

@@ -1443,7 +1443,7 @@ impl QuickTab {
                 "gamma",
                 "hue",
             ],
-            QuickTab::Audio => &["audio_delay"],
+            QuickTab::Audio => &["audio_delay", "equalizer"],
             QuickTab::Subtitles => &["sub_delay", "sub_scale", "sub_pos", "secondary_sub_pos"],
         }
     }
@@ -2085,6 +2085,12 @@ impl SettingsPage {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preferences {
     pub pages: Vec<SettingsPage>,
+    /// Gains de l'égaliseur 10 bandes (equalizer.rs),
+    /// réglés dans le panneau rapide Audio comme chez
+    /// IINA, pas dans les Réglages : aucun champ doublon.
+    /// Persistés par la ligne `audio.equalizer_gains` du
+    /// fichier de préférences (serialize/deserialize).
+    pub equalizer_gains: [f64; 10],
 }
 
 const OUT_NETWORK: Scope =
@@ -2128,6 +2134,23 @@ fn choice_field(
         SettingValue::Choice(default_index),
         Scope::InScope,
         None,
+    )
+}
+
+fn choice_field_help(
+    id: &'static str,
+    label: &'static str,
+    options: &'static [&'static str],
+    default_index: usize,
+    help: &'static str,
+) -> SettingField {
+    SettingField::new(
+        id,
+        label,
+        SettingKind::Choice(options),
+        SettingValue::Choice(default_index),
+        Scope::InScope,
+        Some(help),
     )
 }
 
@@ -2288,13 +2311,32 @@ impl Preferences {
                         "general.check_updates",
                         "Vérifier les mises à jour au démarrage",
                         true,
-                        "Au démarrage, Pandia regarde le dossier de paquets ci-dessous et te prévient si une version plus récente complète y attend. Rien n'est téléchargé ni installé sans ta confirmation : le bandeau de démarrage propose Installer, Plus tard ou Ignorer cette version.",
+                        "Au démarrage, Pandia vérifie le canal réseau ci-dessous s'il est configuré (au plus une fois par 24 heures), sinon le dossier de paquets local, et te prévient si une version plus récente complète attend. Rien n'est téléchargé ni installé sans ta confirmation : le bandeau de démarrage propose Installer, Plus tard ou Ignorer cette version. Le menu Pandia vérifie toujours immédiatement.",
+                    ),
+                    text_field_help(
+                        "general.update_manifest_url",
+                        "Adresse du manifeste de mise à jour (HTTPS)",
+                        "",
+                        "Canal réseau façon Sparkle : adresse HTTPS du manifeste signé servie par la distribution, sans requête (?…) ni identifiant. Vide = aucun accès réseau, seul le dossier local ci-dessous est regardé. Aucune donnée personnelle n'est envoyée : une requête GET pour le manifeste, puis, seulement après ta confirmation, une par fichier du paquet, avec redirections HTTPS éventuelles vers un hébergeur de diffusion (CDN) dont l'adresse signée peut porter une requête. User-agent neutre « Pandia », aucun identifiant, aucun cookie.",
+                    ),
+                    choice_field_help(
+                        "general.update_channel",
+                        "Canal de mise à jour",
+                        &["Stable", "Bêta"],
+                        0,
+                        "Stable refuse les préversions, Bêta les accepte. Le manifeste signé doit annoncer le même canal, sinon il est refusé. Jamais de retour en arrière dans les deux cas.",
+                    ),
+                    text_field_help(
+                        "general.update_public_key",
+                        "Clé publique de signature (Ed25519, hexadécimal)",
+                        "",
+                        "Clé publique qui vérifie la signature du manifeste avant tout téléchargement : sans elle, le canal réseau refuse de télécharger. Plusieurs clés séparées par des virgules pendant une rotation. Si la distribution embarque sa clé dans Pandia, c'est elle qui prime et ce champ est ignoré.",
                     ),
                     text_field_help(
                         "general.update_folder",
                         "Dossier des paquets de mise à jour",
                         "",
-                        "Dossier local absolu contenant les paquets Pandia (ou un paquet lui-même), par exemple D:\\paquets. Vide = aucune vérification au démarrage. Les dossiers réseau sont ignorés pour ne jamais figer le démarrage. Un paquet local n'est pas authentifié par signature : ne surveille qu'un dossier à toi.",
+                        "Dossier local absolu contenant les paquets Pandia (ou un paquet lui-même), par exemple D:\\paquets. Regardé seulement si le canal réseau ci-dessus n'est pas configuré. Les dossiers réseau sont ignorés pour ne jamais figer le démarrage. Un paquet local n'est pas authentifié par signature : ne surveille qu'un dossier à toi.",
                     ),
                     text_field_help(
                         "general.ignored_update_version",
@@ -2411,7 +2453,7 @@ impl Preferences {
                     bool_field("interface.osd_show_volume", "Message de volume / muet avec progression", true),
                     bool_field("interface.osd_show_speed", "Message de vitesse avec progression", true),
                     number_field("interface.osd_hide_delay", "Masquer les messages après", 3.0, 1.0, 10.0, 0.5, "s"),
-                    number_field("interface.osd_text_size", "Taille du texte des messages", 14.0, 10.0, 24.0, 1.0, "px"),
+                    number_field("interface.osd_text_size", "Taille du texte des messages", 20.0, 10.0, 24.0, 1.0, "px"),
                 ]),
                 section("Miniatures", vec![
                     // Miniatures de seek façon IINA
@@ -2495,9 +2537,6 @@ impl Preferences {
                 section("Sortie", vec![
                     text_field("audio.output_device", "Périphérique de sortie", "auto"),
                     number_field("audio.default_delay", "Délai audio par défaut", 0.0, DELAY_MIN_SECS, DELAY_MAX_SECS, 0.1, "s"),
-                ]),
-                section("Traitement", vec![
-                    bool_field("audio.equalizer_enabled", "Égaliseur", false),
                 ]),
                 section("Langues", vec![
                     text_field("audio.preferred_languages", "Langues préférées", "fr,en"),
@@ -2600,7 +2639,7 @@ impl Preferences {
                 ]),
             ]),
         ];
-        Self { pages }
+        Self { pages, equalizer_gains: [0.0; 10] }
     }
 
     pub fn page(&self, id: &str) -> Option<&SettingsPage> {
@@ -2650,6 +2689,12 @@ impl Preferences {
                 else { String::new() };
             out.push_str(&format!("{}={}\n", f.id, v));
         } }
+        // Égaliseur 10 bandes : ligne dédiée, pas un champ
+        // des Réglages (panneau rapide Audio seul, IINA).
+        out.push_str(&format!(
+            "audio.equalizer_gains={}\n",
+            crate::equalizer::serialize_gains(self.equalizer_gains)
+        ));
         out
     }
     pub fn deserialize(&mut self, text: &str) {
@@ -2665,6 +2710,16 @@ impl Preferences {
         // hérite de la largeur unique existante, explicite
         // playlist gagnante quel que soit l'ordre des lignes.
         let mut explicit_playlist_width = false;
+        // Migration égaliseur : l'ancien interrupteur
+        // `audio.equalizer_enabled` activé devient la
+        // courbe 10 bandes équivalente approchée
+        // (EQ_LEGACY_GAINS_DB), sauf si le fichier porte
+        // déjà des gains explicites valides — ceux-ci
+        // gagnent quel que soit l'ordre des lignes.
+        // Interrupteur coupé ou invalide : plat, comme
+        // avant. L'ancien identifiant n'est jamais réécrit.
+        let mut legacy_equalizer = false;
+        let mut explicit_gains = false;
         for line in text.lines() {
             let Some((id, v)) = line.split_once('=') else { continue };
             if id == "schema" { continue; }
@@ -2688,6 +2743,26 @@ impl Preferences {
                 "interface.sidebar_width_playlist" => {
                     explicit_playlist_width |=
                         v.trim().parse::<f64>().is_ok_and(|n| n.is_finite());
+                }
+                "audio.equalizer_enabled" => {
+                    legacy_equalizer |=
+                        matches!(v.trim(), "1" | "true");
+                    continue;
+                }
+                "audio.equalizer_gains" => {
+                    match crate::equalizer::parse_gains(v) {
+                        Some(gains) => {
+                            self.equalizer_gains = gains;
+                            explicit_gains = true;
+                        }
+                        // Corruption dite au journal, jamais
+                        // une courbe à moitié devinée : plat
+                        // (ou migration ci-dessous).
+                        None => eprintln!(
+                            "[pandia-neuf] gains égaliseur                              illisibles, ligne ignorée"
+                        ),
+                    }
+                    continue;
                 }
                 _ => {}
             }
@@ -2728,6 +2803,10 @@ impl Preferences {
                 f.set_number(width);
             }
         }
+        if legacy_equalizer && !explicit_gains {
+            self.equalizer_gains =
+                crate::equalizer::EQ_LEGACY_GAINS_DB;
+        }
         if let Some(legacy) = legacy_sidebar {
             for (explicit, id) in explicit_sidebar.iter().zip([
                 "interface.sidebar_position_settings",
@@ -2746,6 +2825,7 @@ impl Preferences {
         crate::atomic_write::write_atomic(path, self.serialize().as_bytes())
     }
     pub fn reset_all(&mut self) {
+        self.equalizer_gains = [0.0; 10];
         for field in self
             .pages
             .iter_mut()
@@ -2850,8 +2930,9 @@ impl Preferences {
     /// - `audio.max_volume` → `volume-max`, `audio.output_device` →
     ///   `audio-device` (vide = `auto`), `audio.default_delay` →
     ///   `audio-delay` ;
-    /// - `audio.equalizer_enabled` + `audio.normalize` → une seule chaîne
-    ///   `af` combinée (voir [`audio_filter_chain`]) ;
+    /// - gains de l'égaliseur 10 bandes + `audio.normalize` → une seule
+    ///   chaîne `af` combinée (voir
+    ///   [`crate::equalizer::managed_audio_chain`]) ;
     /// - `subtitles.auto_load` → `sub-auto` (Toujours = `all`,
     ///   Si aucun intégré = `fuzzy`, Jamais = `no` ; mpv n'a pas de mode
     ///   « seulement si aucun sous-titre intégré », `fuzzy` est
@@ -2933,9 +3014,9 @@ impl Preferences {
         push(
             &mut props,
             "af",
-            audio_filter_chain(
+            crate::equalizer::managed_audio_chain(
                 self.pref_bool("audio.normalize", false),
-                self.pref_bool("audio.equalizer_enabled", false),
+                self.equalizer_gains,
             ),
         );
 
@@ -2998,31 +3079,6 @@ fn screenshot_format_value(choice: usize) -> &'static str {
         1 => "jpeg",
         _ => "png",
     }
-}
-
-/// Chaîne `af` combinant égaliseur et normalisation, en une seule
-/// propriété (émettre deux `af` s'écraserait l'une l'autre).
-///
-/// Ordre : égaliseur d'abord (mise en forme), normalisation ensuite
-/// (niveau final et plafond de crête). L'égaliseur est un
-/// `superequalizer` 18 bandes à gains nuls : le champ ne porte qu'un
-/// interrupteur, sans bandes réglables, la chaîne applique une courbe douce
-/// basses/aigus tant que l'UI n'expose pas les gains par bande. La
-/// normalisation est `dynaudnorm` aux paramètres par défaut de FFmpeg
-/// (normalisation dynamique temps réel, sans la latence de `loudnorm`).
-/// Aucun des deux : chaîne vide, qui efface les filtres gérés.
-fn audio_filter_chain(normalize: bool, equalizer: bool) -> String {
-    let mut filters: Vec<String> = Vec::new();
-    if equalizer {
-        // Courbe douce réelle (basses/aigus relevés), pas neutre.
-        let gains=[3,3,2,2,1,0,0,0,0,0,0,0,1,1,2,2,3,3];
-        let bands: Vec<String> = gains.iter().enumerate().map(|(i,g)| format!("{}b={g}",i+1)).collect();
-        filters.push(format!("@pandia-eq:superequalizer={}", bands.join(":")));
-    }
-    if normalize {
-        filters.push("@pandia-normalize:dynaudnorm".to_string());
-    }
-    filters.join(",")
 }
 
 /// `subtitles.auto_load` : Toujours / Si aucun intégré / Jamais.
@@ -4225,7 +4281,7 @@ mod tests {
         assert_eq!(labels, ["Mise en page", "Vidéo", "Audio", "Sous-titres"]);
         assert_eq!(QuickTab::Layout.field_ids(), ["aspect_ratio", "rotation"]);
         assert!(QuickTab::Video.field_ids().contains(&"brightness"));
-        assert_eq!(QuickTab::Audio.field_ids(), ["audio_delay"]);
+        assert_eq!(QuickTab::Audio.field_ids(), ["audio_delay", "equalizer"]);
         assert_eq!(QuickTab::Subtitles.field_ids(), ["sub_delay", "sub_scale", "sub_pos", "secondary_sub_pos"]);
     }
 
@@ -4772,7 +4828,7 @@ mod tests {
         set(&mut prefs, "audio.output_device", SettingValue::Text("wasapi/{abc-123}".into()));
         set(&mut prefs, "audio.default_delay", SettingValue::Number(-0.25));
         set(&mut prefs, "audio.normalize", SettingValue::Bool(true));
-        set(&mut prefs, "audio.equalizer_enabled", SettingValue::Bool(true));
+        prefs.equalizer_gains = crate::equalizer::EQ_LEGACY_GAINS_DB;
         set(&mut prefs, "subtitles.auto_load", SettingValue::Choice(2));
         set(&mut prefs, "subtitles.preferred_languages", SettingValue::Text("EN, fr;en pt-BR".into()));
         set(&mut prefs, "subtitles.font", SettingValue::Text("Arial".into()));
@@ -4800,7 +4856,8 @@ mod tests {
         // Une seule propriété af, égaliseur puis normalisation.
         assert_eq!(props.iter().filter(|(k, _)| k == "af").count(), 1);
         let af = prop(&props, "af").unwrap();
-        assert!(af.starts_with("@pandia-eq:superequalizer=1b=3:"), "{af}");
+        assert!(af.starts_with("@pandia-eq:equalizer=f=32:t=h:"), "{af}");
+        assert_eq!(af.matches("equalizer=f=").count(), 10, "{af}");
         assert!(af.ends_with(",@pandia-normalize:dynaudnorm"), "{af}");
         assert_eq!(prop(&props, "sub-auto"), Some("no"));
         assert_eq!(prop(&props, "slang"), Some("en,fr,pt-br"), "nettoyé et dédoublonné");
@@ -4837,13 +4894,47 @@ mod tests {
     }
 
     #[test]
-    fn prefs_mpv_af_normalize_equalizer_separes() {
-        assert_eq!(audio_filter_chain(false, false), "");
-        assert_eq!(audio_filter_chain(true, false), "@pandia-normalize:dynaudnorm");
-        let eq = audio_filter_chain(false, true);
-        assert!(eq.starts_with("@pandia-eq:superequalizer=1b=3:2b=3:"), "{eq}");
-        assert!(eq.ends_with(":18b=3"), "{eq}");
-        assert!(!eq.contains("dynaudnorm"), "{eq}");
+    fn egaliseur_migration_ancien_interrupteur_et_persistance() {
+        // Ancien fichier, interrupteur activé : courbe
+        // 10 bandes équivalente approchée, dit honnêtement
+        // (equalizer.rs), ancien identifiant jamais réécrit.
+        let mut p = Preferences::new();
+        p.deserialize("audio.equalizer_enabled=1\n");
+        assert_eq!(p.equalizer_gains, crate::equalizer::EQ_LEGACY_GAINS_DB);
+        let text = p.serialize();
+        assert!(!text.contains("audio.equalizer_enabled"), "{text}");
+        assert!(text.contains("audio.equalizer_gains=3,3,2,1,0,0,0,1,2,3\n"), "{text}");
+        let mut q = Preferences::new();
+        q.deserialize(&text);
+        assert_eq!(q.equalizer_gains, p.equalizer_gains, "aller-retour");
+        // Gains explicites gagnants, quel que soit l'ordre.
+        for text in [
+            "audio.equalizer_enabled=1\naudio.equalizer_gains=0,0,0,0,0,0,0,0,0,0\n",
+            "audio.equalizer_gains=0,0,0,0,0,0,0,0,0,0\naudio.equalizer_enabled=1\n",
+        ] {
+            let mut p = Preferences::new();
+            p.deserialize(text);
+            assert_eq!(p.equalizer_gains, [0.0; 10], "{text:?}");
+        }
+        // Coupé ou invalide : plat, comme avant.
+        for text in ["audio.equalizer_enabled=0\n", "audio.equalizer_enabled=oui\n", ""] {
+            let mut p = Preferences::new();
+            p.deserialize(text);
+            assert_eq!(p.equalizer_gains, [0.0; 10], "{text:?}");
+        }
+        // Gains corrompus refusés en entier, migration alors
+        // appliquée si l'ancien interrupteur était activé.
+        let mut p = Preferences::new();
+        p.deserialize("audio.equalizer_gains=1,2,NaN\naudio.equalizer_enabled=1\n");
+        assert_eq!(p.equalizer_gains, crate::equalizer::EQ_LEGACY_GAINS_DB);
+        // Plus aucun champ égaliseur dans les Réglages :
+        // panneau rapide Audio seul, pas de doublon.
+        assert!(Preferences::new().field("audio.equalizer_enabled").is_none());
+        // Réinitialisation complète : gains remis à plat.
+        let mut p = Preferences::new();
+        p.equalizer_gains = crate::equalizer::EQ_LEGACY_GAINS_DB;
+        p.reset_all();
+        assert_eq!(p.equalizer_gains, [0.0; 10]);
     }
 
     #[test]

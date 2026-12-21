@@ -1,6 +1,7 @@
 //! Déclencheur de mise à jour locale façon IINA (menu Pandia >
-//! Rechercher des mises à jour…) : aucun canal réseau n'est
-//! inventé (UPDATE_MANIFEST_URL reste vide), l'utilisateur
+//! Rechercher des mises à jour…) : quand le canal réseau
+//! signé (`update_network`) n'est pas configuré — aucune
+//! URL inventée, UPDATE_MANIFEST_URL reste vide — l'utilisateur
 //! choisit un paquet local assemblé par packaging/package.ps1,
 //! Pandia vérifie version strictement supérieure et présence
 //! des pièces d'intégrité, demande confirmation, puis se ferme

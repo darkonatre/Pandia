@@ -67,9 +67,33 @@ use crate::menus::{clean_menu_label, file_menu_label};
 /// Côté du carré musique, aligné sur
 /// [`crate::install::MINI_W`] (300 logiques façon IINA).
 pub const MUSIC_SIZE: f32 = crate::install::MINI_W;
-/// Hauteur du mini suspendu depuis la musique (même
-/// 300×200 que le mini/PiP existant).
+/// Hauteur du mini sans rapport vidéo connu (audio,
+/// musique suspendue) : 300×200. Avec une vidéo, la
+/// hauteur suit son rapport ([`mini_height`]), façon
+/// mini IINA — plus de bandes imposées par un 200 fixe
+/// sur un film 16/9 (169) ou 4/3 (225).
 pub const MINI_H: f32 = 200.0;
+/// Bornes de la hauteur mini selon le rapport : plancher
+/// 135 (minimum PiP d'`install::mode_spec`, un panoramique
+/// extrême garde la place des contrôles au survol),
+/// plafond 450 (un portrait 9/16 ferait 533, trop haut
+/// pour un mini flottant ; la vidéo y est contenue).
+pub const MINI_MIN_H: f32 = 135.0;
+pub const MINI_MAX_H: f32 = 450.0;
+
+/// Hauteur du mini 300 de large pour un rapport vidéo
+/// largeur/hauteur : 300/aspect arrondi, borné
+/// [`MINI_MIN_H`], [`MINI_MAX_H`]. Rapport absent ou
+/// aberrant (audio, taille pas encore connue) = repli
+/// honnête [`MINI_H`], jamais une hauteur devinée.
+pub fn mini_height(aspect: Option<f32>) -> f32 {
+    match aspect {
+        Some(a) if a.is_finite() && a > 0.0 => {
+            (MUSIC_SIZE / a).round().clamp(MINI_MIN_H, MINI_MAX_H)
+        }
+        _ => MINI_H,
+    }
+}
 /// Hauteur par défaut de la playlist dépliée sous la zone
 /// basse musique (cahier §8 : bascule playlist, hauteur
 /// par défaut 300). La fenêtre passe de 300×300 à 300×600,
@@ -476,7 +500,8 @@ pub enum WindowAction {
     /// Poser la fenêtre musique dépliée (carré 300 + liste
     /// à la hauteur affichée sous le carré, cahier §8).
     MusicPlaylist(WindowRect),
-    /// Poser le mini/PiP 300×200 à ce rectangle.
+    /// Poser le mini 300 de large à ce rectangle (hauteur
+    /// selon le rapport vidéo, 200 sans rapport connu).
     Mini(WindowRect),
     /// Restaurer exactement ce rectangle, puis re-maximiser
     /// si `maximized` (état d'avant la musique retrouvé).
@@ -968,13 +993,37 @@ impl MusicMode {
         }
     }
 
-    /// Bascule mini/PiP (bouton OSC, Fenêtre > Mini-lecteur,
-    /// touche P). Depuis la musique : suspension en
-    /// 300×200 au même endroit, retour au carré exact.
-    /// Depuis la normale : mini au même endroit, retour
-    /// exact. Plein écran/maximisé : refus dit plutôt que
-    /// géométrie cassée.
+    /// Bascule mini (bouton OSC, Fenêtre > Mini-lecteur,
+    /// touche P, Vidéo > PiP). Ce n'est pas un vrai PiP
+    /// système : IINA distingue mini et fenêtre PiP
+    /// séparée (cahier §8), mais Pandia n'a qu'un handle
+    /// libmpv et un contexte de rendu OpenGL liés à la
+    /// fenêtre principale (`mpv.rs`) ; une seconde fenêtre
+    /// vidéo exigerait un second moteur lisant le même
+    /// fichier en parallèle, donc désynchronisé (position,
+    /// pause, pistes, sous-titres à resynchroniser en
+    /// permanence) — pas un PiP propre. Le mini même
+    /// fenêtre, toujours au premier plan, est la forme
+    /// honnête retenue ; la notice le dit « Mini-lecteur »,
+    /// jamais « PiP » accompli.
+    /// Depuis la musique : suspension au même endroit
+    /// (hauteur selon le rapport si un film y joue, sinon
+    /// 200), retour au carré exact. Depuis la normale :
+    /// mini au même endroit, retour exact. Plein
+    /// écran/maximisé : refus dit plutôt que géométrie
+    /// cassée.
     pub fn toggle_mini(&mut self, ctx: &WindowContext) -> Transition {
+        self.toggle_mini_aspect(ctx, None)
+    }
+
+    /// Comme [`MusicMode::toggle_mini`], avec le rapport
+    /// vidéo courant (`dwidth`/`dheight` lus au geste par
+    /// `main.rs`) : la hauteur du mini épouse le film.
+    pub fn toggle_mini_aspect(
+        &mut self,
+        ctx: &WindowContext,
+        aspect: Option<f32>,
+    ) -> Transition {
         if self.mini {
             self.mini = false;
             if self.active {
@@ -1055,12 +1104,12 @@ impl MusicMode {
                 self.music_rect.unwrap_or(ctx.current)
             };
             let rect = clamp_into(
-                WindowRect::new(square.x, square.y, MUSIC_SIZE, MINI_H),
+                WindowRect::new(square.x, square.y, MUSIC_SIZE, mini_height(aspect)),
                 ctx.work,
             );
             return Transition::act_animated(
                 WindowAction::Mini(rect),
-                Some("Mini / PiP 300 — premier plan"),
+                Some("Mini-lecteur 300 — premier plan"),
             );
         }
         self.mini_saved = Some(SavedWindow {
@@ -1069,10 +1118,10 @@ impl MusicMode {
             was_media_window: true,
         });
         let rect = clamp_into(
-            WindowRect::new(ctx.current.x, ctx.current.y, MUSIC_SIZE, MINI_H),
+            WindowRect::new(ctx.current.x, ctx.current.y, MUSIC_SIZE, mini_height(aspect)),
             ctx.work,
         );
-        Transition::act_animated(WindowAction::Mini(rect), Some("Mini / PiP 300 — premier plan"))
+        Transition::act_animated(WindowAction::Mini(rect), Some("Mini-lecteur 300 — premier plan"))
     }
 
     /// Réconcilie la playlist dépliée musique avec le
@@ -2499,5 +2548,39 @@ mod tests {
         let back = music.toggle_mini(&ctx(WindowRect::new(rect.x, rect.y, 300.0, 200.0)));
         assert!(back.animate);
         assert!(!music.on_close().animate, "accueil instantané");
+    }
+
+    #[test]
+    fn mini_hauteur_selon_rapport_video() {
+        // 16/9 = 169, 4/3 = 225, panoramique borné au
+        // plancher 135, portrait borné au plafond 450,
+        // absent/aberrant = repli audio 200.
+        assert_eq!(mini_height(Some(16.0 / 9.0)), 169.0);
+        assert_eq!(mini_height(Some(4.0 / 3.0)), 225.0);
+        assert_eq!(mini_height(Some(32.0 / 9.0)), MINI_MIN_H);
+        assert_eq!(mini_height(Some(9.0 / 16.0)), MINI_MAX_H);
+        assert_eq!(mini_height(None), MINI_H);
+        assert_eq!(mini_height(Some(f32::NAN)), MINI_H);
+        assert_eq!(mini_height(Some(0.0)), MINI_H);
+        // Depuis un film : mini 300x169 au même coin,
+        // notice honnête sans « PiP » accompli, retour exact.
+        let mut music = MusicMode::new();
+        let mini = music.toggle_mini_aspect(&ctx(FILM), Some(16.0 / 9.0));
+        assert_eq!(mini.notice, Some("Mini-lecteur 300 — premier plan"));
+        match mini.action {
+            WindowAction::Mini(rect) => assert_eq!(
+                rect,
+                WindowRect::new(FILM.x, FILM.y, 300.0, 169.0)
+            ),
+            other => panic!("mini attendu, reçu {other:?}"),
+        }
+        let back = music.toggle_mini(&ctx(WindowRect::new(FILM.x, FILM.y, 300.0, 169.0)));
+        match back.action {
+            WindowAction::Restore { rect, maximized } => {
+                assert_eq!(rect, FILM);
+                assert!(!maximized);
+            }
+            other => panic!("retour exact attendu, reçu {other:?}"),
+        }
     }
 }

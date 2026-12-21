@@ -117,10 +117,82 @@ paquet et installation depuis le paquet restent à prouver.
   dérivé de `rust/assets/panda_transparent.png` ; base64 texte
   car le push GitHub snapshot n'accepte que l'UTF-8).
   `build.rs` la matérialise en `panda.ico` et l'embarque dans
-  l'exécutable Windows via `rc.exe` (MSVC, repli propre sans
-  icône embarquée si absent) ; `install.ps1` la décode dans le
+  l'exécutable Windows via `rc.exe` (MSVC) ou `windres` (GNU) ;
+  en release Windows, l'absence d'outil de ressources fait
+  échouer la compilation plutôt que produire un binaire sans
+  icône ni métadonnées (repli averti en debug seulement) ;
+  `install.ps1` la décode dans le
   dossier d'installation pour les raccourcis et associations.
   `panda.png` optionnel est copié s'il est présent.
+
+## Installateur unique Pandia-Setup (double-clic)
+
+Le fichier à distribuer façon IINA : un seul
+`Pandia-Setup-<version>.exe`, généré par le packaging :
+
+```powershell
+cargo build --release --manifest-path ..\setup\Cargo.toml
+.\package.ps1 -Apply -Setup -SetupExePath ..\setup\target\release\pandia-setup.exe -ExePath ..\target\release\pandia-neuf.exe -DllPath ..\libmpv-2.dll -Version 0.1.0
+```
+
+Conception honnête : souche Rust légère (`../setup/`, aucune
+dépendance, pas de Slint, icône panda détouré et métadonnées
+embarquées, release Windows refusée sans elles) + charge utile
+annexée au fichier (le paquet ci-dessus en liste blanche fermée,
+pied magie + longueur + SHA-256). Au double-clic, la souche
+vérifie l'empreinte de la charge utile puis chaque fichier
+contre `SHA256SUMS.txt` **avant toute extraction** ; corrompu =
+refus propre, rien modifié. La version de la souche doit être
+exactement celle de la charge utile, préversion comprise
+(`0.1.0-beta.1` ne porte pas `0.1.0`). Écran panda sur bandeau
+bleu Pandia, icône panda aussi dans la barre de titre et la
+barre des tâches, navigation clavier complète (Tab, Entrée,
+Échap, focus initial et rendu après chaque étape), échelle DPI
+par moniteur, couleurs système en contraste élevé Windows,
+choix explicites décochés par défaut : associations « Ouvrir
+avec » (jamais forcées, aucun `UserChoice`), raccourci Bureau ;
+menu Démarrer coché. Installation par utilisateur sans droit
+administrateur ; si Pandia est déjà installé, version
+supérieure = mise à niveau par `update.ps1` (sauvegarde +
+rollback, raccourcis et associations existants conservés, tout
+choix explicite contraire refusé plutôt qu'ignoré), même
+version = réinstallation dite comme telle, version inférieure
+= refus (jamais de retour en arrière silencieux), manifeste
+présent mais illisible ou dossier non vide sans manifeste =
+refus propre plutôt qu'écrasement deviné (absent et illisible
+sont distingués). L'installation réutilise `install.ps1` /
+`update.ps1` / `uninstall.ps1` embarqués, lancés via le
+PowerShell système en fenêtre cachée, groupe de processus
+propre et délai maximal de 15 minutes (dépassé = arbre de
+processus arrêté et échec dit) : aucune fenêtre PowerShell
+visible, aucun processus étranger arrêté (si Pandia tourne,
+refus propre demandant de le fermer), logique de
+registre/raccourcis éprouvée non dupliquée. L'icône de la
+fenêtre est extraite sous le nom `panda-setup.ico`, jamais
+`panda.ico` : ce nom-là ferait exiger son empreinte dans
+`SHA256SUMS.txt` par `install.ps1` et refuser l'installation.
+Après le script, l'état final est vérifié (manifeste à la
+version exacte et binaires présents, ou dossier retiré après
+désinstallation) : un reste = opération partielle dite comme
+telle, jamais un faux « proprement ». Désinstallation :
+`Pandia-Setup-<version>.exe /UNINSTALL` (case données
+explicite, version installée affichée, installation partielle
+nettoyée des seuls fichiers connus puis vérifiée, rien à
+désinstaller = refus distinct) ou l'entrée Applications
+installées Windows existante. Modes `/S` silencieux (choix par
+`/ASSOCIATIONS=0|1`, `/DESKTOP=0|1`, `/STARTMENU=0|1`),
+`/VERIFY` vérification seule, `/LOG=<chemin>` (journal
+impossible à ouvrir ou à écrire = erreur franche) ; `/S` et
+`/VERIFY` ne prennent aucune valeur (`/S=0`, `/VERIFY=0`
+refusés) et ne se combinent pas. Codes de sortie : 0 ok,
+1 annulé par l'utilisateur (distinct d'un succès), 2 charge
+utile corrompue, 3 refus, 4 échec du script, 5 arguments,
+6 plateforme non Windows, 7 journal ou nettoyage temporaire
+en échec, 8 opération partielle. Limites dites : empreinte
+contre la corruption, pas une signature Authenticode (reste
+à faire, SmartScreen avertira) ; PowerShell système requis
+(présent dans tout Windows) mais invisible ; écran non
+encore vu chez Redouane.
 
 ## Mode portable (clé USB / autre PC)
 
@@ -199,11 +271,37 @@ Comparaison de versions semver, canal séparé (stable refuse les
 préversions, bêta les accepte), écran de progression panda bleu
 (`#3b9bff`, panda détouré, barre + pourcentage lissés).
 
-**Aucune URL n'est inventée** : `UPDATE_MANIFEST_URL` est vide et
-la vérification reste désactivée tant qu'une adresse HTTPS n'est
-pas configurée explicitement à la distribution.
+**Aucune URL n'est inventée** : `UPDATE_MANIFEST_URL` et
+`UPDATE_PUBLIC_KEY_HEX` sont vides et le canal réseau reste
+désactivé tant que la distribution n'a pas configuré une
+adresse HTTPS et sa clé publique Ed25519 (constantes
+embarquées, ou Réglages > Général > Mises à jour ; une clé
+embarquée prime sur le réglage). Client complet dans
+`src/update_network.rs`, façon Sparkle : manifeste texte
+signé Ed25519 vérifié avant tout téléchargement (version,
+canal stable/bêta, émission/expiration anti-rejeu, notes,
+chaque fichier avec taille et SHA-256, liste blanche du
+paquet, chemins relatifs à l'hébergeur configuré seulement),
+téléchargement fichier par fichier borné avec reprise
+`Range`, annulation et progression panda bleu, re-vérification
+complète en staging, puis le relais `update.ps1` éprouvé
+(sauvegarde, rollback, relance). HTTPS seulement (TLS du
+système, Schannel sous Windows), redirections HTTPS bornées,
+refus downgrade et préversion en stable, vie privée : GET
+sans identifiant, `User-Agent: Pandia` constant, aucun cookie
+ni donnée personnelle, une tentative par action sans boucle.
+Outil de distribution hors paquet :
+`cargo run --example update_manifest -- keygen <cle-privee.hex>`
+puis `manifest <paquet> <stable|beta> <prefixe/> <jours>
+<manifeste.txt>` et `sign <cle-privee.hex> <manifeste.txt>` ;
+la clé privée reste hors dépôt, hors paquet, hors serveur,
+seule la clé publique est embarquée/configurée. Hébergement
+statique suffisant : le manifeste signé et les fichiers du
+paquet sous le préfixe annoncé. Restent décisions de
+distribution : hébergeur/URL réels, génération et garde de la
+clé de production, signature Authenticode.
 
-En attendant le canal de téléchargement, `update.ps1` applique un
+Sans canal réseau configuré, `update.ps1` applique un
 paquet local assemblé par `package.ps1` : intégrité SHA256
 vérifiée avant toute modification, version strictement supérieure
 exigée (aucun downgrade silencieux), sauvegarde
@@ -240,8 +338,17 @@ extraire et lancer, donnees a cote de l'executable. Le
 marqueur est verifie par `install.ps1`/`update.ps1` mais
 jamais copie dans une installation classique. Dry-run par
 defaut, liste blanche fermee, refus d'ecraser un dossier non vide
-ou un ZIP existant, aucune suppression, en-tete MZ verifie sur
-l'executable et la DLL.
+ou un ZIP/Setup existant, binaires verifies en flux comme de
+vrais PE AMD64 PE32+ aux sections bornees (executable, DLL et
+souche, architecture et DLL/executable controles), version
+embarquee exacte preversion comprise, copies verifiees par
+empreinte contre leurs sources. ZIP et Setup sont produits
+sous nom temporaire unique puis mis en place apres
+verification ; le Setup est relu et verifie en entier (souche,
+entrees, empreintes, pied, fin exacte) avant mise en place.
+Tout echec en cours d'assemblage retire les seuls artefacts
+crees par ce lancement : aucun paquet, ZIP ou Setup partiel
+ne reste derriere, rien de preexistant n'est touche.
 
 ```powershell
 .\package.ps1 -Apply -Zip -ExePath ..\target\release\pandia-neuf.exe -DllPath .\libmpv-2.dll -Version 0.1.0

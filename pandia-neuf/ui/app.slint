@@ -25,7 +25,9 @@ export struct MenuRow {
 // composé côté Rust, mais Narrator reçoit le vrai sens
 // (en-tête, case, choix, nombre, texte, valeur, aide).
 // kind : 0 action/liste, 1 en-tête, 2 case, 3 choix,
-// 4 nombre, 5 texte, 6 information.
+// 4 nombre, 5 texte, 6 information, 7 pas à pas −/+
+// (égaliseur : boutons visibles, rôle curseur Narrator
+// quand step-min < step-max, incrément/décrément).
 export struct PanelRow {
     label: string,
     accessible-label: string,
@@ -61,6 +63,12 @@ export struct PanelRow {
     // le bord réel du bloc déposé, pas seulement la ligne
     // saisie (playlist_ops::drag_block_insert).
     selected-rank: int,
+    // Pas à pas (kind 7) : valeur/bornes numériques pour
+    // Narrator (curseur), 0/0/0 hors pas à pas numérique
+    // (préréglage égaliseur : boutons −/+ seuls).
+    step-value: float,
+    step-min: float,
+    step-max: float,
 }
 
 // Une ligne de récents de l'accueil (cahier §3 :
@@ -206,6 +214,10 @@ export global Palette {
     out property <color> surface-a95: high-contrast ? hc-window : light ? #f2f5faf2 : #10141cf2;
     out property <color> panel-a85: high-contrast ? hc-window : light ? #e8eef6d9 : #141a24d9;
     out property <color> menu-a95: high-contrast ? hc-window : light ? #fffffff2 : #171d28f2;
+    // Ombre portée des surfaces flottantes (OSC, OSD,
+    // bulle) : noire translucide, absente en contraste
+    // élevé où les surfaces système priment.
+    out property <color> shadow: high-contrast ? transparent : light ? #10141c2e : #00000059;
     out property <color> selected-a95: high-contrast ? hc-highlight : light ? #d9eafff2 : #1b2740f2;
 }
 
@@ -514,6 +526,91 @@ component UpdateBanner inherits Rectangle {
     }
 }
 
+// Progression de téléchargement de mise à jour réseau
+// façon Sparkle/IINA : carte bleu Pandia, panda détouré,
+// barre blanche + pourcentage lissés côté Rust
+// (install::smooth_percent), annulation explicite. La
+// reprise repart des morceaux déjà reçus, dit sous la
+// barre. Aucune installation avant confirmation.
+component UpdateProgress inherits Rectangle {
+    in property <float> percent: -1;
+    in property <string> label: "";
+    in property <bool> lang-en: false;
+    in property <float> k: 1.0;
+    in property <duration> controls-dur;
+    callback cancel();
+    accessible-role: groupbox;
+    // Pourcentage lu par les technologies d'assistance,
+    // pas seulement dessiné : libellé + valeur bornée.
+    accessible-label: root.label + " "
+        + round(clamp(root.percent, 0, 100)) + " %";
+    accessible-value: clamp(root.percent, 0, 100);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-live-region: polite;
+    border-radius: 16px * root.k;
+    // Bleu Pandia via la palette : contraste élevé Windows
+    // prend ses couleurs système, jamais un bleu en dur.
+    background: Palette.accent-fill;
+    TouchArea { }
+    VerticalLayout {
+        x: 24px * root.k;
+        width: parent.width - 48px * root.k;
+        y: 20px * root.k;
+        height: parent.height - 40px * root.k;
+        spacing: 10px * root.k;
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                accessible-role: none;
+                source: @image-url("../../rust/assets/panda_transparent.png");
+                width: 72px * root.k; height: 72px * root.k;
+                image-fit: contain;
+            }
+        }
+        Text {
+            accessible-role: none;
+            text: root.label;
+            font-size: 14px * root.k; font-weight: 700;
+            color: Palette.on-accent; horizontal-alignment: center;
+            overflow: elide;
+        }
+        Rectangle {
+            height: 8px * root.k;
+            border-radius: 4px * root.k;
+            background: Palette.on-accent.with-alpha(0.35);
+            Rectangle {
+                x: 0; y: 0;
+                width: parent.width * clamp(root.percent, 0, 100) / 100;
+                height: parent.height;
+                border-radius: 4px * root.k;
+                background: Palette.on-accent;
+                animate width { duration: root.controls-dur; easing: ease-in-out; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px * root.k;
+            Text {
+                accessible-role: text;
+                accessible-label: round(clamp(root.percent, 0, 100)) + " %";
+                text: round(clamp(root.percent, 0, 100)) + " %";
+                font-size: 13px * root.k; font-weight: 700;
+                color: Palette.on-accent; vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            OsdActionButton {
+                text: root.lang-en ? "Cancel" : "Annuler";
+                accessible-text: root.lang-en
+                    ? "Cancel the update download"
+                    : "Annuler le téléchargement de la mise à jour";
+                k: root.k; controls-dur: root.controls-dur;
+                clicked => { root.cancel(); }
+            }
+        }
+    }
+}
+
 // Une sidebar façon IINA (cahier §5), instanciée deux
 // fois dans la fenêtre principale : Playlist/Chapitres et
 // famille Réglages (rapides/historique), affichées
@@ -657,6 +754,9 @@ component SidebarPanel inherits Rectangle {
     property <int> prev-tab: 0;
     property <length> tab-slide: 0px;
     callback panel-item(int);
+    // Pas à pas d'une ligne kind 7 : indice + sens
+    // (-1/+1), décodé et borné côté Rust.
+    callback panel-step(int, int);
     callback panel-tab-clicked(int);
     callback close-panel();
     callback panel-touched();
@@ -1087,18 +1187,29 @@ component SidebarPanel inherits Rectangle {
                            font-size: root.panel-row-font; color: Palette.text;
                            vertical-alignment: center; overflow: elide; }
                     if !item.header: Text { accessible-role: none; x: root.compact ? 8px : 10px;
-                           width: parent.width - (root.playlist-mode ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : (root.compact ? 16px : 20px));
+                           width: parent.width - (root.playlist-mode || item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : (root.compact ? 16px : 20px));
                            text: item.label;
                            font-size: root.panel-row-font;
                            color: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.veil-40
                                : item.missing ? Palette.veil-35 : item.enabled ? Palette.text : Palette.text-muted;
                            vertical-alignment: center; overflow: elide; }
                     pi-touch := TouchArea {
+                        // Élément de liste, sauf pas à pas
+                        // numérique (bande d'égaliseur) : la
+                        // zone curseur ci-dessous prend alors
+                        // la main, souris et Narrator, cette
+                        // zone-ci est coupée pour ne pas
+                        // annoncer la ligne deux fois. Le rôle
+                        // accessible Slint doit être constant,
+                        // d'où deux zones plutôt qu'un rôle
+                        // conditionnel.
                         accessible-role: list-item;
                         accessible-label: item.accessible-label;
                         accessible-description: item.description;
                         accessible-value: item.value;
-                        accessible-enabled: root.open && item.enabled;
+                        accessible-enabled: root.open && item.enabled
+                            && !(item.kind == 7
+                                && item.step-max > item.step-min);
                         accessible-checkable: item.checkable;
                         accessible-checked: item.checked;
                         accessible-item-selectable: root.playlist-mode
@@ -1119,7 +1230,21 @@ component SidebarPanel inherits Rectangle {
                                 root.panel-item(i);
                             }
                         }
-                        enabled: root.open && item.enabled;
+                        accessible-action-increment => {
+                            if (root.open && item.enabled
+                                    && item.kind == 7) {
+                                root.panel-step(i, 1);
+                            }
+                        }
+                        accessible-action-decrement => {
+                            if (root.open && item.enabled
+                                    && item.kind == 7) {
+                                root.panel-step(i, -1);
+                            }
+                        }
+                        enabled: root.open && item.enabled
+                            && !(item.kind == 7
+                                && item.step-max > item.step-min);
                         // Playlist : la ligne se saisit
                         // (grab, grabbing pendant le
                         // glisser) ; ailleurs curseur normal.
@@ -1299,6 +1424,88 @@ component SidebarPanel inherits Rectangle {
                                 root.panel-item(i);
                             }
                         } }
+                    // Zone curseur d'une bande d'égaliseur :
+                    // vrai slider Narrator (valeur/bornes/
+                    // pas 1 dB, incrément/décrément), clic
+                    // de ligne = +1 dB comme les autres
+                    // lignes. Sous les boutons −/+.
+                    if item.kind == 7 && item.step-max > item.step-min: TouchArea {
+                        accessible-role: slider;
+                        accessible-label: item.accessible-label;
+                        accessible-description: item.description;
+                        accessible-value: item.step-value;
+                        accessible-value-minimum: item.step-min;
+                        accessible-value-maximum: item.step-max;
+                        accessible-value-step: 1;
+                        accessible-enabled: root.open && item.enabled;
+                        accessible-action-default => {
+                            if (root.open && item.enabled) {
+                                root.panel-item(i);
+                            }
+                        }
+                        accessible-action-increment => {
+                            if (root.open && item.enabled) {
+                                root.panel-step(i, 1);
+                            }
+                        }
+                        accessible-action-decrement => {
+                            if (root.open && item.enabled) {
+                                root.panel-step(i, -1);
+                            }
+                        }
+                        enabled: root.open && item.enabled;
+                        clicked => { root.panel-item(i); }
+                    }
+                    // Boutons −/+ toujours visibles d'une
+                    // ligne pas à pas (égaliseur 10 bandes,
+                    // préréglage) : même géométrie que les
+                    // actions playlist, au-dessus du clic de
+                    // ligne (qui vaut +1). Au bord, le bouton
+                    // reste visible mais grisé par la valeur
+                    // (Rust borne sans rebouclage).
+                    if item.kind == 7: HorizontalLayout {
+                        x: parent.width - (root.compact ? 80px : 94px); width: root.compact ? 76px : 90px;
+                        height: parent.height; spacing: 2px;
+                        alignment: center;
+                        Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact ? 6px : 7px;
+                            y: (parent.height - self.height) / 2;
+                            background: minus-touch.has-hover && item.enabled && !(item.step-max > item.step-min && item.step-value <= item.step-min) ? Palette.veil-18 : Palette.veil-08;
+                            Text { accessible-role: none; text: "−"; font-size: root.compact ? 13px : 15px;
+                                   color: item.enabled && !(item.step-max > item.step-min && item.step-value <= item.step-min) ? Palette.text : Palette.veil-25;
+                                   horizontal-alignment: center; vertical-alignment: center; }
+                            minus-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: (root.lang-en ? "Decrease: " : "Diminuer : ")
+                                    + item.accessible-label;
+                                accessible-enabled: root.open && item.enabled && !(item.step-max > item.step-min && item.step-value <= item.step-min);
+                                accessible-action-default => {
+                                    if (root.open && item.enabled && !(item.step-max > item.step-min && item.step-value <= item.step-min)) {
+                                        root.panel-step(i, -1);
+                                    }
+                                }
+                                enabled: root.open && item.enabled && !(item.step-max > item.step-min && item.step-value <= item.step-min);
+                                clicked => { root.panel-step(i, -1); }
+                            } }
+                        Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact ? 6px : 7px;
+                            y: (parent.height - self.height) / 2;
+                            background: plus-touch.has-hover && item.enabled && !(item.step-max > item.step-min && item.step-value >= item.step-max) ? Palette.veil-18 : Palette.veil-08;
+                            Text { accessible-role: none; text: "+"; font-size: root.compact ? 13px : 15px;
+                                   color: item.enabled && !(item.step-max > item.step-min && item.step-value >= item.step-max) ? Palette.text : Palette.veil-25;
+                                   horizontal-alignment: center; vertical-alignment: center; }
+                            plus-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: (root.lang-en ? "Increase: " : "Augmenter : ")
+                                    + item.accessible-label;
+                                accessible-enabled: root.open && item.enabled && !(item.step-max > item.step-min && item.step-value >= item.step-max);
+                                accessible-action-default => {
+                                    if (root.open && item.enabled && !(item.step-max > item.step-min && item.step-value >= item.step-max)) {
+                                        root.panel-step(i, 1);
+                                    }
+                                }
+                                enabled: root.open && item.enabled && !(item.step-max > item.step-min && item.step-value >= item.step-max);
+                                clicked => { root.panel-step(i, 1); }
+                            } }
+                    }
                     // Actions playlist au survol de la
                     // ligne, au-dessus du clic de lecture :
                     // monter, descendre, retirer de la
@@ -2032,7 +2239,7 @@ export component App inherits Window {
     in-out property <bool> osc-visible: true;
     in-out property <string> media-title: "";
     in-out property <string> notice: "";
-    in-out property <float> osd-text-size: 14;
+    in-out property <float> osd-text-size: 20;
     // OSD enrichi IINA : -1 = texte seul, 0..1 = barre.
     // Liée au libellé exact pour ne jamais survivre à une
     // notice ordinaire qui remplace le message.
@@ -2074,6 +2281,10 @@ export component App inherits Window {
     // reste seul maître de l'application du paquet.
     in-out property <string> update-banner-version: "";
     in-out property <string> update-banner-notes: "";
+    // Téléchargement réseau en cours : pourcentage lissé
+    // publié par Rust, -1 = aucun téléchargement.
+    in-out property <float> update-progress-percent: -1;
+    in-out property <string> update-progress-label: "";
     in-out property <int> update-banner-focus: -1;
     property <bool> update-banner-wanted:
         root.update-banner-version != "";
@@ -2120,6 +2331,13 @@ export component App inherits Window {
     in-out property <string> pos-label: "0:00";
     in-out property <string> dur-label: "0:00";
     in-out property <float> volume: 100;
+    // Muet réel libmpv publié par Rust : le haut-parleur
+    // reflète l'état (cahier §2/§8), pas seulement le niveau.
+    in-out property <bool> muted: false;
+    // Volume maximal réglé (50..200, défaut 130) publié
+    // par Rust : échelle réelle du curseur OSC et entaille
+    // 100 % façon IINA, jamais un 130 recopié.
+    in-out property <float> volume-max: 130;
     in-out property <float> k: 1.0;
     in-out property <bool> animations-enabled: true;
     in-out property <float> speed: 1.0;
@@ -2153,7 +2371,10 @@ export component App inherits Window {
     // Modèle pur layout::music_chrome_wanted /
     // music_chrome_reveal_update, mêmes seuils ici.
     property <bool> music-chrome-revealed: false;
-    property <bool> chrome-wanted: !root.music-mode
+    // Mini aussi : titre/menus masqués au repos (contrôles
+    // superposés à l'image, cahier §8/§11), révélés au bord
+    // haut ou par un menu de famille, comme la musique.
+    property <bool> chrome-wanted: (!root.music-mode && !root.mini-mode)
         || root.music-chrome-revealed
         || (root.menu-open && !root.menu-context);
     // Titre défilant façon IINA (cahier §8) : 0..1 en aller-
@@ -2341,6 +2562,7 @@ export component App inherits Window {
     in-out property <length> menu-sub-x: 356px;
     in-out property <length> menu-sub-y: 68px;
     in-out property <bool> mini-mode: false;
+    changed mini-mode => { root.music-chrome-revealed = false; }
     // Largeurs par famille (300-500, défaut 360 chacune) :
     // chaque sidebar simultanée se redimensionne sans
     // déplacer l'autre. sidebar-w = famille Réglages
@@ -2402,9 +2624,12 @@ export component App inherits Window {
     property <length> osc-dock-h: (root.compact-interface ? 38px : 44px) * root.k;
     property <length> menu-bar-h: (root.compact-interface ? 24px : 28px) * root.k;
     property <length> osc-top-y: 40px * root.k + root.menu-bar-h;
-    property <length> osc-row-y: (root.compact-interface ? 4px : 8px) * root.k;
+    property <length> osc-row-y: (root.compact-interface ? 10px : 14px) * root.k;
+    // Rangée transport flottante 24 (boutons relevés),
+    // dockée 30 et musique 28 inchangées.
+    property <length> osc-row-h: (root.music-mode ? 28px : root.osc-docked ? 30px : 24px) * root.k;
     property <length> osc-dock-row-y: (root.compact-interface ? 4px : 7px) * root.k;
-    property <length> osc-seek-y: root.osc-float-h - (root.compact-interface ? 21px : 24px) * root.k;
+    property <length> osc-seek-y: root.osc-float-h - (root.compact-interface ? 18px : 21px) * root.k;
     property <length> osc-dock-seek-y: (root.compact-interface ? 11px : 14px) * root.k;
     // Zone basse musique + pilule OSD (même modèle pur) :
     // compact −7 sur la zone (72 → 65, pochette révélée
@@ -2412,7 +2637,7 @@ export component App inherits Window {
     // respiration OSD resserrée sans toucher à la taille
     // de texte choisie. Normal = historique inchangé.
     property <length> music-bottom-h: (root.compact-interface ? 65px : 72px) * root.k;
-    property <length> osd-pill-h: (max(root.compact-interface ? 38px : 44px, root.osd-text-size * (root.compact-interface ? 2.0px : 2.4px)) + (root.osd-bar-shown ? (root.compact-interface ? 11px : 14px) : 0px)) * root.k;
+    property <length> osd-pill-h: (max(root.compact-interface ? 36px : 40px, root.osd-text-size * 1.2px + (root.compact-interface ? 12px : 16px)) + (root.osd-bar-shown ? (root.compact-interface ? 11px : 14px) : 0px)) * root.k;
     // Géométrie des deux sidebars, mêmes formules que
     // layout::dual_sidebar_layout côté Rust : largeurs
     // réglées × k, total des ouvertes plafonné à 90 % de
@@ -2615,6 +2840,18 @@ export component App inherits Window {
             && !root.url-open;
         k: root.k; controls-dur: root.controls-dur;
         action(a) => { root.update-banner-action(a); }
+    }
+    UpdateProgress {
+        visible: root.update-progress-percent >= 0;
+        width: min(parent.width - 32px * root.k, 420px * root.k);
+        height: 240px * root.k;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        percent: root.update-progress-percent;
+        label: root.update-progress-label;
+        lang-en: root.lang-en;
+        k: root.k; controls-dur: root.controls-dur;
+        cancel => { root.update-download-cancel(); }
     }
 
     // Heure + batterie plein écran façon IINA
@@ -3071,6 +3308,7 @@ export component App inherits Window {
     // Action du bandeau mise à jour : "install" / "later" /
     // "ignore", décodée et revérifiée côté Rust.
     callback update-banner-action(string);
+    callback update-download-cancel();
     callback key-action(string);
     // Touche normalisée + modificateurs -> action résolue
     // côté Rust (shortcuts.rs) ; true = touche consommée.
@@ -3090,6 +3328,9 @@ export component App inherits Window {
     callback open-url(string);
     callback resume-last();
     callback panel-item(int, int);
+    // Pas à pas −/+ d'une ligne de panneau (égaliseur) :
+    // panneau, ligne, sens (-1/+1).
+    callback panel-step(int, int, int);
     callback panel-tab-clicked(int, int);
     // Action playlist : "up"/"down"/"remove" + indice de
     // ligne, "shuffle"/"clear"/"sort-name"/"sort-path"/
@@ -3338,6 +3579,17 @@ export component App inherits Window {
                     fs.focus(); return accept;
                 }
                 return reject;
+            }
+            // Téléchargement de mise à jour en cours : Échap
+            // l'annule au clavier, comme le bouton Annuler
+            // (la reprise repartira des morceaux reçus).
+            if (root.update-progress-percent >= 0
+                    && event.text == Key.Escape
+                    && !event.modifiers.control
+                    && !event.modifiers.alt
+                    && !event.modifiers.meta) {
+                root.update-download-cancel();
+                return accept;
             }
             // Bandeau mise à jour : Échap = Plus tard (jamais
             // Ignorer, jamais Installer par accident), Tab et
@@ -3838,6 +4090,45 @@ export component App inherits Window {
         }
     }
 
+    // Mini film au repos (cahier §11) : titre gras 13 et
+    // sous-titre 11 en bas, remplacés au survol par les
+    // contrôles (fondu 200 ms, instantané si Animations
+    // coupées). Aucune TouchArea : le survol traverse vers
+    // le fond vidéo, qui réveille l'OSC. Musique suspendue
+    // exclue : sa zone basse porte déjà titre/artiste.
+    Rectangle {
+        visible: root.mini-mode && root.has-media && !root.music-mode;
+        accessible-role: text;
+        accessible-label: root.media-title;
+        accessible-description: root.music-subtitle;
+        x: 12px * root.k; width: parent.width - 24px * root.k;
+        height: (root.music-subtitle == "" ? 26px : 42px) * root.k;
+        y: parent.height - self.height - 10px * root.k;
+        border-radius: 10px * root.k;
+        background: Palette.surface-a65;
+        opacity: root.mini-mode && !root.osc-visible ? 1 : 0;
+        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+        Text {
+            accessible-role: none;
+            x: 10px * root.k; width: parent.width - 20px * root.k;
+            y: 4px * root.k; height: 18px * root.k;
+            text: root.media-title;
+            font-size: 13px * root.k; font-weight: 700; color: Palette.text;
+            horizontal-alignment: center; vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            accessible-role: none;
+            visible: root.music-subtitle != "";
+            x: 10px * root.k; width: parent.width - 20px * root.k;
+            y: 22px * root.k; height: 16px * root.k;
+            text: root.music-subtitle;
+            font-size: 11px * root.k; color: Palette.text-secondary;
+            horizontal-alignment: center; vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
     // Clic vidéo = pause, survol = OSC visible, clic droit
     // = menu contextuel au point du clic (jamais une pause :
     // clicked ne part qu'au bouton gauche).
@@ -3849,9 +4140,9 @@ export component App inherits Window {
         // l'arbre (visible retardé) — sinon révélation morte
         // et bande haute sans clic. Chrome révélé, titre et
         // menus (au-dessus) reprennent leurs bandes.
-        y: root.music-mode ? 0px : 40px * root.k;
+        y: root.music-mode || root.mini-mode ? 0px : 40px * root.k;
         width: parent.width;
-        height: root.music-mode ? parent.height
+        height: root.music-mode || root.mini-mode ? parent.height
             : parent.height - 40px * root.k;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down
@@ -3872,9 +4163,10 @@ export component App inherits Window {
             // (modèle layout::music_chrome_reveal_update) :
             // bord haut 8 × k révèle titre+menus, descendre
             // sous 76 × k les referme, entre = état gardé.
-            if (root.music-mode && self.mouse-y <= 8px * root.k) {
+            if ((root.music-mode || root.mini-mode)
+                    && self.mouse-y <= 8px * root.k) {
                 root.music-chrome-revealed = true;
-            } else if (root.music-mode
+            } else if ((root.music-mode || root.mini-mode)
                     && self.mouse-y > 76px * root.k) {
                 root.music-chrome-revealed = false;
             }
@@ -4018,7 +4310,7 @@ export component App inherits Window {
             x: parent.width - 108px * root.k;
             width: 60px * root.k;
             text: root.speed-shown;
-            font-size: 12px * root.k;
+            font-size: 10px * root.k;
             color: Palette.text-secondary;
             horizontal-alignment: right;
             vertical-alignment: center;
@@ -4121,8 +4413,14 @@ export component App inherits Window {
         background: root.music-mode || root.osc-docked ? Palette.surface-a95
             : root.glass-osc ? Palette.surface-a78 : Palette.surface;
         border-width: 1px;
-        border-color: root.glass-osc && !root.music-mode && !root.osc-docked
+        // Bordure claire fine de la flottante (cahier §2),
+        // ombre portée qui la détache de la vidéo ; dockée
+        // et musique collées aux bords : ni l'une ni l'autre.
+        border-color: !root.music-mode && !root.osc-docked
             ? Palette.veil-35 : Palette.veil-18;
+        drop-shadow-blur: root.music-mode || root.osc-docked ? 0px : 18px * root.k;
+        drop-shadow-offset-y: root.music-mode || root.osc-docked ? 0px : 4px * root.k;
+        drop-shadow-color: Palette.shadow;
         animate background { duration: root.controls-dur; easing: ease-in-out; }
         opacity: root.has-media && root.osc-shown ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
@@ -4193,7 +4491,7 @@ export component App inherits Window {
                 : (parent.width - 108px * root.k) / 2;
             y: root.music-mode ? 4px * root.k : root.osc-docked ? root.osc-dock-row-y : root.osc-row-y;
             width: 120px * root.k;
-            height: root.music-mode ? 28px * root.k : 30px * root.k;
+            height: root.osc-row-h;
             opacity: root.music-controls-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             spacing: 24px * root.k;
@@ -4311,7 +4609,7 @@ export component App inherits Window {
             opacity: root.music-mode && !root.music-controls-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             text: root.music-subtitle;
-            font-size: 12px * root.k; color: Palette.text-secondary;
+            font-size: 11px * root.k; color: Palette.text-secondary;
             horizontal-alignment: center; vertical-alignment: center;
             overflow: elide;
         }
@@ -4326,17 +4624,25 @@ export component App inherits Window {
             animate background { duration: root.controls-dur; easing: ease-in-out; }
             opacity: root.music-controls-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            // Glyphe reflétant l'état (§2/§8) : cône seul si
+            // muet ou 0, une onde sous 50, deux au-delà.
             Path {
                 x: 2px * root.k;
                 y: (parent.height - 16px * root.k) / 2;
                 width: 20px * root.k; height: 16px * root.k;
                 viewbox-width: 20; viewbox-height: 16;
                 fill: Palette.text; stroke: Palette.text; stroke-width: 1.4px;
-                commands: "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11 M 14.5 3.5 Q 18 8 14.5 12.5";
+                commands: root.muted || root.volume <= 0
+                    ? "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 13 5 L 18 11 M 18 5 L 13 11"
+                    : root.volume < 50
+                    ? "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11"
+                    : "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11 M 14.5 3.5 Q 18 8 14.5 12.5";
             }
             music-speaker-touch := TouchArea {
                 accessible-role: button;
-                accessible-label: "Volume";
+                accessible-label: root.muted
+                    ? (root.lang-en ? "Volume (muted)" : "Volume (muet)")
+                    : "Volume";
                 accessible-expandable: true;
                 accessible-expanded: root.music-volume-open;
                 accessible-enabled: root.has-media && root.music-mode;
@@ -4368,7 +4674,8 @@ export component App inherits Window {
                     x: 3px * root.k; y: (parent.height - 14px * root.k) / 2;
                     width: 18px * root.k; height: 14px * root.k;
                     viewbox-width: 16; viewbox-height: 14;
-                    stroke: Palette.text; stroke-width: 1.8px;
+                    stroke: root.playlist-open ? Palette.accent : Palette.text;
+                    stroke-width: 1.8px;
                     commands: "M 1 2 L 15 2 M 1 7 L 15 7 M 1 12 L 9 12";
                 }
                 music-list-touch := TouchArea {
@@ -4393,7 +4700,7 @@ export component App inherits Window {
                 Rectangle {
                     x: 3px * root.k; y: (parent.height - 14px * root.k) / 2;
                     width: 18px * root.k; height: 14px * root.k;
-                    border-width: 1.5px; border-color: Palette.text; border-radius: 2px;
+                    border-width: 1.5px; border-color: root.music-cover-hidden ? Palette.accent : Palette.text; border-radius: 2px;
                     Rectangle {
                         x: 3px * root.k; y: 3px * root.k;
                         width: 4px * root.k; height: 4px * root.k;
@@ -4453,14 +4760,16 @@ export component App inherits Window {
         Text {
             accessible-role: none;
             visible: root.osc-labels-shown;
-            x: root.osc-docked ? 140px * root.k : 12px * root.k;
+            x: root.osc-docked ? 140px * root.k : 8px * root.k;
             y: root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
-            width: 46px * root.k;
-            height: 16px * root.k;
+            // Musique §8 : temps 9 mono, réserve 32 (la piste
+            // récupère la différence) ; ailleurs 46 (§2).
+            width: root.music-mode ? 32px * root.k : 46px * root.k;
+            height: root.osc-docked ? 16px * root.k : 13px * root.k;
             opacity: root.osc-labels-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             text: root.pos-label;
-            font-size: 12px * root.k;
+            font-size: root.music-mode ? 9px * root.k : 11px * root.k;
             font-family: "Consolas, DejaVu Sans Mono, monospace";
             color: Palette.text-secondary;
             vertical-alignment: center;
@@ -4474,31 +4783,36 @@ export component App inherits Window {
             // sans volume ni outils, 152 sans étiquettes) ;
             // mêmes constantes côté Rust pour la bulle
             // seek. Jamais négative.
-            x: root.osc-docked ? (root.osc-labels-shown ? 194px : 140px) * root.k : 66px * root.k;
+            x: root.osc-docked ? (root.osc-labels-shown ? 194px : 140px) * root.k : root.music-mode ? 44px * root.k : 58px * root.k;
             y: root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
-            width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - 132px * root.k;
-            height: 16px * root.k;
+            width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : root.music-mode ? parent.width - 88px * root.k : parent.width - 116px * root.k;
+            height: root.osc-docked ? 16px * root.k : 13px * root.k;
             Rectangle {
                 y: (parent.height - 3px * root.k) / 2;
                 width: parent.width;
                 height: 3px * root.k;
                 border-radius: 2px * root.k;
                 background: Palette.veil-20;
+                // Partie écoulée plus claire, niveaux de
+                // gris façon IINA (le bleu Pandia reste
+                // l'accent des sélections, pas de la piste).
                 Rectangle {
                     x: 0;
                     width: parent.width * root.progress;
                     height: parent.height;
                     border-radius: parent.border-radius;
-                    background: Palette.accent-fill;
+                    background: Palette.veil-55;
                 }
             }
+            // Repères chapitres en encoche couleur surface :
+            // visibles sur l'écoulé clair comme sur le reste.
             for frac in root.chapter-fractions: Rectangle {
                 x: parent.width * frac - 1px * root.k;
                 y: (parent.height - 8px * root.k) / 2;
                 width: 2px * root.k;
                 height: 8px * root.k;
                 border-radius: 1px;
-                background: Palette.veil-60;
+                background: Palette.surface;
             }
             Rectangle {
                 opacity: root.seek-hover-visible ? 1 : 0;
@@ -4507,14 +4821,16 @@ export component App inherits Window {
                 y: (parent.height - 12px * root.k) / 2;
                 width: 2px * root.k;
                 height: 12px * root.k;
-                background: Palette.accent-fill;
+                background: Palette.veil-40;
             }
+            // Curseur : fine barre verticale blanche (texte
+            // du thème, lisible clair/sombre/contraste).
             Rectangle {
-                x: parent.width * root.progress - 2px * root.k;
+                x: parent.width * root.progress - 1.5px * root.k;
                 y: (parent.height - 12px * root.k) / 2;
-                width: 4px * root.k;
+                width: 3px * root.k;
                 height: 12px * root.k;
-                border-radius: 2px * root.k;
+                border-radius: 1.5px * root.k;
                 background: Palette.text;
             }
             seek-touch := TouchArea {
@@ -4604,10 +4920,10 @@ export component App inherits Window {
         // aucun clic volé à la vidéo (leçon overlay).
         Rectangle {
             visible: root.osc-labels-shown;
-            x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - 58px * root.k;
+            x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : root.music-mode ? parent.width - 40px * root.k : parent.width - 54px * root.k;
             y: root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
-            width: 46px * root.k;
-            height: 16px * root.k;
+            width: root.music-mode ? 32px * root.k : 46px * root.k;
+            height: root.osc-docked ? 16px * root.k : 13px * root.k;
             opacity: root.osc-labels-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             Text {
@@ -4615,7 +4931,7 @@ export component App inherits Window {
                 width: parent.width;
                 height: parent.height;
                 text: root.dur-label;
-                font-size: 12px * root.k;
+                font-size: root.music-mode ? 9px * root.k : 11px * root.k;
                 font-family: "Consolas, DejaVu Sans Mono, monospace";
                 color: dur-touch.has-hover ? Palette.text : Palette.text-secondary;
                 vertical-alignment: center;
@@ -4645,13 +4961,16 @@ export component App inherits Window {
             x: root.music-mode ? 8px * root.k : root.osc-docked ? parent.width - 120px * root.k - root.osc-tools-cluster-w : 12px * root.k;
             y: root.music-mode ? -44px * root.k : root.osc-docked ? root.osc-dock-row-y : root.osc-row-y;
             width: root.music-mode ? 184px * root.k : 108px * root.k;
-            height: root.music-mode ? 36px * root.k : 30px * root.k;
+            height: root.music-mode ? 36px * root.k : root.osc-row-h;
             border-radius: root.music-mode ? 18px * root.k : 0px;
             background: root.music-mode
                 ? (root.glass-osc ? Palette.surface-a90 : Palette.surface)
                 : transparent;
             border-width: root.music-mode ? 1px : 0px;
-            border-color: root.glass-osc ? Palette.veil-35 : Palette.veil-18;
+            border-color: Palette.veil-35;
+            drop-shadow-blur: root.music-mode ? 18px * root.k : 0px;
+            drop-shadow-offset-y: root.music-mode ? 4px * root.k : 0px;
+            drop-shadow-color: Palette.shadow;
             opacity: root.osc-volume-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             // Fond bloquant de la pilule : un clic dans son
@@ -4674,7 +4993,11 @@ export component App inherits Window {
                 viewbox-width: 20;
                 viewbox-height: 16;
                 fill: Palette.text;
-                commands: "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11 M 14.5 3.5 Q 18 8 14.5 12.5";
+                commands: root.muted || root.volume <= 0
+                    ? "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 13 5 L 18 11 M 18 5 L 13 11"
+                    : root.volume < 50
+                    ? "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11"
+                    : "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11 M 14.5 3.5 Q 18 8 14.5 12.5";
                 stroke: Palette.text;
                 stroke-width: 1.4px;
             }
@@ -4685,17 +5008,31 @@ export component App inherits Window {
                 height: 4px * root.k;
                 border-radius: 2px * root.k;
                 background: Palette.veil-20;
+                // Niveaux de gris façon IINA : remplissage
+                // gris sur piste voilée, pastille ovale
+                // blanche, échelle 0..volume-max réelle.
                 Rectangle {
                     x: 0;
-                    width: parent.width * min(root.volume, 100) / 100;
+                    width: parent.width * max(0, min(root.volume, root.volume-max)) / root.volume-max;
                     height: parent.height;
                     border-radius: parent.border-radius;
-                    background: Palette.text;
+                    background: Palette.veil-40;
+                }
+                // Entaille 100 % de 2 pt si le max dépasse
+                // 100 (cahier couleurs) : encoche surface,
+                // visible des deux côtés du remplissage.
+                if root.volume-max > 100: Rectangle {
+                    accessible-role: none;
+                    x: parent.width * 100 / root.volume-max - 1px * root.k;
+                    y: (parent.height - 8px * root.k) / 2;
+                    width: 2px * root.k;
+                    height: 8px * root.k;
+                    background: Palette.surface;
                 }
                 Rectangle {
-                    x: parent.width * min(root.volume, 100) / 100 - 5px * root.k;
+                    x: parent.width * max(0, min(root.volume, root.volume-max)) / root.volume-max - 8px * root.k;
                     y: (parent.height - 10px * root.k) / 2;
-                    width: 10px * root.k;
+                    width: 16px * root.k;
                     height: 10px * root.k;
                     border-radius: 5px * root.k;
                     background: Palette.text;
@@ -4706,13 +5043,13 @@ export component App inherits Window {
                     accessible-value: root.volume;
                     accessible-description: root.volume + " %";
                     accessible-value-minimum: 0;
-                    accessible-value-maximum: 130;
+                    accessible-value-maximum: root.volume-max;
                     accessible-value-step: 5;
                     accessible-enabled: root.has-media && root.osc-shown && root.osc-volume-shown;
                     accessible-action-increment => {
                         if (root.has-media && root.osc-shown && root.osc-volume-shown) {
                             root.pointer-activity();
-                            root.set-volume(min(130, root.volume + 5));
+                            root.set-volume(min(root.volume-max, root.volume + 5));
                         }
                     }
                     accessible-action-decrement => {
@@ -4725,7 +5062,7 @@ export component App inherits Window {
                         if (root.has-media && root.osc-shown
                                 && root.osc-volume-shown && value.is-float()) {
                             root.pointer-activity();
-                            root.set-volume(max(0, min(130, value.to-float())));
+                            root.set-volume(max(0, min(root.volume-max, value.to-float())));
                         }
                     }
                     enabled: root.has-media && root.osc-shown && root.osc-volume-shown;
@@ -4734,12 +5071,12 @@ export component App inherits Window {
                     // coupait le geste en plein drag.
                     clicked => {
                         root.pointer-activity();
-                        root.set-volume(max(0, min(130, self.mouse-x / self.width * 100)));
+                        root.set-volume(max(0, min(root.volume-max, self.mouse-x / self.width * root.volume-max)));
                     }
                     moved => {
                         root.pointer-activity();
                         if (self.pressed) {
-                            root.set-volume(max(0, min(130, self.mouse-x / self.width * 100)));
+                            root.set-volume(max(0, min(root.volume-max, self.mouse-x / self.width * root.volume-max)));
                         }
                     }
                     changed mouse-x => {
@@ -4780,7 +5117,7 @@ export component App inherits Window {
             x: parent.width - (12px + 24px * root.osc-tool-count) * root.k;
             y: root.osc-docked ? root.osc-dock-row-y : root.osc-row-y;
             width: 24px * root.osc-tool-count * root.k;
-            height: 30px * root.k;
+            height: root.osc-row-h;
             opacity: root.osc-tools-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             spacing: 0px;
@@ -4908,7 +5245,10 @@ export component App inherits Window {
         border-radius: 10px * root.k;
         background: root.glass-osc ? Palette.surface-a90 : Palette.surface;
         border-width: 1px;
-        border-color: root.glass-osc ? Palette.veil-35 : Palette.veil-18;
+        border-color: Palette.veil-35;
+        drop-shadow-blur: 18px * root.k;
+        drop-shadow-offset-y: 4px * root.k;
+        drop-shadow-color: Palette.shadow;
         animate background { duration: root.controls-dur; easing: ease-in-out; }
         VerticalLayout {
             padding-top: 6px * root.k;
@@ -5008,12 +5348,33 @@ export component App inherits Window {
         // le titre/menus/transport.
         y: root.osd-y;
         animate y { duration: root.controls-dur; easing: ease-in-out; }
-        width: min(parent.width - 64px, 560px * root.k);
-        height: root.osd-pill-h
+        // Largeur au contenu (padding horizontal 16
+        // relevé), plafonnée 560 ; barre de progression =
+        // plancher 240 pour rester lisible, actions capture
+        // = place des trois boutons.
+        width: min(parent.width - 64px, max(
+            root.screenshot-actions-shown ? (336px + 32px) * root.k
+                : root.osd-bar-shown ? 240px * root.k : 96px * root.k,
+            min(560px * root.k,
+                osd-label.preferred-width + 32px * root.k)));
+        animate width { duration: root.controls-dur; easing: ease-in-out; }
+        // Long texte : la pilule grandit en hauteur
+        // (lignes réelles + padding), jamais coupé.
+        height: max(root.osd-pill-h,
+                osd-label.preferred-height
+                    + (root.compact-interface ? 12px : 16px) * root.k
+                    + (root.osd-bar-shown
+                        ? (root.compact-interface ? 11px : 14px) * root.k
+                        : 0px))
             + (root.screenshot-actions-shown ? 42px * root.k : 0px);
         animate height { duration: root.controls-dur; easing: ease-in-out; }
         border-radius: 16px * root.k;
         background: root.glass-osd ? Palette.surface-a78 : Palette.surface;
+        border-width: 1px;
+        border-color: Palette.veil-35;
+        drop-shadow-blur: 18px * root.k;
+        drop-shadow-offset-y: 4px * root.k;
+        drop-shadow-color: Palette.shadow;
         // Fond de la pilule actionnable : survol gardé par
         // Rust (la pilule ne disparaît pas sous la main),
         // clics bloqués pour ne pas mettre en pause.
@@ -5024,12 +5385,14 @@ export component App inherits Window {
             }
             pointer-event(event) => { }
         }
-        Text {
+        osd-label := Text {
             accessible-role: none;
             x: 16px * root.k;
             width: parent.width - 32px * root.k;
             height: root.screenshot-actions-shown
-                ? root.osd-pill-h - 6px * root.k : parent.height;
+                ? root.osd-pill-h - 6px * root.k
+                : root.osd-bar-shown
+                    ? root.osd-pill-h - 14px * root.k : parent.height;
             text: root.notice-shown;
             font-size: root.osd-text-size * 1px * root.k;
             color: Palette.text;
@@ -5110,13 +5473,13 @@ export component App inherits Window {
             Rectangle {
                 x: 0; y: 0; height: parent.height;
                 width: parent.width * max(0, min(1, root.osd-progress));
-                border-radius: 2px * root.k; background: root.osd-muted ? Palette.veil-40 : Palette.accent-strong;
+                border-radius: 2px * root.k; background: root.osd-muted ? Palette.veil-25 : Palette.veil-67;
             }
             if root.osd-tick >= 0: Rectangle {
                 accessible-role: none;
                 x: parent.width * root.osd-tick - 1px * root.k; y: -2px * root.k;
                 width: 2px * root.k; height: 8px * root.k;
-                background: Palette.veil-67;
+                background: Palette.surface;
             }
         }
     }
@@ -5251,6 +5614,9 @@ export component App inherits Window {
         panel-item(i) => {
             root.panel-focus = 1; root.panel-item(1, i);
         }
+        panel-step(i, d) => {
+            root.panel-focus = 1; root.panel-step(1, i, d);
+        }
         panel-tab-clicked(i) => {
             root.panel-focus = 1; root.panel-tab-clicked(1, i);
         }
@@ -5327,6 +5693,10 @@ export component App inherits Window {
         panel-item(i) => {
             root.panel-focus = root.settings-panel;
             root.panel-item(root.settings-panel, i);
+        }
+        panel-step(i, d) => {
+            root.panel-focus = root.settings-panel;
+            root.panel-step(root.settings-panel, i, d);
         }
         panel-tab-clicked(i) => {
             root.panel-focus = root.settings-panel;
@@ -6253,12 +6623,30 @@ export component App inherits Window {
         x: (parent.width - self.width) / 2;
         y: root.osd-y;
         animate y { duration: root.controls-dur; easing: ease-in-out; }
-        width: min(parent.width - 64px, 560px * root.k);
-        height: root.osd-pill-h;
+        width: min(parent.width - 64px, max(
+            root.osd-bar-shown ? 240px * root.k : 96px * root.k,
+            min(560px * root.k,
+                osd-modal-label.preferred-width + 32px * root.k)));
+        animate width { duration: root.controls-dur; easing: ease-in-out; }
+        height: max(root.osd-pill-h,
+            osd-modal-label.preferred-height
+                + (root.compact-interface ? 12px : 16px) * root.k
+                + (root.osd-bar-shown
+                    ? (root.compact-interface ? 11px : 14px) * root.k
+                    : 0px));
         border-radius: 16px * root.k;
         background: Palette.surface-a91;
-        Text {
+        border-width: 1px;
+        border-color: Palette.veil-35;
+        drop-shadow-blur: 18px * root.k;
+        drop-shadow-offset-y: 4px * root.k;
+        drop-shadow-color: Palette.shadow;
+        osd-modal-label := Text {
             accessible-role: none;
+            x: 16px * root.k;
+            width: parent.width - 32px * root.k;
+            height: root.osd-bar-shown
+                ? root.osd-pill-h - 14px * root.k : parent.height;
             text: root.notice-shown;
             font-size: root.osd-text-size * 1px * root.k;
             color: Palette.text;
@@ -6274,13 +6662,13 @@ export component App inherits Window {
             Rectangle {
                 x: 0; y: 0; height: parent.height;
                 width: parent.width * max(0, min(1, root.osd-progress));
-                border-radius: 2px * root.k; background: root.osd-muted ? Palette.veil-40 : Palette.accent-strong;
+                border-radius: 2px * root.k; background: root.osd-muted ? Palette.veil-25 : Palette.veil-67;
             }
             if root.osd-tick >= 0: Rectangle {
                 accessible-role: none;
                 x: parent.width * root.osd-tick - 1px * root.k; y: -2px * root.k;
                 width: 2px * root.k; height: 8px * root.k;
-                background: Palette.veil-67;
+                background: Palette.surface;
             }
         }
     }

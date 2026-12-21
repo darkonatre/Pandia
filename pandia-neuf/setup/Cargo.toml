@@ -1,0 +1,21 @@
+[package]
+name = "pandia-setup"
+# Version synchronisee avec ../Cargo.toml (garde par un test de
+# src/install.rs) : package.ps1 refuse un Setup dont la version
+# embarquee differe de la version du paquet.
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Installateur Windows unique Pandia (souche legere, charge utile verifiee annexee)"
+build = "build.rs"
+
+# Aucune dependance : souche legere, demarrage immediat, rien a
+# telecharger. La logique d'installation eprouvee reste dans
+# packaging/install.ps1, update.ps1 et uninstall.ps1, embarques
+# dans la charge utile et lances en fenetre cachee.
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

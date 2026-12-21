@@ -649,9 +649,9 @@ mod tests {
     fn chaines_valides_et_bornees() {
         assert_eq!(validate_chain(" hflip ").unwrap(), "hflip");
         assert_eq!(
-            validate_chain("@pandia-eq:superequalizer=1b=3,@pandia-normalize:dynaudnorm")
+            validate_chain("@pandia-eq:equalizer=f=32:t=h:width=26.128:g=3,@pandia-normalize:dynaudnorm")
                 .unwrap(),
-            "@pandia-eq:superequalizer=1b=3,@pandia-normalize:dynaudnorm"
+            "@pandia-eq:equalizer=f=32:t=h:width=26.128:g=3,@pandia-normalize:dynaudnorm"
         );
         assert!(validate_chain("scale=1280:720").is_ok());
         // `lavfi` entier refusé, même graphe innocent : son
@@ -883,6 +883,15 @@ mod tests {
         assert!(!is_current("hflip", None));
         assert!(contains_managed_audio("@pandia-normalize:dynaudnorm"));
         assert!(!contains_managed_audio("dynaudnorm"));
+        // Chaîne égaliseur 10 bandes + normalisation :
+        // reconnue gérée (notice de remplacement) et
+        // enregistrable telle quelle, sans `lavfi` refusé.
+        let chain = crate::equalizer::managed_audio_chain(
+            true,
+            crate::equalizer::EQ_PRESETS[19].gains,
+        );
+        assert!(contains_managed_audio(&chain), "{chain}");
+        assert_eq!(validate_chain(&chain).unwrap(), chain);
     }
 
     #[test]

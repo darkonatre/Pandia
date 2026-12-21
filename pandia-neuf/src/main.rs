@@ -907,7 +907,8 @@ fn set_menu_rows(current: slint::ModelRc<MenuRow>, rows: Vec<MenuRow>,
 /// Ligne de sidebar avec sémantique accessible honnête.
 /// `kind` suit la convention de `ui/app.slint` : 0 action,
 /// 1 en-tête, 2 case, 3 choix, 4 nombre, 5 texte,
-/// 6 information. Le libellé visuel garde sa forme IINA ;
+/// 6 information, 7 pas à pas −/+. Le libellé visuel
+/// garde sa forme IINA ;
 /// le libellé accessible, la description et la valeur sont
 /// séparés pour que Narrator ne lise ni glyphes ni doublons.
 #[allow(clippy::too_many_arguments)]
@@ -927,7 +928,29 @@ fn panel_row(label: String, accessible_label: String,
         selected: false,
         expanded: false,
         selected_rank: -1,
+        step_value: 0.0,
+        step_min: 0.0,
+        step_max: 0.0,
     }
+}
+
+/// Ligne pas à pas −/+ (kind 7, égaliseur) : boutons
+/// toujours visibles, clic de ligne = +1, Narrator en
+/// curseur quand `min < max` (bande en dB), sinon boutons
+/// seuls (préréglage). Bornes portées par la ligne pour
+/// que l'interface annonce la vraie plage.
+#[allow(clippy::too_many_arguments)]
+fn panel_stepper(label: String, accessible_label: String,
+                 description: String, value: String,
+                 step_value: f64, step_min: f64,
+                 step_max: f64) -> PanelRow {
+    let mut row = panel_row(label, accessible_label,
+                            description, value, 7,
+                            false, false, false, true);
+    row.step_value = step_value as f32;
+    row.step_min = step_min as f32;
+    row.step_max = step_max as f32;
+    row
 }
 
 /// Ligne interrupteur du panneau Layout : libellé
@@ -1508,6 +1531,26 @@ fn check_local_update(app: &App, update_folder: &str) {
         app.set_notice("Mise à jour annulée : rien modifié.".into());
         return;
     }
+    launch_update_relay(app, &exe, &package, None);
+}
+
+/// Relais d'application partagé paquet local / paquet
+/// réseau téléchargé et vérifié : script installé copié en
+/// temporaire exclusif, attente de fermeture bornée,
+/// `update.ps1` (sauvegarde, SHA256, rollback, relance).
+/// Le `update.ps1` du paquet n'est jamais exécuté tel
+/// quel : c'est le script installé qui vérifie le paquet.
+fn launch_update_relay(
+    app: &App,
+    exe: &std::path::Path,
+    package: &std::path::Path,
+    // Empreintes du manifeste signé pour un paquet
+    // réseau : le relais les revérifie après la fermeture
+    // de Pandia, avant update.ps1. None = paquet local,
+    // intégrité SHA256 interne seulement, déjà dite.
+    expected_hashes: Option<String>,
+) {
+    use pandia_neuf::update_trigger as ut;
     // Script de confiance : la copie installée de update.ps1,
     // copiée en temporaire (lancée depuis l'installation, elle
     // se remplacerait elle-même et se refuse). Le update.ps1
@@ -1571,18 +1614,30 @@ fn check_local_update(app: &App, update_folder: &str) {
         );
         return;
     }
+    let command = match &expected_hashes {
+        Some(_) => format!(
+            "{}\n{}",
+            pandia_neuf::update_network::RELAY_VERIFY_SCRIPT,
+            ut::HELPER_SCRIPT
+        ),
+        None => ut::HELPER_SCRIPT.to_string(),
+    };
     let spawned = std::process::Command::new("powershell.exe")
         .args([
             "-NoProfile",
             "-ExecutionPolicy",
             "Bypass",
             "-Command",
-            ut::HELPER_SCRIPT,
+            &command,
         ])
         .env("PANDIA_UPDATE_PID", std::process::id().to_string())
-        .env("PANDIA_UPDATE_EXE", &exe)
+        .env("PANDIA_UPDATE_EXE", exe)
         .env("PANDIA_UPDATE_SCRIPT", &script)
-        .env("PANDIA_UPDATE_PACKAGE", &package)
+        .env("PANDIA_UPDATE_PACKAGE", package)
+        .env(
+            "PANDIA_UPDATE_EXPECTED_SHA256",
+            expected_hashes.as_deref().unwrap_or_default(),
+        )
         .spawn();
     match spawned {
         Ok(_) => {
@@ -1597,6 +1652,579 @@ fn check_local_update(app: &App, update_folder: &str) {
             );
         }
     }
+}
+
+/// Canal réseau façon Sparkle : manifeste signé vérifié
+/// avant téléchargement, bandeau existant réutilisé,
+/// progression panda bleu, installation par le relais
+/// éprouvé. Désactivé tant qu'aucune adresse HTTPS et
+/// aucune clé publique ne sont configurées : le dossier
+/// local reste alors la seule voie, sans doublon.
+static NETWORK_PENDING: Mutex<
+    Option<(
+        pandia_neuf::update_network::NetworkConfig,
+        pandia_neuf::update_network::Manifest,
+    )>,
+> = Mutex::new(None);
+static NETWORK_BUSY: pandia_neuf::update_network::BusyFlag =
+    pandia_neuf::update_network::BusyFlag::new();
+static NETWORK_CANCEL: AtomicBool = AtomicBool::new(false);
+/// Génération du manifeste en attente : incrémentée à
+/// chaque invalidation (Plus tard, Ignorer, réglage de
+/// mise à jour changé). Un résultat de vérification
+/// lancé avant l'invalidation est jeté à l'arrivée,
+/// jamais réaffiché après coup.
+static NETWORK_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Jette le manifeste réseau en attente et masque le
+/// bandeau : après Plus tard/Ignorer/réglage changé, il
+/// ne doit plus pouvoir être installé depuis un état
+/// périmé. Une nouvelle vérification le reproposera si
+/// toujours valable.
+fn clear_network_pending(app: Option<&App>) {
+    *lock_tolerant(&NETWORK_PENDING) = None;
+    NETWORK_GENERATION.fetch_add(1, Ordering::AcqRel);
+    if let Some(app) = app {
+        app.set_update_banner_version("".into());
+    }
+}
+
+/// Vrai pour les réglages qui invalident un manifeste
+/// en attente dès qu'ils changent.
+fn is_update_setting(field_id: &str) -> bool {
+    matches!(
+        field_id,
+        "general.update_manifest_url"
+            | "general.update_channel"
+            | "general.update_public_key"
+            | "general.ignored_update_version"
+            | "general.check_updates"
+    )
+}
+
+/// Configuration réseau fraîche relue depuis le disque :
+/// au moment d'installer, les réglages en mémoire
+/// peuvent avoir changé pendant le téléchargement.
+fn fresh_network_config_from_disk(
+) -> (pandia_neuf::update_network::NetworkConfig, String) {
+    let mut prefs = Preferences::new();
+    if let Ok(text) =
+        std::fs::read_to_string(Settings::data_dir().join("preferences.txt"))
+    {
+        prefs.deserialize(&text);
+    }
+    (
+        network_config(
+            &pref_text(&prefs, "general.update_manifest_url"),
+            pref_choice(&prefs, "general.update_channel"),
+            &pref_text(&prefs, "general.update_public_key"),
+        ),
+        pref_text(&prefs, "general.ignored_update_version"),
+    )
+}
+
+/// Trace de la dernière vérification réseau lancée :
+/// borne la vérification automatique de démarrage à
+/// une par intervalle, sans donnée personnelle.
+fn last_network_check() -> Option<u64> {
+    std::fs::read_to_string(
+        Settings::data_dir().join("update-last-check.txt"),
+    )
+    .ok()
+    .and_then(|text| text.trim().parse().ok())
+}
+
+fn record_network_check() {
+    let _ = std::fs::write(
+        Settings::data_dir().join("update-last-check.txt"),
+        pandia_neuf::update_network::now_unix().to_string(),
+    );
+}
+
+/// Trace locale des verdicts réseau non affichés
+/// (vérification automatique au démarrage) : journal de
+/// l'application, borné, sans donnée personnelle ni URL
+/// complète — distinguer « désactivé » de « en panne »
+/// sans bruit à l'écran façon Sparkle.
+fn update_log(message: &str) {
+    use std::io::Write;
+    let path = Settings::data_dir().join("pandia-neuf.log");
+    if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 1024 * 1024 {
+        return;
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(
+            file,
+            "[{}] mise à jour réseau : {message}",
+            pandia_neuf::update_network::now_unix()
+        );
+    }
+}
+
+fn network_config(
+    manifest_url: &str,
+    channel_index: usize,
+    public_key: &str,
+) -> pandia_neuf::update_network::NetworkConfig {
+    pandia_neuf::update_network::NetworkConfig::resolve(
+        manifest_url,
+        if channel_index == 1 {
+            pandia_neuf::install::UpdateChannel::Beta
+        } else {
+            pandia_neuf::install::UpdateChannel::Stable
+        },
+        public_key,
+    )
+}
+
+/// Vrai si le canal réseau est le chemin à suivre (configuré
+/// ou configuré de travers, à dire honnêtement en manuel) ;
+/// faux si rien n'est configuré, le local prend le relais.
+fn network_configured(
+    config: &pandia_neuf::update_network::NetworkConfig,
+) -> bool {
+    !matches!(config.validate(), Ok(false))
+}
+
+fn installed_current_version(
+    app: &App,
+    // Faux au démarrage automatique : une copie non
+    // installée (développement, portable) ne doit pas
+    // afficher d'avertissement à chaque lancement, le
+    // verdict part seulement au journal. Vrai en manuel
+    // et à l'installation, où l'utilisateur agit.
+    notify: bool,
+) -> Option<(
+    std::path::PathBuf,
+    pandia_neuf::install::Version,
+)> {
+    let exe = std::env::current_exe().ok()?;
+    let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_default();
+    if !pandia_neuf::update_trigger::is_installed_exe(
+        &exe.to_string_lossy(),
+        &local_app_data,
+    ) {
+        if notify {
+            app.set_notice(
+                "Mise à jour seulement depuis le Pandia installé (cette copie n'est pas l'installée). Rien modifié."
+                    .into(),
+            );
+        } else {
+            update_log("copie non installée : vérification de démarrage ignorée");
+        }
+        return None;
+    }
+    let current =
+        pandia_neuf::install::Version::parse(pandia_neuf::about::version())?;
+    Some((exe, current))
+}
+
+/// Vérification réseau hors thread interface, une seule
+/// tentative : au démarrage les échecs sont silencieux
+/// (façon Sparkle, pas de bruit hors ligne) et bornés à
+/// une par intervalle, en manuel chaque verdict est dit
+/// et toujours immédiat. Disponible = bandeau existant,
+/// jamais de téléchargement sans confirmation. Le garde
+/// d'occupation tombe avec le résultat, panique comprise.
+fn check_network_update(
+    app: &App,
+    config: pandia_neuf::update_network::NetworkConfig,
+    ignored_update: String,
+    manual: bool,
+) {
+    if let Err(reason) = config.validate() {
+        if manual {
+            app.set_notice(reason.into());
+        } else {
+            update_log(&reason);
+        }
+        return;
+    }
+    let Some((_, current)) = installed_current_version(app, manual) else {
+        return;
+    };
+    if !manual
+        && !pandia_neuf::update_network::startup_check_due(
+            last_network_check(),
+            pandia_neuf::update_network::now_unix(),
+        )
+    {
+        update_log("vérification de démarrage déjà faite récemment : ignorée");
+        return;
+    }
+    let Some(busy) = NETWORK_BUSY.try_acquire() else {
+        if manual {
+            app.set_notice(
+                "Vérification de mise à jour déjà en cours.".into(),
+            );
+        }
+        return;
+    };
+    record_network_check();
+    if manual {
+        app.set_notice("Vérification des mises à jour…".into());
+    }
+    let generation = NETWORK_GENERATION.load(Ordering::Acquire);
+    let weak = app.as_weak();
+    std::thread::spawn(move || {
+        let result = std::panic::catch_unwind(
+            std::panic::AssertUnwindSafe(|| {
+                let transport =
+                    pandia_neuf::update_network::UreqTransport::new();
+                let cancel = AtomicBool::new(false);
+                pandia_neuf::update_network::check(
+                    &config,
+                    &current,
+                    pandia_neuf::update_network::now_unix(),
+                    &transport,
+                    &cancel,
+                )
+            }),
+        )
+        .unwrap_or_else(|_| {
+            Err(
+                "Vérification de mise à jour interrompue par une erreur interne : rien téléchargé."
+                    .to_string(),
+            )
+        });
+        let _ = slint::invoke_from_event_loop(move || {
+            // Le garde tombe à la fin de cette fermeture,
+            // ou avec elle si elle n'est jamais exécutée.
+            let _busy = busy;
+            if NETWORK_GENERATION.load(Ordering::Acquire) != generation {
+                update_log(
+                    "résultat de vérification périmé (réglage ou bandeau changé) : jeté",
+                );
+                return;
+            }
+            let Some(app) = weak.upgrade() else { return };
+            use pandia_neuf::update_network::CheckOutcome;
+            match result {
+                Ok(CheckOutcome::Available(manifest)) => {
+                    let version = manifest.version.clone();
+                    let notes = if manifest.notes.is_empty() {
+                        "Notes signées : aucune note fournie.".to_string()
+                    } else {
+                        format!(
+                            "Notes signées : {}",
+                            manifest
+                                .notes
+                                .iter()
+                                .take(2)
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join(" · ")
+                        )
+                    };
+                    *lock_tolerant(&NETWORK_PENDING) =
+                        Some((config, *manifest));
+                    if manual
+                        || pandia_neuf::update_trigger::should_offer_update(
+                            &version,
+                            &ignored_update,
+                        )
+                    {
+                        app.set_update_banner_notes(notes.into());
+                        app.set_update_banner_version(
+                            version.to_string().into(),
+                        );
+                    }
+                    if manual {
+                        app.set_notice(format!(
+                            "Pandia {version} disponible : Installer dans le bandeau pour télécharger le paquet signé."
+                        ).into());
+                    }
+                }
+                Ok(CheckOutcome::UpToDate) => {
+                    // Plus rien de plus récent : un ancien
+                    // manifeste en attente est périmé.
+                    clear_network_pending(Some(&app));
+                    if manual {
+                        app.set_notice(
+                            "Pandia est à jour sur ce canal.".into(),
+                        );
+                    }
+                }
+                Ok(CheckOutcome::Refused(reason)) => {
+                    clear_network_pending(Some(&app));
+                    if manual {
+                        app.set_notice(reason.into());
+                    } else {
+                        update_log(&reason);
+                    }
+                }
+                Err(reason) => {
+                    if manual {
+                        app.set_notice(reason.into());
+                    } else {
+                        update_log(&reason);
+                    }
+                }
+            }
+        });
+    });
+}
+
+/// Installer depuis le bandeau, canal réseau : confirmation
+/// éclairée (version, notes signées, taille), téléchargement
+/// reprenable avec progression panda bleu et annulation,
+/// re-vérification complète, seconde confirmation avant
+/// fermeture, puis relais éprouvé (sauvegarde, rollback,
+/// relance). Annuler ou refuser ne modifie rien.
+fn install_network_update(app: &App) {
+    let pending = lock_tolerant(&NETWORK_PENDING).clone();
+    let Some((_config, manifest)) = pending else {
+        app.set_notice(
+            "Aucune mise à jour réseau vérifiée en attente : relance la vérification."
+                .into(),
+        );
+        return;
+    };
+    let Some((exe, current)) = installed_current_version(app, true) else {
+        return;
+    };
+    // Re-jugement complet avant confirmation, sur la
+    // configuration fraîche relue du disque : expiration,
+    // version, canal, adresse/clé changées, version
+    // ignorée entre-temps. Périmé = jeté et dit.
+    let (fresh_config, ignored) = fresh_network_config_from_disk();
+    if ignored.trim() == manifest.version.to_string() {
+        clear_network_pending(Some(app));
+        app.set_notice(
+            "Cette version est ignorée dans les réglages : rien téléchargé."
+                .into(),
+        );
+        return;
+    }
+    if let Err(reason) = pandia_neuf::update_network::revalidate_pending(
+        &fresh_config,
+        &manifest,
+        &current,
+        pandia_neuf::update_network::now_unix(),
+    ) {
+        clear_network_pending(Some(app));
+        app.set_notice(reason.into());
+        return;
+    }
+    let config = fresh_config;
+    let Some(busy) = NETWORK_BUSY.try_acquire() else {
+        app.set_notice("Mise à jour déjà en cours.".into());
+        return;
+    };
+    let notes_block = if manifest.notes.is_empty() {
+        "Aucune note fournie.\n\n".to_string()
+    } else {
+        format!(
+            "Notes de version (manifeste signé) :\n{}\n\n",
+            manifest
+                .notes
+                .iter()
+                .map(|note| format!("- {note}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    };
+    let host = manifest.host_display();
+    let confirmed = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Info)
+        .set_title("Mise à jour de Pandia")
+        .set_description(format!(
+            "Pandia {} est disponible (actuel : {current}, canal {}).\n\n\
+             {notes_block}\
+             Téléchargement d'environ {} Mo depuis {host} \
+             (les fichiers peuvent être redirigés en HTTPS vers un \
+             hébergeur de diffusion CDN), signature du manifeste \
+             déjà vérifiée, chaque fichier revérifié par empreinte \
+             SHA-256. Rien ne sera installé sans une seconde \
+             confirmation une fois le paquet prêt.\n\nTélécharger ?",
+            manifest.version,
+            match manifest.channel {
+                pandia_neuf::install::UpdateChannel::Stable => "stable",
+                pandia_neuf::install::UpdateChannel::Beta => "bêta",
+            },
+            manifest.total_size() / (1024 * 1024),
+        ))
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show();
+    if confirmed != rfd::MessageDialogResult::Yes {
+        drop(busy);
+        app.set_notice("Mise à jour annulée : rien téléchargé ni modifié.".into());
+        return;
+    }
+    NETWORK_CANCEL.store(false, Ordering::Release);
+    let staging_parent = Settings::data_dir().join("update-download");
+    // Ménage des stagings des anciennes versions avant
+    // de télécharger : le disque ne s'empile pas.
+    pandia_neuf::update_network::clean_old_staging(
+        &staging_parent,
+        &manifest.version,
+    );
+    let staging = staging_parent.join(manifest.version.to_string());
+    app.set_update_progress_label(
+        format!(
+            "Téléchargement de Pandia {}… (Échap pour annuler)",
+            manifest.version
+        )
+        .into(),
+    );
+    app.set_update_progress_percent(0.0);
+    let weak = app.as_weak();
+    std::thread::spawn(move || {
+        let weak_progress = weak.clone();
+        let mut displayed = 0.0f32;
+        let mut last = Instant::now();
+        let mut last_sent = Instant::now()
+            - std::time::Duration::from_millis(200);
+        let result = std::panic::catch_unwind(
+            std::panic::AssertUnwindSafe(|| {
+                let transport =
+                    pandia_neuf::update_network::UreqTransport::new();
+                pandia_neuf::update_network::download(
+                    &config,
+                    &manifest,
+                    &current,
+                    pandia_neuf::update_network::now_unix(),
+                    &staging,
+                    &transport,
+                    &NETWORK_CANCEL,
+                    &mut |done, total| {
+                        let target = if total == 0 {
+                            100.0
+                        } else {
+                            done as f32 * 100.0 / total as f32
+                        };
+                        let dt = last.elapsed().as_millis() as u64;
+                        last = Instant::now();
+                        displayed = pandia_neuf::install::smooth_percent(
+                            displayed, target, dt.max(16),
+                        );
+                        if target >= 100.0 {
+                            displayed = 100.0;
+                        }
+                        if last_sent.elapsed()
+                            >= std::time::Duration::from_millis(100)
+                            || target >= 100.0
+                        {
+                            last_sent = Instant::now();
+                            let weak = weak_progress.clone();
+                            let percent = displayed;
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(app) = weak.upgrade() {
+                                    app.set_update_progress_percent(percent);
+                                }
+                            });
+                        }
+                    },
+                )
+            }),
+        )
+        .unwrap_or_else(|_| {
+            Err(
+                "Téléchargement interrompu par une erreur interne : rien installé, la reprise repartira des morceaux déjà reçus."
+                    .to_string(),
+            )
+        });
+        let _ = slint::invoke_from_event_loop(move || {
+            // Le garde tombe à la fin de cette fermeture,
+            // ou avec elle si elle n'est jamais exécutée.
+            let _busy = busy;
+            let Some(app) = weak.upgrade() else { return };
+            app.set_update_progress_percent(-1.0);
+            match result {
+                Ok(package) => {
+                    if let Err(reason) =
+                        pandia_neuf::update_network::verify_staging(
+                            &manifest, &package,
+                        )
+                    {
+                        app.set_notice(reason.into());
+                        return;
+                    }
+                    let confirmed = rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Info)
+                        .set_title("Mise à jour de Pandia")
+                        .set_description(format!(
+                            "Paquet {} téléchargé depuis {} et vérifié \
+                             (signature du manifeste et empreinte de \
+                             chaque fichier).\n\n\
+                             Pandia va se fermer, appliquer la mise à jour \
+                             avec sauvegarde et retour arrière automatique \
+                             en cas d'échec, puis se rouvrir.\n\nContinuer ?",
+                            manifest.version,
+                            manifest.host_display()
+                        ))
+                        .set_buttons(rfd::MessageButtons::YesNo)
+                        .show();
+                    if confirmed != rfd::MessageDialogResult::Yes {
+                        app.set_notice(
+                            "Paquet prêt et conservé : Installer dans le bandeau reprendra sans retélécharger. Rien modifié."
+                                .into(),
+                        );
+                        return;
+                    }
+                    // Re-jugements au dernier moment :
+                    // configuration fraîche (réglages
+                    // changés pendant le téléchargement ou
+                    // la confirmation), expiration, version,
+                    // puis staging intact. Rien n'a pu
+                    // changer sans être vu.
+                    let (fresh_config, ignored) =
+                        fresh_network_config_from_disk();
+                    let current_now =
+                        pandia_neuf::install::Version::parse(
+                            pandia_neuf::about::version(),
+                        );
+                    let rejudged = match current_now {
+                        Some(current_now)
+                            if ignored.trim()
+                                != manifest.version.to_string() =>
+                        {
+                            pandia_neuf::update_network::revalidate_pending(
+                                &fresh_config,
+                                &manifest,
+                                &current_now,
+                                pandia_neuf::update_network::now_unix(),
+                            )
+                        }
+                        _ => Err(
+                            "Mise à jour réseau en attente refusée (version ignorée ou actuelle illisible) : rien installé."
+                                .to_string(),
+                        ),
+                    };
+                    if let Err(reason) = rejudged {
+                        clear_network_pending(Some(&app));
+                        app.set_notice(reason.into());
+                        return;
+                    }
+                    if let Err(reason) =
+                        pandia_neuf::update_network::verify_staging(
+                            &manifest, &package,
+                        )
+                    {
+                        app.set_notice(reason.into());
+                        return;
+                    }
+                    // Empreintes signées transmises au
+                    // relais : revérifiées après fermeture
+                    // de Pandia, avant update.ps1.
+                    let expected =
+                        pandia_neuf::update_network::expected_hashes_env(
+                            &manifest,
+                        );
+                    clear_network_pending(Some(&app));
+                    launch_update_relay(&app, &exe, &package, Some(expected));
+                }
+                Err(reason) => {
+                    update_log(&reason);
+                    app.set_notice(reason.into());
+                }
+            }
+        });
+    });
 }
 
 /// Premier plan permanent de la fenêtre Slint (pas celui de mpv,
@@ -1845,6 +2473,96 @@ fn set_af_chain(player: &Rc<RefCell<Option<Mpv>>>, value: &str) -> bool {
         Some(m) if value.trim().is_empty() => m.command(&["af", "clr", ""]) >= 0,
         Some(m) => m.command(&["af", "set", value]) >= 0,
         None => false,
+    }
+}
+
+/// Applique de nouveaux gains d'égaliseur : persistés
+/// d'abord (preferences.txt), puis chaîne gérée
+/// égaliseur + normalisation réécrite en une fois, sans
+/// toucher à la lecture. Média en cours : commande
+/// `af set`/`clr` vérifiée par mpv (échec = ancienne
+/// chaîne gardée par mpv, notice honnête, gains quand
+/// même enregistrés pour le prochain lancement). Sans
+/// média : propriété `af` posée pour le prochain fichier.
+/// Sans libmpv : persistance seule, dite en notice si un
+/// message de succès était prévu. Remplace toute chaîne
+/// audio en cours, filtre enregistré compris, comme
+/// l'ancien interrupteur et la normalisation.
+fn apply_equalizer_gains(
+    app: &App,
+    prefs: &Rc<RefCell<Preferences>>,
+    player: &Rc<RefCell<Option<Mpv>>>,
+    has_media: bool,
+    gains: [f64; 10],
+    notice: Option<String>,
+) {
+    let gains = pandia_neuf::equalizer::sanitize_gains(gains);
+    let chain = {
+        let mut pr = prefs.borrow_mut();
+        pr.equalizer_gains = gains;
+        pandia_neuf::equalizer::managed_audio_chain(
+            pref_bool(&pr, "audio.normalize", false),
+            gains,
+        )
+    };
+    save_prefs(prefs);
+    let has_player = player.borrow().is_some();
+    let applied = if has_media && has_player {
+        set_af_chain(player, &chain)
+    } else {
+        match player.borrow().as_ref() {
+            Some(m) => m.set_string("af", &chain) >= 0,
+            None => false,
+        }
+    };
+    if applied {
+        if let Some(notice) = notice {
+            app.set_notice(notice.into());
+        }
+    } else if has_player {
+        app.set_notice(
+            "Égaliseur enregistré, mais non appliqué au son en cours"
+                .into(),
+        );
+    } else if notice.is_some() {
+        app.set_notice(
+            "Égaliseur enregistré pour le prochain lancement".into(),
+        );
+    }
+}
+
+/// Décode une action égaliseur du panneau rapide Audio
+/// (indices des lignes : 4 préréglage, 5..14 bandes,
+/// 15 réinitialiser ; `delta` = sens du pas, clic de
+/// ligne = +1). `None` hors égaliseur. Notice seulement
+/// pour préréglage/réinitialisation : un pas de bande se
+/// lit dans la ligne et la valeur Narrator, pas en OSD
+/// à chaque décibel.
+fn equalizer_panel_action(
+    prefs: &Rc<RefCell<Preferences>>,
+    idx: usize,
+    delta: i32,
+) -> Option<([f64; 10], Option<String>)> {
+    use pandia_neuf::equalizer as eq;
+    let mut gains = eq::sanitize_gains(prefs.borrow().equalizer_gains);
+    match idx {
+        4 => {
+            gains = eq::cycle_preset(gains, delta);
+            let notice = format!(
+                "Égaliseur : {}",
+                eq::preset_label(gains)
+            );
+            Some((gains, Some(notice)))
+        }
+        5..=14 => {
+            eq::step_band(&mut gains, idx - 5, delta)?;
+            Some((gains, None))
+        }
+        15 => Some((
+            [0.0; 10],
+            Some("Égaliseur réinitialisé à plat".into()),
+        )),
+        _ => None,
     }
 }
 
@@ -4033,7 +4751,7 @@ fn osd_settings(pr:&Preferences)->pandia_neuf::osd_settings::OsdSettings{
         pref_bool(pr,"interface.osd_show_volume",true),
         pref_bool(pr,"interface.osd_show_speed",true),
         pref_num(pr,"interface.osd_hide_delay",3.0),
-        pref_num(pr,"interface.osd_text_size",14.0))
+        pref_num(pr,"interface.osd_text_size",20.0))
 }
 
 
@@ -5627,6 +6345,9 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     app.set_osc_tool_fullscreen(osc_tools.fullscreen);
     app.set_history_group_folder(history_group_folder);
     app.set_osd_text_size(osd_text_size);
+    // Échelle réelle du curseur volume OSC (entaille
+    // 100 % si max > 100), republiée à chaque application.
+    app.set_volume_max(max_volume(prefs) as f32);
     osc_delay_ms.set(osc_delay);
     shortcuts.set(CustomShortcuts::from_specs(
         sc_specs.each_ref().map(|v| v.as_str())));
@@ -7097,14 +7818,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     { // Utilitaires au démarrage + vérification bibliothèque.
         // Valeurs extraites puis emprunt relâché avant toute
         // E/S et tout appel interface (anti-réentrance).
-        let (clear_cache, days, verify_library, check_updates, update_folder, ignored_update) = {
+        let (clear_cache, days, verify_library, check_updates, update_folder, ignored_update, update_manifest_url, update_channel, update_public_key) = {
             let pr=prefs.borrow();
             (pref_bool(&pr,"utilities.clear_cache_on_start",false),
              pref_num(&pr,"utilities.keep_logs_days",7.0),
              pref_bool(&pr,"utilities.verify_library_on_start",true),
              pref_bool(&pr,"general.check_updates",true),
              pref_text(&pr,"general.update_folder"),
-             pref_text(&pr,"general.ignored_update_version"))
+             pref_text(&pr,"general.ignored_update_version"),
+             pref_text(&pr,"general.update_manifest_url"),
+             pref_choice(&pr,"general.update_channel"),
+             pref_text(&pr,"general.update_public_key"))
         };
         if clear_cache {
             // Renommer d'abord (instantané), supprimer sur
@@ -7143,16 +7867,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(snapshot)=snapshot { let _=snapshot.save_to(&history_path); }
             refresh_recents(&app,&history);
         }
-        // Vérification mise à jour au démarrage, réelle et
-        // locale : dossier de paquets surveillé seulement,
-        // copie installée seulement (une copie de
-        // développement ne peut pas s'appliquer le paquet,
-        // prévenir serait trompeur). Bandeau actionnable
-        // façon Sparkle (Installer / Plus tard / Ignorer
-        // cette version), jamais d'installation
-        // automatique ; dossier vide, rien de plus récent
+        // Vérification mise à jour au démarrage façon
+        // Sparkle : canal réseau signé s'il est configuré
+        // (hors thread, échecs silencieux), sinon dossier
+        // de paquets local surveillé. Copie installée
+        // seulement (une copie de développement ne peut
+        // pas s'appliquer le paquet, prévenir serait
+        // trompeur). Bandeau actionnable (Installer /
+        // Plus tard / Ignorer cette version), jamais
+        // d'installation automatique ; rien de plus récent
         // ou version ignorée = silence.
-        if check_updates && !update_folder.trim().is_empty() {
+        let network = network_config(
+            &update_manifest_url, update_channel, &update_public_key);
+        if check_updates && network_configured(&network) {
+            check_network_update(&app, network, ignored_update.clone(), false);
+        } else if check_updates && !update_folder.trim().is_empty() {
             let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_default();
             let installed = std::env::current_exe()
                 .map(|exe| pandia_neuf::update_trigger::is_installed_exe(
@@ -8289,10 +9018,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     pandia_neuf::state::MainMode::Video
                 };
             }
-            let (has_media, paused, speed, title, progress, pos_s, dur_s, volume, music) = {
+            let (has_media, paused, speed, title, progress, pos_s, dur_s, volume, muted, music) = {
                 let s = state.borrow();
                 (s.has_media, s.paused, s.speed, s.title.clone(), s.progress(),
-                 s.position_s, s.duration_s, s.volume,
+                 s.position_s, s.duration_s, s.volume, s.muted,
                  // Pochette/panda affichés : fichier audio ou
                  // carré musique sur un film (image masquée).
                  s.audio_only || music_active)
@@ -8615,6 +9344,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 pref_bool(&prefs_timer.borrow(),
                     "interface.show_remaining_time", false)).into());
             app.set_volume(volume as f32);
+            app.set_muted(muted);
             let win = app.window().size();
             let scale = app.window().scale_factor().max(0.1);
             let (w, h) = (win.width as f32 / scale, win.height as f32 / scale);
@@ -9623,7 +10353,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             use pandia_neuf::update_trigger::UpdateBannerAction;
             match pandia_neuf::update_trigger::parse_banner_action(&action) {
                 Some(UpdateBannerAction::Later) => {
-                    app.set_update_banner_version("".into());
+                    // Plus tard jette aussi le manifeste
+                    // réseau en attente : il ne restera pas
+                    // installable en douce, la prochaine
+                    // vérification le reproposera.
+                    let pending_version = lock_tolerant(&NETWORK_PENDING)
+                        .as_ref()
+                        .map(|(_, manifest)| manifest.version.to_string());
+                    if pending_version.as_deref() == Some(version.as_str()) {
+                        clear_network_pending(Some(&app));
+                    } else {
+                        app.set_update_banner_version("".into());
+                    }
                 }
                 Some(UpdateBannerAction::IgnoreVersion) => {
                     if pandia_neuf::install::Version::parse(&version).is_none() {
@@ -9643,7 +10384,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &Settings::data_dir().join("preferences.txt"),
                     ) {
                         Ok(()) => {
-                            app.set_update_banner_version("".into());
+                            // Ignorer jette le manifeste en
+                            // attente de cette version.
+                            let pending_version =
+                                lock_tolerant(&NETWORK_PENDING)
+                                    .as_ref()
+                                    .map(|(_, manifest)| {
+                                        manifest.version.to_string()
+                                    });
+                            if pending_version.as_deref()
+                                == Some(version.as_str())
+                            {
+                                clear_network_pending(Some(&app));
+                            } else {
+                                app.set_update_banner_version("".into());
+                            }
                             app.set_notice(format!(
                                 "Version {version} ignorée : elle ne sera plus proposée au démarrage. Une plus récente le sera."
                             ).into());
@@ -9656,12 +10411,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 Some(UpdateBannerAction::Install) => {
-                    let update_folder =
-                        pref_text(&prefs.borrow(), "general.update_folder");
-                    check_local_update(&app, &update_folder);
+                    let network_pending = lock_tolerant(&NETWORK_PENDING)
+                        .as_ref()
+                        .map(|(_, manifest)| manifest.version.to_string())
+                        == Some(version.clone());
+                    if network_pending {
+                        install_network_update(&app);
+                    } else {
+                        let update_folder =
+                            pref_text(&prefs.borrow(), "general.update_folder");
+                        check_local_update(&app, &update_folder);
+                    }
                 }
                 None => {}
             }
+        });
+    }
+    {
+        app.on_update_download_cancel(move || {
+            NETWORK_CANCEL.store(true, Ordering::Release);
         });
     }
     {
@@ -9810,9 +10578,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let player = player.clone();
+        let prefs = prefs.clone();
         app.on_set_volume(move |v| {
             if let Some(m) = player.borrow().as_ref() {
-                m.set_double("volume", (v as f64).clamp(0.0, 130.0));
+                // Borne = volume maximal réglé, comme
+                // l'échelle du curseur (plus de 130 en dur
+                // qui plafonnait un max réglé à 200).
+                m.set_double("volume",
+                    (v as f64).clamp(0.0, max_volume(&prefs)));
             }
         });
     }
@@ -10539,7 +11312,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 "Réinitialiser l'image".into(),
                                 String::new(), String::new()),
                         ],
-                        2 => vec![
+                        2 => {
+                            // Égaliseur 10 bandes façon IINA
+                            // (equalizer.rs) : préréglage
+                            // dérivé des gains persistés,
+                            // bandes au pas de 1 dB borné
+                            // ±12, réinitialisation à plat.
+                            // Indices : 4 préréglage, 5..14
+                            // bandes, 15 réinitialiser —
+                            // décodés par le même gestionnaire
+                            // pour clic, boutons −/+ et
+                            // Narrator (panel-step).
+                            use pandia_neuf::equalizer as eq;
+                            let gains = eq::sanitize_gains(
+                                prefs.borrow().equalizer_gains);
+                            let mut rows = vec![
                             panel_value(format!("Délai audio : {} s", q.audio_delay_secs()),
                                 "Délai audio", format!("{} secondes", q.audio_delay_secs()), 4),
                             panel_action("Délai audio +0,1 s".into(),
@@ -10550,7 +11337,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 String::new(), String::new()),
                             panel_value(format!("Volume : {} %", app.get_volume() as i32),
                                 "Volume", format!("{} %", app.get_volume() as i32), 4),
-                        ],
+                            panel_stepper(
+                                format!("Préréglage égaliseur : {}",
+                                    eq::preset_label(gains)),
+                                "Préréglage de l'égaliseur".into(),
+                                "22 préréglages façon IINA, boutons moins et plus pour parcourir, clic pour le suivant".into(),
+                                eq::preset_label(gains).into(),
+                                0.0, 0.0, 0.0),
+                            ];
+                            for (band, freq) in
+                                eq::EQ_FREQUENCIES_HZ.iter().enumerate()
+                            {
+                                rows.push(panel_stepper(
+                                    format!("Égaliseur {} Hz : {}",
+                                        eq::EQ_BAND_LABELS[band],
+                                        eq::format_gain(gains[band])),
+                                    format!("Égaliseur {freq} hertz"),
+                                    format!("Bande {freq} hertz, entre moins 12 et plus 12 décibels, pas de 1 décibel, clic pour augmenter"),
+                                    eq::format_gain(gains[band]),
+                                    gains[band],
+                                    eq::EQ_GAIN_MIN_DB,
+                                    eq::EQ_GAIN_MAX_DB));
+                            }
+                            rows.push(panel_action_enabled(
+                                "Réinitialiser l'égaliseur".into(),
+                                "Réinitialiser l'égaliseur à plat".into(),
+                                if eq::is_flat(gains) {
+                                    "Déjà plat".into()
+                                } else {
+                                    String::new()
+                                },
+                                !eq::is_flat(gains)));
+                            rows
+                        }
                         _ => vec![
                             panel_value(
                                 format!("Taille sous-titres : {} %", (q.sub_scale()*100.0) as i32),
@@ -11389,6 +12208,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ));
                     }
                 }
+                if is_update_setting(&field_id) {
+                    clear_network_pending(Some(&app));
+                }
                 if let Some(n) = notice { app.set_notice(n.into()); }
                 if let Some(v) = animations_ui {
                     app.set_animations_enabled(v);
@@ -11659,6 +12481,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let state_tool = state.clone();
         let always_on_top_tool = always_on_top.clone();
         let aspect_lock_tool = aspect_lock.clone();
+        let player_tool = player.clone();
         app.on_tool_clicked(move |name| {
             let Some(app) = weak.upgrade() else { return };
             match name.as_str() {
@@ -11680,14 +12503,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 "quick" => toggle_panel(&app, 2, 1),
-                // Mini/PiP (music_mode.rs) : depuis la musique,
-                // suspension 300×200 au même endroit et retour
-                // au carré exact ; depuis un film, retour
-                // exact taille et position, premier plan rendu
-                // au réglage utilisateur.
+                // Mini (music_mode.rs, pas un vrai PiP séparé :
+                // un seul contexte libmpv) : depuis la musique,
+                // suspension au même endroit et retour au carré
+                // exact ; depuis un film, hauteur selon son
+                // rapport lu au geste, retour exact taille et
+                // position, premier plan rendu au réglage.
                 "pip" => {
                     let ctx = window_context(&app);
-                    let transition = music_tool.borrow_mut().toggle_mini(&ctx);
+                    let aspect = if state_tool.borrow().audio_only {
+                        None
+                    } else {
+                        display_dims(&player_tool)
+                            .map(|(w, h)| w as f32 / h as f32)
+                    };
+                    let transition = music_tool
+                        .borrow_mut()
+                        .toggle_mini_aspect(&ctx, aspect);
                     apply_music_transition(
                         &app, &music_tool, transition,
                         always_on_top_tool.get(), &aspect_lock_tool);
@@ -13812,9 +14644,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 5=>{ { let v=q.saturation()+10; q.set_saturation(v); }; } 6=>{ { let v=q.gamma()+10; q.set_gamma(v); }; }
                                 7=>{ { let v=q.hue()+10; q.set_hue(v); }; } _=>{ q.reset_adjustments(); } }
                             let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } }
-                (2, 2) => { let mut q=quick.borrow_mut();
+                (2, 2) => {
+                            // Égaliseur (4 préréglage, 5..14
+                            // bandes, 15 réinitialiser) : clic
+                            // = pas +1, même chemin que les
+                            // boutons −/+ et Narrator.
+                            if let Some((gains, notice)) =
+                                equalizer_panel_action(&prefs, idx, 1)
+                            {
+                                apply_equalizer_gains(
+                                    &app, &prefs, &player_apply,
+                                    state_panel.borrow().has_media,
+                                    gains, notice);
+                            } else {
+                            let mut q=quick.borrow_mut();
                             match idx { 1=>{ { let v=q.audio_delay_secs()+0.1; q.set_audio_delay_secs(v); }; } 2=>{ { let v=q.audio_delay_secs()-0.1; q.set_audio_delay_secs(v); }; } _=>{} }
-                            let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } }
+                            let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } } }
                 (2, _) => { let mut q=quick.borrow_mut();
                             // Position (7 monter, 8 descendre,
                             // 9 bas) : même préférence que
@@ -13898,6 +14743,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 _ => {}
             }
             refresh();
+        });
+    }
+    {
+        // Pas à pas −/+ du panneau (boutons visibles et
+        // incrément/décrément Narrator) : égaliseur du
+        // panneau rapide Audio seul pour l'instant, même
+        // décodage et même application que le clic de
+        // ligne. Callback périmé d'un panneau fermé ou
+        // d'un autre onglet : rien.
+        let weak = app.as_weak();
+        let refresh = refresh_panel.clone();
+        let prefs = prefs.clone();
+        let player = player.clone();
+        let state_step = state.clone();
+        app.on_panel_step(move |panel, i, delta| {
+            let Some(app) = weak.upgrade() else { return };
+            if panel != 2 || app.get_settings_tab() != 2 {
+                return;
+            }
+            if !dual_panels(&app).is_open(panel) { return; }
+            let idx = i.max(0) as usize;
+            if let Some((gains, notice)) =
+                equalizer_panel_action(&prefs, idx, delta.signum())
+            {
+                apply_equalizer_gains(
+                    &app, &prefs, &player,
+                    state_step.borrow().has_media,
+                    gains, notice);
+                refresh();
+            }
         });
     }
     {
@@ -14043,6 +14918,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             { let mut pr=prefs.borrow_mut(); if let Some(f)=pr.field_mut(&id) { f.set_text(text.to_string()); } }
             save_prefs(&prefs);
+            if is_update_setting(&id) {
+                if let Some(app)=weak.upgrade() { clear_network_pending(Some(&app)); }
+            }
             if id=="utilities.export_folder" && !text.trim().is_empty() {
                 let dir=std::path::PathBuf::from(text.trim());
                 let _=std::fs::create_dir_all(&dir);
@@ -15199,11 +16077,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "pandia.a_propos" => open_about_window(
                         pandia_neuf::about::AboutSection::About),
                     "pandia.mises_a_jour" => {
-                        // Dossier surveillé extrait puis
-                        // emprunt relâché avant dialogues.
-                        let update_folder =
-                            pref_text(&prefs.borrow(), "general.update_folder");
-                        check_local_update(&app, &update_folder);
+                        // Canal réseau signé s'il est
+                        // configuré, sinon dossier surveillé
+                        // puis choix manuel local. Valeurs
+                        // extraites, emprunt relâché avant
+                        // dialogues et réseau.
+                        let (update_folder, manifest_url, channel, public_key, ignored) = {
+                            let pr = prefs.borrow();
+                            (
+                                pref_text(&pr, "general.update_folder"),
+                                pref_text(&pr, "general.update_manifest_url"),
+                                pref_choice(&pr, "general.update_channel"),
+                                pref_text(&pr, "general.update_public_key"),
+                                pref_text(&pr, "general.ignored_update_version"),
+                            )
+                        };
+                        let network =
+                            network_config(&manifest_url, channel, &public_key);
+                        if network_configured(&network) {
+                            check_network_update(&app, network, ignored, true);
+                        } else {
+                            check_local_update(&app, &update_folder);
+                        }
                     }
                     "pandia.preferences" => {
                         open_settings_window(0);
@@ -19864,7 +20759,7 @@ mod tests {
         for requis in [
             ".toggle_manual(has_media, audio, &ctx)",
             ".on_media(audio, had_media, &ctx)",
-            ".toggle_mini(&ctx)",
+            ".toggle_mini_aspect(&ctx, aspect)",
             "fn apply_music_transition(",
             "fn collect_music_info(",
             "metadata/by-key/{name}",

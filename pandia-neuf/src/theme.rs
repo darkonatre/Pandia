@@ -528,12 +528,13 @@ mod tests {
         // Régression vécue chez Redouane 18 déc. : ../assets/panda.png
         // existait en local Muse, jamais poussé, compilation cassée
         // chez lui. Le panda détouré vit dans rust/assets du dépôt.
-        // Dix usages : accueil, audio/musique, inspecteur,
+        // Onze usages : accueil, audio/musique, inspecteur,
         // fenêtre À propos, titre du menu contextuel, fenêtre
         // historique, barre de titre fine, fenêtre Réglages,
-        // fenêtre Journal, bandeau mise à jour — même image.
+        // fenêtre Journal, bandeau mise à jour, progression
+        // de téléchargement réseau — même image.
         assert!(!UI.contains("../assets/panda.png"));
-        assert_eq!(UI.matches("../../rust/assets/panda_transparent.png").count(), 10);
+        assert_eq!(UI.matches("../../rust/assets/panda_transparent.png").count(), 11);
     }
 
     #[test]
@@ -698,10 +699,10 @@ mod tests {
             "x: root.osc-docked ? 12px * root.k",
             ": root.music-mode ? (parent.width - 120px * root.k) / 2",
             ": (parent.width - 108px * root.k) / 2;",
-            "x: root.osc-docked ? 140px * root.k : 12px * root.k;",
-            "x: root.osc-docked ? (root.osc-labels-shown ? 194px : 140px) * root.k : 66px * root.k;",
-            "width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - 132px * root.k;",
-            "x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - 58px * root.k;",
+            "x: root.osc-docked ? 140px * root.k : 8px * root.k;",
+            "x: root.osc-docked ? (root.osc-labels-shown ? 194px : 140px) * root.k : root.music-mode ? 44px * root.k : 58px * root.k;",
+            "width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : root.music-mode ? parent.width - 88px * root.k : parent.width - 116px * root.k;",
+            "x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : root.music-mode ? parent.width - 40px * root.k : parent.width - 54px * root.k;",
             "x: root.music-mode ? 8px * root.k : root.osc-docked ? parent.width - 120px * root.k - root.osc-tools-cluster-w : 12px * root.k;",
             "x: parent.width - (12px + 24px * root.osc-tool-count) * root.k;",
             "opacity: root.osc-volume-shown ? 1 : 0;",

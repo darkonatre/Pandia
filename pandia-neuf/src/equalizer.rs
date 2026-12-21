@@ -1,0 +1,475 @@
+//! Égaliseur audio 10 bandes façon IINA (cahier
+//! `docs/design-iina/fenetres-ecrans.md` §5 Audio :
+//! « égaliseur 10 bandes ±12 dB, préréglages »).
+//!
+//! Valeurs relevées dans le code public d'IINA
+//! (`SidebarAudioPane.swift`, `PlayerCore.setAudioEq`,
+//! `Equalizations.swift`, lus le 21 déc. 2026) et réécrites
+//! en Rust, jamais collées : fréquences centrales
+//! 32/64/125/250/500/1k/2k/4k/8k/16k Hz, curseurs
+//! −12…+12 dB, filtre peaking FFmpeg `equalizer` par bande
+//! (`t=h`, largeur = fréquence / 1,224744871, soit une
+//! octave entre bandes voisines), 22 préréglages aux gains
+//! exacts d'IINA. IINA passe par un graphe `lavfi=[…]` ;
+//! Pandia émet les mêmes filtres `equalizer` directement
+//! dans la chaîne `af` de mpv (forme documentée par mpv),
+//! pour que la chaîne reste enregistrable comme filtre
+//! audio enregistré : `saved_filters.rs` refuse `lavfi`
+//! entier, qui peut embarquer un chargement de fichier.
+//!
+//! Aucun préampli anti-écrêtage, comme IINA : les
+//! préréglages positifs peuvent écrêter sur des crêtes
+//! fortes, choix assumé et documenté ici.
+//!
+//! Modèle pur, sans effet de bord : les gains vivent dans
+//! `Preferences` (panels.rs, ligne `audio.equalizer_gains`
+//! du fichier de préférences), le panneau rapide Audio les
+//! règle par pas de 1 dB, et la chaîne gérée
+//! égaliseur + normalisation reste unique
+//! ([`managed_audio_chain`]).
+
+/// Fréquences centrales des 10 bandes, en Hz (IINA).
+pub const EQ_FREQUENCIES_HZ: [u32; 10] =
+    [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+
+/// Étiquettes courtes des bandes, comme sous les curseurs
+/// d'IINA (`1k` plutôt que `1000`).
+pub const EQ_BAND_LABELS: [&str; 10] =
+    ["32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
+
+/// Bornes des curseurs IINA, en dB.
+pub const EQ_GAIN_MIN_DB: f64 = -12.0;
+pub const EQ_GAIN_MAX_DB: f64 = 12.0;
+/// Pas du panneau rapide (boutons −/+, Narrator) : 1 dB.
+/// Les préréglages portent des gains fractionnaires exacts ;
+/// un pas les décale d'1 dB sans les arrondir.
+pub const EQ_STEP_DB: f64 = 1.0;
+
+/// Diviseur de largeur relevé chez IINA : largeur en Hz =
+/// fréquence / 1,224744871 (≈ √1,5, bande d'une octave).
+const EQ_WIDTH_DIVISOR: f64 = 1.224744871;
+
+/// Gains de migration de l'ancien interrupteur
+/// `audio.equalizer_enabled` (courbe fixe `superequalizer`
+/// 18 bandes [3,3,2,2,1,0,0,0,0,0,0,0,1,1,2,2,3,3]).
+/// Chaque bande 10-bandes prend le gain de la bande
+/// 18-bandes couvrant sa fréquence centrale (plages
+/// Shibatch : 0–65, 65–93, 93–131, 131–185, 185–262,
+/// 262–370, 370–523, 523–740, 740–1047, 1047–1480,
+/// 1480–2093, 2093–2960, 2960–4186, 4186–5920,
+/// 5920–8372, 8372–11840, 11840–16744, 16744–22000 Hz).
+/// La courbe entendue est donc proche, pas identique :
+/// filtre peaking par bande au lieu du FIR 18 bandes.
+pub const EQ_LEGACY_GAINS_DB: [f64; 10] =
+    [3.0, 3.0, 2.0, 1.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0];
+
+/// Un préréglage nommé : identifiant stable, libellé
+/// français affiché, gains exacts relevés chez IINA.
+pub struct EqPreset {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub gains: [f64; 10],
+}
+
+/// Les 22 préréglages d'IINA, dans son ordre (Plat en
+/// tête). Gains en dB, bornés ±12 par construction.
+pub const EQ_PRESETS: &[EqPreset] = &[
+    EqPreset { id: "flat", label: "Plat",
+        gains: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
+    EqPreset { id: "acoustic", label: "Acoustique",
+        gains: [5.0, 4.9, 3.95, 1.05, 2.15, 1.75, 3.5, 4.1, 3.55, 2.15] },
+    EqPreset { id: "classical", label: "Classique",
+        gains: [4.75, 3.75, 3.0, 2.5, -1.5, -1.5, 0.0, 2.25, 3.25, 3.75] },
+    EqPreset { id: "dance", label: "Danse",
+        gains: [3.57, 6.55, 4.99, 0.0, 1.92, 3.65, 5.15, 4.54, 3.59, 0.0] },
+    EqPreset { id: "deep", label: "Profond",
+        gains: [4.95, 3.55, 1.75, 1.0, 2.85, 2.5, 1.45, -2.15, -3.55, -4.6] },
+    EqPreset { id: "electronic", label: "Électronique",
+        gains: [4.25, 3.8, 1.2, 0.0, -2.15, 2.25, 0.85, 1.25, 3.95, 4.8] },
+    EqPreset { id: "hip_hop", label: "Hip-hop",
+        gains: [5.0, 4.25, 1.5, 3.0, -1.0, -1.0, 1.5, -0.5, 2.0, 3.0] },
+    EqPreset { id: "increase_bass", label: "Basses renforcées",
+        gains: [5.5, 4.25, 3.5, 2.5, 1.25, 0.0, 0.0, 0.0, 0.0, 0.0] },
+    EqPreset { id: "increase_treble", label: "Aigus renforcés",
+        gains: [0.0, 0.0, 0.0, 0.0, 0.0, 1.25, 2.5, 3.5, 4.25, 5.5] },
+    EqPreset { id: "increase_vocal", label: "Voix renforcée",
+        gains: [-1.5, -3.0, -3.0, 1.5, 3.75, 3.75, 3.0, 1.5, 0.0, -1.5] },
+    EqPreset { id: "jazz", label: "Jazz",
+        gains: [4.0, 3.0, 1.5, 2.25, -1.5, -1.5, 0.0, 1.5, 3.0, 3.75] },
+    EqPreset { id: "latin", label: "Latin",
+        gains: [4.5, 3.0, 0.0, 0.0, -1.5, -1.5, -1.5, 0.0, 3.0, 4.5] },
+    // Clé IINA « loundness » (sic) ; libellé affiché corrigé.
+    EqPreset { id: "loudness", label: "Loudness",
+        gains: [6.0, 4.0, 0.0, 0.0, -2.0, 0.0, -1.0, -5.0, 5.0, 1.0] },
+    EqPreset { id: "lounge", label: "Lounge",
+        gains: [-3.0, -1.5, -0.5, 1.5, 4.0, 2.5, 0.0, -1.5, 2.0, 1.0] },
+    EqPreset { id: "piano", label: "Piano",
+        gains: [3.0, 2.0, 0.0, 2.5, 3.0, 1.5, 3.5, 4.5, 3.0, 3.5] },
+    EqPreset { id: "pop", label: "Pop",
+        gains: [-1.5, -1.0, 0.0, 2.0, 4.0, 4.0, 2.0, 0.0, -1.0, -1.5] },
+    EqPreset { id: "rnb", label: "R&B",
+        gains: [2.62, 6.92, 5.65, 1.33, -2.19, -1.5, 2.32, 2.65, 3.0, 3.75] },
+    EqPreset { id: "reduce_bass", label: "Basses réduites",
+        gains: [-5.5, -4.25, -3.5, -2.5, -1.25, 0.0, 0.0, 0.0, 0.0, 0.0] },
+    EqPreset { id: "reduce_treble", label: "Aigus réduits",
+        gains: [0.0, 0.0, 0.0, 0.0, 0.0, -1.25, -2.5, -3.5, -4.25, -5.5] },
+    EqPreset { id: "rock", label: "Rock",
+        gains: [5.0, 4.0, 3.0, 1.5, -0.5, -1.0, 0.5, 2.5, 3.5, 4.5] },
+    EqPreset { id: "small_speaker", label: "Petit haut-parleur",
+        gains: [5.5, 4.25, 3.5, 2.5, 1.25, 0.0, -1.25, -2.5, -3.5, -4.25] },
+    EqPreset { id: "spoken_word", label: "Parole",
+        gains: [-3.46, -0.47, 0.0, 0.69, 3.46, 4.61, 4.84, 4.28, 2.54, 0.0] },
+];
+
+/// Libellé affiché quand les gains ne correspondent à
+/// aucun préréglage (bande réglée à la main, migration) :
+/// le « Custom » du menu IINA.
+pub const EQ_CUSTOM_LABEL: &str = "Personnalisé";
+
+/// Gain assaini : borné ±12 dB, non fini (NaN, infini,
+/// mutation directe corrompue) ramené à 0, jamais une
+/// valeur que mpv/FFmpeg refuserait.
+pub fn sanitize_gain(gain: f64) -> f64 {
+    if gain.is_finite() {
+        gain.clamp(EQ_GAIN_MIN_DB, EQ_GAIN_MAX_DB)
+    } else {
+        0.0
+    }
+}
+
+/// Les 10 gains assainis un par un.
+pub fn sanitize_gains(gains: [f64; 10]) -> [f64; 10] {
+    gains.map(sanitize_gain)
+}
+
+/// `true` si tous les gains assainis sont nuls : aucun
+/// filtre émis (un peaking à 0 dB est transparent, autant
+/// ne pas payer son calcul ni salir la chaîne).
+pub fn is_flat(gains: [f64; 10]) -> bool {
+    sanitize_gains(gains).iter().all(|g| *g == 0.0)
+}
+
+/// Index du préréglage dont les gains correspondent
+/// exactement (à l'arrondi de persistance près), `None`
+/// pour un réglage personnalisé. Le nom affiché est donc
+/// toujours dérivé des gains réels, jamais stocké à part :
+/// régler une bande à la main fait passer en
+/// « Personnalisé » tout seul, comme chez IINA.
+pub fn preset_index(gains: [f64; 10]) -> Option<usize> {
+    let gains = sanitize_gains(gains);
+    EQ_PRESETS.iter().position(|preset| {
+        preset
+            .gains
+            .iter()
+            .zip(gains.iter())
+            .all(|(want, got)| (want - got).abs() < 0.005)
+    })
+}
+
+/// Nom affiché du réglage courant : préréglage exact ou
+/// « Personnalisé ».
+pub fn preset_label(gains: [f64; 10]) -> &'static str {
+    preset_index(gains)
+        .map(|index| EQ_PRESETS[index].label)
+        .unwrap_or(EQ_CUSTOM_LABEL)
+}
+
+/// Préréglage suivant (`delta` positif) ou précédent
+/// (négatif), en bouclant aux extrémités comme le menu
+/// déroulant IINA parcouru au pas à pas. Depuis un
+/// réglage personnalisé, avancer repart de Plat (tête de
+/// liste IINA), reculer du dernier préréglage.
+pub fn cycle_preset(gains: [f64; 10], delta: i32) -> [f64; 10] {
+    let count = EQ_PRESETS.len() as i32;
+    let index = match preset_index(gains) {
+        Some(current) => (current as i32 + delta.signum()).rem_euclid(count),
+        None if delta >= 0 => 0,
+        None => count - 1,
+    };
+    EQ_PRESETS[index as usize].gains
+}
+
+/// Décale une bande de `steps` pas d'1 dB, borné ±12
+/// sans rebouclage (au bord, le pas est sans effet, la
+/// ligne l'annonce). Renvoie le nouveau gain assaini,
+/// `None` si la bande n'existe pas.
+pub fn step_band(gains: &mut [f64; 10], band: usize, steps: i32) -> Option<f64> {
+    let slot = gains.get_mut(band)?;
+    *slot = sanitize_gain(sanitize_gain(*slot) + steps as f64 * EQ_STEP_DB);
+    Some(*slot)
+}
+
+/// Nombre pour mpv : pas de zéros inutiles, pas de « -0 »,
+/// point décimal (syntaxe filtre), 3 décimales au plus.
+fn fmt_filter_number(value: f64) -> String {
+    if value == 0.0 {
+        return "0".to_string();
+    }
+    let mut s = format!("{value:.3}");
+    while s.ends_with('0') {
+        s.pop();
+    }
+    if s.ends_with('.') {
+        s.pop();
+    }
+    if s == "-0" {
+        "0".to_string()
+    } else {
+        s
+    }
+}
+
+/// Segment `af` de l'égaliseur seul : 10 filtres peaking
+/// FFmpeg `equalizer`, le premier étiqueté `@pandia-eq`
+/// (reconnu par `saved_filters::contains_managed_audio`
+/// pour annoncer le remplacement). Plat = chaîne vide.
+pub fn equalizer_filter_chain(gains: [f64; 10]) -> String {
+    let gains = sanitize_gains(gains);
+    if gains.iter().all(|g| *g == 0.0) {
+        return String::new();
+    }
+    EQ_FREQUENCIES_HZ
+        .iter()
+        .zip(gains.iter())
+        .enumerate()
+        .map(|(i, (freq, gain))| {
+            let label = if i == 0 { "@pandia-eq:" } else { "" };
+            format!(
+                "{label}equalizer=f={freq}:t=h:width={}:g={}",
+                fmt_filter_number(*freq as f64 / EQ_WIDTH_DIVISOR),
+                fmt_filter_number(*gain),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Chaîne `af` gérée complète, en une seule propriété
+/// (émettre deux `af` s'écraserait l'une l'autre) :
+/// égaliseur d'abord (mise en forme), normalisation
+/// `dynaudnorm` ensuite (niveau final), comme avant.
+/// Ni l'un ni l'autre : chaîne vide, qui efface les
+/// filtres gérés.
+pub fn managed_audio_chain(normalize: bool, gains: [f64; 10]) -> String {
+    let mut filters: Vec<String> = Vec::new();
+    let eq = equalizer_filter_chain(gains);
+    if !eq.is_empty() {
+        filters.push(eq);
+    }
+    if normalize {
+        filters.push("@pandia-normalize:dynaudnorm".to_string());
+    }
+    filters.join(",")
+}
+
+/// Gain affiché en français : « +3 dB », « −2,5 dB »,
+/// « 0 dB » (virgule décimale, vrai signe moins).
+pub fn format_gain(gain: f64) -> String {
+    let gain = sanitize_gain(gain);
+    if gain == 0.0 {
+        return "0 dB".to_string();
+    }
+    let mut number = format!("{:.2}", gain.abs());
+    while number.ends_with('0') {
+        number.pop();
+    }
+    if number.ends_with('.') {
+        number.pop();
+    }
+    let number = number.replace('.', ",");
+    if gain > 0.0 {
+        format!("+{number} dB")
+    } else {
+        format!("−{number} dB")
+    }
+}
+
+/// Sérialisation persistée : 10 gains séparés par des
+/// virgules, point décimal, sans zéros inutiles.
+pub fn serialize_gains(gains: [f64; 10]) -> String {
+    sanitize_gains(gains)
+        .iter()
+        .map(|g| fmt_filter_number(*g))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Relecture persistée défensive : exactement 10 nombres
+/// finis séparés par des virgules, chacun borné ±12.
+/// Tout le reste (compte faux, texte, NaN, infini) refuse
+/// la ligne entière plutôt que d'appliquer une courbe
+/// à moitié devinée.
+pub fn parse_gains(text: &str) -> Option<[f64; 10]> {
+    let parts: Vec<&str> = text.trim().split(',').collect();
+    if parts.len() != 10 {
+        return None;
+    }
+    let mut gains = [0.0; 10];
+    for (slot, part) in gains.iter_mut().zip(parts.iter()) {
+        let value: f64 = part.trim().parse().ok()?;
+        if !value.is_finite() {
+            return None;
+        }
+        *slot = sanitize_gain(value);
+    }
+    Some(gains)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frequences_et_bornes_iina() {
+        assert_eq!(
+            EQ_FREQUENCIES_HZ,
+            [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+        );
+        assert_eq!(EQ_BAND_LABELS[5], "1k");
+        assert_eq!(EQ_BAND_LABELS[9], "16k");
+        assert_eq!((EQ_GAIN_MIN_DB, EQ_GAIN_MAX_DB), (-12.0, 12.0));
+    }
+
+    #[test]
+    fn prereglages_iina_complets_et_bornes() {
+        assert_eq!(EQ_PRESETS.len(), 22);
+        assert_eq!(EQ_PRESETS[0].label, "Plat");
+        assert!(is_flat(EQ_PRESETS[0].gains));
+        let mut ids: Vec<&str> = EQ_PRESETS.iter().map(|p| p.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 22, "identifiants en double");
+        for preset in EQ_PRESETS {
+            for gain in preset.gains {
+                assert!(
+                    gain.is_finite()
+                        && (EQ_GAIN_MIN_DB..=EQ_GAIN_MAX_DB).contains(&gain),
+                    "{} : gain {gain} hors bornes",
+                    preset.id
+                );
+            }
+            // Chaque préréglage se reconnaît lui-même.
+            assert_eq!(
+                preset_label(preset.gains),
+                preset.label,
+                "{} non reconnu",
+                preset.id
+            );
+        }
+        // Gains exacts relevés, témoins par famille.
+        assert_eq!(EQ_PRESETS[1].gains[2], 3.95, "acoustique 125 Hz");
+        assert_eq!(EQ_PRESETS[16].gains[1], 6.92, "R&B 64 Hz");
+        assert_eq!(EQ_PRESETS[21].gains[6], 4.84, "parole 2 kHz");
+    }
+
+    #[test]
+    fn cycle_prereglages_boucle_et_personnalise() {
+        let flat = EQ_PRESETS[0].gains;
+        assert_eq!(preset_label(cycle_preset(flat, 1)), "Acoustique");
+        assert_eq!(preset_label(cycle_preset(flat, -1)), "Parole");
+        let parole = EQ_PRESETS[21].gains;
+        assert_eq!(preset_label(cycle_preset(parole, 1)), "Plat");
+        // Personnalisé : avancer repart de Plat, reculer du dernier.
+        let custom = EQ_LEGACY_GAINS_DB;
+        assert_eq!(preset_label(custom), EQ_CUSTOM_LABEL);
+        assert_eq!(preset_label(cycle_preset(custom, 1)), "Plat");
+        assert_eq!(preset_label(cycle_preset(custom, -1)), "Parole");
+    }
+
+    #[test]
+    fn pas_bande_borne_sans_rebouclage() {
+        let mut gains = [0.0; 10];
+        assert_eq!(step_band(&mut gains, 0, 1), Some(1.0));
+        assert_eq!(step_band(&mut gains, 0, -3), Some(-2.0));
+        assert_eq!(step_band(&mut gains, 0, 99), Some(12.0));
+        assert_eq!(step_band(&mut gains, 0, 1), Some(12.0), "bord sans effet");
+        assert_eq!(step_band(&mut gains, 0, -99), Some(-12.0));
+        assert_eq!(step_band(&mut gains, 10, 1), None);
+        // Fraction de préréglage préservée par le pas.
+        let mut preset = EQ_PRESETS[1].gains;
+        assert_eq!(step_band(&mut preset, 2, 1), Some(4.95));
+        assert_eq!(preset_label(preset), EQ_CUSTOM_LABEL);
+        // Valeur corrompue assainie avant le pas.
+        let mut corrupt = [f64::NAN; 10];
+        assert_eq!(step_band(&mut corrupt, 3, 1), Some(1.0));
+    }
+
+    #[test]
+    fn chaine_filtre_exacte_et_plat_vide() {
+        assert_eq!(equalizer_filter_chain([0.0; 10]), "");
+        assert_eq!(managed_audio_chain(false, [0.0; 10]), "");
+        assert_eq!(
+            managed_audio_chain(true, [0.0; 10]),
+            "@pandia-normalize:dynaudnorm"
+        );
+        let mut gains = [0.0; 10];
+        gains[0] = 3.0;
+        gains[9] = -2.5;
+        let chain = managed_audio_chain(true, gains);
+        // 10 filtres equalizer, premier étiqueté, largeurs
+        // f/1,224744871, normalisation en dernier.
+        assert_eq!(chain.matches("equalizer=f=").count(), 10, "{chain}");
+        assert!(
+            chain.starts_with("@pandia-eq:equalizer=f=32:t=h:width=26.128:g=3,"),
+            "{chain}"
+        );
+        assert!(chain.contains("equalizer=f=1000:t=h:width=816.497:g=0"), "{chain}");
+        assert!(
+            chain.ends_with(
+                "equalizer=f=16000:t=h:width=13063.945:g=-2.5,\
+                 @pandia-normalize:dynaudnorm"
+            ),
+            "{chain}"
+        );
+        assert!(!chain.contains("lavfi"), "chaîne enregistrable : {chain}");
+        assert!(!chain.contains("superequalizer"), "ancien filtre : {chain}");
+        // Gains corrompus/hors bornes assainis dans la chaîne.
+        let mut corrupt = [0.0; 10];
+        corrupt[4] = 99.0;
+        corrupt[5] = f64::INFINITY;
+        let chain = equalizer_filter_chain(corrupt);
+        assert!(chain.contains("f=500:t=h:width=408.248:g=12"), "{chain}");
+        assert!(chain.contains("f=1000:t=h:width=816.497:g=0"), "{chain}");
+    }
+
+    #[test]
+    fn persistance_aller_retour_et_refus() {
+        for preset in EQ_PRESETS {
+            let text = serialize_gains(preset.gains);
+            assert_eq!(parse_gains(&text), Some(preset.gains), "{}", preset.id);
+        }
+        assert_eq!(serialize_gains([0.0; 10]), "0,0,0,0,0,0,0,0,0,0");
+        assert_eq!(
+            parse_gains("3,3,2,1,0,0,0,1,2,3"),
+            Some(EQ_LEGACY_GAINS_DB)
+        );
+        // Bornes assainies, espaces tolérés.
+        assert_eq!(
+            parse_gains(" 99 ,-99,0,0,0,0,0,0,0,0 "),
+            Some([12.0, -12.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        );
+        // Refus entiers : compte faux, texte, NaN, infini, vide.
+        for bad in [
+            "",
+            "1,2,3",
+            "1,2,3,4,5,6,7,8,9,10,11",
+            "a,0,0,0,0,0,0,0,0,0",
+            "NaN,0,0,0,0,0,0,0,0,0",
+            "inf,0,0,0,0,0,0,0,0,0",
+            "1;2;3;4;5;6;7;8;9;10",
+        ] {
+            assert_eq!(parse_gains(bad), None, "{bad:?} accepté");
+        }
+    }
+
+    #[test]
+    fn affichage_gains_francais() {
+        assert_eq!(format_gain(0.0), "0 dB");
+        assert_eq!(format_gain(-0.0), "0 dB");
+        assert_eq!(format_gain(3.0), "+3 dB");
+        assert_eq!(format_gain(-2.5), "−2,5 dB");
+        assert_eq!(format_gain(3.95), "+3,95 dB");
+        assert_eq!(format_gain(99.0), "+12 dB");
+        assert_eq!(format_gain(f64::NAN), "0 dB");
+    }
+}

@@ -73,6 +73,7 @@ pub fn content(lang_en: bool) -> AboutContent {
                 .into(),
             notes_title: format!("Release notes — {} (in progress)", version()),
             notes: vec![
+                "Signed network update channel (disabled until distribution configures it).".into(),
                 "Package release notes in the update banner and confirmation.".into(),
                 "Actionable update banner at startup: Install, Later or Skip this version.".into(),
                 "Home recents: keyboard selection, resume progress and hover removal.".into(),
@@ -99,6 +100,7 @@ pub fn content(lang_en: bool) -> AboutContent {
                 .into(),
             notes_title: format!("Notes de version — {} (en construction)", version()),
             notes: vec![
+                "Canal de mise à jour réseau signé (désactivé tant que la distribution ne le configure pas).".into(),
                 "Notes de version du paquet dans le bandeau de mise à jour et la confirmation.".into(),
                 "Bandeau de mise à jour actionnable au démarrage : Installer, Plus tard ou Ignorer cette version.".into(),
                 "Récents de l’accueil : sélection clavier, progression de reprise et retrait au survol.".into(),
@@ -338,8 +340,8 @@ mod tests {
             let mut vues = std::collections::HashSet::new();
             assert!(c.notes.iter().all(|n| vues.insert(n.clone())));
         }
-        assert!(content(false).notes[0].contains("Notes de version du paquet"));
-        assert!(content(true).notes[0].contains("release notes"));
+        assert!(content(false).notes[0].contains("Canal de mise à jour réseau signé"));
+        assert!(content(true).notes[0].contains("Signed network update channel"));
         assert!(content(false).notes_title.contains("en construction"));
         assert!(content(true).notes_title.contains("in progress"));
         assert_ne!(content(false).notes, content(true).notes);

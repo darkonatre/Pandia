@@ -1336,8 +1336,10 @@ fn menu_video(ctx: &MenuContext, media: bool) -> Menu {
             MenuItem::new("video.taille_diminuer", "Diminuer la taille")
                 .enabled(media && !ctx.music_mode && !ctx.mini),
             MenuItem::separator("video.sep.4"),
-            // PiP = mini suspendu depuis la musique aussi :
-            // toujours activable en lecture, coché en mini.
+            // Entrée PiP façon IINA, réalisée en mini même
+            // fenêtre premier plan (un seul contexte libmpv,
+            // voir music_mode::toggle_mini) : toujours
+            // activable en lecture, cochée en mini.
             MenuItem::new("video.pip", "Activer le mode Incrustation (PiP)")
                 .enabled(media)
                 .checked(ctx.pip || ctx.mini),

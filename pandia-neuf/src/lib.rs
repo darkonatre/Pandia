@@ -14,6 +14,7 @@ pub mod default_apps;
 pub mod diagnostic;
 pub mod delogo;
 pub mod audio_devices;
+pub mod equalizer;
 pub mod events;
 pub mod fullscreen_status;
 pub mod history;
@@ -50,6 +51,7 @@ pub mod taskbar;
 pub mod theme;
 pub mod tracks;
 pub mod trash;
+pub mod update_network;
 pub mod update_trigger;
 
 pub fn fmt_time(seconds: f64) -> String {

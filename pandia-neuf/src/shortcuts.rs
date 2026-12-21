@@ -375,6 +375,9 @@ pub fn resolve(event: &KeyEvent, custom: &CustomShortcuts) -> Option<&'static st
         Key::Char(',') => "settings",
         Key::Char('l') => "playlist",
         Key::Char('s') => "screenshot",
+        // r/R façon mpv/IINA : monter/descendre les
+        // sous-titres (Maj distingue, comme mpv).
+        Key::Char('r') => if event.shift { "sub-pos-down" } else { "sub-pos-up" },
         _ => return None,
     })
 }
@@ -411,6 +414,10 @@ mod tests {
         assert_eq!(resolve(&ev("PageUp"), &c), Some("chapter-prev"));
         assert_eq!(resolve(&ev("m"), &c), Some("mute"));
         assert_eq!(resolve(&ev("s"), &c), Some("screenshot"));
+        assert_eq!(resolve(&ev("r"), &c), Some("sub-pos-up"));
+        let mut e = ev("R");
+        e.shift = true;
+        assert_eq!(resolve(&e, &c), Some("sub-pos-down"));
     }
 
     #[test]

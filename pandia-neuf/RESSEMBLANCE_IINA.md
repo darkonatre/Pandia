@@ -1688,3 +1688,23 @@ lecture :
   79,5, total ≈ 84,9, annoncé **≈ 84 %**. Distribuable
   suivi séparément : environ 74 %, inchangé (canal
   réseau, signature, licence produit restent).
+- 21 déc. 2026, aimant vertical prouvé à l'écran de
+  Redouane (validation vers 01 h 15 : filet bleu
+  horizontal et barre collée) : confirmation du morceau
+  déjà compté à moitié, grille non regonflée au-delà,
+  **≈ 84 %** inchangé. Distribuable environ 74 %.
+- 21 déc. 2026, position verticale des sous-titres
+  primaire et secondaire en local (panneau rapide
+  valeur/monter/descendre/réinitialiser grisés aux
+  bornes, Réglages persistés, clavier r/R pas fin,
+  `sub-pos`/`secondary-sub-pos` bornés sans
+  rebouclage ; limite nommée « position absente du
+  panneau rapide Sous-titres » fermée, curseur
+  glissant et preuve écran restent) : **≈ 84 %**,
+  arrondi prudent inchangé. Recalcul sans gonfler :
+  gain plein estimé sidebars/réglages +0,5 et
+  fonctions +0,25, non prouvé écran compté à moitié
+  et pondéré, total toujours ≈ 84,9 annoncé **≈ 84 %**.
+  Distribuable suivi séparément : environ 74 %,
+  inchangé (canal réseau, signature, licence produit
+  restent).

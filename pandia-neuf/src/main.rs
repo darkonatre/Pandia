@@ -950,6 +950,15 @@ fn panel_action(label: String, accessible_label: String,
               0, false, false, false, true)
 }
 
+/// Action de panneau grisée honnêtement aux bornes
+/// (monter déjà en haut, descendre déjà en bas) :
+/// visible mais inactive, raison dans la description.
+fn panel_action_enabled(label: String, accessible_label: String,
+                        description: String, enabled: bool) -> PanelRow {
+    panel_row(label, accessible_label, description,
+              String::new(), 0, false, false, false, enabled)
+}
+
 fn panel_value(label: String, accessible_label: &str,
                value: String, kind: i32) -> PanelRow {
     panel_row(label, accessible_label.to_string(),
@@ -6287,6 +6296,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Ok(t) = std::fs::read_to_string(Settings::data_dir().join("preferences.txt")) { pr.deserialize(&t); }
         pr
     }));
+    // Position des sous-titres : le panneau rapide part
+    // de la préférence persistée, jamais d'un 100 fictif
+    // si Redouane l'avait remontée avant de fermer.
+    quick.borrow_mut().set_sub_pos(pref_num(
+        &prefs.borrow(), "subtitles.position",
+        pandia_neuf::panels::SUB_POS_DEFAULT));
+    quick.borrow_mut().set_secondary_sub_pos(pref_num(
+        &prefs.borrow(), "subtitles.secondary_position",
+        pandia_neuf::panels::SECONDARY_SUB_POS_DEFAULT));
     // État de navigation des menus (menu_nav.rs) : pile
     // menu + cascade, sélection partagée souris/clavier.
     // Défilement du panneau de gauche, pour aligner la
@@ -9921,6 +9939,70 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             panel_action("Délai −0,1 s".into(),
                                 "Diminuer le délai des sous-titres de 0,1 seconde".into(),
                                 String::new(), String::new()),
+                            // Position verticale façon IINA
+                            // (cahier §5) : 100 = bas, monter
+                            // diminue. Même préférence que
+                            // Réglages > Sous-titres, gardée
+                            // après fermeture.
+                            panel_value(
+                                format!("Position sous-titres : {} %", q.sub_pos() as i32),
+                                "Position verticale des sous-titres",
+                                format!("{} pour cent, 100 en bas de l'image", q.sub_pos() as i32), 4),
+                            panel_action_enabled("Position : monter".into(),
+                                "Monter les sous-titres de 5 pour cent".into(),
+                                if q.sub_pos() > pandia_neuf::panels::SUB_POS_MIN {
+                                    String::new()
+                                } else {
+                                    "Déjà en haut de l'image".into()
+                                },
+                                q.sub_pos() > pandia_neuf::panels::SUB_POS_MIN),
+                            panel_action_enabled("Position : descendre".into(),
+                                "Descendre les sous-titres de 5 pour cent".into(),
+                                if q.sub_pos() < pandia_neuf::panels::SUB_POS_MAX {
+                                    String::new()
+                                } else {
+                                    "Déjà en bas de l'image".into()
+                                },
+                                q.sub_pos() < pandia_neuf::panels::SUB_POS_MAX),
+                            panel_action_enabled("Position : réinitialiser (bas)".into(),
+                                "Remettre les sous-titres en bas de l'image".into(),
+                                if q.sub_pos() != pandia_neuf::panels::SUB_POS_DEFAULT {
+                                    String::new()
+                                } else {
+                                    "Déjà en bas de l'image".into()
+                                },
+                                q.sub_pos() != pandia_neuf::panels::SUB_POS_DEFAULT),
+                            // Secondaire façon IINA/mpv :
+                            // haut par défaut, même pas,
+                            // même persistance partagée.
+                            panel_value(
+                                format!("Position secondaire : {} %", q.secondary_sub_pos() as i32),
+                                "Position verticale du sous-titre secondaire",
+                                format!("{} pour cent, 0 en haut de l'image", q.secondary_sub_pos() as i32), 4),
+                            panel_action_enabled("Secondaire : monter".into(),
+                                "Monter le sous-titre secondaire de 5 pour cent".into(),
+                                if q.secondary_sub_pos() > pandia_neuf::panels::SUB_POS_MIN {
+                                    String::new()
+                                } else {
+                                    "Déjà en haut de l'image".into()
+                                },
+                                q.secondary_sub_pos() > pandia_neuf::panels::SUB_POS_MIN),
+                            panel_action_enabled("Secondaire : descendre".into(),
+                                "Descendre le sous-titre secondaire de 5 pour cent".into(),
+                                if q.secondary_sub_pos() < pandia_neuf::panels::SUB_POS_MAX {
+                                    String::new()
+                                } else {
+                                    "Déjà en bas de l'image".into()
+                                },
+                                q.secondary_sub_pos() < pandia_neuf::panels::SUB_POS_MAX),
+                            panel_action_enabled("Secondaire : réinitialiser (haut)".into(),
+                                "Remettre le sous-titre secondaire en haut de l'image".into(),
+                                if q.secondary_sub_pos() != pandia_neuf::panels::SECONDARY_SUB_POS_DEFAULT {
+                                    String::new()
+                                } else {
+                                    "Déjà en haut de l'image".into()
+                                },
+                                q.secondary_sub_pos() != pandia_neuf::panels::SECONDARY_SUB_POS_DEFAULT),
                         ],
                     };
                     ("Réglages rapides", vec!["Mise en page".into(),"Vidéo".into(),"Audio".into(),"Sous-titres".into()], items)
@@ -10574,6 +10656,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let editing_field = editing_field.clone();
         let text_from_settings = text_edit_from_settings.clone();
         let refresh = refresh_panel.clone();
+        let quick = quick.clone();
         {
             let open_flag = open_flag.clone();
             let query = query.clone();
@@ -10608,6 +10691,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let editing_field = editing_field.clone();
             let text_from_settings = text_from_settings.clone();
             let refresh = refresh.clone();
+            let quick = quick.clone();
             settings_window.on_row_clicked(move |index| {
                 if !open_flag.get() { return; }
                 let Some(app) = weak.upgrade() else { return };
@@ -10687,6 +10771,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 apply_preferences(
                     &app, &prefs, &player, &osc_delay_ms, &shortcuts);
+                // Position des sous-titres éditée ici :
+                // le panneau rapide affiche la même
+                // valeur, jamais l'ancienne.
+                if field_id == "subtitles.position" {
+                    quick.borrow_mut().set_sub_pos(pref_num(
+                        &prefs.borrow(), "subtitles.position",
+                        pandia_neuf::panels::SUB_POS_DEFAULT));
+                }
+                if field_id == "subtitles.secondary_position" {
+                    quick.borrow_mut().set_secondary_sub_pos(pref_num(
+                        &prefs.borrow(), "subtitles.secondary_position",
+                        pandia_neuf::panels::SECONDARY_SUB_POS_DEFAULT));
+                }
                 refresh();
             });
         }
@@ -13017,9 +13114,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             match idx { 1=>{ { let v=q.audio_delay_secs()+0.1; q.set_audio_delay_secs(v); }; } 2=>{ { let v=q.audio_delay_secs()-0.1; q.set_audio_delay_secs(v); }; } _=>{} }
                             let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } }
                 (2, _) => { let mut q=quick.borrow_mut();
+                            // Position (7 monter, 8 descendre,
+                            // 9 bas) : même préférence que
+                            // Réglages > Sous-titres, écrite
+                            // tout de suite pour survivre à
+                            // la fermeture, bornée sans
+                            // rebouclage aux extrêmes.
+                            let mut new_pos: Option<f64> = None;
+                            let mut new_secondary_pos: Option<f64> = None;
                             match idx { 1=>{ { let v=q.sub_scale()+0.1; q.set_sub_scale(v); }; } 2=>{ { let v=q.sub_scale()-0.1; q.set_sub_scale(v); }; }
-                                4=>{ { let v=q.sub_delay_secs()+0.1; q.set_sub_delay_secs(v); }; } 5=>{ { let v=q.sub_delay_secs()-0.1; q.set_sub_delay_secs(v); }; } _=>{} }
-                            let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } }
+                                4=>{ { let v=q.sub_delay_secs()+0.1; q.set_sub_delay_secs(v); }; } 5=>{ { let v=q.sub_delay_secs()-0.1; q.set_sub_delay_secs(v); }; }
+                                7=>{ let v=pandia_neuf::panels::sub_pos_step(q.sub_pos(),-1); new_pos=Some(q.set_sub_pos(v)); }
+                                8=>{ let v=pandia_neuf::panels::sub_pos_step(q.sub_pos(),1); new_pos=Some(q.set_sub_pos(v)); }
+                                9=>{ new_pos=Some(q.set_sub_pos(pandia_neuf::panels::SUB_POS_DEFAULT)); }
+                                11=>{ let v=pandia_neuf::panels::secondary_sub_pos_step(q.secondary_sub_pos(),-1); new_secondary_pos=Some(q.set_secondary_sub_pos(v)); }
+                                12=>{ let v=pandia_neuf::panels::secondary_sub_pos_step(q.secondary_sub_pos(),1); new_secondary_pos=Some(q.set_secondary_sub_pos(v)); }
+                                13=>{ new_secondary_pos=Some(q.set_secondary_sub_pos(pandia_neuf::panels::SECONDARY_SUB_POS_DEFAULT)); }
+                                _=>{} }
+                            let props=q.to_mpv_properties(); drop(q);
+                            if let Some(pos)=new_pos {
+                                if let Some(f)=prefs.borrow_mut().field_mut("subtitles.position") { f.set_number(pos); }
+                                save_prefs(&prefs);
+                                app.set_notice(if app.get_lang_en() {
+                                    format!("Subtitle position: {} %", pos as i32)
+                                } else {
+                                    format!("Position des sous-titres : {} %", pos as i32)
+                                }.into());
+                            }
+                            if let Some(pos)=new_secondary_pos {
+                                if let Some(f)=prefs.borrow_mut().field_mut("subtitles.secondary_position") { f.set_number(pos); }
+                                save_prefs(&prefs);
+                                app.set_notice(if app.get_lang_en() {
+                                    format!("Secondary subtitle position: {} %", pos as i32)
+                                } else {
+                                    format!("Position du sous-titre secondaire : {} %", pos as i32)
+                                }.into());
+                            }
+                            if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } }
                 (3, _) => { // Ouvrir une ligne désarme un
                             // « Tout effacer » en attente.
                             // Ligne affichée → entrée réelle ;
@@ -15036,7 +15167,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "fenetre.premier_plan" => focus_window(&app),
                     // Aide
                     "aide.aide" => app.set_notice(
-                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · playlist : Ctrl+clic sélection, Alt+Haut/Bas déplacer la sélection · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour".into()),
+                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · playlist : Ctrl+clic sélection, Alt+Haut/Bas déplacer la sélection · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres".into()),
                     "aide.diagnostic" => {
                         // Diagnostic support complet, sans chemin
                         // ni donnée personnelle (module pur).
@@ -16755,6 +16886,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let always_on_top_key = always_on_top.clone();
         let aspect_lock_key = aspect_lock.clone();
         let playlist_key = playlist.clone();
+        let quick_key = quick.clone();
         let playlist_sel = playlist.clone();
         let refresh_sel = refresh_panel.clone();
         let open_history_window = open_history_window.clone();
@@ -17258,7 +17390,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "inspector" => toggle_inspector_window(),
                 "logs" => open_log_window(),
                 "help" => app.set_notice(
-                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour".into()),
+                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres".into()),
                 "show-time" => show_time_notice(&app, &state),
                 // Clic sur l'étiquette de durée : bascule
                 // totale/restant dans la préférence unique
@@ -17356,6 +17488,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 },
                 "next" => play_playlist_step(
                     &app, &player, &playlist_key, true),
+                // r/R façon mpv/IINA : même pas borné et
+                // même préférence que le panneau rapide,
+                // notice lue par Narrator, panneau resync.
+                "sub-pos-up" | "sub-pos-down" => {
+                    let steps = if name.as_str() == "sub-pos-up" { -1 } else { 1 };
+                    let pos = {
+                        let mut q = quick_key.borrow_mut();
+                        let v = pandia_neuf::panels::sub_pos_step_fine(q.sub_pos(), steps);
+                        q.set_sub_pos(v)
+                    };
+                    if let Some(f) = prefs_key.borrow_mut().field_mut("subtitles.position") {
+                        f.set_number(pos);
+                    }
+                    save_prefs(&prefs_key);
+                    if let Some(m) = player.borrow().as_ref() {
+                        m.set_double("sub-pos", pos);
+                    }
+                    app.set_notice(if app.get_lang_en() {
+                        format!("Subtitle position: {} %", pos as i32)
+                    } else {
+                        format!("Position des sous-titres : {} %", pos as i32)
+                    }.into());
+                    refresh();
+                }
                 "speed-up" | "speed-down" | "speed-reset" => {
                     if let Some(m) = player.borrow().as_ref() {
                         let cur = state.borrow().speed;

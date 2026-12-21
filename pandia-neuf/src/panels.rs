@@ -1444,7 +1444,7 @@ impl QuickTab {
                 "hue",
             ],
             QuickTab::Audio => &["audio_delay"],
-            QuickTab::Subtitles => &["sub_delay", "sub_scale"],
+            QuickTab::Subtitles => &["sub_delay", "sub_scale", "sub_pos", "secondary_sub_pos"],
         }
     }
 }
@@ -1565,6 +1565,49 @@ pub const DELAY_MIN_SECS: f64 = -10.0;
 pub const DELAY_MAX_SECS: f64 = 10.0;
 pub const SUB_SCALE_MIN: f64 = 0.5;
 pub const SUB_SCALE_MAX: f64 = 2.0;
+/// Position verticale des sous-titres façon IINA
+/// (propriété mpv `sub-pos`) : 0 = haut de l'image,
+/// 100 = bas (défaut mpv/IINA), pas du panneau rapide.
+pub const SUB_POS_MIN: f64 = 0.0;
+pub const SUB_POS_MAX: f64 = 100.0;
+pub const SUB_POS_DEFAULT: f64 = 100.0;
+pub const SUB_POS_STEP: f64 = 5.0;
+
+/// Position assainie : bornée 0..=100, NaN/infini =
+/// défaut bas (100), jamais une valeur que mpv refuse.
+pub fn sanitize_sub_pos(value: f64) -> f64 {
+    clamp_f64(value, SUB_POS_MIN, SUB_POS_MAX, SUB_POS_DEFAULT)
+}
+
+/// Position du sous-titre secondaire (`secondary-sub-pos`,
+/// mpv 0.38+) : défaut haut (0), comportement historique
+/// du secondaire au-dessus de l'image, pas identique.
+pub const SECONDARY_SUB_POS_DEFAULT: f64 = 0.0;
+
+pub fn sanitize_secondary_sub_pos(value: f64) -> f64 {
+    clamp_f64(value, SUB_POS_MIN, SUB_POS_MAX, SECONDARY_SUB_POS_DEFAULT)
+}
+
+/// Même pas borné pour le secondaire, défaut haut si
+/// la valeur courante est aberrante.
+pub fn secondary_sub_pos_step(current: f64, steps: i32) -> f64 {
+    sanitize_secondary_sub_pos(
+        sanitize_secondary_sub_pos(current) + steps as f64 * SUB_POS_STEP)
+}
+
+/// Un pas du panneau rapide : `steps` positif descend
+/// (vers 100), négatif monte (vers 0), borné aux extrêmes
+/// sans reboucler.
+pub fn sub_pos_step(current: f64, steps: i32) -> f64 {
+    sanitize_sub_pos(sanitize_sub_pos(current) + steps as f64 * SUB_POS_STEP)
+}
+
+/// Pas fin du clavier r/R façon mpv (`add sub-pos ∓1`) :
+/// 1 % par touche, borné sans rebouclage, pendant que
+/// le panneau rapide avance par 5.
+pub fn sub_pos_step_fine(current: f64, steps: i32) -> f64 {
+    sanitize_sub_pos(sanitize_sub_pos(current) + steps as f64)
+}
 
 fn clamp_f64(value: f64, min: f64, max: f64, fallback: f64) -> f64 {
     if value.is_finite() {
@@ -1597,6 +1640,8 @@ pub struct QuickSettings {
     // Sous-titres
     sub_delay_secs: f64,
     sub_scale: f64,
+    sub_pos: f64,
+    secondary_sub_pos: f64,
 }
 
 impl Default for QuickSettings {
@@ -1614,6 +1659,8 @@ impl Default for QuickSettings {
             audio_delay_secs: 0.0,
             sub_delay_secs: 0.0,
             sub_scale: 1.0,
+            sub_pos: SUB_POS_DEFAULT,
+            secondary_sub_pos: SECONDARY_SUB_POS_DEFAULT,
         }
     }
 }
@@ -1735,6 +1782,31 @@ impl QuickSettings {
         self.sub_scale
     }
 
+    /// Position verticale des sous-titres (0 haut,
+    /// 100 bas), même valeur que le réglage persisté
+    /// `subtitles.position` : les deux surfaces écrivent
+    /// la même préférence, jamais deux vérités.
+    pub fn sub_pos(&self) -> f64 {
+        self.sub_pos
+    }
+
+    pub fn set_sub_pos(&mut self, pos: f64) -> f64 {
+        self.sub_pos = sanitize_sub_pos(pos);
+        self.sub_pos
+    }
+
+    /// Position du sous-titre secondaire (0 haut par
+    /// défaut, 100 bas), même préférence partagée
+    /// `subtitles.secondary_position`.
+    pub fn secondary_sub_pos(&self) -> f64 {
+        self.secondary_sub_pos
+    }
+
+    pub fn set_secondary_sub_pos(&mut self, pos: f64) -> f64 {
+        self.secondary_sub_pos = sanitize_secondary_sub_pos(pos);
+        self.secondary_sub_pos
+    }
+
     /// Remet tous les réglages rapides à leurs valeurs neutres.
     /// L'onglet actif n'est pas un réglage : il est conservé.
     pub fn reset_all(&mut self) {
@@ -1768,6 +1840,8 @@ impl QuickSettings {
             ("audio-delay", fmt_number(self.audio_delay_secs)),
             ("sub-delay", fmt_number(self.sub_delay_secs)),
             ("sub-scale", fmt_number(self.sub_scale)),
+            ("sub-pos", fmt_number(self.sub_pos)),
+            ("secondary-sub-pos", fmt_number(self.secondary_sub_pos)),
         ]
     }
 }
@@ -2390,6 +2464,8 @@ impl Preferences {
                     number_field("subtitles.font_scale", "Taille relative", 100.0, 50.0, 200.0, 5.0, "%"),
                     text_field("subtitles.text_color", "Couleur du texte", "#FFFFFF"),
                     bool_field("subtitles.background", "Fond derrière le texte", false),
+                    number_field("subtitles.position", "Position verticale (100 = bas)", SUB_POS_DEFAULT, SUB_POS_MIN, SUB_POS_MAX, SUB_POS_STEP, "%"),
+                    number_field("subtitles.secondary_position", "Position du secondaire (0 = haut)", SECONDARY_SUB_POS_DEFAULT, SUB_POS_MIN, SUB_POS_MAX, SUB_POS_STEP, "%"),
                 ]),
                 section("Synchronisation", vec![
                     number_field("subtitles.default_delay", "Délai par défaut", 0.0, DELAY_MIN_SECS, DELAY_MAX_SECS, 0.1, "s"),
@@ -2723,7 +2799,8 @@ impl Preferences {
     ///   `#AARRGGBB` opaque, invalide = blanc), `subtitles.background` →
     ///   `sub-border-style` + `sub-back-color` (`background-box` sur fond
     ///   noir semi-opaque, sinon `outline-and-shadow` + fond transparent),
-    ///   `subtitles.default_delay` → `sub-delay` ;
+    ///   `subtitles.default_delay` → `sub-delay`,
+    ///   `subtitles.position` → `sub-pos` assaini 0..=100 ;
     /// - `advanced.memory_cache` → `cache` + `demuxer-max-bytes`
     ///   (Mio convertis en octets ; 0 = `cache=no`) ;
     /// - `advanced.logging` + `advanced.log_level` → `msg-level`
@@ -2809,6 +2886,8 @@ impl Preferences {
             push(&mut props, "sub-back-color", "#00000000".to_string());
         }
         push(&mut props, "sub-delay", fmt_number(self.pref_number("subtitles.default_delay", 0.0)));
+        push(&mut props, "sub-pos", fmt_number(sanitize_sub_pos(self.pref_number("subtitles.position", SUB_POS_DEFAULT))));
+        push(&mut props, "secondary-sub-pos", fmt_number(sanitize_secondary_sub_pos(self.pref_number("subtitles.secondary_position", SECONDARY_SUB_POS_DEFAULT))));
 
         // Avancé : cache mémoire, journaux.
         let (cache, cache_bytes) = cache_values(self.pref_number("advanced.memory_cache", 128.0));
@@ -4079,7 +4158,7 @@ mod tests {
         assert_eq!(QuickTab::Layout.field_ids(), ["aspect_ratio", "rotation"]);
         assert!(QuickTab::Video.field_ids().contains(&"brightness"));
         assert_eq!(QuickTab::Audio.field_ids(), ["audio_delay"]);
-        assert_eq!(QuickTab::Subtitles.field_ids(), ["sub_delay", "sub_scale"]);
+        assert_eq!(QuickTab::Subtitles.field_ids(), ["sub_delay", "sub_scale", "sub_pos", "secondary_sub_pos"]);
     }
 
     #[test]
@@ -4101,6 +4180,8 @@ mod tests {
                 ("audio-delay", "0".to_string()),
                 ("sub-delay", "0".to_string()),
                 ("sub-scale", "1".to_string()),
+                ("sub-pos", "100".to_string()),
+                ("secondary-sub-pos", "0".to_string()),
             ]
         );
     }
@@ -4121,7 +4202,58 @@ mod tests {
         assert_eq!(q.set_sub_delay_secs(f64::INFINITY), 0.0);
         assert_eq!(q.set_sub_scale(10.0), SUB_SCALE_MAX);
         assert_eq!(q.set_sub_scale(0.0), SUB_SCALE_MIN);
+        assert_eq!(q.set_sub_pos(85.0), 85.0);
+        assert_eq!(q.set_sub_pos(-5.0), SUB_POS_MIN);
+        assert_eq!(q.set_sub_pos(999.0), SUB_POS_MAX);
+        assert_eq!(q.set_sub_pos(f64::NAN), SUB_POS_DEFAULT);
         assert!(!q.is_default());
+    }
+
+    #[test]
+    fn position_sous_titres_pas_borne_sans_rebouclage() {
+        // Monter = vers 0 (haut), descendre = vers 100
+        // (bas), extrêmes tenus, valeur aberrante = bas.
+        assert_eq!(sub_pos_step(100.0, -1), 95.0);
+        assert_eq!(sub_pos_step(95.0, 1), 100.0);
+        assert_eq!(sub_pos_step(100.0, 1), 100.0);
+        assert_eq!(sub_pos_step(0.0, -1), 0.0);
+        assert_eq!(sub_pos_step(3.0, -1), 0.0);
+        assert_eq!(sub_pos_step(f64::NAN, -1), 95.0);
+        assert_eq!(sub_pos_step_fine(100.0, -1), 99.0);
+        assert_eq!(sub_pos_step_fine(0.0, -1), 0.0);
+        assert_eq!(sub_pos_step_fine(99.0, 1), 100.0);
+        assert_eq!(sanitize_sub_pos(f64::INFINITY), SUB_POS_DEFAULT);
+        // Secondaire : défaut haut, même pas borné.
+        assert_eq!(secondary_sub_pos_step(0.0, 1), 5.0);
+        assert_eq!(secondary_sub_pos_step(0.0, -1), 0.0);
+        assert_eq!(secondary_sub_pos_step(100.0, 1), 100.0);
+        assert_eq!(sanitize_secondary_sub_pos(f64::NAN), SECONDARY_SUB_POS_DEFAULT);
+        // Le champ Réglages existe, défaut bas, pas 5.
+        let prefs = Preferences::new();
+        let field = prefs.field("subtitles.position").unwrap();
+        assert_eq!(field.as_number(), Some(SUB_POS_DEFAULT));
+        let field = prefs.field("subtitles.secondary_position").unwrap();
+        assert_eq!(field.as_number(), Some(SECONDARY_SUB_POS_DEFAULT));
+        // Câblage interface : rangées du panneau rapide,
+        // écriture de la même préférence au clic, départ
+        // depuis la préférence et resync après Réglages.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for needle in [
+            "Position sous-titres : {} %",
+            "Position : monter",
+            "Position : descendre",
+            "Position : réinitialiser (bas)",
+            "sub_pos_step(q.sub_pos(),-1)",
+            "sub_pos_step(q.sub_pos(),1)",
+            "field_mut(\"subtitles.position\")",
+            "quick.borrow_mut().set_sub_pos(pref_num(",
+            "if field_id == \"subtitles.position\"",
+            "Position secondaire : {} %",
+            "secondary_sub_pos_step(q.secondary_sub_pos(),-1)",
+            "field_mut(\"subtitles.secondary_position\")",
+        ] {
+            assert!(main.contains(needle), "câblage position absent : {needle}");
+        }
     }
 
     #[test]
@@ -4503,6 +4635,8 @@ mod tests {
             ("sub-border-style", "outline-and-shadow"),
             ("sub-back-color", "#00000000"),
             ("sub-delay", "0"),
+            ("sub-pos", "100"),
+            ("secondary-sub-pos", "0"),
             ("cache", "yes"),
             ("demuxer-max-bytes", "1073741824"),
             ("msg-level", "all=no"),
@@ -4538,6 +4672,8 @@ mod tests {
         set(&mut prefs, "subtitles.text_color", SettingValue::Text("#ffcc00".into()));
         set(&mut prefs, "subtitles.background", SettingValue::Bool(true));
         set(&mut prefs, "subtitles.default_delay", SettingValue::Number(0.5));
+        set(&mut prefs, "subtitles.position", SettingValue::Number(85.0));
+        set(&mut prefs, "subtitles.secondary_position", SettingValue::Number(10.0));
         set(&mut prefs, "advanced.memory_cache", SettingValue::Number(256.0));
         set(&mut prefs, "advanced.logging", SettingValue::Bool(true));
         set(&mut prefs, "advanced.log_level", SettingValue::Choice(3));
@@ -4566,6 +4702,8 @@ mod tests {
         assert_eq!(prop(&props, "sub-border-style"), Some("background-box"));
         assert_eq!(prop(&props, "sub-back-color"), Some("#A0000000"));
         assert_eq!(prop(&props, "sub-delay"), Some("0.5"));
+        assert_eq!(prop(&props, "sub-pos"), Some("85"));
+        assert_eq!(prop(&props, "secondary-sub-pos"), Some("10"));
         assert_eq!(prop(&props, "cache"), Some("yes"));
         assert_eq!(prop(&props, "demuxer-max-bytes"), Some("268435456"));
         assert_eq!(prop(&props, "msg-level"), Some("all=debug"));

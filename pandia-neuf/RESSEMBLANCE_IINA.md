@@ -1906,3 +1906,14 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   FR, erreur inconnue et preuve écran restent) :
   recalcul ≈ 87,1, annoncé prudemment **≈ 87 %**,
   non vu écran compté moitié. Distribuable ≈ 80 %.
+- 21 déc. 2026, menus principaux entièrement en
+  anglais quand l'interface est en anglais (familles
+  et libellés par id, valeurs dynamiques, replis
+  génériques générés à la source sans traduire les
+  noms utilisateur, noms de langues de pistes FR/EN,
+  raccourcis Shift/Space/Right/Left ; limite nommée
+  « menus encore FR » fermée pour les menus
+  principaux ; menus contextuels ligne/titre FR et
+  preuve écran restent) : recalcul ≈ 87,3, annoncé
+  prudemment **≈ 87 %**, non vu écran compté moitié.
+  Distribuable ≈ 80 %.

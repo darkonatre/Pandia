@@ -207,6 +207,10 @@ pub struct MenuContext {
     /// Fenêtre Inspecteur séparée ouverte (coche Fenêtre >
     /// Inspecteur, bascule Ctrl+I, état vide sans média).
     pub inspector_open: bool,
+    /// Interface en anglais : seuls les libellés des menus
+    /// changent, jamais les ids, actions, coches, grisés,
+    /// raccourcis réels ni noms fournis par l'utilisateur.
+    pub lang_en: bool,
 }
 
 impl Default for MenuContext {
@@ -270,6 +274,7 @@ impl Default for MenuContext {
             current_af_chain: None,
             libmpv_available: false,
             inspector_open: false,
+            lang_en: false,
         }
     }
 }
@@ -456,179 +461,179 @@ fn truncate_label(text: &str, max: usize) -> String {
 /// `mul`/`mis` sont les codes spéciaux ISO « langues multiples »
 /// et « autre langue » ; `und`/`zxx` valent absence (voir
 /// [`language_label`]).
-const LANGUAGES: &[(&[&str], &str)] = &[
-    (&["af", "afr"], "Afrikaans"),
-    (&["sq", "sqi", "alb"], "Albanais"),
-    (&["de", "deu", "ger"], "Allemand"),
-    (&["am", "amh"], "Amharique"),
-    (&["en", "eng"], "Anglais"),
-    (&["ar", "ara"], "Arabe"),
-    (&["hy", "hye", "arm"], "Arménien"),
-    (&["ast"], "Asturien"),
-    (&["az", "aze"], "Azerbaïdjanais"),
-    (&["ba", "bak"], "Bachkir"),
-    (&["bm", "bam"], "Bambara"),
-    (&["eu", "eus", "baq"], "Basque"),
-    (&["bn", "ben"], "Bengali"),
-    (&["be", "bel"], "Biélorusse"),
-    (&["my", "mya", "bur"], "Birman"),
-    (&["bs", "bos"], "Bosnien"),
-    (&["br", "bre"], "Breton"),
-    (&["bg", "bul"], "Bulgare"),
-    (&["yue"], "Cantonais"),
-    (&["ca", "cat"], "Catalan"),
-    (&["ceb"], "Cebuano"),
-    (&["zh", "zho", "chi"], "Chinois"),
-    (&["si", "sin"], "Cingalais"),
-    (&["ko", "kor"], "Coréen"),
-    (&["co", "cos"], "Corse"),
-    (&["hr", "hrv"], "Croate"),
-    (&["ht", "hat"], "Créole haïtien"),
-    (&["da", "dan"], "Danois"),
-    (&["es", "spa"], "Espagnol"),
-    (&["eo", "epo"], "Espéranto"),
-    (&["et", "est"], "Estonien"),
-    (&["ee", "ewe"], "Éwé"),
-    (&["fo", "fao"], "Féroïen"),
-    (&["fj", "fij"], "Fidjien"),
-    (&["fi", "fin"], "Finnois"),
-    (&["fr", "fra", "fre"], "Français"),
-    (&["fy", "fry"], "Frison occidental"),
-    (&["gd", "gla"], "Gaélique écossais"),
-    (&["gl", "glg"], "Galicien"),
-    (&["cy", "cym", "wel"], "Gallois"),
-    (&["ka", "kat", "geo"], "Géorgien"),
-    (&["gu", "guj"], "Goudjarati"),
-    (&["el", "ell", "gre"], "Grec"),
-    (&["kl", "kal"], "Groenlandais"),
-    (&["gn", "grn"], "Guarani"),
-    (&["ha", "hau"], "Haoussa"),
-    (&["haw"], "Hawaïen"),
-    (&["he", "heb", "iw"], "Hébreu"),
-    (&["hi", "hin"], "Hindi"),
-    (&["hmn"], "Hmong"),
-    (&["hu", "hun"], "Hongrois"),
-    (&["ig", "ibo"], "Igbo"),
-    (&["id", "ind", "in"], "Indonésien"),
-    (&["iu", "iku"], "Inuktitut"),
-    (&["ga", "gle"], "Irlandais"),
-    (&["is", "isl", "ice"], "Islandais"),
-    (&["it", "ita"], "Italien"),
-    (&["ja", "jpn"], "Japonais"),
-    (&["jv", "jav"], "Javanais"),
-    (&["kn", "kan"], "Kannada"),
-    (&["kk", "kaz"], "Kazakh"),
-    (&["km", "khm"], "Khmer"),
-    (&["rw", "kin"], "Kinyarwanda"),
-    (&["ky", "kir"], "Kirghiz"),
-    (&["tlh"], "Klingon"),
-    (&["ku", "kur"], "Kurde"),
-    (&["lo", "lao"], "Lao"),
-    (&["la", "lat"], "Latin"),
-    (&["lv", "lav"], "Letton"),
-    (&["ln", "lin"], "Lingala"),
-    (&["lt", "lit"], "Lituanien"),
-    (&["lg", "lug"], "Louganda"),
-    (&["lb", "ltz"], "Luxembourgeois"),
-    (&["mk", "mkd", "mac"], "Macédonien"),
-    (&["ms", "msa", "may"], "Malais"),
-    (&["ml", "mal"], "Malayalam"),
-    (&["mg", "mlg"], "Malgache"),
-    (&["mt", "mlt"], "Maltais"),
-    (&["cmn"], "Mandarin"),
-    (&["mi", "mri", "mao"], "Maori"),
-    (&["mr", "mar"], "Marathi"),
-    (&["mn", "mon"], "Mongol"),
-    (&["nl", "nld", "dut"], "Néerlandais"),
-    (&["ne", "nep"], "Népalais"),
-    (&["no", "nor"], "Norvégien"),
-    (&["nb", "nob"], "Norvégien (bokmål)"),
-    (&["nn", "nno"], "Norvégien (nynorsk)"),
-    (&["oc", "oci"], "Occitan"),
-    (&["or", "ori"], "Oriya"),
-    (&["om", "orm"], "Oromo"),
-    (&["os", "oss"], "Ossète"),
-    (&["ug", "uig"], "Ouïghour"),
-    (&["ur", "urd"], "Ourdou"),
-    (&["uz", "uzb"], "Ouzbek"),
-    (&["ps", "pus"], "Pachto"),
-    (&["pa", "pan"], "Pendjabi"),
-    (&["fa", "fas", "per"], "Persan"),
-    (&["fil"], "Philippin"),
-    (&["pl", "pol"], "Polonais"),
-    (&["pt", "por"], "Portugais"),
-    (&["qu", "que"], "Quechua"),
-    (&["ro", "ron", "rum"], "Roumain"),
-    (&["ru", "rus"], "Russe"),
-    (&["sah"], "Sakha"),
-    (&["sm", "smo"], "Samoan"),
-    (&["sc", "srd"], "Sarde"),
-    (&["sr", "srp", "scc"], "Serbe"),
-    (&["sh", "scr"], "Serbo-croate"),
-    (&["sn", "sna"], "Shona"),
-    (&["sk", "slk", "slo"], "Slovaque"),
-    (&["sl", "slv"], "Slovène"),
-    (&["so", "som"], "Somalien"),
-    (&["st", "sot"], "Sotho"),
-    (&["sv", "swe"], "Suédois"),
-    (&["su", "sun"], "Sundanais"),
-    (&["sw", "swa"], "Swahili"),
-    (&["tg", "tgk"], "Tadjik"),
-    (&["tl", "tgl"], "Tagalog"),
-    (&["ty", "tah"], "Tahitien"),
-    (&["ta", "tam"], "Tamoul"),
-    (&["tt", "tat"], "Tatar"),
-    (&["cs", "ces", "cze"], "Tchèque"),
-    (&["ce", "che"], "Tchétchène"),
-    (&["te", "tel"], "Télougou"),
-    (&["th", "tha"], "Thaï"),
-    (&["bo", "bod", "tib"], "Tibétain"),
-    (&["ti", "tir"], "Tigrigna"),
-    (&["to", "ton"], "Tongan"),
-    (&["ts", "tso"], "Tsonga"),
-    (&["tn", "tsn"], "Tswana"),
-    (&["tr", "tur"], "Turc"),
-    (&["tk", "tuk"], "Turkmène"),
-    (&["uk", "ukr"], "Ukrainien"),
-    (&["ve", "ven"], "Venda"),
-    (&["vi", "vie"], "Vietnamien"),
-    (&["wo", "wol"], "Wolof"),
-    (&["xh", "xho"], "Xhosa"),
-    (&["yi", "yid", "ji"], "Yiddish"),
-    (&["yo", "yor"], "Yoruba"),
-    (&["zu", "zul"], "Zoulou"),
-    (&["mul"], "Langues multiples"),
-    (&["mis"], "Autre langue"),
+const LANGUAGES: &[(&[&str], &str, &str)] = &[
+    (&["af", "afr"], "Afrikaans", "Afrikaans"),
+    (&["sq", "sqi", "alb"], "Albanais", "Albanian"),
+    (&["de", "deu", "ger"], "Allemand", "German"),
+    (&["am", "amh"], "Amharique", "Amharic"),
+    (&["en", "eng"], "Anglais", "English"),
+    (&["ar", "ara"], "Arabe", "Arabic"),
+    (&["hy", "hye", "arm"], "Arménien", "Armenian"),
+    (&["ast"], "Asturien", "Asturian"),
+    (&["az", "aze"], "Azerbaïdjanais", "Azerbaijani"),
+    (&["ba", "bak"], "Bachkir", "Bashkir"),
+    (&["bm", "bam"], "Bambara", "Bambara"),
+    (&["eu", "eus", "baq"], "Basque", "Basque"),
+    (&["bn", "ben"], "Bengali", "Bengali"),
+    (&["be", "bel"], "Biélorusse", "Belarusian"),
+    (&["my", "mya", "bur"], "Birman", "Burmese"),
+    (&["bs", "bos"], "Bosnien", "Bosnian"),
+    (&["br", "bre"], "Breton", "Breton"),
+    (&["bg", "bul"], "Bulgare", "Bulgarian"),
+    (&["yue"], "Cantonais", "Cantonese"),
+    (&["ca", "cat"], "Catalan", "Catalan"),
+    (&["ceb"], "Cebuano", "Cebuano"),
+    (&["zh", "zho", "chi"], "Chinois", "Chinese"),
+    (&["si", "sin"], "Cingalais", "Sinhala"),
+    (&["ko", "kor"], "Coréen", "Korean"),
+    (&["co", "cos"], "Corse", "Corsican"),
+    (&["hr", "hrv"], "Croate", "Croatian"),
+    (&["ht", "hat"], "Créole haïtien", "Haitian Creole"),
+    (&["da", "dan"], "Danois", "Danish"),
+    (&["es", "spa"], "Espagnol", "Spanish"),
+    (&["eo", "epo"], "Espéranto", "Esperanto"),
+    (&["et", "est"], "Estonien", "Estonian"),
+    (&["ee", "ewe"], "Éwé", "Ewe"),
+    (&["fo", "fao"], "Féroïen", "Faroese"),
+    (&["fj", "fij"], "Fidjien", "Fijian"),
+    (&["fi", "fin"], "Finnois", "Finnish"),
+    (&["fr", "fra", "fre"], "Français", "French"),
+    (&["fy", "fry"], "Frison occidental", "Western Frisian"),
+    (&["gd", "gla"], "Gaélique écossais", "Scottish Gaelic"),
+    (&["gl", "glg"], "Galicien", "Galician"),
+    (&["cy", "cym", "wel"], "Gallois", "Welsh"),
+    (&["ka", "kat", "geo"], "Géorgien", "Georgian"),
+    (&["gu", "guj"], "Goudjarati", "Gujarati"),
+    (&["el", "ell", "gre"], "Grec", "Greek"),
+    (&["kl", "kal"], "Groenlandais", "Greenlandic"),
+    (&["gn", "grn"], "Guarani", "Guarani"),
+    (&["ha", "hau"], "Haoussa", "Hausa"),
+    (&["haw"], "Hawaïen", "Hawaiian"),
+    (&["he", "heb", "iw"], "Hébreu", "Hebrew"),
+    (&["hi", "hin"], "Hindi", "Hindi"),
+    (&["hmn"], "Hmong", "Hmong"),
+    (&["hu", "hun"], "Hongrois", "Hungarian"),
+    (&["ig", "ibo"], "Igbo", "Igbo"),
+    (&["id", "ind", "in"], "Indonésien", "Indonesian"),
+    (&["iu", "iku"], "Inuktitut", "Inuktitut"),
+    (&["ga", "gle"], "Irlandais", "Irish"),
+    (&["is", "isl", "ice"], "Islandais", "Icelandic"),
+    (&["it", "ita"], "Italien", "Italian"),
+    (&["ja", "jpn"], "Japonais", "Japanese"),
+    (&["jv", "jav"], "Javanais", "Javanese"),
+    (&["kn", "kan"], "Kannada", "Kannada"),
+    (&["kk", "kaz"], "Kazakh", "Kazakh"),
+    (&["km", "khm"], "Khmer", "Khmer"),
+    (&["rw", "kin"], "Kinyarwanda", "Kinyarwanda"),
+    (&["ky", "kir"], "Kirghiz", "Kyrgyz"),
+    (&["tlh"], "Klingon", "Klingon"),
+    (&["ku", "kur"], "Kurde", "Kurdish"),
+    (&["lo", "lao"], "Lao", "Lao"),
+    (&["la", "lat"], "Latin", "Latin"),
+    (&["lv", "lav"], "Letton", "Latvian"),
+    (&["ln", "lin"], "Lingala", "Lingala"),
+    (&["lt", "lit"], "Lituanien", "Lithuanian"),
+    (&["lg", "lug"], "Louganda", "Ganda"),
+    (&["lb", "ltz"], "Luxembourgeois", "Luxembourgish"),
+    (&["mk", "mkd", "mac"], "Macédonien", "Macedonian"),
+    (&["ms", "msa", "may"], "Malais", "Malay"),
+    (&["ml", "mal"], "Malayalam", "Malayalam"),
+    (&["mg", "mlg"], "Malgache", "Malagasy"),
+    (&["mt", "mlt"], "Maltais", "Maltese"),
+    (&["cmn"], "Mandarin", "Mandarin"),
+    (&["mi", "mri", "mao"], "Maori", "Māori"),
+    (&["mr", "mar"], "Marathi", "Marathi"),
+    (&["mn", "mon"], "Mongol", "Mongolian"),
+    (&["nl", "nld", "dut"], "Néerlandais", "Dutch"),
+    (&["ne", "nep"], "Népalais", "Nepali"),
+    (&["no", "nor"], "Norvégien", "Norwegian"),
+    (&["nb", "nob"], "Norvégien (bokmål)", "Norwegian Bokmål"),
+    (&["nn", "nno"], "Norvégien (nynorsk)", "Norwegian Nynorsk"),
+    (&["oc", "oci"], "Occitan", "Occitan"),
+    (&["or", "ori"], "Oriya", "Oriya"),
+    (&["om", "orm"], "Oromo", "Oromo"),
+    (&["os", "oss"], "Ossète", "Ossetian"),
+    (&["ug", "uig"], "Ouïghour", "Uyghur"),
+    (&["ur", "urd"], "Ourdou", "Urdu"),
+    (&["uz", "uzb"], "Ouzbek", "Uzbek"),
+    (&["ps", "pus"], "Pachto", "Pashto"),
+    (&["pa", "pan"], "Pendjabi", "Punjabi"),
+    (&["fa", "fas", "per"], "Persan", "Persian"),
+    (&["fil"], "Philippin", "Filipino"),
+    (&["pl", "pol"], "Polonais", "Polish"),
+    (&["pt", "por"], "Portugais", "Portuguese"),
+    (&["qu", "que"], "Quechua", "Quechua"),
+    (&["ro", "ron", "rum"], "Roumain", "Romanian"),
+    (&["ru", "rus"], "Russe", "Russian"),
+    (&["sah"], "Sakha", "Sakha"),
+    (&["sm", "smo"], "Samoan", "Samoan"),
+    (&["sc", "srd"], "Sarde", "Sardinian"),
+    (&["sr", "srp", "scc"], "Serbe", "Serbian"),
+    (&["sh", "scr"], "Serbo-croate", "Serbo-Croatian"),
+    (&["sn", "sna"], "Shona", "Shona"),
+    (&["sk", "slk", "slo"], "Slovaque", "Slovak"),
+    (&["sl", "slv"], "Slovène", "Slovenian"),
+    (&["so", "som"], "Somalien", "Somali"),
+    (&["st", "sot"], "Sotho", "Southern Sotho"),
+    (&["sv", "swe"], "Suédois", "Swedish"),
+    (&["su", "sun"], "Sundanais", "Sundanese"),
+    (&["sw", "swa"], "Swahili", "Swahili"),
+    (&["tg", "tgk"], "Tadjik", "Tajik"),
+    (&["tl", "tgl"], "Tagalog", "Tagalog"),
+    (&["ty", "tah"], "Tahitien", "Tahitian"),
+    (&["ta", "tam"], "Tamoul", "Tamil"),
+    (&["tt", "tat"], "Tatar", "Tatar"),
+    (&["cs", "ces", "cze"], "Tchèque", "Czech"),
+    (&["ce", "che"], "Tchétchène", "Chechen"),
+    (&["te", "tel"], "Télougou", "Telugu"),
+    (&["th", "tha"], "Thaï", "Thai"),
+    (&["bo", "bod", "tib"], "Tibétain", "Tibetan"),
+    (&["ti", "tir"], "Tigrigna", "Tigrinya"),
+    (&["to", "ton"], "Tongan", "Tongan"),
+    (&["ts", "tso"], "Tsonga", "Tsonga"),
+    (&["tn", "tsn"], "Tswana", "Tswana"),
+    (&["tr", "tur"], "Turc", "Turkish"),
+    (&["tk", "tuk"], "Turkmène", "Turkmen"),
+    (&["uk", "ukr"], "Ukrainien", "Ukrainian"),
+    (&["ve", "ven"], "Venda", "Venda"),
+    (&["vi", "vie"], "Vietnamien", "Vietnamese"),
+    (&["wo", "wol"], "Wolof", "Wolof"),
+    (&["xh", "xho"], "Xhosa", "Xhosa"),
+    (&["yi", "yid", "ji"], "Yiddish", "Yiddish"),
+    (&["yo", "yor"], "Yoruba", "Yoruba"),
+    (&["zu", "zul"], "Zoulou", "Zulu"),
+    (&["mul"], "Langues multiples", "Multiple Languages"),
+    (&["mis"], "Autre langue", "Other Language"),
 ];
 
 /// Variantes régionales ou d'écriture dont la distinction compte
 /// pour choisir une piste (doublage/sous-titres), sous la forme
 /// « code canonique-suffixe » en minuscules. Un suffixe absent de
 /// cette table retombe sur le nom de la langue de base.
-const LANGUAGE_VARIANTS: &[(&str, &str)] = &[
-    ("de-at", "Allemand (Autriche)"),
-    ("de-ch", "Allemand (Suisse)"),
-    ("de-de", "Allemand (Allemagne)"),
-    ("en-au", "Anglais (Australie)"),
-    ("en-ca", "Anglais (Canada)"),
-    ("en-gb", "Anglais (Royaume-Uni)"),
-    ("en-us", "Anglais (États-Unis)"),
-    ("es-419", "Espagnol (Amérique latine)"),
-    ("es-es", "Espagnol (Espagne)"),
-    ("es-mx", "Espagnol (Mexique)"),
-    ("fr-be", "Français (Belgique)"),
-    ("fr-ca", "Français (Canada)"),
-    ("fr-ch", "Français (Suisse)"),
-    ("fr-fr", "Français (France)"),
-    ("pt-br", "Portugais (Brésil)"),
-    ("pt-pt", "Portugais (Portugal)"),
-    ("sr-cyrl", "Serbe (cyrillique)"),
-    ("sr-latn", "Serbe (latin)"),
-    ("zh-cn", "Chinois simplifié"),
-    ("zh-hans", "Chinois simplifié"),
-    ("zh-hant", "Chinois traditionnel"),
-    ("zh-hk", "Chinois traditionnel"),
-    ("zh-tw", "Chinois traditionnel"),
+const LANGUAGE_VARIANTS: &[(&str, &str, &str)] = &[
+    ("de-at", "Allemand (Autriche)", "German (Austria)"),
+    ("de-ch", "Allemand (Suisse)", "German (Switzerland)"),
+    ("de-de", "Allemand (Allemagne)", "German (Germany)"),
+    ("en-au", "Anglais (Australie)", "English (Australia)"),
+    ("en-ca", "Anglais (Canada)", "English (Canada)"),
+    ("en-gb", "Anglais (Royaume-Uni)", "English (United Kingdom)"),
+    ("en-us", "Anglais (États-Unis)", "English (United States)"),
+    ("es-419", "Espagnol (Amérique latine)", "Spanish (Latin America)"),
+    ("es-es", "Espagnol (Espagne)", "Spanish (Spain)"),
+    ("es-mx", "Espagnol (Mexique)", "Spanish (Mexico)"),
+    ("fr-be", "Français (Belgique)", "French (Belgium)"),
+    ("fr-ca", "Français (Canada)", "French (Canada)"),
+    ("fr-ch", "Français (Suisse)", "French (Switzerland)"),
+    ("fr-fr", "Français (France)", "French (France)"),
+    ("pt-br", "Portugais (Brésil)", "Portuguese (Brazil)"),
+    ("pt-pt", "Portugais (Portugal)", "Portuguese (Portugal)"),
+    ("sr-cyrl", "Serbe (cyrillique)", "Serbian (Cyrillic)"),
+    ("sr-latn", "Serbe (latin)", "Serbian (Latin)"),
+    ("zh-cn", "Chinois simplifié", "Simplified Chinese"),
+    ("zh-hans", "Chinois simplifié", "Simplified Chinese"),
+    ("zh-hant", "Chinois traditionnel", "Traditional Chinese"),
+    ("zh-hk", "Chinois traditionnel", "Traditional Chinese"),
+    ("zh-tw", "Chinois traditionnel", "Traditional Chinese"),
 ];
 
 /// Nom de langue français pour un code de piste libmpv.
@@ -641,7 +646,12 @@ const LANGUAGE_VARIANTS: &[(&str, &str)] = &[
 /// Code inconnu rendu tel quel, nettoyé (repli honnête : jamais
 /// de nom inventé). `und` (indéterminée), `zxx` (aucun contenu
 /// linguistique) et vide valent absence.
+#[cfg(test)]
 fn language_label(raw: &str) -> Option<String> {
+    language_label_lang(raw, false)
+}
+
+fn language_label_lang(raw: &str, lang_en: bool) -> Option<String> {
     let cleaned = clean_menu_label(raw)?;
     let tag = cleaned.to_ascii_lowercase().replace('_', "-");
     let tag = tag.split(['@', '.']).next().unwrap_or(&tag);
@@ -650,22 +660,24 @@ fn language_label(raw: &str) -> Option<String> {
     if matches!(primary, "und" | "zxx") {
         return None;
     }
-    let Some((codes, name)) = LANGUAGES
+    let Some((codes, name_fr, name_en)) = LANGUAGES
         .iter()
-        .find(|(codes, _)| codes.contains(&primary))
+        .find(|(codes, _, _)| codes.contains(&primary))
     else {
         return Some(cleaned);
     };
     if let Some(suffix) = subtags.next() {
         let variant = format!("{}-{suffix}", codes[0]);
-        if let Some((_, variant_name)) = LANGUAGE_VARIANTS
+        if let Some((_, variant_fr, variant_en)) = LANGUAGE_VARIANTS
             .iter()
-            .find(|(key, _)| *key == variant)
+            .find(|(key, _, _)| *key == variant)
         {
-            return Some(variant_name.to_string());
+            return Some(
+                if lang_en { variant_en } else { variant_fr }.to_string(),
+            );
         }
     }
-    Some(name.to_string())
+    Some(if lang_en { name_en } else { name_fr }.to_string())
 }
 
 /// Libellé d'une piste (vidéo/audio/sous-titres, secondaire
@@ -673,7 +685,18 @@ fn language_label(raw: &str) -> Option<String> {
 /// « Langue — Titre » si les deux existent et diffèrent, sinon
 /// celui qui existe, sinon `None` (repli générique).
 pub fn track_menu_label(lang: Option<&str>, title: Option<&str>) -> Option<String> {
-    let lang = lang.and_then(language_label);
+    track_menu_label_lang(lang, title, false)
+}
+
+/// Même libellé de piste, nom de langue dans la langue de
+/// l'interface ; le titre fourni par le fichier n'est jamais
+/// traduit.
+pub fn track_menu_label_lang(
+    lang: Option<&str>,
+    title: Option<&str>,
+    lang_en: bool,
+) -> Option<String> {
+    let lang = lang.and_then(|raw| language_label_lang(raw, lang_en));
     let title = title.and_then(clean_menu_label);
     match (lang, title) {
         (Some(lang), Some(title)) => {
@@ -750,10 +773,11 @@ fn numbered(
     count: usize,
     current: Option<usize>,
     labels: &[Option<String>],
+    lang_en: bool,
 ) -> Vec<MenuItem> {
     numbered_disabled(
         id_prefix, label_prefix, empty_label, count,
-        current, labels, &[])
+        current, labels, &[], lang_en)
 }
 
 /// Même sous-menu numéroté, avec entrées grisées
@@ -768,6 +792,7 @@ fn numbered_disabled(
     current: Option<usize>,
     labels: &[Option<String>],
     disabled: &[bool],
+    lang_en: bool,
 ) -> Vec<MenuItem> {
     if count == 0 {
         return vec![MenuItem::new(&format!("{id_prefix}.aucun"), empty_label).enabled(false)];
@@ -808,7 +833,11 @@ fn numbered_disabled(
             };
             let absent = disabled.get(index).copied().unwrap_or(false);
             let label = if absent {
-                format!("{label} (introuvable)")
+                if lang_en {
+                    format!("{label} (not found)")
+                } else {
+                    format!("{label} (introuvable)")
+                }
             } else {
                 label
             };
@@ -860,12 +889,219 @@ fn crop_of(slug: &str) -> Crop {
     }
 }
 
+/// Libellé anglais d'un élément statique, par id stable.
+/// `None` = libellé dynamique ou déjà universel, traité par
+/// les modèles bornés de [`translate_menu_item_en`] ou laissé
+/// tel quel (nom de fichier, piste, chapitre, périphérique,
+/// filtre enregistré nommé par l'utilisateur).
+fn menu_label_en(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "pandia.a_propos" => "About Pandia",
+        "pandia.mises_a_jour" => "Check for Updates…",
+        "pandia.preferences" => "Preferences…",
+        "pandia.services" => "Services",
+        "pandia.services.aucun" => "No Services",
+        "pandia.masquer" => "Hide Pandia",
+        "pandia.masquer_autres" => "Hide Others",
+        "pandia.tout_afficher" => "Show All",
+        "pandia.quitter" => "Quit Pandia",
+        "fichier.ouvrir" => "Open File…",
+        "fichier.ouvrir_nouvelle_fenetre" => "Open File in New Window…",
+        "fichier.ouvrir_url" => "Open URL…",
+        "fichier.ouvrir_url_nouvelle_fenetre" => "Open Address in New Window…",
+        "fichier.recent" => "Open Recent",
+        "fichier.recent.vider" => "Clear List",
+        "fichier.historique" => "Playback History…",
+        "fichier.afficher_explorateur" => "Show Current File in Explorer",
+        "fichier.supprimer" => "Delete Current File…",
+        "fichier.sauvegarder_playlist" => "Save Current Playlist…",
+        "fichier.fermer" => "Close",
+        "edition.annuler" => "Undo",
+        "edition.retablir" => "Redo",
+        "edition.couper" => "Cut",
+        "edition.copier" => "Copy",
+        "edition.coller" => "Paste",
+        "edition.supprimer" => "Delete",
+        "edition.tout_selectionner" => "Select All",
+        "edition.transformations" => "Transformations",
+        "edition.transformations.majuscules" => "Make Upper Case",
+        "edition.transformations.minuscules" => "Make Lower Case",
+        "edition.transformations.capitale" => "Capitalize",
+        "edition.parole" => "Speech",
+        "edition.parole.commencer" => "Start Speaking",
+        "edition.parole.arreter" => "Stop Speaking",
+        "lecture.arreter" => "Stop and Clear Playlist",
+        "lecture.avancer_5s" => "Forward 5 Seconds",
+        "lecture.image_suivante" => "Next Frame",
+        "lecture.reculer_5s" => "Backward 5 Seconds",
+        "lecture.image_precedente" => "Previous Frame",
+        "lecture.debut" => "Go to Beginning",
+        "lecture.aller_a" => "Go to…",
+        "lecture.afficher_heure" => "Show Time",
+        "lecture.vitesse_x2" => "Increase Speed ×2",
+        "lecture.vitesse_x1_1" => "Increase Speed by 1.1×",
+        "lecture.vitesse_0_5" => "Decrease Speed to 0.5×",
+        "lecture.vitesse_x0_9" => "Decrease Speed by 0.9×",
+        "lecture.vitesse_reinitialiser" => "Reset Speed",
+        "lecture.capture" => "Take Screenshot",
+        "lecture.dossier_captures" => "Open Screenshot Folder",
+        "lecture.boucle_ab" => "A-B Loop",
+        "lecture.boucle_fichier" => "File Loop",
+        "lecture.panneau_playlist" => "Show Playlist Panel",
+        "lecture.boucle_playlist" => "Loop Playlist",
+        "lecture.playlist" => "Playlist",
+        "lecture.fichier_suivant" => "Next File",
+        "lecture.fichier_precedent" => "Previous File",
+        "lecture.panneau_chapitres" => "Show Chapters Panel",
+        "lecture.chapitres" => "Chapters",
+        "lecture.panneau_historique" => "Show History Panel",
+        "lecture.chapitre_suivant" => "Next Chapter",
+        "lecture.chapitre_precedent" => "Previous Chapter",
+        "video.panneau" => "Show Video Panel",
+        "video.boucler_pistes" => "Cycle Video Tracks",
+        "video.piste" => "Video Track",
+        "video.taille_moitie" => "Half Size",
+        "video.taille_normale" => "Normal Size",
+        "video.taille_double" => "Double Size",
+        "video.ajuster_ecran" => "Fit to Screen",
+        "video.ajuster_fenetre_video" => "Fit Window to Video",
+        "video.taille_augmenter" => "Increase Size",
+        "video.taille_diminuer" => "Decrease Size",
+        "video.pip" => "Enable Picture-in-Picture (PiP)",
+        "video.plein_ecran" => "Full Screen",
+        "video.flotter" => "Float on Top",
+        "video.verrouiller_aspect" => "Lock Window Aspect Ratio",
+        "video.texte_temps_reel" => "Live Text",
+        "video.mode_musique" => "Music Mode",
+        "video.format" => "Aspect Ratio",
+        "video.format.defaut" => "Default",
+        "video.rognage" => "Crop",
+        "video.rognage.aucun" => "None",
+        "video.rognage.personnalise" => "Custom…",
+        "video.rotation" => "Rotation",
+        "video.pivoter" => "Flip",
+        "video.pivoter.horizontal" => "Horizontally (Mirror)",
+        "video.pivoter.vertical" => "Vertically",
+        "video.desentrelacer" => "Deinterlace",
+        "video.delogo" => "Delogo…",
+        "video.filtres" => "Video Filters…",
+        "video.filtres_enregistres" => "Saved Video Filters",
+        "audio.panneau" => "Show Audio Panel",
+        "audio.boucler_pistes" => "Cycle Audio Tracks",
+        "audio.piste" => "Audio Track",
+        "audio.piste_externe" => "Add External Audio Track…",
+        "audio.muet" => "Mute",
+        "audio.delai_reinitialiser" => "Reset Audio Delay",
+        "audio.peripherique" => "Output Device",
+        "audio.peripherique.defaut" => "Default (Automatic)",
+        "audio.peripherique.aucun" => "No Device Detected",
+        "audio.filtres" => "Audio Filters…",
+        "audio.filtres_enregistres" => "Saved Audio Filters",
+        "sous_titres.panneau" => "Show Subtitles Panel",
+        "sous_titres.boucler" => "Cycle Subtitles",
+        "sous_titres.piste" => "Subtitles",
+        "sous_titres.piste.aucune" | "sous_titres.secondaire.aucune" => "<None>",
+        "sous_titres.masquer" => "Hide Subtitles",
+        "sous_titres.secondaire" => "Secondary Subtitle",
+        "sous_titres.masquer_secondaire" => "Hide Secondary Subtitles",
+        "sous_titres.ajouter_fichier" => "Add Subtitle File…",
+        "sous_titres.chercher_en_ligne" => "Search Online Subtitles…",
+        "sous_titres.chercher_en_ligne_sur" => "Search Online Subtitles on",
+        "sous_titres.chercher_en_ligne_sur.aucune" => "No Source",
+        "sous_titres.sauvegarder_telecharge" => "Save Downloaded Subtitle…",
+        "sous_titres.encodage" => "Encoding",
+        "sous_titres.taille_augmenter" => "Increase Size",
+        "sous_titres.taille_diminuer" => "Decrease Size",
+        "sous_titres.taille_reinitialiser" => "Reset Size",
+        "sous_titres.delai_reinitialiser" => "Reset Delay",
+        "sous_titres.police" => "Font…",
+        "plugin.gerer" => "Manage Plugins",
+        "plugin.panneau" => "Show/Hide Plugin Panel",
+        "plugin.outil_developpeur" => "Developer Tool",
+        "plugin.outil_developpeur.aucun" => "No Plugins",
+        "plugin.recharger" => "Reload All Plugins",
+        "fenetre.reduire" => "Minimize",
+        "fenetre.agrandir" => "Zoom",
+        "fenetre.mini" => "Mini Player",
+        "fenetre.inspecteur" => "Inspector",
+        "fenetre.journaux" => "Log Viewer",
+        "fenetre.premier_plan" => "Bring All to Front",
+        "aide.aide" => "Pandia Help",
+        "aide.diagnostic" => "Copy Diagnostic Information",
+        "aide.points_forts" => "Highlights of This Version",
+        "aide.site" => "Website",
+        _ => return None,
+    })
+}
+
+/// Traduit un élément et sa cascade en anglais, par id et
+/// modèles dynamiques exacts seulement. Les libellés fournis
+/// par l'utilisateur ou le fichier restent intacts.
+fn translate_menu_item_en(item: &mut MenuItem) {
+    if let Some(label) = menu_label_en(&item.id) {
+        item.label = label.to_string();
+    } else {
+        let id = item.id.as_str();
+        let label = item.label.as_str();
+        let translated = match id {
+            "lecture.pause" => Some(
+                if label == "Lire" { "Play" } else { "Pause" }.to_string(),
+            ),
+            "lecture.vitesse" => label
+                .strip_prefix("Vitesse : ")
+                .map(|v| format!("Speed: {}", v.replace(',', "."))),
+            "audio.volume" => label
+                .strip_prefix("Volume : ")
+                .map(|v| format!("Volume: {}", v.replace(',', "."))),
+            "audio.delai" => label
+                .strip_prefix("Délai audio : ")
+                .map(|v| format!("Audio Delay: {}", v.replace(',', "."))),
+            "sous_titres.delai" => label
+                .strip_prefix("Délai des sous-titres : ")
+                .map(|v| format!("Subtitle Delay: {}", v.replace(',', "."))),
+            _ => None,
+        };
+        if let Some(translated) = translated {
+            item.label = translated;
+        }
+    }
+    if let Some(shortcut) = &mut item.shortcut {
+        *shortcut = shortcut
+            .replace("Maj+Droite", "Shift+Right")
+            .replace("Maj+Gauche", "Shift+Left")
+            .replace("Maj+", "Shift+")
+            .replace("Espace", "Space");
+    }
+    for child in &mut item.submenu {
+        translate_menu_item_en(child);
+    }
+}
+
+fn translate_menus_en(menus: &mut [Menu]) {
+    for menu in menus {
+        menu.label = match menu.id.as_str() {
+            "fichier" => "File",
+            "edition" => "Edit",
+            "lecture" => "Playback",
+            "video" => "Video",
+            "sous_titres" => "Subtitles",
+            "fenetre" => "Window",
+            "aide" => "Help",
+            _ => &menu.label,
+        }
+        .to_string();
+        for item in &mut menu.items {
+            translate_menu_item_en(item);
+        }
+    }
+}
+
 /// Construit l'arbre complet des menus, dans l'ordre réel de la
 /// barre IINA : Pandia · Fichier · Édition · Lecture · Vidéo ·
 /// Audio · Sous-titres · Plugin · Fenêtre · Aide.
 pub fn build_menus(ctx: &MenuContext) -> Vec<Menu> {
     let media = ctx.has_media;
-    vec![
+    let mut menus = vec![
         menu_pandia(),
         menu_fichier(ctx),
         menu_edition(),
@@ -876,7 +1112,11 @@ pub fn build_menus(ctx: &MenuContext) -> Vec<Menu> {
         menu_plugin(ctx),
         menu_fenetre(ctx),
         menu_aide(),
-    ]
+    ];
+    if ctx.lang_en {
+        translate_menus_en(&mut menus);
+    }
+    menus
 }
 
 fn menu_pandia() -> Menu {
@@ -915,11 +1155,12 @@ fn menu_fichier(ctx: &MenuContext) -> Menu {
     let media = ctx.has_media;
     let mut recents = numbered(
         "fichier.recent",
-        "Élément récent",
-        "Aucun élément récent",
+        if ctx.lang_en { "Recent Item" } else { "Élément récent" },
+        if ctx.lang_en { "No Recent Items" } else { "Aucun élément récent" },
         ctx.recent_count,
         None,
         &ctx.recent_labels,
+        ctx.lang_en,
     );
     // Les récents sont des actions, pas des choix : pas de coche.
     for item in &mut recents {
@@ -1105,12 +1346,13 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
                 .enabled(ctx.playlist_count > 0)
                 .submenu(numbered_disabled(
                     "lecture.playlist",
-                    "Élément",
-                    "Aucun élément",
+                    if ctx.lang_en { "Item" } else { "Élément" },
+                    if ctx.lang_en { "No Items" } else { "Aucun élément" },
                     ctx.playlist_count,
                     ctx.current_playlist_index,
                     &ctx.playlist_labels,
                     &ctx.playlist_missing,
+                    ctx.lang_en,
                 )),
             MenuItem::separator("lecture.sep.6"),
             MenuItem::new("lecture.fichier_suivant", "Fichier suivant")
@@ -1130,11 +1372,12 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
                 .enabled(ctx.chapter_count > 0)
                 .submenu(numbered(
                     "lecture.chapitres",
-                    "Chapitre",
-                    "Aucun chapitre",
+                    if ctx.lang_en { "Chapter" } else { "Chapitre" },
+                    if ctx.lang_en { "No Chapters" } else { "Aucun chapitre" },
                     ctx.chapter_count,
                     ctx.current_chapter_index,
                     &ctx.chapter_labels,
+                    ctx.lang_en,
                 )),
             // Sidebar historique (panneau 3) : même liste
             // groupée/recherchable que la fenêtre séparée
@@ -1189,13 +1432,19 @@ fn saved_filters_submenu(
     let mut items: Vec<MenuItem> = Vec::new();
     if filters.is_empty() {
         items.push(
-            MenuItem::new(&format!("{prefix}.aucun"), "Aucun filtre enregistré")
+            MenuItem::new(&format!("{prefix}.aucun"), if ctx.lang_en { "No Saved Filters" } else { "Aucun filtre enregistré" })
                 .enabled(false),
         );
     } else {
         for (index, filter) in filters.iter().enumerate() {
             let label = clean_menu_label(&filter.name)
-                .unwrap_or_else(|| format!("Filtre {}", index + 1));
+                .unwrap_or_else(|| {
+                    if ctx.lang_en {
+                        format!("Filter {}", index + 1)
+                    } else {
+                        format!("Filtre {}", index + 1)
+                    }
+                });
             let mut item = MenuItem::new(&format!("{prefix}.{}", index + 1), label)
                 .enabled(can_apply)
                 .checked(is_current(&filter.chain, current));
@@ -1208,7 +1457,7 @@ fn saved_filters_submenu(
     items.push(
         MenuItem::new(
             &format!("{prefix}.enregistrer"),
-            "Enregistrer les filtres actuels…",
+            if ctx.lang_en { "Save Current Filters…" } else { "Enregistrer les filtres actuels…" },
         )
         .enabled(can_apply && chain_nonempty),
     );
@@ -1218,7 +1467,13 @@ fn saved_filters_submenu(
             .enumerate()
             .map(|(index, filter)| {
                 let label = clean_menu_label(&filter.name)
-                    .unwrap_or_else(|| format!("Filtre {}", index + 1));
+                    .unwrap_or_else(|| {
+                        if ctx.lang_en {
+                            format!("Filter {}", index + 1)
+                        } else {
+                            format!("Filtre {}", index + 1)
+                        }
+                    });
                 let mut item = MenuItem::new(
                     &format!("{prefix}.supprimer.{}", index + 1),
                     label,
@@ -1231,7 +1486,7 @@ fn saved_filters_submenu(
         items.push(
             MenuItem::new(
                 &format!("{prefix}.supprimer"),
-                "Supprimer un filtre enregistré",
+                if ctx.lang_en { "Delete a Saved Filter" } else { "Supprimer un filtre enregistré" },
             )
             .submenu(deletions),
         );
@@ -1295,11 +1550,12 @@ fn menu_video(ctx: &MenuContext, media: bool) -> Menu {
                 .enabled(media && ctx.video_track_count > 0)
                 .submenu(numbered(
                     "video.piste",
-                    "Piste",
-                    "Aucune piste vidéo",
+                    if ctx.lang_en { "Track" } else { "Piste" },
+                    if ctx.lang_en { "No Video Tracks" } else { "Aucune piste vidéo" },
                     ctx.video_track_count,
                     ctx.current_video_track,
                     &ctx.video_track_labels,
+                    ctx.lang_en,
                 )),
             MenuItem::separator("video.sep.2"),
             // Géométrie verrouillée en musique (carré 300)
@@ -1466,11 +1722,12 @@ fn menu_audio(ctx: &MenuContext, media: bool) -> Menu {
         };
         let mut devices = numbered(
             "audio.peripherique",
-            "Périphérique",
-            "Aucun périphérique détecté",
+            if ctx.lang_en { "Device" } else { "Périphérique" },
+            if ctx.lang_en { "No Device Detected" } else { "Aucun périphérique détecté" },
             ctx.audio_devices.len(),
             current,
             &labels,
+            ctx.lang_en,
         );
         // Clé stable = nom libmpv : la sélection suit le
         // périphérique, pas la ligne, quand la liste est
@@ -1493,11 +1750,12 @@ fn menu_audio(ctx: &MenuContext, media: bool) -> Menu {
                 .enabled(media && ctx.audio_track_count > 0)
                 .submenu(numbered(
                     "audio.piste",
-                    "Piste",
-                    "Aucune piste audio",
+                    if ctx.lang_en { "Track" } else { "Piste" },
+                    if ctx.lang_en { "No Audio Tracks" } else { "Aucune piste audio" },
                     ctx.audio_track_count,
                     ctx.current_audio_track,
                     &ctx.audio_track_labels,
+                    ctx.lang_en,
                 )),
             MenuItem::new(
                 "audio.piste_externe",
@@ -1574,11 +1832,12 @@ fn menu_sous_titres(ctx: &MenuContext, media: bool) -> Menu {
     ];
     pistes.extend(numbered(
         "sous_titres.piste",
-        "Piste",
-        "Aucune piste de sous-titres",
+        if ctx.lang_en { "Track" } else { "Piste" },
+        if ctx.lang_en { "No Subtitle Tracks" } else { "Aucune piste de sous-titres" },
         ctx.subtitle_track_count,
         ctx.current_subtitle_track,
         &ctx.subtitle_track_labels,
+        ctx.lang_en,
     ));
     if ctx.subtitle_track_count == 0 {
         // Pas de placeholder en double : <Aucune> suffit.
@@ -1594,11 +1853,12 @@ fn menu_sous_titres(ctx: &MenuContext, media: bool) -> Menu {
         secondaires.extend(
             numbered(
                 "sous_titres.secondaire",
-                "Piste",
-                "Aucune piste de sous-titres",
+                if ctx.lang_en { "Track" } else { "Piste" },
+                if ctx.lang_en { "No Subtitle Tracks" } else { "Aucune piste de sous-titres" },
                 ctx.subtitle_track_count,
                 ctx.current_secondary_subtitle_track,
                 &ctx.subtitle_track_labels,
+                ctx.lang_en,
             )
             .into_iter()
             .map(|item| item.enabled(has_subtitles)),
@@ -1844,6 +2104,122 @@ mod tests {
                 "Fenêtre",
                 "Aide"
             ]
+        );
+    }
+
+    #[test]
+    fn menus_anglais_complets_sans_toucher_aux_noms_utilisateur() {
+        let mut ctx = media_ctx();
+        ctx.lang_en = true;
+        ctx.paused = true;
+        ctx.speed = 1.5;
+        ctx.volume = 62.5;
+        ctx.audio_delay_s = 0.5;
+        ctx.subtitle_delay_s = -0.5;
+        ctx.recent_count = 2;
+        ctx.recent_labels = vec![Some("Mon film".into()), None];
+        ctx.playlist_labels = vec![
+            Some("Épisode perdu".into()),
+            None,
+            Some("Élément 3".into()),
+        ];
+        ctx.playlist_missing = vec![true, false, false];
+        ctx.chapter_labels = vec![Some("Ouverture".into()), None, None, None];
+        ctx.saved_video_filters = vec![
+            SavedFilter { name: "Filtre 1".into(), chain: "hflip".into() },
+            SavedFilter { name: "".into(), chain: "vflip".into() },
+        ];
+        ctx.current_vf_chain = Some("hflip".into());
+        ctx.libmpv_available = true;
+        let menus = build_menus(&ctx);
+        let labels: Vec<&str> =
+            menus.iter().map(|menu| menu.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Pandia", "File", "Edit", "Playback", "Video", "Audio",
+                "Subtitles", "Plugin", "Window", "Help"
+            ]
+        );
+        for (id, expected) in [
+            ("pandia.a_propos", "About Pandia"),
+            ("fichier.ouvrir", "Open File…"),
+            ("edition.coller", "Paste"),
+            ("lecture.pause", "Play"),
+            ("lecture.vitesse", "Speed: 1.5×"),
+            ("video.format", "Aspect Ratio"),
+            ("video.rognage.personnalise", "Custom…"),
+            ("audio.volume", "Volume: 62.5 %"),
+            ("audio.delai", "Audio Delay: 0.5 s"),
+            ("sous_titres.delai", "Subtitle Delay: -0.5 s"),
+            ("sous_titres.encodage", "Encoding"),
+            ("sous_titres.piste.aucune", "<None>"),
+            ("plugin.gerer", "Manage Plugins"),
+            ("fenetre.mini", "Mini Player"),
+            ("aide.points_forts", "Highlights of This Version"),
+            ("fichier.recent.2", "Recent Item 2"),
+            ("lecture.playlist.2", "Item 2"),
+            ("lecture.chapitres.2", "Chapter 2"),
+            ("video.filtres_enregistres.enregistrer", "Save Current Filters…"),
+            ("video.filtres_enregistres.supprimer", "Delete a Saved Filter"),
+            ("video.filtres_enregistres.2", "Filter 2"),
+        ] {
+            assert_eq!(item(&menus, id).label, expected, "{id}");
+        }
+        // Noms réels intacts, même français ou ressemblant à
+        // un repli générique ; seul le suffixe généré change.
+        assert_eq!(item(&menus, "fichier.recent.1").label, "Mon film");
+        assert_eq!(
+            item(&menus, "lecture.playlist.1").label,
+            "Épisode perdu (not found)"
+        );
+        assert_eq!(item(&menus, "lecture.playlist.3").label, "Élément 3");
+        assert_eq!(item(&menus, "lecture.chapitres.1").label, "Ouverture");
+        assert_eq!(item(&menus, "video.filtres_enregistres.1").label, "Filtre 1");
+        assert_eq!(
+            item(&menus, "lecture.pause").shortcut.as_deref(),
+            Some("Space")
+        );
+        assert_eq!(
+            item(&menus, "fichier.historique").shortcut.as_deref(),
+            Some("Shift+Ctrl+H")
+        );
+        assert_eq!(
+            item(&menus, "lecture.fichier_suivant").shortcut.as_deref(),
+            Some("Shift+Right")
+        );
+        // Français strictement inchangé.
+        ctx.lang_en = false;
+        let fr = build_menus(&ctx);
+        assert_eq!(fr[1].label, "Fichier");
+        assert_eq!(item(&fr, "lecture.pause").label, "Lire");
+        assert_eq!(
+            item(&fr, "lecture.pause").shortcut.as_deref(),
+            Some("Espace")
+        );
+        assert_eq!(
+            item(&fr, "lecture.playlist.1").label,
+            "Épisode perdu (introuvable)"
+        );
+    }
+
+    #[test]
+    fn noms_de_langues_de_pistes_en_anglais() {
+        assert_eq!(
+            track_menu_label_lang(Some("fra"), Some("Forcés"), true).as_deref(),
+            Some("French — Forcés")
+        );
+        assert_eq!(
+            track_menu_label_lang(Some("en-US"), None, true).as_deref(),
+            Some("English (United States)")
+        );
+        assert_eq!(
+            track_menu_label_lang(Some("zh-Hans"), None, true).as_deref(),
+            Some("Simplified Chinese")
+        );
+        assert_eq!(
+            track_menu_label_lang(Some("fra"), Some("Forcés"), false).as_deref(),
+            Some("Français — Forcés")
         );
     }
 
@@ -2493,8 +2869,8 @@ mod tests {
         // silence), codes courts en minuscules ASCII, et chaque
         // code de la table se reconnaît lui-même.
         let mut seen = HashSet::new();
-        for (codes, name) in LANGUAGES {
-            assert!(!name.is_empty());
+        for (codes, name, name_en) in LANGUAGES {
+            assert!(!name.is_empty() && !name_en.is_empty());
             for code in *codes {
                 assert!(
                     (2..=3).contains(&code.len())
@@ -2507,17 +2883,27 @@ mod tests {
                     Some(*name),
                     "code {code}"
                 );
+                assert_eq!(
+                    language_label_lang(code, true).as_deref(),
+                    Some(*name_en),
+                    "code {code} en anglais"
+                );
             }
         }
         // Chaque variante régionale vise une langue de la table et
         // se reconnaît sous sa forme canonique.
-        for (key, name) in LANGUAGE_VARIANTS {
+        for (key, name, name_en) in LANGUAGE_VARIANTS {
             let primary = key.split('-').next().unwrap();
             assert!(
-                LANGUAGES.iter().any(|(codes, _)| codes[0] == primary),
+                LANGUAGES.iter().any(|(codes, _, _)| codes[0] == primary),
                 "variante orpheline : {key}"
             );
             assert_eq!(language_label(key).as_deref(), Some(*name), "{key}");
+            assert_eq!(
+                language_label_lang(key, true).as_deref(),
+                Some(*name_en),
+                "{key} en anglais"
+            );
         }
     }
 

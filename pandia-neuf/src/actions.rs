@@ -787,6 +787,7 @@ mod menu_registry_tests {
             current_af_chain: Some("dynaudnorm".into()),
             libmpv_available: true,
             inspector_open: true,
+            lang_en: false,
         }
     }
 
@@ -798,6 +799,7 @@ mod menu_registry_tests {
         vec![
             ("sans_media", MenuContext::default()),
             ("plein", p.clone()),
+            ("anglais", MenuContext { lang_en: true, ..p.clone() }),
             ("pause_plein_ecran", MenuContext { paused: true, ..p.clone() }),
             (
                 "vitesse_volume_max",
@@ -954,12 +956,28 @@ mod menu_registry_tests {
                 }
                 // Raccourci affiché cohérent avec le registre.
                 match menu_shortcut(&item.id) {
-                    Some(attendu) => assert_eq!(
-                        item.shortcut.as_deref(),
-                        attendu,
-                        "[{nom}] raccourci incohérent : {}",
-                        item.id
-                    ),
+                    Some(attendu) => {
+                        // Le modèle porte le raccourci affiché :
+                        // en anglais, Maj/Espace/Droite/Gauche
+                        // sont traduits, le dispatch reste par id.
+                        let attendu = attendu.map(|shortcut| {
+                            if ctx.lang_en {
+                                shortcut
+                                    .replace("Maj+Droite", "Shift+Right")
+                                    .replace("Maj+Gauche", "Shift+Left")
+                                    .replace("Maj+", "Shift+")
+                                    .replace("Espace", "Space")
+                            } else {
+                                shortcut.to_string()
+                            }
+                        });
+                        assert_eq!(
+                            item.shortcut.as_deref(),
+                            attendu.as_deref(),
+                            "[{nom}] raccourci incohérent : {}",
+                            item.id
+                        );
+                    }
                     None => assert!(
                         item.shortcut.is_none(),
                         "[{nom}] raccourci hors registre : {}",

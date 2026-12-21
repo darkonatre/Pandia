@@ -16494,8 +16494,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .filter(|t| !t.trim().is_empty())
                         .or_else(|| m.get_string(&format!("track-list/{i}/external-filename"))
                             .and_then(|f| pandia_neuf::menus::file_menu_label(&f)));
-                    let label = pandia_neuf::menus::track_menu_label(
-                        lang.as_deref(), title.as_deref());
+                    let label = pandia_neuf::menus::track_menu_label_lang(
+                        lang.as_deref(), title.as_deref(), app.get_lang_en());
                     match ty.as_str() {
                         "video" => { if sel { cv = Some(vt); } vt += 1; video_labels.push(label); }
                         "audio" => { if sel { ca = Some(at); } at += 1; audio_labels.push(label); }
@@ -16695,6 +16695,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 current_af_chain: if s_has_media { current_af_chain } else { None },
                 libmpv_available,
                 inspector_open: app.get_inspector_open(),
+                lang_en: app.get_lang_en(),
                 ..Default::default()
             };
             // Bornes des ids dynamiques au moment du dispatch.

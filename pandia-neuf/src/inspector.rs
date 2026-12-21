@@ -24,7 +24,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::menus::{clean_menu_label, track_menu_label};
+use crate::menus::{clean_menu_label, track_menu_label_lang};
 use crate::panels::fold_text;
 
 /// Plafonds d'affichage : un fichier à des centaines de
@@ -259,7 +259,7 @@ fn fmt_duration(seconds: Option<f64>) -> String {
 /// omis ; une piste sans rien de connu dit « — ».
 fn track_value(track: &InspectorTrack, lang_en: bool) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if let Some(label) = track_menu_label(track.lang.as_deref(), track.title.as_deref()) {
+    if let Some(label) = track_menu_label_lang(track.lang.as_deref(), track.title.as_deref(), lang_en) {
         parts.push(label);
     }
     if let Some(codec) = clean(&track.codec) {

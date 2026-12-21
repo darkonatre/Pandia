@@ -1609,6 +1609,43 @@ pub fn sub_pos_step_fine(current: f64, steps: i32) -> f64 {
     sanitize_sub_pos(sanitize_sub_pos(current) + steps as f64)
 }
 
+/// Fraction 0..=1 d'une valeur sur la piste d'un curseur
+/// du panneau rapide (ajustements vidéo, bandes
+/// d'égaliseur, positions de sous-titres) : bornée,
+/// valeur aberrante ou plage vide = début de piste,
+/// jamais une pastille hors piste. Miroir exact du
+/// calcul d'affichage de `ui/app.slint`.
+pub fn slider_fraction(value: f64, min: f64, max: f64) -> f64 {
+    if !value.is_finite() || !min.is_finite() || !max.is_finite() || max <= min {
+        return 0.0;
+    }
+    ((value.clamp(min, max) - min) / (max - min)).clamp(0.0, 1.0)
+}
+
+/// Valeur d'un curseur du panneau rapide depuis la
+/// fraction du pointeur sur la piste : bornée aux
+/// extrêmes sans rebouclage, arrondie au pas entier du
+/// domaine (1 dB, 1 point d'ajustement, 1 % de position)
+/// pour que le glisser ne produise jamais de fraction
+/// que les setters refuseraient ou arrondiraient en
+/// silence. Fraction aberrante = valeur minimale,
+/// jamais un saut inventé.
+pub fn slider_value_from_fraction(
+    fraction: f64,
+    min: f64,
+    max: f64,
+) -> f64 {
+    if !min.is_finite() || !max.is_finite() || max <= min {
+        return if min.is_finite() { min } else { 0.0 };
+    }
+    let fraction = if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (min + fraction * (max - min)).round().clamp(min, max)
+}
+
 fn clamp_f64(value: f64, min: f64, max: f64, fallback: f64) -> f64 {
     if value.is_finite() {
         value.clamp(min, max)
@@ -4363,20 +4400,47 @@ mod tests {
         // depuis la préférence et resync après Réglages.
         let main = include_str!("main.rs").replace("\r\n", "\n");
         for needle in [
-            "Position sous-titres : {} %",
-            "Position : monter",
-            "Position : descendre",
+            "panel_stepper(\"Position\".into()",
             "Position : réinitialiser (bas)",
-            "sub_pos_step(q.sub_pos(),-1)",
-            "sub_pos_step(q.sub_pos(),1)",
-            "field_mut(\"subtitles.position\")",
+            "apply_quick_slider",
+            "field_mut(field)",
             "quick.borrow_mut().set_sub_pos(pref_num(",
             "if field_id == \"subtitles.position\"",
-            "Position secondaire : {} %",
-            "secondary_sub_pos_step(q.secondary_sub_pos(),-1)",
-            "field_mut(\"subtitles.secondary_position\")",
+            "panel_stepper(\"Secondaire\".into()",
+            "Secondaire : réinitialiser (haut)",
+            "\"subtitles.secondary_position\"",
         ] {
             assert!(main.contains(needle), "câblage position absent : {needle}");
+        }
+    }
+
+    #[test]
+    fn curseur_panneau_rapide_fraction_et_valeur_bornees() {
+        // Domaines réels des curseurs : ajustement vidéo
+        // bipolaire, bande d'égaliseur, position 0..100.
+        assert_eq!(slider_fraction(-100.0, -100.0, 100.0), 0.0);
+        assert_eq!(slider_fraction(0.0, -100.0, 100.0), 0.5);
+        assert_eq!(slider_fraction(100.0, -100.0, 100.0), 1.0);
+        assert_eq!(slider_fraction(999.0, -12.0, 12.0), 1.0);
+        assert_eq!(slider_fraction(f64::NAN, 0.0, 100.0), 0.0);
+        assert_eq!(slider_fraction(50.0, 100.0, 100.0), 0.0);
+        // Glisser : extrêmes tenus sans rebouclage, pas
+        // entier, fraction aberrante = minimum.
+        assert_eq!(slider_value_from_fraction(0.0, -12.0, 12.0), -12.0);
+        assert_eq!(slider_value_from_fraction(0.5, -12.0, 12.0), 0.0);
+        assert_eq!(slider_value_from_fraction(1.0, -12.0, 12.0), 12.0);
+        assert_eq!(slider_value_from_fraction(2.0, 0.0, 100.0), 100.0);
+        assert_eq!(slider_value_from_fraction(-1.0, 0.0, 100.0), 0.0);
+        assert_eq!(slider_value_from_fraction(f64::NAN, -100.0, 100.0), -100.0);
+        assert_eq!(slider_value_from_fraction(0.504, -100.0, 100.0), 1.0);
+        // Aller-retour fraction -> valeur -> fraction sur
+        // les trois domaines, à un pas près.
+        for (min, max) in [(-100.0, 100.0), (-12.0, 12.0), (0.0, 100.0)] {
+            for i in 0..=20 {
+                let f = i as f64 / 20.0;
+                let v = slider_value_from_fraction(f, min, max);
+                assert!((slider_fraction(v, min, max) - f).abs() <= 1.0 / (max - min) + 1e-9);
+            }
         }
     }
 

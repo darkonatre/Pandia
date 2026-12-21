@@ -1795,3 +1795,25 @@ lecture :
   re-preuve propre : environ **80 %** ; signature,
   licence produit, hébergeur/clé réels, compte
   Redouane et autre PC restent.
+- 21 déc. 2026, miniatures de seek validées à
+  l'écran de Redouane (13 h 33, réponse « oui ») :
+  confirmation du morceau déjà compté à moitié,
+  grille non regonflée au-delà, **≈ 85 %** inchangé.
+  Distribuable environ 80 %.
+- 21 déc. 2026, curseurs glissants du panneau rapide
+  façon IINA en local (vidéo -100..100, égaliseur
+  10 bandes -12..12 dB, positions sous-titres 0..100,
+  piste/remplissage bleu Pandia/pastille ovale/valeur,
+  glisser direct sans republication, Échap restaure,
+  molette un pas par cran, Narrator slider complet ;
+  limites nommées « pas de curseurs glissants
+  égaliseur » et « pas de curseur glissant position »
+  fermées ; égaliseur vertical dédié, champ numérique,
+  tactile et preuve écran restent) : **≈ 85 %**,
+  arrondi prudent inchangé. Recalcul sans gonfler :
+  gains pleins estimés sidebars/réglages +2, visuel
+  +1, fonctions +0,5, non vu écran comptés à moitié
+  et pondérés, total ≈ 85,9 annoncé **≈ 85 %**.
+  Distribuable suivi séparément : environ 80 %,
+  inchangé (signature, licence produit, hébergeur/clé
+  réels, compte Redouane et autre PC restent).

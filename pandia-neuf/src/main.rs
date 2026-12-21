@@ -931,25 +931,36 @@ fn panel_row(label: String, accessible_label: String,
         step_value: 0.0,
         step_min: 0.0,
         step_max: 0.0,
+        step_step: 1.0,
+        step_suffix: "".into(),
+        step_signed: false,
     }
 }
 
-/// Ligne pas à pas −/+ (kind 7, égaliseur) : boutons
-/// toujours visibles, clic de ligne = +1, Narrator en
-/// curseur quand `min < max` (bande en dB), sinon boutons
-/// seuls (préréglage). Bornes portées par la ligne pour
-/// que l'interface annonce la vraie plage.
+/// Ligne pas à pas (kind 7) : curseur glissant visible
+/// façon IINA quand `min < max` (ajustements vidéo,
+/// bandes d'égaliseur, positions de sous-titres :
+/// libellé court, piste, valeur à droite, glisser et
+/// Narrator en vrai slider), sinon boutons −/+ seuls
+/// (préréglage égaliseur). Bornes, pas Narrator, suffixe
+/// et signe portés par la ligne pour que l'interface
+/// annonce et affiche la vraie plage sans la deviner.
 #[allow(clippy::too_many_arguments)]
 fn panel_stepper(label: String, accessible_label: String,
                  description: String, value: String,
                  step_value: f64, step_min: f64,
-                 step_max: f64) -> PanelRow {
+                 step_max: f64, step_step: f64,
+                 step_suffix: &str,
+                 step_signed: bool) -> PanelRow {
     let mut row = panel_row(label, accessible_label,
                             description, value, 7,
                             false, false, false, true);
     row.step_value = step_value as f32;
     row.step_min = step_min as f32;
     row.step_max = step_max as f32;
+    row.step_step = step_step as f32;
+    row.step_suffix = step_suffix.into();
+    row.step_signed = step_signed;
     row
 }
 
@@ -2495,6 +2506,7 @@ fn apply_equalizer_gains(
     has_media: bool,
     gains: [f64; 10],
     notice: Option<String>,
+    persist: bool,
 ) {
     let gains = pandia_neuf::equalizer::sanitize_gains(gains);
     let chain = {
@@ -2505,7 +2517,12 @@ fn apply_equalizer_gains(
             gains,
         )
     };
-    save_prefs(prefs);
+    // Pendant le glisser d'une bande, la chaîne suit en
+    // direct mais le disque n'est écrit qu'au
+    // relâchement (`persist`), pas à chaque décibel.
+    if persist {
+        save_prefs(prefs);
+    }
     let has_player = player.borrow().is_some();
     let applied = if has_media && has_player {
         set_af_chain(player, &chain)
@@ -2562,6 +2579,186 @@ fn equalizer_panel_action(
             [0.0; 10],
             Some("Égaliseur réinitialisé à plat".into()),
         )),
+        _ => None,
+    }
+}
+
+/// Pose absolue d'une bande d'égaliseur depuis le
+/// curseur glissant (indices 5..14, valeur déjà arrondie
+/// au décibel par l'interface, rebornée ici). `None`
+/// hors bandes. Aucune notice : la valeur se lit dans la
+/// ligne et chez Narrator, pas en OSD à chaque décibel.
+fn equalizer_panel_set(
+    prefs: &Rc<RefCell<Preferences>>,
+    idx: usize,
+    value: f64,
+) -> Option<[f64; 10]> {
+    use pandia_neuf::equalizer as eq;
+    if !(5..=14).contains(&idx) {
+        return None;
+    }
+    let mut gains = eq::sanitize_gains(prefs.borrow().equalizer_gains);
+    eq::set_band(&mut gains, idx - 5, value)?;
+    Some(gains)
+}
+
+/// Applique la pose absolue d'un curseur du panneau
+/// rapide (glisser, Narrator SetValue) ou son pas
+/// Narrator converti en pose par l'appelant. Onglets :
+/// 1 Vidéo indices 3..7 ajustements -100..100, 2 Audio
+/// indices 5..14 bandes d'égaliseur -12..12 dB,
+/// 3 Sous-titres indices 6 et 8 positions 0..100.
+/// `final_value` faux pendant le glisser : application
+/// directe à libmpv, ni sauvegarde disque ni notice ;
+/// vrai au relâchement, à l'annulation Échap (valeur de
+/// départ), au pas et à SetValue : sauvegarde et notice
+/// une seule fois. Valeur aberrante ou indice hors
+/// curseur : rien, jamais un réglage inventé. Renvoie
+/// vrai si un curseur a été appliqué ; la republication
+/// des lignes reste à l'appelant (jamais pendant le
+/// glisser, les lignes ne bougent pas sous le pointeur).
+#[allow(clippy::too_many_arguments)]
+fn apply_quick_slider(
+    app: &App,
+    prefs: &Rc<RefCell<Preferences>>,
+    quick: &Rc<RefCell<QuickSettings>>,
+    player: &Rc<RefCell<Option<Mpv>>>,
+    has_media: bool,
+    tab: i32,
+    idx: usize,
+    value: f64,
+    final_value: bool,
+) -> bool {
+    if !value.is_finite() {
+        return false;
+    }
+    match tab {
+        1 if (3..=7).contains(&idx) => {
+            let value = value.round().clamp(
+                pandia_neuf::panels::ADJUSTMENT_MIN as f64,
+                pandia_neuf::panels::ADJUSTMENT_MAX as f64,
+            ) as i32;
+            let props = {
+                let mut q = quick.borrow_mut();
+                match idx {
+                    3 => q.set_brightness(value),
+                    4 => q.set_contrast(value),
+                    5 => q.set_saturation(value),
+                    6 => q.set_gamma(value),
+                    _ => q.set_hue(value),
+                };
+                q.to_mpv_properties()
+            };
+            if let Some(m) = player.borrow().as_ref() {
+                for (k, v) in props {
+                    m.set_string(k, &v);
+                }
+            }
+            true
+        }
+        2 => {
+            let Some(gains) = equalizer_panel_set(prefs, idx, value)
+            else {
+                return false;
+            };
+            apply_equalizer_gains(
+                app, prefs, player, has_media, gains, None,
+                final_value,
+            );
+            true
+        }
+        3 if idx == 6 || idx == 8 => {
+            let (pos, secondary) = {
+                let mut q = quick.borrow_mut();
+                if idx == 6 {
+                    (q.set_sub_pos(value.round()), false)
+                } else {
+                    (q.set_secondary_sub_pos(value.round()), true)
+                }
+            };
+            let props = quick.borrow().to_mpv_properties();
+            if let Some(m) = player.borrow().as_ref() {
+                for (k, v) in props {
+                    m.set_string(k, &v);
+                }
+            }
+            if final_value {
+                let field = if secondary {
+                    "subtitles.secondary_position"
+                } else {
+                    "subtitles.position"
+                };
+                if let Some(f) =
+                    prefs.borrow_mut().field_mut(field)
+                {
+                    f.set_number(pos);
+                }
+                save_prefs(prefs);
+                app.set_notice(if app.get_lang_en() {
+                    if secondary {
+                        format!(
+                            "Secondary subtitle position: {} %",
+                            pos as i32
+                        )
+                    } else {
+                        format!(
+                            "Subtitle position: {} %",
+                            pos as i32
+                        )
+                    }
+                } else if secondary {
+                    format!(
+                        "Position du sous-titre secondaire : {} %",
+                        pos as i32
+                    )
+                } else {
+                    format!(
+                        "Position des sous-titres : {} %",
+                        pos as i32
+                    )
+                }
+                .into());
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Valeur courante d'un curseur du panneau rapide, pour
+/// convertir un pas Narrator (-1/+1) en pose absolue au
+/// pas du domaine (10 vidéo, 1 dB, 5 %). `None` hors
+/// curseur.
+fn quick_slider_value(
+    prefs: &Rc<RefCell<Preferences>>,
+    quick: &Rc<RefCell<QuickSettings>>,
+    tab: i32,
+    idx: usize,
+) -> Option<(f64, f64)> {
+    let q = quick.borrow();
+    match tab {
+        1 => match idx {
+            3 => Some((q.brightness() as f64, 10.0)),
+            4 => Some((q.contrast() as f64, 10.0)),
+            5 => Some((q.saturation() as f64, 10.0)),
+            6 => Some((q.gamma() as f64, 10.0)),
+            7 => Some((q.hue() as f64, 10.0)),
+            _ => None,
+        },
+        2 if (5..=14).contains(&idx) => {
+            let gains = pandia_neuf::equalizer::sanitize_gains(
+                prefs.borrow().equalizer_gains,
+            );
+            Some((gains[idx - 5], 1.0))
+        }
+        3 => match idx {
+            6 => Some((q.sub_pos(), pandia_neuf::panels::SUB_POS_STEP)),
+            8 => Some((
+                q.secondary_sub_pos(),
+                pandia_neuf::panels::SUB_POS_STEP,
+            )),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -10653,6 +10850,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let aspect_lock_refresh = aspect_lock.clone();
         Rc::new(move || {
             let Some(app) = weak.upgrade() else { return };
+            // Glisser d'un curseur du panneau rapide : les
+            // lignes ne sont pas reconstruites sous le
+            // pointeur, la valeur locale Slint pilote la
+            // pastille ; le relâchement final republie.
+            if app.get_quick_slider_dragging() {
+                return;
+            }
             let panels = dual_panels(&app);
             // À propos ouvert : langue/animations changées
             // ailleurs republiées, section conservée.
@@ -11298,16 +11502,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 "Rotation", format!("{} degrés", q.rotation.degrees()), 3),
                             panel_value(format!("Vitesse : {}×", q.speed()),
                                 "Vitesse", format!("{}×", q.speed()), 4),
-                            panel_value(format!("Luminosité : {}", q.brightness()),
-                                "Luminosité", format!("{}", q.brightness()), 4),
-                            panel_value(format!("Contraste : {}", q.contrast()),
-                                "Contraste", format!("{}", q.contrast()), 4),
-                            panel_value(format!("Saturation : {}", q.saturation()),
-                                "Saturation", format!("{}", q.saturation()), 4),
-                            panel_value(format!("Gamma : {}", q.gamma()),
-                                "Gamma", format!("{}", q.gamma()), 4),
-                            panel_value(format!("Teinte : {}", q.hue()),
-                                "Teinte", format!("{}", q.hue()), 4),
+                            // Ajustements d'image en curseurs
+                            // glissants façon IINA (indices
+                            // 3..7, -100..100, pas Narrator 10,
+                            // glisser au point près).
+                            panel_stepper("Luminosité".into(),
+                                "Luminosité".into(),
+                                "Entre moins 100 et plus 100, curseur glissant, clic pour augmenter de 10".into(),
+                                format!("{}", q.brightness()),
+                                q.brightness() as f64,
+                                pandia_neuf::panels::ADJUSTMENT_MIN as f64,
+                                pandia_neuf::panels::ADJUSTMENT_MAX as f64,
+                                10.0, "", true),
+                            panel_stepper("Contraste".into(),
+                                "Contraste".into(),
+                                "Entre moins 100 et plus 100, curseur glissant, clic pour augmenter de 10".into(),
+                                format!("{}", q.contrast()),
+                                q.contrast() as f64,
+                                pandia_neuf::panels::ADJUSTMENT_MIN as f64,
+                                pandia_neuf::panels::ADJUSTMENT_MAX as f64,
+                                10.0, "", true),
+                            panel_stepper("Saturation".into(),
+                                "Saturation".into(),
+                                "Entre moins 100 et plus 100, curseur glissant, clic pour augmenter de 10".into(),
+                                format!("{}", q.saturation()),
+                                q.saturation() as f64,
+                                pandia_neuf::panels::ADJUSTMENT_MIN as f64,
+                                pandia_neuf::panels::ADJUSTMENT_MAX as f64,
+                                10.0, "", true),
+                            panel_stepper("Gamma".into(),
+                                "Gamma".into(),
+                                "Entre moins 100 et plus 100, curseur glissant, clic pour augmenter de 10".into(),
+                                format!("{}", q.gamma()),
+                                q.gamma() as f64,
+                                pandia_neuf::panels::ADJUSTMENT_MIN as f64,
+                                pandia_neuf::panels::ADJUSTMENT_MAX as f64,
+                                10.0, "", true),
+                            panel_stepper("Teinte".into(),
+                                "Teinte".into(),
+                                "Entre moins 100 et plus 100, curseur glissant, clic pour augmenter de 10".into(),
+                                format!("{}", q.hue()),
+                                q.hue() as f64,
+                                pandia_neuf::panels::ADJUSTMENT_MIN as f64,
+                                pandia_neuf::panels::ADJUSTMENT_MAX as f64,
+                                10.0, "", true),
                             panel_action("Réinitialiser l'image".into(),
                                 "Réinitialiser l'image".into(),
                                 String::new(), String::new()),
@@ -11343,21 +11581,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 "Préréglage de l'égaliseur".into(),
                                 "22 préréglages façon IINA, boutons moins et plus pour parcourir, clic pour le suivant".into(),
                                 eq::preset_label(gains).into(),
-                                0.0, 0.0, 0.0),
+                                0.0, 0.0, 0.0, 1.0, "", false),
                             ];
                             for (band, freq) in
                                 eq::EQ_FREQUENCIES_HZ.iter().enumerate()
                             {
                                 rows.push(panel_stepper(
-                                    format!("Égaliseur {} Hz : {}",
-                                        eq::EQ_BAND_LABELS[band],
-                                        eq::format_gain(gains[band])),
+                                    format!("{} Hz",
+                                        eq::EQ_BAND_LABELS[band]),
                                     format!("Égaliseur {freq} hertz"),
-                                    format!("Bande {freq} hertz, entre moins 12 et plus 12 décibels, pas de 1 décibel, clic pour augmenter"),
+                                    format!("Bande {freq} hertz, entre moins 12 et plus 12 décibels, curseur glissant au décibel près, clic pour augmenter de 1 décibel"),
                                     eq::format_gain(gains[band]),
                                     gains[band],
                                     eq::EQ_GAIN_MIN_DB,
-                                    eq::EQ_GAIN_MAX_DB));
+                                    eq::EQ_GAIN_MAX_DB,
+                                    1.0, " dB", true));
                             }
                             rows.push(panel_action_enabled(
                                 "Réinitialiser l'égaliseur".into(),
@@ -11395,26 +11633,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // diminue. Même préférence que
                             // Réglages > Sous-titres, gardée
                             // après fermeture.
-                            panel_value(
-                                format!("Position sous-titres : {} %", q.sub_pos() as i32),
-                                "Position verticale des sous-titres",
-                                format!("{} pour cent, 100 en bas de l'image", q.sub_pos() as i32), 4),
-                            panel_action_enabled("Position : monter".into(),
-                                "Monter les sous-titres de 5 pour cent".into(),
-                                if q.sub_pos() > pandia_neuf::panels::SUB_POS_MIN {
-                                    String::new()
-                                } else {
-                                    "Déjà en haut de l'image".into()
-                                },
-                                q.sub_pos() > pandia_neuf::panels::SUB_POS_MIN),
-                            panel_action_enabled("Position : descendre".into(),
-                                "Descendre les sous-titres de 5 pour cent".into(),
-                                if q.sub_pos() < pandia_neuf::panels::SUB_POS_MAX {
-                                    String::new()
-                                } else {
-                                    "Déjà en bas de l'image".into()
-                                },
-                                q.sub_pos() < pandia_neuf::panels::SUB_POS_MAX),
+                            // Positions en curseurs glissants
+                            // (indices 6 et 8, 0 haut, 100 bas,
+                            // pas Narrator 5, glisser au pour
+                            // cent près), réinitialisations
+                            // gardées en actions séparées.
+                            panel_stepper("Position".into(),
+                                "Position verticale des sous-titres".into(),
+                                "0 en haut de l'image, 100 en bas, curseur glissant au pour cent près, clic pour descendre de 5 pour cent".into(),
+                                format!("{} %", q.sub_pos() as i32),
+                                q.sub_pos(),
+                                pandia_neuf::panels::SUB_POS_MIN,
+                                pandia_neuf::panels::SUB_POS_MAX,
+                                pandia_neuf::panels::SUB_POS_STEP,
+                                " %", false),
                             panel_action_enabled("Position : réinitialiser (bas)".into(),
                                 "Remettre les sous-titres en bas de l'image".into(),
                                 if q.sub_pos() != pandia_neuf::panels::SUB_POS_DEFAULT {
@@ -11424,28 +11656,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 },
                                 q.sub_pos() != pandia_neuf::panels::SUB_POS_DEFAULT),
                             // Secondaire façon IINA/mpv :
-                            // haut par défaut, même pas,
+                            // haut par défaut, même curseur,
                             // même persistance partagée.
-                            panel_value(
-                                format!("Position secondaire : {} %", q.secondary_sub_pos() as i32),
-                                "Position verticale du sous-titre secondaire",
-                                format!("{} pour cent, 0 en haut de l'image", q.secondary_sub_pos() as i32), 4),
-                            panel_action_enabled("Secondaire : monter".into(),
-                                "Monter le sous-titre secondaire de 5 pour cent".into(),
-                                if q.secondary_sub_pos() > pandia_neuf::panels::SUB_POS_MIN {
-                                    String::new()
-                                } else {
-                                    "Déjà en haut de l'image".into()
-                                },
-                                q.secondary_sub_pos() > pandia_neuf::panels::SUB_POS_MIN),
-                            panel_action_enabled("Secondaire : descendre".into(),
-                                "Descendre le sous-titre secondaire de 5 pour cent".into(),
-                                if q.secondary_sub_pos() < pandia_neuf::panels::SUB_POS_MAX {
-                                    String::new()
-                                } else {
-                                    "Déjà en bas de l'image".into()
-                                },
-                                q.secondary_sub_pos() < pandia_neuf::panels::SUB_POS_MAX),
+                            panel_stepper("Secondaire".into(),
+                                "Position verticale du sous-titre secondaire".into(),
+                                "0 en haut de l'image, 100 en bas, curseur glissant au pour cent près, clic pour descendre de 5 pour cent".into(),
+                                format!("{} %", q.secondary_sub_pos() as i32),
+                                q.secondary_sub_pos(),
+                                pandia_neuf::panels::SUB_POS_MIN,
+                                pandia_neuf::panels::SUB_POS_MAX,
+                                pandia_neuf::panels::SUB_POS_STEP,
+                                " %", false),
                             panel_action_enabled("Secondaire : réinitialiser (haut)".into(),
                                 "Remettre le sous-titre secondaire en haut de l'image".into(),
                                 if q.secondary_sub_pos() != pandia_neuf::panels::SECONDARY_SUB_POS_DEFAULT {
@@ -14655,28 +14876,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 apply_equalizer_gains(
                                     &app, &prefs, &player_apply,
                                     state_panel.borrow().has_media,
-                                    gains, notice);
+                                    gains, notice, true);
                             } else {
                             let mut q=quick.borrow_mut();
                             match idx { 1=>{ { let v=q.audio_delay_secs()+0.1; q.set_audio_delay_secs(v); }; } 2=>{ { let v=q.audio_delay_secs()-0.1; q.set_audio_delay_secs(v); }; } _=>{} }
                             let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } } }
                 (2, _) => { let mut q=quick.borrow_mut();
-                            // Position (7 monter, 8 descendre,
-                            // 9 bas) : même préférence que
-                            // Réglages > Sous-titres, écrite
-                            // tout de suite pour survivre à
-                            // la fermeture, bornée sans
-                            // rebouclage aux extrêmes.
+                            // Positions en curseurs (6 et 8,
+                            // glisser/pas/SetValue par
+                            // apply_quick_slider, clic de
+                            // libellé = descendre de 5 comme
+                            // les autres curseurs avancent d'un
+                            // pas), réinitiali-
+                            // sations 7 bas et 9 haut : même
+                            // préférence que Réglages >
+                            // Sous-titres, écrite tout de suite
+                            // pour survivre à la fermeture.
                             let mut new_pos: Option<f64> = None;
                             let mut new_secondary_pos: Option<f64> = None;
                             match idx { 1=>{ { let v=q.sub_scale()+0.1; q.set_sub_scale(v); }; } 2=>{ { let v=q.sub_scale()-0.1; q.set_sub_scale(v); }; }
                                 4=>{ { let v=q.sub_delay_secs()+0.1; q.set_sub_delay_secs(v); }; } 5=>{ { let v=q.sub_delay_secs()-0.1; q.set_sub_delay_secs(v); }; }
-                                7=>{ let v=pandia_neuf::panels::sub_pos_step(q.sub_pos(),-1); new_pos=Some(q.set_sub_pos(v)); }
-                                8=>{ let v=pandia_neuf::panels::sub_pos_step(q.sub_pos(),1); new_pos=Some(q.set_sub_pos(v)); }
-                                9=>{ new_pos=Some(q.set_sub_pos(pandia_neuf::panels::SUB_POS_DEFAULT)); }
-                                11=>{ let v=pandia_neuf::panels::secondary_sub_pos_step(q.secondary_sub_pos(),-1); new_secondary_pos=Some(q.set_secondary_sub_pos(v)); }
-                                12=>{ let v=pandia_neuf::panels::secondary_sub_pos_step(q.secondary_sub_pos(),1); new_secondary_pos=Some(q.set_secondary_sub_pos(v)); }
-                                13=>{ new_secondary_pos=Some(q.set_secondary_sub_pos(pandia_neuf::panels::SECONDARY_SUB_POS_DEFAULT)); }
+                                6=>{ let v=pandia_neuf::panels::sub_pos_step(q.sub_pos(),1); new_pos=Some(q.set_sub_pos(v)); }
+                                7=>{ new_pos=Some(q.set_sub_pos(pandia_neuf::panels::SUB_POS_DEFAULT)); }
+                                8=>{ let v=pandia_neuf::panels::secondary_sub_pos_step(q.secondary_sub_pos(),1); new_secondary_pos=Some(q.set_secondary_sub_pos(v)); }
+                                9=>{ new_secondary_pos=Some(q.set_secondary_sub_pos(pandia_neuf::panels::SECONDARY_SUB_POS_DEFAULT)); }
                                 _=>{} }
                             let props=q.to_mpv_properties(); drop(q);
                             if let Some(pos)=new_pos {
@@ -14746,31 +14969,79 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
-        // Pas à pas −/+ du panneau (boutons visibles et
-        // incrément/décrément Narrator) : égaliseur du
-        // panneau rapide Audio seul pour l'instant, même
-        // décodage et même application que le clic de
-        // ligne. Callback périmé d'un panneau fermé ou
-        // d'un autre onglet : rien.
+        // Pas des curseurs et boutons −/+ du panneau
+        // rapide (incrément/décrément Narrator, boutons du
+        // préréglage égaliseur) : même application bornée
+        // que le glisser (apply_quick_slider), pas du
+        // domaine lu dans quick_slider_value. Callback
+        // périmé d'un panneau fermé : rien.
         let weak = app.as_weak();
         let refresh = refresh_panel.clone();
         let prefs = prefs.clone();
+        let quick_step = quick.clone();
         let player = player.clone();
         let state_step = state.clone();
         app.on_panel_step(move |panel, i, delta| {
             let Some(app) = weak.upgrade() else { return };
-            if panel != 2 || app.get_settings_tab() != 2 {
-                return;
-            }
+            if panel != 2 { return; }
             if !dual_panels(&app).is_open(panel) { return; }
             let idx = i.max(0) as usize;
-            if let Some((gains, notice)) =
-                equalizer_panel_action(&prefs, idx, delta.signum())
+            let tab = app.get_settings_tab();
+            // Préréglage égaliseur : boutons −/+ seuls,
+            // parcours des 22 préréglages comme avant.
+            if tab == 2 && idx == 4 {
+                if let Some((gains, notice)) =
+                    equalizer_panel_action(&prefs, idx, delta.signum())
+                {
+                    apply_equalizer_gains(
+                        &app, &prefs, &player,
+                        state_step.borrow().has_media,
+                        gains, notice, true);
+                    refresh();
+                }
+                return;
+            }
+            if let Some((current, step)) =
+                quick_slider_value(&prefs, &quick_step, tab, idx)
             {
-                apply_equalizer_gains(
-                    &app, &prefs, &player,
+                let value = current
+                    + delta.signum() as f64 * step;
+                if apply_quick_slider(
+                    &app, &prefs, &quick_step, &player,
                     state_step.borrow().has_media,
-                    gains, notice);
+                    tab, idx, value, true,
+                ) {
+                    refresh();
+                }
+            }
+        });
+    }
+    {
+        // Pose absolue d'un curseur du panneau rapide :
+        // glisser (final faux, application directe sans
+        // republication des lignes sous le pointeur ni
+        // sauvegarde à chaque pas), relâchement et
+        // annulation Échap (final vrai, sauvegarde et
+        // republication), Narrator SetValue (final vrai).
+        // Callback périmé d'un panneau fermé : rien.
+        let weak = app.as_weak();
+        let refresh = refresh_panel.clone();
+        let prefs = prefs.clone();
+        let quick_set = quick.clone();
+        let player = player.clone();
+        let state_set = state.clone();
+        app.on_panel_set(move |panel, i, value, final_value| {
+            let Some(app) = weak.upgrade() else { return };
+            if panel != 2 { return; }
+            if !dual_panels(&app).is_open(panel) { return; }
+            let idx = i.max(0) as usize;
+            let tab = app.get_settings_tab();
+            if apply_quick_slider(
+                &app, &prefs, &quick_set, &player,
+                state_set.borrow().has_media,
+                tab, idx, value as f64, final_value,
+            ) && final_value
+            {
                 refresh();
             }
         });
@@ -21081,5 +21352,45 @@ mod tests {
         }
         assert!(!main.contains(concat!("canal réseau ", "non branché")),
                 "ancien réglage mort encore présent");
+    }
+
+    #[test]
+    fn curseurs_panneau_rapide_cables() {
+        // Garde source : les trois familles de curseurs
+        // (vidéo 3..7, égaliseur 5..14, positions 6/8)
+        // passent par la même pose bornée, le glisser ne
+        // sauvegarde ni ne republie qu'au final, Échap
+        // restaure le départ, Narrator a pas et SetValue.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        for requis in [
+            "fn apply_quick_slider(",
+            "fn quick_slider_value(",
+            "fn equalizer_panel_set(",
+            "app.on_panel_set(",
+            "panel_stepper(\"Luminosité\".into()",
+            "panel_stepper(\"Position\".into()",
+            "panel_stepper(\"Secondaire\".into()",
+        ] {
+            assert!(main.contains(requis),
+                    "branchement curseur absent : {requis}");
+        }
+        for requis in [
+            "callback panel-set(int, float, bool);",
+            "callback panel-set(int, int, float, bool);",
+            "cancel-slider-drag()",
+            "accessible-action-set-value(value)",
+            "root.slider-at(item.step-min,",
+            "Palette.accent-fill",
+        ] {
+            assert!(ui.contains(requis),
+                    "interface curseur absente : {requis}");
+        }
+        // Plus de rangées monter/descendre position : le
+        // curseur les remplace, réinitialisations gardées.
+        assert!(!main.contains(concat!("Position : mon", "ter")),
+                "ancienne rangée monter encore présente");
+        assert!(!main.contains(concat!("Position : descen", "dre")),
+                "ancienne rangée descendre encore présente");
     }
 }

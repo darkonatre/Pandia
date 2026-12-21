@@ -726,7 +726,7 @@ mod tests {
             "callback playlist-move-to(int, int);",
             // Flickable : pan souris coupé en playlist
             // seulement, molette et autres panneaux intacts.
-            "mouse-drag-pan-enabled: !root.playlist-mode;",
+            "mouse-drag-pan-enabled: !root.playlist-mode\n                && !root.slider-drag-active;",
             // Seuil franchi = glisser verrouillé + clic
             // supprimé ; clicked consomme le verrou au lieu
             // de lire, nouvel appui le remet à zéro.

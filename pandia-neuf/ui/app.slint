@@ -69,6 +69,14 @@ export struct PanelRow {
     step-value: float,
     step-min: float,
     step-max: float,
+    // Curseur glissant (kind 7 numérique) : pas Narrator
+    // (10 ajustement vidéo, 1 dB égaliseur, 5 % position
+    // sous-titres), suffixe de la valeur pendant le
+    // glisser et signe + explicite si le domaine est
+    // bipolaire signé (dB). Hors curseur : 1 / "" / faux.
+    step-step: float,
+    step-suffix: string,
+    step-signed: bool,
 }
 
 // Une ligne de récents de l'accueil (cahier §3 :
@@ -695,6 +703,36 @@ component SidebarPanel inherits Rectangle {
     out property <bool> playlist-drag-active: root.playlist-dragging;
     out property <bool> music-list-drag-active:
         root.music-list-dragging;
+    // Glisser d'un curseur du panneau rapide : l'état vit
+    // dans le panneau, pas dans la ligne, pour que la
+    // pastille suive le pointeur sans reconstruire les
+    // lignes à chaque pas (Rust applique en direct et ne
+    // republie les lignes qu'au relâchement). -1 = aucun
+    // glisser ; cancelled = Échap a restauré la valeur de
+    // départ, le relâchement ne doit rien réappliquer.
+    property <int> slider-drag-index: -1;
+    property <float> slider-drag-value: 0;
+    property <float> slider-drag-start: 0;
+    property <bool> slider-drag-cancelled: false;
+    out property <bool> slider-drag-active:
+        root.slider-drag-index >= 0 && !root.slider-drag-cancelled;
+    public function cancel-slider-drag() {
+        if (root.slider-drag-index >= 0
+                && !root.slider-drag-cancelled) {
+            root.slider-drag-cancelled = true;
+            root.panel-set(root.slider-drag-index,
+                root.slider-drag-start, true);
+        }
+    }
+    // Valeur entière bornée depuis la fraction du
+    // pointeur sur la piste : miroir de
+    // panels::slider_value_from_fraction.
+    function slider-at(minimum: float, maximum: float,
+            fraction: float) -> float {
+        return max(minimum, min(maximum,
+            round(minimum + max(0, min(1, fraction))
+                * (maximum - minimum))));
+    }
     public function cancel-playlist-drag() {
         root.playlist-dragging = false;
         root.playlist-drag-cancelled = true;
@@ -757,6 +795,12 @@ component SidebarPanel inherits Rectangle {
     // Pas à pas d'une ligne kind 7 : indice + sens
     // (-1/+1), décodé et borné côté Rust.
     callback panel-step(int, int);
+    // Pose absolue d'un curseur (indice, valeur, final) :
+    // final faux pendant le glisser (application directe
+    // sans republication des lignes ni sauvegarde),
+    // final vrai au relâchement, à l'annulation Échap et
+    // pour Narrator SetValue (sauvegarde + republication).
+    callback panel-set(int, float, bool);
     callback panel-tab-clicked(int);
     callback close-panel();
     callback panel-touched();
@@ -792,6 +836,8 @@ component SidebarPanel inherits Rectangle {
         root.playlist-drag-cancelled = false;
         root.playlist-drag-suppress-click = false;
         root.playlist-drag-outside = false;
+        root.slider-drag-index = -1;
+        root.slider-drag-cancelled = false;
         root.playlist-drag-multi = false;
         root.playlist-drag-rank = -1;
         root.playlist-drag-from = -1;
@@ -817,6 +863,8 @@ component SidebarPanel inherits Rectangle {
         root.playlist-drag-cancelled = false;
         root.playlist-drag-suppress-click = false;
         root.playlist-drag-outside = false;
+        root.slider-drag-index = -1;
+        root.slider-drag-cancelled = false;
         root.playlist-drag-multi = false;
         root.playlist-drag-rank = -1;
         root.playlist-drag-from = -1;
@@ -1149,11 +1197,43 @@ component SidebarPanel inherits Rectangle {
             // autres panneaux gardent le glisser-défiler.
             // Tactile : Slint garde le pan tactile, le
             // réordonnancement au doigt n'est pas promis.
-            mouse-drag-pan-enabled: !root.playlist-mode;
+            mouse-drag-pan-enabled: !root.playlist-mode
+                && !root.slider-drag-active;
             content-height: root.open ? root.items.length * root.panel-row-pitch : 0px;
             VerticalLayout { alignment: start; spacing: root.panel-row-spacing;
-                for item[i] in root.items: Rectangle {
+                for item[i] in root.items: panel-row := Rectangle {
                     height: root.panel-row-h; border-radius: root.compact ? 6px : 8px;
+                    // Curseur glissant du panneau rapide façon
+                    // IINA (cahier §5 : curseurs blancs ovales,
+                    // bleu pour l'actif — bleu Pandia gardé) :
+                    // libellé court à gauche, piste au centre,
+                    // valeur à droite. Pendant le glisser, la
+                    // valeur locale du panneau pilote pastille
+                    // et texte, les lignes ne sont pas
+                    // reconstruites sous le pointeur.
+                    property <bool> slider-row: item.kind == 7
+                        && item.step-max > item.step-min;
+                    property <bool> slider-dragging:
+                        root.slider-drag-index == i
+                        && !root.slider-drag-cancelled;
+                    property <float> slider-value:
+                        self.slider-dragging
+                        ? root.slider-drag-value : item.step-value;
+                    property <float> slider-frac: self.slider-row
+                        ? max(0, min(1, (self.slider-value
+                            - item.step-min)
+                            / (item.step-max - item.step-min)))
+                        : 0;
+                    property <length> slider-label-w:
+                        root.compact ? 76px : 88px;
+                    property <length> slider-track-x:
+                        (root.compact ? 8px : 10px)
+                        + self.slider-label-w + 6px;
+                    property <length> slider-value-w:
+                        root.compact ? 50px : 56px;
+                    property <length> slider-track-w: max(40px,
+                        parent.width - self.slider-track-x
+                        - self.slider-value-w - 12px);
                     // Ligne en cours teintée bleu Pandia,
                     // comme la sélection des menus. Ligne
                     // en cours de glisser : emplacement
@@ -1187,7 +1267,8 @@ component SidebarPanel inherits Rectangle {
                            font-size: root.panel-row-font; color: Palette.text;
                            vertical-alignment: center; overflow: elide; }
                     if !item.header: Text { accessible-role: none; x: root.compact ? 8px : 10px;
-                           width: parent.width - (root.playlist-mode || item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : (root.compact ? 16px : 20px));
+                           width: panel-row.slider-row ? panel-row.slider-label-w
+                               : parent.width - (root.playlist-mode || item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : (root.compact ? 16px : 20px));
                            text: item.label;
                            font-size: root.panel-row-font;
                            color: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.veil-40
@@ -1242,9 +1323,12 @@ component SidebarPanel inherits Rectangle {
                                 root.panel-step(i, -1);
                             }
                         }
-                        enabled: root.open && item.enabled
-                            && !(item.kind == 7
-                                && item.step-max > item.step-min);
+                        // Souris : la zone curseur ci-dessus
+                        // prend la piste, cette zone-ci garde
+                        // libellé et valeur (clic = avancer
+                        // d'un pas du domaine, comme les
+                        // anciennes lignes).
+                        enabled: root.open && item.enabled;
                         // Playlist : la ligne se saisit
                         // (grab, grabbing pendant le
                         // glisser) ; ailleurs curseur normal.
@@ -1424,23 +1508,89 @@ component SidebarPanel inherits Rectangle {
                                 root.panel-item(i);
                             }
                         } }
-                    // Zone curseur d'une bande d'égaliseur :
-                    // vrai slider Narrator (valeur/bornes/
-                    // pas 1 dB, incrément/décrément), clic
-                    // de ligne = +1 dB comme les autres
-                    // lignes. Sous les boutons −/+.
-                    if item.kind == 7 && item.step-max > item.step-min: TouchArea {
+                    // Curseur glissant visible : piste voilée,
+                    // remplissage bleu Pandia, pastille ovale
+                    // blanche (texte du thème, lisible clair,
+                    // sombre et contraste élevé), entaille au
+                    // zéro des domaines bipolaires. La valeur
+                    // à droite suit le glisser en direct.
+                    if panel-row.slider-row: Rectangle {
+                        accessible-role: none;
+                        x: panel-row.slider-track-x;
+                        y: (parent.height - 4px) / 2;
+                        width: panel-row.slider-track-w; height: 4px;
+                        border-radius: 2px;
+                        background: Palette.veil-20;
+                        Rectangle {
+                            x: 0; height: parent.height;
+                            width: parent.width
+                                * panel-row.slider-frac;
+                            border-radius: parent.border-radius;
+                            background: Palette.accent-fill;
+                        }
+                        if item.step-min < 0 && item.step-max > 0:
+                        Rectangle {
+                            accessible-role: none;
+                            x: parent.width * (0 - item.step-min)
+                                / (item.step-max - item.step-min)
+                                - 1px;
+                            y: (parent.height - 8px) / 2;
+                            width: 2px; height: 8px;
+                            background: Palette.veil-55;
+                        }
+                        Rectangle {
+                            x: parent.width
+                                * panel-row.slider-frac - 8px;
+                            y: (parent.height - 10px) / 2;
+                            width: 16px; height: 10px;
+                            border-radius: 5px;
+                            background: Palette.text;
+                            border-width: 1px;
+                            border-color: Palette.veil-35;
+                        }
+                    }
+                    if panel-row.slider-row: Text {
+                        accessible-role: none;
+                        x: parent.width - panel-row.slider-value-w
+                            - (root.compact ? 8px : 10px);
+                        width: panel-row.slider-value-w;
+                        text: panel-row.slider-dragging
+                            ? ((item.step-signed
+                                && panel-row.slider-value > 0
+                                ? "+" : "")
+                                + round(panel-row.slider-value)
+                                + item.step-suffix)
+                            : item.value;
+                        font-size: root.panel-row-font;
+                        font-family:
+                            "Consolas, DejaVu Sans Mono, monospace";
+                        color: Palette.text;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    // Zone du curseur : vrai slider Narrator
+                    // (valeur/bornes/pas du domaine,
+                    // incrément/décrément/SetValue) et glisser
+                    // souris/tactile sur la piste. Appui =
+                    // pose immédiate à l'endroit visé, glisser
+                    // = application directe pas à pas entier,
+                    // relâchement = sauvegarde et republication
+                    // côté Rust. Échap restaure le départ
+                    // (cancel-slider-drag), le relâchement
+                    // annulé ne réapplique rien.
+                    if panel-row.slider-row: TouchArea {
                         accessible-role: slider;
                         accessible-label: item.accessible-label;
                         accessible-description: item.description;
-                        accessible-value: item.step-value;
+                        accessible-value: panel-row.slider-value;
                         accessible-value-minimum: item.step-min;
                         accessible-value-maximum: item.step-max;
-                        accessible-value-step: 1;
+                        accessible-value-step: item.step-step;
                         accessible-enabled: root.open && item.enabled;
                         accessible-action-default => {
                             if (root.open && item.enabled) {
-                                root.panel-item(i);
+                                root.panel-step(i, 1);
                             }
                         }
                         accessible-action-increment => {
@@ -1453,8 +1603,87 @@ component SidebarPanel inherits Rectangle {
                                 root.panel-step(i, -1);
                             }
                         }
+                        accessible-action-set-value(value) => {
+                            if (root.open && item.enabled
+                                    && value.is-float()) {
+                                root.panel-set(i,
+                                    max(item.step-min,
+                                        min(item.step-max,
+                                            value.to-float())),
+                                    true);
+                            }
+                        }
                         enabled: root.open && item.enabled;
-                        clicked => { root.panel-item(i); }
+                        x: panel-row.slider-track-x;
+                        width: panel-row.slider-track-w;
+                        height: parent.height;
+                        mouse-cursor: pointer;
+                        pointer-event(event) => {
+                            if (event.kind
+                                    == PointerEventKind.down
+                                    && event.button
+                                        == PointerEventButton.left) {
+                                root.pointer-activity();
+                                root.slider-drag-index = i;
+                                root.slider-drag-cancelled = false;
+                                root.slider-drag-start =
+                                    item.step-value;
+                                root.slider-drag-value =
+                                    root.slider-at(item.step-min,
+                                        item.step-max,
+                                        self.mouse-x / self.width);
+                                root.panel-set(i,
+                                    root.slider-drag-value, false);
+                            } else if ((event.kind
+                                        == PointerEventKind.up
+                                    || event.kind
+                                        == PointerEventKind.cancel)
+                                    && root.slider-drag-index == i) {
+                                let cancelled =
+                                    root.slider-drag-cancelled;
+                                let v = root.slider-drag-value;
+                                root.slider-drag-index = -1;
+                                root.slider-drag-cancelled = false;
+                                if (!cancelled) {
+                                    root.panel-set(i, v, true);
+                                }
+                            }
+                        }
+                        moved => {
+                            if (self.pressed
+                                    && root.slider-drag-index == i
+                                    && !root.slider-drag-cancelled) {
+                                root.pointer-activity();
+                                let v = root.slider-at(
+                                    item.step-min, item.step-max,
+                                    self.mouse-x / self.width);
+                                if (v != root.slider-drag-value) {
+                                    root.slider-drag-value = v;
+                                    root.panel-set(i, v, false);
+                                }
+                            }
+                        }
+                        changed mouse-x => {
+                            if (self.has-hover) {
+                                root.pointer-activity();
+                            }
+                        }
+                        // Molette sur la piste : un pas du
+                        // domaine par cran (haut = augmenter,
+                        // même sens que le volume vidéo), le
+                        // panneau ne défile pas sous le
+                        // curseur visé. Hors piste, la molette
+                        // défile le panneau comme avant.
+                        scroll-event(event) => {
+                            if (root.open && item.enabled
+                                    && event.delta-y != 0) {
+                                root.pointer-activity();
+                                root.panel-step(i,
+                                    event.delta-y > 0 ? 1 : -1);
+                                return accept;
+                            }
+                            return reject;
+                        }
                     }
                     // Boutons −/+ toujours visibles d'une
                     // ligne pas à pas (égaliseur 10 bandes,
@@ -1463,7 +1692,7 @@ component SidebarPanel inherits Rectangle {
                     // ligne (qui vaut +1). Au bord, le bouton
                     // reste visible mais grisé par la valeur
                     // (Rust borne sans rebouclage).
-                    if item.kind == 7: HorizontalLayout {
+                    if item.kind == 7 && !panel-row.slider-row: HorizontalLayout {
                         x: parent.width - (root.compact ? 80px : 94px); width: root.compact ? 76px : 90px;
                         height: parent.height; spacing: 2px;
                         alignment: center;
@@ -2470,6 +2699,12 @@ export component App inherits Window {
     in-out property <[string]> settings-tabs: [];
     in-out property <int> settings-tab: 0;
     in-out property <int> panel-focus: 0;
+    // Glisser d'un curseur du panneau rapide en cours :
+    // Rust ne republie pas les lignes pendant le geste
+    // (elles ne bougent pas sous le pointeur), la
+    // republication reprend au relâchement final.
+    out property <bool> quick-slider-dragging:
+        settings-sidebar.slider-drag-active;
     out property <bool> any-panel-open:
         root.playlist-open || root.settings-panel != 0;
     // Sidebar playlist (panel 1, onglet 0) : actions par
@@ -3331,6 +3566,9 @@ export component App inherits Window {
     // Pas à pas −/+ d'une ligne de panneau (égaliseur) :
     // panneau, ligne, sens (-1/+1).
     callback panel-step(int, int, int);
+    // Pose absolue d'un curseur du panneau rapide
+    // (panneau, indice, valeur, final) : voir SidebarPanel.
+    callback panel-set(int, int, float, bool);
     callback panel-tab-clicked(int, int);
     // Action playlist : "up"/"down"/"remove" + indice de
     // ligne, "shuffle"/"clear"/"sort-name"/"sort-path"/
@@ -3459,6 +3697,22 @@ export component App inherits Window {
         width: parent.width; height: parent.height;
         init => { self.focus(); }
         key-pressed(event) => {
+            if (settings-sidebar.slider-drag-active
+                    && event.text == Key.Escape) {
+                // Échap pendant le glisser d'un curseur du
+                // panneau rapide : valeur de départ restaurée
+                // et sauvegardée, panneau gardé ouvert, le
+                // relâchement ne réappliquera rien.
+                settings-sidebar.cancel-slider-drag();
+                return accept;
+            }
+            if (settings-sidebar.slider-drag-active) {
+                // Glisser de curseur en cours : raccourcis
+                // avalés, sinon un changement d'onglet ou de
+                // panneau recréerait les lignes sous le
+                // pointeur. Échap ci-dessus reste la sortie.
+                return accept;
+            }
             if (playlist-sidebar.music-list-drag-active && event.text == Key.Escape) {
                 // Échap pendant le glisser du bord bas de la
                 // playlist musique : le geste est annulé,
@@ -5617,6 +5871,9 @@ export component App inherits Window {
         panel-step(i, d) => {
             root.panel-focus = 1; root.panel-step(1, i, d);
         }
+        panel-set(i, v, f) => {
+            root.panel-focus = 1; root.panel-set(1, i, v, f);
+        }
         panel-tab-clicked(i) => {
             root.panel-focus = 1; root.panel-tab-clicked(1, i);
         }
@@ -5697,6 +5954,10 @@ export component App inherits Window {
         panel-step(i, d) => {
             root.panel-focus = root.settings-panel;
             root.panel-step(root.settings-panel, i, d);
+        }
+        panel-set(i, v, f) => {
+            root.panel-focus = root.settings-panel;
+            root.panel-set(root.settings-panel, i, v, f);
         }
         panel-tab-clicked(i) => {
             root.panel-focus = root.settings-panel;

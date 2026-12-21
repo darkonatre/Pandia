@@ -199,6 +199,19 @@ pub fn step_band(gains: &mut [f64; 10], band: usize, steps: i32) -> Option<f64> 
     Some(*slot)
 }
 
+/// Pose une bande à un gain absolu (curseur glissant du
+/// panneau rapide) : borné ±12 sans rebouclage, valeur
+/// aberrante = plat pour cette bande, les autres bandes
+/// intactes. Le glisser arrondit au décibel entier en
+/// amont (`panels::slider_value_from_fraction`) ; poser
+/// une fraction de préréglage reste possible ici et la
+/// conserve telle quelle. `None` si la bande n'existe pas.
+pub fn set_band(gains: &mut [f64; 10], band: usize, gain: f64) -> Option<f64> {
+    let slot = gains.get_mut(band)?;
+    *slot = sanitize_gain(gain);
+    Some(*slot)
+}
+
 /// Nombre pour mpv : pas de zéros inutiles, pas de « -0 »,
 /// point décimal (syntaxe filtre), 3 décimales au plus.
 fn fmt_filter_number(value: f64) -> String {
@@ -392,6 +405,15 @@ mod tests {
         // Valeur corrompue assainie avant le pas.
         let mut corrupt = [f64::NAN; 10];
         assert_eq!(step_band(&mut corrupt, 3, 1), Some(1.0));
+        // Pose absolue du curseur glissant : bornée, autres
+        // bandes intactes, aberrante = plat, bande absente.
+        let mut gains = EQ_PRESETS[1].gains;
+        let before = gains;
+        assert_eq!(set_band(&mut gains, 0, 7.0), Some(7.0));
+        assert_eq!(gains[1..], before[1..]);
+        assert_eq!(set_band(&mut gains, 0, 99.0), Some(12.0));
+        assert_eq!(set_band(&mut gains, 0, f64::NAN), Some(0.0));
+        assert_eq!(set_band(&mut gains, 10, 3.0), None);
     }
 
     #[test]

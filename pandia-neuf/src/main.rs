@@ -4036,6 +4036,296 @@ fn osd_settings(pr:&Preferences)->pandia_neuf::osd_settings::OsdSettings{
         pref_num(pr,"interface.osd_text_size",14.0))
 }
 
+
+fn thumbnail_settings(pr:&Preferences)->pandia_neuf::seek_thumbnails::ThumbnailSettings{
+    pandia_neuf::seek_thumbnails::ThumbnailSettings::sanitized(
+        pref_bool(pr,"interface.thumbnails_enabled",true),
+        pref_bool(pr,"interface.thumbnails_remote",false),
+        pref_bool(pr,"interface.thumbnails_cache",true),
+        pref_num(pr,"interface.thumbnail_width",
+            pandia_neuf::seek_thumbnails::WIDTH_DEFAULT_PT as f64))
+}
+
+/// État interface des miniatures de seek
+/// (seek_thumbnails.rs) : cache mémoire, échecs bornés,
+/// thread de travail paresseux. Mono-thread comme les
+/// autres cellules ; le second moteur vit dans son
+/// thread, jamais sur le thread interface.
+struct SeekThumbUi {
+    cache: pandia_neuf::seek_thumbnails::ThumbCache,
+    failures: pandia_neuf::seek_thumbnails::FailureTracker,
+    worker: Option<pandia_neuf::seek_thumbnails::ThumbWorker>,
+    rx: Option<std::sync::mpsc::Receiver<pandia_neuf::seek_thumbnails::ThumbResponse>>,
+    hover_key: Option<pandia_neuf::seek_thumbnails::ThumbKey>,
+    shown_key: Option<pandia_neuf::seek_thumbnails::ThumbKey>,
+    pending_key: Option<pandia_neuf::seek_thumbnails::ThumbKey>,
+    /// Rapport h/l de la dernière miniature de la source
+    /// courante, pour réserver la bonne hauteur de bulle
+    /// avant l'arrivée de l'image suivante.
+    aspect: f32,
+    source: String,
+    /// Classification distante de la dernière source
+    /// classée : `GetDriveTypeW` ne doit pas partir à
+    /// chaque mouvement de souris sur la timeline.
+    remote_source: String,
+    remote: bool,
+    spawn_failed: bool,
+}
+
+impl SeekThumbUi {
+    fn new() -> Self {
+        Self {
+            cache: pandia_neuf::seek_thumbnails::ThumbCache::new(),
+            failures: pandia_neuf::seek_thumbnails::FailureTracker::new(),
+            worker: None,
+            rx: None,
+            hover_key: None,
+            shown_key: None,
+            pending_key: None,
+            aspect: 9.0 / 16.0,
+            source: String::new(),
+            remote_source: String::new(),
+            remote: false,
+            spawn_failed: false,
+        }
+    }
+}
+
+fn collapse_seek_thumb(app: &App) {
+    if app.get_seek_hover_thumb_h() > 0.0 || app.get_seek_hover_thumb_ready() {
+        app.set_seek_hover_thumb_h(0.0);
+        app.set_seek_hover_thumb_w(0.0);
+        app.set_seek_hover_thumb_ready(false);
+    }
+}
+
+fn publish_seek_thumb(
+    app: &App,
+    image: &pandia_neuf::seek_thumbnails::ThumbImage,
+    settings: pandia_neuf::seek_thumbnails::ThumbnailSettings,
+) {
+    let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(
+        image.width, image.height);
+    buffer.make_mut_bytes().copy_from_slice(&image.rgba);
+    let (w_pt, h_pt) = pandia_neuf::seek_thumbnails::display_size_pt(
+        settings.width_pt, image.aspect_h_over_w());
+    let k = app.get_k();
+    app.set_seek_hover_thumb(slint::Image::from_rgba8(buffer));
+    app.set_seek_hover_thumb_w(w_pt * k);
+    app.set_seek_hover_thumb_h(h_pt * k);
+    app.set_seek_hover_thumb_ready(true);
+}
+
+/// Met à jour la miniature pour l'instant survolé et
+/// rend la largeur de bulle cible en points (240
+/// historique, élargie si miniature large). Tout échec
+/// ou interdiction retombe sur la bulle heure +
+/// chapitre seule, sans message d'erreur.
+fn update_seek_thumbnail(
+    app: &App,
+    ui: &Rc<RefCell<SeekThumbUi>>,
+    prefs: &Rc<RefCell<Preferences>>,
+    source: &str,
+    audio_only: bool,
+    transform: &str,
+    seconds: f64,
+    duration: f64,
+) -> f32 {
+    use pandia_neuf::seek_thumbnails as thumbs;
+    let settings = thumbnail_settings(&prefs.borrow());
+    let remote = {
+        let mut ui = ui.borrow_mut();
+        if ui.remote_source != source {
+            ui.remote_source = source.to_string();
+            ui.remote = thumbs::is_remote_source(source)
+                || pandia_neuf::launch::is_network_path(
+                    source, drive_is_remote);
+        }
+        ui.remote
+    };
+    let allowed = settings.enabled
+        && !audio_only
+        && !source.trim().is_empty()
+        && (!remote || settings.remote);
+    if !allowed {
+        let mut ui = ui.borrow_mut();
+        ui.hover_key = None;
+        ui.shown_key = None;
+        ui.pending_key = None;
+        if let Some(worker) = ui.worker.as_mut() {
+            worker.cancel();
+        }
+        drop(ui);
+        collapse_seek_thumb(app);
+        return pandia_neuf::seek_preview::BUBBLE_WIDTH_PT;
+    }
+    let bucket = thumbs::bucket_of(seconds, duration);
+    let key = thumbs::ThumbKey {
+        source: source.to_string(),
+        bucket,
+        width_px: settings.render_width_px(app.get_k()),
+        transform: transform.to_string(),
+    };
+    let mut ui = ui.borrow_mut();
+    if ui.source != source {
+        ui.source = source.to_string();
+        ui.aspect = 9.0 / 16.0;
+        ui.shown_key = None;
+        ui.pending_key = None;
+        if let Some(worker) = ui.worker.as_mut() {
+            worker.cancel();
+        }
+    }
+    let (display_w_pt, display_h_pt) =
+        thumbs::display_size_pt(settings.width_pt, ui.aspect);
+    let bubble_width_pt = pandia_neuf::seek_preview::BUBBLE_WIDTH_PT
+        .max(display_w_pt + 20.0);
+    if ui.hover_key.as_ref() == Some(&key)
+        && (ui.shown_key.as_ref() == Some(&key)
+            || ui.pending_key.as_ref() == Some(&key))
+    {
+        return bubble_width_pt;
+    }
+    ui.hover_key = Some(key.clone());
+    if settings.cache {
+        if let Some(image) = ui.cache.get(&key) {
+            ui.aspect = image.aspect_h_over_w();
+            ui.shown_key = Some(key);
+            ui.pending_key = None;
+            drop(ui);
+            publish_seek_thumb(app, &image, settings);
+            return bubble_width_pt;
+        }
+    }
+    if ui.spawn_failed || !ui.failures.may_request(&key) {
+        ui.shown_key = None;
+        ui.pending_key = None;
+        drop(ui);
+        collapse_seek_thumb(app);
+        return pandia_neuf::seek_preview::BUBBLE_WIDTH_PT;
+    }
+    if ui.worker.is_none() {
+        match thumbs::ThumbWorker::spawn() {
+            Some((worker, rx)) => {
+                ui.worker = Some(worker);
+                ui.rx = Some(rx);
+            }
+            None => {
+                ui.spawn_failed = true;
+                drop(ui);
+                collapse_seek_thumb(app);
+                return pandia_neuf::seek_preview::BUBBLE_WIDTH_PT;
+            }
+        }
+    }
+    let request_seconds = thumbs::bucket_seconds(bucket, duration);
+    let sent = ui
+        .worker
+        .as_mut()
+        .is_some_and(|worker| worker.request(key.clone(), request_seconds, duration));
+    if !sent {
+        ui.spawn_failed = true;
+        ui.worker = None;
+        ui.rx = None;
+        drop(ui);
+        collapse_seek_thumb(app);
+        return pandia_neuf::seek_preview::BUBBLE_WIDTH_PT;
+    }
+    ui.pending_key = Some(key);
+    // Hauteur réservée tout de suite (rapport connu de
+    // la source) : la bulle ne saute pas à l'arrivée de
+    // l'image. L'image précédente de la même source
+    // reste visible pendant le scrub, comme IINA.
+    let keep_previous = ui
+        .shown_key
+        .as_ref()
+        .is_some_and(|shown| shown.source == source);
+    if !keep_previous {
+        ui.shown_key = None;
+    }
+    drop(ui);
+    let k = app.get_k();
+    app.set_seek_hover_thumb_w(display_w_pt * k);
+    app.set_seek_hover_thumb_h(display_h_pt * k);
+    if !keep_previous {
+        app.set_seek_hover_thumb_ready(false);
+    }
+    bubble_width_pt
+}
+
+/// Draine les réponses du thread miniatures (minuterie
+/// 50 ms) : image publiée si elle vise encore le survol
+/// courant, mise en cache si le réglage l'autorise,
+/// échec = bulle repliée sans bruit.
+fn poll_seek_thumbnails(
+    app: &App,
+    ui: &Rc<RefCell<SeekThumbUi>>,
+    prefs: &Rc<RefCell<Preferences>>,
+) {
+    use pandia_neuf::seek_thumbnails as thumbs;
+    let responses: Vec<thumbs::ThumbResponse> = {
+        let ui = ui.borrow();
+        let Some(rx) = ui.rx.as_ref() else { return };
+        let mut out = Vec::new();
+        while let Ok(response) = rx.try_recv() {
+            out.push(response);
+            if out.len() >= 8 {
+                break;
+            }
+        }
+        out
+    };
+    if responses.is_empty() {
+        return;
+    }
+    let settings = thumbnail_settings(&prefs.borrow());
+    for response in responses {
+        match response {
+            thumbs::ThumbResponse::Ready(image) => {
+                let publish = {
+                    let mut ui = ui.borrow_mut();
+                    ui.failures.record_success(&image.key.source);
+                    if ui.pending_key.as_ref() == Some(&image.key) {
+                        ui.pending_key = None;
+                    }
+                    if ui.source == image.key.source {
+                        ui.aspect = image.aspect_h_over_w();
+                    }
+                    if settings.cache {
+                        ui.cache.insert(image.clone());
+                    }
+                    let publish = ui.hover_key.as_ref() == Some(&image.key)
+                        && settings.enabled;
+                    if publish {
+                        ui.shown_key = Some(image.key.clone());
+                    }
+                    publish
+                };
+                if publish {
+                    publish_seek_thumb(app, &image, settings);
+                }
+            }
+            thumbs::ThumbResponse::Failed(key) => {
+                let collapse = {
+                    let mut ui = ui.borrow_mut();
+                    ui.failures.record_failure(&key);
+                    if ui.pending_key.as_ref() == Some(&key) {
+                        ui.pending_key = None;
+                    }
+                    let collapse = ui.hover_key.as_ref() == Some(&key);
+                    if collapse {
+                        ui.shown_key = None;
+                    }
+                    collapse
+                };
+                if collapse {
+                    collapse_seek_thumb(app);
+                }
+            }
+        }
+    }
+}
+
 /// OSD enrichi façon IINA : libellé + barre de progression
 /// typée, seulement si la catégorie est activée. La barre
 /// est liée au libellé exact : une notice ordinaire qui
@@ -5186,7 +5476,7 @@ fn select_track_menu(
         }
     };
     if rc >= 0 {
-        save_track_choice(store, &current_path.borrow().clone(), kind, Some(saved));
+        save_track_choice(store, current_path.borrow().as_str(), kind, Some(saved));
     }
 }
 
@@ -6696,6 +6986,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                     }
+                }
+            },
+        );
+        timer
+    };
+    // Miniatures de seek (seek_thumbnails.rs) : état
+    // interface + minuterie de réception 50 ms, même
+    // patron que la capture. Le thread de travail et son
+    // second moteur muet naissent paresseusement au
+    // premier survol autorisé, jamais au démarrage.
+    let seek_thumb_ui = Rc::new(RefCell::new(SeekThumbUi::new()));
+    let _seek_thumb_timer = {
+        let weak = app.as_weak();
+        let ui = seek_thumb_ui.clone();
+        let prefs = prefs.clone();
+        let timer = Rc::new(slint::Timer::default());
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(50),
+            move || {
+                if let Some(app) = weak.upgrade() {
+                    poll_seek_thumbnails(&app, &ui, &prefs);
                 }
             },
         );
@@ -9376,6 +9688,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         let state = state.clone();
         let chapters = chapters.clone();
+        let seek_thumb_ui = seek_thumb_ui.clone();
+        let prefs = prefs.clone();
+        let current_path = current_path.clone();
+        let player = player.clone();
         app.on_seek_hover(move |f| {
             let Some(app) = weak.upgrade() else { return };
             let duration = state.borrow().duration_s;
@@ -9386,6 +9702,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match preview {
                 Some(p) => {
                     let chapter = p.chapter_label.unwrap_or_default();
+                    // Miniature du moment survolé façon
+                    // IINA (seek_thumbnails.rs) : demande
+                    // bornée au second moteur muet, image
+                    // ou repli bulle seule, largeur de
+                    // bulle adaptée à la miniature.
+                    // Transformation manuelle du moteur
+                    // principal (aspect, crop, rotation)
+                    // reflétée dans la miniature.
+                    let transform = match player.borrow().as_ref() {
+                        Some(m) => pandia_neuf::seek_thumbnails::normalize_transform(
+                            &m.get_string("video-aspect-override")
+                                .unwrap_or_default(),
+                            &m.get_string("video-crop").unwrap_or_default(),
+                            m.get_i64("video-rotate").unwrap_or(0),
+                        ),
+                        None => String::new(),
+                    };
+                    let bubble_width_pt = update_seek_thumbnail(
+                        &app,
+                        &seek_thumb_ui,
+                        &prefs,
+                        current_path.borrow().as_str(),
+                        state.borrow().audio_only,
+                        &transform,
+                        p.seconds,
+                        duration,
+                    );
                     let window_w = app.window().size().width as f32
                         / app.window().scale_factor().max(0.1);
                     // Sidebars ouvertes : la barre (dockée
@@ -9401,7 +9744,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let (zone_x, zone_w) =
                         (geometry.video_x, geometry.video_w);
                     let (bubble_x, bubble_w) =
-                        pandia_neuf::seek_preview::bubble_geometry_osc(
+                        pandia_neuf::seek_preview::bubble_geometry_osc_width(
                             zone_x,
                             zone_w,
                             app.get_k(),
@@ -9420,6 +9763,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     app.get_osc_tool_quick_settings(),
                                 fullscreen: app.get_osc_tool_fullscreen(),
                             },
+                            bubble_width_pt,
                         );
                     // Anti-flood : micro-mouvements sans changement
                     // visible ne réécrivent pas les propriétés UI.
@@ -19255,6 +19599,43 @@ mod tests {
         assert!(zone.contains("root.seek-hover("), "bulle seek non alimentée");
         assert!(zone.contains("root.seek-fraction("), "drag seek perdu");
         assert!(zone.contains("changed has-hover"), "fermeture bulle perdue");
+    }
+
+    #[test]
+    fn miniatures_seek_cablees_bornees_sans_bruit_narrator() {
+        // Miniatures au survol façon IINA : second moteur
+        // muet paresseux, drapeau nouvelle image avant
+        // rendu (sans lui image en retard d'un seek, prouvé
+        // sur la DLL), réglages Interface > Miniatures,
+        // image sans rôle accessible (Narrator silencieux).
+        let main = include_str!("main.rs");
+        for requis in [
+            "update_seek_thumbnail(",
+            "poll_seek_thumbnails(&app, &ui, &prefs)",
+            "interface.thumbnails_enabled",
+            "interface.thumbnails_remote",
+            "interface.thumbnail_width",
+            "bubble_geometry_osc_width(",
+        ] {
+            assert!(main.contains(requis), "câblage miniature absent : {requis}");
+        }
+        let thumbs = include_str!("seek_thumbnails.rs");
+        for requis in [
+            "render_update_flags() & 1",
+            "pub fn spawn() -> Option<(Self, Receiver<ThumbResponse>)>",
+            "CACHE_MAX_BYTES",
+            "MAX_CONSECUTIVE_FAILURES",
+            "(\"ao\", \"null\")",
+        ] {
+            assert!(thumbs.contains(requis), "garde miniature absente : {requis}");
+        }
+        let ui = include_str!("../ui/app.slint");
+        let debut = ui.find("Bulle d'aperçu").expect("bulle seek");
+        let zone = &ui[debut..debut + 5200.min(ui.len() - debut)];
+        assert!(zone.contains("source: root.seek-hover-thumb;"),
+            "image miniature absente de la bulle");
+        assert!(zone.contains("accessible-role: none;"),
+            "bulle miniature redevenue bruyante pour Narrator");
     }
 
     #[test]

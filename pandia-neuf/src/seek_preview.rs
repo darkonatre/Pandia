@@ -67,6 +67,27 @@ pub fn bubble_geometry_osc(
     osc_center_frac: f32,
     tools: OscTools,
 ) -> (f32, f32) {
+    bubble_geometry_osc_width(
+        area_x, window_w, k, fraction, docked, osc_center_frac, tools,
+        BUBBLE_WIDTH_PT,
+    )
+}
+
+/// Même bulle, largeur cible explicite : miniature de
+/// seek large (réglage jusqu'à 320 pt) = bulle élargie
+/// d'autant, toujours bornée dans la zone et centrée
+/// sur le curseur. Largeur invalide = largeur historique.
+#[allow(clippy::too_many_arguments)]
+pub fn bubble_geometry_osc_width(
+    area_x: f32,
+    window_w: f32,
+    k: f32,
+    fraction: f32,
+    docked: bool,
+    osc_center_frac: f32,
+    tools: OscTools,
+    bubble_width_pt: f32,
+) -> (f32, f32) {
     let area_x = if area_x.is_finite() { area_x.max(0.0) } else { 0.0 };
     let window_w = if window_w.is_finite() { window_w.max(0.0) } else { 0.0 };
     let k = if k.is_finite() && k > 0.0 { k } else { 1.0 };
@@ -96,7 +117,12 @@ pub fn bubble_geometry_osc(
             (osc_w - TRACK_INSET_PT * k).max(0.0),
         )
     };
-    let bubble_w = (BUBBLE_WIDTH_PT * k)
+    let bubble_width_pt = if bubble_width_pt.is_finite() && bubble_width_pt > 0.0 {
+        bubble_width_pt
+    } else {
+        BUBBLE_WIDTH_PT
+    };
+    let bubble_w = (bubble_width_pt * k)
         .min((window_w - 2.0 * BUBBLE_EDGE_MARGIN).max(0.0));
     let center = track_x + fraction * track_w;
     let max_x = (window_w - bubble_w - BUBBLE_EDGE_MARGIN).max(BUBBLE_EDGE_MARGIN);
@@ -421,5 +447,26 @@ mod tests {
             Chapter::new("C", 2000.0),
         ]);
         assert_eq!(chapter_fractions(&dense, 3600.0).len(), 2);
+    }
+
+    #[test]
+    fn bulle_elargie_miniature_bornee() {
+        // Miniature 320 pt + marges : bulle 340 × k,
+        // centrée au milieu, bornée aux bords.
+        let (x, w) = bubble_geometry_osc_width(
+            0.0, 1920.0, 1.27, 0.5, false, 0.5, OscTools::default(), 340.0);
+        assert!((w - 340.0 * 1.27).abs() < 0.01);
+        assert!(((x + w / 2.0) - 960.0).abs() < 0.01);
+        for fraction in [0.0, 1.0] {
+            let (x, w) = bubble_geometry_osc_width(
+                0.0, 1920.0, 1.27, fraction, false, 0.5,
+                OscTools::default(), 340.0);
+            assert!(x >= BUBBLE_EDGE_MARGIN);
+            assert!(x + w <= 1920.0 - BUBBLE_EDGE_MARGIN + 0.01);
+        }
+        // Largeur invalide = bulle historique.
+        let (_, w) = bubble_geometry_osc_width(
+            0.0, 1920.0, 1.27, 0.5, false, 0.5, OscTools::default(), f32::NAN);
+        assert!((w - BUBBLE_WIDTH_PT * 1.27).abs() < 0.01);
     }
 }

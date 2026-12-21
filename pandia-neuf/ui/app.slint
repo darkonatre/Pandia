@@ -2729,6 +2729,17 @@ export component App inherits Window {
     // testée aux extrêmes), l'interface ne fait qu'afficher.
     in-out property <length> seek-hover-x: 8px;
     in-out property <length> seek-hover-width: 240px;
+    // Miniature de seek façon IINA (seek_thumbnails.rs) :
+    // image du moment survolé au-dessus de l'heure.
+    // Hauteur 0 = pas de miniature (coupée, distante non
+    // autorisée, audio, échec) : bulle heure + chapitre
+    // seule. Hauteur réservée avant l'arrivée de l'image
+    // pour que la bulle ne saute pas ; fond sombre en
+    // attendant, jamais de bruit Narrator (rôle none).
+    in-out property <image> seek-hover-thumb;
+    in-out property <bool> seek-hover-thumb-ready: false;
+    in-out property <length> seek-hover-thumb-w: 0px;
+    in-out property <length> seek-hover-thumb-h: 0px;
     in-out property <[float]> chapter-fractions: [];
     // Durées IINA relevées (theme.rs AnimElement), toutes
     // coupées à 0 ms par le réglage Animations : coupé =
@@ -4888,11 +4899,12 @@ export component App inherits Window {
         animate opacity { duration: root.controls-dur; easing: ease-in-out; }
         animate height { duration: root.controls-dur; easing: ease-in-out; }
         width: root.seek-hover-width;
-        height: (root.seek-hover-chapter == "" ? 34px : 50px) * root.k;
+        height: (root.seek-hover-chapter == "" ? 34px : 50px) * root.k
+            + (root.seek-hover-thumb-h > 0px ? root.seek-hover-thumb-h + 4px * root.k : 0px);
         x: root.seek-hover-x;
         y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - root.music-bottom-h - self.height - 10px * root.k
             : root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k
-            : (root.osc-position == 1 ? parent.height - root.osc-dock-h : root.osc-float-y) - self.height - 10px * root.k;
+            : max(8px * root.k, (root.osc-position == 1 ? parent.height - root.osc-dock-h : root.osc-float-y) - self.height - 10px * root.k);
         border-radius: 10px * root.k;
         background: root.glass-osc ? Palette.surface-a90 : Palette.surface;
         border-width: 1px;
@@ -4904,6 +4916,31 @@ export component App inherits Window {
             padding-left: 10px * root.k;
             padding-right: 10px * root.k;
             spacing: 1px * root.k;
+            // Miniature centrée, coins arrondis, image
+            // entière (rapport déjà exact côté Rust).
+            HorizontalLayout {
+                alignment: center;
+                height: root.seek-hover-thumb-h;
+                Rectangle {
+                    accessible-role: none;
+                    width: root.seek-hover-thumb-w;
+                    height: root.seek-hover-thumb-h;
+                    border-radius: 6px * root.k;
+                    clip: true;
+                    background: Palette.veil-18;
+                    opacity: root.seek-hover-thumb-h > 0px ? 1 : 0;
+                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                    Image {
+                        accessible-role: none;
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.seek-hover-thumb;
+                        image-fit: fill;
+                        opacity: root.seek-hover-thumb-ready ? 1 : 0;
+                        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                    }
+                }
+            }
             Text {
                 accessible-role: none;
                 text: root.seek-hover-time;

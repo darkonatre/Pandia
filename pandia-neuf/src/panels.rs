@@ -2413,6 +2413,33 @@ impl Preferences {
                     number_field("interface.osd_hide_delay", "Masquer les messages après", 3.0, 1.0, 10.0, 0.5, "s"),
                     number_field("interface.osd_text_size", "Taille du texte des messages", 14.0, 10.0, 24.0, 1.0, "px"),
                 ]),
+                section("Miniatures", vec![
+                    // Miniatures de seek façon IINA
+                    // (seek_thumbnails.rs) : second moteur
+                    // muet en arrière-plan, jamais la
+                    // lecture principale, aucune image sur
+                    // disque ni réseau sauf distants
+                    // explicitement autorisés ci-dessous.
+                    bool_field_help(
+                        "interface.thumbnails_enabled",
+                        "Miniatures au survol de la barre de progression",
+                        true,
+                        "Au survol de la timeline, une image du moment visé apparaît au-dessus de l'heure, comme dans IINA. Elle est fabriquée en arrière-plan par un second moteur silencieux, sans toucher ta lecture. Coupé : l'heure et le chapitre seuls, comme avant.",
+                    ),
+                    bool_field_help(
+                        "interface.thumbnails_cache",
+                        "Garder les miniatures en mémoire",
+                        true,
+                        "Les images déjà fabriquées restent en mémoire (bornée) pour réapparaître instantanément quand tu repasses au même endroit. Rien n'est écrit sur le disque : fermer Pandia les efface.",
+                    ),
+                    bool_field_help(
+                        "interface.thumbnails_remote",
+                        "Miniatures pour les fichiers distants",
+                        false,
+                        "Coupé par défaut comme dans IINA : pour une adresse ou un dossier réseau, Pandia ne rouvre pas la source en arrière-plan. Activé, le second moteur silencieux relit la même source distante pour fabriquer l'image, ce qui peut charger le réseau.",
+                    ),
+                    number_field("interface.thumbnail_width", "Largeur des miniatures", 200.0, 100.0, 320.0, 10.0, "px"),
+                ]),
                 section("Panneau latéral", vec![
                     // Positions gauche/droite par famille,
                     // panneau Layout IINA (cahier §5 :

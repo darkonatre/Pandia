@@ -1,0 +1,987 @@
+//! Miniatures de seek au survol de la timeline, façon
+//! IINA (cahier fenetres-ecrans.md §2, menus.md Réglages
+//! Interface > Miniatures : activer, cache, distants,
+//! largeur).
+//!
+//! Principe prouvé sur le PC de Redouane le 21 déc. 2026
+//! (sonde ctypes sur la libmpv embarquée, vidéo fabriquée
+//! rouge/vert/bleu) : un second libmpv muet (`ao=null`,
+//! aucun son, aucune fenêtre) en pause, seek exact, puis
+//! rendu logiciel (`MPV_RENDER_API_TYPE_SW`, format
+//! `rgb0`) dans un tampon mémoire borné — couleurs exactes
+//! aux instants visés, quelques millisecondes par image.
+//! Le moteur principal n'est jamais touché : ni seek, ni
+//! pause, ni relance. Aucune image ne quitte la machine :
+//! pas de disque, pas de réseau (sauf source distante
+//! explicitement autorisée par le réglage, ouverte par ce
+//! second moteur comme la lecture principale).
+//!
+//! Bornes anti-gel partout : un seul thread de travail,
+//! dernière demande gagnante (survol rapide = annulation
+//! par génération), délais d'attente bornés, cache mémoire
+//! LRU borné en nombre et en octets, échecs bornés par
+//! source. Tout échec retombe sur la bulle heure +
+//! chapitre seule, jamais d'erreur affichée pour une
+//! miniature.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Réglages Miniatures (Réglages > Interface), valeurs
+/// déjà assainies : largeur en points logiques (avant
+/// facteur k), bornée comme le champ de réglage.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThumbnailSettings {
+    pub enabled: bool,
+    /// Autoriser les sources distantes (URL, UNC, lecteur
+    /// réseau) : coupé par défaut comme IINA, un second
+    /// moteur rouvrirait la source sur le réseau.
+    pub remote: bool,
+    /// Cache mémoire des miniatures déjà générées.
+    pub cache: bool,
+    pub width_pt: f32,
+}
+
+pub const WIDTH_MIN_PT: f32 = 100.0;
+pub const WIDTH_MAX_PT: f32 = 320.0;
+pub const WIDTH_DEFAULT_PT: f32 = 200.0;
+/// Hauteur d'affichage maximale de la miniature dans la
+/// bulle (vidéo portrait : la largeur se réduit).
+pub const HEIGHT_MAX_PT: f32 = 240.0;
+/// Largeur de rendu maximale en pixels physiques.
+pub const RENDER_WIDTH_MAX_PX: u32 = 480;
+/// Cache : nombre d'images et octets totaux maximaux.
+pub const CACHE_MAX_ENTRIES: usize = 64;
+pub const CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
+/// Échecs consécutifs par source avant abandon pour
+/// cette source (réarmé au changement de média).
+pub const MAX_CONSECUTIVE_FAILURES: u32 = 3;
+/// Après abandon d'une source, nouvel essai autorisé
+/// passé ce délai : un échec transitoire (seek lent,
+/// NAS qui tousse) ne coupe pas les miniatures jusqu'au
+/// média suivant.
+pub const FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
+
+impl Default for ThumbnailSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            remote: false,
+            cache: true,
+            width_pt: WIDTH_DEFAULT_PT,
+        }
+    }
+}
+
+impl ThumbnailSettings {
+    pub fn sanitized(enabled: bool, remote: bool, cache: bool, width_pt: f64) -> Self {
+        let width_pt = if width_pt.is_finite() {
+            (width_pt as f32).clamp(WIDTH_MIN_PT, WIDTH_MAX_PT)
+        } else {
+            WIDTH_DEFAULT_PT
+        };
+        Self { enabled, remote, cache, width_pt }
+    }
+
+    /// Largeur de rendu en pixels physiques pour le
+    /// facteur de proportions k courant, bornée.
+    pub fn render_width_px(&self, k: f32) -> u32 {
+        let k = if k.is_finite() && k > 0.0 { k } else { 1.0 };
+        ((self.width_pt * k).round() as i64)
+            .clamp(WIDTH_MIN_PT as i64, RENDER_WIDTH_MAX_PX as i64) as u32
+    }
+}
+
+/// Source distante au sens miniature : schéma d'URL
+/// (http, https, ftp, rtmp, smb…) ou chemin UNC. Les
+/// lecteurs réseau mappés sont classés par l'appelant
+/// (`launch::is_network_path`), qui connaît Windows.
+pub fn is_remote_source(source: &str) -> bool {
+    let s = source.trim();
+    if s.starts_with("\\\\") || s.starts_with("//") {
+        return true;
+    }
+    // Schéma : lettres/chiffres/+/-/. puis "://", jamais
+    // une lettre de lecteur Windows ("D:\…" contient ":\"
+    // sans "//", et un schéma d'une lettre est refusé).
+    if let Some(pos) = s.find("://") {
+        let scheme = &s[..pos];
+        return scheme.len() >= 2
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    }
+    false
+}
+
+/// Pas de quantification du survol, en secondes : la
+/// miniature vise le centre du pas, le cache réutilise
+/// la même image pendant tout le pas. Film long = pas
+/// plus large, jamais plus de 5 s d'écart visuel.
+pub fn bucket_step_s(duration_s: f64) -> f64 {
+    if !duration_s.is_finite() || duration_s <= 600.0 {
+        1.0
+    } else if duration_s <= 3600.0 {
+        2.0
+    } else {
+        5.0
+    }
+}
+
+/// Numéro de pas pour un instant visé, borné à la durée.
+pub fn bucket_of(seconds: f64, duration_s: f64) -> i64 {
+    if !seconds.is_finite() || !duration_s.is_finite() || duration_s <= 0.0 {
+        return 0;
+    }
+    let step = bucket_step_s(duration_s);
+    let clamped = seconds.clamp(0.0, duration_s);
+    ((clamped / step).floor() as i64).max(0)
+}
+
+/// Instant réellement demandé au second moteur : centre
+/// du pas, jamais la toute fin (seek à durée exacte =
+/// fin de fichier, image absente chez IINA aussi,
+/// corrigé en 1.5.1).
+pub fn bucket_seconds(bucket: i64, duration_s: f64) -> f64 {
+    if !duration_s.is_finite() || duration_s <= 0.0 {
+        return 0.0;
+    }
+    let step = bucket_step_s(duration_s);
+    let center = (bucket.max(0) as f64 + 0.5) * step;
+    center.clamp(0.0, (duration_s - 0.25).max(0.0))
+}
+
+/// Taille d'affichage dans la bulle, en points : largeur
+/// réglée, hauteur selon le rapport d'image (h/l),
+/// plafonnée pour les vidéos portrait (la largeur se
+/// réduit alors, jamais de bulle géante).
+pub fn display_size_pt(width_pt: f32, aspect_h_over_w: f32) -> (f32, f32) {
+    let width_pt = if width_pt.is_finite() {
+        width_pt.clamp(WIDTH_MIN_PT, WIDTH_MAX_PT)
+    } else {
+        WIDTH_DEFAULT_PT
+    };
+    let aspect = if aspect_h_over_w.is_finite() && aspect_h_over_w > 0.0 {
+        aspect_h_over_w.clamp(0.2, 3.0)
+    } else {
+        9.0 / 16.0
+    };
+    let height = width_pt * aspect;
+    if height <= HEIGHT_MAX_PT {
+        (width_pt, height)
+    } else {
+        (HEIGHT_MAX_PT / aspect, HEIGHT_MAX_PT)
+    }
+}
+
+/// Hauteur de rendu en pixels pour une largeur et un
+/// rapport d'image source, bornée (le rendu logiciel
+/// ajoute des barres noires si le rapport diffère).
+pub fn render_height_px(width_px: u32, aspect_h_over_w: f32) -> u32 {
+    let aspect = if aspect_h_over_w.is_finite() && aspect_h_over_w > 0.0 {
+        aspect_h_over_w.clamp(0.2, 3.0)
+    } else {
+        9.0 / 16.0
+    };
+    ((width_px as f32 * aspect).round() as i64).clamp(24, RENDER_WIDTH_MAX_PX as i64) as u32
+}
+
+/// Identité d'une miniature : source, pas, largeur de
+/// rendu. Même clé = même image, réutilisable.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ThumbKey {
+    pub source: String,
+    pub bucket: i64,
+    pub width_px: u32,
+    /// Transformation du moteur principal à refléter
+    /// (`aspect|crop|rotation`, vide = aucune) : crop ou
+    /// rotation manuels changent l'image, donc la clé.
+    pub transform: String,
+}
+
+/// Normalise la transformation lue sur le moteur
+/// principal : valeurs par défaut libmpv = chaîne vide,
+/// clé stable tant que rien ne change.
+pub fn normalize_transform(aspect: &str, crop: &str, rotate: i64) -> String {
+    let aspect = aspect.trim();
+    let crop = crop.trim();
+    let rotate = rotate.rem_euclid(360);
+    if (aspect.is_empty() || aspect == "-1") && crop.is_empty() && rotate == 0 {
+        String::new()
+    } else {
+        format!("{aspect}|{crop}|{rotate}")
+    }
+}
+
+fn parse_ratio(text: &str) -> Option<f32> {
+    let (w, h) = text.split_once(':')?;
+    let w: f32 = w.trim().parse().ok()?;
+    let h: f32 = h.trim().parse().ok()?;
+    if w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite() {
+        Some(h / w)
+    } else {
+        None
+    }
+}
+
+/// Rapport h/l à afficher pour une transformation :
+/// crop ratio ou rectangle d'abord (`dwidth` libmpv ne
+/// le reflète pas, prouvé sur la DLL), sinon aspect
+/// forcé, sinon dimensions source avec rotation
+/// fichier/manuelle (90/270 échangent).
+pub fn transform_aspect(transform: &str, dw: i64, dh: i64, rotate: i64) -> f32 {
+    let mut parts = transform.split('|');
+    let aspect = parts.next().unwrap_or("");
+    let crop = parts.next().unwrap_or("");
+    if let Some(ratio) = parse_ratio(crop) {
+        return ratio;
+    }
+    // Rectangle "WxH+X+Y" (crop personnalisé).
+    if let Some((size, _)) = crop.split_once('+') {
+        if let Some((w, h)) = size.split_once('x') {
+            if let (Ok(w), Ok(h)) = (w.parse::<f32>(), h.parse::<f32>()) {
+                if w > 0.0 && h > 0.0 {
+                    return h / w;
+                }
+            }
+        }
+    }
+    if let Some(ratio) = parse_ratio(aspect) {
+        return ratio;
+    }
+    if dw <= 0 || dh <= 0 {
+        return 9.0 / 16.0;
+    }
+    if matches!(rotate.rem_euclid(360), 90 | 270) {
+        dw as f32 / dh as f32
+    } else {
+        dh as f32 / dw as f32
+    }
+}
+
+/// Image miniature RGBA prête pour l'interface (alpha
+/// forcé opaque : le format `rgb0` de libmpv laisse le
+/// 4e octet à 0, prouvé par la sonde).
+#[derive(Clone, Debug)]
+pub struct ThumbImage {
+    pub key: ThumbKey,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl ThumbImage {
+    /// Valide et enveloppe un tampon rendu : dimensions
+    /// bornées, taille exacte, alpha forcé à 255.
+    pub fn from_render(key: ThumbKey, width: u32, height: u32, mut rgba: Vec<u8>) -> Option<Self> {
+        if width == 0 || height == 0 || width > RENDER_WIDTH_MAX_PX || height > RENDER_WIDTH_MAX_PX {
+            return None;
+        }
+        if rgba.len() != width as usize * height as usize * 4 {
+            return None;
+        }
+        for px in rgba.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+        Some(Self { key, width, height, rgba })
+    }
+
+    pub fn aspect_h_over_w(&self) -> f32 {
+        if self.width == 0 {
+            9.0 / 16.0
+        } else {
+            self.height as f32 / self.width as f32
+        }
+    }
+}
+
+/// Cache mémoire LRU borné (nombre + octets). Aucun
+/// disque : fermer Pandia efface les miniatures.
+#[derive(Default)]
+pub struct ThumbCache {
+    entries: VecDeque<ThumbImage>,
+    bytes: usize,
+}
+
+impl ThumbCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn get(&mut self, key: &ThumbKey) -> Option<ThumbImage> {
+        let pos = self.entries.iter().position(|e| &e.key == key)?;
+        let image = self.entries.remove(pos)?;
+        let cloned = image.clone();
+        self.entries.push_back(image);
+        Some(cloned)
+    }
+
+    pub fn insert(&mut self, image: ThumbImage) {
+        if image.rgba.len() > CACHE_MAX_BYTES {
+            return;
+        }
+        if let Some(pos) = self.entries.iter().position(|e| e.key == image.key) {
+            if let Some(old) = self.entries.remove(pos) {
+                self.bytes = self.bytes.saturating_sub(old.rgba.len());
+            }
+        }
+        self.bytes += image.rgba.len();
+        self.entries.push_back(image);
+        while self.entries.len() > CACHE_MAX_ENTRIES || self.bytes > CACHE_MAX_BYTES {
+            match self.entries.pop_front() {
+                Some(old) => self.bytes = self.bytes.saturating_sub(old.rgba.len()),
+                None => break,
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// Échecs de génération bornés : un pas qui échoue n'est
+/// pas redemandé en boucle au survol, et après
+/// `MAX_CONSECUTIVE_FAILURES` échecs d'affilée la source
+/// est abandonnée (bulle seule) jusqu'au média suivant.
+/// Un succès réarme le compteur.
+#[derive(Default)]
+pub struct FailureTracker {
+    source: String,
+    consecutive: u32,
+    failed_buckets: Vec<(i64, u32)>,
+    abandoned_until: Option<Instant>,
+}
+
+impl FailureTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn ensure_source(&mut self, source: &str) {
+        if self.source != source {
+            self.source = source.to_string();
+            self.consecutive = 0;
+            self.failed_buckets.clear();
+            self.abandoned_until = None;
+        }
+    }
+
+    pub fn may_request(&mut self, key: &ThumbKey) -> bool {
+        self.may_request_at(key, Instant::now())
+    }
+
+    pub fn may_request_at(&mut self, key: &ThumbKey, now: Instant) -> bool {
+        self.ensure_source(&key.source);
+        if let Some(until) = self.abandoned_until {
+            if now < until {
+                return false;
+            }
+            // Délai écoulé : nouvel essai, compteur et pas
+            // fautifs réarmés pour cette source.
+            self.abandoned_until = None;
+            self.consecutive = 0;
+            self.failed_buckets.clear();
+        }
+        !self
+            .failed_buckets
+            .contains(&(key.bucket, key.width_px))
+    }
+
+    pub fn record_failure(&mut self, key: &ThumbKey) {
+        self.record_failure_at(key, Instant::now());
+    }
+
+    pub fn record_failure_at(&mut self, key: &ThumbKey, now: Instant) {
+        self.ensure_source(&key.source);
+        self.consecutive = self.consecutive.saturating_add(1);
+        if self.consecutive >= MAX_CONSECUTIVE_FAILURES {
+            self.abandoned_until = Some(now + FAILURE_COOLDOWN);
+        }
+        let entry = (key.bucket, key.width_px);
+        if !self.failed_buckets.contains(&entry) {
+            self.failed_buckets.push(entry);
+            if self.failed_buckets.len() > 128 {
+                self.failed_buckets.remove(0);
+            }
+        }
+    }
+
+    pub fn record_success(&mut self, source: &str) {
+        self.ensure_source(source);
+        self.consecutive = 0;
+        self.abandoned_until = None;
+    }
+}
+
+/// Demande au thread de travail. `generation` croît à
+/// chaque demande : seule la dernière compte, les
+/// demandes dépassées pendant un survol rapide sont
+/// abandonnées sans rendu.
+#[derive(Clone, Debug)]
+pub struct ThumbRequest {
+    pub key: ThumbKey,
+    pub seconds: f64,
+    pub duration_s: f64,
+    pub generation: u64,
+}
+
+#[derive(Debug)]
+pub enum ThumbResponse {
+    Ready(ThumbImage),
+    Failed(ThumbKey),
+}
+
+/// Poignée du thread de travail, créée paresseusement au
+/// premier survol qui a droit à une miniature : aucun
+/// second moteur tant que personne ne survole.
+pub struct ThumbWorker {
+    tx: Sender<ThumbRequest>,
+    latest: Arc<AtomicU64>,
+    generation: u64,
+}
+
+impl ThumbWorker {
+    pub fn spawn() -> Option<(Self, Receiver<ThumbResponse>)> {
+        let (tx, rx) = std::sync::mpsc::channel::<ThumbRequest>();
+        let (resp_tx, resp_rx) = std::sync::mpsc::channel::<ThumbResponse>();
+        let latest = Arc::new(AtomicU64::new(0));
+        let latest_worker = latest.clone();
+        std::thread::Builder::new()
+            .name("pandia-miniatures".into())
+            .spawn(move || worker_loop(rx, resp_tx, latest_worker))
+            .ok()?;
+        Some((Self { tx, latest, generation: 0 }, resp_rx))
+    }
+
+    /// Envoie une demande, dernière gagnante. `false` si
+    /// le thread est mort (l'appelant retombe sur la
+    /// bulle seule et n'insiste pas).
+    pub fn request(&mut self, key: ThumbKey, seconds: f64, duration_s: f64) -> bool {
+        self.generation = self.generation.wrapping_add(1);
+        self.latest.store(self.generation, Ordering::Release);
+        self.tx
+            .send(ThumbRequest {
+                key,
+                seconds,
+                duration_s,
+                generation: self.generation,
+            })
+            .is_ok()
+    }
+
+    /// Annule la demande en cours (fin de survol, média
+    /// fermé) sans tuer le thread : le rendu dépassé ne
+    /// sera ni terminé ni publié.
+    pub fn cancel(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.latest.store(self.generation, Ordering::Release);
+    }
+}
+
+/// Options du second moteur : muet, sans fenêtre, sans
+/// sous-titres ni OSD, cache borné, décodage matériel
+/// comme le principal (repli logiciel automatique de
+/// libmpv si incompatible avec le rendu logiciel).
+/// Remplacent les options « totale » du moteur principal
+/// une à une, jamais en doublon.
+const WORKER_OPTIONS: &[(&str, &str)] = &[
+    ("vo", "libmpv"),
+    ("ao", "null"),
+    ("hwdec", "auto-safe"),
+    ("profile", "default"),
+    ("deband", "no"),
+    ("interpolation", "no"),
+    ("video-sync", "audio"),
+    ("cache", "yes"),
+    ("demuxer-max-bytes", "33554432"),
+    ("demuxer-max-back-bytes", "8388608"),
+    ("keep-open", "yes"),
+    ("idle", "yes"),
+    ("osc", "no"),
+    ("osd-level", "0"),
+    ("input-default-bindings", "no"),
+    ("sub-auto", "no"),
+    ("screenshot-format", "png"),
+    ("ytdl", "no"),
+    ("config", "no"),
+    ("load-scripts", "no"),
+    ("terminal", "no"),
+    ("pause", "yes"),
+    ("aid", "no"),
+    ("sid", "no"),
+    ("mute", "yes"),
+    ("hr-seek", "yes"),
+    ("vd-lavc-threads", "4"),
+];
+
+const EV_FILE_LOADED: i32 = 8;
+const EV_END_FILE: i32 = 7;
+const EV_PLAYBACK_RESTART: i32 = 21;
+const EV_SHUTDOWN: i32 = 1;
+
+/// Délais bornés du thread de travail : chargement
+/// (source distante autorisée comprise), seek, et
+/// stabilisation du survol avant de travailler.
+const LOAD_TIMEOUT: Duration = Duration::from_millis(4000);
+const SEEK_TIMEOUT: Duration = Duration::from_millis(2000);
+/// Attente du drapeau « nouvelle image » après le seek :
+/// sans lui, le rendu logiciel peut montrer l'image du
+/// seek précédent (prouvé sur la DLL embarquée).
+const FRAME_TIMEOUT: Duration = Duration::from_millis(1500);
+const SETTLE: Duration = Duration::from_millis(40);
+
+fn worker_loop(
+    rx: Receiver<ThumbRequest>,
+    resp_tx: Sender<ThumbResponse>,
+    latest: Arc<AtomicU64>,
+) {
+    let mut engine: Option<crate::mpv::Mpv> = None;
+    let mut loaded_source = String::new();
+    // Dernier instant réellement rendu : sans drapeau
+    // « nouvelle image », seul ce même instant peut être
+    // rendu sans risque d'image périmée.
+    let mut last_rendered: Option<(String, f64)> = None;
+    let mut applied_transform = String::new();
+    while let Ok(first) = rx.recv() {
+        // Stabilisation + dernière gagnante : un survol
+        // rapide envoie beaucoup de pas, seul le dernier
+        // mérite un seek.
+        std::thread::sleep(SETTLE);
+        let mut request = first;
+        while let Ok(newer) = rx.try_recv() {
+            request = newer;
+        }
+        if request.generation != latest.load(Ordering::Acquire) {
+            continue;
+        }
+        let result = generate(&mut engine, &mut loaded_source, &mut last_rendered, &mut applied_transform, &request, &latest);
+        match result {
+            GenerateOutcome::Ready(image) => {
+                let _ = resp_tx.send(ThumbResponse::Ready(image));
+                // Préchargement des pas voisins façon
+                // IINA, seulement si le survol s'est posé
+                // (même génération) : le scrub suivant
+                // trouve l'image en cache au lieu
+                // d'attendre un seek. Borné à deux pas,
+                // annulable par tout nouveau survol,
+                // échec silencieux (jamais compté contre
+                // la source, le pas fautif reste
+                // demandable au survol réel).
+                for delta in [1i64, -1] {
+                    if request.generation != latest.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let bucket = request.key.bucket + delta;
+                    if bucket < 0 {
+                        continue;
+                    }
+                    let seconds = bucket_seconds(bucket, request.duration_s);
+                    if seconds >= request.duration_s {
+                        continue;
+                    }
+                    let neighbor = ThumbRequest {
+                        key: ThumbKey { bucket, ..request.key.clone() },
+                        seconds,
+                        duration_s: request.duration_s,
+                        generation: request.generation,
+                    };
+                    if let GenerateOutcome::Ready(image) = generate(
+                        &mut engine,
+                        &mut loaded_source,
+                        &mut last_rendered,
+                        &mut applied_transform,
+                        &neighbor,
+                        &latest,
+                    ) {
+                        let _ = resp_tx.send(ThumbResponse::Ready(image));
+                    }
+                }
+            }
+            GenerateOutcome::Failed => {
+                // Un échec dépassé par un survol plus
+                // récent ne doit pas compter contre la
+                // source ni replier la bulle actuelle.
+                if request.generation == latest.load(Ordering::Acquire) {
+                    let _ = resp_tx.send(ThumbResponse::Failed(request.key));
+                }
+            }
+            GenerateOutcome::Superseded => {}
+            GenerateOutcome::EngineDead => {
+                if request.generation == latest.load(Ordering::Acquire) {
+                    let _ = resp_tx.send(ThumbResponse::Failed(request.key));
+                }
+                break;
+            }
+        }
+    }
+    if let Some(mut mpv) = engine {
+        mpv.teardown_render_sw();
+        mpv.shutdown();
+    }
+}
+
+enum GenerateOutcome {
+    Ready(ThumbImage),
+    Failed,
+    Superseded,
+    /// Moteur impossible à créer (libmpv absente ou trop
+    /// ancienne pour le rendu logiciel) : permanent, le
+    /// thread se termine et l'interface n'insiste plus.
+    EngineDead,
+}
+
+fn superseded(request: &ThumbRequest, latest: &AtomicU64) -> bool {
+    request.generation != latest.load(Ordering::Acquire)
+}
+
+/// Attend un des événements visés, par tranches courtes
+/// pour rester annulable, délai total borné.
+enum WaitOutcome {
+    Reached,
+    Failed,
+    Superseded,
+}
+
+fn wait_for(
+    mpv: &crate::mpv::Mpv,
+    wanted: &[i32],
+    timeout: Duration,
+    request: &ThumbRequest,
+    latest: &AtomicU64,
+) -> WaitOutcome {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if superseded(request, latest) {
+            return WaitOutcome::Superseded;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return WaitOutcome::Failed;
+        }
+        let slice = remaining.min(Duration::from_millis(50)).as_secs_f64();
+        match mpv.wait_event_raw(slice) {
+            Some((id, _error)) if wanted.contains(&id) => {
+                return WaitOutcome::Reached;
+            }
+            Some((EV_END_FILE, _)) | Some((EV_SHUTDOWN, _)) => {
+                return WaitOutcome::Failed;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn drain_events(mpv: &crate::mpv::Mpv) {
+    // Événements périmés (seek précédent) : borné, sans
+    // attente, pour que le redémarrage compté soit bien
+    // celui du seek qui suit.
+    for _ in 0..64 {
+        if mpv.wait_event_raw(0.0).is_none() {
+            break;
+        }
+    }
+}
+
+fn generate(
+    engine: &mut Option<crate::mpv::Mpv>,
+    loaded_source: &mut String,
+    last_rendered: &mut Option<(String, f64)>,
+    applied_transform: &mut String,
+    request: &ThumbRequest,
+    latest: &AtomicU64,
+) -> GenerateOutcome {
+    if engine.is_none() {
+        match crate::mpv::Mpv::new_with_overrides(WORKER_OPTIONS) {
+            Ok(mut mpv) => {
+                if mpv.init_render_sw().is_err() {
+                    mpv.shutdown();
+                    return GenerateOutcome::EngineDead;
+                }
+                *engine = Some(mpv);
+                loaded_source.clear();
+            }
+            Err(_) => return GenerateOutcome::EngineDead,
+        }
+    }
+    let mpv = engine.as_ref().expect("moteur miniature");
+    if *loaded_source != request.key.source {
+        if mpv.command(&["loadfile", &request.key.source, "replace"]) < 0 {
+            loaded_source.clear();
+            return GenerateOutcome::Failed;
+        }
+        match wait_for(
+            mpv,
+            &[EV_FILE_LOADED, EV_PLAYBACK_RESTART],
+            LOAD_TIMEOUT,
+            request,
+            latest,
+        ) {
+            WaitOutcome::Reached => {
+                *loaded_source = request.key.source.clone();
+            }
+            WaitOutcome::Failed => {
+                loaded_source.clear();
+                return GenerateOutcome::Failed;
+            }
+            WaitOutcome::Superseded => {
+                loaded_source.clear();
+                return GenerateOutcome::Superseded;
+            }
+        }
+    }
+    if superseded(request, latest) {
+        return GenerateOutcome::Superseded;
+    }
+    // Transformation du moteur principal (aspect, crop,
+    // rotation manuels) reflétée sur le second moteur :
+    // la miniature montre ce que l'utilisateur voit.
+    // Changement de transformation = reconfiguration VO
+    // dont le drapeau image peut viser l'ancienne image
+    // (prouvé sur la DLL, course nondéterministe) : dans
+    // ce cas seulement, seek en deux passes, la seconde
+    // image est la bonne.
+    let transform_changed = *applied_transform != request.key.transform;
+    if transform_changed {
+        let mut parts = request.key.transform.split('|');
+        let aspect = parts.next().unwrap_or("");
+        let crop = parts.next().unwrap_or("");
+        let rotate = parts.next().unwrap_or("0");
+        mpv.set_string(
+            "video-aspect-override",
+            if aspect.is_empty() { "-1" } else { aspect },
+        );
+        mpv.set_string("video-crop", crop);
+        mpv.set_string("video-rotate", rotate);
+        *applied_transform = request.key.transform.clone();
+        *last_rendered = None;
+    }
+    let passes = if transform_changed { 2 } else { 1 };
+    for _pass in 0..passes {
+        drain_events(mpv);
+        let target = format!("{:.3}", request.seconds.max(0.0));
+        if mpv.command(&["seek", &target, "absolute+exact"]) < 0 {
+            return GenerateOutcome::Failed;
+        }
+        match wait_for(mpv, &[EV_PLAYBACK_RESTART], SEEK_TIMEOUT, request, latest) {
+            WaitOutcome::Reached => {}
+            WaitOutcome::Failed => return GenerateOutcome::Failed,
+            WaitOutcome::Superseded => return GenerateOutcome::Superseded,
+        }
+        // Nouvelle image réellement prête avant de
+        // rendre : drapeau MPV_RENDER_UPDATE_FRAME,
+        // attente bornée et annulable. Sans drapeau au
+        // délai, échec honnête plutôt qu'image du seek
+        // précédent — sauf même instant déjà rendu
+        // (changement de largeur seul : aucun nouveau
+        // drapeau ne viendra, l'image présentée est
+        // déjà la bonne).
+        let deadline = Instant::now() + FRAME_TIMEOUT;
+        let mut frame_ready = false;
+        while Instant::now() < deadline {
+            if mpv.render_update_flags() & 1 != 0 {
+                frame_ready = true;
+                break;
+            }
+            if superseded(request, latest) {
+                return GenerateOutcome::Superseded;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let same_as_rendered = last_rendered.as_ref().is_some_and(|(source, secs)| {
+            source == &request.key.source && (secs - request.seconds).abs() < 0.01
+        });
+        if !frame_ready && !same_as_rendered {
+            return GenerateOutcome::Failed;
+        }
+    }
+    if superseded(request, latest) {
+        return GenerateOutcome::Superseded;
+    }
+    // L'image doit être celle de l'instant visé : un seek
+    // qui a atterri loin (flux sans index, décalage de
+    // départ) vaut échec plutôt que miniature mensongère.
+    if let Some(pos) = mpv.get_double("time-pos") {
+        // Tolérance liée au pas de quantification, pas
+        // un ±5 s aveugle : le seek exact atterrit à
+        // l'instant demandé (prouvé), tout écart au-delà
+        // d'un demi-pas est une image mensongère.
+        let tolerance = (bucket_step_s(request.duration_s) * 0.5).max(0.75);
+        if (pos - request.seconds).abs() > tolerance {
+            return GenerateOutcome::Failed;
+        }
+    }
+    let dw = mpv.get_i64("dwidth").unwrap_or(0);
+    let dh = mpv.get_i64("dheight").unwrap_or(0);
+    if dw <= 0 || dh <= 0 {
+        return GenerateOutcome::Failed;
+    }
+    let rotate = mpv.get_i64("video-params/rotate").unwrap_or(0);
+    let width = request.key.width_px.clamp(24, RENDER_WIDTH_MAX_PX);
+    let height = render_height_px(
+        width,
+        transform_aspect(&request.key.transform, dw, dh, rotate),
+    );
+    let mut rgba = vec![0u8; width as usize * height as usize * 4];
+    if !mpv.render_sw(width as i32, height as i32, &mut rgba) {
+        return GenerateOutcome::Failed;
+    }
+    match ThumbImage::from_render(request.key.clone(), width, height, rgba) {
+        Some(image) => {
+            *last_rendered = Some((request.key.source.clone(), request.seconds));
+            GenerateOutcome::Ready(image)
+        }
+        None => GenerateOutcome::Failed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(bucket: i64) -> ThumbKey {
+        ThumbKey { source: "film.mkv".into(), bucket, width_px: 254, transform: String::new() }
+    }
+
+    fn image(bucket: i64, w: u32, h: u32) -> ThumbImage {
+        ThumbImage::from_render(key(bucket), w, h, vec![7u8; (w * h * 4) as usize]).unwrap()
+    }
+
+    #[test]
+    fn reglages_assainis_et_largeur_rendu() {
+        let s = ThumbnailSettings::sanitized(true, false, true, 9999.0);
+        assert_eq!(s.width_pt, WIDTH_MAX_PT);
+        let s = ThumbnailSettings::sanitized(true, false, true, f64::NAN);
+        assert_eq!(s.width_pt, WIDTH_DEFAULT_PT);
+        // Fenêtre de Redouane : k = 1,27, largeur 200 pt.
+        assert_eq!(ThumbnailSettings::default().render_width_px(1.27), 254);
+        assert_eq!(ThumbnailSettings::default().render_width_px(f32::NAN), 200);
+        assert!(ThumbnailSettings::default().enabled);
+        assert!(!ThumbnailSettings::default().remote);
+    }
+
+    #[test]
+    fn sources_distantes() {
+        assert!(is_remote_source("https://exemple.test/film.mp4"));
+        assert!(is_remote_source("smb://nas/film.mkv"));
+        assert!(is_remote_source("\\\\nas\\films\\a.mkv"));
+        assert!(!is_remote_source("D:\\dev\\multimedia\\film.mkv"));
+        assert!(!is_remote_source("/home/redouane/film.mkv"));
+        assert!(!is_remote_source("film.mkv"));
+    }
+
+    #[test]
+    fn pas_et_centre_bornes() {
+        assert_eq!(bucket_step_s(300.0), 1.0);
+        assert_eq!(bucket_step_s(1800.0), 2.0);
+        assert_eq!(bucket_step_s(7200.0), 5.0);
+        assert_eq!(bucket_of(61.9, 300.0), 61);
+        assert_eq!(bucket_of(-5.0, 300.0), 0);
+        assert_eq!(bucket_seconds(61, 300.0), 61.5);
+        // Jamais la toute fin : dernière image avant EOF.
+        assert!(bucket_seconds(10_000, 300.0) < 300.0);
+        assert_eq!(bucket_seconds(3, 0.0), 0.0);
+    }
+
+    #[test]
+    fn tailles_affichage_et_rendu() {
+        assert_eq!(display_size_pt(200.0, 9.0 / 16.0), (200.0, 112.5));
+        let (w, h) = display_size_pt(320.0, 2.0);
+        assert_eq!(h, HEIGHT_MAX_PT);
+        assert_eq!(w, 120.0);
+        assert_eq!(display_size_pt(f32::NAN, f32::NAN).0, WIDTH_DEFAULT_PT);
+        assert_eq!(render_height_px(254, 9.0 / 16.0), 143);
+        assert_eq!(render_height_px(480, 3.0), RENDER_WIDTH_MAX_PX);
+    }
+
+    #[test]
+    fn transformation_normalisee_et_rapport() {
+        assert_eq!(normalize_transform("-1", "", 0), "");
+        assert_eq!(normalize_transform("", "", 360), "");
+        assert_eq!(normalize_transform("4:3", "", 0), "4:3||0");
+        assert_eq!(normalize_transform("-1", "1:1", 90), "-1|1:1|90");
+        // Crop ratio prioritaire (dwidth ne le reflète pas).
+        assert_eq!(transform_aspect("-1|1:1|0", 640, 360, 0), 1.0);
+        assert_eq!(transform_aspect("-1|320x180+0+90|0", 640, 360, 0), 0.5625);
+        assert_eq!(transform_aspect("4:3||0", 640, 360, 0), 0.75);
+        assert_eq!(transform_aspect("", 640, 360, 0), 0.5625);
+        assert!((transform_aspect("", 640, 360, 90) - 640.0 / 360.0).abs() < 0.001);
+        assert_eq!(transform_aspect("", 0, 0, 0), 9.0 / 16.0);
+    }
+
+    #[test]
+    fn image_validee_alpha_force() {
+        let img = image(1, 4, 2);
+        assert!(img.rgba.chunks_exact(4).all(|px| px[3] == 255));
+        assert!(ThumbImage::from_render(key(1), 4, 2, vec![0; 10]).is_none());
+        assert!(ThumbImage::from_render(key(1), 0, 2, Vec::new()).is_none());
+        assert!(ThumbImage::from_render(
+            key(1),
+            RENDER_WIDTH_MAX_PX + 1,
+            2,
+            vec![0; ((RENDER_WIDTH_MAX_PX + 1) * 2 * 4) as usize],
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn cache_lru_borne() {
+        let mut cache = ThumbCache::new();
+        for bucket in 0..(CACHE_MAX_ENTRIES as i64 + 10) {
+            cache.insert(image(bucket, 8, 8));
+        }
+        assert_eq!(cache.len(), CACHE_MAX_ENTRIES);
+        assert!(cache.get(&key(0)).is_none(), "plus ancien évincé");
+        assert!(cache.get(&key(CACHE_MAX_ENTRIES as i64 + 9)).is_some());
+        // Même clé réinsérée : pas de doublon.
+        let before = cache.len();
+        cache.insert(image(CACHE_MAX_ENTRIES as i64 + 9, 8, 8));
+        assert_eq!(cache.len(), before);
+        cache.clear();
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn echecs_bornes_par_source() {
+        let mut tracker = FailureTracker::new();
+        assert!(tracker.may_request(&key(1)));
+        tracker.record_failure(&key(1));
+        assert!(!tracker.may_request(&key(1)), "pas redemandé en boucle");
+        assert!(tracker.may_request(&key(2)));
+        tracker.record_failure(&key(2));
+        tracker.record_failure(&key(3));
+        assert!(!tracker.may_request(&key(4)), "source abandonnée");
+        // Média suivant : réarmé.
+        let other = ThumbKey { source: "autre.mkv".into(), bucket: 4, width_px: 254, transform: String::new() };
+        assert!(tracker.may_request(&other));
+        // Abandon temporaire : après le délai, nouvel
+        // essai autorisé sur la même source.
+        let mut tracker = FailureTracker::new();
+        let t0 = Instant::now();
+        tracker.record_failure_at(&key(1), t0);
+        tracker.record_failure_at(&key(2), t0);
+        tracker.record_failure_at(&key(3), t0);
+        assert!(!tracker.may_request_at(&key(4), t0 + Duration::from_secs(30)));
+        assert!(tracker.may_request_at(
+            &key(4), t0 + FAILURE_COOLDOWN + Duration::from_secs(1)));
+        // Succès : compteur réarmé, pas fautifs gardés.
+        let mut tracker = FailureTracker::new();
+        tracker.record_failure(&key(1));
+        tracker.record_success("film.mkv");
+        tracker.record_failure(&key(2));
+        tracker.record_failure(&key(3));
+        assert!(tracker.may_request(&key(4)));
+    }
+}

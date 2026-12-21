@@ -35,6 +35,13 @@ const PARAM_API_TYPE: c_int = 1;
 const PARAM_OPENGL_INIT: c_int = 2;
 const PARAM_OPENGL_FBO: c_int = 3;
 const PARAM_FLIP_Y: c_int = 4;
+// Rendu logiciel (render.h, MPV_RENDER_API_TYPE_SW) :
+// surface mémoire du second moteur miniatures
+// (seek_thumbnails.rs), prouvé sur la DLL embarquée.
+const PARAM_SW_SIZE: c_int = 17;
+const PARAM_SW_FORMAT: c_int = 18;
+const PARAM_SW_STRIDE: c_int = 19;
+const PARAM_SW_POINTER: c_int = 20;
 
 // mpv_event_id (client.h)
 const EV_SHUTDOWN: c_int = 1;
@@ -264,6 +271,7 @@ type FnRender = unsafe extern "C" fn(RenderCtx, *mut RenderParam) -> c_int;
 type FnRenderFree = unsafe extern "C" fn(RenderCtx);
 type FnRenderCallback =
     unsafe extern "C" fn(RenderCtx, Option<extern "C" fn(*mut c_void)>, *mut c_void);
+type FnRenderUpdate = unsafe extern "C" fn(RenderCtx) -> u64;
 
 struct Api {
     _lib: libloading::Library,
@@ -284,6 +292,7 @@ struct Api {
     render: FnRender,
     render_free: FnRenderFree,
     render_callback: FnRenderCallback,
+    render_update: FnRenderUpdate,
 }
 
 /// Nom de la bibliothèque distribuée avec Pandia.
@@ -454,6 +463,7 @@ fn api_from_lib(lib: libloading::Library) -> Result<Api, String> {
         render: sym!(b"mpv_render_context_render\0"),
         render_free: sym!(b"mpv_render_context_free\0"),
         render_callback: sym!(b"mpv_render_context_set_update_callback\0"),
+        render_update: sym!(b"mpv_render_context_update\0"),
         _lib: lib,
     })
 }
@@ -677,8 +687,103 @@ impl Mpv {
         }
     }
 
+    /// Contexte de rendu logiciel du second moteur
+    /// miniatures (seek_thumbnails.rs) : aucun contexte
+    /// GL, aucune fenêtre, image dans un tampon mémoire.
+    /// À créer avant tout loadfile (contrat render.h),
+    /// sur le thread qui rendra.
+    pub fn init_render_sw(&mut self) -> Result<(), String> {
+        if !self.render_ctx.is_null() {
+            return Ok(());
+        }
+        let api_type = CString::new("sw").unwrap();
+        let mut params = [
+            RenderParam { kind: PARAM_API_TYPE, data: api_type.as_ptr() as *mut c_void },
+            RenderParam { kind: 0, data: std::ptr::null_mut() },
+        ];
+        let rc = unsafe {
+            (self.api.render_create)(&mut self.render_ctx, self.handle, params.as_mut_ptr())
+        };
+        if rc < 0 || self.render_ctx.is_null() {
+            self.render_ctx = std::ptr::null_mut();
+            return Err(format!(
+                "mpv_render_context_create (logiciel) a échoué (code {rc})"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Rend l'image courante en `rgb0` (4 octets par
+    /// pixel, alpha laissé à 0 par libmpv) dans `buf`,
+    /// exactement `width * height * 4` octets. `false`
+    /// si contexte absent, dimensions ou tampon invalides,
+    /// ou refus libmpv : jamais d'écriture hors bornes.
+    pub fn render_sw(&self, width: i32, height: i32, buf: &mut [u8]) -> bool {
+        if self.render_ctx.is_null() || width <= 0 || height <= 0 {
+            return false;
+        }
+        let stride = width as usize * 4;
+        if buf.len() != stride * height as usize {
+            return false;
+        }
+        let mut size = [width, height];
+        let format = CString::new("rgb0").unwrap();
+        let mut stride_v = stride;
+        let mut params = [
+            RenderParam { kind: PARAM_SW_SIZE, data: size.as_mut_ptr() as *mut c_void },
+            RenderParam { kind: PARAM_SW_FORMAT, data: format.as_ptr() as *mut c_void },
+            RenderParam { kind: PARAM_SW_STRIDE, data: &mut stride_v as *mut _ as *mut c_void },
+            RenderParam { kind: PARAM_SW_POINTER, data: buf.as_mut_ptr() as *mut c_void },
+            RenderParam { kind: 0, data: std::ptr::null_mut() },
+        ];
+        let rc = unsafe { (self.api.render)(self.render_ctx, params.as_mut_ptr()) };
+        rc >= 0
+    }
+
+    /// Drapeaux de mise à jour du contexte de rendu
+    /// (render.h) : bit 0 = nouvelle image prête. Sans
+    /// cet appel avant le rendu logiciel, l'image rendue
+    /// peut avoir un seek de retard (prouvé sur la DLL
+    /// embarquée le 21 déc. 2026, décodage matériel).
+    pub fn render_update_flags(&self) -> u64 {
+        if self.render_ctx.is_null() {
+            return 0;
+        }
+        unsafe { (self.api.render_update)(self.render_ctx) }
+    }
+
+    /// Attente d'événement bornée pour le second moteur
+    /// miniatures (pas de thread d'événements dédié) :
+    /// rend (identifiant, erreur) ou `None` au délai.
+    /// Jamais utilisée par le moteur principal, dont le
+    /// thread d'événements possède `mpv_wait_event`.
+    pub fn wait_event_raw(&self, timeout_s: f64) -> Option<(i32, i32)> {
+        let timeout = if timeout_s.is_finite() { timeout_s.max(0.0) } else { 0.0 };
+        let ev = unsafe { (self.api.wait_event)(self.handle, timeout) };
+        if ev.is_null() {
+            return None;
+        }
+        let (id, error) = unsafe { ((*ev).event_id, (*ev).error) };
+        // MPV_EVENT_NONE (0) = délai écoulé sans événement.
+        if id == 0 {
+            None
+        } else {
+            Some((id, error))
+        }
+    }
+
     /// À appeler uniquement contexte GL courant (teardown Slint).
     pub fn teardown_render_gl(&mut self) {
+        self.teardown_render_ctx();
+    }
+
+    /// Libère le contexte de rendu logiciel des
+    /// miniatures (aucun contexte GL requis).
+    pub fn teardown_render_sw(&mut self) {
+        self.teardown_render_ctx();
+    }
+
+    fn teardown_render_ctx(&mut self) {
         if !self.render_ctx.is_null() {
             self.detach_callback();
             unsafe { (self.api.render_free)(self.render_ctx) };

@@ -1747,3 +1747,20 @@ lecture :
   Distribuable suivi séparément : environ 74 %,
   inchangé (canal réseau, signature, licence produit
   restent).
+- 21 déc. 2026, miniatures de seek au survol façon
+  IINA en local + sondes libmpv réelles sur le PC
+  (second moteur muet, rendu logiciel, drapeau
+  nouvelle image obligatoire, préchargement voisins,
+  cache mémoire borné, réglages Miniatures activer /
+  cache / distants / largeur, crop-rotation manuels
+  reflétés, repli bulle seule ; limite nommée
+  « bulle heure + chapitre seulement » fermée ;
+  première image ~260 ms sans pré-génération
+  complète, HDR profil par défaut et preuve écran
+  restent) : **≈ 85 %**, arrondi prudent inchangé.
+  Recalcul sans gonfler : gains pleins estimés
+  visuel +2, fonctions +1, sidebars/réglages +0,5,
+  non vu écran comptés à moitié et pondérés, total
+  ≈ 85,6 annoncé **≈ 85 %**. Distribuable suivi
+  séparément : environ 74 %, inchangé (canal réseau,
+  signature, licence produit restent).

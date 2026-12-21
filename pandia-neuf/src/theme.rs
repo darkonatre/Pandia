@@ -720,7 +720,7 @@ mod tests {
             "opacity: root.has-media && root.osc-shown && root.seek-hover-visible",
             "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - root.music-bottom-h - self.height - 10px * root.k",
             ": root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k",
-            ": (root.osc-position == 1 ? parent.height - root.osc-dock-h : root.osc-float-y) - self.height - 10px * root.k;",
+            ": max(8px * root.k, (root.osc-position == 1 ? parent.height - root.osc-dock-h : root.osc-float-y) - self.height - 10px * root.k);",
             // Overlay OSC masqué : flottante seulement, en
             // docké les vraies zones répondent (aucune zone
             // invisible active, leçon overlay).
@@ -770,7 +770,7 @@ mod tests {
         let main = include_str!("main.rs").replace("\r\n", "\n");
         assert!(main.contains("matches!(app.get_osc_position(), 1 | 2)"));
         assert!(main.contains("dual_sidebar_geometry(&app"));
-        assert!(main.contains("pandia_neuf::seek_preview::bubble_geometry_osc("));
+        assert!(main.contains("pandia_neuf::seek_preview::bubble_geometry_osc_width("));
         let seek = include_str!("seek_preview.rs").replace("\r\n", "\n");
         assert!(seek.contains("let osc_w = if docked {"));
         // Géométrie piste dockée : source unique modèle

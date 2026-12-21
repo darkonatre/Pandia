@@ -35,6 +35,7 @@ pub mod resume;
 pub mod saved_filters;
 pub mod screenshot;
 pub mod seek_preview;
+pub mod seek_thumbnails;
 pub mod single_instance;
 pub mod smtc;
 pub mod shortcuts;

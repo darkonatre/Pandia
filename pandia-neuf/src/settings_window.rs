@@ -115,6 +115,27 @@ pub const BROWSE_FOLDER_FIELD_IDS: [&str; 2] = [
     "general.update_folder",
 ];
 
+/// Glyphe dessiné de chaque catégorie Réglages, par
+/// identifiant stable de page : réordonner ou ajouter
+/// une page ne peut pas décaler les icônes des autres.
+/// Page inconnue = engrenage général, jamais un symbole
+/// texte ni une ligne sans glyphe.
+pub fn category_icon_kind(page_id: &str) -> i32 {
+    match page_id {
+        "interface" => 1,
+        "video" => 2,
+        "audio" => 3,
+        "subtitles" => 4,
+        "controls" => 5,
+        "shortcuts" => 6,
+        "advanced" => 7,
+        "utilities" => 8,
+        "network" => 9,
+        "modules" => 10,
+        _ => 0,
+    }
+}
+
 pub fn browse_folder_field(id: &str) -> bool {
     BROWSE_FOLDER_FIELD_IDS.contains(&id)
 }
@@ -378,6 +399,17 @@ mod tests {
         rows.iter()
             .filter_map(|row| row.field_id.as_deref())
             .collect()
+    }
+
+    #[test]
+    fn glyphes_categories_par_id_stable() {
+        let prefs = Preferences::new();
+        let kinds: Vec<i32> = prefs.pages.iter()
+            .map(|page| category_icon_kind(page.id))
+            .collect();
+        assert_eq!(kinds, [0, 1, 2, 3, 4, 9, 5, 6, 7, 10, 8]);
+        assert_eq!(category_icon_kind("page-future"), 0);
+        assert_eq!(category_icon_kind(""), 0);
     }
 
     #[test]

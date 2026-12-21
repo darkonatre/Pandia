@@ -11692,15 +11692,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let count =
                             pandia_neuf::settings_window::settings_result_count(
                                 &display) as i32;
-                        const ICONS: [&str; 11] = [
-                            "⚙", "◧", "▶", "♫", "≡", "◎",
-                            "⌨", "⌘", "⚒", "▦", "✦",
-                        ];
-                        let categories = pr.pages.iter().enumerate()
-                            .map(|(i, page)| SettingsCategory {
+                        let categories = pr.pages.iter()
+                            .map(|page| SettingsCategory {
                                 label: page.title.into(),
-                                icon: ICONS.get(i).copied()
-                                    .unwrap_or("•").into(),
+                                // Glyphe dessiné côté interface
+                                // par identifiant stable de page,
+                                // jamais un symbole texte rendu
+                                // par la police ni un index.
+                                icon_kind: pandia_neuf::settings_window::category_icon_kind(page.id),
                                 accessible_label: page.title.into(),
                             }).collect::<Vec<_>>();
                         let rows = display.iter().map(|row| {

@@ -1927,3 +1927,10 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   restent) : recalcul ≈ 87,4, annoncé prudemment
   **≈ 87 %**, non vu écran compté moitié.
   Distribuable ≈ 80 %.
+- 21 déc. 2026, glyphes des 11 catégories Réglages
+  dessinés maison arrondis (Path 16, trait 1,25,
+  cap/join round, correspondance par id stable,
+  plus aucun symbole texte de police ; preuve
+  écran/DPI et libellés catégories EN restent) :
+  recalcul ≈ 87,5, annoncé prudemment **≈ 87 %**,
+  non vu écran compté moitié. Distribuable ≈ 80 %.

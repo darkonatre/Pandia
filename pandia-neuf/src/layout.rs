@@ -2334,6 +2334,27 @@ mod tests {
             "ancien glyphe étoile des réglages revenu");
         assert!(!ui.contains("M 6.40 2.84 L 6.80 1.00"),
             "ancien engrenage anguleux revenu");
+        // Catégories Réglages : onze glyphes dessinés
+        // maison arrondis, aucun symbole texte dépendant
+        // de la police, sélection et Narrator inchangés.
+        for requis in [
+            "icon-kind: int,",
+            "commands: category.icon-kind == 1",
+            "category.icon-kind == 8",
+            "category.icon-kind == 10",
+            "stroke-line-cap: round;",
+            "stroke-line-join: round;",
+            "accessible-label: category.accessible-label;",
+        ] {
+            assert!(ui.contains(requis),
+                "garde glyphes catégories absente : {requis}");
+        }
+        assert!(!ui.contains("text: category.icon;"),
+            "symbole texte de catégorie revenu");
+        assert!(main.contains("category_icon_kind(page.id)"),
+            "branchement glyphes catégories absent");
+        assert!(!main.contains("const ICONS: [&str; 11]"),
+            "anciens symboles texte de catégories revenus");
         // Police Windows 11 partout (demande Redouane
         // 21 déc. 2026) : les six fenêtres portent la
         // pile Segoe UI Variable avec repli propre, et

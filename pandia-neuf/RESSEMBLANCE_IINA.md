@@ -1964,3 +1964,12 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   écran/DPI/Narrator restent) : recalcul ≈ 87,8,
   annoncé prudemment **≈ 87 %**, non vu écran
   compté moitié. Distribuable ≈ 80 %.
+- 21 déc. 2026, valeurs raccourcis Réglages en anglais
+  quand l'interface est en anglais (Space,
+  Shift+Right/Left par analyse+reformatage, modale
+  langue affichée, saisie EN stockée canonique FR,
+  erreurs/doublon/notice EN ; limite nommée « valeurs
+  texte raccourcis FR » fermée ; preuve écran/Narrator
+  restent) : recalcul ≈ 87,9, annoncé prudemment
+  **≈ 87 %**, non vu écran compté moitié.
+  Distribuable ≈ 80 %.

@@ -11758,9 +11758,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         }).unwrap_or_default(),
                                         4, false, false),
                                     SettingKind::Text => (
-                                        field.as_text()
-                                            .unwrap_or_default()
-                                            .to_string(),
+                                        // Raccourcis : valeur
+                                        // stockée française
+                                        // affichée Space /
+                                        // Shift+Right en anglais,
+                                        // sans toucher au stocké.
+                                        if field.id.starts_with("shortcuts.") {
+                                            pandia_neuf::shortcuts::display_spec(
+                                                field.as_text().unwrap_or_default(), en)
+                                        } else {
+                                            field.as_text()
+                                                .unwrap_or_default()
+                                                .to_string()
+                                        },
                                         5, false, false),
                                 };
                             let mut description =
@@ -13281,7 +13291,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             field.id.to_string(),
                             pandia_neuf::settings_window::field_label_lang(
                                 field, app.get_lang_en()).to_string(),
-                            field.as_text().unwrap_or("").to_string(),
+                            // Modale raccourci ouverte dans
+                            // la langue affichée ; la
+                            // sauvegarde recanonise.
+                            if field.id.starts_with("shortcuts.") {
+                                pandia_neuf::shortcuts::display_spec(
+                                    field.as_text().unwrap_or(""),
+                                    app.get_lang_en())
+                            } else {
+                                field.as_text().unwrap_or("").to_string()
+                            },
                         ));
                     }
                 }
@@ -16055,14 +16074,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // avant sauvegarde ; refus = notice, rien
                 // n'est écrit. Accepté = profil Personnalisé,
                 // sinon le profil IINA/mpv l'écraserait.
-                let verdict = pandia_neuf::shortcuts::validate_spec(&text).and_then(|binding| {
+                let en = weak.upgrade().map(|a| a.get_lang_en()).unwrap_or(false);
+                let verdict = pandia_neuf::shortcuts::validate_spec_lang(&text, en).and_then(|binding| {
                     let pr=prefs.borrow();
                     let doublon = pandia_neuf::shortcuts::DEFAULTS.iter()
                         .filter(|(autre,_)| *autre != id)
                         .filter_map(|(autre,_)| pr.field(autre).and_then(|f| f.as_text()))
                         .filter_map(pandia_neuf::shortcuts::parse_binding)
                         .any(|autre| pandia_neuf::shortcuts::conflicts(&binding,&autre));
-                    if doublon { Err("Raccourci déjà pris par une autre action : choisis-en un autre") }
+                    if doublon { Err(if en { "Shortcut already used by another action: choose another one" } else { "Raccourci déjà pris par une autre action : choisis-en un autre" }) }
                     else { Ok(binding) }
                 });
                 if let Err(message)=verdict {
@@ -16082,13 +16102,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     return;
                 }
                 text_from_settings.set(false);
+                // Forme stockée canonique unique, quelle
+                // que soit la langue de saisie.
+                let stored = verdict.as_ref()
+                    .map(pandia_neuf::shortcuts::canonical_spec)
+                    .unwrap_or_else(|_| text.trim().to_string());
                 { let mut pr=prefs.borrow_mut();
-                  if let Some(f)=pr.field_mut(&id) { f.set_text(text.trim().to_string()); }
+                  if let Some(f)=pr.field_mut(&id) { f.set_text(stored.clone()); }
                   if let Some(f)=pr.field_mut("shortcuts.profile") { f.set_choice(2); } }
                 save_prefs(&prefs);
                 if let Some(app)=weak.upgrade() {
                     apply_preferences(&app,&prefs,&player,&osc_delay_ms,&shortcuts);
-                    app.set_notice(format!("Raccourci enregistré : {}", text.trim()).into());
+                    app.set_notice(if en {
+                        format!("Shortcut saved: {}",
+                            pandia_neuf::shortcuts::display_spec(&stored, true))
+                    } else {
+                        format!("Raccourci enregistré : {}",
+                            pandia_neuf::shortcuts::display_spec(&stored, false))
+                    }.into());
                 }
                 refresh();
                 return;

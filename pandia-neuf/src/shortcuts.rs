@@ -292,6 +292,82 @@ pub fn validate_spec(spec: &str) -> Result<Binding, &'static str> {
     Ok(binding)
 }
 
+/// Forme canonique stockée (française, historique) d'un
+/// raccourci analysé : « Maj+Droite », « Espace », « F ».
+/// Sauvegarder cette forme, quelle que soit la langue de
+/// saisie, garde un seul format dans le fichier de réglages.
+pub fn canonical_spec(binding: &Binding) -> String {
+    format_spec(binding, false)
+}
+
+/// Affichage d'un raccourci stocké dans la langue de
+/// l'interface. Français : texte stocké strictement
+/// inchangé. Anglais : « Space », « Shift+Right »,
+/// « Shift+Ctrl+S » façon IINA/macOS, analysé puis
+/// reformé — jamais un remplacement de sous-chaînes qui
+/// toucherait un nom utilisateur. Valeur illisible
+/// (ancien fichier) : affichée telle quelle, jamais
+/// inventée.
+pub fn display_spec(spec: &str, en: bool) -> String {
+    if !en {
+        return spec.to_string();
+    }
+    match parse_binding(spec) {
+        Some(binding) => format_spec(&binding, true),
+        None => spec.to_string(),
+    }
+}
+
+fn format_spec(binding: &Binding, en: bool) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    if binding.shift {
+        parts.push(if en { "Shift" } else { "Maj" });
+    }
+    if binding.ctrl {
+        parts.push("Ctrl");
+    }
+    if binding.alt {
+        parts.push("Alt");
+    }
+    let key = match binding.key {
+        Key::Char(c) => c.to_uppercase().collect::<String>(),
+        Key::Space => if en { "Space" } else { "Espace" }.into(),
+        Key::Left => if en { "Left" } else { "Gauche" }.into(),
+        Key::Right => if en { "Right" } else { "Droite" }.into(),
+        Key::Up => if en { "Up" } else { "Haut" }.into(),
+        Key::Down => if en { "Down" } else { "Bas" }.into(),
+        Key::Escape => if en { "Escape" } else { "Échap" }.into(),
+        Key::PageUp => "PageUp".into(),
+        Key::PageDown => "PageDown".into(),
+        Key::Home => if en { "Home" } else { "Début" }.into(),
+        Key::End => if en { "End" } else { "Fin" }.into(),
+        Key::F(n) => format!("F{n}"),
+    };
+    if parts.is_empty() {
+        key
+    } else {
+        format!("{}+{key}", parts.join("+"))
+    }
+}
+
+/// [`validate_spec`] avec message dans la langue de
+/// l'interface ; français strictement inchangé.
+pub fn validate_spec_lang(spec: &str, en: bool) -> Result<Binding, &'static str> {
+    if !en {
+        return validate_spec(spec);
+    }
+    let binding = parse_binding(spec).ok_or(
+        "Shortcut not recognized: one key, or Shift+/Ctrl+/Alt+ followed by a key (e.g. Shift+Right)",
+    )?;
+    if binding.ctrl && binding.alt {
+        return Err("Ctrl+Alt types characters (AltGr): choose another combination");
+    }
+    if is_reserved(&binding) {
+        return Err("Shortcut reserved for menus (Ctrl+O, Ctrl+Q, Escape, F1, F10…): choose another one");
+    }
+    Ok(binding)
+}
+
 /// Résout un événement clavier en nom d'action du dispatch
 /// principal, ou `None` (touche laissée tranquille).
 pub fn resolve(event: &KeyEvent, custom: &CustomShortcuts) -> Option<&'static str> {
@@ -565,5 +641,46 @@ mod tests {
             ["", "??", "Maj+Droite", "Maj+Gauche", "PageDown", "PageUp", "M", "S"]);
         assert_eq!(resolve(&ev(" "), &c), Some("pause"));
         assert_eq!(resolve(&ev("f"), &c), Some("fullscreen"));
+    }
+
+    #[test]
+    fn affichage_anglais_sans_toucher_au_stocke() {
+        // Défauts : anglais façon IINA, français inchangé.
+        for (fr, en) in [("Espace", "Space"), ("Maj+Droite", "Shift+Right"),
+                         ("Maj+Gauche", "Shift+Left"), ("F", "F"),
+                         ("PageDown", "PageDown"), ("Maj+Ctrl+S", "Shift+Ctrl+S"),
+                         ("Alt+Haut", "Alt+Up"), ("Échap", "Escape"),
+                         ("Début", "Home"), ("Fin", "End"), (">", ">"),
+                         ("ctrl++", "Ctrl++"), ("k", "K")] {
+            assert_eq!(display_spec(fr, true), en, "{fr}");
+            assert_eq!(display_spec(fr, false), fr, "{fr}");
+        }
+        // Illisible : tel quel, jamais inventé.
+        assert_eq!(display_spec("Bonjour", true), "Bonjour");
+        // Saisie anglaise ou libre : forme stockée canonique
+        // unique, relue à l'identique dans les deux langues.
+        for saisie in ["shift + right", "Shift+Right", "Maj+Droite"] {
+            let b = validate_spec_lang(saisie, true).unwrap();
+            assert_eq!(canonical_spec(&b), "Maj+Droite");
+            assert_eq!(display_spec(&canonical_spec(&b), true), "Shift+Right");
+        }
+        assert_eq!(canonical_spec(&validate_spec_lang("space", true).unwrap()), "Espace");
+        // Erreurs anglaises, français inchangé.
+        assert!(validate_spec_lang("n'importe quoi", true).unwrap_err().starts_with("Shortcut not recognized"));
+        assert!(validate_spec_lang("Ctrl+O", true).unwrap_err().contains("reserved for menus"));
+        assert!(validate_spec_lang("Ctrl+Alt+P", true).unwrap_err().contains("AltGr"));
+        // Aller-retour complet des 8 défauts et ordre des
+        // modificateurs indifférent à la saisie.
+        for (_, defaut) in DEFAULTS {
+            let en = display_spec(defaut, true);
+            let relu = validate_spec_lang(&en, true).unwrap();
+            assert_eq!(canonical_spec(&relu), defaut, "{defaut} via {en}");
+        }
+        for saisie in ["Ctrl+Shift+K", "Shift+Ctrl+K", "ctrl + shift + k"] {
+            assert_eq!(canonical_spec(&validate_spec_lang(saisie, true).unwrap()), "Maj+Ctrl+K");
+        }
+        assert_eq!(display_spec("", true), "");
+        assert!(validate_spec_lang("  ", true).is_err());
+        assert!(validate_spec_lang("n'importe quoi", false).unwrap_err().starts_with("Raccourci non reconnu"));
     }
 }

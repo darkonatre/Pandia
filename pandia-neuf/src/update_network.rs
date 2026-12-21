@@ -47,6 +47,14 @@ use sha2::{Digest, Sha256};
 use crate::install::{UpdateChannel, Version, UPDATE_MANIFEST_URL, UPDATE_PUBLIC_KEY_HEX};
 use crate::update_trigger::{parse_package_version, parse_release_notes, REQUIRED_PACKAGE_FILES};
 
+/// Raison affichée à l'utilisateur : français strictement
+/// inchangé par défaut, anglais si `lang_en`. Les erreurs
+/// système brutes interpolées ({e}, kind réseau) et les
+/// notes/manifeste du paquet ne sont jamais traduits.
+fn raison(lang_en: bool, fr: impl Into<String>, en: impl Into<String>) -> String {
+    if lang_en { en.into() } else { fr.into() }
+}
+
 /// Manifeste minuscule : au-delà, ce n'est pas un manifeste.
 pub const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 /// libmpv fait ~123 Mo : borne par fichier large mais finie.
@@ -113,23 +121,29 @@ impl NetworkConfig {
     /// le dossier local reste la voie), `Err` = configuré
     /// mais invalide, dit honnêtement sans rien tenter.
     pub fn validate(&self) -> Result<bool, String> {
+        self.validate_lang(false)
+    }
+
+    /// Même validation que `validate`, raison d'erreur en
+    /// anglais si `lang_en`.
+    pub fn validate_lang(&self, lang_en: bool) -> Result<bool, String> {
         if self.manifest_url.trim().is_empty() && self.public_key_hex.trim().is_empty() {
             return Ok(false);
         }
         if self.manifest_url.trim().is_empty() {
             return Err(
-                "Clé de mise à jour renseignée mais adresse du manifeste vide : canal réseau désactivé, rien téléchargé."
+                raison(lang_en, "Clé de mise à jour renseignée mais adresse du manifeste vide : canal réseau désactivé, rien téléchargé.", "Update key is set but the manifest address is empty: network channel disabled, nothing downloaded.")
                     .into(),
             );
         }
         if self.public_key_hex.trim().is_empty() {
             return Err(
-                "Adresse de mise à jour renseignée mais clé publique vide : refus de télécharger un manifeste non signé, rien téléchargé."
+                raison(lang_en, "Adresse de mise à jour renseignée mais clé publique vide : refus de télécharger un manifeste non signé, rien téléchargé.", "Update address is set but the public key is empty: refusing to download an unsigned manifest, nothing downloaded.")
                     .into(),
             );
         }
-        parse_url(&self.manifest_url, self.allow_loopback_http, false)?;
-        self.verifying_keys()?;
+        parse_url_lang(&self.manifest_url, self.allow_loopback_http, false, lang_en)?;
+        self.verifying_keys_lang(lang_en)?;
         Ok(true)
     }
 
@@ -155,6 +169,15 @@ impl NetworkConfig {
     /// (ancienne + nouvelle embarquées le temps que tout
     /// le monde soit à jour, puis l'ancienne retirée).
     pub fn verifying_keys(&self) -> Result<Vec<VerifyingKey>, String> {
+        self.verifying_keys_lang(false)
+    }
+
+    /// Mêmes clés que `verifying_keys`, raison d'erreur en
+    /// anglais si `lang_en`.
+    pub fn verifying_keys_lang(
+        &self,
+        lang_en: bool,
+    ) -> Result<Vec<VerifyingKey>, String> {
         let parts: Vec<&str> = self
             .public_key_hex
             .split(',')
@@ -163,7 +186,7 @@ impl NetworkConfig {
             .collect();
         if parts.is_empty() || parts.len() > 4 {
             return Err(
-                "Clé publique de mise à jour illisible (64 caractères hexadécimaux attendus) : canal réseau désactivé, rien téléchargé."
+                raison(lang_en, "Clé publique de mise à jour illisible (64 caractères hexadécimaux attendus) : canal réseau désactivé, rien téléchargé.", "Update public key is unreadable (64 hexadecimal characters expected): network channel disabled, nothing downloaded.")
                     .into(),
             );
         }
@@ -173,12 +196,12 @@ impl NetworkConfig {
                 let bytes = decode_hex(part)
                     .filter(|b| b.len() == 32)
                     .ok_or_else(|| {
-                        "Clé publique de mise à jour illisible (64 caractères hexadécimaux attendus) : canal réseau désactivé, rien téléchargé."
+                        raison(lang_en, "Clé publique de mise à jour illisible (64 caractères hexadécimaux attendus) : canal réseau désactivé, rien téléchargé.", "Update public key is unreadable (64 hexadecimal characters expected): network channel disabled, nothing downloaded.")
                             .to_string()
                     })?;
                 let array: [u8; 32] = bytes.try_into().expect("longueur vérifiée");
                 VerifyingKey::from_bytes(&array).map_err(|_| {
-                    "Clé publique de mise à jour invalide : canal réseau désactivé, rien téléchargé."
+                    raison(lang_en, "Clé publique de mise à jour invalide : canal réseau désactivé, rien téléchargé.", "Update public key is invalid: network channel disabled, nothing downloaded.")
                         .to_string()
                 })
             })
@@ -214,15 +237,15 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     encode_hex(&Sha256::digest(bytes))
 }
 
-fn sha256_file(path: &Path) -> Result<[u8; 32], String> {
+fn sha256_file_lang(path: &Path, lang_en: bool) -> Result<[u8; 32], String> {
     let mut file = std::fs::File::open(path)
-        .map_err(|e| format!("Fichier de mise à jour illisible ({e}) : rien installé."))?;
+        .map_err(|e| raison(lang_en, format!("Fichier de mise à jour illisible ({e}) : rien installé."), format!("Update file is unreadable ({e}): nothing installed.")))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
         let read = file
             .read(&mut buffer)
-            .map_err(|e| format!("Lecture du paquet téléchargé impossible ({e}) : rien installé."))?;
+            .map_err(|e| raison(lang_en, format!("Lecture du paquet téléchargé impossible ({e}) : rien installé."), format!("Could not read the downloaded package ({e}): nothing installed.")))?;
         if read == 0 {
             break;
         }
@@ -360,25 +383,39 @@ fn valid_hostname(host: &str) -> bool {
 /// `allow_query` : cible de redirection uniquement (URL
 /// signée CDN), jamais l'adresse configurée ni un
 /// fichier du manifeste.
+#[cfg(test)]
 fn parse_url(
     url: &str,
     allow_loopback_http: bool,
     allow_query: bool,
 ) -> Result<ParsedUrl, String> {
-    let refuse = |why: &str| -> String {
-        format!("Adresse de mise à jour refusée ({why}) : canal réseau désactivé, rien téléchargé.")
+    parse_url_lang(url, allow_loopback_http, allow_query, false)
+}
+
+fn parse_url_lang(
+    url: &str,
+    allow_loopback_http: bool,
+    allow_query: bool,
+    lang_en: bool,
+) -> Result<ParsedUrl, String> {
+    let refuse = |why_fr: &str, why_en: &str| -> String {
+        raison(
+            lang_en,
+            format!("Adresse de mise à jour refusée ({why_fr}) : canal réseau désactivé, rien téléchargé."),
+            format!("Update address refused ({why_en}): network channel disabled, nothing downloaded."),
+        )
     };
     let url = url.trim();
     if url.is_empty()
         || url.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\')
         || url.contains('#')
     {
-        return Err(refuse("forme invalide"));
+        return Err(refuse("forme invalide", "invalid form"));
     }
     let (without_query, query) = match url.split_once('?') {
         Some((head, query)) => {
             if !allow_query {
-                return Err(refuse("requête interdite hors redirection"));
+                return Err(refuse("requête interdite hors redirection", "query not allowed outside a redirect"));
             }
             if query.is_empty()
                 || query.len() > MAX_QUERY_BYTES
@@ -393,7 +430,7 @@ fn parse_url(
                         )
                 })
             {
-                return Err(refuse("requête de redirection illisible"));
+                return Err(refuse("requête de redirection illisible", "unreadable redirect query"));
             }
             (head, Some(query.to_string()))
         }
@@ -401,26 +438,26 @@ fn parse_url(
     };
     let (scheme, rest) = without_query
         .split_once("://")
-        .ok_or_else(|| refuse("schéma absent"))?;
+        .ok_or_else(|| refuse("schéma absent", "missing scheme"))?;
     let scheme = scheme.to_ascii_lowercase();
     if scheme != "https" && scheme != "http" {
-        return Err(refuse("HTTPS seulement"));
+        return Err(refuse("HTTPS seulement", "HTTPS only"));
     }
     let (authority, path) = match rest.find('/') {
         Some(index) => (&rest[..index], &rest[index..]),
         None => (rest, "/"),
     };
     if authority.contains('@') {
-        return Err(refuse("identifiant embarqué interdit"));
+        return Err(refuse("identifiant embarqué interdit", "embedded credentials are not allowed"));
     }
     let (host, port) = if let Some(stripped) = authority.strip_prefix('[') {
         let (host, tail) = stripped
             .split_once(']')
-            .ok_or_else(|| refuse("hôte IPv6 illisible"))?;
+            .ok_or_else(|| refuse("hôte IPv6 illisible", "unreadable IPv6 host"))?;
         // Entre crochets : une vraie adresse IPv6, rien
         // d'autre (pas un nom, pas une IPv4).
         if host.parse::<std::net::Ipv6Addr>().is_err() {
-            return Err(refuse("hôte IPv6 illisible"));
+            return Err(refuse("hôte IPv6 illisible", "unreadable IPv6 host"));
         }
         let port = if tail.is_empty() {
             None
@@ -429,13 +466,13 @@ fn parse_url(
                 tail.strip_prefix(':')
                     .and_then(|p| p.parse::<u16>().ok())
                     .filter(|p| *p != 0)
-                    .ok_or_else(|| refuse("port illisible"))?,
+                    .ok_or_else(|| refuse("port illisible", "unreadable port"))?,
             )
         };
         (host.to_ascii_lowercase(), port)
     } else {
         if authority.contains('[') || authority.contains(']') {
-            return Err(refuse("hôte illisible"));
+            return Err(refuse("hôte illisible", "unreadable host"));
         }
         match authority.rsplit_once(':') {
             Some((host, port)) => (
@@ -444,17 +481,17 @@ fn parse_url(
                     port.parse::<u16>()
                         .ok()
                         .filter(|p| *p != 0)
-                        .ok_or_else(|| refuse("port illisible"))?,
+                        .ok_or_else(|| refuse("port illisible", "unreadable port"))?,
                 ),
             ),
             None => (authority.to_ascii_lowercase(), None),
         }
     };
     if host.is_empty() || !host.is_ascii() || !valid_hostname(&host) {
-        return Err(refuse("hôte illisible"));
+        return Err(refuse("hôte illisible", "unreadable host"));
     }
     if path.is_empty() || !path.starts_with('/') || path.contains("//") {
-        return Err(refuse("chemin illisible"));
+        return Err(refuse("chemin illisible", "unreadable path"));
     }
     let parsed = ParsedUrl {
         scheme,
@@ -464,14 +501,14 @@ fn parse_url(
         query,
     };
     if parsed.scheme == "http" && !(allow_loopback_http && parsed.is_loopback()) {
-        return Err(refuse("HTTPS seulement"));
+        return Err(refuse("HTTPS seulement", "HTTPS only"));
     }
     // Hôte non public refusé même en HTTPS, sauf le
     // serveur de test de boucle locale (HTTP local).
     if is_non_public_host(&parsed.host)
         && !(allow_loopback_http && parsed.is_loopback())
     {
-        return Err(refuse("hôte privé ou local interdit"));
+        return Err(refuse("hôte privé ou local interdit", "private or local host is not allowed"));
     }
     Ok(parsed)
 }
@@ -483,20 +520,31 @@ fn parse_url(
 /// vrai que pour une cible de redirection : l'URL signée
 /// d'un CDN, autre origine assumée (voir en-tête du
 /// module), est alors acceptée telle quelle.
+#[cfg(test)]
 fn resolve_relative(
     current: &str,
     location: &str,
     allow_loopback_http: bool,
     allow_query: bool,
 ) -> Result<String, String> {
-    let base = parse_url(current, allow_loopback_http, true)?;
+    resolve_relative_lang(current, location, allow_loopback_http, allow_query, false)
+}
+
+fn resolve_relative_lang(
+    current: &str,
+    location: &str,
+    allow_loopback_http: bool,
+    allow_query: bool,
+    lang_en: bool,
+) -> Result<String, String> {
+    let base = parse_url_lang(current, allow_loopback_http, true, lang_en)?;
     let location = location.trim();
     if location.is_empty()
         || location
             .chars()
             .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
     {
-        return Err("Redirection de mise à jour illisible : refusée.".into());
+        return Err(raison(lang_en, "Redirection de mise à jour illisible : refusée.", "Unreadable update redirect: refused.").into());
     }
     let candidate = if location.contains("://") {
         location.to_string()
@@ -511,10 +559,10 @@ fn resolve_relative(
         };
         format!("{}{}{}", base.origin(), dir, location)
     };
-    let parsed = parse_url(&candidate, allow_loopback_http, allow_query)?;
+    let parsed = parse_url_lang(&candidate, allow_loopback_http, allow_query, lang_en)?;
     if base.scheme == "https" && parsed.scheme != "https" {
         return Err(
-            "Redirection de mise à jour vers HTTP refusée : rien téléchargé.".into(),
+            raison(lang_en, "Redirection de mise à jour vers HTTP refusée : rien téléchargé.", "Update redirect to HTTP refused: nothing downloaded.").into(),
         );
     }
     Ok(candidate)
@@ -550,12 +598,17 @@ impl Manifest {
     pub fn total_size(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
     }
+    #[cfg(test)]
     fn file_url(&self, name: &str) -> Result<String, String> {
-        resolve_relative(
+        self.file_url_lang(name, false)
+    }
+    fn file_url_lang(&self, name: &str, lang_en: bool) -> Result<String, String> {
+        resolve_relative_lang(
             &self.manifest_url,
             &format!("{}{}", self.base, name),
             self.allow_loopback_http,
             false,
+            lang_en,
         )
     }
     /// Hôte de l'adresse configurée, montré dans la
@@ -564,12 +617,17 @@ impl Manifest {
     /// peuvent ensuite être redirigés vers un CDN HTTPS :
     /// dit dans la confirmation et l'aide des réglages.
     pub fn host_display(&self) -> String {
-        parse_url(&self.manifest_url, self.allow_loopback_http, false)
+        self.host_display_lang(false)
+    }
+    /// Même hôte que `host_display` ; seul le repli
+    /// « adresse configurée » est traduit si `lang_en`.
+    pub fn host_display_lang(&self, lang_en: bool) -> String {
+        parse_url_lang(&self.manifest_url, self.allow_loopback_http, false, lang_en)
             .map(|url| match url.port {
                 Some(port) => format!("{}:{port}", url.host_display()),
                 None => url.host_display(),
             })
-            .unwrap_or_else(|_| "adresse configurée".to_string())
+            .unwrap_or_else(|_| raison(lang_en, "adresse configurée", "configured address").to_string())
     }
 }
 
@@ -653,40 +711,53 @@ pub fn parse_and_verify(
     current: &Version,
     now_unix: u64,
 ) -> Result<CheckOutcome, String> {
+    parse_and_verify_lang(bytes, config, current, now_unix, false)
+}
+
+/// Même vérification que `parse_and_verify`, raisons
+/// d'erreur et de refus en anglais si `lang_en` ; le
+/// manifeste et ses notes ne sont jamais traduits.
+pub fn parse_and_verify_lang(
+    bytes: &[u8],
+    config: &NetworkConfig,
+    current: &Version,
+    now_unix: u64,
+    lang_en: bool,
+) -> Result<CheckOutcome, String> {
     if bytes.len() as u64 > MAX_MANIFEST_BYTES {
-        return Err("Manifeste de mise à jour trop gros : refusé, rien téléchargé.".into());
+        return Err(raison(lang_en, "Manifeste de mise à jour trop gros : refusé, rien téléchargé.", "Update manifest is too large: refused, nothing downloaded.").into());
     }
     let text = std::str::from_utf8(bytes).map_err(|_| {
-        "Manifeste de mise à jour illisible : refusé, rien téléchargé.".to_string()
+        raison(lang_en, "Manifeste de mise à jour illisible : refusé, rien téléchargé.", "Update manifest is unreadable: refused, nothing downloaded.").to_string()
     })?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let signature_at = text.rfind("\nsignature: ").ok_or_else(|| {
-        "Manifeste de mise à jour sans signature : refusé, rien téléchargé.".to_string()
+        raison(lang_en, "Manifeste de mise à jour sans signature : refusé, rien téléchargé.", "Update manifest has no signature: refused, nothing downloaded.").to_string()
     })?;
     let signed = &text[..signature_at + 1];
     let signature_hex = text[signature_at + 1 + "signature: ".len()..].trim();
     let signature_bytes = decode_hex(signature_hex)
         .filter(|b| b.len() == 64)
         .ok_or_else(|| {
-            "Signature du manifeste illisible : refusé, rien téléchargé.".to_string()
+            raison(lang_en, "Signature du manifeste illisible : refusé, rien téléchargé.", "Manifest signature is unreadable: refused, nothing downloaded.").to_string()
         })?;
     let signature = Signature::from_slice(&signature_bytes).map_err(|_| {
-        "Signature du manifeste illisible : refusé, rien téléchargé.".to_string()
+        raison(lang_en, "Signature du manifeste illisible : refusé, rien téléchargé.", "Manifest signature is unreadable: refused, nothing downloaded.").to_string()
     })?;
     if !config
-        .verifying_keys()?
+        .verifying_keys_lang(lang_en)?
         .iter()
         .any(|key| key.verify_strict(signed.as_bytes(), &signature).is_ok())
     {
         return Err(
-            "Signature du manifeste invalide : refusé, rien téléchargé ni installé."
+            raison(lang_en, "Signature du manifeste invalide : refusé, rien téléchargé ni installé.", "Manifest signature is invalid: refused, nothing downloaded or installed.")
                 .into(),
         );
     }
 
     let mut lines = signed.lines();
     if lines.next() != Some("pandia-update-manifest 1") {
-        return Err("Format de manifeste inconnu : refusé, rien téléchargé.".into());
+        return Err(raison(lang_en, "Format de manifeste inconnu : refusé, rien téléchargé.", "Unknown manifest format: refused, nothing downloaded.").into());
     }
     let mut version: Option<Version> = None;
     let mut channel: Option<UpdateChannel> = None;
@@ -699,12 +770,12 @@ pub fn parse_and_verify(
     for line in lines {
         let (key, value) = line
             .split_once(": ")
-            .ok_or_else(|| "Manifeste mal formé : refusé, rien téléchargé.".to_string())?;
+            .ok_or_else(|| raison(lang_en, "Manifeste mal formé : refusé, rien téléchargé.", "Malformed manifest: refused, nothing downloaded.").to_string())?;
         match key {
             "version" if version.is_none() => {
                 version = Some(
                     parse_package_version(&format!("PandiaNeuf {value}")).ok_or_else(|| {
-                        "Version du manifeste illisible : refusé, rien téléchargé."
+                        raison(lang_en, "Version du manifeste illisible : refusé, rien téléchargé.", "Manifest version is unreadable: refused, nothing downloaded.")
                             .to_string()
                     })?,
                 );
@@ -715,19 +786,19 @@ pub fn parse_and_verify(
                     "beta" => UpdateChannel::Beta,
                     _ => {
                         return Err(
-                            "Canal du manifeste inconnu : refusé, rien téléchargé.".into(),
+                            raison(lang_en, "Canal du manifeste inconnu : refusé, rien téléchargé.", "Unknown manifest channel: refused, nothing downloaded.").into(),
                         )
                     }
                 });
             }
             "issued" if issued.is_none() => {
                 issued = Some(value.parse().map_err(|_| {
-                    "Date du manifeste illisible : refusé, rien téléchargé.".to_string()
+                    raison(lang_en, "Date du manifeste illisible : refusé, rien téléchargé.", "Manifest date is unreadable: refused, nothing downloaded.").to_string()
                 })?);
             }
             "expires" if expires.is_none() => {
                 expires = Some(value.parse().map_err(|_| {
-                    "Expiration du manifeste illisible : refusé, rien téléchargé."
+                    raison(lang_en, "Expiration du manifeste illisible : refusé, rien téléchargé.", "Manifest expiry is unreadable: refused, nothing downloaded.")
                         .to_string()
                 })?);
             }
@@ -735,42 +806,44 @@ pub fn parse_and_verify(
                 base_seen = true;
                 if !valid_base(value) {
                     return Err(
-                        "Préfixe de fichiers du manifeste refusé : rien téléchargé.".into(),
+                        raison(lang_en, "Préfixe de fichiers du manifeste refusé : rien téléchargé.", "Manifest file prefix refused: nothing downloaded.").into(),
                     );
                 }
                 base = value.to_string();
             }
             "note" => {
                 if raw_notes.len() >= 8 {
-                    return Err("Trop de notes dans le manifeste : refusé.".into());
+                    return Err(raison(lang_en, "Trop de notes dans le manifeste : refusé.", "Too many notes in the manifest: refused.").into());
                 }
                 raw_notes.push(value.to_string());
             }
             "file" => {
                 let parts: Vec<&str> = value.split(' ').collect();
                 if parts.len() != 3 {
-                    return Err("Ligne de fichier du manifeste mal formée : refusé.".into());
+                    return Err(raison(lang_en, "Ligne de fichier du manifeste mal formée : refusé.", "Malformed file line in the manifest: refused.").into());
                 }
                 let (name, size, hash) = (parts[0], parts[1], parts[2]);
                 if !REQUIRED_PACKAGE_FILES.contains(&name) && name != OPTIONAL_PACKAGE_FILE {
-                    return Err(format!(
-                        "Fichier « {name} » hors liste blanche dans le manifeste : refusé, rien téléchargé."
+                    return Err(raison(
+                        lang_en,
+                        format!("Fichier « {name} » hors liste blanche dans le manifeste : refusé, rien téléchargé."),
+                        format!("File \"{name}\" is not on the manifest allowlist: refused, nothing downloaded."),
                     ));
                 }
                 if files.iter().any(|f: &ManifestFile| f.name == name) {
-                    return Err("Fichier en double dans le manifeste : refusé.".into());
+                    return Err(raison(lang_en, "Fichier en double dans le manifeste : refusé.", "Duplicate file in the manifest: refused.").into());
                 }
                 let size: u64 = size.parse().map_err(|_| {
-                    "Taille de fichier du manifeste illisible : refusé.".to_string()
+                    raison(lang_en, "Taille de fichier du manifeste illisible : refusé.", "Manifest file size is unreadable: refused.").to_string()
                 })?;
                 if size == 0 || size > MAX_FILE_BYTES {
-                    return Err("Taille de fichier du manifeste hors bornes : refusé.".into());
+                    return Err(raison(lang_en, "Taille de fichier du manifeste hors bornes : refusé.", "Manifest file size is out of bounds: refused.").into());
                 }
                 let sha256: [u8; 32] = decode_hex(hash)
                     .filter(|b| b.len() == 32)
                     .and_then(|b| b.try_into().ok())
                     .ok_or_else(|| {
-                        "Empreinte de fichier du manifeste illisible : refusé.".to_string()
+                        raison(lang_en, "Empreinte de fichier du manifeste illisible : refusé.", "Manifest file fingerprint is unreadable: refused.").to_string()
                     })?;
                 files.push(ManifestFile {
                     name: name.to_string(),
@@ -779,8 +852,10 @@ pub fn parse_and_verify(
                 });
             }
             _ => {
-                return Err(format!(
-                    "Champ « {key} » inconnu ou en double dans le manifeste : refusé, rien téléchargé."
+                return Err(raison(
+                    lang_en,
+                    format!("Champ « {key} » inconnu ou en double dans le manifeste : refusé, rien téléchargé."),
+                    format!("Unknown or duplicate field \"{key}\" in the manifest: refused, nothing downloaded."),
                 ));
             }
         }
@@ -788,17 +863,19 @@ pub fn parse_and_verify(
     let (Some(version), Some(channel), Some(issued), Some(expires)) =
         (version, channel, issued, expires)
     else {
-        return Err("Manifeste incomplet : refusé, rien téléchargé.".into());
+        return Err(raison(lang_en, "Manifeste incomplet : refusé, rien téléchargé.", "Incomplete manifest: refused, nothing downloaded.").into());
     };
     for required in REQUIRED_PACKAGE_FILES {
         if !files.iter().any(|f| f.name == *required) {
-            return Err(format!(
-                "Manifeste sans « {required} » : paquet incomplet refusé, rien téléchargé."
+            return Err(raison(
+                lang_en,
+                format!("Manifeste sans « {required} » : paquet incomplet refusé, rien téléchargé."),
+                format!("Manifest without \"{required}\": incomplete package refused, nothing downloaded."),
             ));
         }
     }
     if files.iter().map(|f| f.size).sum::<u64>() > MAX_TOTAL_BYTES {
-        return Err("Paquet du manifeste trop gros : refusé, rien téléchargé.".into());
+        return Err(raison(lang_en, "Paquet du manifeste trop gros : refusé, rien téléchargé.", "Manifest package is too large: refused, nothing downloaded.").into());
     }
     if issued > now_unix.saturating_add(86_400)
         || expires <= now_unix
@@ -806,29 +883,45 @@ pub fn parse_and_verify(
         || expires - issued > 400 * 86_400
     {
         return Err(
-            "Manifeste expiré ou daté anormalement : refusé, rien téléchargé. La distribution doit en publier un frais."
+            raison(lang_en, "Manifeste expiré ou daté anormalement : refusé, rien téléchargé. La distribution doit en publier un frais.", "Manifest is expired or abnormally dated: refused, nothing downloaded. The distribution must publish a fresh one.")
                 .into(),
         );
     }
     if channel != config.channel {
-        return Ok(CheckOutcome::Refused(format!(
-            "Manifeste du canal {} alors que Pandia suit le canal {} : rien téléchargé.",
-            match channel {
-                UpdateChannel::Stable => "stable",
-                UpdateChannel::Beta => "bêta",
-            },
-            match config.channel {
-                UpdateChannel::Stable => "stable",
-                UpdateChannel::Beta => "bêta",
-            }
+        return Ok(CheckOutcome::Refused(raison(
+            lang_en,
+            format!(
+                "Manifeste du canal {} alors que Pandia suit le canal {} : rien téléchargé.",
+                match channel {
+                    UpdateChannel::Stable => "stable",
+                    UpdateChannel::Beta => "bêta",
+                },
+                match config.channel {
+                    UpdateChannel::Stable => "stable",
+                    UpdateChannel::Beta => "bêta",
+                }
+            ),
+            format!(
+                "Manifest is for the {} channel while Pandia follows the {} channel: nothing downloaded.",
+                match channel {
+                    UpdateChannel::Stable => "stable",
+                    UpdateChannel::Beta => "beta",
+                },
+                match config.channel {
+                    UpdateChannel::Stable => "stable",
+                    UpdateChannel::Beta => "beta",
+                }
+            ),
         )));
     }
     if version <= *current {
         return Ok(CheckOutcome::UpToDate);
     }
     if !config.channel.accepts(&version) {
-        return Ok(CheckOutcome::Refused(format!(
-            "Version {version} en préversion : refusée en canal stable, rien téléchargé."
+        return Ok(CheckOutcome::Refused(raison(
+            lang_en,
+            format!("Version {version} en préversion : refusée en canal stable, rien téléchargé."),
+            format!("Version {version} is a prerelease: refused on the stable channel, nothing downloaded."),
         )));
     }
     // Notes assainies par le même chemin que les notes du
@@ -870,62 +963,89 @@ pub fn revalidate_pending(
     current: &Version,
     now_unix: u64,
 ) -> Result<(), String> {
-    let refuse = |why: String| -> String {
-        format!("Mise à jour réseau en attente refusée ({why}) : relance la vérification, rien téléchargé ni installé.")
+    revalidate_pending_lang(fresh_config, manifest, current, now_unix, false)
+}
+
+/// Même re-jugement que `revalidate_pending`, raison en
+/// anglais si `lang_en`.
+pub fn revalidate_pending_lang(
+    fresh_config: &NetworkConfig,
+    manifest: &Manifest,
+    current: &Version,
+    now_unix: u64,
+    lang_en: bool,
+) -> Result<(), String> {
+    let refuse = |why_fr: String, why_en: String| -> String {
+        raison(
+            lang_en,
+            format!("Mise à jour réseau en attente refusée ({why_fr}) : relance la vérification, rien téléchargé ni installé."),
+            format!("Pending network update refused ({why_en}): run the check again, nothing downloaded or installed."),
+        )
     };
-    match fresh_config.validate() {
+    match fresh_config.validate_lang(lang_en) {
         Ok(true) => {}
-        Ok(false) => return Err(refuse("canal réseau désactivé depuis".into())),
-        Err(reason) => return Err(refuse(reason)),
+        Ok(false) => {
+            return Err(refuse(
+                "canal réseau désactivé depuis".into(),
+                "network channel has been disabled since".into(),
+            ))
+        }
+        Err(reason) => return Err(refuse(reason.clone(), reason)),
     }
     if manifest.manifest_url != fresh_config.manifest_url
         || manifest.allow_loopback_http != fresh_config.allow_loopback_http
     {
-        return Err(refuse("adresse de mise à jour changée depuis".into()));
+        return Err(refuse("adresse de mise à jour changée depuis".into(), "update address has changed since".into()));
     }
     if manifest.channel != fresh_config.channel
         || !fresh_config.channel.accepts(&manifest.version)
     {
-        return Err(refuse("canal de mise à jour changé depuis".into()));
+        return Err(refuse("canal de mise à jour changé depuis".into(), "update channel has changed since".into()));
     }
     if manifest.version <= *current {
-        return Err(refuse(format!(
-            "version {} pas plus récente que l'actuelle {current}",
-            manifest.version
-        )));
+        return Err(refuse(
+            format!(
+                "version {} pas plus récente que l'actuelle {current}",
+                manifest.version
+            ),
+            format!(
+                "version {} is not newer than the current {current}",
+                manifest.version
+            ),
+        ));
     }
     if manifest.issued > now_unix.saturating_add(86_400)
         || manifest.expires <= now_unix
         || manifest.expires <= manifest.issued
         || manifest.expires - manifest.issued > 400 * 86_400
     {
-        return Err(refuse("manifeste expiré depuis la vérification".into()));
+        return Err(refuse("manifeste expiré depuis la vérification".into(), "manifest has expired since the check".into()));
     }
     if !valid_base(&manifest.base) {
-        return Err(refuse("préfixe de fichiers invalide".into()));
+        return Err(refuse("préfixe de fichiers invalide".into(), "invalid file prefix".into()));
     }
     let mut seen: Vec<&str> = Vec::new();
     for file in &manifest.files {
         if !REQUIRED_PACKAGE_FILES.contains(&file.name.as_str())
             && file.name != OPTIONAL_PACKAGE_FILE
         {
-            return Err(refuse(format!("fichier « {} » hors liste blanche", file.name)));
+            return Err(refuse(format!("fichier « {} » hors liste blanche", file.name), format!("file \"{}\" is not on the allowlist", file.name)));
         }
         if seen.contains(&file.name.as_str()) {
-            return Err(refuse("fichier en double".into()));
+            return Err(refuse("fichier en double".into(), "duplicate file".into()));
         }
         seen.push(&file.name);
         if file.size == 0 || file.size > MAX_FILE_BYTES {
-            return Err(refuse("taille de fichier hors bornes".into()));
+            return Err(refuse("taille de fichier hors bornes".into(), "file size out of bounds".into()));
         }
     }
     for required in REQUIRED_PACKAGE_FILES {
         if !seen.contains(required) {
-            return Err(refuse(format!("paquet sans « {required} »")));
+            return Err(refuse(format!("paquet sans « {required} »"), format!("package without \"{required}\"")));
         }
     }
     if manifest.total_size() > MAX_TOTAL_BYTES {
-        return Err(refuse("paquet trop gros".into()));
+        return Err(refuse("paquet trop gros".into(), "package too large".into()));
     }
     Ok(())
 }
@@ -1130,13 +1250,31 @@ fn free_space_bytes(dir: &Path) -> Option<u64> {
 /// mieux vaut le dire tout de suite qu'échouer au
 /// milieu du paquet.
 pub fn ensure_disk_space(dir: &Path, needed: u64) -> Result<(), String> {
+    ensure_disk_space_lang(dir, needed, false)
+}
+
+/// Même contrôle que `ensure_disk_space`, raison en
+/// anglais si `lang_en`.
+pub fn ensure_disk_space_lang(
+    dir: &Path,
+    needed: u64,
+    lang_en: bool,
+) -> Result<(), String> {
     if let Some(free) = free_space_bytes(dir) {
         let margin = 64 * 1024 * 1024;
         if free < needed.saturating_add(margin) {
-            return Err(format!(
-                "Espace disque insuffisant pour la mise à jour : environ {} Mo nécessaires, {} Mo libres. Rien téléchargé ni installé.",
-                needed / (1024 * 1024) + 64,
-                free / (1024 * 1024)
+            return Err(raison(
+                lang_en,
+                format!(
+                    "Espace disque insuffisant pour la mise à jour : environ {} Mo nécessaires, {} Mo libres. Rien téléchargé ni installé.",
+                    needed / (1024 * 1024) + 64,
+                    free / (1024 * 1024)
+                ),
+                format!(
+                    "Not enough disk space for the update: about {} MB needed, {} MB free. Nothing downloaded or installed.",
+                    needed / (1024 * 1024) + 64,
+                    free / (1024 * 1024)
+                ),
             ));
         }
     }
@@ -1167,6 +1305,22 @@ pub trait Transport {
         deadline: std::time::Instant,
         sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
     ) -> Result<FetchMeta, String>;
+
+    /// Même récupération que `fetch`, raisons d'erreur en
+    /// anglais si `lang_en`. Par défaut, les erreurs du
+    /// transport sont rendues brutes, sans traduction.
+    #[allow(clippy::too_many_arguments)]
+    fn fetch_lang(
+        &self,
+        url: &str,
+        range_from: Option<u64>,
+        cancel: &AtomicBool,
+        deadline: std::time::Instant,
+        sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+        _lang_en: bool,
+    ) -> Result<FetchMeta, String> {
+        self.fetch(url, range_from, cancel, deadline, sink)
+    }
 }
 
 /// Client HTTPS de production : TLS du système (Schannel
@@ -1213,14 +1367,26 @@ impl Transport for UreqTransport {
         deadline: std::time::Instant,
         sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
     ) -> Result<FetchMeta, String> {
+        self.fetch_lang(url, range_from, cancel, deadline, sink, false)
+    }
+
+    fn fetch_lang(
+        &self,
+        url: &str,
+        range_from: Option<u64>,
+        cancel: &AtomicBool,
+        deadline: std::time::Instant,
+        sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+        lang_en: bool,
+    ) -> Result<FetchMeta, String> {
         if cancel.load(Ordering::Acquire) {
-            return Err("Téléchargement annulé : rien installé.".into());
+            return Err(raison(lang_en, "Téléchargement annulé : rien installé.", "Download cancelled: nothing installed.").into());
         }
         let remaining = deadline
             .checked_duration_since(std::time::Instant::now())
             .filter(|left| !left.is_zero())
             .ok_or_else(|| {
-                "Délai de mise à jour dépassé : rien installé, la reprise repartira des morceaux déjà reçus."
+                raison(lang_en, "Délai de mise à jour dépassé : rien installé, la reprise repartira des morceaux déjà reçus.", "Update timed out: nothing installed, resuming will reuse the parts already received.")
                     .to_string()
             })?;
         // Délai global ureq : connexion, en-têtes et corps
@@ -1244,9 +1410,16 @@ impl Transport for UreqTransport {
                 });
             }
             Err(ureq::Error::Transport(error)) => {
-                return Err(format!(
-                    "Réseau de mise à jour injoignable ({}) : rien téléchargé, réessaie plus tard.",
-                    error.kind()
+                return Err(raison(
+                    lang_en,
+                    format!(
+                        "Réseau de mise à jour injoignable ({}) : rien téléchargé, réessaie plus tard.",
+                        error.kind()
+                    ),
+                    format!(
+                        "Update network unreachable ({}): nothing downloaded, try again later.",
+                        error.kind()
+                    ),
                 ));
             }
         };
@@ -1262,16 +1435,16 @@ impl Transport for UreqTransport {
         let mut buffer = [0u8; 64 * 1024];
         loop {
             if cancel.load(Ordering::Acquire) {
-                return Err("Téléchargement annulé : rien installé.".into());
+                return Err(raison(lang_en, "Téléchargement annulé : rien installé.", "Download cancelled: nothing installed.").into());
             }
             if std::time::Instant::now() >= deadline {
                 return Err(
-                    "Délai de mise à jour dépassé : rien installé, la reprise repartira des morceaux déjà reçus."
+                    raison(lang_en, "Délai de mise à jour dépassé : rien installé, la reprise repartira des morceaux déjà reçus.", "Update timed out: nothing installed, resuming will reuse the parts already received.")
                         .into(),
                 );
             }
             let read = reader.read(&mut buffer).map_err(|_| {
-                "Téléchargement interrompu en cours de route : rien installé, la reprise repartira du morceau déjà reçu."
+                raison(lang_en, "Téléchargement interrompu en cours de route : rien installé, la reprise repartira du morceau déjà reçu.", "Download interrupted along the way: nothing installed, resuming will reuse the part already received.")
                     .to_string()
             })?;
             if read == 0 {
@@ -1316,6 +1489,7 @@ fn parse_content_range(header: Option<&str>) -> Option<(u64, u64, u64)> {
 /// jamais vers un hôte privé ou local. Le corps d'une
 /// redirection n'atteint jamais `sink` (contrat du
 /// transport).
+#[cfg(test)]
 fn fetch_following(
     transport: &dyn Transport,
     url: &str,
@@ -1325,28 +1499,51 @@ fn fetch_following(
     deadline: std::time::Instant,
     sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
 ) -> Result<FetchMeta, String> {
+    fetch_following_lang(
+        transport,
+        url,
+        range_from,
+        allow_loopback_http,
+        cancel,
+        deadline,
+        sink,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fetch_following_lang(
+    transport: &dyn Transport,
+    url: &str,
+    range_from: Option<u64>,
+    allow_loopback_http: bool,
+    cancel: &AtomicBool,
+    deadline: std::time::Instant,
+    sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    lang_en: bool,
+) -> Result<FetchMeta, String> {
     let mut current = url.to_string();
     let mut redirected = false;
     for _ in 0..=MAX_REDIRECTS {
-        parse_url(&current, allow_loopback_http, redirected)?;
+        parse_url_lang(&current, allow_loopback_http, redirected, lang_en)?;
         if std::time::Instant::now() >= deadline {
             return Err(
-                "Délai de mise à jour dépassé : rien installé, la reprise repartira des morceaux déjà reçus."
+                raison(lang_en, "Délai de mise à jour dépassé : rien installé, la reprise repartira des morceaux déjà reçus.", "Update timed out: nothing installed, resuming will reuse the parts already received.")
                     .into(),
             );
         }
-        let meta = transport.fetch(&current, range_from, cancel, deadline, sink)?;
+        let meta = transport.fetch_lang(&current, range_from, cancel, deadline, sink, lang_en)?;
         if matches!(meta.status, 301 | 302 | 303 | 307 | 308) {
             let Some(location) = &meta.location else {
-                return Err("Redirection de mise à jour sans destination : refusée.".into());
+                return Err(raison(lang_en, "Redirection de mise à jour sans destination : refusée.", "Update redirect without a destination: refused.").into());
             };
-            current = resolve_relative(&current, location, allow_loopback_http, true)?;
+            current = resolve_relative_lang(&current, location, allow_loopback_http, true, lang_en)?;
             redirected = true;
             continue;
         }
         return Ok(meta);
     }
-    Err("Trop de redirections de mise à jour : refusé, rien téléchargé.".into())
+    Err(raison(lang_en, "Trop de redirections de mise à jour : refusé, rien téléchargé.", "Too many update redirects: refused, nothing downloaded.").into())
 }
 
 /// Vérification complète : manifeste borné, signature
@@ -1359,11 +1556,24 @@ pub fn check(
     transport: &dyn Transport,
     cancel: &AtomicBool,
 ) -> Result<CheckOutcome, String> {
-    if !config.validate()? {
-        return Err("Canal de mise à jour réseau non configuré.".into());
+    check_lang(config, current, now_unix, transport, cancel, false)
+}
+
+/// Même vérification que `check`, raisons d'erreur et de
+/// refus en anglais si `lang_en`.
+pub fn check_lang(
+    config: &NetworkConfig,
+    current: &Version,
+    now_unix: u64,
+    transport: &dyn Transport,
+    cancel: &AtomicBool,
+    lang_en: bool,
+) -> Result<CheckOutcome, String> {
+    if !config.validate_lang(lang_en)? {
+        return Err(raison(lang_en, "Canal de mise à jour réseau non configuré.", "Network update channel is not configured.").into());
     }
     let mut bytes: Vec<u8> = Vec::new();
-    let meta = fetch_following(
+    let meta = fetch_following_lang(
         transport,
         &config.manifest_url,
         None,
@@ -1374,27 +1584,35 @@ pub fn check(
         &mut |chunk| {
             if bytes.len() as u64 + chunk.len() as u64 > MAX_MANIFEST_BYTES {
                 return Err(
-                    "Manifeste de mise à jour trop gros : refusé, rien téléchargé.".into(),
+                    raison(lang_en, "Manifeste de mise à jour trop gros : refusé, rien téléchargé.", "Update manifest is too large: refused, nothing downloaded.").into(),
                 );
             }
             bytes.extend_from_slice(chunk);
             Ok(())
         },
+        lang_en,
     )?;
     if meta.status != 200 {
-        return Err(format!(
-            "Serveur de mise à jour : réponse {} pour le manifeste, rien téléchargé.",
-            meta.status
+        return Err(raison(
+            lang_en,
+            format!(
+                "Serveur de mise à jour : réponse {} pour le manifeste, rien téléchargé.",
+                meta.status
+            ),
+            format!(
+                "Update server: response {} for the manifest, nothing downloaded.",
+                meta.status
+            ),
         ));
     }
-    parse_and_verify(&bytes, config, current, now_unix)
+    parse_and_verify_lang(&bytes, config, current, now_unix, lang_en)
 }
 
-fn refuse_symlink(path: &Path) -> Result<(), String> {
+fn refuse_symlink_lang(path: &Path, lang_en: bool) -> Result<(), String> {
     if let Ok(meta) = std::fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {
             return Err(
-                "Dossier de téléchargement de mise à jour détourné par un lien : refusé, rien installé."
+                raison(lang_en, "Dossier de téléchargement de mise à jour détourné par un lien : refusé, rien installé.", "Update download folder is redirected by a link: refused, nothing installed.")
                     .into(),
             );
         }
@@ -1423,7 +1641,34 @@ pub fn download(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<PathBuf, String> {
-    revalidate_pending(config, manifest, current, now_unix)?;
+    download_lang(
+        config,
+        manifest,
+        current,
+        now_unix,
+        staging_dir,
+        transport,
+        cancel,
+        progress,
+        false,
+    )
+}
+
+/// Même téléchargement que `download`, raisons d'erreur
+/// en anglais si `lang_en`.
+#[allow(clippy::too_many_arguments)]
+pub fn download_lang(
+    config: &NetworkConfig,
+    manifest: &Manifest,
+    current: &Version,
+    now_unix: u64,
+    staging_dir: &Path,
+    transport: &dyn Transport,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+    lang_en: bool,
+) -> Result<PathBuf, String> {
+    revalidate_pending_lang(config, manifest, current, now_unix, lang_en)?;
     let already_present: u64 = manifest
         .files
         .iter()
@@ -1441,18 +1686,19 @@ pub fn download(
     // Octets restants à télécharger, plus la taille du
     // paquet pour la sauvegarde que le relais fera de
     // l'installation actuelle avant de remplacer.
-    ensure_disk_space(
+    ensure_disk_space_lang(
         staging_dir,
         manifest
             .total_size()
             .saturating_sub(already_present)
             .saturating_add(manifest.total_size()),
+        lang_en,
     )?;
-    download_inner(config, manifest, staging_dir, transport, cancel, progress, true)
+    download_inner_lang(config, manifest, staging_dir, transport, cancel, progress, true, lang_en)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn download_inner(
+fn download_inner_lang(
     config: &NetworkConfig,
     manifest: &Manifest,
     staging_dir: &Path,
@@ -1460,12 +1706,13 @@ fn download_inner(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
     verify_final: bool,
+    lang_en: bool,
 ) -> Result<PathBuf, String> {
-    refuse_symlink(staging_dir)?;
+    refuse_symlink_lang(staging_dir, lang_en)?;
     std::fs::create_dir_all(staging_dir).map_err(|e| {
-        format!("Dossier de téléchargement impossible à créer ({e}) : rien installé.")
+        raison(lang_en, format!("Dossier de téléchargement impossible à créer ({e}) : rien installé."), format!("Could not create the download folder ({e}): nothing installed."))
     })?;
-    refuse_symlink(staging_dir)?;
+    refuse_symlink_lang(staging_dir, lang_en)?;
     let total = manifest.total_size();
     // Progression honnête dès l'entrée : les fichiers déjà
     // finis et vérifiés (reprise de session) comptent, la
@@ -1477,7 +1724,7 @@ fn download_inner(
             let path = staging_dir.join(&file.name);
             path.is_file()
                 && std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) == file.size
-                && sha256_file(&path).map(|h| h == file.sha256).unwrap_or(false)
+                && sha256_file_lang(&path, lang_en).map(|h| h == file.sha256).unwrap_or(false)
         })
         .map(|file| file.size)
         .sum();
@@ -1485,24 +1732,24 @@ fn download_inner(
     for file in &manifest.files {
         if cancel.load(Ordering::Acquire) {
             return Err(
-                "Téléchargement annulé : rien installé, la reprise repartira des morceaux déjà reçus."
+                raison(lang_en, "Téléchargement annulé : rien installé, la reprise repartira des morceaux déjà reçus.", "Download cancelled: nothing installed, resuming will reuse the parts already received.")
                     .into(),
             );
         }
         let final_path = staging_dir.join(&file.name);
         let part_path = staging_dir.join(format!("{}.part", file.name));
-        refuse_symlink(&final_path)?;
-        refuse_symlink(&part_path)?;
+        refuse_symlink_lang(&final_path, lang_en)?;
+        refuse_symlink_lang(&part_path, lang_en)?;
         if final_path.is_file()
             && std::fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0) == file.size
-            && sha256_file(&final_path)? == file.sha256
+            && sha256_file_lang(&final_path, lang_en)? == file.sha256
         {
             progress(done, total);
             continue;
         }
         if final_path.exists() {
             std::fs::remove_file(&final_path).map_err(|e| {
-                format!("Ancien morceau de mise à jour impossible à retirer ({e}).")
+                raison(lang_en, format!("Ancien morceau de mise à jour impossible à retirer ({e})."), format!("Could not remove the old update piece ({e})."))
             })?;
         }
         let mut offset = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
@@ -1510,9 +1757,9 @@ fn download_inner(
             offset = 0;
         }
         if offset == file.size && offset > 0 {
-            if sha256_file(&part_path)? == file.sha256 {
+            if sha256_file_lang(&part_path, lang_en)? == file.sha256 {
                 std::fs::rename(&part_path, &final_path).map_err(|e| {
-                    format!("Paquet téléchargé impossible à finaliser ({e}).")
+                    raison(lang_en, format!("Paquet téléchargé impossible à finaliser ({e})."), format!("Could not finalize the downloaded package ({e})."))
                 })?;
                 done += file.size;
                 progress(done, total);
@@ -1520,12 +1767,12 @@ fn download_inner(
             }
             offset = 0;
         }
-        let url = manifest.file_url(&file.name)?;
+        let url = manifest.file_url_lang(&file.name, lang_en)?;
         let mut handle = std::fs::OpenOptions::new()
             .create(true)
             .write(true)
             .open(&part_path)
-            .map_err(|e| format!("Morceau de mise à jour impossible à écrire ({e})."))?;
+            .map_err(|e| raison(lang_en, format!("Morceau de mise à jour impossible à écrire ({e})."), format!("Could not write the update piece ({e}).")))?;
         if offset == 0 {
             handle.set_len(0).map_err(|e| e.to_string())?;
         }
@@ -1546,18 +1793,18 @@ fn download_inner(
                 if written + chunk.len() as u64 > write_cap {
                     overflow = true;
                     return Err(
-                        "Serveur de mise à jour : fichier plus gros que le manifeste signé, refusé."
+                        raison(lang_en, "Serveur de mise à jour : fichier plus gros que le manifeste signé, refusé.", "Update server: file larger than the signed manifest, refused.")
                             .into(),
                     );
                 }
                 handle
                     .write_all(chunk)
-                    .map_err(|e| format!("Écriture du paquet impossible ({e}) : rien installé."))?;
+                    .map_err(|e| raison(lang_en, format!("Écriture du paquet impossible ({e}) : rien installé."), format!("Could not write the package ({e}): nothing installed.")))?;
                 written += chunk.len() as u64;
                 progress((base_done + written).min(total), total);
                 Ok(())
             };
-            fetch_following(
+            fetch_following_lang(
                 transport,
                 &url,
                 (offset > 0).then_some(offset),
@@ -1566,6 +1813,7 @@ fn download_inner(
                 std::time::Instant::now()
                     + std::time::Duration::from_secs(file_deadline_secs(file.size)),
                 &mut sink,
+                lang_en,
             )
         };
         let meta = match meta {
@@ -1585,23 +1833,31 @@ fn download_inner(
         if offset > 0 && meta.status == 200 {
             drop(handle);
             let _ = std::fs::remove_file(&part_path);
-            return download_restart_file(
+            return download_restart_file_lang(
                 config, manifest, staging_dir, transport, cancel, progress, file, done, total,
+                lang_en,
             )
             .and_then(|()| {
                 // Fichiers restants par le chemin ordinaire :
                 // ceux déjà finis et vérifiés sont sautés,
                 // aucune logique dupliquée.
-                download_inner(
-                    config, manifest, staging_dir, transport, cancel, progress, true,
+                download_inner_lang(
+                    config, manifest, staging_dir, transport, cancel, progress, true, lang_en,
                 )
             });
         }
         if meta.status != 200 && meta.status != 206 {
             drop(handle);
-            return Err(format!(
-                "Serveur de mise à jour : réponse {} pour « {} », rien installé.",
-                meta.status, file.name
+            return Err(raison(
+                lang_en,
+                format!(
+                    "Serveur de mise à jour : réponse {} pour « {} », rien installé.",
+                    meta.status, file.name
+                ),
+                format!(
+                    "Update server: response {} for \"{}\", nothing installed.",
+                    meta.status, file.name
+                ),
             ));
         }
         // 206 toujours jugé, reprise ou non : la plage
@@ -1617,7 +1873,7 @@ fn download_inner(
                 _ => {
                     drop(handle);
                     return Err(
-                        "Reprise de téléchargement incohérente avec le manifeste signé : refusée, rien installé."
+                        raison(lang_en, "Reprise de téléchargement incohérente avec le manifeste signé : refusée, rien installé.", "Download resume is inconsistent with the signed manifest: refused, nothing installed.")
                             .into(),
                     );
                 }
@@ -1625,35 +1881,56 @@ fn download_inner(
         }
         handle
             .sync_all()
-            .map_err(|e| format!("Paquet téléchargé impossible à consolider ({e})."))?;
+            .map_err(|e| raison(lang_en, format!("Paquet téléchargé impossible à consolider ({e})."), format!("Could not flush the downloaded package to disk ({e}).")))?;
         drop(handle);
         if written != file.size {
             if written > file.size {
                 let _ = std::fs::remove_file(&part_path);
-                return Err(format!(
-                    "Serveur de mise à jour : « {} » plus gros que le manifeste signé, morceau jeté, rien installé.",
-                    file.name
+                return Err(raison(
+                    lang_en,
+                    format!(
+                        "Serveur de mise à jour : « {} » plus gros que le manifeste signé, morceau jeté, rien installé.",
+                        file.name
+                    ),
+                    format!(
+                        "Update server: \"{}\" is larger than the signed manifest, piece discarded, nothing installed.",
+                        file.name
+                    ),
                 ));
             }
-            return Err(format!(
-                "Téléchargement incomplet de « {} » ({written} octets sur {}) : rien installé, la reprise repartira de là.",
-                file.name, file.size
+            return Err(raison(
+                lang_en,
+                format!(
+                    "Téléchargement incomplet de « {} » ({written} octets sur {}) : rien installé, la reprise repartira de là.",
+                    file.name, file.size
+                ),
+                format!(
+                    "Incomplete download of \"{}\" ({written} of {} bytes): nothing installed, resuming will continue from there.",
+                    file.name, file.size
+                ),
             ));
         }
-        if sha256_file(&part_path)? != file.sha256 {
+        if sha256_file_lang(&part_path, lang_en)? != file.sha256 {
             let _ = std::fs::remove_file(&part_path);
-            return Err(format!(
-                "Empreinte SHA-256 de « {} » différente du manifeste signé : morceau jeté, rien installé.",
-                file.name
+            return Err(raison(
+                lang_en,
+                format!(
+                    "Empreinte SHA-256 de « {} » différente du manifeste signé : morceau jeté, rien installé.",
+                    file.name
+                ),
+                format!(
+                    "SHA-256 fingerprint of \"{}\" differs from the signed manifest: piece discarded, nothing installed.",
+                    file.name
+                ),
             ));
         }
         std::fs::rename(&part_path, &final_path)
-            .map_err(|e| format!("Paquet téléchargé impossible à finaliser ({e})."))?;
+            .map_err(|e| raison(lang_en, format!("Paquet téléchargé impossible à finaliser ({e})."), format!("Could not finalize the downloaded package ({e}).")))?;
         done += file.size;
         progress(done, total);
     }
     if verify_final {
-        verify_staging(manifest, staging_dir)?;
+        verify_staging_lang(manifest, staging_dir, lang_en)?;
     }
     progress(total, total);
     Ok(staging_dir.to_path_buf())
@@ -1664,7 +1941,7 @@ fn download_inner(
 /// avec reprise serait traité comme un téléchargement
 /// complet ordinaire puisque l'offset vaut alors zéro.
 #[allow(clippy::too_many_arguments)]
-fn download_restart_file(
+fn download_restart_file_lang(
     config: &NetworkConfig,
     manifest: &Manifest,
     staging_dir: &Path,
@@ -1674,14 +1951,15 @@ fn download_restart_file(
     file: &ManifestFile,
     done_before: u64,
     total: u64,
+    lang_en: bool,
 ) -> Result<(), String> {
     let single = Manifest {
         files: vec![file.clone()],
         ..manifest.clone()
     };
     let mut shifted = |done: u64, _total: u64| progress(done_before + done, total);
-    download_inner(
-        config, &single, staging_dir, transport, cancel, &mut shifted, false,
+    download_inner_lang(
+        config, &single, staging_dir, transport, cancel, &mut shifted, false, lang_en,
     )?;
     Ok(())
 }
@@ -1690,48 +1968,67 @@ fn download_restart_file(
 /// confirmation : empreintes du manifeste signé, version
 /// du paquet et sommes internes cohérentes entre elles.
 pub fn verify_staging(manifest: &Manifest, staging_dir: &Path) -> Result<(), String> {
-    refuse_symlink(staging_dir)?;
+    verify_staging_lang(manifest, staging_dir, false)
+}
+
+/// Même re-vérification que `verify_staging`, raison en
+/// anglais si `lang_en`.
+pub fn verify_staging_lang(
+    manifest: &Manifest,
+    staging_dir: &Path,
+    lang_en: bool,
+) -> Result<(), String> {
+    refuse_symlink_lang(staging_dir, lang_en)?;
     // Rien d'autre que les fichiers signés dans le
     // staging : un fichier étranger ou un partiel
     // oublié fait refuser plutôt qu'installer un paquet
     // différent de celui qui a été vérifié.
     let entries = std::fs::read_dir(staging_dir).map_err(|_| {
-        "Dossier du paquet téléchargé illisible : rien installé.".to_string()
+        raison(lang_en, "Dossier du paquet téléchargé illisible : rien installé.", "Downloaded package folder is unreadable: nothing installed.").to_string()
     })?;
     for entry in entries {
         let entry = entry.map_err(|_| {
-            "Dossier du paquet téléchargé illisible : rien installé.".to_string()
+            raison(lang_en, "Dossier du paquet téléchargé illisible : rien installé.", "Downloaded package folder is unreadable: nothing installed.").to_string()
         })?;
         let name = entry.file_name().to_string_lossy().to_string();
         if !manifest.files.iter().any(|file| file.name == name) {
-            return Err(format!(
-                "Fichier étranger « {name} » dans le paquet téléchargé : rien installé."
+            return Err(raison(
+                lang_en,
+                format!("Fichier étranger « {name} » dans le paquet téléchargé : rien installé."),
+                format!("Foreign file \"{name}\" in the downloaded package: nothing installed."),
             ));
         }
     }
     for file in &manifest.files {
         let path = staging_dir.join(&file.name);
-        refuse_symlink(&path)?;
+        refuse_symlink_lang(&path, lang_en)?;
         if !path.is_file()
             || std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) != file.size
-            || sha256_file(&path)? != file.sha256
+            || sha256_file_lang(&path, lang_en)? != file.sha256
         {
-            return Err(format!(
-                "Paquet téléchargé incohérent (« {} ») : rien installé.",
-                file.name
+            return Err(raison(
+                lang_en,
+                format!(
+                    "Paquet téléchargé incohérent (« {} ») : rien installé.",
+                    file.name
+                ),
+                format!(
+                    "Downloaded package is inconsistent (\"{}\"): nothing installed.",
+                    file.name
+                ),
             ));
         }
     }
     let version_text = std::fs::read_to_string(staging_dir.join("VERSION.txt"))
-        .map_err(|_| "VERSION.txt du paquet téléchargé illisible : rien installé.".to_string())?;
+        .map_err(|_| raison(lang_en, "VERSION.txt du paquet téléchargé illisible : rien installé.", "VERSION.txt of the downloaded package is unreadable: nothing installed.").to_string())?;
     if parse_package_version(&version_text) != Some(manifest.version.clone()) {
         return Err(
-            "Version du paquet téléchargé différente du manifeste signé : rien installé."
+            raison(lang_en, "Version du paquet téléchargé différente du manifeste signé : rien installé.", "Downloaded package version differs from the signed manifest: nothing installed.")
                 .into(),
         );
     }
     let sums = std::fs::read_to_string(staging_dir.join("SHA256SUMS.txt")).map_err(|_| {
-        "SHA256SUMS.txt du paquet téléchargé illisible : rien installé.".to_string()
+        raison(lang_en, "SHA256SUMS.txt du paquet téléchargé illisible : rien installé.", "SHA256SUMS.txt of the downloaded package is unreadable: nothing installed.").to_string()
     })?;
     // Sommes internes exactement concordantes : chaque
     // fichier signé hors SHA256SUMS lui-même, une fois,
@@ -1751,7 +2048,7 @@ pub fn verify_staging(manifest: &Manifest, staging_dir: &Path) -> Result<(), Str
     actual.sort();
     if actual != expected {
         return Err(
-            "Sommes internes du paquet incohérentes avec le manifeste signé : rien installé."
+            raison(lang_en, "Sommes internes du paquet incohérentes avec le manifeste signé : rien installé.", "Package internal checksums are inconsistent with the signed manifest: nothing installed.")
                 .into(),
         );
     }
@@ -2902,4 +3199,245 @@ mod tests {
         assert!(RELAY_VERIFY_SCRIPT.contains("ReparsePoint"));
     }
 
+    #[test]
+    fn raisons_anglaises_et_francais_exact() {
+        // validate : FR exact inchangé, EN différent non vide.
+        let no_key = NetworkConfig::resolve(
+            "https://exemple.invalid/m.txt",
+            UpdateChannel::Stable,
+            "",
+        );
+        let fr = no_key.validate().unwrap_err();
+        assert_eq!(
+            fr,
+            "Adresse de mise à jour renseignée mais clé publique vide : refus de télécharger un manifeste non signé, rien téléchargé."
+        );
+        assert_eq!(no_key.validate_lang(false).unwrap_err(), fr);
+        let en = no_key.validate_lang(true).unwrap_err();
+        assert!(!en.is_empty() && en != fr, "{en}");
+        // Adresse refusée (parse_url via validate).
+        let key = test_key();
+        let http = NetworkConfig::resolve(
+            "http://exemple.invalid/m.txt",
+            UpdateChannel::Stable,
+            &encode_hex(key.verifying_key().as_bytes()),
+        );
+        let fr = http.validate().unwrap_err();
+        assert_eq!(
+            fr,
+            "Adresse de mise à jour refusée (HTTPS seulement) : canal réseau désactivé, rien téléchargé."
+        );
+        let en = http.validate_lang(true).unwrap_err();
+        assert!(!en.is_empty() && en != fr && en.contains("HTTPS only"), "{en}");
+        // verifying_keys : clé illisible.
+        let bad_key = NetworkConfig::resolve(
+            "https://exemple.invalid/m.txt",
+            UpdateChannel::Stable,
+            "zz",
+        );
+        let fr = bad_key.verifying_keys().unwrap_err();
+        assert_eq!(
+            fr,
+            "Clé publique de mise à jour illisible (64 caractères hexadécimaux attendus) : canal réseau désactivé, rien téléchargé."
+        );
+        let en = bad_key.verifying_keys_lang(true).unwrap_err();
+        assert!(!en.is_empty() && en != fr, "{en}");
+
+        // parse_and_verify : signature invalide, refus de
+        // préversion, notes jamais traduites.
+        let config = config_for(&key);
+        let files = package_files("0.2.0");
+        let bytes = signed_manifest(&key, "0.2.0", UpdateChannel::Stable, &files);
+        let mut tampered = bytes.clone();
+        let at = tampered.windows(5).position(|w| w == b"0.2.0").unwrap();
+        tampered[at] = b'9';
+        let fr = parse_and_verify(&tampered, &config, &v("0.1.0"), NOW).unwrap_err();
+        assert_eq!(
+            fr,
+            "Signature du manifeste invalide : refusé, rien téléchargé ni installé."
+        );
+        assert_eq!(
+            parse_and_verify_lang(&tampered, &config, &v("0.1.0"), NOW, false)
+                .unwrap_err(),
+            fr
+        );
+        let en =
+            parse_and_verify_lang(&tampered, &config, &v("0.1.0"), NOW, true)
+                .unwrap_err();
+        assert!(!en.is_empty() && en != fr, "{en}");
+        match parse_and_verify_lang(&bytes, &config, &v("0.1.0"), NOW, true).unwrap() {
+            CheckOutcome::Available(manifest) => {
+                assert_eq!(manifest.notes, vec!["Nouveauté de preuve".to_string()]);
+            }
+            other => panic!("attendu Available, reçu {other:?}"),
+        }
+        let beta_files = package_files("0.2.0-beta.1");
+        let beta =
+            signed_manifest(&key, "0.2.0-beta.1", UpdateChannel::Stable, &beta_files);
+        let refused_fr = match parse_and_verify(&beta, &config, &v("0.1.0"), NOW)
+            .unwrap()
+        {
+            CheckOutcome::Refused(reason) => reason,
+            other => panic!("attendu Refused, reçu {other:?}"),
+        };
+        assert_eq!(
+            refused_fr,
+            "Version 0.2.0-beta.1 en préversion : refusée en canal stable, rien téléchargé."
+        );
+        let refused_en =
+            match parse_and_verify_lang(&beta, &config, &v("0.1.0"), NOW, true)
+                .unwrap()
+            {
+                CheckOutcome::Refused(reason) => reason,
+                other => panic!("attendu Refused, reçu {other:?}"),
+            };
+        assert!(
+            !refused_en.is_empty()
+                && refused_en != refused_fr
+                && refused_en.contains("0.2.0-beta.1"),
+            "{refused_en}"
+        );
+
+        // check : canal non configuré.
+        let empty = NetworkConfig::resolve("", UpdateChannel::Stable, "");
+        let transport = FakeTransport {
+            files: HashMap::new(),
+            honor_range: true,
+            cut_after: Mutex::new(None),
+            requests: Mutex::new(Vec::new()),
+        };
+        let cancel = AtomicBool::new(false);
+        let fr = check(&empty, &v("0.1.0"), NOW, &transport, &cancel).unwrap_err();
+        assert_eq!(fr, "Canal de mise à jour réseau non configuré.");
+        let en =
+            check_lang(&empty, &v("0.1.0"), NOW, &transport, &cancel, true)
+                .unwrap_err();
+        assert!(!en.is_empty() && en != fr, "{en}");
+
+        // revalidate_pending + host_display (repli traduit,
+        // hôte inchangé).
+        let manifest = match parse_and_verify(&bytes, &config, &v("0.1.0"), NOW)
+            .unwrap()
+        {
+            CheckOutcome::Available(manifest) => *manifest,
+            other => panic!("attendu Available, reçu {other:?}"),
+        };
+        assert_eq!(
+            manifest.host_display_lang(true),
+            "mises-a-jour.exemple.invalid"
+        );
+        let mut no_host = manifest.clone();
+        no_host.manifest_url = "pas une adresse".into();
+        assert_eq!(no_host.host_display(), "adresse configurée");
+        assert_eq!(no_host.host_display_lang(true), "configured address");
+        let fr = revalidate_pending(&config, &manifest, &v("0.2.0"), NOW)
+            .unwrap_err();
+        assert_eq!(
+            fr,
+            "Mise à jour réseau en attente refusée (version 0.2.0 pas plus récente que l'actuelle 0.2.0) : relance la vérification, rien téléchargé ni installé."
+        );
+        assert_eq!(
+            revalidate_pending_lang(&config, &manifest, &v("0.2.0"), NOW, false)
+                .unwrap_err(),
+            fr
+        );
+        let en =
+            revalidate_pending_lang(&config, &manifest, &v("0.2.0"), NOW, true)
+                .unwrap_err();
+        assert!(!en.is_empty() && en != fr && en.contains("0.2.0"), "{en}");
+
+        // ensure_disk_space / verify_staging / download
+        // annulé, dans un staging jetable.
+        let dir = staging_temp("lang");
+        let fr = ensure_disk_space(&dir, u64::MAX / 2).unwrap_err();
+        assert!(
+            fr.starts_with("Espace disque insuffisant pour la mise à jour : environ "),
+            "{fr}"
+        );
+        let en = ensure_disk_space_lang(&dir, u64::MAX / 2, true).unwrap_err();
+        assert!(!en.is_empty() && en != fr && en.contains("disk space"), "{en}");
+        let fr = verify_staging(&manifest, &dir).unwrap_err();
+        assert_eq!(
+            fr,
+            "Paquet téléchargé incohérent (« VERSION.txt ») : rien installé."
+        );
+        let en = verify_staging_lang(&manifest, &dir, true).unwrap_err();
+        assert!(!en.is_empty() && en != fr && en.contains("VERSION.txt"), "{en}");
+        let cancelled = AtomicBool::new(true);
+        let mut progress = |_done: u64, _total: u64| {};
+        let fr = download(
+            &config,
+            &manifest,
+            &v("0.1.0"),
+            NOW,
+            &dir.join("pkg"),
+            &transport,
+            &cancelled,
+            &mut progress,
+        )
+        .unwrap_err();
+        assert_eq!(
+            fr,
+            "Téléchargement annulé : rien installé, la reprise repartira des morceaux déjà reçus."
+        );
+        let en = download_lang(
+            &config,
+            &manifest,
+            &v("0.1.0"),
+            NOW,
+            &dir.join("pkg"),
+            &transport,
+            &cancelled,
+            &mut progress,
+            true,
+        )
+        .unwrap_err();
+        assert!(!en.is_empty() && en != fr, "{en}");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Transport : erreur brute d'un transport tiers
+        // jamais traduite, raisons du client HTTPS traduites.
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut sink = |_chunk: &[u8]| Ok(());
+        let raw_transport = FakeTransport {
+            files: HashMap::from([("m.txt".to_string(), vec![1u8])]),
+            honor_range: true,
+            cut_after: Mutex::new(None),
+            requests: Mutex::new(Vec::new()),
+        };
+        let raw = raw_transport
+            .fetch_lang(
+                "https://exemple.invalid/m.txt",
+                None,
+                &cancelled,
+                deadline,
+                &mut sink,
+                true,
+            )
+            .unwrap_err();
+        assert_eq!(raw, "Téléchargement annulé : rien installé.");
+        let ureq = UreqTransport::new();
+        let fr = ureq
+            .fetch(
+                "https://exemple.invalid/m.txt",
+                None,
+                &cancelled,
+                deadline,
+                &mut sink,
+            )
+            .unwrap_err();
+        assert_eq!(fr, "Téléchargement annulé : rien installé.");
+        let en = ureq
+            .fetch_lang(
+                "https://exemple.invalid/m.txt",
+                None,
+                &cancelled,
+                deadline,
+                &mut sink,
+                true,
+            )
+            .unwrap_err();
+        assert_eq!(en, "Download cancelled: nothing installed.");
+    }
 }

@@ -1982,3 +1982,12 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   erreurs profondes FR et preuve écran/Narrator restent) :
   recalcul ≈ 88,0, annoncé prudemment **≈ 87 %**, non
   vu écran compté moitié. Distribuable ≈ 80 %.
+- 22 déc. 2026, erreurs profondes en anglais quand
+  l'interface est en anglais (corbeille complète,
+  mise à jour locale/réseau et raisons modules _lang,
+  ~110 notices main.rs, raisons playlist/boucle par
+  messages exacts ; limite nommée « erreurs profondes
+  FR » fermée ; scripts relais FR, erreur inconnue et
+  preuve écran/Narrator restent) : recalcul ≈ 88,1,
+  annoncé prudemment **≈ 87 %**, non vu écran compté
+  moitié. Distribuable ≈ 80 %.

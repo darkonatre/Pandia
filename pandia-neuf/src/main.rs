@@ -519,16 +519,23 @@ fn remove_history_entry_at(
                     sel.reconcile_after_removal(&snapshot.recents, index);
                 }
             });
-            app.set_notice(format!(
-                "Retiré de l'historique : {} (fichier conservé)",
-                entry.media_title()
-            ).into());
+            app.set_notice(if app.get_lang_en() {
+                format!(
+                    "Removed from history: {} (file kept)",
+                    entry.media_title())
+            } else {
+                format!(
+                    "Retiré de l'historique : {} (fichier conservé)",
+                    entry.media_title())
+            }.into());
         }
         Err(e) => {
             eprintln!("[pandia-neuf] historique non sauvegardé : {e}");
             *history.borrow_mut() = backup;
-            app.set_notice(
-                "Retrait non sauvegardé : historique inchangé".into());
+            app.set_notice(video_notice(
+                "Retrait non sauvegardé : historique inchangé",
+                "Removal not saved: history unchanged",
+                app.get_lang_en()).into());
         }
     }
     refresh_recents(app, history);
@@ -747,12 +754,14 @@ fn arm_delete_confirmation(
     let candidate = match verdict {
         Ok(candidate) => candidate,
         Err(refusal) => {
-            app.set_notice(refusal.message_fr().into());
+            app.set_notice(
+                refusal.message_lang(app.get_lang_en()).into());
             return false;
         }
     };
-    let identity = match pandia_neuf::trash::capture_identity(
+    let identity = match pandia_neuf::trash::capture_identity_lang(
         std::path::Path::new(&candidate.path),
+        app.get_lang_en(),
     ) {
         Ok(identity) => identity,
         Err(e) => {
@@ -1522,21 +1531,23 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
 /// survol des récents de l'accueil.
 fn show_path_in_explorer(app: &App, path: &str) {
     if path.contains("://") {
-        app.set_notice(
-            "Flux distant : rien à afficher dans l’Explorateur"
-                .into());
+        app.set_notice(video_notice(
+            "Flux distant : rien à afficher dans l’Explorateur",
+            "Remote stream: nothing to show in Explorer",
+            app.get_lang_en()).into());
     } else if !std::path::Path::new(path).exists() {
-        app.set_notice(
-            "Fichier introuvable : rien à afficher dans l’Explorateur"
-                .into());
+        app.set_notice(video_notice(
+            "Fichier introuvable : rien à afficher dans l’Explorateur",
+            "File not found: nothing to show in Explorer",
+            app.get_lang_en()).into());
     } else if let Err(e) =
-        open_in_explorer(std::path::Path::new(path), true)
+        open_in_explorer(std::path::Path::new(path), true, app.get_lang_en())
     {
         app.set_notice(e.into());
     }
 }
 
-fn open_in_explorer(path: &std::path::Path, reveal: bool) -> Result<(), String> {
+fn open_in_explorer(path: &std::path::Path, reveal: bool, lang_en: bool) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let mut command = {
         let mut c = std::process::Command::new("explorer");
@@ -1571,7 +1582,11 @@ fn open_in_explorer(path: &std::path::Path, reveal: bool) -> Result<(), String> 
     command
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Ouverture impossible : {e}"))
+        .map_err(|e| if lang_en {
+            format!("Could not open: {e}")
+        } else {
+            format!("Ouverture impossible : {e}")
+        })
 }
 
 /// Copie du texte dans le presse-papiers système (clip / pbcopy /
@@ -1640,14 +1655,22 @@ fn copy_to_clipboard(text: &str) -> bool {
 /// contourne l'instance unique : geste explicite des menus,
 /// jamais présent dans les associations de fichiers, donc un
 /// double-clic va toujours à l'instance déjà ouverte.
-fn spawn_new_window(arg: &str) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("Nouvelle fenêtre impossible : {e}"))?;
+fn spawn_new_window(arg: &str, lang_en: bool) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| if lang_en {
+        format!("Could not open a new window: {e}")
+    } else {
+        format!("Nouvelle fenêtre impossible : {e}")
+    })?;
     std::process::Command::new(exe)
         .arg(pandia_neuf::single_instance::NEW_WINDOW_ARG)
         .arg(arg)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Nouvelle fenêtre impossible : {e}"))
+        .map_err(|e| if lang_en {
+            format!("Could not open a new window: {e}")
+        } else {
+            format!("Nouvelle fenêtre impossible : {e}")
+        })
 }
 
 /// Identité du média courant pour le menu chemin du
@@ -1674,10 +1697,10 @@ fn resolve_title_identity(current: &str) -> String {
 /// Choisit un fichier et l'ouvre dans une nouvelle fenêtre.
 fn pick_and_spawn_new_window(app: &App) {
     if let Some(path) = rfd::FileDialog::new()
-        .add_filter("Médias", &["mkv", "mp4", "avi", "mov", "webm", "mp3", "flac", "ogg", "m4a", "wav"])
+        .add_filter(if app.get_lang_en() { "Media" } else { "Médias" }, &["mkv", "mp4", "avi", "mov", "webm", "mp3", "flac", "ogg", "m4a", "wav"])
         .pick_file()
     {
-        if let Err(e) = spawn_new_window(&path.to_string_lossy()) {
+        if let Err(e) = spawn_new_window(&path.to_string_lossy(), app.get_lang_en()) {
             app.set_notice(e.into());
         }
     }
@@ -1750,6 +1773,7 @@ fn scan_watched_update(
     folder: &str,
     current: &pandia_neuf::install::Version,
     local_app_data: &str,
+    lang_en: bool,
 ) -> WatchedUpdate {
     use pandia_neuf::update_trigger as ut;
     let folder = folder.trim();
@@ -1763,31 +1787,36 @@ fn scan_watched_update(
     if folder.starts_with("\\/") || folder.starts_with("/\\")
         || pandia_neuf::launch::is_network_path(folder, drive_is_remote)
     {
-        return WatchedUpdate::Invalid(
-            "le dossier des paquets est un dossier réseau, ignoré pour ne jamais figer le démarrage".to_string(),
-        );
+        return WatchedUpdate::Invalid(video_notice(
+            "le dossier des paquets est un dossier réseau, ignoré pour ne jamais figer le démarrage",
+            "the package folder is a network folder, ignored so startup never freezes",
+            lang_en).to_string());
     }
     let absolute = folder.starts_with('/')
         || pandia_neuf::launch::drive_letter_root(folder).is_some();
     if !absolute {
-        return WatchedUpdate::Invalid(
-            "le dossier des paquets doit être un chemin absolu local, par exemple D:\\paquets".to_string(),
-        );
+        return WatchedUpdate::Invalid(video_notice(
+            "le dossier des paquets doit être un chemin absolu local, par exemple D:\\paquets",
+            "the package folder must be a local absolute path, for example D:\\paquets",
+            lang_en).to_string());
     }
     let root = match std::fs::canonicalize(folder) {
         Ok(root) => root,
         Err(e) => {
-            return WatchedUpdate::Invalid(format!(
-                "dossier des paquets illisible ({e})"
-            ));
+            return WatchedUpdate::Invalid(if lang_en {
+                format!("package folder unreadable ({e})")
+            } else {
+                format!("dossier des paquets illisible ({e})")
+            });
         }
     };
     if pandia_neuf::launch::is_network_path(&root.to_string_lossy(), drive_is_remote)
         || ut::package_is_install_dir(&root.to_string_lossy(), local_app_data)
     {
-        return WatchedUpdate::Invalid(
-            "le dossier des paquets pointe sur le réseau ou sur l'installation actuelle".to_string(),
-        );
+        return WatchedUpdate::Invalid(video_notice(
+            "le dossier des paquets pointe sur le réseau ou sur l'installation actuelle",
+            "the package folder points to the network or to the current installation",
+            lang_en).to_string());
     }
     // Le dossier lui-même peut être un paquet, ou contenir
     // des paquets en sous-dossiers directs. Trié puis borné :
@@ -1853,16 +1882,20 @@ fn check_local_update(app: &App, update_folder: &str) {
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(e) => {
-            app.set_notice(format!("Mise à jour impossible : {e}").into());
+            app.set_notice(if app.get_lang_en() {
+                format!("Update impossible: {e}")
+            } else {
+                format!("Mise à jour impossible : {e}")
+            }.into());
             return;
         }
     };
     let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_default();
     if !ut::is_installed_exe(&exe.to_string_lossy(), &local_app_data) {
-        app.set_notice(
-            "Mise à jour seulement depuis le Pandia installé (cette copie n'est pas l'installée). Rien modifié."
-                .into(),
-        );
+        app.set_notice(video_notice(
+            "Mise à jour seulement depuis le Pandia installé (cette copie n'est pas l'installée). Rien modifié.",
+            "Updates only from the installed Pandia (this copy is not the installed one). Nothing changed.",
+            app.get_lang_en()).into());
         return;
     }
     let current = match pandia_neuf::install::Version::parse(
@@ -1870,7 +1903,10 @@ fn check_local_update(app: &App, update_folder: &str) {
     ) {
         Some(v) => v,
         None => {
-            app.set_notice("Version actuelle illisible : mise à jour refusée.".into());
+            app.set_notice(video_notice(
+                "Version actuelle illisible : mise à jour refusée.",
+                "Current version unreadable: update refused.",
+                app.get_lang_en()).into());
             return;
         }
     };
@@ -1879,20 +1915,31 @@ fn check_local_update(app: &App, update_folder: &str) {
     // confirmation ci-dessous reste obligatoire). Sinon,
     // choix manuel comme avant, raison dite si le dossier
     // surveillé est inutilisable ou sans nouveauté.
-    let chosen = match scan_watched_update(update_folder, &current, &local_app_data) {
+    let chosen = match scan_watched_update(update_folder, &current, &local_app_data,
+        app.get_lang_en()) {
         WatchedUpdate::Found(package, _, _) => package,
         watched => {
             if !update_folder.trim().is_empty() {
                 let reason = match watched {
                     WatchedUpdate::Invalid(reason) => {
-                        format!("Vérification du dossier surveillé impossible : {reason}. Choisis un paquet à la main.")
+                        if app.get_lang_en() {
+                            format!("Could not check the watched folder: {reason}. Choose a package manually.")
+                        } else {
+                            format!("Vérification du dossier surveillé impossible : {reason}. Choisis un paquet à la main.")
+                        }
                     }
-                    _ => "Aucune mise à jour plus récente dans le dossier surveillé. Choisis un paquet à la main.".to_string(),
+                    _ => video_notice(
+                        "Aucune mise à jour plus récente dans le dossier surveillé. Choisis un paquet à la main.",
+                        "No newer update in the watched folder. Choose a package manually.",
+                        app.get_lang_en()).to_string(),
                 };
                 app.set_notice(reason.into());
             }
             let Some(chosen) = rfd::FileDialog::new()
-                .set_title("Choisir le dossier du paquet de mise à jour Pandia")
+                .set_title(video_notice(
+                    "Choisir le dossier du paquet de mise à jour Pandia",
+                    "Choose the Pandia update package folder",
+                    app.get_lang_en()))
                 .pick_folder()
             else {
                 return; // Annulation : rien, en silence.
@@ -1905,17 +1952,19 @@ fn check_local_update(app: &App, update_folder: &str) {
     let package = match std::fs::canonicalize(&chosen) {
         Ok(p) => p,
         Err(e) => {
-            app.set_notice(
-                format!("Dossier du paquet illisible : {e}. Rien modifié.").into(),
-            );
+            app.set_notice(if app.get_lang_en() {
+                format!("Package folder unreadable: {e}. Nothing changed.")
+            } else {
+                format!("Dossier du paquet illisible : {e}. Rien modifié.")
+            }.into());
             return;
         }
     };
     if ut::package_is_install_dir(&package.to_string_lossy(), &local_app_data) {
-        app.set_notice(
-            "Ce dossier est l'installation actuelle, pas un paquet de mise à jour. Rien modifié."
-                .into(),
-        );
+        app.set_notice(video_notice(
+            "Ce dossier est l'installation actuelle, pas un paquet de mise à jour. Rien modifié.",
+            "This folder is the current installation, not an update package. Nothing changed.",
+            app.get_lang_en()).into());
         return;
     }
     let present = present_package_files(&package);
@@ -1930,7 +1979,8 @@ fn check_local_update(app: &App, update_folder: &str) {
         })
         .and_then(|_| std::fs::read_to_string(package.join("VERSION.txt")).ok())
         .unwrap_or_default();
-    let candidate = match ut::assess_package(&current, &version_text, &present) {
+    let candidate = match ut::assess_package_lang(&current, &version_text, &present,
+        app.get_lang_en()) {
         Ok(v) => v,
         Err(reason) => {
             app.set_notice(reason.into());
@@ -1939,35 +1989,59 @@ fn check_local_update(app: &App, update_folder: &str) {
     };
     let notes = read_package_notes(&package, &candidate);
     let notes_block = if notes.is_empty() {
-        "Aucune note fournie pour ce paquet.\n\n".to_string()
+        video_notice(
+            "Aucune note fournie pour ce paquet.\n\n",
+            "No notes provided for this package.\n\n",
+            app.get_lang_en()).to_string()
     } else {
-        format!(
-            "Notes fournies par le paquet (origine non vérifiée) :\n{}\n\n",
-            notes
-                .iter()
-                .map(|note| format!("- {note}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
+        let joined = notes
+            .iter()
+            .map(|note| format!("- {note}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if app.get_lang_en() {
+            format!(
+                "Notes provided by the package (unverified origin):\n{joined}\n\n")
+        } else {
+            format!(
+                "Notes fournies par le paquet (origine non vérifiée) :\n{joined}\n\n")
+        }
     };
     let confirmed = rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Info)
-        .set_title("Mise à jour de Pandia")
-        .set_description(format!(
-            "Paquet {candidate} trouvé (Pandia actuel : {current}).\n\
-             Dossier du paquet : {}\n\n\
-             {notes_block}\
-             Pandia va se fermer, appliquer la mise à jour avec sauvegarde \
-             et retour arrière automatique en cas d'échec, puis se rouvrir.\n\
-             L'intégrité du paquet est vérifiée par empreinte SHA256 \
-             (ce n'est pas une signature : ne continue que si ce dossier \
-             vient de toi).\n\nContinuer ?",
-            package.display()
-        ))
+        .set_title(video_notice(
+            "Mise à jour de Pandia", "Pandia update",
+            app.get_lang_en()))
+        .set_description(if app.get_lang_en() {
+            format!(
+                "Package {candidate} found (current Pandia: {current}).\n\
+                 Package folder: {}\n\n\
+                 {notes_block}\
+                 Pandia will close, apply the update with a backup \
+                 and automatic rollback if it fails, then reopen.\n\
+                 Package integrity is checked by SHA256 fingerprint \
+                 (this is not a signature: only continue if this folder \
+                 comes from you).\n\nContinue?",
+                package.display())
+        } else {
+            format!(
+                "Paquet {candidate} trouvé (Pandia actuel : {current}).\n\
+                 Dossier du paquet : {}\n\n\
+                 {notes_block}\
+                 Pandia va se fermer, appliquer la mise à jour avec sauvegarde \
+                 et retour arrière automatique en cas d'échec, puis se rouvrir.\n\
+                 L'intégrité du paquet est vérifiée par empreinte SHA256 \
+                 (ce n'est pas une signature : ne continue que si ce dossier \
+                 vient de toi).\n\nContinuer ?",
+                package.display())
+        })
         .set_buttons(rfd::MessageButtons::YesNo)
         .show();
     if confirmed != rfd::MessageDialogResult::Yes {
-        app.set_notice("Mise à jour annulée : rien modifié.".into());
+        app.set_notice(video_notice(
+            "Mise à jour annulée : rien modifié.",
+            "Update cancelled: nothing changed.",
+            app.get_lang_en()).into());
         return;
     }
     launch_update_relay(app, &exe, &package, None);
@@ -2000,10 +2074,10 @@ fn launch_update_relay(
         .map(|dir| dir.join("update.ps1"))
         .unwrap_or_default();
     if !installed_script.is_file() {
-        app.set_notice(
-            "update.ps1 installé absent : réinstalle Pandia depuis un paquet complet. Rien modifié."
-                .into(),
-        );
+        app.set_notice(video_notice(
+            "update.ps1 installé absent : réinstalle Pandia depuis un paquet complet. Rien modifié.",
+            "Installed update.ps1 missing: reinstall Pandia from a complete package. Nothing changed.",
+            app.get_lang_en()).into());
         return;
     }
     // Création exclusive, nom imprévisible : jamais d'écrasement
@@ -2011,10 +2085,11 @@ fn launch_update_relay(
     let script_bytes = match std::fs::read(&installed_script) {
         Ok(bytes) => bytes,
         Err(e) => {
-            app.set_notice(
+            app.set_notice(if app.get_lang_en() {
+                format!("Installed update script unreadable: {e}. Nothing changed.")
+            } else {
                 format!("Script de mise à jour installé illisible : {e}. Rien modifié.")
-                    .into(),
-            );
+            }.into());
             return;
         }
     };
@@ -2047,10 +2122,10 @@ fn launch_update_relay(
         }
     }
     if !created {
-        app.set_notice(
-            "Copie temporaire du script de mise à jour impossible. Rien modifié."
-                .into(),
-        );
+        app.set_notice(video_notice(
+            "Copie temporaire du script de mise à jour impossible. Rien modifié.",
+            "Could not make a temporary copy of the update script. Nothing changed.",
+            app.get_lang_en()).into());
         return;
     }
     let command = match &expected_hashes {
@@ -2085,10 +2160,11 @@ fn launch_update_relay(
         }
         Err(e) => {
             let _ = std::fs::remove_file(&script);
-            app.set_notice(
+            app.set_notice(if app.get_lang_en() {
+                format!("Could not start the update relay: {e}. Nothing changed.")
+            } else {
                 format!("Relais de mise à jour impossible à lancer : {e}. Rien modifié.")
-                    .into(),
-            );
+            }.into());
         }
     }
 }
@@ -2248,10 +2324,10 @@ fn installed_current_version(
         &local_app_data,
     ) {
         if notify {
-            app.set_notice(
-                "Mise à jour seulement depuis le Pandia installé (cette copie n'est pas l'installée). Rien modifié."
-                    .into(),
-            );
+            app.set_notice(video_notice(
+                "Mise à jour seulement depuis le Pandia installé (cette copie n'est pas l'installée). Rien modifié.",
+                "Updates only from the installed Pandia (this copy is not the installed one). Nothing changed.",
+                app.get_lang_en()).into());
         } else {
             update_log("copie non installée : vérification de démarrage ignorée");
         }
@@ -2275,7 +2351,8 @@ fn check_network_update(
     ignored_update: String,
     manual: bool,
 ) {
-    if let Err(reason) = config.validate() {
+    if let Err(reason) =
+        config.validate_lang(app.get_lang_en()) {
         if manual {
             app.set_notice(reason.into());
         } else {
@@ -2297,17 +2374,22 @@ fn check_network_update(
     }
     let Some(busy) = NETWORK_BUSY.try_acquire() else {
         if manual {
-            app.set_notice(
-                "Vérification de mise à jour déjà en cours.".into(),
-            );
+            app.set_notice(video_notice(
+                "Vérification de mise à jour déjà en cours.",
+                "Update check already in progress.",
+                app.get_lang_en()).into());
         }
         return;
     };
     record_network_check();
     if manual {
-        app.set_notice("Vérification des mises à jour…".into());
+        app.set_notice(video_notice(
+            "Vérification des mises à jour…",
+            "Checking for updates…",
+            app.get_lang_en()).into());
     }
     let generation = NETWORK_GENERATION.load(Ordering::Acquire);
+    let lang_en = app.get_lang_en();
     let weak = app.as_weak();
     std::thread::spawn(move || {
         let result = std::panic::catch_unwind(
@@ -2315,20 +2397,21 @@ fn check_network_update(
                 let transport =
                     pandia_neuf::update_network::UreqTransport::new();
                 let cancel = AtomicBool::new(false);
-                pandia_neuf::update_network::check(
+                pandia_neuf::update_network::check_lang(
                     &config,
                     &current,
                     pandia_neuf::update_network::now_unix(),
                     &transport,
                     &cancel,
+                    lang_en,
                 )
             }),
         )
         .unwrap_or_else(|_| {
-            Err(
-                "Vérification de mise à jour interrompue par une erreur interne : rien téléchargé."
-                    .to_string(),
-            )
+            Err(video_notice(
+                "Vérification de mise à jour interrompue par une erreur interne : rien téléchargé.",
+                "Update check interrupted by an internal error: nothing downloaded.",
+                lang_en).to_string())
         });
         let _ = slint::invoke_from_event_loop(move || {
             // Le garde tombe à la fin de cette fermeture,
@@ -2346,18 +2429,23 @@ fn check_network_update(
                 Ok(CheckOutcome::Available(manifest)) => {
                     let version = manifest.version.clone();
                     let notes = if manifest.notes.is_empty() {
-                        "Notes signées : aucune note fournie.".to_string()
+                        video_notice(
+                            "Notes signées : aucune note fournie.",
+                            "Signed notes: no notes provided.",
+                            app.get_lang_en()).to_string()
                     } else {
-                        format!(
-                            "Notes signées : {}",
-                            manifest
-                                .notes
-                                .iter()
-                                .take(2)
-                                .cloned()
-                                .collect::<Vec<_>>()
-                                .join(" · ")
-                        )
+                        let joined = manifest
+                            .notes
+                            .iter()
+                            .take(2)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                        if app.get_lang_en() {
+                            format!("Signed notes: {joined}")
+                        } else {
+                            format!("Notes signées : {joined}")
+                        }
                     };
                     *lock_tolerant(&NETWORK_PENDING) =
                         Some((config, *manifest));
@@ -2373,9 +2461,13 @@ fn check_network_update(
                         );
                     }
                     if manual {
-                        app.set_notice(format!(
-                            "Pandia {version} disponible : Installer dans le bandeau pour télécharger le paquet signé."
-                        ).into());
+                        app.set_notice(if app.get_lang_en() {
+                            format!(
+                                "Pandia {version} available: use Install in the banner to download the signed package.")
+                        } else {
+                            format!(
+                                "Pandia {version} disponible : Installer dans le bandeau pour télécharger le paquet signé.")
+                        }.into());
                     }
                 }
                 Ok(CheckOutcome::UpToDate) => {
@@ -2383,9 +2475,10 @@ fn check_network_update(
                     // manifeste en attente est périmé.
                     clear_network_pending(Some(&app));
                     if manual {
-                        app.set_notice(
-                            "Pandia est à jour sur ce canal.".into(),
-                        );
+                        app.set_notice(video_notice(
+                            "Pandia est à jour sur ce canal.",
+                            "Pandia is up to date on this channel.",
+                            app.get_lang_en()).into());
                     }
                 }
                 Ok(CheckOutcome::Refused(reason)) => {
@@ -2417,10 +2510,10 @@ fn check_network_update(
 fn install_network_update(app: &App) {
     let pending = lock_tolerant(&NETWORK_PENDING).clone();
     let Some((_config, manifest)) = pending else {
-        app.set_notice(
-            "Aucune mise à jour réseau vérifiée en attente : relance la vérification."
-                .into(),
-        );
+        app.set_notice(video_notice(
+            "Aucune mise à jour réseau vérifiée en attente : relance la vérification.",
+            "No verified network update pending: run the check again.",
+            app.get_lang_en()).into());
         return;
     };
     let Some((exe, current)) = installed_current_version(app, true) else {
@@ -2433,17 +2526,18 @@ fn install_network_update(app: &App) {
     let (fresh_config, ignored) = fresh_network_config_from_disk();
     if ignored.trim() == manifest.version.to_string() {
         clear_network_pending(Some(app));
-        app.set_notice(
-            "Cette version est ignorée dans les réglages : rien téléchargé."
-                .into(),
-        );
+        app.set_notice(video_notice(
+            "Cette version est ignorée dans les réglages : rien téléchargé.",
+            "This version is ignored in settings: nothing downloaded.",
+            app.get_lang_en()).into());
         return;
     }
-    if let Err(reason) = pandia_neuf::update_network::revalidate_pending(
+    if let Err(reason) = pandia_neuf::update_network::revalidate_pending_lang(
         &fresh_config,
         &manifest,
         &current,
         pandia_neuf::update_network::now_unix(),
+        app.get_lang_en(),
     ) {
         clear_network_pending(Some(app));
         app.set_notice(reason.into());
@@ -2451,47 +2545,79 @@ fn install_network_update(app: &App) {
     }
     let config = fresh_config;
     let Some(busy) = NETWORK_BUSY.try_acquire() else {
-        app.set_notice("Mise à jour déjà en cours.".into());
+        app.set_notice(video_notice(
+            "Mise à jour déjà en cours.",
+            "Update already in progress.",
+            app.get_lang_en()).into());
         return;
     };
     let notes_block = if manifest.notes.is_empty() {
-        "Aucune note fournie.\n\n".to_string()
+        video_notice(
+            "Aucune note fournie.\n\n",
+            "No notes provided.\n\n",
+            app.get_lang_en()).to_string()
     } else {
-        format!(
-            "Notes de version (manifeste signé) :\n{}\n\n",
-            manifest
-                .notes
-                .iter()
-                .map(|note| format!("- {note}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
+        let joined = manifest
+            .notes
+            .iter()
+            .map(|note| format!("- {note}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if app.get_lang_en() {
+            format!(
+                "Release notes (signed manifest):\n{joined}\n\n")
+        } else {
+            format!(
+                "Notes de version (manifeste signé) :\n{joined}\n\n")
+        }
     };
-    let host = manifest.host_display();
+    let host = manifest.host_display_lang(app.get_lang_en());
     let confirmed = rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Info)
-        .set_title("Mise à jour de Pandia")
-        .set_description(format!(
-            "Pandia {} est disponible (actuel : {current}, canal {}).\n\n\
-             {notes_block}\
-             Téléchargement d'environ {} Mo depuis {host} \
-             (les fichiers peuvent être redirigés en HTTPS vers un \
-             hébergeur de diffusion CDN), signature du manifeste \
-             déjà vérifiée, chaque fichier revérifié par empreinte \
-             SHA-256. Rien ne sera installé sans une seconde \
-             confirmation une fois le paquet prêt.\n\nTélécharger ?",
-            manifest.version,
-            match manifest.channel {
-                pandia_neuf::install::UpdateChannel::Stable => "stable",
-                pandia_neuf::install::UpdateChannel::Beta => "bêta",
-            },
-            manifest.total_size() / (1024 * 1024),
-        ))
+        .set_title(video_notice(
+            "Mise à jour de Pandia", "Pandia update",
+            app.get_lang_en()))
+        .set_description(if app.get_lang_en() {
+            format!(
+                "Pandia {} is available (current: {current}, {} channel).\n\n\
+                 {notes_block}\
+                 Download of about {} MB from {host} \
+                 (files may be redirected over HTTPS to a \
+                 CDN delivery host), manifest signature \
+                 already verified, each file rechecked by \
+                 SHA-256 fingerprint. Nothing will be installed without a second \
+                 confirmation once the package is ready.\n\nDownload?",
+                manifest.version,
+                match manifest.channel {
+                    pandia_neuf::install::UpdateChannel::Stable => "stable",
+                    pandia_neuf::install::UpdateChannel::Beta => "beta",
+                },
+                manifest.total_size() / (1024 * 1024))
+        } else {
+            format!(
+                "Pandia {} est disponible (actuel : {current}, canal {}).\n\n\
+                 {notes_block}\
+                 Téléchargement d'environ {} Mo depuis {host} \
+                 (les fichiers peuvent être redirigés en HTTPS vers un \
+                 hébergeur de diffusion CDN), signature du manifeste \
+                 déjà vérifiée, chaque fichier revérifié par empreinte \
+                 SHA-256. Rien ne sera installé sans une seconde \
+                 confirmation une fois le paquet prêt.\n\nTélécharger ?",
+                manifest.version,
+                match manifest.channel {
+                    pandia_neuf::install::UpdateChannel::Stable => "stable",
+                    pandia_neuf::install::UpdateChannel::Beta => "bêta",
+                },
+                manifest.total_size() / (1024 * 1024))
+        })
         .set_buttons(rfd::MessageButtons::YesNo)
         .show();
     if confirmed != rfd::MessageDialogResult::Yes {
         drop(busy);
-        app.set_notice("Mise à jour annulée : rien téléchargé ni modifié.".into());
+        app.set_notice(video_notice(
+            "Mise à jour annulée : rien téléchargé ni modifié.",
+            "Update cancelled: nothing downloaded or changed.",
+            app.get_lang_en()).into());
         return;
     }
     NETWORK_CANCEL.store(false, Ordering::Release);
@@ -2504,13 +2630,19 @@ fn install_network_update(app: &App) {
     );
     let staging = staging_parent.join(manifest.version.to_string());
     app.set_update_progress_label(
-        format!(
-            "Téléchargement de Pandia {}… (Échap pour annuler)",
-            manifest.version
-        )
+        if app.get_lang_en() {
+            format!(
+                "Downloading Pandia {}… (Esc to cancel)",
+                manifest.version)
+        } else {
+            format!(
+                "Téléchargement de Pandia {}… (Échap pour annuler)",
+                manifest.version)
+        }
         .into(),
     );
     app.set_update_progress_percent(0.0);
+    let lang_en = app.get_lang_en();
     let weak = app.as_weak();
     std::thread::spawn(move || {
         let weak_progress = weak.clone();
@@ -2522,7 +2654,7 @@ fn install_network_update(app: &App) {
             std::panic::AssertUnwindSafe(|| {
                 let transport =
                     pandia_neuf::update_network::UreqTransport::new();
-                pandia_neuf::update_network::download(
+                pandia_neuf::update_network::download_lang(
                     &config,
                     &manifest,
                     &current,
@@ -2558,14 +2690,15 @@ fn install_network_update(app: &App) {
                             });
                         }
                     },
+                    lang_en,
                 )
             }),
         )
         .unwrap_or_else(|_| {
-            Err(
-                "Téléchargement interrompu par une erreur interne : rien installé, la reprise repartira des morceaux déjà reçus."
-                    .to_string(),
-            )
+            Err(video_notice(
+                "Téléchargement interrompu par une erreur interne : rien installé, la reprise repartira des morceaux déjà reçus.",
+                "Download interrupted by an internal error: nothing installed, resuming will reuse the parts already received.",
+                lang_en).to_string())
         });
         let _ = slint::invoke_from_event_loop(move || {
             // Le garde tombe à la fin de cette fermeture,
@@ -2576,8 +2709,8 @@ fn install_network_update(app: &App) {
             match result {
                 Ok(package) => {
                     if let Err(reason) =
-                        pandia_neuf::update_network::verify_staging(
-                            &manifest, &package,
+                        pandia_neuf::update_network::verify_staging_lang(
+                            &manifest, &package, app.get_lang_en(),
                         )
                     {
                         app.set_notice(reason.into());
@@ -2585,24 +2718,37 @@ fn install_network_update(app: &App) {
                     }
                     let confirmed = rfd::MessageDialog::new()
                         .set_level(rfd::MessageLevel::Info)
-                        .set_title("Mise à jour de Pandia")
-                        .set_description(format!(
-                            "Paquet {} téléchargé depuis {} et vérifié \
-                             (signature du manifeste et empreinte de \
-                             chaque fichier).\n\n\
-                             Pandia va se fermer, appliquer la mise à jour \
-                             avec sauvegarde et retour arrière automatique \
-                             en cas d'échec, puis se rouvrir.\n\nContinuer ?",
-                            manifest.version,
-                            manifest.host_display()
-                        ))
+                        .set_title(video_notice(
+                            "Mise à jour de Pandia", "Pandia update",
+                            app.get_lang_en()))
+                        .set_description(if app.get_lang_en() {
+                            format!(
+                                "Package {} downloaded from {} and verified \
+                                 (manifest signature and fingerprint of \
+                                 each file).\n\n\
+                                 Pandia will close, apply the update \
+                                 with a backup and automatic rollback \
+                                 if it fails, then reopen.\n\nContinue?",
+                                manifest.version,
+                                manifest.host_display_lang(app.get_lang_en()))
+                        } else {
+                            format!(
+                                "Paquet {} téléchargé depuis {} et vérifié \
+                                 (signature du manifeste et empreinte de \
+                                 chaque fichier).\n\n\
+                                 Pandia va se fermer, appliquer la mise à jour \
+                                 avec sauvegarde et retour arrière automatique \
+                                 en cas d'échec, puis se rouvrir.\n\nContinuer ?",
+                                manifest.version,
+                                manifest.host_display_lang(app.get_lang_en()))
+                        })
                         .set_buttons(rfd::MessageButtons::YesNo)
                         .show();
                     if confirmed != rfd::MessageDialogResult::Yes {
-                        app.set_notice(
-                            "Paquet prêt et conservé : Installer dans le bandeau reprendra sans retélécharger. Rien modifié."
-                                .into(),
-                        );
+                        app.set_notice(video_notice(
+                            "Paquet prêt et conservé : Installer dans le bandeau reprendra sans retélécharger. Rien modifié.",
+                            "Package ready and kept: Install in the banner will resume without downloading again. Nothing changed.",
+                            app.get_lang_en()).into());
                         return;
                     }
                     // Re-jugements au dernier moment :
@@ -2622,17 +2768,18 @@ fn install_network_update(app: &App) {
                             if ignored.trim()
                                 != manifest.version.to_string() =>
                         {
-                            pandia_neuf::update_network::revalidate_pending(
+                            pandia_neuf::update_network::revalidate_pending_lang(
                                 &fresh_config,
                                 &manifest,
                                 &current_now,
                                 pandia_neuf::update_network::now_unix(),
+                                app.get_lang_en(),
                             )
                         }
-                        _ => Err(
-                            "Mise à jour réseau en attente refusée (version ignorée ou actuelle illisible) : rien installé."
-                                .to_string(),
-                        ),
+                        _ => Err(video_notice(
+                            "Mise à jour réseau en attente refusée (version ignorée ou actuelle illisible) : rien installé.",
+                            "Pending network update refused (ignored version or current version unreadable): nothing installed.",
+                            app.get_lang_en()).to_string()),
                     };
                     if let Err(reason) = rejudged {
                         clear_network_pending(Some(&app));
@@ -2640,8 +2787,8 @@ fn install_network_update(app: &App) {
                         return;
                     }
                     if let Err(reason) =
-                        pandia_neuf::update_network::verify_staging(
-                            &manifest, &package,
+                        pandia_neuf::update_network::verify_staging_lang(
+                            &manifest, &package, app.get_lang_en(),
                         )
                     {
                         app.set_notice(reason.into());
@@ -4954,8 +5101,10 @@ fn play_playlist_step(
                 None => -1,
             };
             if rc < 0 {
-                app.set_notice(
-                    "Lecture de cet élément impossible".into());
+                app.set_notice(video_notice(
+                    "Lecture de cet élément impossible",
+                    "Cannot play this item",
+                    app.get_lang_en()).into());
             } else {
                 playlist.borrow_mut().set_current(index);
                 if skipped > 0 {
@@ -4967,15 +5116,29 @@ fn play_playlist_step(
         }
         None => {
             app.set_notice(if skipped > 0 {
-                format!(
-                    "Aucun élément lisible {} : {}",
-                    if forward { "après" } else { "avant" },
-                    pandia_neuf::playlist_ops::skipped_missing_notice(
-                        skipped))
+                if app.get_lang_en() {
+                    format!(
+                        "No playable item {}: {}",
+                        if forward { "after" } else { "before" },
+                        pandia_neuf::playlist_ops::skipped_missing_notice(
+                            skipped))
+                } else {
+                    format!(
+                        "Aucun élément lisible {} : {}",
+                        if forward { "après" } else { "avant" },
+                        pandia_neuf::playlist_ops::skipped_missing_notice(
+                            skipped))
+                }
             } else if forward {
-                "Fin de la liste : aucun élément après".into()
+                video_notice(
+                    "Fin de la liste : aucun élément après",
+                    "End of the list: no item after",
+                    app.get_lang_en()).into()
             } else {
-                "Début de la liste : aucun élément avant".into()
+                video_notice(
+                    "Début de la liste : aucun élément avant",
+                    "Start of the list: no item before",
+                    app.get_lang_en()).into()
             }.into());
         }
     }
@@ -5035,6 +5198,46 @@ impl ExpectedCurrent {
         } else {
             Self::SameOrNone(current)
         }
+    }
+}
+
+
+/// Raisons de synchronisation playlist/boucle produites
+/// en français par les helpers internes : traduction
+/// exacte par message connu, inconnu affiché tel quel,
+/// français inchangé.
+fn playlist_reason_lang(message: &str, lang_en: bool) -> &str {
+    if !lang_en { return message; }
+    match message {
+        "Playlist du lecteur illisible : rien n'a été changé." =>
+            "Player playlist unreadable: nothing was changed.",
+        "La liste du lecteur diffère de celle affichée : rien n'a été changé, rouvre les fichiers pour repartir proprement." =>
+            "The player list differs from the one shown: nothing was changed, reopen the files to start clean.",
+        "Playlist du lecteur illisible après l'action : vérifie la liste avant de continuer." =>
+            "Player playlist unreadable after the action: check the list before continuing.",
+        "Ordre appliqué, élément en cours resynchronisé sur le lecteur." =>
+            "Order applied, current item resynced to the player.",
+        "Le lecteur a refusé l'action : liste inchangée." =>
+            "The player refused the action: list unchanged.",
+        "Le lecteur a refusé l'action : ordre d'origine restauré." =>
+            "The player refused the action: original order restored.",
+        "Le lecteur n'a pas suivi l'ordre demandé : liste resynchronisée sur son ordre réel." =>
+            "The player did not follow the requested order: list resynced to its actual order.",
+        "Ordre impossible à appliquer sans ambiguïté : liste inchangée." =>
+            "Order cannot be applied unambiguously: list unchanged.",
+        "Élément suivant introuvable dans la liste : rien retiré." =>
+            "Next item not found in the list: nothing removed.",
+        "Lecture de l'élément suivant impossible : rien retiré." =>
+            "Could not play the next item: nothing removed.",
+        "Élément suivant introuvable dans la liste" =>
+            "Next item not found in the list",
+        "Lecture de l'élément suivant impossible" =>
+            "Could not play the next item",
+        "Boucle refusée par le lecteur : mode précédent conservé." =>
+            "Loop refused by the player: previous mode kept.",
+        "Boucle incertaine : vérifie les coches du menu Lecture." =>
+            "Loop uncertain: check the marks in the Playback menu.",
+        other => other,
     }
 }
 
@@ -6296,9 +6499,13 @@ fn apply_audio_device(
                 Some(maps) => {
                     let fresh = parse_audio_devices(&maps);
                     if !device_still_present(&fresh, name) {
-                        app.set_notice(format!(
-                            "Périphérique introuvable, il a peut-être été débranché : {label}. Rien n'a été changé."
-                        ).into());
+                        app.set_notice(if app.get_lang_en() {
+                            format!(
+                                "Device not found, it may have been unplugged: {label}. Nothing was changed.")
+                        } else {
+                            format!(
+                                "Périphérique introuvable, il a peut-être été débranché : {label}. Rien n'a été changé.")
+                        }.into());
                         return;
                     }
                 }
@@ -6339,24 +6546,37 @@ fn apply_audio_device(
     let snapshot = prefs.borrow().clone();
     match snapshot.save_to(&Settings::data_dir().join("preferences.txt")) {
         Ok(()) if libmpv_present => {
-            app.set_notice(format!("Sortie audio : {label}").into());
+            app.set_notice(if app.get_lang_en() {
+                format!("Audio output: {label}")
+            } else {
+                format!("Sortie audio : {label}")
+            }.into());
         }
         Ok(()) => {
-            app.set_notice(format!(
-                "Sortie audio enregistrée pour le prochain lancement : {label}"
-            ).into());
+            app.set_notice(if app.get_lang_en() {
+                format!(
+                    "Audio output saved for the next launch: {label}")
+            } else {
+                format!(
+                    "Sortie audio enregistrée pour le prochain lancement : {label}")
+            }.into());
         }
         Err(e) if libmpv_present => {
             eprintln!("[pandia-neuf] périphérique audio non sauvegardé : {e}");
-            app.set_notice(format!(
-                "Sortie audio appliquée mais réglage non sauvegardé : {label}"
-            ).into());
+            app.set_notice(if app.get_lang_en() {
+                format!(
+                    "Audio output applied but setting not saved: {label}")
+            } else {
+                format!(
+                    "Sortie audio appliquée mais réglage non sauvegardé : {label}")
+            }.into());
         }
         Err(e) => {
             eprintln!("[pandia-neuf] périphérique audio non sauvegardé : {e}");
-            app.set_notice(
-                "Réglage de sortie audio non sauvegardé".into(),
-            );
+            app.set_notice(video_notice(
+                "Réglage de sortie audio non sauvegardé",
+                "Audio output setting not saved",
+                app.get_lang_en()).into());
         }
     }
 }
@@ -7352,8 +7572,10 @@ fn open_dropped_or_pasted(
     // — changer de média sous rognage/delogo/suppression
     // corrompait la session en cours à l'annulation.
     if modal_state(app).blocks_drop() {
-        app.set_notice(
-            "Fermez d'abord la fenêtre ouverte pour ouvrir un fichier".into());
+        app.set_notice(video_notice(
+            "Fermez d'abord la fenêtre ouverte pour ouvrir un fichier",
+            "Close the open window first to open a file",
+            app.get_lang_en()).into());
         return;
     }
     let mut scan_budget = 5000usize;
@@ -7369,15 +7591,27 @@ fn open_dropped_or_pasted(
     let mut plan = pandia_neuf::launch::classify_dropped(expanded);
     plan.ignored += scan_ignored + extra_ignored;
     if plan.media.is_empty() && plan.subtitles.is_empty() {
-        app.set_notice(format!(
-            "Rien d'ouvrable dans {source} (ni film, ni sous-titres)").into());
+        app.set_notice(if app.get_lang_en() {
+            format!(
+                "Nothing openable in {} (no film, no subtitles)",
+                match source {
+                    "ce collage" => "this paste",
+                    "ce dépôt" => "this drop",
+                    other => other,
+                })
+        } else {
+            format!(
+                "Rien d'ouvrable dans {source} (ni film, ni sous-titres)")
+        }.into());
         return;
     }
     if plan.media.is_empty() {
         // Sous-titres seuls : sur le film en cours.
         if !app.get_has_media() {
-            app.set_notice(
-                "Ouvrez d'abord un film pour y ajouter ces sous-titres".into());
+            app.set_notice(video_notice(
+                "Ouvrez d'abord un film pour y ajouter ces sous-titres",
+                "Open a film first to add these subtitles to it",
+                app.get_lang_en()).into());
             return;
         }
         let path = current_path.borrow().clone();
@@ -7387,9 +7621,15 @@ fn open_dropped_or_pasted(
             None => 0,
         };
         app.set_notice(if added > 0 {
-            "Sous-titres ajoutés au film".into()
+            video_notice(
+                "Sous-titres ajoutés au film",
+                "Subtitles added to the film",
+                app.get_lang_en()).into()
         } else {
-            "Fichier de sous-titres refusé".into()
+            video_notice(
+                "Fichier de sous-titres refusé",
+                "Subtitle file rejected",
+                app.get_lang_en()).into()
         });
         return;
     }
@@ -7407,8 +7647,18 @@ fn open_dropped_or_pasted(
     open_launch_items(plan.media);
     if ignored > 0 {
         let current = app.get_notice().to_string();
-        let suffix = format!(
-            "{ignored} élément(s) ignoré(s) dans {source}");
+        let suffix = if app.get_lang_en() {
+            format!(
+                "{ignored} item(s) ignored in {}",
+                match source {
+                    "ce collage" => "this paste",
+                    "ce dépôt" => "this drop",
+                    other => other,
+                })
+        } else {
+            format!(
+                "{ignored} élément(s) ignoré(s) dans {source}")
+        };
         app.set_notice(if current.is_empty()
             || current == notice_before {
             suffix
@@ -8553,9 +8803,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let (data_dir, data_mode) = Settings::data_dir_and_mode();
         if !Settings::data_dir_writable(&data_dir) {
-            let notice = match data_mode {
-                pandia_neuf::settings::DataMode::Portable =>
+            let notice = match (data_mode, app.get_lang_en()) {
+                (pandia_neuf::settings::DataMode::Portable, false) =>
                     "Mode portable : dossier de données non inscriptible, réglages et historique ne seront pas conservés",
+                (pandia_neuf::settings::DataMode::Portable, true) =>
+                    "Portable mode: data folder not writable, settings and history will not be kept",
+                (_, true) =>
+                    "Data folder not writable: settings and history will not be kept",
                 _ =>
                     "Dossier de données non inscriptible : réglages et historique ne seront pas conservés",
             };
@@ -8675,14 +8929,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ) {
                     let notice = match scan_watched_update(
                         &update_folder, &current, &local_app_data,
+                        app.get_lang_en(),
                     ) {
                         WatchedUpdate::Found(_, candidate, notes) => {
                             if pandia_neuf::update_trigger::should_offer_update(
                                 &candidate, &ignored_update,
                             ) {
                                 app.set_update_banner_notes(
-                                    pandia_neuf::update_trigger::release_notes_excerpt(
-                                        &notes,
+                                    pandia_neuf::update_trigger::release_notes_excerpt_lang(
+                                        &notes, app.get_lang_en(),
                                     )
                                     .into(),
                                 );
@@ -8691,9 +8946,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             None
                         }
-                        WatchedUpdate::Invalid(reason) => Some(format!(
-                            "Vérification des mises à jour ignorée : {reason}."
-                        )),
+                        WatchedUpdate::Invalid(reason) => Some(
+                            if app.get_lang_en() {
+                                format!(
+                                    "Update check skipped: {reason}.")
+                            } else {
+                                format!(
+                                    "Vérification des mises à jour ignorée : {reason}.")
+                            }),
                         WatchedUpdate::None => None,
                     };
                     if let Some(notice) = notice {
@@ -9240,10 +9500,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 } else {
                                     state.borrow_mut().paused = true;
                                     if skipped > 0 {
-                                        notice = Some(format!(
-                                            "Fin de la liste : {}",
-                                            pandia_neuf::playlist_ops::skipped_missing_notice(
-                                                skipped)));
+                                        notice = Some(if app.get_lang_en() {
+                                            format!(
+                                                "End of the list: {}",
+                                                pandia_neuf::playlist_ops::skipped_missing_notice(
+                                                    skipped))
+                                        } else {
+                                            format!(
+                                                "Fin de la liste : {}",
+                                                pandia_neuf::playlist_ops::skipped_missing_notice(
+                                                    skipped))
+                                        });
                                     }
                                 }
                             }
@@ -9280,9 +9547,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let mut s = state.borrow_mut();
                         if d > 120 && !s.interpolation_cut {
                             s.interpolation_cut = true;
-                            notice = Some(
-                                "Images perdues : interpolation coupée pour garder la fluidité"
-                                    .into());
+                            notice = Some(video_notice(
+                                "Images perdues : interpolation coupée pour garder la fluidité",
+                                "Dropped frames: interpolation turned off to keep playback smooth",
+                                app.get_lang_en()).into());
                             eprintln!("[pandia-neuf] frame-drop-count={d} : interpolation coupée");
                         }
                     }
@@ -9546,8 +9814,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if added > 0 {
                     notice = Some(match notice.take() {
                         Some(prev) if !prev.is_empty() =>
-                            format!("{prev} · Sous-titres déposés ajoutés"),
-                        _ => "Sous-titres déposés ajoutés".into(),
+                            if app.get_lang_en() {
+                                format!("{prev} · Dropped subtitles added")
+                            } else {
+                                format!("{prev} · Sous-titres déposés ajoutés")
+                            },
+                        _ => video_notice(
+                            "Sous-titres déposés ajoutés",
+                            "Dropped subtitles added",
+                            app.get_lang_en()).into(),
                     });
                 }
             }
@@ -9633,8 +9908,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             && osd_settings(&prefs_timer.borrow()).should_show(
                                 pandia_neuf::osd_settings::OsdCategory::Start)
                         {
-                            notice = Some(format!(
-                                "Reprise à {}", pandia_neuf::fmt_time(at)));
+                            notice = Some(if app.get_lang_en() {
+                                format!(
+                                    "Resumed at {}",
+                                    pandia_neuf::fmt_time(at))
+                            } else {
+                                format!(
+                                    "Reprise à {}",
+                                    pandia_neuf::fmt_time(at))
+                            });
                         }
                     }
                     Some(ResumeDecision::Discard) => {
@@ -9946,10 +10228,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_crop_error("".into());
                     app.set_crop_open(false);
                     if edited {
-                        app.set_notice(if restored {
-                            "Rognage annulé : la vidéo s’est arrêtée, état d’origine restauré"
-                        } else {
-                            "Rognage annulé : restauration refusée par libmpv"
+                        app.set_notice(match (restored, app.get_lang_en()) {
+                            (true, false) =>
+                                "Rognage annulé : la vidéo s’est arrêtée, état d’origine restauré",
+                            (true, true) =>
+                                "Crop cancelled: the video stopped, original state restored",
+                            (false, true) =>
+                                "Crop cancelled: restore rejected by libmpv",
+                            (false, false) =>
+                                "Rognage annulé : restauration refusée par libmpv",
                         }.into());
                     }
                 } else {
@@ -9974,10 +10261,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_delogo_error("".into());
                     app.set_delogo_open(false);
                     if edited {
-                        app.set_notice(if restored {
-                            "Delogo annulé : la vidéo s’est arrêtée, état d’origine restauré"
-                        } else {
-                            "Delogo annulé : restauration refusée par libmpv"
+                        app.set_notice(match (restored, app.get_lang_en()) {
+                            (true, false) =>
+                                "Delogo annulé : la vidéo s’est arrêtée, état d’origine restauré",
+                            (true, true) =>
+                                "Delogo cancelled: the video stopped, original state restored",
+                            (false, true) =>
+                                "Delogo cancelled: restore rejected by libmpv",
+                            (false, false) =>
+                                "Delogo annulé : restauration refusée par libmpv",
                         }.into());
                     }
                 } else {
@@ -10285,7 +10577,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // la lire. Le bandeau de version, lui, est
                 // persistant jusqu'au choix de l'utilisateur.
                 let update_notice =
-                    notice.starts_with("Vérification des mises à jour ignorée");
+                    notice.starts_with("Vérification des mises à jour ignorée")
+                        || notice.starts_with("Update check skipped");
                 let delay = if screenshot_live {
                     settings.hide_delay_s.max(8.0)
                 } else if update_notice {
@@ -10403,9 +10696,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     } else {
                         RENDER_SETTLED.store(true, Ordering::Release);
-                        app.set_notice(
-                            "Backend non OpenGL : relancer avec SLINT_BACKEND=winit-femtovg".into(),
-                        );
+                        app.set_notice(video_notice(
+                            "Backend non OpenGL : relancer avec SLINT_BACKEND=winit-femtovg",
+                            "Non-OpenGL backend: relaunch with SLINT_BACKEND=winit-femtovg",
+                            app.get_lang_en()).into());
                     }
                 }
                 RenderingState::BeforeRendering => {
@@ -10610,7 +10904,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     acted
                 });
                 if rc < 0 {
-                    app.set_notice(format!("Ouverture impossible (code {rc})").into());
+                    app.set_notice(if app.get_lang_en() {
+                        format!("Could not open (code {rc})")
+                    } else {
+                        format!("Ouverture impossible (code {rc})")
+                    }.into());
                 } else {
                     app.set_has_media(true);
                     // Fenêtre de lecture séparée façon IINA :
@@ -10698,8 +10996,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if announce && queued > 0 {
                 if let Some(app) = weak.upgrade() {
                     app.set_notice(if queued_missing > 0 {
+                        if app.get_lang_en() {
+                            format!(
+                                "{queued} file(s) queued in the playlist, including {queued_missing} missing greyed out")
+                        } else {
+                            format!(
+                                "{queued} fichier(s) en file dans la                              playlist, dont {queued_missing}                              introuvable(s) grisé(s)")
+                        }
+                    } else if app.get_lang_en() {
                         format!(
-                            "{queued} fichier(s) en file dans la                              playlist, dont {queued_missing}                              introuvable(s) grisé(s)")
+                            "{queued} file(s) queued in the playlist")
                     } else {
                         format!(
                             "{queued} fichier(s) en file dans la playlist")
@@ -10855,7 +11161,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if url.is_empty() { return; }
             let title = item.display_title();
             if url_new_window.replace(false) {
-                if let Err(e) = spawn_new_window(&url) {
+                if let Err(e) = spawn_new_window(&url,
+                    weak_url.upgrade().map(|a| a.get_lang_en())
+                        .unwrap_or(false)) {
                     if let Some(app) = weak_url.upgrade() { app.set_notice(e.into()); }
                 }
                 return;
@@ -10900,7 +11208,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     acted
                 });
                 if rc < 0 {
-                    app.set_notice(format!("Adresse impossible (code {rc})").into());
+                    app.set_notice(if app.get_lang_en() {
+                        format!("Could not open address (code {rc})")
+                    } else {
+                        format!("Adresse impossible (code {rc})")
+                    }.into());
                 } else {
                     app.set_has_media(true);
                     if !had_media && !transitioned
@@ -11016,9 +11328,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 {
                     if items.is_empty() {
                         if let Some(app) = weak.upgrade() {
-                            app.set_notice(
-                                "Liste de lecture introuvable ou sans média : rien n'a été ouvert."
-                                    .into());
+                            app.set_notice(video_notice(
+                                "Liste de lecture introuvable ou sans média : rien n'a été ouvert.",
+                                "Playlist not found or without media: nothing was opened.",
+                                app.get_lang_en()).into());
                         }
                     } else {
                         open_launch_items(items);
@@ -11033,6 +11346,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     {
         let open_launch_items = open_launch_items.clone();
+        let weak = app.as_weak();
         app.on_open_file(move || {
             // Sélection multiple façon IINA : le premier joue,
             // les autres attendent dans la playlist.
@@ -11042,8 +11356,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut extensions: Vec<&str> =
                 pandia_neuf::launch::MEDIA_EXTENSIONS.to_vec();
             extensions.extend(pandia_neuf::launch::PLAYLIST_EXTENSIONS);
+            let lang_en = weak.upgrade()
+                .map(|app| app.get_lang_en()).unwrap_or(false);
             if let Some(paths) = rfd::FileDialog::new()
-                .add_filter("Médias", &extensions)
+                .add_filter(if lang_en { "Media" } else { "Médias" }, &extensions)
                 .pick_files()
             {
                 let (expanded, _ignored) =
@@ -11186,14 +11502,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             } else {
                                 app.set_update_banner_version("".into());
                             }
-                            app.set_notice(format!(
-                                "Version {version} ignorée : elle ne sera plus proposée au démarrage. Une plus récente le sera."
-                            ).into());
+                            app.set_notice(if app.get_lang_en() {
+                                format!(
+                                    "Version {version} ignored: it will no longer be offered at startup. A newer one will be.")
+                            } else {
+                                format!(
+                                    "Version {version} ignorée : elle ne sera plus proposée au démarrage. Une plus récente le sera.")
+                            }.into());
                         }
                         Err(e) => {
-                            app.set_notice(format!(
-                                "Version ignorée non enregistrée ({e}) : le bandeau reste, rien n'est masqué en silence."
-                            ).into());
+                            app.set_notice(if app.get_lang_en() {
+                                format!(
+                                    "Ignored version not saved ({e}): the banner stays, nothing is hidden silently.")
+                            } else {
+                                format!(
+                                    "Version ignorée non enregistrée ({e}) : le bandeau reste, rien n'est masqué en silence.")
+                            }.into());
                         }
                     }
                 }
@@ -11387,8 +11711,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // écran forcé de l'extérieur : toujours
                 // permise, la minuterie recadre en carré.
                 if music_fs.borrow().is_active() && !app.window().is_fullscreen() {
-                    app.set_notice(
-                        "Plein écran indisponible en mode musique".into());
+                    app.set_notice(video_notice(
+                        "Plein écran indisponible en mode musique",
+                        "Full screen unavailable in music mode",
+                        app.get_lang_en()).into());
                     return;
                 }
                 let fs = !app.window().is_fullscreen();
@@ -13061,7 +13387,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let log = Settings::data_dir()
                     .join("pandia-neuf.log");
                 let outcome = if log.exists() {
-                    open_in_explorer(&log, true)
+                    open_in_explorer(&log, true, en)
                 } else {
                     Err(if en {
                         "No log yet (enable it in Settings > Advanced)"
@@ -13520,7 +13846,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             let result: Result<String, String> = match action.as_str() {
-                "reveal" => open_in_explorer(&actions.path, true)
+                "reveal" => open_in_explorer(&actions.path, true, lang_en)
                     .map(|_| if lang_en {
                         "Screenshot revealed in Explorer".into()
                     } else {
@@ -13553,12 +13879,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &path_text)
                     {
                         Err(refusal) => {
-                            Err(refusal.message_fr().to_string())
+                            Err(refusal.message_lang(lang_en).to_string())
                         }
                         Ok(_) => {
-                            pandia_neuf::trash::move_to_trash_verified(
+                            pandia_neuf::trash::move_to_trash_verified_lang(
                                 &actions.path,
                                 &actions.identity,
+                                lang_en,
                             )
                             .map(|_| if lang_en {
                                 "Screenshot moved to trash".into()
@@ -14237,11 +14564,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 PlaylistAction::ToggleShuffle => {
                     if after_model.is_shuffled() {
                         after_model.unshuffle();
-                        notice = Some("Ordre d'origine restauré".into());
+                        notice = Some(video_notice(
+                            "Ordre d'origine restauré",
+                            "Original order restored",
+                            app.get_lang_en()).into());
                     } else {
                         if after_model.len() <= 2 {
-                            app.set_notice(
-                                "Il faut au moins 3 éléments pour mélanger".into());
+                            app.set_notice(video_notice(
+                                "Il faut au moins 3 éléments pour mélanger",
+                                "At least 3 items are needed to shuffle",
+                                app.get_lang_en()).into());
                             return;
                         }
                         let seed = std::time::SystemTime::now()
@@ -14251,8 +14583,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             ^ (std::process::id() as u64) << 32
                             ^ after_model.len() as u64;
                         after_model.shuffle(seed);
-                        notice = Some(
-                            "Playlist mélangée — l'élément en cours reste à sa place".into());
+                        notice = Some(video_notice(
+                            "Playlist mélangée — l'élément en cours reste à sa place",
+                            "Playlist shuffled — the current item stays in place",
+                            app.get_lang_en()).into());
                     }
                     sync_playlist_reorder(
                         &player, &before, &playlist_paths(&after_model),
@@ -14315,10 +14649,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         after_model.clear_current();
                     }
                     notice = Some(if go_home_keep_panel {
+                        if app.get_lang_en() {
+                            format!(
+                                "Removed from the list: {} (file kept) · no playable item left, greyed entries kept",
+                                item.title)
+                        } else {
+                            format!(
+                                "Retiré de la liste : {} (fichier \
+                                 conservé) · aucun élément lisible \
+                                 restant, entrées grisées conservées",
+                                item.title)
+                        }
+                    } else if app.get_lang_en() {
                         format!(
-                            "Retiré de la liste : {} (fichier \
-                             conservé) · aucun élément lisible \
-                             restant, entrées grisées conservées",
+                            "Removed from the list: {} (file kept)",
                             item.title)
                     } else {
                         format!(
@@ -14398,14 +14742,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     let n = removed.len();
                     notice = Some(if go_home_keep_panel {
-                        format!(
-                            "{n} élément(s) retiré(s) de la liste \
-                             (fichiers conservés) · aucun élément \
-                             lisible restant, entrées grisées conservées")
+                        if app.get_lang_en() {
+                            format!(
+                                "{n} item(s) removed from the list (files kept) · no playable item left, greyed entries kept")
+                        } else {
+                            format!(
+                                "{n} élément(s) retiré(s) de la liste \
+                                 (fichiers conservés) · aucun élément \
+                                 lisible restant, entrées grisées conservées")
+                        }
                     } else if n == 1 {
+                        if app.get_lang_en() {
+                            format!(
+                                "Removed from the list: {} (file kept)",
+                                removed[0].title)
+                        } else {
+                            format!(
+                                "Retiré de la liste : {} (fichier conservé)",
+                                removed[0].title)
+                        }
+                    } else if app.get_lang_en() {
                         format!(
-                            "Retiré de la liste : {} (fichier conservé)",
-                            removed[0].title)
+                            "{n} items removed from the list (files kept)")
                     } else {
                         format!(
                             "{n} éléments retirés de la liste \
@@ -14418,15 +14776,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 PlaylistAction::ClearExceptCurrent => {
                     if before_model.current_item().is_none() {
-                        app.set_notice(
-                            "Aucun élément en cours à conserver".into());
+                        app.set_notice(video_notice(
+                            "Aucun élément en cours à conserver",
+                            "No current item to keep",
+                            app.get_lang_en()).into());
                         return;
                     }
                     if !after_model.retain_only_current() {
                         return;
                     }
-                    notice = Some(
-                        "Liste vidée, élément en cours conservé".into());
+                    notice = Some(video_notice(
+                        "Liste vidée, élément en cours conservé",
+                        "List cleared, current item kept",
+                        app.get_lang_en()).into());
                     sync_playlist_clear(
                         &player, &before, &playlist_paths(&after_model),
                         current.unwrap_or(0),
@@ -14439,8 +14801,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // monter/descendre/glisser. Déjà triée =
                     // notice honnête, aucun ordre touché.
                     if after_model.len() < 2 {
-                        app.set_notice(
-                            "Il faut au moins 2 éléments pour trier".into());
+                        app.set_notice(video_notice(
+                            "Il faut au moins 2 éléments pour trier",
+                            "At least 2 items are needed to sort",
+                            app.get_lang_en()).into());
                         return;
                     }
                     let by_name = matches!(action, PlaylistAction::SortByName);
@@ -14456,21 +14820,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // ne s'allumerait jamais sur une liste
                         // déjà triée.
                         *playlist.borrow_mut() = after_model;
-                        app.set_notice(if by_name {
-                            "Playlist déjà triée par nom".into()
-                        } else {
-                            "Playlist déjà triée par chemin".into()
+                        app.set_notice(match (by_name, app.get_lang_en()) {
+                            (true, false) =>
+                                "Playlist déjà triée par nom".into(),
+                            (true, true) =>
+                                "Playlist already sorted by name".into(),
+                            (false, true) =>
+                                "Playlist already sorted by path".into(),
+                            (false, false) =>
+                                "Playlist déjà triée par chemin".into(),
                         });
                         refresh();
                         return;
                     }
-                    let base = if by_name {
-                        "Playlist triée par nom — lecture en cours inchangée"
-                    } else {
-                        "Playlist triée par chemin — lecture en cours inchangée"
+                    let base = match (by_name, app.get_lang_en()) {
+                        (true, false) =>
+                            "Playlist triée par nom — lecture en cours inchangée",
+                        (true, true) =>
+                            "Playlist sorted by name — current playback unchanged",
+                        (false, true) =>
+                            "Playlist sorted by path — current playback unchanged",
+                        (false, false) =>
+                            "Playlist triée par chemin — lecture en cours inchangée",
                     };
                     notice = Some(if before_model.is_shuffled() {
-                        format!("{base} · ordre mélangé remplacé")
+                        if app.get_lang_en() {
+                            format!("{base} · shuffled order replaced")
+                        } else {
+                            format!("{base} · ordre mélangé remplacé")
+                        }
                     } else {
                         base.into()
                     });
@@ -14568,7 +14946,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 PlaylistSync::Refused(message) => {
-                    app.set_notice(message.into());
+                    app.set_notice(playlist_reason_lang(
+                        &message, app.get_lang_en()).into());
                 }
                 PlaylistSync::Diverged(actual, actual_current, message) => {
                     let mut pl = playlist.borrow_mut();
@@ -14603,11 +14982,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             _ => {}
                         }
-                        app.set_notice(message.into());
+                        app.set_notice(playlist_reason_lang(
+                            &message, app.get_lang_en()).into());
                     } else {
                         drop(pl);
-                        app.set_notice(
-                            "La liste du lecteur contient un élément inconnu : rouvre les fichiers pour repartir proprement.".into());
+                        app.set_notice(video_notice(
+                            "La liste du lecteur contient un élément inconnu : rouvre les fichiers pour repartir proprement.",
+                            "The player list contains an unknown item: reopen the files to start cleanly.",
+                            app.get_lang_en()).into());
                     }
                 }
             }
@@ -14636,7 +15018,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         pandia_neuf::launch::MEDIA_EXTENSIONS.to_vec();
                     extensions.extend(pandia_neuf::launch::PLAYLIST_EXTENSIONS);
                     let Some(paths) = rfd::FileDialog::new()
-                        .add_filter("Médias", &extensions)
+                        .add_filter(if app.get_lang_en() { "Media" } else { "Médias" }, &extensions)
                         .pick_files()
                     else {
                         return;
@@ -14651,8 +15033,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         );
                     let items = pandia_neuf::launch::launch_items(expanded);
                     if items.is_empty() {
-                        app.set_notice(
-                            "Aucun média lisible dans la sélection : rien ajouté.".into());
+                        app.set_notice(video_notice(
+                            "Aucun média lisible dans la sélection : rien ajouté.",
+                            "No playable media in the selection: nothing added.",
+                            app.get_lang_en()).into());
                         return;
                     }
                     if playlist_add.borrow().is_empty() {
@@ -14661,8 +15045,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let before_len = playlist_add.borrow().len();
                         queue_add(items);
                         if playlist_add.borrow().len() == before_len {
-                            app.set_notice(
-                                "Déjà dans la playlist : rien ajouté.".into());
+                            app.set_notice(video_notice(
+                                "Déjà dans la playlist : rien ajouté.",
+                                "Already in the playlist: nothing added.",
+                                app.get_lang_en()).into());
                         }
                     }
                     refresh_add();
@@ -14828,17 +15214,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // même chemin relu plus tard ne
                             // doit pas ressusciter sélectionné.
                             history_selected.borrow_mut().clear();
-                            app.set_notice(
-                            "Historique effacé (fichiers et playlist conservés)"
-                                .into())
+                            app.set_notice(video_notice(
+                            "Historique effacé (fichiers et playlist conservés)",
+                            "History cleared (files and playlist kept)",
+                            app.get_lang_en()).into())
                         }
                         Err(e) => {
                             eprintln!(
                                 "[pandia-neuf] historique non sauvegardé : {e}");
                             *history.borrow_mut() = backup;
-                            app.set_notice(
-                                "Effacement non sauvegardé : historique inchangé"
-                                    .into());
+                            app.set_notice(video_notice(
+                                "Effacement non sauvegardé : historique inchangé",
+                                "Clearing not saved: history unchanged",
+                                app.get_lang_en()).into());
                         }
                     }
                     refresh_recents(&app, &history);
@@ -14994,9 +15382,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         "[pandia-neuf] recherches récentes non sauvegardées : {e}");
                     *history_searches.borrow_mut() = backup;
                     if let Some(app) = weak.upgrade() {
-                        app.set_notice(
-                            "Recherche non gardée : sauvegarde en échec"
-                                .into());
+                        app.set_notice(video_notice(
+                            "Recherche non gardée : sauvegarde en échec",
+                            "Search not kept: saving failed",
+                            app.get_lang_en()).into());
                     }
                 }
                 refresh();
@@ -15048,9 +15437,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         "[pandia-neuf] recherches récentes non sauvegardées : {e}");
                     *history_searches.borrow_mut() = backup;
                     if let Some(app) = weak.upgrade() {
-                        app.set_notice(
-                            "Recherches récentes non effacées : sauvegarde en échec"
-                                .into());
+                        app.set_notice(video_notice(
+                            "Recherches récentes non effacées : sauvegarde en échec",
+                            "Recent searches not cleared: saving failed",
+                            app.get_lang_en()).into());
                     }
                 }
                 refresh();
@@ -15444,8 +15834,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }) => index,
                     _ => {
                         app.set_notice(
-                            "La liste a changé : rouvre le menu de la ligne"
-                                .into());
+                            video_notice(
+                                "La liste a changé : rouvre le menu de la ligne",
+                                "The list has changed: reopen the row menu",
+                                app.get_lang_en()).into());
                         return;
                     }
                 };
@@ -15457,26 +15849,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 match action.as_str() {
                     "open" => activate_row(row, true),
                     "new-window" => {
-                        if let Err(e) = spawn_new_window(&path) {
+                        if let Err(e) = spawn_new_window(&path, app.get_lang_en()) {
                             app.set_notice(e.into());
                             window.set_notice(app.get_notice());
                         }
                     }
                     "explorer" => {
                         if path.contains("://") {
-                            app.set_notice(
-                                "Flux distant : rien à afficher dans l’Explorateur"
-                                    .into());
+                            app.set_notice(video_notice(
+                                "Flux distant : rien à afficher dans l’Explorateur",
+                                "Remote stream: nothing to show in Explorer",
+                                app.get_lang_en()).into());
                             window.set_notice(app.get_notice());
                         } else if !std::path::Path::new(&path)
                             .exists()
                         {
-                            app.set_notice(
-                                "Fichier introuvable : rien à afficher dans l’Explorateur"
-                                    .into());
+                            app.set_notice(video_notice(
+                                "Fichier introuvable : rien à afficher dans l’Explorateur",
+                                "File not found: nothing to show in Explorer",
+                                app.get_lang_en()).into());
                             window.set_notice(app.get_notice());
                         } else if let Err(e) = open_in_explorer(
-                            std::path::Path::new(&path), true)
+                            std::path::Path::new(&path), true,
+                            app.get_lang_en())
                         {
                             app.set_notice(e.into());
                             window.set_notice(app.get_notice());
@@ -15509,7 +15904,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.invoke_delete_cancelled();
                 }
                 if let Some(window) = weak_window.upgrade() {
-                    window.set_notice("Suppression annulée".into());
+                    window.set_notice(video_notice("Suppression annulée", "Deletion cancelled", window.get_lang_en()).into());
                 }
             });
         }
@@ -16065,12 +16460,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if osd_settings(&prefs.borrow())
                             .should_show(pandia_neuf::osd_settings::OsdCategory::Seek) {
                             if let Some(app)=weak.upgrade() {
-                                app.set_notice(format!("Aller à {}", pandia_neuf::fmt_time(at)).into());
+                                app.set_notice(if app.get_lang_en() {
+                                    format!("Go to {}", pandia_neuf::fmt_time(at))
+                                } else {
+                                    format!("Aller à {}", pandia_neuf::fmt_time(at))
+                                }.into());
                             }
                         }
                     }
                     None => if let Some(app)=weak.upgrade() {
-                        app.set_notice("Temps invalide : secondes ou mm:ss (ex. 1:30)".into());
+                        app.set_notice(video_notice("Temps invalide : secondes ou mm:ss (ex. 1:30)", "Invalid time: seconds or mm:ss (e.g. 1:30)", app.get_lang_en()).into());
                     },
                 }
                 return;
@@ -16144,8 +16543,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     std::fs::read_to_string(pandia_neuf::history::History::file()).unwrap_or_default());
                 match pandia_neuf::atomic_write::write_atomic(
                     &dir.join("pandia-neuf-export.txt"), content.as_bytes()) {
-                    Ok(())=> if let Some(app)=weak.upgrade(){ app.set_notice("Export écrit dans le dossier choisi".into()); },
-                    Err(e)=> if let Some(app)=weak.upgrade(){ app.set_notice(format!("Export impossible : {e}").into()); },
+                    Ok(())=> if let Some(app)=weak.upgrade(){ app.set_notice(video_notice("Export écrit dans le dossier choisi", "Export written to the chosen folder", app.get_lang_en()).into()); },
+                    Err(e)=> if let Some(app)=weak.upgrade(){ app.set_notice(if app.get_lang_en() {
+                        format!("Export impossible: {e}")
+                    } else {
+                        format!("Export impossible : {e}")
+                    }.into()); },
                 }
             }
             if id=="general.screenshot_folder" && !text.trim().is_empty() { let _=std::fs::create_dir_all(text.trim()); }
@@ -17034,8 +17437,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Rc::new(move || {
             if let Some(app) = weak.upgrade() {
                 if modal_state(&app).blocks_drop() {
-                    app.set_notice(
-                        "Fermez d'abord la fenêtre ouverte pour coller".into());
+                    app.set_notice(video_notice(
+                        "Fermez d'abord la fenêtre ouverte pour coller",
+                        "Close the open window first to paste",
+                        app.get_lang_en()).into());
                     return;
                 }
             }
@@ -17115,7 +17520,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             match classify_menu_id(&id) {
                 None => {
-                    app.set_notice(format!("Entrée de menu inconnue : {id}").into());
+                    app.set_notice(if app.get_lang_en() {
+                        format!("Unknown menu entry: {id}")
+                    } else {
+                        format!("Entrée de menu inconnue : {id}")
+                    }.into());
                 }
                 Some(MenuActionClass::Grisee(raison)) => {
                     app.set_notice(raison.into());
@@ -17131,7 +17540,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 match path {
                                     Some(path) => open_path(std::path::PathBuf::from(path)),
                                     None => app.set_notice(
-                                        "Entrée hors de la liste actuelle".into()),
+                                        video_notice("Entrée hors de la liste actuelle", "Entry outside the current list", app.get_lang_en()).into()),
                                 }
                             }
                             (DynamicMenuKind::Playlist, DynamicParam::Index(n)) => {
@@ -17173,7 +17582,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                             "playlist-play-index",
                                             &format!("{}", n - 1)]);
                                         if rc < 0 {
-                                            app.set_notice("Lecture de cet élément impossible".into());
+                                            app.set_notice(video_notice("Lecture de cet élément impossible", "Cannot play this item", app.get_lang_en()).into());
                                         } else if let Some(m) =
                                             player.borrow().as_ref()
                                         {
@@ -17181,7 +17590,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         }
                                     }
                                     None => app.set_notice(
-                                        "Entrée hors de la liste actuelle"
+                                        video_notice("Entrée hors de la liste actuelle", "Entry outside the current list", app.get_lang_en())
                                             .into()),
                                 }
                             }
@@ -17202,14 +17611,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     Some(device) => {
                                         let label = pandia_neuf::menus::clean_menu_label(
                                             device.label())
-                                            .unwrap_or_else(|| "Périphérique audio".into());
+                                            .unwrap_or_else(|| video_notice("Périphérique audio", "Audio device", app.get_lang_en()).into());
                                         apply_audio_device(&app, &player, &prefs,
                                             &device.name, &label);
                                         // Réglages synchronisés si ouverts.
                                         refresh();
                                     }
                                     None => app.set_notice(
-                                        "Entrée hors de la liste actuelle".into()),
+                                        video_notice("Entrée hors de la liste actuelle", "Entry outside the current list", app.get_lang_en()).into()),
                                 }
                             }
                             (DynamicMenuKind::PisteSousTitres, DynamicParam::Index(n)) => {
@@ -17261,7 +17670,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         filter_kind, &snapshot,
                                         state.borrow().has_media),
                                     None => app.set_notice(
-                                        "Entrée hors de la liste actuelle".into()),
+                                        video_notice("Entrée hors de la liste actuelle", "Entry outside the current list", app.get_lang_en()).into()),
                                 }
                             }
                             (DynamicMenuKind::FiltreVideoSupprimer, DynamicParam::Index(n))
@@ -17285,10 +17694,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         &app, &saved_filters_store,
                                         filter_kind, &snapshot),
                                     None => app.set_notice(
-                                        "Entrée hors de la liste actuelle".into()),
+                                        video_notice("Entrée hors de la liste actuelle", "Entry outside the current list", app.get_lang_en()).into()),
                                 }
                             }
-                            _ => app.set_notice("Entrée de menu invalide".into()),
+                            _ => app.set_notice(video_notice("Entrée de menu invalide", "Invalid menu entry", app.get_lang_en()).into()),
                         },
                     }
                 }
@@ -17368,20 +17777,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if hist_ok.is_ok() && tracks_ok.is_ok()
                             && searches_ok.is_ok()
                         {
-                            app.set_notice("Récents vidés".into());
+                            app.set_notice(video_notice("Récents vidés", "Recents cleared", app.get_lang_en()).into());
                         } else {
                             eprintln!("[pandia-neuf] vidage récents : {hist_ok:?} / {tracks_ok:?}");
-                            app.set_notice("Récents vidés à l'écran, sauvegarde en échec".into());
+                            app.set_notice(video_notice("Récents vidés à l'écran, sauvegarde en échec", "Recents cleared on screen, saving failed", app.get_lang_en()).into());
                         }
                     }
                     "fichier.afficher_explorateur" => {
                         let path = current_path.borrow().clone();
                         if path.contains("://") {
-                            app.set_notice("Flux distant : rien à afficher dans l'Explorateur".into());
+                            app.set_notice(video_notice("Flux distant : rien à afficher dans l'Explorateur", "Remote stream: nothing to show in Explorer", app.get_lang_en()).into());
                         } else if path.is_empty() {
-                            app.set_notice("Aucun fichier en cours".into());
+                            app.set_notice(video_notice("Aucun fichier en cours", "No current file", app.get_lang_en()).into());
                         } else if let Err(e) =
-                            open_in_explorer(std::path::Path::new(&path), true)
+                            open_in_explorer(std::path::Path::new(&path), true,
+                                app.get_lang_en())
                         {
                             app.set_notice(e.into());
                         }
@@ -17416,7 +17826,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }).collect()
                         };
                         if let Some(dest) = rfd::FileDialog::new()
-                            .add_filter("Liste de lecture", &["m3u"])
+                            .add_filter(if app.get_lang_en() { "Playlist" } else { "Liste de lecture" }, &["m3u"])
                             .set_file_name("playlist.m3u")
                             .save_file()
                         {
@@ -17430,10 +17840,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // destination.
                             match pandia_neuf::atomic_write::write_atomic(
                                 &dest, content.as_bytes()) {
-                                Ok(()) => app.set_notice(format!(
-                                    "Liste sauvegardée : {}", dest.display()).into()),
+                                Ok(()) => app.set_notice(if app.get_lang_en() {
+                                    format!(
+                                        "List saved: {}", dest.display())
+                                } else {
+                                    format!(
+                                        "Liste sauvegardée : {}", dest.display())
+                                }.into()),
                                 Err(e) => app.set_notice(
-                                    format!("Sauvegarde impossible : {e}").into()),
+                                    if app.get_lang_en() {
+                                        format!("Saving impossible: {e}")
+                                    } else {
+                                        format!("Sauvegarde impossible : {e}")
+                                    }.into()),
                             }
                         }
                     }
@@ -17464,7 +17883,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         apply_music_transition(
                             &app, &music_dispatch, transition,
                             always_on_top.get(), &aspect_lock_dispatch);
-                        app.set_notice("Lecture arrêtée, liste effacée".into());
+                        app.set_notice(video_notice("Lecture arrêtée, liste effacée", "Playback stopped, list cleared", app.get_lang_en()).into());
                     }
                     "lecture.avancer_5s" => { cmd(&["seek", "5", "relative"]); }
                     "lecture.reculer_5s" => { cmd(&["seek", "-5", "relative"]); }
@@ -17473,7 +17892,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "lecture.debut" => { cmd(&["seek", "0", "absolute"]); }
                     "lecture.aller_a" => {
                         *editing_field.borrow_mut() = "lecture.aller_a".to_string();
-                        app.set_text_edit_label("Aller à (secondes ou mm:ss)".into());
+                        app.set_text_edit_label(video_notice("Aller à (secondes ou mm:ss)", "Go to (seconds or mm:ss)", app.get_lang_en()).into());
                         let pos = state.borrow().position_s;
                         app.set_text_edit_value(pandia_neuf::fmt_time(pos).into());
                         app.set_text_edit_open(true);
@@ -17492,7 +17911,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "lecture.capture" => {
                         if player.borrow().is_none() {
-                            app.set_notice("libmpv indisponible : capture impossible".into());
+                            app.set_notice(video_notice("libmpv indisponible : capture impossible", "libmpv unavailable: screenshot impossible", app.get_lang_en()).into());
                         } else {
                             take_screenshot(
                                 &app,
@@ -17511,7 +17930,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let dir = pandia_neuf::screenshot::screenshot_dir(
                             &folder, &current_dir);
                         let _ = std::fs::create_dir_all(&dir);
-                        if let Err(e) = open_in_explorer(&dir, false) {
+                        if let Err(e) = open_in_explorer(&dir, false, app.get_lang_en()) {
                             app.set_notice(e.into());
                         }
                     }
@@ -17866,13 +18285,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 app.set_notice(video_notice("libmpv indisponible", "libmpv unavailable", app.get_lang_en()).into());
                             } else if cmd(&["audio-add",
                                             &path.to_string_lossy(), "select"]) < 0 {
-                                app.set_notice("Piste audio externe refusée".into());
+                                app.set_notice(video_notice("Piste audio externe refusée", "External audio track rejected", app.get_lang_en()).into());
                             } else {
                                 if let Some(m) = player.borrow().as_ref() {
                                     capture_selected_track(m, &track_store,
                                         &current_path.borrow().clone(), TrackKind::Audio);
                                 }
-                                app.set_notice("Piste audio externe ajoutée".into());
+                                app.set_notice(video_notice("Piste audio externe ajoutée", "External audio track added", app.get_lang_en()).into());
                             }
                         }
                     }
@@ -17939,20 +18358,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "sous_titres.ajouter_fichier" => {
                         if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Sous-titres", &["srt", "ass", "ssa", "vtt", "sub"])
+                            .add_filter(if app.get_lang_en() { "Subtitles" } else { "Sous-titres" }, &["srt", "ass", "ssa", "vtt", "sub"])
                             .pick_file()
                         {
                             if player.borrow().is_none() {
                                 app.set_notice(video_notice("libmpv indisponible", "libmpv unavailable", app.get_lang_en()).into());
                             } else if cmd(&["sub-add",
                                             &path.to_string_lossy(), "select"]) < 0 {
-                                app.set_notice("Fichier de sous-titres refusé".into());
+                                app.set_notice(video_notice("Fichier de sous-titres refusé", "Subtitle file rejected", app.get_lang_en()).into());
                             } else {
                                 if let Some(m) = player.borrow().as_ref() {
                                     capture_selected_track(m, &track_store,
                                         &current_path.borrow().clone(), TrackKind::Subtitle);
                                 }
-                                app.set_notice("Sous-titres ajoutés".into());
+                                app.set_notice(video_notice("Sous-titres ajoutés", "Subtitles added", app.get_lang_en()).into());
                             }
                         }
                     }
@@ -18006,8 +18425,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "fenetre.journaux" => open_log_window(),
                     "fenetre.premier_plan" => focus_window(&app),
                     // Aide
-                    "aide.aide" => app.set_notice(
-                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · playlist : Ctrl+clic sélection, Alt+Haut/Bas déplacer la sélection · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres".into()),
+                    "aide.aide" => app.set_notice(video_notice(
+                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · playlist : Ctrl+clic sélection, Alt+Haut/Bas déplacer la sélection · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
+                        "Space play/pause · F full screen · Shift+Right/Left next/previous episode · playlist: Ctrl+click select, Alt+Up/Down move selection · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · F10 menus (music: top edge of the window) · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
+                        app.get_lang_en()).into()),
                     "aide.diagnostic" => {
                         // Diagnostic support complet, sans chemin
                         // ni donnée personnelle (module pur).
@@ -18108,8 +18529,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "aide.points_forts" => open_about_window(
                         pandia_neuf::about::AboutSection::Highlights),
                     // Registre et dispatch ont divergé : dit, pas simulé.
-                    _ => app.set_notice(
-                        format!("Action branchée sans dispatch : {id}").into()),
+                    _ => app.set_notice(if app.get_lang_en() {
+                        format!("Wired action without dispatch: {id}")
+                    } else {
+                        format!("Action branchée sans dispatch : {id}")
+                    }.into()),
                 },
             }
         })
@@ -18567,8 +18991,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some((candidate, identity, from_history)) =
                 pending_delete.borrow_mut().take() else { return };
             use pandia_neuf::trash::{
-                eligibility, file_facts, move_to_trash_verified, TrashError,
+                eligibility, file_facts, move_to_trash_verified_lang,
+                TrashError,
             };
+            let lang_en = app.get_lang_en();
             // Revérification complète : le fichier en cours a
             // pu changer pendant la confirmation (fin du film,
             // dépôt…) — dans ce cas on annule, on ne supprime
@@ -18578,9 +19004,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && pandia_neuf::launch::dedup_key(&cur)
                     == pandia_neuf::launch::dedup_key(&candidate.path);
             if !from_history && !is_current {
-                app.set_notice(
-                    "Le fichier en cours a changé : suppression annulée, rien n'a été supprimé".into(),
-                );
+                app.set_notice(video_notice(
+                    "Le fichier en cours a changé : suppression annulée, rien n'a été supprimé",
+                    "The current file has changed: deletion cancelled, nothing was deleted",
+                    app.get_lang_en()).into());
                 return;
             }
             if from_history && !is_current {
@@ -18593,21 +19020,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Err(refusal) =
                     pandia_neuf::trash::history_candidate(&candidate.path)
                 {
-                    app.set_notice(refusal.message_fr().into());
+                    app.set_notice(refusal.message_lang(lang_en).into());
                     return;
                 }
-                let outcome = move_to_trash_verified(
+                let outcome = move_to_trash_verified_lang(
                     std::path::Path::new(&candidate.path), &identity,
+                    lang_en,
                 ).and_then(|()| {
-                    pandia_neuf::trash::confirm_gone(
+                    pandia_neuf::trash::confirm_gone_lang(
                         pandia_neuf::trash::probe_existence(
                             std::path::Path::new(&candidate.path),
                         ),
+                        lang_en,
                     )
                 });
                 if let Err(e) = outcome {
                     app.set_notice(
-                        format!("{} Lecture inchangée.", e.message()).into(),
+                        format!("{} {}", e.message(), video_notice(
+                            "Lecture inchangée.",
+                            "Playback unchanged.", lang_en)).into(),
                     );
                     return;
                 }
@@ -18647,8 +19078,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         PlaylistSync::Refused(message)
                         | PlaylistSync::Diverged(_, _, message) => {
-                            sync_note = format!(
-                                " · playlist du lecteur non synchronisée : {message}");
+                            sync_note = if lang_en {
+                                format!(" · player playlist not synced: {}",
+                                    playlist_reason_lang(&message, true))
+                            } else {
+                                format!(" · playlist du lecteur non synchronisée : {message}")
+                            };
                         }
                     }
                 }
@@ -18666,13 +19101,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let tracks_ok = tracks_snapshot.save_to(&TrackChoices::file());
                 refresh_recents(&app, &history);
                 refresh();
-                let mut notice = format!(
-                    "« {} » mis à la corbeille", candidate.file_name);
+                let mut notice = if lang_en {
+                    format!("“{}” moved to trash", candidate.file_name)
+                } else {
+                    format!("« {} » mis à la corbeille", candidate.file_name)
+                };
                 notice.push_str(&sync_note);
                 if hist_ok.is_err() || tracks_ok.is_err() {
                     eprintln!("[pandia-neuf] corbeille historique : nettoyage non sauvegardé {hist_ok:?} / {tracks_ok:?}");
-                    notice.push_str(
-                        " · nettoyage de l'historique non sauvegardé");
+                    notice.push_str(video_notice(
+                        " · nettoyage de l'historique non sauvegardé",
+                        " · history cleanup not saved", lang_en));
                 }
                 app.set_notice(notice.into());
                 return;
@@ -18690,7 +19129,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ) {
                 Ok(_) => {}
                 Err(refusal) => {
-                    app.set_notice(refusal.message_fr().into());
+                    app.set_notice(refusal.message_lang(lang_en).into());
                     return;
                 }
             }
@@ -18727,13 +19166,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // succès annoncé avec le fichier encore là
             // arrive ici en échec et suit le même chemin
             // arrêt/réessais puis reprise, sans nettoyage.
-            let outcome = match move_to_trash_verified(
+            let outcome = match move_to_trash_verified_lang(
                 std::path::Path::new(&candidate.path), &identity,
+                lang_en,
             ) {
                 Ok(()) => Ok(()),
                 Err(e @ (TrashError::Refused(_) | TrashError::Cancelled(_))) => {
                     app.set_notice(
-                        format!("{} Lecture inchangée.", e.message()).into(),
+                        format!("{} {}", e.message(), video_notice(
+                            "Lecture inchangée.",
+                            "Playback unchanged.", lang_en)).into(),
                     );
                     return;
                 }
@@ -18754,8 +19196,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // réessai aussi : un remplacement
                         // pendant les pauses n'est pas
                         // supprimé (refus, reprise ci-dessous).
-                        match move_to_trash_verified(
+                        match move_to_trash_verified_lang(
                             std::path::Path::new(&candidate.path), &identity,
+                            lang_en,
                         ) {
                             Ok(()) => { last = Ok(()); break; }
                             Err(e @ (TrashError::Refused(_) | TrashError::Cancelled(_))) => {
@@ -18776,10 +19219,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // nouvelle tentative de suppression, un fichier
             // réapparu peut être un autre fichier.
             let outcome = outcome.and_then(|()| {
-                pandia_neuf::trash::confirm_gone(
+                pandia_neuf::trash::confirm_gone_lang(
                     pandia_neuf::trash::probe_existence(
                         std::path::Path::new(&candidate.path),
                     ),
+                    lang_en,
                 )
             });
             if let Err(e) = outcome {
@@ -18801,15 +19245,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &candidate.path, position, Instant::now())
                 } else { None };
                 *pending_notice.borrow_mut() =
-                    Some(format!("{} Lecture reprise.", e.message()));
+                    Some(format!("{} {}", e.message(), video_notice(
+                        "Lecture reprise.", "Playback resumed.",
+                        lang_en)));
                 if let Err(recovery) = rebuild_mpv_playlist(
                     &player, &paths, Some(play_index), was_paused,
                 ) {
                     *pending_resume.borrow_mut() = None;
                     *pending_notice.borrow_mut() = None;
-                    app.set_notice(format!(
-                        "{} Reprise impossible : {recovery}", e.message()
-                    ).into());
+                    app.set_notice(if lang_en {
+                        format!("{} Could not resume: {}",
+                            e.message(),
+                            playlist_reason_lang(&recovery, true))
+                    } else {
+                        format!("{} Reprise impossible : {recovery}",
+                            e.message())
+                    }.into());
                 }
                 return;
             }
@@ -18902,17 +19353,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             refresh();
-            let mut notice = match rebuild {
-                Ok(()) => format!("« {} » mis à la corbeille", candidate.file_name),
-                Err(e) => format!(
+            let mut notice = match (rebuild, lang_en) {
+                (Ok(()), true) =>
+                    format!("“{}” moved to trash", candidate.file_name),
+                (Ok(()), false) =>
+                    format!("« {} » mis à la corbeille", candidate.file_name),
+                (Err(e), true) => format!(
+                    "“{}” moved to trash, but {}",
+                    candidate.file_name,
+                    playlist_reason_lang(&e, true)),
+                (Err(e), false) => format!(
                     "« {} » mis à la corbeille, mais {e}", candidate.file_name),
             };
             if plan.next_path.is_some() {
-                notice.push_str(" · élément suivant");
+                notice.push_str(video_notice(
+                    " · élément suivant", " · next item", lang_en));
             }
             if hist_ok.is_err() || tracks_ok.is_err() {
                 eprintln!("[pandia-neuf] corbeille : nettoyage non sauvegardé {hist_ok:?} / {tracks_ok:?}");
-                notice.push_str(" · nettoyage de l'historique non sauvegardé");
+                notice.push_str(video_notice(
+                    " · nettoyage de l'historique non sauvegardé",
+                    " · history cleanup not saved", lang_en));
             }
             app.set_notice(notice.into());
         });
@@ -18949,8 +19410,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let target = row_target.borrow_mut().take();
             let Some(target) = target else {
                 app.set_notice(
-                    "La liste a changé : rouvre le menu de la ligne"
-                        .into());
+                    video_notice(
+                        "La liste a changé : rouvre le menu de la ligne",
+                        "The list has changed: reopen the row menu",
+                        app.get_lang_en()).into());
                 return true;
             };
             // Accueil : un média démarré menu ouvert
@@ -18958,8 +19421,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // sont plus la surface affichée.
             if target.kind == RowKind::Home && app.get_has_media() {
                 app.set_notice(
-                    "La liste a changé : rouvre le menu de la ligne"
-                        .into());
+                    video_notice(
+                        "La liste a changé : rouvre le menu de la ligne",
+                        "The list has changed: reopen the row menu",
+                        app.get_lang_en()).into());
                 return true;
             }
             let current = row_snapshot(
@@ -18973,8 +19438,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &current,
             ) {
                 app.set_notice(
-                    "La liste a changé : rouvre le menu de la ligne"
-                        .into());
+                    video_notice(
+                        "La liste a changé : rouvre le menu de la ligne",
+                        "The list has changed: reopen the row menu",
+                        app.get_lang_en()).into());
                 return true;
             }
             let index = target.index as i32;
@@ -18992,8 +19459,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Some(row) => row as i32,
                     None => {
                         app.set_notice(
-                            "La liste a changé : rouvre le menu de la ligne"
-                                .into());
+                            video_notice(
+                                "La liste a changé : rouvre le menu de la ligne",
+                                "The list has changed: reopen the row menu",
+                                app.get_lang_en()).into());
                         return true;
                     }
                 }
@@ -19053,17 +19522,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .get(target.index)
                             .is_some_and(|item| item.missing);
                     match path {
-                        Some(_) if missing => app.set_notice(
-                            "Entrée introuvable : rien à ouvrir dans une nouvelle fenêtre"
-                                .into()),
+                        Some(_) if missing => app.set_notice(video_notice(
+                            "Entrée introuvable : rien à ouvrir dans une nouvelle fenêtre",
+                            "Entry not found: nothing to open in a new window",
+                            app.get_lang_en()).into()),
                         Some(path) => {
-                            if let Err(e) = spawn_new_window(&path) {
+                            if let Err(e) = spawn_new_window(&path, app.get_lang_en()) {
                                 app.set_notice(e.into());
                             }
                         }
                         None => app.set_notice(
-                            "La liste a changé : rouvre le menu de la ligne"
-                                .into()),
+                            video_notice(
+                                "La liste a changé : rouvre le menu de la ligne",
+                                "The list has changed: reopen the row menu",
+                                app.get_lang_en()).into()),
                     }
                 }
                 (_, RowAction::ShowExplorer) => {
@@ -19072,8 +19544,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             show_path_in_explorer(&app, &path)
                         }
                         None => app.set_notice(
-                            "La liste a changé : rouvre le menu de la ligne"
-                                .into()),
+                            video_notice(
+                                "La liste a changé : rouvre le menu de la ligne",
+                                "The list has changed: reopen the row menu",
+                                app.get_lang_en()).into()),
                     }
                 }
                 (_, RowAction::Trash) => {
@@ -19086,8 +19560,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 None);
                         }
                         None => app.set_notice(
-                            "La liste a changé : rouvre le menu de la ligne"
-                                .into()),
+                            video_notice(
+                                "La liste a changé : rouvre le menu de la ligne",
+                                "The list has changed: reopen the row menu",
+                                app.get_lang_en()).into()),
                     }
                 }
                 (RowKind::Playlist, RowAction::SelectAll) => {
@@ -19125,9 +19601,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 Err(e) => app.set_notice(e.into()),
                             }
                         }
-                        _ => app.set_notice(
-                            "Ouvrir dans le navigateur : adresse http/https seulement"
-                                .into()),
+                        _ => app.set_notice(video_notice(
+                            "Ouvrir dans le navigateur : adresse http/https seulement",
+                            "Open in browser: http/https address only",
+                            app.get_lang_en()).into()),
                     }
                 }
                 (_, RowAction::CopyAddress) => {
@@ -19159,8 +19636,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     });
                             });
                         }
-                        _ => app.set_notice(
-                            "Copier l’adresse : flux seulement".into()),
+                        _ => app.set_notice(video_notice(
+                            "Copier l’adresse : flux seulement",
+                            "Copy address: streams only",
+                            app.get_lang_en()).into()),
                     }
                 }
                 (RowKind::Playlist, RowAction::AssociatedSubtitle(n)) => {
@@ -19199,9 +19678,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 is_current, &film, &sub,
                                 app.get_lang_en()).into());
                         }
-                        _ => app.set_notice(
-                            "Sous-titre associé introuvable : rouvre le menu de la ligne"
-                                .into()),
+                        _ => app.set_notice(video_notice(
+                            "Sous-titre associé introuvable : rouvre le menu de la ligne",
+                            "Associated subtitle not found: reopen the row menu",
+                            app.get_lang_en()).into()),
                     }
                 }
                 (RowKind::Playlist, RowAction::AddSubtitle) => {
@@ -19216,12 +19696,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let can_add = subtitle_block_of(&film, missing)
                         .is_none_or(|block| block.can_add());
                     if !can_add {
-                        app.set_notice(
-                            "Ajout de sous-titres impossible pour cette ligne (flux, fichier absent ou audio seul)"
-                                .into());
+                        app.set_notice(video_notice(
+                            "Ajout de sous-titres impossible pour cette ligne (flux, fichier absent ou audio seul)",
+                            "Cannot add subtitles for this row (stream, missing file or audio only)",
+                            app.get_lang_en()).into());
                     } else {
                         let mut dialog = rfd::FileDialog::new()
-                            .add_filter("Sous-titres",
+                            .add_filter(if app.get_lang_en() { "Subtitles" } else { "Sous-titres" },
                                 pandia_neuf::launch::SUBTITLE_EXTENSIONS);
                         if !pandia_neuf::launch::is_network_path(
                             &film, drive_is_remote)
@@ -19238,9 +19719,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if !pandia_neuf::launch::is_subtitle_path(
                                 &chosen)
                             {
-                                app.set_notice(
-                                    "Fichier de sous-titres refusé : extension non prise en charge"
-                                        .into());
+                                app.set_notice(video_notice(
+                                    "Fichier de sous-titres refusé : extension non prise en charge",
+                                    "Subtitle file rejected: unsupported extension",
+                                    app.get_lang_en()).into());
                             } else {
                                 let is_current =
                                     state_row.borrow().has_media
@@ -19269,9 +19751,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &TrackChoices::file())
                         .saved_external(&film, TrackKind::Subtitle);
                     match memorized {
-                        None => app.set_notice(
-                            "Aucune association de sous-titres à retirer pour ce film"
-                                .into()),
+                        None => app.set_notice(video_notice(
+                            "Aucune association de sous-titres à retirer pour ce film",
+                            "No subtitle link to remove for this film",
+                            app.get_lang_en()).into()),
                         Some(external) => {
                             clear_track_choice(
                                 &track_store_row, &film,
@@ -19358,17 +19841,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Parent de cascade : jamais dispatché
                 // (menu_nav ouvre le sous-menu) ; un id
                 // incohérent est refusé dit.
-                (_, RowAction::SubtitlesParent) => app.set_notice(
-                    "Sous-titres associés indisponibles pour cette ligne : voir la raison dans le menu"
-                        .into()),
+                (_, RowAction::SubtitlesParent) => app.set_notice(video_notice(
+                    "Sous-titres associés indisponibles pour cette ligne : voir la raison dans le menu",
+                    "Associated subtitles unavailable for this row: see the reason in the menu",
+                    app.get_lang_en()).into()),
                 // Monter/Descendre, sélection et copier
                 // l'adresse n'existent pas dans
                 // l'historique : son menu ne les propose
                 // pas, un id incohérent est refusé dit.
                 (RowKind::History | RowKind::Home, _) => {
-                    app.set_notice(
-                        "Action indisponible dans l’historique"
-                            .into())
+                    app.set_notice(video_notice(
+                        "Action indisponible dans l’historique",
+                        "Action unavailable in history",
+                        app.get_lang_en()).into())
                 }
             }
             true
@@ -19444,9 +19929,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match action {
                 TitlePathAction::Reveal => {
                     if target.kind != TitlePathKind::Local {
-                        app.set_notice(
-                            "Flux distant : rien à afficher dans l’Explorateur"
-                                .into());
+                        app.set_notice(video_notice(
+                            "Flux distant : rien à afficher dans l’Explorateur",
+                            "Remote stream: nothing to show in Explorer",
+                            app.get_lang_en()).into());
                     } else if local_missing(&target.identity) {
                         app.set_notice(if en {
                             "File not found: nothing to show in Explorer"
@@ -19457,7 +19943,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         });
                     } else if let Err(e) = open_in_explorer(
                         std::path::Path::new(
-                            &explorer_path(&target.identity)), true)
+                            &explorer_path(&target.identity)), true, en)
                     {
                         app.set_notice(e.into());
                     }
@@ -19477,7 +19963,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             } else if let Err(e) = open_in_explorer(
                                 std::path::Path::new(
                                     &explorer_path(&entry.target)),
-                                false)
+                                false, en)
                             {
                                 app.set_notice(e.into());
                             }
@@ -19559,7 +20045,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 TitlePathAction::NewWindow => {
                     if let Err(e) =
-                        spawn_new_window(&target.identity)
+                        spawn_new_window(&target.identity, en)
                     {
                         app.set_notice(e.into());
                     }
@@ -20274,7 +20760,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 "goto" => {
                     *editing_field.borrow_mut() = "lecture.aller_a".to_string();
-                    app.set_text_edit_label("Aller à (secondes ou mm:ss)".into());
+                    app.set_text_edit_label(video_notice("Aller à (secondes ou mm:ss)", "Go to (seconds or mm:ss)", app.get_lang_en()).into());
                     let pos = state.borrow().position_s;
                     app.set_text_edit_value(pandia_neuf::fmt_time(pos).into());
                     app.set_text_edit_open(true);
@@ -20284,8 +20770,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "minimize" => app.window().set_minimized(true),
                 "inspector" => toggle_inspector_window(),
                 "logs" => open_log_window(),
-                "help" => app.set_notice(
-                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres".into()),
+                "help" => app.set_notice(video_notice(
+                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
+                    "Space play/pause · F full screen · O current time · Shift+Right/Left next/previous episode · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · F10 menus (music: top edge of the window) · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
+                    app.get_lang_en()).into()),
                 "show-time" => show_time_notice(&app, &state),
                 // Clic sur l'étiquette de durée : bascule
                 // totale/restant dans la préférence unique
@@ -20335,8 +20823,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // plein écran depuis le carré musique.
                     if music_key.borrow().is_active()
                         && !app.window().is_fullscreen() {
-                        app.set_notice(
-                            "Plein écran indisponible en mode musique".into());
+                        app.set_notice(video_notice(
+                            "Plein écran indisponible en mode musique",
+                            "Full screen unavailable in music mode",
+                            app.get_lang_en()).into());
                     } else {
                         let fs = !app.window().is_fullscreen();
                         app.window().set_fullscreen(fs);
@@ -20348,7 +20838,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "playlist" => { open_panel(&app, 1, 0); refresh(); }
                 "screenshot" => {
                     if player.borrow().is_none() {
-                        app.set_notice("libmpv indisponible : capture impossible".into());
+                        app.set_notice(video_notice("libmpv indisponible : capture impossible", "libmpv unavailable: screenshot impossible", app.get_lang_en()).into());
                     } else {
                         take_screenshot(
                             &app,
@@ -20672,9 +21162,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // Fichier disparu entre l'envoi et la
                         // réception : le dire, pas accuser en
                         // silence comme un simple focus.
-                        app.set_notice(
-                            "Fichier transmis introuvable : rien n'a été ouvert.".into(),
-                        );
+                        app.set_notice(video_notice(
+                            "Fichier transmis introuvable : rien n'a été ouvert.",
+                            "Transmitted file not found: nothing was opened.",
+                            app.get_lang_en()).into());
                     }
                     open_launch_items(items);
                     request.acknowledge();
@@ -21512,6 +22003,73 @@ mod tests {
         ] {
             assert!(main.contains(requis),
                     "branchement filtre anglais absent : {requis}");
+        }
+    }
+    #[test]
+    fn notices_profondes_et_mise_a_jour_anglais() {
+        // Notices profondes et flux mise à jour local/
+        // réseau : anglais complet, français inchangé,
+        // notes du paquet jamais traduites. Garde source :
+        // aucune des formes françaises inconditionnelles
+        // ciblées ne doit revenir hors branche française,
+        // et les branchements langue réels restent câblés.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {").next().unwrap_or("");
+        for fr in [
+            "Suppression annulée",
+            "Temps invalide : secondes ou mm:ss (ex. 1:30)",
+            "Export écrit dans le dossier choisi",
+            "Export impossible : {e}",
+            "Lecture de cet élément impossible",
+            "Récents vidés",
+            "Flux distant : rien à afficher dans l’Explorateur",
+            "Piste audio externe ajoutée",
+            "Piste audio externe refusée",
+            "Sous-titres ajoutés",
+            "Sortie audio : {label}",
+            "Ouverture impossible (code {rc})",
+            "Adresse impossible (code {rc})",
+            "Aller à {}",
+            "Entrée de menu invalide",
+            "Entrée de menu inconnue : {id}",
+            "Entrée hors de la liste actuelle",
+            "La liste a changé : rouvre le menu de la ligne",
+            "libmpv indisponible : capture impossible",
+            "Plein écran indisponible en mode musique",
+            "Mise à jour annulée : rien modifié.",
+            "Mise à jour annulée : rien téléchargé ni modifié.",
+            "Mise à jour déjà en cours.",
+            "Vérification des mises à jour…",
+            "Pandia est à jour sur ce canal.",
+            "Version actuelle illisible : mise à jour refusée.",
+        ] {
+            for forme in [
+                format!("set_notice(\"{fr}"),
+                format!("set_notice(format!(\"{fr}"),
+                format!("\"{fr}\".into())"),
+            ] {
+                assert!(!prod.contains(&forme),
+                        "notice française inconditionnelle revenue : {forme}");
+            }
+        }
+        for requis in [
+            "window.get_lang_en()",
+            "scan_watched_update(update_folder, &current, &local_app_data,",
+            "\"Choose the Pandia update package folder\"",
+            "\"Pandia update\"",
+            "\"Signed notes: {joined}\"",
+            "\"Downloading Pandia {}… (Esc to cancel)\"",
+            "\"Update check skipped: {reason}.\"",
+            "notice.starts_with(\"Update check skipped\")",
+            "fn open_in_explorer(path: &std::path::Path, reveal: bool, lang_en: bool)",
+            "fn spawn_new_window(arg: &str, lang_en: bool)",
+            "\"Deletion cancelled\"",
+            "\"Go to {}\"",
+            "\"Audio output: {label}\"",
+            "\"Recents cleared\"",
+        ] {
+            assert!(prod.contains(requis),
+                    "branchement notice anglais absent : {requis}");
         }
     }
     #[test]

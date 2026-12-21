@@ -303,6 +303,43 @@ impl DeleteRefusal {
             }
         }
     }
+
+    /// Même refus dans la langue de l'interface ; le
+    /// français est celui de [`DeleteRefusal::message_fr`],
+    /// strictement inchangé.
+    pub fn message_lang(self, lang_en: bool) -> &'static str {
+        if !lang_en {
+            return self.message_fr();
+        }
+        match self {
+            DeleteRefusal::NoMedia => "There is no current file to delete",
+            DeleteRefusal::NoCurrentFile => "There is no current file to delete",
+            DeleteRefusal::RemoteStream => {
+                "Remote stream: there is nothing to move to the trash"
+            }
+            DeleteRefusal::NetworkPath => {
+                "Network file: the Windows trash isn't guaranteed there, so deletion was refused to avoid losing it permanently"
+            }
+            DeleteRefusal::Missing => {
+                "File not found on disk: nothing was deleted"
+            }
+            DeleteRefusal::NotAFile => {
+                "This is not a file: nothing was deleted"
+            }
+            DeleteRefusal::Symlink => {
+                "Symbolic link: deletion was refused so the link isn't confused with the actual file"
+            }
+            DeleteRefusal::NoFileName => {
+                "Path has no file name: nothing was deleted"
+            }
+            DeleteRefusal::PathTooLong => {
+                "Path too long for the Windows trash (over 259 characters, a system limit): nothing was deleted. Shorten the path, for example by renaming a parent folder or moving the file closer to the root of the drive, then try again."
+            }
+            DeleteRefusal::UnsupportedPlatform => {
+                "Trash is not supported on this system: nothing was deleted"
+            }
+        }
+    }
 }
 
 /// La corbeille réelle est-elle branchée sur ce système ?
@@ -638,6 +675,35 @@ impl IdentityChange {
             }
         }
     }
+
+    /// Même annulation dans la langue de l'interface ; le
+    /// français est celui de [`IdentityChange::message_fr`],
+    /// strictement inchangé.
+    pub fn message_lang(self, lang_en: bool) -> &'static str {
+        if !lang_en {
+            return self.message_fr();
+        }
+        match self {
+            IdentityChange::CanonicalPath => {
+                "The file has changed since the confirmation dialog opened (its actual path is no longer the same): deletion cancelled, nothing was deleted"
+            }
+            IdentityChange::Size => {
+                "The file has changed since the confirmation dialog opened (its size has changed; it was modified or replaced): deletion cancelled, nothing was deleted"
+            }
+            IdentityChange::Modified => {
+                "The file has changed since the confirmation dialog opened (its modification date has changed; it was modified or replaced): deletion cancelled, nothing was deleted"
+            }
+            IdentityChange::VolumeOrIndex => {
+                "The file has changed since the confirmation dialog opened (it is no longer the same file on disk; it was replaced): deletion cancelled, nothing was deleted"
+            }
+            IdentityChange::IndexUnavailable => {
+                "Couldn't verify that this is still the same file since the confirmation dialog opened: deletion cancelled, nothing was deleted"
+            }
+            IdentityChange::Unreadable => {
+                "The file has changed or disappeared since the confirmation dialog opened: deletion cancelled, nothing was deleted"
+            }
+        }
+    }
 }
 
 /// Comparaison pure de deux identités. Le couple
@@ -675,6 +741,16 @@ pub fn compare_identity(
 /// volume/index, lui, est optionnel (voir
 /// [`FileIdentity::volume_and_index`]).
 pub fn capture_identity(path: &Path) -> Result<FileIdentity, TrashError> {
+    capture_identity_lang(path, false)
+}
+
+/// Même capture, refus éventuel dans la langue de
+/// l'interface : le message porté par [`TrashError`] est
+/// figé à la création, la langue se choisit donc ici.
+pub fn capture_identity_lang(
+    path: &Path,
+    lang_en: bool,
+) -> Result<FileIdentity, TrashError> {
     let probe = fs_probe_path(path);
     let meta = std::fs::symlink_metadata(&*probe).map_err(|e| {
         // Cause différenciée (absent, accès refusé, chemin
@@ -682,30 +758,32 @@ pub fn capture_identity(path: &Path) -> Result<FileIdentity, TrashError> {
         // dans tous les cas : pas de modale à l'aveugle,
         // lecture jamais coupée pour une identité illisible.
         TrashError::Refused(
-            classify_io_error(e.kind(), e.raw_os_error()).message_fr(),
+            classify_io_error(e.kind(), e.raw_os_error()).message_lang(lang_en),
         )
     })?;
     if meta.file_type().is_symlink() {
         return Err(TrashError::Refused(
-            DeleteRefusal::Symlink.message_fr().to_string(),
+            DeleteRefusal::Symlink.message_lang(lang_en).to_string(),
         ));
     }
     if !meta.is_file() {
         return Err(TrashError::Refused(
-            DeleteRefusal::NotAFile.message_fr().to_string(),
+            DeleteRefusal::NotAFile.message_lang(lang_en).to_string(),
         ));
     }
     let modified = meta.modified().map_err(|_| {
-        TrashError::Refused(
-            "Date de modification du fichier illisible : impossible de garantir que c'est le même fichier à la confirmation, rien n'a été supprimé".into(),
-        )
+        TrashError::Refused(if lang_en {
+            "The file's modification date couldn't be read: there's no way to guarantee it's the same file when you confirm, so nothing was deleted".into()
+        } else {
+            "Date de modification du fichier illisible : impossible de garantir que c'est le même fichier à la confirmation, rien n'a été supprimé".into()
+        })
     })?;
     // Sonde verbatim sous Windows : un chemin très long
     // se canonicalise quand même (puis le refus MAX_PATH
     // de l'éligibilité a déjà fermé la porte en amont).
     let canonical = std::fs::canonicalize(&*probe).map_err(|e| {
         TrashError::Refused(
-            classify_io_error(e.kind(), e.raw_os_error()).message_fr(),
+            classify_io_error(e.kind(), e.raw_os_error()).message_lang(lang_en),
         )
     })?;
     Ok(FileIdentity {
@@ -845,9 +923,19 @@ pub fn verify_identity(
     path: &Path,
     expected: &FileIdentity,
 ) -> Result<(), TrashError> {
-    let actual = capture_identity(path)?;
+    verify_identity_lang(path, expected, false)
+}
+
+/// Même revérification, refus éventuel dans la langue de
+/// l'interface.
+pub fn verify_identity_lang(
+    path: &Path,
+    expected: &FileIdentity,
+    lang_en: bool,
+) -> Result<(), TrashError> {
+    let actual = capture_identity_lang(path, lang_en)?;
     compare_identity(expected, &actual).map_err(|change| {
-        TrashError::Refused(change.message_fr().to_string())
+        TrashError::Refused(change.message_lang(lang_en).to_string())
     })
 }
 
@@ -1094,6 +1182,33 @@ impl TrashFailureCause {
         }
     }
 
+    /// Même notice dans la langue de l'interface ; le
+    /// français est celui de
+    /// [`TrashFailureCause::message_fr`], strictement
+    /// inchangé, et le code système est conservé tel quel.
+    pub fn message_lang(self, lang_en: bool) -> String {
+        if !lang_en {
+            return self.message_fr();
+        }
+        match self {
+            TrashFailureCause::LockedOrAccessDenied => {
+                "Couldn't move to trash: the file is locked or access was denied (another program may be using it, or it may be read-only). The file was kept and nothing was deleted. Close the program using it, or clear the read-only attribute, then try again.".into()
+            }
+            TrashFailureCause::Missing => {
+                "Couldn't move to trash: file not found (it may have been moved or deleted in the meantime). Pandia didn't delete anything.".into()
+            }
+            TrashFailureCause::PathTooLong => {
+                "Couldn't move to trash: the path is too long or invalid for the system. The file was kept and nothing was deleted. Shorten the path, for example by renaming a parent folder or moving the file closer to the root of the drive, then try again.".into()
+            }
+            TrashFailureCause::OtherSystem(Some(code)) => format!(
+                "Couldn't move to trash: the system refused to move it (system code {code}). The file was kept and nothing was deleted."
+            ),
+            TrashFailureCause::OtherSystem(None) => {
+                "Couldn't move to trash: the system refused to move it (unknown system code). The file was kept and nothing was deleted.".into()
+            }
+        }
+    }
+
     /// Arrêter la lecture puis réessayer a-t-il un sens ?
     /// Oui si le verrou libmpv est le suspect probable,
     /// ou si la cause est inconnue (elle peut être un
@@ -1117,6 +1232,16 @@ impl TrashFailureCause {
             TrashError::Failed(self.message_fr())
         } else {
             TrashError::Refused(self.message_fr())
+        }
+    }
+
+    /// Même classement, notice dans la langue de
+    /// l'interface (voir [`TrashFailureCause::message_lang`]).
+    pub fn into_trash_error_lang(self, lang_en: bool) -> TrashError {
+        if self.retryable_after_stop() {
+            TrashError::Failed(self.message_lang(lang_en))
+        } else {
+            TrashError::Refused(self.message_lang(lang_en))
         }
     }
 }
@@ -1268,14 +1393,30 @@ pub fn verify_outcome(
     apparent: Result<(), TrashError>,
     existence: Existence,
 ) -> Result<(), TrashError> {
+    verify_outcome_lang(apparent, existence, false)
+}
+
+/// Même verdict, échec fabriqué ici dans la langue de
+/// l'interface. Un échec d'origine garde son message :
+/// sa langue a été choisie à sa création (variantes
+/// `_lang` des fonctions qui le produisent).
+pub fn verify_outcome_lang(
+    apparent: Result<(), TrashError>,
+    existence: Existence,
+    lang_en: bool,
+) -> Result<(), TrashError> {
     match (apparent, existence) {
         (_, Existence::Gone) => Ok(()),
-        (Ok(()), Existence::Present) => Err(TrashError::Failed(
-            "La corbeille a annoncé un succès, mais le fichier est toujours présent sur le disque : playlist et historique inchangés".into(),
-        )),
-        (Ok(()), Existence::Unknown) => Err(TrashError::Failed(
-            "Impossible de vérifier si le fichier a bien quitté le disque : par prudence, playlist et historique inchangés".into(),
-        )),
+        (Ok(()), Existence::Present) => Err(TrashError::Failed(if lang_en {
+            "The trash reported success, but the file is still on disk: playlist and history were left unchanged".into()
+        } else {
+            "La corbeille a annoncé un succès, mais le fichier est toujours présent sur le disque : playlist et historique inchangés".into()
+        })),
+        (Ok(()), Existence::Unknown) => Err(TrashError::Failed(if lang_en {
+            "Couldn't verify whether the file actually left the disk: to be safe, playlist and history were left unchanged".into()
+        } else {
+            "Impossible de vérifier si le fichier a bien quitté le disque : par prudence, playlist et historique inchangés".into()
+        })),
         (Err(e), Existence::Present | Existence::Unknown) => Err(e),
     }
 }
@@ -1287,7 +1428,16 @@ pub fn verify_outcome(
 /// surtout pas re-supprimé : c'est un échec, la lecture
 /// reprend et les listes restent intactes.
 pub fn confirm_gone(existence: Existence) -> Result<(), TrashError> {
-    verify_outcome(Ok(()), existence)
+    confirm_gone_lang(existence, false)
+}
+
+/// Même dernière vérification, échec éventuel dans la
+/// langue de l'interface.
+pub fn confirm_gone_lang(
+    existence: Existence,
+    lang_en: bool,
+) -> Result<(), TrashError> {
+    verify_outcome_lang(Ok(()), existence, lang_en)
 }
 
 /// Déplace `path` vers la corbeille du système. Ne fait
@@ -1302,8 +1452,19 @@ pub fn confirm_gone(existence: Existence) -> Result<(), TrashError> {
 /// prouvée — l'appelant peut nettoyer et passer au
 /// suivant au lieu de rouvrir un absent.
 pub fn move_to_trash(path: &Path) -> Result<(), TrashError> {
-    let apparent = move_to_trash_apparent(path);
-    verify_outcome(apparent, probe_existence(path))
+    move_to_trash_lang(path, false)
+}
+
+/// Même déplacement, refus/échec éventuel dans la langue
+/// de l'interface : c'est ici que le message porté par
+/// [`TrashError`] se fige, l'appelant y passe donc sa
+/// langue d'interface.
+pub fn move_to_trash_lang(
+    path: &Path,
+    lang_en: bool,
+) -> Result<(), TrashError> {
+    let apparent = move_to_trash_apparent(path, lang_en);
+    verify_outcome_lang(apparent, probe_existence(path), lang_en)
 }
 
 /// Corbeille du fichier confirmé, et de lui seul :
@@ -1318,46 +1479,58 @@ pub fn move_to_trash_verified(
     path: &Path,
     expected: &FileIdentity,
 ) -> Result<(), TrashError> {
-    verify_identity(path, expected)?;
-    move_to_trash(path)
+    move_to_trash_verified_lang(path, expected, false)
 }
 
-fn move_to_trash_apparent(path: &Path) -> Result<(), TrashError> {
+/// Même corbeille vérifiée, refus/échec éventuel dans la
+/// langue de l'interface (identité revérifiée comprise).
+pub fn move_to_trash_verified_lang(
+    path: &Path,
+    expected: &FileIdentity,
+    lang_en: bool,
+) -> Result<(), TrashError> {
+    verify_identity_lang(path, expected, lang_en)?;
+    move_to_trash_lang(path, lang_en)
+}
+
+fn move_to_trash_apparent(path: &Path, lang_en: bool) -> Result<(), TrashError> {
     let facts = file_facts(path);
     if !facts.exists {
         return Err(TrashError::Refused(
-            DeleteRefusal::Missing.message_fr().to_string(),
+            DeleteRefusal::Missing.message_lang(lang_en).to_string(),
         ));
     }
     if facts.is_symlink {
         return Err(TrashError::Refused(
-            DeleteRefusal::Symlink.message_fr().to_string(),
+            DeleteRefusal::Symlink.message_lang(lang_en).to_string(),
         ));
     }
     if !facts.is_file {
         return Err(TrashError::Refused(
-            DeleteRefusal::NotAFile.message_fr().to_string(),
+            DeleteRefusal::NotAFile.message_lang(lang_en).to_string(),
         ));
     }
     #[cfg(windows)]
     {
-        windows_move_to_trash(path)
+        windows_move_to_trash(path, lang_en)
     }
     #[cfg(target_os = "linux")]
     {
-        linux_move_to_trash(path)
+        linux_move_to_trash(path, lang_en)
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = path;
         Err(TrashError::Refused(
-            DeleteRefusal::UnsupportedPlatform.message_fr().to_string(),
+            DeleteRefusal::UnsupportedPlatform
+                .message_lang(lang_en)
+                .to_string(),
         ))
     }
 }
 
 #[cfg(target_os = "linux")]
-fn linux_move_to_trash(path: &Path) -> Result<(), TrashError> {
+fn linux_move_to_trash(path: &Path, lang_en: bool) -> Result<(), TrashError> {
     // gio trash = corbeille freedesktop, récupérable.
     // Aucun shell : le chemin part en argument unique.
     let output = std::process::Command::new("gio")
@@ -1365,9 +1538,17 @@ fn linux_move_to_trash(path: &Path) -> Result<(), TrashError> {
         .arg("--")
         .arg(path)
         .output()
-        .map_err(|e| TrashError::Refused(format!(
-            "Corbeille indisponible (gio introuvable : {e}) : fichier conservé, rien n'a été supprimé"
-        )))?;
+        .map_err(|e| {
+            TrashError::Refused(if lang_en {
+                format!(
+                    "Trash unavailable (gio not found: {e}): the file was kept and nothing was deleted"
+                )
+            } else {
+                format!(
+                    "Corbeille indisponible (gio introuvable : {e}) : fichier conservé, rien n'a été supprimé"
+                )
+            })
+        })?;
     // Succès apparent seulement : move_to_trash revérifie
     // que le fichier a bien disparu (verify_outcome).
     if output.status.success() {
@@ -1384,12 +1565,19 @@ fn linux_move_to_trash(path: &Path) -> Result<(), TrashError> {
     let cause = classify_system_detail(&full_detail, output.status.code());
     match cause {
         TrashFailureCause::OtherSystem(_) if !detail.is_empty() => {
-            Err(TrashError::Failed(format!(
-                "{} Détail système : {detail}",
-                cause.message_fr()
-            )))
+            Err(TrashError::Failed(if lang_en {
+                format!(
+                    "{} System detail: {detail}",
+                    cause.message_lang(lang_en)
+                )
+            } else {
+                format!(
+                    "{} Détail système : {detail}",
+                    cause.message_lang(lang_en)
+                )
+            }))
         }
-        _ => Err(cause.into_trash_error()),
+        _ => Err(cause.into_trash_error_lang(lang_en)),
     }
 }
 
@@ -1456,7 +1644,7 @@ pub fn normalize_windows_trash_path(path: &str) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn windows_move_to_trash(path: &Path) -> Result<(), TrashError> {
+fn windows_move_to_trash(path: &Path, lang_en: bool) -> Result<(), TrashError> {
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
 
@@ -1468,12 +1656,13 @@ fn windows_move_to_trash(path: &Path) -> Result<(), TrashError> {
         // Cause différenciée, refus : couper la lecture ne
         // rendrait pas le chemin lisible.
         TrashError::Refused(
-            classify_io_error(e.kind(), e.raw_os_error()).message_fr(),
+            classify_io_error(e.kind(), e.raw_os_error())
+                .message_lang(lang_en),
         )
     })?;
     let normalized = normalize_windows_trash_path(&absolute.to_string_lossy())
         .ok_or_else(|| TrashError::Refused(
-            DeleteRefusal::NetworkPath.message_fr().to_string(),
+            DeleteRefusal::NetworkPath.message_lang(lang_en).to_string(),
         ))?;
     // Filet pour les chemins dont l'éligibilité ne pouvait
     // pas connaître l'absolu (relatif) : l'API shell est
@@ -1482,7 +1671,7 @@ fn windows_move_to_trash(path: &Path) -> Result<(), TrashError> {
     // échouer en opaque. Refus = lecture non coupée.
     if windows_shell_path_too_long(&normalized) {
         return Err(TrashError::Refused(
-            DeleteRefusal::PathTooLong.message_fr().to_string(),
+            DeleteRefusal::PathTooLong.message_lang(lang_en).to_string(),
         ));
     }
 
@@ -1495,23 +1684,37 @@ fn windows_move_to_trash(path: &Path) -> Result<(), TrashError> {
         .collect();
     let drive_type = unsafe {
         let kernel = libloading::Library::new("kernel32.dll").map_err(|e| {
-            TrashError::Refused(format!(
-                "Vérification du lecteur impossible ({e}) : rien n'a été supprimé"
-            ))
+            TrashError::Refused(if lang_en {
+                format!(
+                    "Couldn't check the drive ({e}): nothing was deleted"
+                )
+            } else {
+                format!(
+                    "Vérification du lecteur impossible ({e}) : rien n'a été supprimé"
+                )
+            })
         })?;
         let get_drive_type: libloading::Symbol<unsafe extern "system" fn(*const u16) -> u32> =
             kernel.get(b"GetDriveTypeW\0").map_err(|e| {
-                TrashError::Refused(format!(
-                    "Vérification du lecteur impossible ({e}) : rien n'a été supprimé"
-                ))
+                TrashError::Refused(if lang_en {
+                    format!(
+                        "Couldn't check the drive ({e}): nothing was deleted"
+                    )
+                } else {
+                    format!(
+                        "Vérification du lecteur impossible ({e}) : rien n'a été supprimé"
+                    )
+                })
             })?;
         get_drive_type(root.as_ptr())
     };
     const DRIVE_FIXED: u32 = 3;
     if drive_type != DRIVE_FIXED {
-        return Err(TrashError::Refused(
-            "Lecteur amovible ou réseau : la corbeille Windows n'y est pas garantie, suppression refusée pour ne rien perdre définitivement. Déplacez le fichier sur un disque interne ou supprimez-le depuis l'Explorateur.".into(),
-        ));
+        return Err(TrashError::Refused(if lang_en {
+            "Removable or network drive: the Windows trash isn't guaranteed there, so deletion was refused to avoid losing the file permanently. Move the file to an internal drive, or delete it from File Explorer.".into()
+        } else {
+            "Lecteur amovible ou réseau : la corbeille Windows n'y est pas garantie, suppression refusée pour ne rien perdre définitivement. Déplacez le fichier sur un disque interne ou supprimez-le depuis l'Explorateur.".into()
+        }));
     }
 
     #[repr(C)]
@@ -1551,16 +1754,28 @@ fn windows_move_to_trash(path: &Path) -> Result<(), TrashError> {
     // apparaître, elle reste inchangée.
     let rc = unsafe {
         let shell = libloading::Library::new("shell32.dll").map_err(|e| {
-            TrashError::Refused(format!(
-                "Corbeille Windows indisponible (shell32 : {e}) : fichier conservé, rien n'a été supprimé"
-            ))
+            TrashError::Refused(if lang_en {
+                format!(
+                    "Windows trash unavailable (shell32: {e}): the file was kept and nothing was deleted"
+                )
+            } else {
+                format!(
+                    "Corbeille Windows indisponible (shell32 : {e}) : fichier conservé, rien n'a été supprimé"
+                )
+            })
         })?;
         let sh_file_operation: libloading::Symbol<
             unsafe extern "system" fn(*mut ShFileOpStructW) -> i32,
         > = shell.get(b"SHFileOperationW\0").map_err(|e| {
-            TrashError::Refused(format!(
-                "Corbeille Windows indisponible (SHFileOperationW : {e}) : fichier conservé, rien n'a été supprimé"
-            ))
+            TrashError::Refused(if lang_en {
+                format!(
+                    "Windows trash unavailable (SHFileOperationW: {e}): the file was kept and nothing was deleted"
+                )
+            } else {
+                format!(
+                    "Corbeille Windows indisponible (SHFileOperationW : {e}) : fichier conservé, rien n'a été supprimé"
+                )
+            })
         })?;
         sh_file_operation(&mut op)
     };
@@ -1570,9 +1785,11 @@ fn windows_move_to_trash(path: &Path) -> Result<(), TrashError> {
     // avec le fichier encore là ressortira en échec, et un
     // code d'erreur avec le fichier parti en succès.
     if op.f_any_operations_aborted != 0 {
-        return Err(TrashError::Cancelled(
-            "Suppression annulée : le fichier est conservé".into(),
-        ));
+        return Err(TrashError::Cancelled(if lang_en {
+            "Deletion cancelled: the file was kept".into()
+        } else {
+            "Suppression annulée : le fichier est conservé".into()
+        }));
     }
     if rc == 0 {
         return Ok(());
@@ -1582,7 +1799,7 @@ fn windows_move_to_trash(path: &Path) -> Result<(), TrashError> {
     // autre code affiché) ; absent et chemin trop long
     // ressortent en refus, sans arrêter la lecture pour
     // des réessais qui n'y changeraient rien.
-    Err(classify_windows_shell_code(rc).into_trash_error())
+    Err(classify_windows_shell_code(rc).into_trash_error_lang(lang_en))
 }
 
 #[cfg(test)]
@@ -1904,6 +2121,117 @@ mod tests {
         assert!(TrashFailureCause::LockedOrAccessDenied.retryable_after_stop());
         assert!(!TrashFailureCause::Missing.retryable_after_stop());
         assert!(!TrashFailureCause::PathTooLong.retryable_after_stop());
+    }
+
+    #[test]
+    fn messages_anglais_refus_identite_causes_fr_inchange() {
+        // Refus d'éligibilité : EN non vide, différent du
+        // FR, et FR strictement inchangé (texte exact).
+        for (refusal, fr) in [
+            (DeleteRefusal::NoMedia, "Aucun fichier en cours à supprimer"),
+            (DeleteRefusal::NoCurrentFile, "Aucun fichier en cours à supprimer"),
+            (DeleteRefusal::RemoteStream, "Flux distant : rien à mettre à la corbeille"),
+            (DeleteRefusal::NetworkPath, "Fichier sur le réseau : la corbeille Windows n'y est pas garantie, suppression refusée pour ne rien perdre définitivement"),
+            (DeleteRefusal::Missing, "Fichier introuvable sur le disque : rien n'a été supprimé"),
+            (DeleteRefusal::NotAFile, "Ce n'est pas un fichier : rien n'a été supprimé"),
+            (DeleteRefusal::Symlink, "Lien symbolique : suppression refusée pour ne pas confondre le lien et le vrai fichier"),
+            (DeleteRefusal::NoFileName, "Chemin sans nom de fichier : rien n'a été supprimé"),
+            (DeleteRefusal::PathTooLong, "Chemin trop long pour la corbeille Windows (plus de 259 caractères, limite du système) : rien n'a été supprimé. Raccourcissez le chemin, par exemple en renommant un dossier parent ou en déplaçant le fichier plus près de la racine du disque, puis réessayez."),
+            (DeleteRefusal::UnsupportedPlatform, "Corbeille non prise en charge sur ce système : rien n'a été supprimé"),
+        ] {
+            assert_eq!(refusal.message_fr(), fr);
+            assert_eq!(refusal.message_lang(false), fr);
+            let en = refusal.message_lang(true);
+            assert!(!en.is_empty(), "{refusal:?}");
+            assert_ne!(en, fr, "{refusal:?}");
+            assert!(!en.contains("supprimé"), "{en}");
+        }
+        // La limite système reste dite en anglais.
+        assert!(DeleteRefusal::PathTooLong
+            .message_lang(true)
+            .contains("259"));
+
+        // Changement d'identité pendant la modale.
+        for (change, fr) in [
+            (IdentityChange::CanonicalPath, "Le fichier a changé depuis l'ouverture de la confirmation (son chemin réel n'est plus le même) : suppression annulée, rien n'a été supprimé"),
+            (IdentityChange::Size, "Le fichier a changé depuis l'ouverture de la confirmation (sa taille a changé, il a été modifié ou remplacé) : suppression annulée, rien n'a été supprimé"),
+            (IdentityChange::Modified, "Le fichier a changé depuis l'ouverture de la confirmation (sa date de modification a changé, il a été modifié ou remplacé) : suppression annulée, rien n'a été supprimé"),
+            (IdentityChange::VolumeOrIndex, "Le fichier a changé depuis l'ouverture de la confirmation (ce n'est plus le même fichier sur le disque, il a été remplacé) : suppression annulée, rien n'a été supprimé"),
+            (IdentityChange::IndexUnavailable, "Impossible de vérifier que c'est toujours le même fichier depuis l'ouverture de la confirmation : suppression annulée, rien n'a été supprimé"),
+            (IdentityChange::Unreadable, "Le fichier a changé ou disparu depuis l'ouverture de la confirmation : suppression annulée, rien n'a été supprimé"),
+        ] {
+            assert_eq!(change.message_fr(), fr);
+            assert_eq!(change.message_lang(false), fr);
+            let en = change.message_lang(true);
+            assert!(!en.is_empty(), "{change:?}");
+            assert_ne!(en, fr, "{change:?}");
+            assert!(en.contains("nothing was deleted"), "{en}");
+        }
+
+        // Causes d'échec : code système conservé tel quel.
+        for (cause, fr) in [
+            (TrashFailureCause::LockedOrAccessDenied, "Corbeille impossible : fichier verrouillé ou accès refusé (un autre programme l'utilise peut-être, ou il est en lecture seule) : fichier conservé, rien n'a été supprimé. Fermez le programme qui l'utilise, ou retirez l'attribut lecture seule, puis réessayez."),
+            (TrashFailureCause::Missing, "Corbeille impossible : fichier introuvable (déplacé ou supprimé entre-temps) : rien n'a été supprimé par Pandia."),
+            (TrashFailureCause::PathTooLong, "Corbeille impossible : chemin trop long ou invalide pour le système : fichier conservé, rien n'a été supprimé. Raccourcissez le chemin, par exemple en renommant un dossier parent ou en déplaçant le fichier plus près de la racine du disque, puis réessayez."),
+            (TrashFailureCause::OtherSystem(Some(0x402)), "Corbeille impossible : le système a refusé le déplacement (code système 1026) : fichier conservé, rien n'a été supprimé."),
+            (TrashFailureCause::OtherSystem(None), "Corbeille impossible : le système a refusé le déplacement (code système inconnu) : fichier conservé, rien n'a été supprimé."),
+        ] {
+            assert_eq!(cause.message_fr(), fr);
+            assert_eq!(cause.message_lang(false), fr);
+            let en = cause.message_lang(true);
+            assert!(!en.is_empty(), "{cause:?}");
+            assert_ne!(en, fr, "{cause:?}");
+            assert!(!en.contains("supprimé"), "{en}");
+            // La classe réessai/refus ne dépend pas de la langue,
+            // et le français porté par TrashError est inchangé.
+            assert_eq!(
+                cause.into_trash_error_lang(false).message(),
+                cause.into_trash_error().message()
+            );
+            assert_eq!(
+                cause.into_trash_error_lang(true).message(),
+                en.as_str()
+            );
+        }
+        assert!(TrashFailureCause::OtherSystem(Some(0x402))
+            .message_lang(true)
+            .contains("system code 1026"));
+        assert!(matches!(
+            TrashFailureCause::LockedOrAccessDenied.into_trash_error_lang(true),
+            TrashError::Failed(_)
+        ));
+        assert!(matches!(
+            TrashFailureCause::Missing.into_trash_error_lang(true),
+            TrashError::Refused(_)
+        ));
+    }
+
+    #[test]
+    fn erreurs_portees_par_trash_error_dans_la_langue_demandee() {
+        // Échecs fabriqués par verify_outcome/confirm_gone :
+        // EN différent du FR, FR inchangé.
+        for existence in [Existence::Present, Existence::Unknown] {
+            let fr = confirm_gone(existence).unwrap_err();
+            let fr_lang = confirm_gone_lang(existence, false).unwrap_err();
+            let en = confirm_gone_lang(existence, true).unwrap_err();
+            assert_eq!(fr_lang.message(), fr.message());
+            assert!(!en.message().is_empty());
+            assert_ne!(en.message(), fr.message());
+            assert!(matches!(en, TrashError::Failed(_)));
+            let en_outcome =
+                verify_outcome_lang(Ok(()), existence, true).unwrap_err();
+            assert_eq!(en_outcome.message(), en.message());
+        }
+        // Capture d'identité d'un absent : refus dit dans
+        // la langue demandée, français inchangé.
+        let absent = Path::new("pandia-trash-absent-pour-test-langue.mkv");
+        let fr = capture_identity(absent).unwrap_err();
+        let fr_lang = capture_identity_lang(absent, false).unwrap_err();
+        let en = capture_identity_lang(absent, true).unwrap_err();
+        assert_eq!(fr_lang.message(), fr.message());
+        assert_ne!(en.message(), fr.message());
+        assert!(en.message().contains("file not found"), "{}", en.message());
+        assert!(matches!(en, TrashError::Refused(_)));
     }
 
     #[test]

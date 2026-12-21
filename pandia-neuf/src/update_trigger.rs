@@ -13,6 +13,14 @@
 
 use crate::install::{update_available, UpdateChannel, Version};
 
+/// Raison affichée à l'utilisateur : français strictement
+/// inchangé par défaut, anglais si `lang_en`. Les erreurs
+/// système brutes interpolées ({e}, kind réseau) et les
+/// notes/manifeste du paquet ne sont jamais traduits.
+fn raison(lang_en: bool, fr: impl Into<String>, en: impl Into<String>) -> String {
+    if lang_en { en.into() } else { fr.into() }
+}
+
 /// Pièces obligatoires d'un paquet local avant tout relais :
 /// exactement la liste blanche de packaging/package.ps1
 /// plus VERSION.txt et SHA256SUMS.txt, alignée sur le
@@ -75,25 +83,43 @@ pub fn assess_package(
     version_text: &str,
     present: &[&str],
 ) -> Result<Version, String> {
+    assess_package_lang(current, version_text, present, false)
+}
+
+/// Même verdict que `assess_package`, raison d'erreur en
+/// anglais si `lang_en` (français strictement identique
+/// sinon).
+pub fn assess_package_lang(
+    current: &Version,
+    version_text: &str,
+    present: &[&str],
+    lang_en: bool,
+) -> Result<Version, String> {
     for required in REQUIRED_PACKAGE_FILES {
         if !present.contains(required) {
-            return Err(format!(
-                "Paquet incomplet : {required} absent. Choisis le dossier d'un paquet Pandia complet. Rien modifié."
+            return Err(raison(
+                lang_en,
+                format!("Paquet incomplet : {required} absent. Choisis le dossier d'un paquet Pandia complet. Rien modifié."),
+                format!("Incomplete package: {required} is missing. Choose the folder of a complete Pandia package. Nothing changed."),
             ));
         }
     }
     let candidate = parse_package_version(version_text).ok_or_else(|| {
-        "VERSION.txt illisible : ce dossier n'est pas un paquet Pandia. Rien modifié."
+        raison(lang_en, "VERSION.txt illisible : ce dossier n'est pas un paquet Pandia. Rien modifié.", "VERSION.txt is unreadable: this folder is not a Pandia package. Nothing changed.")
             .to_string()
     })?;
     if candidate <= *current {
-        return Err(format!(
-            "Paquet {candidate} pas plus récent que Pandia {current} : aucune mise à jour, aucun retour en arrière. Rien modifié."
+        return Err(raison(
+            lang_en,
+            format!("Paquet {candidate} pas plus récent que Pandia {current} : aucune mise à jour, aucun retour en arrière. Rien modifié."),
+            format!("Package {candidate} is not newer than Pandia {current}: no update, no downgrade. Nothing changed."),
         ));
     }
     if !update_available(current, &candidate, UpdateChannel::Stable) {
-        return Err(format!(
-            "Paquet {candidate} en préversion : refusé en canal stable. Rien modifié."
+        return Err(raison(
+            lang_en,
+            format!("Paquet {candidate} en préversion : refusé en canal stable. Rien modifié."),
+            format!("Package {candidate} is a prerelease: refused on the stable channel. Nothing changed."),
         ));
     }
     Ok(candidate)
@@ -171,12 +197,26 @@ pub fn parse_release_notes(text: &str, candidate: &Version) -> Vec<String> {
 /// maximum, jointes par un point médian. Vide si aucune
 /// note valide, le bandeau garde alors sa forme d'avant.
 pub fn release_notes_excerpt(notes: &[String]) -> String {
+    release_notes_excerpt_lang(notes, false)
+}
+
+/// Même extrait que `release_notes_excerpt`, seul
+/// l'habillage est traduit si `lang_en` : les notes du
+/// paquet restent mot pour mot.
+pub fn release_notes_excerpt_lang(notes: &[String], lang_en: bool) -> String {
     if notes.is_empty() {
-        return "Aucune note fournie pour ce paquet.".to_string();
+        return raison(lang_en, "Aucune note fournie pour ce paquet.", "No notes provided for this package.").to_string();
     }
-    format!(
-        "Notes du paquet (non vérifiées) : {}",
-        notes.iter().take(2).cloned().collect::<Vec<_>>().join(" · ")
+    raison(
+        lang_en,
+        format!(
+            "Notes du paquet (non vérifiées) : {}",
+            notes.iter().take(2).cloned().collect::<Vec<_>>().join(" · ")
+        ),
+        format!(
+            "Package notes (unverified): {}",
+            notes.iter().take(2).cloned().collect::<Vec<_>>().join(" · ")
+        ),
     )
 }
 
@@ -498,5 +538,72 @@ assert_eq!(
         for interdit in ["Stop-Process", "taskkill", "Invoke-WebRequest", "http"] {
             assert!(!HELPER_SCRIPT.contains(interdit), "relais avec {interdit}");
         }
+    }
+
+    #[test]
+    fn raisons_anglaises_et_francais_exact() {
+        let all = REQUIRED_PACKAGE_FILES;
+        let partial: Vec<&str> =
+            all.iter().copied().filter(|n| *n != "SHA256SUMS.txt").collect();
+        // Paquet incomplet : FR exact inchangé, EN dit la
+        // même chose autrement, pièce nommée dans les deux.
+        let fr = assess_package(&v("0.1.0"), "PandiaNeuf 0.2.0", &partial).unwrap_err();
+        assert_eq!(
+            fr,
+            "Paquet incomplet : SHA256SUMS.txt absent. Choisis le dossier d'un paquet Pandia complet. Rien modifié."
+        );
+        assert_eq!(
+            assess_package_lang(&v("0.1.0"), "PandiaNeuf 0.2.0", &partial, false)
+                .unwrap_err(),
+            fr
+        );
+        let en =
+            assess_package_lang(&v("0.1.0"), "PandiaNeuf 0.2.0", &partial, true)
+                .unwrap_err();
+        assert!(!en.is_empty() && en != fr && en.contains("SHA256SUMS.txt"), "{en}");
+        // VERSION illisible.
+        let fr = assess_package(&v("0.1.0"), "n'importe quoi", all).unwrap_err();
+        assert_eq!(
+            fr,
+            "VERSION.txt illisible : ce dossier n'est pas un paquet Pandia. Rien modifié."
+        );
+        let en = assess_package_lang(&v("0.1.0"), "n'importe quoi", all, true)
+            .unwrap_err();
+        assert!(!en.is_empty() && en != fr, "{en}");
+        // Pas plus récent : versions présentes dans les deux.
+        let fr = assess_package(&v("0.2.0"), "PandiaNeuf 0.2.0", all).unwrap_err();
+        assert_eq!(
+            fr,
+            "Paquet 0.2.0 pas plus récent que Pandia 0.2.0 : aucune mise à jour, aucun retour en arrière. Rien modifié."
+        );
+        let en = assess_package_lang(&v("0.2.0"), "PandiaNeuf 0.2.0", all, true)
+            .unwrap_err();
+        assert!(!en.is_empty() && en != fr && en.contains("0.2.0"), "{en}");
+        // Préversion en canal stable.
+        let fr =
+            assess_package(&v("0.1.0"), "PandiaNeuf 0.2.0-beta.1", all).unwrap_err();
+        assert_eq!(
+            fr,
+            "Paquet 0.2.0-beta.1 en préversion : refusé en canal stable. Rien modifié."
+        );
+        let en =
+            assess_package_lang(&v("0.1.0"), "PandiaNeuf 0.2.0-beta.1", all, true)
+                .unwrap_err();
+        assert!(!en.is_empty() && en != fr && en.contains("0.2.0-beta.1"), "{en}");
+        // Extrait de notes : habillage traduit, notes du
+        // paquet jamais traduites.
+        let notes = vec!["Nouveauté gardée telle quelle".to_string()];
+        assert_eq!(
+            release_notes_excerpt_lang(&notes, false),
+            "Notes du paquet (non vérifiées) : Nouveauté gardée telle quelle"
+        );
+        assert_eq!(
+            release_notes_excerpt_lang(&notes, true),
+            "Package notes (unverified): Nouveauté gardée telle quelle"
+        );
+        assert_eq!(
+            release_notes_excerpt_lang(&[], true),
+            "No notes provided for this package."
+        );
     }
 }

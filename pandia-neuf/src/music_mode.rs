@@ -1725,6 +1725,7 @@ mod tests {
         }
     }
 
+    #[test]
     fn manuel_carre_300_puis_retour_exact() {
         let mut music = MusicMode::new();
         let rect = square(music.toggle_manual(true, false, &ctx(FILM)));

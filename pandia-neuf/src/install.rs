@@ -1480,28 +1480,47 @@ pub fn mini_geometry(work: Rect, aspect: f32) -> Rect {
 /// Côté du carré musique adapté à l'écran Windows :
 /// référence IINA 300 pt, mais 300 px logiques sont trop
 /// petits sur un bureau 1080p (test écran Redouane 8,2/10).
-/// On garde donc au moins 300, on vise 20 % de la largeur
-/// utile (384 sur 1920), plafond 420, toujours dans la
-/// zone de travail marges comprises. Source unique de la
-/// taille : modèle musique, contraintes et interface la
-/// lisent, jamais un second 300 recopié.
+/// On vise 20 % de la largeur utile (384 sur 1920),
+/// plafond 420, plancher 300 tant que la zone réelle le
+/// permet. Petit écran logique : les marges cèdent d'abord
+/// (carré 300 dans une zone de 320), puis le carré rétrécit
+/// honnêtement à la plus petite dimension réelle de la
+/// zone — jamais un bureau 1920×1080 inventé ni un carré
+/// ancré hors écran. Zone invalide seule = repli 300.
+/// Source unique de la taille : modèle musique, contraintes
+/// et interface la lisent, jamais un second 300 recopié.
 pub fn music_size(work: Rect) -> f32 {
-    if !work.w.is_finite() || !work.h.is_finite() {
+    if !work.w.is_finite() || !work.h.is_finite() || work.w <= 0.0 || work.h <= 0.0 {
         return MINI_W;
     }
-    let room = (work.w - 32.0).min(work.h - 32.0);
-    if room <= 0.0 {
-        return MINI_W;
+    let desired = (work.w * 0.20).clamp(MINI_W, 420.0);
+    let room_with_margins = (work.w - 32.0).min(work.h - 32.0);
+    if room_with_margins >= MINI_W {
+        desired.min(room_with_margins).round()
+    } else {
+        desired.min(work.w.min(work.h)).round().min(work.w.min(work.h)).max(1.0_f32.min(work.w.min(work.h)))
     }
-    (work.w * 0.20).clamp(MINI_W, 420.0).min(room).round()
 }
 
-/// Mode musique : carré proportionnel à l'écran
-/// (pochette pleine fenêtre, contrôles superposés),
-/// bas à droite, au premier plan.
+/// Mode musique : carré proportionnel à l'écran, bas à
+/// droite avec marge 16 quand la place existe, sinon
+/// borné entièrement dans la zone réelle (marges réduites
+/// puis nulles sur le petit axe), au premier plan.
 pub fn music_geometry(work: Rect) -> Rect {
     let size = music_size(work);
-    anchored(work, size, size, Corner::BottomRight, 16.0)
+    if !work.w.is_finite() || !work.h.is_finite() || work.w <= 0.0 || work.h <= 0.0 {
+        return Rect { x: 0.0, y: 0.0, w: size, h: size };
+    }
+    let work_x = if work.x.is_finite() { work.x } else { 0.0 };
+    let work_y = if work.y.is_finite() { work.y } else { 0.0 };
+    Rect {
+        x: (work_x + work.w - size - 16.0)
+            .clamp(work_x, (work_x + work.w - size).max(work_x)),
+        y: (work_y + work.h - size - 16.0)
+            .clamp(work_y, (work_y + work.h - size).max(work_y)),
+        w: size,
+        h: size,
+    }
 }
 
 /// Picture-in-picture : coin choisi, marge 16, largeur ~28 %
@@ -2403,6 +2422,26 @@ mod tests {
         let low = Rect { x: 0.0, y: 0.0, w: 1920.0, h: 360.0 };
         assert_eq!(music_size(low), 328.0);
         assert_eq!(music_size(Rect { x: 0.0, y: 0.0, w: f32::NAN, h: 1040.0 }), 300.0);
+        // Petits écrans logiques : plancher 300 gardé en
+        // réduisant les marges, puis carré borné à la zone
+        // réelle, jamais ancré dans un bureau inventé.
+        let tight = Rect { x: 40.0, y: 20.0, w: 320.0, h: 320.0 };
+        assert_eq!(music_size(tight), 300.0);
+        assert_eq!(music_geometry(tight), Rect { x: 44.0, y: 24.0, w: 300.0, h: 300.0 });
+        let small = Rect { x: 100.0, y: 50.0, w: 280.0, h: 600.0 };
+        assert_eq!(music_size(small), 280.0);
+        assert_eq!(music_geometry(small), Rect { x: 100.0, y: 354.0, w: 280.0, h: 280.0 });
+        // Dimension fractionnaire (échelle DPI) : jamais
+        // arrondie au-dessus de la zone réelle.
+        let frac = Rect { x: 0.0, y: 0.0, w: 280.6, h: 600.0 };
+        assert!(music_size(frac) <= 280.6);
+        assert!(music_geometry(frac).x + music_geometry(frac).w <= 280.6);
+        let low_small = Rect { x: -200.0, y: 30.0, w: 1920.0, h: 260.0 };
+        assert_eq!(music_size(low_small), 260.0);
+        let r = music_geometry(low_small);
+        assert!(r.x >= low_small.x && r.y >= low_small.y);
+        assert!(r.x + r.w <= low_small.x + low_small.w);
+        assert!(r.y + r.h <= low_small.y + low_small.h);
     }
 
     #[test]

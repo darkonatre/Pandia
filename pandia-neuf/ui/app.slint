@@ -3404,7 +3404,7 @@ export component App inherits Window {
     in-out property <float> speed: 1.0;
     in-out property <bool> audio-only: false;
     // Mode musique façon IINA (music_mode.rs) : fenêtre
-    // carrée 300, pochette/panda centre, titre/artiste des
+    // carrée proportionnelle, pochette/panda centre, titre/artiste des
     // métadonnées, barre compacte. Distinct d'audio-only :
     // un MP3 en grande fenêtre garde la pochette sans le
     // carré, un film en musique masque l'image.
@@ -3732,13 +3732,13 @@ export component App inherits Window {
     property <length> osc-row-y: (root.compact-interface ? 10px : 14px) * root.k;
     // Rangée transport flottante 24 (boutons relevés),
     // dockée 30 et musique 28 inchangées.
-    property <length> osc-row-h: (root.music-mode ? 28px : root.osc-docked ? 30px : 24px) * root.k;
+    property <length> osc-row-h: (root.music-mode ? 28px : root.osc-docked-video ? 30px : 24px) * root.k;
     property <length> osc-dock-row-y: (root.compact-interface ? 4px : 7px) * root.k;
     property <length> osc-seek-y: root.osc-float-h - (root.compact-interface ? 18px : 21px) * root.k;
     property <length> osc-dock-seek-y: (root.compact-interface ? 11px : 14px) * root.k;
     // Zone basse musique + pilule OSD (même modèle pur) :
-    // compact −7 sur la zone (72 → 65, pochette révélée
-    // d'autant, progression déjà à osc-seek-y compact) et
+    // compact −8 sur la zone (96 → 88, pochette révélée
+    // d'autant) et
     // respiration OSD resserrée sans toucher à la taille
     // de texte choisie. Normal = historique inchangé.
     property <length> music-bottom-h: (root.compact-interface ? 88px : 96px) * root.k;
@@ -4005,6 +4005,11 @@ export component App inherits Window {
     // autre valeur retombe en flottante, jamais en barre
     // invisible aux zones actives.
     property <bool> osc-docked: root.osc-position == 1 || root.osc-position == 2;
+    // La musique a sa propre zone basse permanente : le
+    // réglage docké bas/haut ne s'applique qu'à la vidéo.
+    // Toutes les formules de géométrie ci-dessous lisent
+    // cette définition, jamais osc-docked avant music-mode.
+    property <bool> osc-docked-video: root.osc-docked && !root.music-mode;
     // Barre flottante déplaçable façon IINA (cahier §2 :
     // centre 0,5 / bas 0,1, drag + aimantation centre et
     // bord bas par défaut 5 pt) : fractions persistées
@@ -4026,14 +4031,14 @@ export component App inherits Window {
     property <bool> volume-dragging: false;
     // Drag volume en cours (même immobile, bouton tenu) :
     // la barre reste éveillée jusqu'au relâchement.
-    // En musique la zone basse 72/65 est permanente (titre au
+    // En musique la zone basse 96/88 est permanente (titre au
     // repos) : seuls les contrôles dedans suivent le survol.
     property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging || root.osc-dragging || root.music-mode;
     // Largeur réelle de la barre (dockée resserrée sidebar
     // ouverte, cahier §5) : source unique pour la barre et
     // les seuils compacts ci-dessous. Mêmes seuils côté
     // Rust (seek_preview.rs) pour la bulle seek.
-    property <length> osc-w: root.music-mode ? root.width : root.osc-docked ? root.video-zone-w : max(0px, min(460px * root.k, root.video-zone-w - 32px));
+    property <length> osc-w: root.music-mode ? root.width : root.osc-docked-video ? root.video-zone-w : max(0px, min(460px * root.k, root.video-zone-w - 32px));
     // Position flottante bornée, source unique pour la
     // barre, la bulle seek, le bloc titre audio et
     // l'overlay masquée : barre entière dans la zone vidéo
@@ -4056,14 +4061,14 @@ export component App inherits Window {
     // 700/560 × k à quatre outils, plus tôt quand des
     // outils sont masqués ; aucun outil = rangée absente
     // à toute largeur, musique inchangée.
-    property <bool> osc-volume-shown: root.music-mode ? root.music-volume-open : (!root.osc-docked || root.osc-w >= 596px * root.k + root.osc-tools-cluster-w);
-    property <bool> osc-tools-shown: root.osc-tool-count > 0 && !root.music-mode && (!root.osc-docked || root.osc-w >= (464px + 24px * root.osc-tool-count) * root.k);
+    property <bool> osc-volume-shown: root.music-mode ? root.music-volume-open : (!root.osc-docked-video || root.osc-w >= 596px * root.k + root.osc-tools-cluster-w);
+    property <bool> osc-tools-shown: root.osc-tool-count > 0 && !root.music-mode && (!root.osc-docked-video || root.osc-w >= (464px + 24px * root.osc-tool-count) * root.k);
     // Encore plus étroite (petite fenêtre + sidebar) : les
     // étiquettes temps/durée se retirent aussi, sinon la
     // durée recouvre le temps sous 244 × k et la piste
     // tombe à zéro sous 260 × k. Sans elles, la piste va
     // de 140 × k au bord droit moins la marge.
-    property <bool> osc-labels-shown: !root.osc-docked || root.osc-w >= 360px * root.k;
+    property <bool> osc-labels-shown: !root.osc-docked-video || root.osc-w >= 360px * root.k;
     in-out property <bool> hide-cursor: true;
     in-out property <bool> lang-en: false;
     // Aperçu de seek façon IINA : heure + chapitre au survol.
@@ -5187,17 +5192,17 @@ export component App inherits Window {
             opacity: root.music-cover && !root.music-cover-hidden ? 0 : 1;
             animate opacity { duration: root.fade-dur; easing: ease-in-out; }
             source: @image-url("../../rust/assets/panda_transparent.png");
-            width: root.music-mode ? 148px : min(360px, parent.width * 0.42, parent.height * 0.5);
+            width: root.music-mode ? 148px * root.k : min(360px, parent.width * 0.42, parent.height * 0.5);
             height: self.width;
             x: (parent.width - self.width) / 2;
             // Musique : panda centré dans la zone pochette,
-            // au-dessus de la zone basse 72/65 (cahier §8).
+            // au-dessus de la zone basse 96/88 (cahier §8).
             y: root.music-mode ? ((root.music-expanded ? 300px * root.k : parent.height) - root.music-bottom-h - self.height) / 2
                 : (parent.height - self.height) / 2 - 40px * root.k;
             image-fit: contain;
         }
         Rectangle {
-            // En musique le titre vit dans la zone basse 72/65,
+            // En musique le titre vit dans la zone basse 96/88,
             // pas dans ce bloc (grande fenêtre audio seule).
             visible: !root.music-mode;
             x: 16px;
@@ -5560,10 +5565,10 @@ export component App inherits Window {
         accessible-role: groupbox;
         accessible-label: root.lang-en ? "Playback controls" : "Contrôles de lecture";
         width: root.osc-w;
-        // Musique : zone basse 72/65 pleine largeur collée au
+        // Musique : zone basse 96/88 pleine largeur collée au
         // bas, pochette/panda au-dessus (cahier §8).
-        height: root.music-mode ? root.music-bottom-h : root.osc-docked ? root.osc-dock-h : root.osc-float-h;
-        x: root.music-mode ? 0px : root.osc-docked ? root.video-zone-x : root.osc-float-x;
+        height: root.music-mode ? root.music-bottom-h : root.osc-docked-video ? root.osc-dock-h : root.osc-float-h;
+        x: root.music-mode ? 0px : root.osc-docked-video ? root.video-zone-x : root.osc-float-x;
         y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : root.osc-float-y;
         border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;
         background: root.music-mode || root.osc-docked ? Palette.surface-a95
@@ -5645,10 +5650,10 @@ export component App inherits Window {
             // Flottante : position historique exacte (les
             // respirations flexibles centraient sur 108, pas
             // sur 120, volume 108 contre outils 96).
-            x: root.osc-docked ? 12px * root.k
-                : root.music-mode ? (parent.width - 120px * root.k) / 2
+            x: root.music-mode ? (parent.width - 120px * root.k) / 2
+                : root.osc-docked-video ? 12px * root.k
                 : (parent.width - 108px * root.k) / 2;
-            y: root.music-mode ? (root.compact-interface ? 32px : 38px) * root.k : root.osc-docked ? root.osc-dock-row-y : root.osc-row-y;
+            y: root.music-mode ? (root.compact-interface ? 32px : 38px) * root.k : root.osc-docked-video ? root.osc-dock-row-y : root.osc-row-y;
             width: 120px * root.k;
             height: root.osc-row-h;
             opacity: root.music-controls-shown ? 1 : 0;
@@ -5731,11 +5736,11 @@ export component App inherits Window {
             }
         }
 
-        // Zone basse musique au repos : titre gras 13 et
-        // artiste-album 11 secondaire, remplacés au survol
-        // par les contrôles (fondu 200 ms, cahier §8/§11).
+        // Zone basse musique permanente : titre gras 13 et
+        // artiste-album 11 secondaire au-dessus des contrôles
+        // et de la progression, jamais remplacés au survol.
         // Aucune TouchArea : le survol traverse vers le fond
-        // de la barre, qui réveille les contrôles.
+        // de la barre.
         Rectangle {
             visible: root.music-mode;
             clip: true;
@@ -5748,12 +5753,18 @@ export component App inherits Window {
                 accessible-role: none;
                 // Tient dans la zone : centré. Trop long :
                 // défile lentement d'un bord à l'autre
-                // (aller-retour 6 s), jamais coupé en silence.
+                // (aller-retour 6 s) ; animations coupées,
+                // élidé avec ellipse, jamais coupé net.
                 x: self.preferred-width <= parent.width
                     ? (parent.width - self.preferred-width) / 2
-                    : -(self.preferred-width - parent.width)
-                        * (root.animations-enabled ? root.music-marquee : 0);
-                width: self.preferred-width;
+                    : root.animations-enabled
+                        ? -(self.preferred-width - parent.width)
+                            * root.music-marquee
+                        : 0px;
+                width: root.animations-enabled
+                    ? self.preferred-width : parent.width;
+                overflow: root.animations-enabled ? clip : elide;
+                horizontal-alignment: center;
                 height: parent.height;
                 text: root.music-title != "" ? root.music-title : root.media-title;
                 font-size: 13px * root.k; font-weight: 700; color: Palette.text;
@@ -5924,12 +5935,12 @@ export component App inherits Window {
         Text {
             accessible-role: none;
             visible: root.osc-labels-shown;
-            x: root.osc-docked ? 140px * root.k : 8px * root.k;
-            y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
+            x: root.osc-docked-video ? 140px * root.k : 8px * root.k;
+            y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked-video ? root.osc-dock-seek-y : root.osc-seek-y;
             // Musique §8 : temps 9 mono, réserve 32 (la piste
             // récupère la différence) ; ailleurs 46 (§2).
             width: root.music-mode ? 32px * root.k : 46px * root.k;
-            height: root.osc-docked ? 16px * root.k : 13px * root.k;
+            height: root.osc-docked-video ? 16px * root.k : 13px * root.k;
             opacity: root.osc-labels-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             text: root.pos-label;
@@ -5947,10 +5958,10 @@ export component App inherits Window {
             // sans volume ni outils, 152 sans étiquettes) ;
             // mêmes constantes côté Rust pour la bulle
             // seek. Jamais négative.
-            x: root.osc-docked ? (root.osc-labels-shown ? 194px : 140px) * root.k : root.music-mode ? 44px * root.k : 58px * root.k;
-            y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
-            width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : root.music-mode ? parent.width - 88px * root.k : parent.width - 116px * root.k;
-            height: root.osc-docked ? 16px * root.k : 13px * root.k;
+            x: root.music-mode ? 44px * root.k : root.osc-docked-video ? (root.osc-labels-shown ? 194px : 140px) * root.k : 58px * root.k;
+            y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked-video ? root.osc-dock-seek-y : root.osc-seek-y;
+            width: root.music-mode ? max(0px, parent.width - 88px * root.k) : root.osc-docked-video ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - 116px * root.k;
+            height: root.osc-docked-video ? 16px * root.k : 13px * root.k;
             Rectangle {
                 y: (parent.height - 3px * root.k) / 2;
                 width: parent.width;
@@ -6084,10 +6095,10 @@ export component App inherits Window {
         // aucun clic volé à la vidéo (leçon overlay).
         Rectangle {
             visible: root.osc-labels-shown;
-            x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : root.music-mode ? parent.width - 40px * root.k : parent.width - 54px * root.k;
-            y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
+            x: root.music-mode ? parent.width - 40px * root.k : root.osc-docked-video ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - 54px * root.k;
+            y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked-video ? root.osc-dock-seek-y : root.osc-seek-y;
             width: root.music-mode ? 32px * root.k : 46px * root.k;
-            height: root.osc-docked ? 16px * root.k : 13px * root.k;
+            height: root.osc-docked-video ? 16px * root.k : 13px * root.k;
             opacity: root.osc-labels-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             Text {
@@ -6122,8 +6133,8 @@ export component App inherits Window {
         // aucun doublon : seule la géométrie change.
         Rectangle {
             visible: root.osc-volume-shown;
-            x: root.music-mode ? 8px * root.k : root.osc-docked ? parent.width - 120px * root.k - root.osc-tools-cluster-w : 12px * root.k;
-            y: root.music-mode ? -44px * root.k : root.osc-docked ? root.osc-dock-row-y : root.osc-row-y;
+            x: root.music-mode ? 8px * root.k : root.osc-docked-video ? parent.width - 120px * root.k - root.osc-tools-cluster-w : 12px * root.k;
+            y: root.music-mode ? -44px * root.k : root.osc-docked-video ? root.osc-dock-row-y : root.osc-row-y;
             width: root.music-mode ? 184px * root.k : 108px * root.k;
             height: root.music-mode ? 36px * root.k : root.osc-row-h;
             border-radius: root.music-mode ? 18px * root.k : 0px;
@@ -6280,7 +6291,7 @@ export component App inherits Window {
         HorizontalLayout {
             visible: root.osc-tools-shown;
             x: parent.width - (12px + 24px * root.osc-tool-count) * root.k;
-            y: root.osc-docked ? root.osc-dock-row-y : root.osc-row-y;
+            y: root.osc-docked-video ? root.osc-dock-row-y : root.osc-row-y;
             width: 24px * root.osc-tool-count * root.k;
             height: root.osc-row-h;
             opacity: root.osc-tools-shown ? 1 : 0;

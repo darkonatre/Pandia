@@ -10139,15 +10139,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         always_on_top_timer.get(), &aspect_lock_timer);
                 }
             }
-            // Pochette/film dans le carré du haut quand la
-            // liste est dépliée : marge basse libmpv égale à
-            // la part playlist affichée de la fenêtre
-            // (hauteur tirée et aperçu compris, au-delà de
-            // l'ancien plafond moitié), remise à zéro dès le
-            // repli ou la sortie musique. Écriture au
-            // changement seulement, aucun emprunt vivant.
+            // Pochette/film au-dessus de la zone basse
+            // musique permanente : marge basse libmpv égale
+            // à la zone 96/88 × k, plus la playlist affichée
+            // quand elle est dépliée (hauteur tirée et aperçu
+            // compris), remise à zéro en mini ou à la sortie
+            // musique. Écriture au changement seulement.
             {
-                let desired = music_timer.borrow().playlist_margin_ratio() as f64;
+                let desired = music_timer.borrow()
+                    .bottom_margin_ratio(app.get_compact_interface()) as f64;
                 if (desired - music_margin_applied).abs() > 0.001 {
                     if let Some(m) = player_timer.borrow().as_ref() {
                         m.set_double("video-margin-ratio-bottom", desired);
@@ -11814,7 +11814,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &app, window_w, app.get_k());
                     let (zone_x, zone_w) =
                         (geometry.video_x, geometry.video_w);
-                    let (bubble_x, bubble_w) =
+                    // Musique : la bulle vise la piste de la
+                    // zone basse permanente, quel que soit le
+                    // réglage OSC docké de la vidéo.
+                    let (bubble_x, bubble_w) = if app.get_music_mode() {
+                        pandia_neuf::seek_preview::bubble_geometry_music(
+                            window_w,
+                            app.get_k(),
+                            p.fraction,
+                            bubble_width_pt,
+                        )
+                    } else {
                         pandia_neuf::seek_preview::bubble_geometry_osc_width(
                             zone_x,
                             zone_w,
@@ -11835,7 +11845,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 fullscreen: app.get_osc_tool_fullscreen(),
                             },
                             bubble_width_pt,
-                        );
+                        )
+                    };
                     // Anti-flood : micro-mouvements sans changement
                     // visible ne réécrivent pas les propriétés UI.
                     // Le libellé heure change chaque seconde, donc
@@ -23242,7 +23253,7 @@ mod tests {
             ".cancel_playlist_drag(&ctx)",
             "interface.music_playlist_height",
             "close_all_panels(&app);",
-            "playlist_margin_ratio()",
+            "bottom_margin_ratio(app.get_compact_interface())",
             // Fenêtre musique animée : glissement 240 ms,
             // contraintes différées, poll suspendu pendant.
             "fn start_window_animation(",

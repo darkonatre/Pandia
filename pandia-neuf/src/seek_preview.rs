@@ -44,6 +44,12 @@ pub fn thumb_bubble_width_pt(thumb_w_pt: f32) -> f32 {
 pub const OSC_WIDTH_PT: f32 = 460.0;
 pub const TRACK_OFFSET_PT: f32 = 58.0;
 pub const TRACK_INSET_PT: f32 = 116.0;
+/// Piste de la zone basse musique permanente : temps 32
+/// + marges/écarts, décalage 44 × k, retrait total 88 × k
+/// (mêmes formules que `ui/app.slint`), quel que soit le
+/// réglage OSC docké de la vidéo.
+pub const MUSIC_TRACK_OFFSET_PT: f32 = 44.0;
+pub const MUSIC_TRACK_INSET_PT: f32 = 88.0;
 
 /// Position et largeur de la bulle, centrée sur le curseur
 /// et bornée dans la zone OSC (`window_w` = largeur de
@@ -146,6 +152,38 @@ pub fn bubble_geometry_osc_width(
     let max_x = (window_w - bubble_w - BUBBLE_EDGE_MARGIN).max(BUBBLE_EDGE_MARGIN);
     let x = (center - bubble_w / 2.0).clamp(BUBBLE_EDGE_MARGIN, max_x);
     (area_x + x, bubble_w)
+}
+
+/// Bulle en mode musique : centrée sur la piste de la
+/// zone basse permanente (44 × k, largeur − 88 × k),
+/// bornée dans le carré. Le réglage OSC docké bas/haut
+/// de la vidéo n'y change rien.
+pub fn bubble_geometry_music(
+    window_w: f32,
+    k: f32,
+    fraction: f32,
+    bubble_width_pt: f32,
+) -> (f32, f32) {
+    let window_w = if window_w.is_finite() { window_w.max(0.0) } else { 0.0 };
+    let k = if k.is_finite() && k > 0.0 { k } else { 1.0 };
+    let fraction = if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let bubble_width_pt = if bubble_width_pt.is_finite() && bubble_width_pt > 0.0 {
+        bubble_width_pt
+    } else {
+        BUBBLE_WIDTH_PT
+    };
+    let track_x = MUSIC_TRACK_OFFSET_PT * k;
+    let track_w = (window_w - MUSIC_TRACK_INSET_PT * k).max(0.0);
+    let bubble_w = (bubble_width_pt * k)
+        .min((window_w - 2.0 * BUBBLE_EDGE_MARGIN).max(0.0));
+    let center = track_x + fraction * track_w;
+    let max_x = (window_w - bubble_w - BUBBLE_EDGE_MARGIN).max(BUBBLE_EDGE_MARGIN);
+    let x = (center - bubble_w / 2.0).clamp(BUBBLE_EDGE_MARGIN, max_x);
+    (x, bubble_w)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -401,6 +439,27 @@ mod tests {
         assert_eq!(
             bubble_geometry_osc(0.0, 1920.0, 1.0, 0.5, false, 0.5, aucun),
             bubble_geometry(1920.0, 1.0, 0.5, false));
+    }
+
+    #[test]
+    fn bulle_musique_suit_piste_zone_basse() {
+        // Carré 384, k = 1,28 : piste 44k..384−44k,
+        // centre de bulle au centre du carré à 0,5, bornée
+        // aux extrêmes, jamais la piste dockée 140k/194k.
+        let (x, w) = bubble_geometry_music(384.0, 1.28, 0.5, BUBBLE_WIDTH_PT);
+        assert!(((x + w / 2.0) - 192.0).abs() < 0.01);
+        for fraction in [0.0, 1.0] {
+            let (x, w) = bubble_geometry_music(384.0, 1.28, fraction, BUBBLE_WIDTH_PT);
+            assert!(x >= BUBBLE_EDGE_MARGIN);
+            assert!(x + w <= 384.0 - BUBBLE_EDGE_MARGIN + 0.01);
+        }
+        // Petit carré proportionnel : aucune largeur négative.
+        let (x, w) = bubble_geometry_music(280.0, 280.0 / 300.0, 0.5, BUBBLE_WIDTH_PT);
+        assert!(w >= 0.0 && x >= BUBBLE_EDGE_MARGIN);
+        assert!(x + w <= 280.0 - BUBBLE_EDGE_MARGIN + 0.01);
+        // Largeur absurde : bornes jamais inversées, aucun panic.
+        let (x, w) = bubble_geometry_music(20.0, 20.0 / 300.0, 0.5, BUBBLE_WIDTH_PT);
+        assert_eq!((x, w), (BUBBLE_EDGE_MARGIN, 4.0));
     }
 
     #[test]

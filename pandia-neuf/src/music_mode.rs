@@ -1,5 +1,5 @@
 //! Mode musique façon IINA (Vidéo > Mode musique) et ses
-//! interactions mini/PiP : fenêtre carrée de 300, pochette ou
+//! interactions mini/PiP : fenêtre carrée proportionnelle, pochette ou
 //! panda au centre, titre/artiste des métadonnées, barre
 //! compacte côté interface, retour exact à la taille et à la
 //! position d'avant.
@@ -97,17 +97,18 @@ pub fn mini_height(aspect: Option<f32>) -> f32 {
 /// mini film à 300. Sans rapport connu, hauteur
 /// proportionnelle au plancher 300×200.
 pub fn mini_height_for(width: f32, aspect: Option<f32>) -> f32 {
-    let width = if width.is_finite() && width >= MUSIC_SIZE { width } else { MUSIC_SIZE };
+    let width = if width.is_finite() && width > 0.0 { width } else { MUSIC_SIZE };
+    let scale = width / MUSIC_SIZE;
     match aspect {
         Some(a) if a.is_finite() && a > 0.0 => {
-            (width / a).round().clamp(MINI_MIN_H, MINI_MAX_H * width / MUSIC_SIZE)
+            (width / a).round().clamp(MINI_MIN_H * scale, MINI_MAX_H * scale)
         }
-        _ => (MINI_H * width / MUSIC_SIZE).round(),
+        _ => (MINI_H * scale).round().max(1.0),
     }
 }
 /// Hauteur par défaut de la playlist dépliée sous la zone
 /// basse musique (cahier §8 : bascule playlist, hauteur
-/// par défaut 300). La fenêtre passe de 300×300 à 300×600,
+/// par défaut 300). La fenêtre passe du carré au carré + liste,
 /// pochette et zone basse gardent le carré du haut, la
 /// liste prend le bas — plus de sidebar par-dessus le
 /// carré. La hauteur se tire ensuite par le bord bas
@@ -121,7 +122,7 @@ pub const MUSIC_PLAYLIST_H: f32 = 300.0;
 /// d'une hauteur préférée ou réglée.
 pub const MUSIC_PLAYLIST_MIN_H: f32 = 200.0;
 /// Plafond absolu d'une hauteur préférée : le vrai plafond
-/// d'affichage reste la zone de travail (carré 300 +
+/// d'affichage reste la zone de travail (carré +
 /// playlist ≤ hauteur utile), ce plafond-ci borne seulement
 /// la valeur persistée, comme la sidebar 300–500.
 pub const MUSIC_PLAYLIST_MAX_H: f32 = 2000.0;
@@ -131,9 +132,6 @@ pub const MUSIC_PLAYLIST_MAX_H: f32 = 2000.0;
 /// barre du bas et pied se recouvriraient. Au relâchement,
 /// sous 200 = repli, jamais une hauteur persistée < 200.
 pub const MUSIC_PLAYLIST_PREVIEW_MIN_H: f32 = 160.0;
-/// Hauteur totale fenêtre musique playlist dépliée au
-/// défaut (300 + 300).
-pub const MUSIC_EXPANDED_H: f32 = MUSIC_SIZE + MUSIC_PLAYLIST_H;
 /// Durée du glissement de fenêtre musique/mini : 240 ms,
 /// la durée relevée au cahier pour le glissement sidebar
 /// IINA (la durée système macOS du cadre de fenêtre n'est
@@ -209,7 +207,7 @@ pub const WINDOW_ANIM_MANUAL_TOLERANCE: f32 = 2.0;
 /// taille exacte de la présentation, mais là où la main
 /// l'a mise, au lieu d'être ramenée à l'arrivée prévue.
 /// La taille relue ne compte pas : un bord tiré pendant le
-/// trajet ne change pas la taille d'arrivée (carré 300,
+/// trajet ne change pas la taille d'arrivée (carré,
 /// dépliée, mini, retour exact), seule la position suit.
 /// `None` = rien à re-cibler (arrondi seul, ou position
 /// relue aberrante : on ne déplace jamais sur une lecture
@@ -255,14 +253,11 @@ pub fn playlist_height(requested: f32) -> f32 {
 }
 
 /// Hauteur de playlist réellement affichée pour une
-/// préférence et une zone de travail : la préférence,
-/// bornée par la place sous le carré. Écran bas : la liste
-/// prend ce qui reste (même sous 200, état déplié gardé),
-/// la préférence n'est jamais écrasée par l'affichage.
-pub fn displayed_playlist_height(preferred: f32, work_h: f32) -> f32 {
-    displayed_playlist_height_for(MUSIC_SIZE, preferred, work_h)
-}
-
+/// préférence, un côté de carré réel et une zone de
+/// travail : la préférence, bornée par la place sous le
+/// carré. Écran bas : la liste prend ce qui reste (même
+/// sous 200, état déplié gardé), la préférence n'est
+/// jamais écrasée par l'affichage.
 fn displayed_playlist_height_for(size: f32, preferred: f32, work_h: f32) -> f32 {
     let preferred = playlist_height(preferred);
     if work_h.is_finite() && work_h > size {
@@ -303,13 +298,14 @@ impl WindowRect {
     }
 
     /// Valeurs venues du système assainies : non finies ou
-    /// taille absurde = repli fenêtre film par défaut à
-    /// l'origine, jamais un rectangle qui enverrait la
-    /// fenêtre hors écran ou à taille nulle.
+    /// taille nulle/négative = repli fenêtre film par
+    /// défaut à l'origine. Une petite taille réelle (carré
+    /// musique d'un petit écran logique) est conservée,
+    /// jamais gonflée en fenêtre film.
     pub fn sanitized(self) -> Self {
         let coord = |v: f32| if v.is_finite() { v.clamp(-16_384.0, 16_384.0) } else { 0.0 };
         let size = |v: f32, fallback: f32| {
-            if v.is_finite() && v >= 80.0 {
+            if v.is_finite() && v > 0.0 {
                 v.min(16_384.0)
             } else {
                 fallback
@@ -339,14 +335,16 @@ impl WindowRect {
     }
 }
 
-/// Zone de travail assainie (écran sans barre des tâches) ;
-/// invalide = repli 1920×1080 à l'origine, borné ensuite par
-/// la géométrie d'ancrage.
+/// Zone de travail assainie (écran sans barre des tâches) :
+/// une petite zone réelle (< 300 sur un axe) est conservée
+/// telle quelle et le carré s'y borne ; seule une zone
+/// invalide (non finie, nulle ou négative) retombe sur
+/// 1920×1080 à l'origine.
 fn sanitize_work(work: WindowRect) -> WorkRect {
-    let w = if work.w.is_finite() && work.w >= MUSIC_SIZE { work.w } else { 1920.0 };
-    let h = if work.h.is_finite() && work.h >= MUSIC_SIZE { work.h } else { 1080.0 };
-    let x = if work.x.is_finite() { work.x } else { 0.0 };
-    let y = if work.y.is_finite() { work.y } else { 0.0 };
+    let w = if work.w.is_finite() && work.w > 0.0 { work.w.min(16_384.0) } else { 1920.0 };
+    let h = if work.h.is_finite() && work.h > 0.0 { work.h.min(16_384.0) } else { 1080.0 };
+    let x = if work.x.is_finite() { work.x.clamp(-16_384.0, 16_384.0) } else { 0.0 };
+    let y = if work.y.is_finite() { work.y.clamp(-16_384.0, 16_384.0) } else { 0.0 };
     WorkRect { x, y, w, h }
 }
 
@@ -357,13 +355,9 @@ fn music_rect(work: WindowRect) -> WindowRect {
     WindowRect::new(r.x, r.y, r.w, r.h).sanitized()
 }
 
-/// Hauteur totale dépliée pour une hauteur préférée,
-/// bornée par la zone de travail : carré + liste affichée,
-/// jamais moins que le carré, jamais hors écran.
-pub fn expanded_height(work_h: f32, preferred: f32) -> f32 {
-    MUSIC_SIZE + displayed_playlist_height(preferred, work_h)
-}
-
+/// Hauteur totale dépliée pour un côté de carré réel et
+/// une hauteur préférée, bornée par la zone de travail :
+/// carré + liste affichée, jamais moins que le carré.
 fn expanded_height_for(size: f32, work_h: f32, preferred: f32) -> f32 {
     size + displayed_playlist_height_for(size, preferred, work_h)
 }
@@ -515,12 +509,12 @@ struct SavedWindow {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WindowAction {
     None,
-    /// Poser le carré musique 300×300 à ce rectangle.
+    /// Poser le carré musique à ce rectangle.
     MusicSquare(WindowRect),
-    /// Poser la fenêtre musique dépliée (carré 300 + liste
+    /// Poser la fenêtre musique dépliée (carré + liste
     /// à la hauteur affichée sous le carré, cahier §8).
     MusicPlaylist(WindowRect),
-    /// Poser le mini 300 de large à ce rectangle (hauteur
+    /// Poser le mini à ce rectangle (hauteur
     /// selon le rapport vidéo, 200 sans rapport connu).
     Mini(WindowRect),
     /// Restaurer exactement ce rectangle, puis re-maximiser
@@ -760,14 +754,29 @@ impl MusicMode {
         }
     }
 
-    /// Part basse de la fenêtre à réserver à la liste pour
-    /// libmpv (`video-margin-ratio-bottom`) : la pochette
-    /// reste dans le carré du haut quelle que soit la
-    /// hauteur tirée. 0 hors dépliée.
-    pub fn playlist_margin_ratio(&self) -> f32 {
-        if self.active && !self.mini && self.playlist_expanded {
-            let total = self.size + self.playlist_shown_h.max(0.0);
-            (self.playlist_shown_h.max(0.0) / total).clamp(0.0, 0.95)
+    /// Part basse de la fenêtre à réserver pour libmpv
+    /// (`video-margin-ratio-bottom`) : la pochette (ou le
+    /// film en musique manuelle) tient au-dessus de la zone
+    /// basse permanente 96/88 × k, playlist dépliée comprise
+    /// quand elle est ouverte. Hors musique, mini suspendu
+    /// ou entrée différée : 0, l'image reprend toute la
+    /// fenêtre. k = côté réel / 300, donc la part de la zone
+    /// basse dans le carré vaut 96/300 (88/300 en compact)
+    /// à toute taille d'écran.
+    pub fn bottom_margin_ratio(&self, compact: bool) -> f32 {
+        if self.active && !self.mini && !self.pending {
+            let bottom = (if compact { 88.0 } else { 96.0 }) * self.size / MUSIC_SIZE;
+            let shown = if self.playlist_expanded {
+                self.playlist_shown_h.max(0.0)
+            } else {
+                0.0
+            };
+            let total = self.size + shown;
+            // bottom < côté (96/300) donc le ratio reste
+            // strictement sous 1 sans plafond arbitraire qui
+            // laisserait la pochette sous la zone basse sur
+            // une playlist très haute d'un petit carré.
+            ((shown + bottom) / total).clamp(0.0, 0.999)
         } else {
             0.0
         }
@@ -788,7 +797,7 @@ impl MusicMode {
 
     /// Contraintes fenêtre courantes (redimensionnable,
     /// minimums) depuis la spécification pure d'`install.rs`.
-    /// Carré musique posé : non redimensionnable, 300×300
+    /// Carré musique posé : non redimensionnable, côté réel
     /// minimum. Différé (plein écran/maximisé en sortie) :
     /// contraintes normales le temps de la capture, sinon le
     /// système refuserait la restauration.
@@ -1713,12 +1722,44 @@ mod tests {
         assert_eq!(music.window_spec().min_w, 384.0);
         let open = expanded(music.sync_playlist(true, &ctx1920));
         assert_eq!((open.w, open.h), (384.0, 684.0));
-        assert!((music.playlist_margin_ratio() - 300.0 / 684.0).abs() < 0.001);
+        // Marge basse = playlist 300 + zone basse 96 × 1,28.
+        assert!((music.bottom_margin_ratio(false) - 422.88 / 684.0).abs() < 0.001);
         let mini = music.toggle_mini(&ctx1920);
         assert_eq!(
             mini.action,
             WindowAction::Mini(WindowRect::new(open.x, open.y, 384.0, 256.0))
         );
+    }
+
+    #[test]
+    fn petit_ecran_logique_carre_borne_zone_reelle() {
+        // Zone réelle plus petite que 300 sur un axe : aucun
+        // bureau inventé, carré et contraintes bornés dedans,
+        // mini suspendu proportionnel, retour exact gardé.
+        let mut small = ctx(WindowRect::new(0.0, 0.0, 280.0, 600.0));
+        small.work = WindowRect::new(100.0, 50.0, 280.0, 600.0);
+        let mut music = MusicMode::new();
+        let rect = square(music.on_media(true, false, &small));
+        assert_eq!(rect, WindowRect::new(100.0, 354.0, 280.0, 280.0));
+        assert_eq!(music.size(), 280.0);
+        assert_eq!(music.window_spec().min_w, 280.0);
+        assert!((music.bottom_margin_ratio(false) - 96.0 / 300.0).abs() < 0.001);
+        let mini = music.toggle_mini(&ctx(rect));
+        assert_eq!(
+            mini.action,
+            WindowAction::Mini(WindowRect::new(100.0, 354.0, 280.0, 187.0))
+        );
+        assert_eq!(music.bottom_margin_ratio(false), 0.0);
+        let back = music.toggle_mini(&ctx(WindowRect::new(100.0, 354.0, 280.0, 187.0)));
+        assert_eq!(back.action, WindowAction::MusicSquare(rect));
+        // Zone basse réelle : même borne sur la hauteur.
+        let mut low = ctx(FILM);
+        low.work = WindowRect::new(-200.0, 30.0, 1920.0, 260.0);
+        let mut music = MusicMode::new();
+        let rect = square(music.on_media(true, false, &low));
+        assert_eq!((rect.w, rect.h), (260.0, 260.0));
+        assert!(rect.x >= -200.0 && rect.y >= 30.0);
+        assert!(rect.x + rect.w <= 1720.0 && rect.y + rect.h <= 290.0);
     }
 
     #[test]
@@ -2149,11 +2190,11 @@ mod tests {
         // Écran bas : hauteur bornée à la zone, jamais hors écran.
         assert_eq!(open.h, 520.0);
         assert!(open.y >= 0.0 && open.y + open.h <= 520.0);
-        assert_eq!(expanded_height(1040.0, 300.0), 600.0);
-        assert_eq!(expanded_height(520.0, 300.0), 520.0);
-        assert_eq!(expanded_height(f32::NAN, 300.0), 600.0);
-        assert_eq!(expanded_height(1040.0, 450.0), 750.0);
-        assert_eq!(expanded_height(1040.0, 5000.0), 1040.0);
+        assert_eq!(expanded_height_for(384.0, 1040.0, 300.0), 684.0);
+        assert_eq!(expanded_height_for(384.0, 520.0, 300.0), 520.0);
+        assert_eq!(expanded_height_for(384.0, f32::NAN, 300.0), 684.0);
+        assert_eq!(expanded_height_for(384.0, 1040.0, 450.0), 834.0);
+        assert_eq!(expanded_height_for(384.0, 1040.0, 5000.0), 1040.0);
     }
 
     /// Musique dépliée au défaut, ancrée bas-droite :
@@ -2172,9 +2213,9 @@ mod tests {
         assert_eq!(playlist_height(5000.0), 2000.0);
         assert_eq!(playlist_height(f32::NAN), 300.0);
         assert_eq!(playlist_height(f32::INFINITY), 300.0);
-        assert_eq!(displayed_playlist_height(450.0, 1040.0), 450.0);
-        assert_eq!(displayed_playlist_height(450.0, 520.0), 220.0);
-        assert_eq!(displayed_playlist_height(450.0, f32::NAN), 450.0);
+        assert_eq!(displayed_playlist_height_for(384.0, 450.0, 1040.0), 450.0);
+        assert_eq!(displayed_playlist_height_for(384.0, 450.0, 520.0), 136.0);
+        assert_eq!(displayed_playlist_height_for(384.0, 450.0, f32::NAN), 450.0);
     }
 
     #[test]
@@ -2374,21 +2415,24 @@ mod tests {
         assert_eq!(end.persist, None);
         assert_eq!(music.playlist_height(), 450.0);
         // Marge vidéo basse suit l'affiché, pas la préférence.
-        assert!((music.playlist_margin_ratio() - 200.0 / 500.0).abs() < 0.001);
+        assert!((music.bottom_margin_ratio(false) - 296.0 / 500.0).abs() < 0.001);
     }
 
     #[test]
     fn marge_video_basse_suit_hauteur_affichee() {
         let (mut music, open) = expanded_music();
-        assert!((music.playlist_margin_ratio() - 0.5).abs() < 0.001);
+        assert!((music.bottom_margin_ratio(false) - 396.0 / 600.0).abs() < 0.001);
         let set = music.set_playlist_height(740.0, &ctx(open));
         expanded(set.transition);
-        // 740/1040 : au-delà de l'ancien plafond 0,5, la
-        // pochette reste dans le carré du haut.
-        assert!((music.playlist_margin_ratio() - 740.0 / 1040.0).abs() < 0.001);
+        // (740 + 96)/1040 : au-delà de l'ancien plafond
+        // 0,5, la pochette reste au-dessus de la zone basse.
+        assert!((music.bottom_margin_ratio(false) - 836.0 / 1040.0).abs() < 0.001);
         let rect = WindowRect::new(open.x, 0.0, 300.0, 1040.0);
         square(music.sync_playlist(false, &ctx(rect)));
-        assert_eq!(music.playlist_margin_ratio(), 0.0);
+        // Repliée : la zone basse permanente reste réservée,
+        // la pochette n'est plus masquée par les contrôles.
+        assert!((music.bottom_margin_ratio(false) - 96.0 / 300.0).abs() < 0.001);
+        assert!((music.bottom_margin_ratio(true) - 88.0 / 300.0).abs() < 0.001);
     }
 
     #[test]
@@ -2515,7 +2559,7 @@ mod tests {
         // Entrée musique : film -> carré bas-droite. À
         // mi-trajet, la main tire la fenêtre de (-400, -150) :
         // départ et arrivée décalés du même delta, arrivée
-        // toujours le carré exact 300×300, mais là où la
+        // toujours le carré exact, mais là où la
         // main l'a mise au lieu du coin prévu.
         let square = WindowRect::new(1184.0, 724.0, 300.0, 300.0);
         let mid = animated_rect(FILM, square, WINDOW_ANIM_MS / 2);

@@ -46,6 +46,10 @@ pub enum PlayerEvent {
     EndFile(EndFileReason),
     Error(String),
     FrameDrops(i64),
+    /// Secondes déjà tamponnées en avance
+    /// (`demuxer-cache-duration`) : zone tampon de la
+    /// progression, flux réseau seulement à l'affichage.
+    Buffered(f64),
     /// Périphérique de sortie courant (`audio-device`
     /// observé) : `Some(nom)` ou `None` si libmpv signale
     /// la propriété indisponible (format NONE). Sert au
@@ -75,6 +79,7 @@ impl PlayerEvent {
             PlayerEvent::Position(_)
                 | PlayerEvent::Volume(_)
                 | PlayerEvent::Speed(_) | PlayerEvent::Muted(_)
+                | PlayerEvent::Buffered(_)
                 | PlayerEvent::PlaylistPos(_)
                 | PlayerEvent::Path(_)
                 | PlayerEvent::AudioDeviceChanged(_)

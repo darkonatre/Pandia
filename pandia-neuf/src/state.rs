@@ -42,6 +42,9 @@ pub struct PlayerState {
     pub title: String,
     pub position_s: f64,
     pub duration_s: f64,
+    /// Secondes tamponnées en avance (libmpv
+    /// `demuxer-cache-duration`), 0 inconnu/local.
+    pub buffered_ahead_s: f64,
     pub volume: f64, // 0..=max_volume (50..200, défaut 130)
     pub speed: f64,
     /// Génération : tout événement d'une génération inférieure
@@ -63,11 +66,13 @@ impl PlayerState {
         self.position_s = 0.0;
         self.interpolation_cut = false;
         self.duration_s = 0.0;
+        self.buffered_ahead_s = 0.0;
         self.mode = if audio_only { MainMode::Music } else { MainMode::Video };
     }
     pub fn close_media(&mut self) {
         self.generation += 1;
         self.has_media = false;
+        self.buffered_ahead_s = 0.0;
         self.audio_only = false;
         self.paused = true;
         self.mode = MainMode::Welcome;
@@ -83,11 +88,33 @@ impl PlayerState {
             0.0
         }
     }
+    /// Fraction tamponnée de la progression, dépasser
+    /// IINA : segment voilé distinct entre écoulé et
+    /// piste, flux réseau à durée connue seulement
+    /// (un film local lu en avance énorme changerait
+    /// toute la piste sans information utile, un direct
+    /// sans durée n'a pas de fraction honnête). Jamais
+    /// derrière l'écoulé, jamais au-delà de la fin,
+    /// tampon négligeable = écoulé seul, rien inventé.
+    pub fn buffered_progress(&self, stream: bool) -> f32 {
+        let played = self.progress();
+        if !stream || self.duration_s <= 0.0
+            || !self.buffered_ahead_s.is_finite()
+            || self.buffered_ahead_s < 0.5 {
+            return played;
+        }
+        (((self.position_s.max(0.0) + self.buffered_ahead_s)
+            / self.duration_s).clamp(0.0, 1.0) as f32)
+            .max(played)
+    }
     /// Assainit toute valeur venue de libmpv (NaN/infini/négatif
     /// rejetés, bornes volume 0..=200, vitesse 0.25..=16).
     pub fn sanitize(&mut self) {
         if !self.position_s.is_finite() || self.position_s < 0.0 { self.position_s = 0.0; }
         if !self.duration_s.is_finite() || self.duration_s < 0.0 { self.duration_s = 0.0; }
+        if !self.buffered_ahead_s.is_finite() || self.buffered_ahead_s < 0.0 {
+            self.buffered_ahead_s = 0.0;
+        }
         if self.duration_s > 0.0 && self.position_s > self.duration_s {
             self.position_s = self.duration_s;
         }
@@ -131,6 +158,31 @@ mod tests {
         s.sanitize();
         assert_eq!((s.position_s, s.duration_s, s.volume, s.speed), (0.0, 0.0, 200.0, 1.0));
         assert_eq!(s.progress(), 0.0);
+    }
+    #[test]
+    fn tampon_flux_seulement_borne() {
+        let mut s = PlayerState::new();
+        s.duration_s = 100.0;
+        s.position_s = 40.0;
+        s.buffered_ahead_s = 25.0;
+        assert_eq!(s.buffered_progress(true), 0.65);
+        // Film local : aucun segment, écoulé seul.
+        assert_eq!(s.buffered_progress(false), 0.4);
+        // Tampon négligeable ou invalide : rien inventé.
+        s.buffered_ahead_s = 0.2;
+        assert_eq!(s.buffered_progress(true), 0.4);
+        s.buffered_ahead_s = f64::NAN;
+        s.sanitize();
+        assert_eq!(s.buffered_ahead_s, 0.0);
+        assert_eq!(s.buffered_progress(true), 0.4);
+        // Jamais au-delà de la fin ni derrière l'écoulé.
+        s.buffered_ahead_s = 500.0;
+        assert_eq!(s.buffered_progress(true), 1.0);
+        s.duration_s = 0.0;
+        assert_eq!(s.buffered_progress(true), 0.0);
+        // Nouveau média : tampon remis à zéro.
+        s.open_media("Flux", false);
+        assert_eq!(s.buffered_ahead_s, 0.0);
     }
     #[test]
     fn progression_bornee() {

@@ -78,6 +78,7 @@ const OBSERVED_PROPERTIES: &[(&str, c_int)] = &[
     ("path", FORMAT_STRING),
     ("playlist-pos", FORMAT_INT64),
     ("frame-drop-count", FORMAT_INT64),
+    ("demuxer-cache-duration", FORMAT_DOUBLE),
     ("speed", FORMAT_DOUBLE),
     ("audio-device", FORMAT_STRING),
     ("audio-device-list", FORMAT_NODE),
@@ -151,6 +152,8 @@ unsafe fn property_change_event(
                 Some(PlayerEvent::Volume(*(data as *const f64))),
             ("speed", FORMAT_DOUBLE) =>
                 Some(PlayerEvent::Speed(*(data as *const f64))),
+            ("demuxer-cache-duration", FORMAT_DOUBLE) =>
+                Some(PlayerEvent::Buffered(*(data as *const f64))),
             ("frame-drop-count", FORMAT_INT64) =>
                 Some(PlayerEvent::FrameDrops(*(data as *const i64))),
             ("playlist-pos", FORMAT_INT64) =>

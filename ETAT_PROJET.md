@@ -8,6 +8,12 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — miniature seek suivant la souris en direct, 9,0/10, 22 décembre 2026
+
+- Demande Redouane après retest miniature 9,1/10 : image suivant la souris en direct au fil du déplacement. Bulle déjà sur `changed mouse-x` ; resserrement du suivi image : pas de quantification 1 s jusqu'à 1 h et 2 s au-delà (avant 2/5 s), stabilisation avant seek 40→12 ms, réception UI 50→16 ms, préchargement voisins ±1,±2 seulement si génération inchangée. Garde-fous inchangés : thread unique dernière demande gagnante, publication seulement si clé de survol exacte, image précédente conservée pendant le scrub, cache LRU 64 images/32 Mo, échecs bornés, repli bulle seule.
+- Audit conseil Manus compris : Manus 7/10 et Groq 7/10 sur brief seul, craintes CPU 4K/HEVC et prémisses vérifiées écartées (génération, cache borné, image précédente, repli existants). **Note arbitrée du morceau : 9,0/10** ; empêchent le 10 : preuve à son écran à refaire, coût CPU sur fichier 4K HEVC lourd non mesuré. **Ressemblance IINA environ 87 %, distribuable environ 80 %**, inchangés avant revalidation écran.
+- 839 tests verts en local. Preuve PC après push/pull chez lui, preuve écran à refaire. Ancien intact, aucune suppression.
+
 ## Lecteur neuf — aucun bleu, Liquid Glass zones flottantes, Réglages sobres, 9,1/10, 22 décembre 2026
 
 - Décision Redouane après retests écran : bleu supprimé complètement partout, coloris IINA monochromes, Liquid Glass maximum sans lourdeur là où ça flotte au-dessus du film, Réglages sobres et lisibles. Palette neutre anthracite `#1c1c1e` / blanc cassé `#f2f2f2`, accent monochrome (clair : anthracite, sombre : blanc cassé), surfaces et textes secondaires neutralisés, barre des tâches et installateur alignés, textes À propos/diagnostic/packaging corrigés, ancien Pandia intact.

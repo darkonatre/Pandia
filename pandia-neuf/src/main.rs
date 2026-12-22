@@ -6125,7 +6125,7 @@ fn update_seek_thumbnail(
 }
 
 /// Draine les réponses du thread miniatures (minuterie
-/// 50 ms) : image publiée si elle vise encore le survol
+/// 16 ms) : image publiée si elle vise encore le survol
 /// courant, mise en cache si le réglage l'autorise,
 /// échec = bulle repliée sans bruit.
 fn poll_seek_thumbnails(
@@ -8933,7 +8933,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         timer
     };
     // Miniatures de seek (seek_thumbnails.rs) : état
-    // interface + minuterie de réception 50 ms, même
+    // interface + minuterie de réception 16 ms (suivi
+    // en direct de la souris, un try_recv borné par
+    // tick, coût négligeable), même
     // patron que la capture. Le thread de travail et son
     // second moteur muet naissent paresseusement au
     // premier survol autorisé, jamais au démarrage.
@@ -8945,7 +8947,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let timer = Rc::new(slint::Timer::default());
         timer.start(
             slint::TimerMode::Repeated,
-            std::time::Duration::from_millis(50),
+            std::time::Duration::from_millis(16),
             move || {
                 if let Some(app) = weak.upgrade() {
                     poll_seek_thumbnails(&app, &ui, &prefs);

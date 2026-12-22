@@ -119,15 +119,17 @@ pub fn is_remote_source(source: &str) -> bool {
 
 /// Pas de quantification du survol, en secondes : la
 /// miniature vise le centre du pas, le cache réutilise
-/// la même image pendant tout le pas. Film long = pas
-/// plus large, jamais plus de 5 s d'écart visuel.
+/// la même image pendant tout le pas. Suivi en direct
+/// demandé par Redouane le 22 déc. 2026 : pas resserré
+/// (1 s jusqu'à 1 h, 2 s au-delà, jamais 5 s) pour que
+/// l'image change au fil du déplacement de la souris,
+/// le cache LRU borné et la dernière demande gagnante
+/// gardant le coût maîtrisé.
 pub fn bucket_step_s(duration_s: f64) -> f64 {
-    if !duration_s.is_finite() || duration_s <= 600.0 {
+    if !duration_s.is_finite() || duration_s <= 3600.0 {
         1.0
-    } else if duration_s <= 3600.0 {
-        2.0
     } else {
-        5.0
+        2.0
     }
 }
 
@@ -541,7 +543,7 @@ const SEEK_TIMEOUT: Duration = Duration::from_millis(2000);
 /// sans lui, le rendu logiciel peut montrer l'image du
 /// seek précédent (prouvé sur la DLL embarquée).
 const FRAME_TIMEOUT: Duration = Duration::from_millis(1500);
-const SETTLE: Duration = Duration::from_millis(40);
+const SETTLE: Duration = Duration::from_millis(12);
 
 fn worker_loop(
     rx: Receiver<ThumbRequest>,
@@ -575,12 +577,12 @@ fn worker_loop(
                 // IINA, seulement si le survol s'est posé
                 // (même génération) : le scrub suivant
                 // trouve l'image en cache au lieu
-                // d'attendre un seek. Borné à deux pas,
+                // d'attendre un seek. Borné à quatre pas voisins,
                 // annulable par tout nouveau survol,
                 // échec silencieux (jamais compté contre
                 // la source, le pas fautif reste
                 // demandable au survol réel).
-                for delta in [1i64, -1] {
+                for delta in [1i64, -1, 2, -2] {
                     if request.generation != latest.load(Ordering::Acquire) {
                         break;
                     }
@@ -885,8 +887,8 @@ mod tests {
     #[test]
     fn pas_et_centre_bornes() {
         assert_eq!(bucket_step_s(300.0), 1.0);
-        assert_eq!(bucket_step_s(1800.0), 2.0);
-        assert_eq!(bucket_step_s(7200.0), 5.0);
+        assert_eq!(bucket_step_s(1800.0), 1.0);
+        assert_eq!(bucket_step_s(7200.0), 2.0);
         assert_eq!(bucket_of(61.9, 300.0), 61);
         assert_eq!(bucket_of(-5.0, 300.0), 0);
         assert_eq!(bucket_seconds(61, 300.0), 61.5);

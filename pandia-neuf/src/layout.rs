@@ -2315,20 +2315,26 @@ mod tests {
         ] {
             assert!(ui.contains(requis), "garde outils OSC absente : {requis}");
         }
-        // Engrenage des réglages rapides : contour
-        // harmonieux et arrondi redessiné maison, dents
-        // et vallées en courbes, trou central, bleu
-        // Pandia panneau ouvert ; ni l'ancien soleil à
-        // huit rayons ni le polygone anguleux ne reviennent.
+        // Engrenage des réglages rapides : contour net
+        // au repos, silhouette pleine bleue Pandia
+        // panneau ouvert, huit dents trapézoïdales
+        // profondes aux coins arrondis, vrai trou
+        // central en remplissage pair-impair ; ni
+        // l'ancien soleil à
+        // huit rayons, ni le polygone anguleux, ni le
+        // contour fin aux dents molles lu comme une
+        // fleur ne reviennent.
         for requis in [
-            "commands: \"M 5.95 3.06 Q 6.40 3.07 6.71 2.81 C",
-            "Q 3.38 5.65 3.41 5.24 C 2.78 4.74 2.24 4.11 2.37 3.76",
-            "width: 4.3px * root.k; height: 4.3px * root.k;",
-            "stroke: root.settings-panel == 2 ? Palette.accent : Palette.text;",
-            "border-color: root.settings-panel == 2 ? Palette.accent : Palette.text;",
+            "commands: \"M 6.04 3.26 Q 6.49 3.08 6.57 2.53",
+            "M 5.75 8 a 2.25 2.25 0 1 0 4.5 0",
+            "fill: root.settings-panel == 2 ? Palette.accent : transparent;",
+            "stroke: root.settings-panel == 2 ? transparent : Palette.text;",
+            "fill-rule: evenodd;",
         ] {
             assert!(ui.contains(requis), "garde engrenage absente : {requis}");
         }
+        assert!(!ui.contains("M 5.95 3.06 Q 6.40 3.07"),
+            "ancien engrenage contour mou revenu");
         assert!(!ui.contains(
             "M 8 1 L 8 4 M 8 12 L 8 15 M 1 8 L 4 8"),
             "ancien glyphe étoile des réglages revenu");

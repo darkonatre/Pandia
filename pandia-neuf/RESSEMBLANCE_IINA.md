@@ -1991,3 +1991,13 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   preuve écran/Narrator restent) : recalcul ≈ 88,1,
   annoncé prudemment **≈ 87 %**, non vu écran compté
   moitié. Distribuable ≈ 80 %.
+- 22 déc. 2026, engrenage des réglages rapides
+  redessiné net à la demande de Redouane (huit dents
+  trapézoïdales profondes coins arrondis, trou central
+  pair-impair, contour repos comme les voisins,
+  silhouette pleine bleue panneau ouvert, même
+  géométrie catégorie Général en contour ; limite
+  nommée « engrenage pas très bon » fermée ; preuve
+  écran/DPI restent) : recalcul ≈ 88,2, annoncé
+  prudemment **≈ 87 %**, non vu écran compté moitié.
+  Distribuable ≈ 80 %.

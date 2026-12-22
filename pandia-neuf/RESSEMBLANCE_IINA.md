@@ -2038,3 +2038,13 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   compté moitié. Distribuable ≈ 80 % inchangé
   (signature, licence produit, hébergeur/clé réels,
   compte Redouane et autre PC restent).
+- 22 déc. 2026, accueil sous la barre de menus et
+  menus famille ancrés sous leur titre (captures
+  Redouane : tête du panda coupée par la barre,
+  Aide restait à gauche ; accueil y = barre + 24,
+  menu_family_x borné droite/musique, position
+  instantanée native seul fondu animé, panneau
+  étroit et hauteur accueil bornés après audit ;
+  preuve écran du correctif reste) : recalcul
+  ≈ 88,5, annoncé prudemment **≈ 87 %**, non vu
+  écran compté moitié. Distribuable ≈ 80 %.

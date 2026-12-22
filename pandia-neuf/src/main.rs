@@ -1490,7 +1490,7 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
     let scale = app.window().scale_factor().max(0.1);
     let (win_w, win_h) = (size.width as f32 / scale, size.height as f32 / scale);
     let panel_w = if win_w < 560.0 {
-        (win_w - 24.0).max(120.0)
+        (win_w - 24.0).max(0.0)
     } else {
         (340.0 * k).min(((win_w - 28.0) / 2.0).max(120.0))
     };
@@ -1507,7 +1507,13 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
             pandia_neuf::context_menu::clamp_context_position(
                 win_w, win_h, click_x, click_y, panel_w, root_h, 8.0)
         }
-        _ => (12.0 * k, if app.get_has_media() { chrome.osc_top_y() * k } else { chrome.menu_bar_h * k }),
+        // Famille : panneau ancré sous son titre dans la
+        // barre (layout::menu_family_x), jamais figé à
+        // gauche ; le survol d'une autre famille le fait
+        // glisser sous le nouveau titre.
+        _ => (chrome.menu_family_x(view.family, win_w, panel_w, k,
+                                    app.get_music_mode()),
+              if app.get_has_media() { chrome.osc_top_y() * k } else { chrome.menu_bar_h * k }),
     };
     app.set_menu_x(root_x);
     app.set_menu_y(root_y);

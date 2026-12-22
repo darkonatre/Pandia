@@ -8,6 +8,12 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — accueil et menus ancrés 9,1/10, 22 décembre 2026
+
+- Captures Redouane : tête du panda coupée par la barre de menus à l'accueil, menu Aide resté à gauche. Correctifs : accueil descendu sous la barre (panda entier), chaque menu famille descend directement sous son titre survolé/cliqué, position instantanée façon native, bornes fenêtre étroite/musique.
+- **Note du morceau : 9,1/10** après audit conseil rôles distincts Manus compris, défauts réels corrigés (glissement latéral non natif, panneau très étroit, hauteur accueil). **Ressemblance IINA environ 87 %, distribuable environ 80 %.**
+- 817 tests verts en local, compilation Windows OK. Preuve PC/écran du correctif à faire après pull chez Redouane. Ancien intact, aucune suppression.
+
 ## Lecteur neuf — Inspecteur fichier 9,0/10, 18 décembre 2026 soir
 
 - **Note du morceau : 9,0/10** (conseil 2 tours, correctifs réels : collecte complète 5 s anti-instantané périmé, durée inconnue « — », cadence estimée dite, chapitre courant hors plafond coché). **Ressemblance globale IINA : environ 72 %** (fonctions 91→92 compté à moitié, total ≈72,5).

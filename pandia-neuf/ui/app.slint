@@ -4854,9 +4854,13 @@ export component App inherits Window {
         border-width: root.drop-hover && !root.has-media ? 3px : 0px;
         border-color: Palette.accent;
         VerticalLayout {
-            x: 32px; y: 24px;
+            // Sous la barre de menus (28/24 × k en haut de
+            // l'accueil) : avant, y 24 passait sous la
+            // barre et la tête du panda était coupée
+            // (capture Redouane du 22 déc. 2026).
+            x: 32px; y: root.menu-bar-h + 24px;
             width: parent.width - 64px;
-            height: parent.height - 48px;
+            height: max(0px, parent.height - root.menu-bar-h - 48px);
             spacing: 12px;
             HorizontalLayout {
                 height: 68px;
@@ -7010,7 +7014,10 @@ export component App inherits Window {
         shown: root.menu-shown;
         show-panda: root.menu-context;
         expanded-index: root.menu-sub-open ? root.menu-selected : -1;
-        animate-position: !root.menu-context;
+        // Position instantanée sous le titre, comme les
+        // menus natifs macOS : seul le fondu s'anime,
+        // aucun glissement latéral entre familles.
+        animate-position: false;
         k: root.k;
         compact: root.compact-interface;
         controls-dur: root.controls-dur;

@@ -237,6 +237,26 @@ impl ChromeDensity {
         TITLE_H + self.menu_bar_h
     }
 
+    /// X du panneau déroulant d'une famille de menus :
+    /// directement sous son titre dans la barre, comme
+    /// les menus natifs macOS/IINA (capture Redouane du
+    /// 22 déc. 2026 : Aide restait à gauche). Même
+    /// géométrie que la barre en Slint : marge 12 × k,
+    /// familles 76 × k espacées de 4 × k ; en carré
+    /// musique, marge 4 et dix familles égales sur la
+    /// largeur restante. Borné à droite pour que le
+    /// panneau reste dans la fenêtre, jamais avant 8.
+    pub fn menu_family_x(&self, family: i32, win_w: f32,
+                         panel_w: f32, k: f32, music_mode: bool) -> f32 {
+        let index = family.clamp(0, 9) as f32;
+        let anchor = if music_mode {
+            4.0 + index * ((win_w - 8.0).max(0.0) / 10.0)
+        } else {
+            (12.0 + index * 80.0) * k
+        };
+        anchor.min((win_w - panel_w - 8.0).max(8.0)).max(8.0)
+    }
+
     /// Hauteur totale d'un panneau de menu : marge haute 8
     /// + en-tête + espacement 2 + lignes × k + marge basse
     /// 8. Même formule que `MenuPanel` en Slint.
@@ -1737,6 +1757,36 @@ mod tests {
             assert_eq!(d.menu_panel_h(0, f32::NAN),
                 18.0 + d.menu_header_h);
         }
+    }
+
+    #[test]
+    fn menu_famille_ancre_sous_son_titre() {
+        let d = chrome_density(false);
+        // Barre 1920, panneau 340 : chaque famille sous
+        // son titre (12 + i × 80), Aide (9) à 732, plus
+        // jamais figé à gauche.
+        assert_eq!(d.menu_family_x(0, 1920.0, 340.0, 1.0, false), 12.0);
+        assert_eq!(d.menu_family_x(1, 1920.0, 340.0, 1.0, false), 92.0);
+        assert_eq!(d.menu_family_x(9, 1920.0, 340.0, 1.0, false), 732.0);
+        // k suit la barre, fenêtre étroite bornée à
+        // droite, index aberrant ramené dans la barre.
+        assert_eq!(d.menu_family_x(9, 1920.0, 340.0, 1.25, false), 915.0);
+        assert_eq!(d.menu_family_x(9, 800.0, 340.0, 1.0, false), 452.0);
+        assert_eq!(d.menu_family_x(-3, 1920.0, 340.0, 1.0, false), 12.0);
+        assert_eq!(d.menu_family_x(99, 1920.0, 340.0, 1.0, false), 732.0);
+        // Carré musique 300 : dix familles égales, panneau
+        // presque pleine largeur borné dans la fenêtre.
+        assert_eq!(d.menu_family_x(0, 300.0, 276.0, 1.0, true), 8.0);
+        assert_eq!(d.menu_family_x(9, 300.0, 276.0, 1.0, true), 16.0);
+        // Garde source : accueil sous la barre de menus,
+        // tête du panda jamais coupée par elle.
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        assert!(ui.contains(
+            "x: 32px; y: root.menu-bar-h + 24px;"));
+        assert!(ui.contains(
+            "height: max(0px, parent.height - root.menu-bar-h - 48px);"));
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        assert!(main.contains("chrome.menu_family_x(view.family"));
     }
 
     #[test]

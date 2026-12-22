@@ -1133,8 +1133,15 @@ pub fn expected_hashes_env(manifest: &Manifest) -> String {
 /// d'écrire dans le dossier de données de l'utilisateur
 /// pendant cet instant est hors du modèle (même compte).
 /// Chemins et empreintes par variables d'environnement
-/// uniquement, jamais interpolés.
+/// uniquement, jamais interpolés. Messages bilingues :
+/// anglais seulement si `PANDIA_UPDATE_LANG` vaut
+/// exactement `en` (langue de l'interface, transmise par
+/// `launch_update_relay`), français strictement inchangé
+/// sinon. ASCII volontaire (PowerShell 5.1 sans BOM)
+/// dans les deux langues.
 pub const RELAY_VERIFY_SCRIPT: &str = "\
+$ErrorActionPreference = 'Stop'\n\
+$pandiaEn = ($env:PANDIA_UPDATE_LANG -ceq 'en')\n\
 try {\n\
   $deadline = (Get-Date).AddSeconds(120)\n\
   while ((Get-Date) -lt $deadline) {\n\
@@ -1150,14 +1157,21 @@ try {\n\
     $name, $expected = $pair -split '=', 2\n\
     $file = Join-Path $env:PANDIA_UPDATE_PACKAGE $name\n\
     $item = Get-Item -LiteralPath $file -Force -ErrorAction Stop\n\
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw \"Fichier de mise a jour detourne par un lien : $name. Rien modifie.\" }\n\
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {\n\
+      if ($pandiaEn) { throw \"Update file redirected by a link: $name. Nothing changed.\" }\n\
+      throw \"Fichier de mise a jour detourne par un lien : $name. Rien modifie.\"\n\
+    }\n\
     $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()\n\
-    if ($actual -ne $expected) { throw \"Empreinte du manifeste signe differente pour $name : rien modifie.\" }\n\
+    if ($actual -ne $expected) {\n\
+      if ($pandiaEn) { throw \"Signed manifest fingerprint differs for $name: nothing changed.\" }\n\
+      throw \"Empreinte du manifeste signe differente pour $name : rien modifie.\"\n\
+    }\n\
   }\n\
 } catch {\n\
+  $pandiaError = $_.Exception.Message\n\
   Write-Host ''\n\
-  Write-Host \"Mise a jour Pandia : $($_.Exception.Message)\" -ForegroundColor Red\n\
-  Write-Host 'Rien n''a ete modifie. Appuie sur Entree pour fermer.'\n\
+  if ($pandiaEn) { Write-Host \"Pandia update: $pandiaError\" -ForegroundColor Red } else { Write-Host \"Mise a jour Pandia : $pandiaError\" -ForegroundColor Red }\n\
+  if ($pandiaEn) { Write-Host 'Nothing was changed. Press Enter to close.' } else { Write-Host 'Rien n''a ete modifie. Appuie sur Entree pour fermer.' }\n\
   [void](Read-Host)\n\
   Remove-Item -LiteralPath $env:PANDIA_UPDATE_SCRIPT -Force -ErrorAction SilentlyContinue\n\
   exit 1\n\
@@ -3197,6 +3211,73 @@ mod tests {
         assert!(RELAY_VERIFY_SCRIPT.contains("PANDIA_UPDATE_EXPECTED_SHA256"));
         assert!(RELAY_VERIFY_SCRIPT.contains("Get-FileHash"));
         assert!(RELAY_VERIFY_SCRIPT.contains("ReparsePoint"));
+    }
+
+    #[test]
+    fn relais_verification_bilingue_langue_par_environnement() {
+        // Anglais seulement si la variable vaut exactement
+        // 'en' (-ceq, sensible à la casse) ; langue lue
+        // avant le try, ASCII volontaire PowerShell 5.1,
+        // attente bornée inchangée.
+        assert!(RELAY_VERIFY_SCRIPT
+            .contains("$pandiaEn = ($env:PANDIA_UPDATE_LANG -ceq 'en')"));
+        assert!(
+            RELAY_VERIFY_SCRIPT.find("PANDIA_UPDATE_LANG").unwrap()
+                < RELAY_VERIFY_SCRIPT.find("try {").unwrap()
+        );
+        assert!(RELAY_VERIFY_SCRIPT.is_ascii());
+        assert!(RELAY_VERIFY_SCRIPT.contains("AddSeconds(120)"));
+        // Chaque message visible : branche anglaise gardée
+        // par $pandiaEn, français d'origine mot pour mot
+        // en repli (throw français atteint seulement si
+        // la branche anglaise n'a pas jeté).
+        for attendu in [
+            "if ($pandiaEn) { throw \"Update file redirected by a link: $name. Nothing changed.\" }\nthrow \"Fichier de mise a jour detourne par un lien : $name. Rien modifie.\"",
+            "if ($pandiaEn) { throw \"Signed manifest fingerprint differs for $name: nothing changed.\" }\nthrow \"Empreinte du manifeste signe differente pour $name : rien modifie.\"",
+            "if ($pandiaEn) { Write-Host \"Pandia update: $pandiaError\" -ForegroundColor Red } else { Write-Host \"Mise a jour Pandia : $pandiaError\" -ForegroundColor Red }",
+            "if ($pandiaEn) { Write-Host 'Nothing was changed. Press Enter to close.' } else { Write-Host 'Rien n''a ete modifie. Appuie sur Entree pour fermer.' }",
+        ] {
+            assert!(
+                RELAY_VERIFY_SCRIPT.contains(attendu),
+                "relais sans {attendu}"
+            );
+        }
+        // Exhaustivité : les paires ci-dessus sont TOUS
+        // les messages visibles du script. Tout ajout
+        // casse un compte et force à l'ajouter aux
+        // paires. Seul Write-Host non gardé : la ligne
+        // vide ; les 4 autres sont les branches
+        // if/else $pandiaEn des deux paires Write-Host.
+        // Côté throw : 2 anglais gardés par $pandiaEn,
+        // chacun suivi de son français en repli (paire
+        // épinglée ci-dessus), soit 4 au total.
+        assert_eq!(RELAY_VERIFY_SCRIPT.matches("Write-Host").count(), 5);
+        assert_eq!(RELAY_VERIFY_SCRIPT.matches("Write-Host ''").count(), 1);
+        assert_eq!(
+            RELAY_VERIFY_SCRIPT
+                .matches("if ($pandiaEn) { Write-Host")
+                .count()
+                + RELAY_VERIFY_SCRIPT.matches("else { Write-Host").count(),
+            4
+        );
+        assert_eq!(RELAY_VERIFY_SCRIPT.matches("throw ").count(), 4);
+        assert_eq!(
+            RELAY_VERIFY_SCRIPT
+                .matches("if ($pandiaEn) { throw ")
+                .count(),
+            2
+        );
+        // Comme HELPER_SCRIPT : un échec Get-FileHash
+        // devient terminant et donne son vrai motif au
+        // catch, au lieu d'être masqué par l'appel de
+        // méthode sur le résultat vide.
+        assert!(RELAY_VERIFY_SCRIPT.starts_with("$ErrorActionPreference = 'Stop'\n"));
+        for interdit in ["Stop-Process", "taskkill", "Invoke-WebRequest", "http"] {
+            assert!(
+                !RELAY_VERIFY_SCRIPT.contains(interdit),
+                "relais avec {interdit}"
+            );
+        }
     }
 
     #[test]

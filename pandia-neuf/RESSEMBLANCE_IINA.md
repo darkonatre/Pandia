@@ -2001,3 +2001,15 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   écran/DPI restent) : recalcul ≈ 88,2, annoncé
   prudemment **≈ 87 %**, non vu écran compté moitié.
   Distribuable ≈ 80 %.
+- 22 déc. 2026, relais PowerShell de mise à jour
+  bilingue FR/EN via PANDIA_UPDATE_LANG (anglais
+  seulement si en exact, français mot pour mot sinon,
+  messages relais traduits ASCII, contrat sécurité
+  chemins par environnement inchangé, défaut
+  ErrorActionPreference corrigé après audit, gardes
+  d'exhaustivité Write-Host/throw ; limite nommée
+  « scripts relais FR » fermée pour le relais ;
+  messages update.ps1 FR, erreur inconnue et preuve
+  écran/PowerShell réel restent) : recalcul ≈ 88,3,
+  annoncé prudemment **≈ 87 %**, non vu écran compté
+  moitié. Distribuable ≈ 80 %.

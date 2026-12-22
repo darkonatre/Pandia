@@ -2148,6 +2148,12 @@ fn launch_update_relay(
         .env("PANDIA_UPDATE_EXE", exe)
         .env("PANDIA_UPDATE_SCRIPT", &script)
         .env("PANDIA_UPDATE_PACKAGE", package)
+        // Langue de l'interface pour les messages du
+        // relais : 'en' = anglais, sinon français.
+        .env(
+            "PANDIA_UPDATE_LANG",
+            if app.get_lang_en() { "en" } else { "fr" },
+        )
         .env(
             "PANDIA_UPDATE_EXPECTED_SHA256",
             expected_hashes.as_deref().unwrap_or_default(),

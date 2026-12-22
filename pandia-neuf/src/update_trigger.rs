@@ -321,8 +321,16 @@ pub fn package_is_install_dir(package_dir: &str, local_app_data: &str) -> bool {
 /// dans le script : aucun guillemet de chemin ne peut casser
 /// ou détourner la commande. Échec = fenêtre gardée ouverte
 /// avec le message, rollback déjà fait par update.ps1.
+/// Messages bilingues : anglais seulement si
+/// `PANDIA_UPDATE_LANG` vaut exactement `en` (langue de
+/// l'interface, transmise par `launch_update_relay`),
+/// français strictement inchangé sinon. ASCII volontaire
+/// (PowerShell 5.1 sans BOM) dans les deux langues ; les
+/// messages propres à `update.ps1` restent ceux du script
+/// installé, hors de ce relais.
 pub const HELPER_SCRIPT: &str = "\
 $ErrorActionPreference = 'Stop'\n\
+$pandiaEn = ($env:PANDIA_UPDATE_LANG -ceq 'en')\n\
 try {\n\
   $deadline = (Get-Date).AddSeconds(120)\n\
   while ((Get-Date) -lt $deadline) {\n\
@@ -338,17 +346,22 @@ try {\n\
     $path = $null\n\
     try { $path = $p.Path } catch { $path = $null }\n\
     if (-not $path -or $path -eq $env:PANDIA_UPDATE_EXE) {\n\
+      if ($pandiaEn) { throw 'Pandia did not close after 120 s: update cancelled, nothing changed.' }\n\
       throw 'Pandia ne s''est pas ferme apres 120 s : mise a jour annulee, rien modifie.'\n\
     }\n\
   }\n\
   $global:LASTEXITCODE = 0\n\
   & $env:PANDIA_UPDATE_SCRIPT -Apply -Yes -Relaunch -SourceDir $env:PANDIA_UPDATE_PACKAGE\n\
-  if (-not $? -or $LASTEXITCODE -ne 0) { throw \"update.ps1 a echoue (code $LASTEXITCODE).\" }\n\
+  if (-not $? -or $LASTEXITCODE -ne 0) {\n\
+    if ($pandiaEn) { throw \"update.ps1 failed (code $LASTEXITCODE).\" }\n\
+    throw \"update.ps1 a echoue (code $LASTEXITCODE).\"\n\
+  }\n\
   Remove-Item -LiteralPath $env:PANDIA_UPDATE_SCRIPT -Force -ErrorAction SilentlyContinue\n\
 } catch {\n\
+  $pandiaError = $_.Exception.Message\n\
   Write-Host ''\n\
-  Write-Host \"Mise a jour Pandia : $($_.Exception.Message)\" -ForegroundColor Red\n\
-  Write-Host 'La sauvegarde et le rollback sont geres par update.ps1. Appuie sur Entree pour fermer.'\n\
+  if ($pandiaEn) { Write-Host \"Pandia update: $pandiaError\" -ForegroundColor Red } else { Write-Host \"Mise a jour Pandia : $pandiaError\" -ForegroundColor Red }\n\
+  if ($pandiaEn) { Write-Host 'The backup and rollback are handled by update.ps1. Press Enter to close.' } else { Write-Host 'La sauvegarde et le rollback sont geres par update.ps1. Appuie sur Entree pour fermer.' }\n\
   [void](Read-Host)\n\
   Remove-Item -LiteralPath $env:PANDIA_UPDATE_SCRIPT -Force -ErrorAction SilentlyContinue\n\
   exit 1\n\
@@ -538,6 +551,60 @@ assert_eq!(
         for interdit in ["Stop-Process", "taskkill", "Invoke-WebRequest", "http"] {
             assert!(!HELPER_SCRIPT.contains(interdit), "relais avec {interdit}");
         }
+    }
+
+    #[test]
+    fn relais_bilingue_langue_par_environnement() {
+        // Anglais seulement si la variable vaut exactement
+        // 'en' (-ceq, sensible à la casse) ; langue lue
+        // avant le try, ASCII volontaire PowerShell 5.1.
+        assert!(HELPER_SCRIPT.contains("$pandiaEn = ($env:PANDIA_UPDATE_LANG -ceq 'en')"));
+        assert!(
+            HELPER_SCRIPT.find("PANDIA_UPDATE_LANG").unwrap()
+                < HELPER_SCRIPT.find("try {").unwrap()
+        );
+        assert!(HELPER_SCRIPT.is_ascii());
+        // Chaque message visible : branche anglaise gardée
+        // par $pandiaEn, français d'origine mot pour mot
+        // en repli (throw français atteint seulement si
+        // la branche anglaise n'a pas jeté).
+        for attendu in [
+            "if ($pandiaEn) { throw 'Pandia did not close after 120 s: update cancelled, nothing changed.' }\nthrow 'Pandia ne s''est pas ferme apres 120 s : mise a jour annulee, rien modifie.'",
+            "if ($pandiaEn) { throw \"update.ps1 failed (code $LASTEXITCODE).\" }\nthrow \"update.ps1 a echoue (code $LASTEXITCODE).\"",
+            "if ($pandiaEn) { Write-Host \"Pandia update: $pandiaError\" -ForegroundColor Red } else { Write-Host \"Mise a jour Pandia : $pandiaError\" -ForegroundColor Red }",
+            "if ($pandiaEn) { Write-Host 'The backup and rollback are handled by update.ps1. Press Enter to close.' } else { Write-Host 'La sauvegarde et le rollback sont geres par update.ps1. Appuie sur Entree pour fermer.' }",
+        ] {
+            assert!(HELPER_SCRIPT.contains(attendu), "relais sans {attendu}");
+        }
+        // Exhaustivité : les paires ci-dessus sont TOUS
+        // les messages visibles du script. Tout ajout
+        // casse un compte et force à l'ajouter aux
+        // paires. Seul Write-Host non gardé : la ligne
+        // vide ; les 4 autres sont les branches
+        // if/else $pandiaEn des deux paires Write-Host.
+        // Côté throw : 2 anglais gardés par $pandiaEn,
+        // chacun suivi de son français en repli (paire
+        // épinglée ci-dessus), soit 4 au total.
+        assert_eq!(HELPER_SCRIPT.matches("Write-Host").count(), 5);
+        assert_eq!(HELPER_SCRIPT.matches("Write-Host ''").count(), 1);
+        assert_eq!(
+            HELPER_SCRIPT.matches("if ($pandiaEn) { Write-Host").count()
+                + HELPER_SCRIPT.matches("else { Write-Host").count(),
+            4
+        );
+        assert_eq!(HELPER_SCRIPT.matches("throw ").count(), 4);
+        assert_eq!(
+            HELPER_SCRIPT.matches("if ($pandiaEn) { throw ").count(),
+            2
+        );
+        // Branchement unique dans launch_update_relay :
+        // la langue vient de l'interface, transmise par
+        // l'environnement comme les chemins, jamais
+        // interpolée dans le script.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let branchement = ".env(\n            \"PANDIA_UPDATE_LANG\",\n            if app.get_lang_en() { \"en\" } else { \"fr\" },\n        )";
+        assert_eq!(main.matches(branchement).count(), 1);
+        assert_eq!(main.matches("\"PANDIA_UPDATE_LANG\"").count(), 1);
     }
 
     #[test]

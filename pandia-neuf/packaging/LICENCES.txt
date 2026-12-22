@@ -37,6 +37,13 @@ version et licence de chaque composant, lignes de copyright et
 textes de licence complets (régénéré par
 packaging/generer-notices.py après tout changement).
 
+Idées adaptées
+--------------
+- ybouane/liquidglass (MIT, https://github.com/ybouane/liquidglass) :
+  idées mathématiques du biseau Liquid Glass (profil demi-cercle,
+  Fresnel, spéculaire, appui qui aplatit) adaptées en Rust/Slint
+  par Pandia ; aucun code WebGL repris, aucune dépendance livrée.
+
 Moteur multimédia
 -----------------
 - libmpv (mpv) : chargé dynamiquement depuis libmpv-2.dll,

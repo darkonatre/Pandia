@@ -73,6 +73,52 @@ pub enum GlassSurface {
     Osd,
     Sidebar,
 }
+/// Biseau Liquid Glass adapté en maths pures, sans shader
+/// ni copie de trame : profil demi-cercle
+/// `sqrt(d(2z-d))`, Fresnel `(1-|Nz|)^4`, spéculaire
+/// multi-lumières simplifié et aplatissement à l'appui.
+/// Idées mathématiques adaptées de ybouane/liquidglass
+/// (MIT, https://github.com/ybouane/liquidglass, commit
+/// 59af227) : aucun code WebGL repris, réfraction réelle
+/// impossible sans échantillonner la vidéo, donc le rendu
+/// Slint ne peint que des voiles bornés aux zones
+/// flottantes (OSC, OSD, menus), aucun bleu, repli léger
+/// = mêmes voiles à intensité réduite, coût = quelques
+/// rectangles de 1 px, VRAM supplémentaire quasi nulle.
+pub fn glass_bevel_height(inside_px: f32, z_radius_px: f32) -> f32 {
+    if !inside_px.is_finite() || !z_radius_px.is_finite()
+        || inside_px <= 0.0 || z_radius_px <= 0.0 {
+        return 0.0;
+    }
+    if inside_px >= z_radius_px {
+        return z_radius_px;
+    }
+    (inside_px * (2.0 * z_radius_px - inside_px)).sqrt()
+}
+
+/// Fresnel au bord : 0 au centre (normale face caméra),
+/// 1 au ras du bord. Borné, jamais NaN.
+pub fn glass_fresnel(normal_z: f32) -> f32 {
+    if !normal_z.is_finite() {
+        return 0.0;
+    }
+    (1.0 - normal_z.abs().clamp(0.0, 1.0)).powi(4)
+}
+
+/// Intensité du reflet spéculaire haut selon état :
+/// repos 0,22, survol éclairci 0,34, appui aplati 0,12
+/// (le biseau s'écrase, l'ombre se creuse côté Slint).
+/// Miroir des opacités du composant GlassBevel.
+pub fn glass_specular_alpha(hover: bool, pressed: bool) -> f32 {
+    if pressed {
+        0.12
+    } else if hover {
+        0.34
+    } else {
+        0.22
+    }
+}
+
 pub const TEXT_SECONDARY: u32 = 0xaeaeb2;
 
 /// Échelle typographique IINA relevée : 20/14/13/12/11/9.
@@ -358,6 +404,37 @@ pub fn system_light() -> Option<bool> { None }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn biseau_liquid_glass_maths_bornees() {
+        // Profil demi-cercle : nul au bord, plein au centre.
+        assert_eq!(glass_bevel_height(0.0, 40.0), 0.0);
+        assert_eq!(glass_bevel_height(40.0, 40.0), 40.0);
+        assert_eq!(glass_bevel_height(80.0, 40.0), 40.0);
+        let mid = glass_bevel_height(20.0, 40.0);
+        assert!(mid > 34.0 && mid < 35.0, "{mid}");
+        assert_eq!(glass_bevel_height(f32::NAN, 40.0), 0.0);
+        assert_eq!(glass_bevel_height(10.0, 0.0), 0.0);
+        // Fresnel : nul face caméra, plein au ras.
+        assert_eq!(glass_fresnel(1.0), 0.0);
+        assert_eq!(glass_fresnel(0.0), 1.0);
+        assert_eq!(glass_fresnel(f32::NAN), 0.0);
+        // Survol éclaircit, appui aplatit.
+        assert!(glass_specular_alpha(true, false)
+            > glass_specular_alpha(false, false));
+        assert!(glass_specular_alpha(true, true)
+            < glass_specular_alpha(false, false));
+        // Garde UI : composant biseau borné zones flottantes.
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        for requis in [
+            "component GlassBevel inherits Rectangle {",
+            "GlassBevel {",
+            "pressed: root.osc-dragging;",
+        ] {
+            assert!(ui.contains(requis),
+                "biseau verre absent : {requis}");
+        }
+    }
     #[test]
     fn contraste_eleve_localfree_seulement_si_actif() {
         // Hors mode contraste élevé, le pointeur schéma

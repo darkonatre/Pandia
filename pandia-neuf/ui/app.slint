@@ -269,6 +269,59 @@ export global Palette {
     out property <color> glass-specular-bottom: high-contrast ? transparent : light ? #ffffff26 : #ffffff0f;
 }
 
+// Biseau Liquid Glass borné aux zones flottantes :
+// adaptation Slint des maths de ybouane/liquidglass
+// (MIT) — profil demi-cercle, Fresnel au bord,
+// spéculaire haut biaisé, appui qui aplatit le biseau.
+// Aucun shader, aucune copie de trame, aucun bleu :
+// quelques voiles de 1 px animés en opacité seulement,
+// coût quasi nul, repli léger = intensité réduite par
+// l'appelant. Muet pour Narrator, aucune zone tactile.
+component GlassBevel inherits Rectangle {
+    in property <bool> hover: false;
+    in property <bool> pressed: false;
+    in property <length> bevel-radius: 12px;
+    in property <duration> controls-dur: 200ms;
+    accessible-role: none;
+    background: transparent;
+    // Reflet spéculaire haut (miroir theme::glass_specular_alpha).
+    Rectangle {
+        accessible-role: none;
+        x: root.bevel-radius;
+        y: 1px;
+        width: parent.width - root.bevel-radius * 2;
+        height: 1px;
+        background: Palette.glass-specular-top;
+        opacity: root.pressed ? 0.55
+            : root.hover ? 1.0 : 0.65;
+        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+    }
+    // Lueur intérieure sous le reflet, plus douce.
+    Rectangle {
+        accessible-role: none;
+        x: root.bevel-radius + 4px;
+        y: 2px;
+        width: parent.width - root.bevel-radius * 2 - 8px;
+        height: 1px;
+        background: Palette.glass-specular-bottom;
+        opacity: root.pressed ? 0.4
+            : root.hover ? 0.9 : 0.6;
+        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+    }
+    // Fresnel bas : le bord inférieur renvoie la lumière.
+    Rectangle {
+        accessible-role: none;
+        x: root.bevel-radius;
+        y: parent.height - 2px;
+        width: parent.width - root.bevel-radius * 2;
+        height: 1px;
+        background: Palette.glass-specular-bottom;
+        opacity: root.pressed ? 0.35
+            : root.hover ? 0.8 : 0.5;
+        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+    }
+}
+
 // Petits glyphes d'action dessinés maison, arrondis et
 // harmonieux, aux mêmes emplacements que les anciens
 // symboles texte : aucun rendu dépendant de la police,
@@ -400,8 +453,7 @@ component MenuPanel inherits Rectangle {
     // parent) : défilement remis en haut. Le survol ne
     // republie pas les mêmes lignes côté Rust, donc pas de
     // saut quand le pointeur traverse le panneau.
-    Rectangle { accessible-role: none; x: 8px; y: 1px; width: parent.width - 16px; height: 1px; background: Palette.glass-specular-top; }
-    Rectangle { accessible-role: none; x: 8px; y: parent.height - 2px; width: parent.width - 16px; height: 1px; background: Palette.glass-specular-bottom; }
+    GlassBevel { bevel-radius: 10px; controls-dur: root.controls-dur; }
     changed open => { if (root.open) { flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } }
     changed items => { flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); }
     // Sélection clavier toujours visible : défilement minimal
@@ -418,8 +470,7 @@ component MenuPanel inherits Rectangle {
             }
         }
     }
-    Rectangle { accessible-role: none; x: 8px; y: 1px; width: parent.width - 16px; height: 1px; background: Palette.glass-specular-top; }
-    Rectangle { accessible-role: none; x: 8px; y: parent.height - 2px; width: parent.width - 16px; height: 1px; background: Palette.glass-specular-bottom; }
+    GlassBevel { bevel-radius: 10px; controls-dur: root.controls-dur; }
     // Fond bloquant + réveil : un clic dans le vide du menu
     // ne met pas la vidéo en pause, le survol garde l'OSC.
     // pointer-event vide : un clic droit dans le panneau ne
@@ -4355,6 +4406,7 @@ export component App inherits Window {
     in-out property <bool> osc-snap-center: false;
     in-out property <bool> osc-snap-bottom: false;
     property <bool> osc-dragging: false;
+    property <bool> osc-hover: false;
     property <length> osc-drag-start-x: 0px;
     property <length> osc-drag-start-y: 0px;
     property <bool> volume-dragging: false;
@@ -5944,8 +5996,12 @@ export component App inherits Window {
         animate background { duration: root.controls-dur; easing: ease-in-out; }
         opacity: root.has-media && root.osc-shown ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
-        Rectangle { accessible-role: none; x: 12px * root.k; y: 1px; width: parent.width - 24px * root.k; height: 1px; background: !root.music-mode && !root.osc-docked ? Palette.glass-specular-top : transparent; }
-        Rectangle { accessible-role: none; x: 12px * root.k; y: parent.height - 2px; width: parent.width - 24px * root.k; height: 1px; background: !root.music-mode && !root.osc-docked ? Palette.glass-specular-bottom : transparent; }
+        if !root.music-mode && !root.osc-docked: GlassBevel {
+            bevel-radius: 12px * root.k;
+            controls-dur: root.controls-dur;
+            hover: root.osc-hover;
+            pressed: root.osc-dragging;
+        }
         // Fond de la barre : en flottante, saisissable pour
         // déplacer la barre façon IINA (curseur move,
         // grabbing pendant) ; les contrôles enfants gardent
@@ -5955,6 +6011,9 @@ export component App inherits Window {
             enabled: root.has-media && root.osc-shown;
             mouse-cursor: root.osc-dragging ? grabbing
                 : !root.osc-docked && !root.music-mode ? move : default;
+            changed has-hover => {
+                root.osc-hover = self.has-hover;
+            }
             pointer-event(event) => {
                 if (event.kind == PointerEventKind.down
                     && event.button == PointerEventButton.left
@@ -6928,8 +6987,11 @@ export component App inherits Window {
         drop-shadow-blur: 18px * root.k;
         drop-shadow-offset-y: 4px * root.k;
         drop-shadow-color: Palette.shadow;
-        Rectangle { accessible-role: none; x: 14px * root.k; y: 1px; width: parent.width - 28px * root.k; height: 1px; background: Palette.glass-specular-top; }
-        Rectangle { accessible-role: none; x: 14px * root.k; y: parent.height - 2px; width: parent.width - 28px * root.k; height: 1px; background: Palette.glass-specular-bottom; }
+        GlassBevel {
+            bevel-radius: 16px * root.k;
+            controls-dur: root.controls-dur;
+            hover: root.screenshot-hover-bg;
+        }
         // Fond de la pilule actionnable : survol gardé par
         // Rust (la pilule ne disparaît pas sous la main),
         // clics bloqués pour ne pas mettre en pause.

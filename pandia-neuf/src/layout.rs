@@ -94,6 +94,14 @@ pub const QUICK_COMPACT_ROW_PITCH: f32 =
 pub const QUICK_COMPACT_ROW_FONT: f32 = 12.0;
 pub const QUICK_CARD_RADIUS: f32 = 14.0;
 pub const QUICK_COMPACT_CARD_RADIUS: f32 = 12.0;
+/// Hauteur du titre de groupe au-dessus de chaque carte
+/// des réglages rapides (texte 12/11 px semibold secondaire,
+/// aligné bas, respiration avant la carte comprise).
+/// Aucune ligne ajoutée : les indices d'action ne bougent
+/// pas, le titre vit hors des lignes, dans le budget de
+/// densité et de hauteur de contenu défilant.
+pub const QUICK_GROUP_TITLE_H: f32 = 24.0;
+pub const QUICK_COMPACT_GROUP_TITLE_H: f32 = 20.0;
 /// Densité adaptative des cartes quand la sidebar est
 /// haute : une fraction seulement du surplus est répartie,
 /// moitié en hauteur de ligne et moitié en écart, avec
@@ -121,22 +129,26 @@ pub fn quick_adaptive_density(
     rows: usize,
     compact: bool,
     eq_block: bool,
+    title_count: usize,
 ) -> (f32, f32, f32) {
-    let (base_h, base_spacing, max_extra, eq_h) = if compact {
-        (
-            QUICK_COMPACT_ROW_H,
-            QUICK_COMPACT_ROW_SPACING,
-            QUICK_COMPACT_ADAPTIVE_MAX_EXTRA,
-            QUICK_COMPACT_EQ_ROW_H,
-        )
-    } else {
-        (
-            QUICK_ROW_H,
-            QUICK_ROW_SPACING,
-            QUICK_ADAPTIVE_MAX_EXTRA,
-            QUICK_EQ_ROW_H,
-        )
-    };
+    let (base_h, base_spacing, max_extra, eq_h, title_h) =
+        if compact {
+            (
+                QUICK_COMPACT_ROW_H,
+                QUICK_COMPACT_ROW_SPACING,
+                QUICK_COMPACT_ADAPTIVE_MAX_EXTRA,
+                QUICK_COMPACT_EQ_ROW_H,
+                QUICK_COMPACT_GROUP_TITLE_H,
+            )
+        } else {
+            (
+                QUICK_ROW_H,
+                QUICK_ROW_SPACING,
+                QUICK_ADAPTIVE_MAX_EXTRA,
+                QUICK_EQ_ROW_H,
+                QUICK_GROUP_TITLE_H,
+            )
+        };
     let base = (base_h, base_spacing, base_h + base_spacing);
     if rows == 0 || !viewport_h.is_finite() || viewport_h <= 0.0 {
         return base;
@@ -144,7 +156,8 @@ pub fn quick_adaptive_density(
     let fixed_extra = if eq_block { eq_h - base_h } else { 0.0 };
     let base_content = rows as f32 * base_h
         + (rows - 1) as f32 * base_spacing
-        + fixed_extra;
+        + fixed_extra
+        + title_count as f32 * title_h;
     let surplus = viewport_h - QUICK_ADAPTIVE_RESERVE - base_content;
     if surplus <= 0.0 {
         return base;
@@ -230,7 +243,7 @@ pub fn quick_card_bounds(tab: i32, index: usize, count: usize)
     }
     let groups: &[(usize, usize)] = match tab {
         0 => &[(0, 3), (3, 6), (6, 9), (9, 12)],
-        1 => &[(0, 3), (3, 8), (8, 9)],
+        1 => &[(0, 3), (3, 9)],
         2 => &[(0, 2), (2, usize::MAX)],
         3 => &[(0, 2), (2, 4), (4, 6)],
         _ => return (true, true),
@@ -242,6 +255,59 @@ pub fn quick_card_bounds(tab: i32, index: usize, count: usize)
         }
     }
     (true, true)
+}
+
+/// Titre du groupe dont `index` est la première ligne,
+/// ou `None` pour toute autre ligne : un titre par carte
+/// des réglages rapides, FR/EN, aucun titre inventé hors
+/// des quatre onglets ou hors liste. Miroir exact de
+/// `card-title` dans app.slint, prouvé par gardes source.
+pub fn quick_group_title(
+    tab: i32,
+    index: usize,
+    count: usize,
+    lang_en: bool,
+) -> Option<&'static str> {
+    if index >= count
+        || !quick_card_bounds(tab, index, count).0
+    {
+        return None;
+    }
+    Some(match (tab, index, lang_en) {
+        (0, 0, false) => "Apparence",
+        (0, 0, true) => "Appearance",
+        (0, 3, _) => "Liquid Glass",
+        (0, 6, false) => "Fenêtre et animations",
+        (0, 6, true) => "Window and animations",
+        (0, 9, false) => "Barre et panneaux latéraux",
+        (0, 9, true) => "Bar and sidebars",
+        (1, 0, false) => "Format et lecture",
+        (1, 0, true) => "Format and playback",
+        (1, 3, false) => "Ajustements d'image",
+        (1, 3, true) => "Image adjustments",
+        (2, 0, false) => "Délai et volume",
+        (2, 0, true) => "Delay and volume",
+        (2, 2, false) => "Égaliseur",
+        (2, 2, true) => "Equalizer",
+        (3, 0, false) => "Taille et délai",
+        (3, 0, true) => "Size and delay",
+        (3, 2, false) => "Position principale",
+        (3, 2, true) => "Main position",
+        (3, 4, false) => "Sous-titre secondaire",
+        (3, 4, true) => "Secondary subtitle",
+        _ => return None,
+    })
+}
+
+/// Nombre de titres de groupe d'un onglet pour `count`
+/// lignes réelles : budget de densité et de contenu.
+pub fn quick_group_title_count(tab: i32, count: usize)
+    -> usize {
+    (0..count)
+        .filter(|&i| {
+            quick_group_title(tab, i, count, false).is_some()
+        })
+        .count()
 }
 
 /// Une densité complète de panneau : le pas (`row_pitch`)
@@ -3065,12 +3131,35 @@ mod tests {
                           (11, (false, true))] {
             assert_eq!(quick_card_bounds(0, i, 12), want, "layout {i}");
         }
-        // Vidéo, 9 lignes : format, cinq curseurs, reset seul.
+        // Vidéo, 9 lignes : format et lecture, puis
+        // ajustements d'image réinitialisation comprise.
         assert_eq!(quick_card_bounds(1, 0, 9), (true, false));
         assert_eq!(quick_card_bounds(1, 2, 9), (false, true));
         assert_eq!(quick_card_bounds(1, 3, 9), (true, false));
-        assert_eq!(quick_card_bounds(1, 7, 9), (false, true));
-        assert_eq!(quick_card_bounds(1, 8, 9), (true, true));
+        assert_eq!(quick_card_bounds(1, 7, 9), (false, false));
+        assert_eq!(quick_card_bounds(1, 8, 9), (false, true));
+        // Un titre par carte, FR/EN, aucun ailleurs.
+        for (tab, count, want) in [
+            (0, 12, 4), (1, 9, 2), (2, 5, 2), (2, 7, 2),
+            (3, 6, 3), (9, 4, 0), (0, 0, 0),
+        ] {
+            assert_eq!(
+                quick_group_title_count(tab, count), want,
+                "titres onglet {tab} count {count}");
+        }
+        assert_eq!(quick_group_title(0, 0, 12, false),
+                   Some("Apparence"));
+        assert_eq!(quick_group_title(0, 3, 12, true),
+                   Some("Liquid Glass"));
+        assert_eq!(quick_group_title(1, 3, 9, false),
+                   Some("Ajustements d'image"));
+        assert_eq!(quick_group_title(1, 8, 9, false), None);
+        assert_eq!(quick_group_title(2, 2, 7, true),
+                   Some("Equalizer"));
+        assert_eq!(quick_group_title(3, 4, 6, false),
+                   Some("Sous-titre secondaire"));
+        assert_eq!(quick_group_title(0, 1, 12, false), None);
+        assert_eq!(quick_group_title(0, 12, 12, false), None);
         // Audio : profils variables, la carte égaliseur
         // finit toujours à la dernière ligne réelle.
         for count in [5usize, 6, 7] {
@@ -3100,6 +3189,12 @@ mod tests {
             "root.compact-interface ? 12px : 13px",
             "function card-first(tab: int, index: int, count: int) -> bool",
             "function card-last(tab: int, index: int, count: int) -> bool",
+            "function card-title(tab: int, index: int, count: int, lang-en: bool) -> string",
+            "\"Apparence\"",
+            "\"Liquid Glass\"",
+            "\"Ajustements d'image\"",
+            "\"Sous-titre secondaire\"",
+            "root.compact ? 20px : 24px",
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");
         }
@@ -3110,41 +3205,43 @@ mod tests {
         // Vidéo 9 lignes en fenêtre haute : autour de
         // 48/16, jamais le plafond 52/20 d'emblée, réserve
         // basse gardée, contenu toujours dans le viewport.
+        // Vidéo réelle : 2 titres de groupe dans le budget.
         let (row_h, spacing, pitch) =
-            quick_adaptive_density(934.0, 9, false, false);
-        assert!((47.0..49.0).contains(&row_h), "{row_h}");
-        assert!((15.0..17.0).contains(&spacing), "{spacing}");
+            quick_adaptive_density(934.0, 9, false, false, 2);
+        assert!((47.5..48.5).contains(&row_h), "{row_h}");
+        assert!((15.5..16.5).contains(&spacing), "{spacing}");
         assert_eq!(pitch, row_h + spacing);
-        let content = 9.0 * row_h + 8.0 * spacing;
+        let content = 9.0 * row_h + 8.0 * spacing
+            + 2.0 * QUICK_GROUP_TITLE_H;
         assert!(content + QUICK_ADAPTIVE_RESERVE <= 934.0);
         // Plafonds stricts même en très grande hauteur.
         assert_eq!(
-            quick_adaptive_density(4000.0, 9, false, false),
+            quick_adaptive_density(4000.0, 9, false, false, 0),
             (52.0, 20.0, 72.0)
         );
         assert_eq!(
-            quick_adaptive_density(4000.0, 9, true, false),
+            quick_adaptive_density(4000.0, 9, true, false, 0),
             (42.0, 16.0, 58.0)
         );
         // Trop petit, invalide ou vide : base exacte,
         // défilement inchangé.
         for viewport in [0.0, -10.0, 400.0, f32::NAN, f32::INFINITY] {
             assert_eq!(
-                quick_adaptive_density(viewport, 9, false, false),
+                quick_adaptive_density(viewport, 9, false, false, 0),
                 (QUICK_ROW_H, QUICK_ROW_SPACING, QUICK_ROW_PITCH)
             );
         }
         assert_eq!(
-            quick_adaptive_density(934.0, 0, false, false),
+            quick_adaptive_density(934.0, 0, false, false, 0),
             (QUICK_ROW_H, QUICK_ROW_SPACING, QUICK_ROW_PITCH)
         );
         // Égaliseur inclus dans le budget : à viewport
         // égal, l'extra est plus faible qu'sans lui, et le
         // contenu réel reste dans le viewport.
         let (eq_row_h, eq_spacing, _) =
-            quick_adaptive_density(934.0, 10, false, true);
+            quick_adaptive_density(934.0, 10, false, true, 0);
         let (plain_row_h, _, _) =
-            quick_adaptive_density(934.0, 10, false, false);
+            quick_adaptive_density(934.0, 10, false, false, 0);
         assert!(eq_row_h < plain_row_h);
         let eq_content = 9.0 * eq_row_h + QUICK_EQ_ROW_H
             + 9.0 * eq_spacing;
@@ -3155,7 +3252,7 @@ mod tests {
         for viewport in (520..=1600).step_by(20) {
             let viewport = viewport as f32;
             let (row_h, spacing, _) =
-                quick_adaptive_density(viewport, 9, false, false);
+                quick_adaptive_density(viewport, 9, false, false, 0);
             assert!(row_h >= previous, "{viewport}");
             previous = row_h;
             let content = 9.0 * row_h + 8.0 * spacing;
@@ -3174,6 +3271,7 @@ mod tests {
             "root.quick-surplus * 0.10",
             "root.compact ? 6px : 8px",
             "panel-flick.height - 28px",
+            "root.card-title-count * root.card-title-h",
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");
         }

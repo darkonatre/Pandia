@@ -898,12 +898,28 @@ component SidebarPanel inherits Rectangle {
     // (compact 42/16). Ligne égaliseur fixe incluse dans
     // le budget. Hors cartes, densité de base exacte.
     // Formule continue : aucun seuil, aucune oscillation.
+    // Titres de groupe des cartes rapides : un titre
+    // 11 px semibold secondaire au-dessus de chaque
+    // carte, aucune ligne ajoutée (indices d'action
+    // inchangés), hauteur comptée dans la densité et
+    // le contenu défilant. Miroir de
+    // layout::quick_group_title / QUICK_GROUP_TITLE_H.
+    property <length> card-title-h:
+        root.compact ? 20px : 24px;
+    property <int> card-title-count: root.card-mode
+            && root.items.length > 0
+        ? (root.tab == 0 ? 4
+            : root.tab == 1 ? 2
+            : root.tab == 2 ? 2
+            : root.tab == 3 ? 3 : 0)
+        : 0;
     property <length> quick-base-content:
         root.items.length * root.panel-row-h
         + max(0, root.items.length - 1)
             * root.panel-row-spacing
         + (root.eq-block
-            ? root.eq-row-h - root.panel-row-h : 0px);
+            ? root.eq-row-h - root.panel-row-h : 0px)
+        + root.card-title-count * root.card-title-h;
     property <length> quick-surplus: root.card-mode
         ? panel-flick.height - 28px - root.quick-base-content
         : 0px;
@@ -1080,7 +1096,7 @@ component SidebarPanel inherits Rectangle {
         return count <= 0 || index >= count ? true
             : tab == 0 ? index == 0 || index == 3
                 || index == 6 || index == 9
-            : tab == 1 ? index == 0 || index == 3 || index == 8
+            : tab == 1 ? index == 0 || index == 3
             : tab == 2 ? index == 0 || index == 2
             : tab == 3 ? index == 0 || index == 2 || index == 4
             : true;
@@ -1088,10 +1104,43 @@ component SidebarPanel inherits Rectangle {
     function card-last(tab: int, index: int, count: int) -> bool {
         return count <= 0 || index + 1 >= count ? true
             : tab == 0 ? index == 2 || index == 5 || index == 8
-            : tab == 1 ? index == 2 || index == 7
+            : tab == 1 ? index == 2
             : tab == 2 ? index == 1
             : tab == 3 ? index == 1 || index == 3
             : true;
+    }
+    function card-title(tab: int, index: int, count: int, lang-en: bool) -> string {
+        return count <= 0 || index >= count ? ""
+            : tab == 0 && index == 0
+                ? (lang-en ? "Appearance" : "Apparence")
+            : tab == 0 && index == 3 ? "Liquid Glass"
+            : tab == 0 && index == 6
+                ? (lang-en ? "Window and animations"
+                    : "Fenêtre et animations")
+            : tab == 0 && index == 9
+                ? (lang-en ? "Bar and sidebars"
+                    : "Barre et panneaux latéraux")
+            : tab == 1 && index == 0
+                ? (lang-en ? "Format and playback"
+                    : "Format et lecture")
+            : tab == 1 && index == 3
+                ? (lang-en ? "Image adjustments"
+                    : "Ajustements d'image")
+            : tab == 2 && index == 0
+                ? (lang-en ? "Delay and volume"
+                    : "Délai et volume")
+            : tab == 2 && index == 2
+                ? (lang-en ? "Equalizer" : "Égaliseur")
+            : tab == 3 && index == 0
+                ? (lang-en ? "Size and delay"
+                    : "Taille et délai")
+            : tab == 3 && index == 2
+                ? (lang-en ? "Main position"
+                    : "Position principale")
+            : tab == 3 && index == 4
+                ? (lang-en ? "Secondary subtitle"
+                    : "Sous-titre secondaire")
+            : "";
     }
     public function cancel-playlist-drag() {
         root.playlist-dragging = false;
@@ -1662,9 +1711,41 @@ component SidebarPanel inherits Rectangle {
                 ? root.items.length * root.effective-row-pitch
                     + (root.eq-block
                         ? root.eq-row-h - root.effective-row-h : 0px)
+                    + root.card-title-count * root.card-title-h
                 : 0px;
             VerticalLayout { alignment: start; spacing: root.effective-row-spacing;
-                for item[i] in root.items: panel-row := Rectangle {
+                for item[i] in root.items: VerticalLayout {
+                    spacing: 0px;
+                    // Titre de groupe au-dessus de la
+                    // carte, cartes rapides seulement :
+                    // texte 12/11 px secondaire semibold
+                    // aligné sur
+                    // le contenu des lignes, annoncé par
+                    // Narrator, aucun clic, aucun bleu.
+                    if root.card-mode
+                            && root.card-title(root.tab, i,
+                                root.items.length,
+                                root.lang-en) != "": Rectangle {
+                        height: root.card-title-h;
+                        Text {
+                            accessible-role: text;
+                            accessible-label: root.card-title(
+                                root.tab, i, root.items.length,
+                                root.lang-en);
+                            x: root.compact ? 12px : 14px;
+                            width: parent.width
+                                - (root.compact ? 24px : 28px);
+                            height: parent.height;
+                            text: root.card-title(root.tab, i,
+                                root.items.length, root.lang-en);
+                            font-size: root.compact ? 11px : 12px;
+                            font-weight: 600;
+                            color: Palette.text-secondary;
+                            vertical-alignment: bottom;
+                            overflow: elide;
+                        }
+                    }
+                    panel-row := Rectangle {
                     height: item.kind == 8
                         ? root.eq-row-h : root.effective-row-h;
                     border-radius: root.compact ? 6px : 8px;
@@ -3164,6 +3245,7 @@ component SidebarPanel inherits Rectangle {
                                 }
                             }
                             clicked => { root.history-remove(i); } }
+                    }
                     }
                 }
             }

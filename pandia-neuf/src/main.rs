@@ -22506,8 +22506,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             music_or_mini, app.get_k())
                             * scale)
                             .round() as i32;
-                    taskbar.borrow_mut().sync_window_chrome(
-                        window_hwnd(&app), bar_h_px, reserve_px);
+                    let max_btn_w_px =
+                        (pandia_neuf::window_chrome::caption_btn_w(
+                            music_or_mini, app.get_k())
+                            * scale)
+                            .round() as i32;
+                    // Snap Layouts Windows 11 sur le
+                    // bouton agrandir : jamais en plein
+                    // écran (le bouton y sort du plein
+                    // écran) ni en musique/mini verrouillé.
+                    let snap_enabled = !music_or_mini
+                        && !app.window().is_fullscreen();
+                    let (max_hover, max_pressed) = taskbar
+                        .borrow_mut()
+                        .sync_window_chrome(
+                            window_hwnd(&app),
+                            bar_h_px,
+                            reserve_px,
+                            max_btn_w_px,
+                            snap_enabled,
+                        );
+                    if app.get_maximize_hover() != max_hover {
+                        app.set_maximize_hover(max_hover);
+                    }
+                    if app.get_maximize_pressed() != max_pressed {
+                        app.set_maximize_pressed(max_pressed);
+                    }
                     static CHROME_SHADOW_SET:
                         std::sync::atomic::AtomicBool =
                         std::sync::atomic::AtomicBool::new(false);

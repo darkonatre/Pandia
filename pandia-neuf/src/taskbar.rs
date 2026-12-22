@@ -562,23 +562,41 @@ impl Taskbar {
     /// l'accueil (le tirage des bords ne peut pas
     /// attendre le premier média) et publie la
     /// géométrie physique de la ligne pour le
-    /// hit-test `WM_NCHITTEST`. Aucun COM ici : les
+    /// hit-test `WM_NCHITTEST`, Snap Layouts compris
+    /// (`max_btn_w_px`, `snap_enabled` hors plein
+    /// écran et musique/mini verrouillé). Rend le
+    /// survol/pressé non-client du bouton agrandir,
+    /// à republier à l'interface. Aucun COM ici : les
     /// boutons d'aperçu gardent leur chemin différé.
-    /// Hors Windows : inerte.
+    /// Hors Windows : inerte, (faux, faux).
     pub fn sync_window_chrome(
         &mut self,
         hwnd: isize,
         bar_h_px: i32,
         caption_reserve_px: i32,
-    ) {
+        max_btn_w_px: i32,
+        snap_enabled: bool,
+    ) -> (bool, bool) {
         #[cfg(windows)]
         {
-            self.inner
-                .sync_window_chrome(hwnd, bar_h_px, caption_reserve_px);
+            self.inner.sync_window_chrome(
+                hwnd,
+                bar_h_px,
+                caption_reserve_px,
+                max_btn_w_px,
+                snap_enabled,
+            )
         }
         #[cfg(not(windows))]
         {
-            let _ = (hwnd, bar_h_px, caption_reserve_px);
+            let _ = (
+                hwnd,
+                bar_h_px,
+                caption_reserve_px,
+                max_btn_w_px,
+                snap_enabled,
+            );
+            (false, false)
         }
     }
 
@@ -929,6 +947,18 @@ mod win {
         std::sync::atomic::AtomicI32::new(0);
     static CHROME_RESERVE_PX: std::sync::atomic::AtomicI32 =
         std::sync::atomic::AtomicI32::new(0);
+    /// Snap Layouts : largeur physique du bouton
+    /// agrandir et éligibilité publiée par le cycle
+    /// d'interface (faux en plein écran et en
+    /// musique/mini verrouillé), survol/pressé
+    /// non-client relus par le même cycle.
+    static CHROME_MAX_BTN_W_PX: std::sync::atomic::AtomicI32 =
+        std::sync::atomic::AtomicI32::new(0);
+    static CHROME_SNAP_ENABLED: AtomicBool =
+        AtomicBool::new(false);
+    static CHROME_MAX_HOVER: AtomicBool = AtomicBool::new(false);
+    static CHROME_MAX_PRESSED: AtomicBool =
+        AtomicBool::new(false);
     /// HWND ayant reçu les coins arrondis DWM (une
     /// fois par fenêtre, échec silencieux Windows 10).
     static CHROME_CORNERS_HWND: std::sync::atomic::AtomicIsize =
@@ -956,6 +986,22 @@ mod win {
         fn GetCursorPos(point: *mut PointW) -> i32;
         fn IsZoomed(hwnd: isize) -> i32;
         fn IsIconic(hwnd: isize) -> i32;
+        fn PostMessageW(
+            hwnd: isize,
+            msg: u32,
+            wparam: usize,
+            lparam: isize,
+        ) -> i32;
+        fn GetAsyncKeyState(vkey: i32) -> i16;
+        fn SetWindowPos(
+            hwnd: isize,
+            insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
     }
 
     // Coins arrondis Windows 11 pour la fenêtre sans
@@ -984,14 +1030,107 @@ mod win {
         }
     }
 
-    /// Hit-test de tirage des bords pour la fenêtre
-    /// sans bordure (`WM_NCHITTEST`) : modèle pur
-    /// `window_chrome::hit_test`, état réel relu sur
-    /// la fenêtre (style, maximisé, réduit), géométrie
-    /// de ligne publiée par le cycle d'interface.
-    /// `None` = laisser la procédure d'origine répondre
-    /// (zone client, boutons, menus).
-    fn chrome_hit_test(hwnd: isize) -> Option<isize> {
+    /// Le point écran est-il sur le bouton
+    /// agrandir/restaurer éligible Snap Layouts ?
+    /// État réel relu sur la fenêtre : `WS_SYSMENU`
+    /// absent = plein écran winit, réduit = jamais,
+    /// éligibilité publiée par le cycle d'interface
+    /// (faux en musique/mini verrouillé). Maximisé
+    /// reste éligible, comme le restaurer natif.
+    fn maximize_at(hwnd: isize, point: PointW) -> bool {
+        if !CHROME_SNAP_ENABLED.load(Ordering::Relaxed) {
+            return false;
+        }
+        let style = unsafe { get_style(hwnd) };
+        if style & 0x0008_0000 == 0
+            || unsafe { IsIconic(hwnd) } != 0
+        {
+            return false;
+        }
+        let mut rect = RectW::default();
+        // Sûr : structure locale, pointeur valide
+        // pendant l'appel.
+        if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+            return false;
+        }
+        let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
+        let scale = dpi / 96.0;
+        let bar_h = CHROME_BAR_H_PX.load(Ordering::Relaxed);
+        let btn_w = CHROME_MAX_BTN_W_PX.load(Ordering::Relaxed);
+        crate::window_chrome::maximize_hit(
+            (point.x - rect.left) as f32,
+            (point.y - rect.top) as f32,
+            (rect.right - rect.left) as f32,
+            if bar_h > 0 {
+                bar_h as f32
+            } else {
+                crate::window_chrome::MENU_BAR_H * scale
+            },
+            if btn_w > 0 {
+                btn_w as f32
+            } else {
+                crate::window_chrome::CAPTION_BTN_W * scale
+            },
+            true,
+        )
+    }
+
+    /// Survol Snap Layouts relu au curseur réel, pour
+    /// le cycle d'interface : aucun état figé si le
+    /// pointeur sort sans `WM_NCMOUSELEAVE`.
+    fn maximize_hover_now(hwnd: isize) -> bool {
+        let mut point = PointW::default();
+        // Sûr : structure locale, pointeur valide.
+        (unsafe { GetCursorPos(&mut point) } != 0)
+            && maximize_at(hwnd, point)
+    }
+
+    /// `WS_MAXIMIZEBOX` assuré quand Snap Layouts est
+    /// éligible : sans lui Windows n'offre pas les
+    /// dispositions et ignore `SC_MAXIMIZE`. Posé une
+    /// fois (relu à chaque cycle, écrit seulement si
+    /// absent), jamais retiré : l'éligibilité du
+    /// hit-test reste la garde plein écran/musique.
+    fn ensure_maximize_box(hwnd: isize) {
+        const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
+        let style = unsafe { get_style(hwnd) };
+        if style & WS_MAXIMIZEBOX != 0 {
+            return;
+        }
+        let next = (style | WS_MAXIMIZEBOX) as isize;
+        // Sûr : HWND principal vivant, style relu
+        // juste avant, un seul bit ajouté.
+        #[cfg(target_pointer_width = "64")]
+        unsafe {
+            SetWindowLongPtrW(hwnd, -16, next);
+        }
+        #[cfg(not(target_pointer_width = "64"))]
+        unsafe {
+            SetWindowLongW(hwnd, -16, next as i32);
+        }
+        // SWP_NOSIZE|NOMOVE|NOZORDER|NOACTIVATE|
+        // FRAMECHANGED : recalcul du cadre seul.
+        unsafe { SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0037) };
+    }
+
+    /// Hit-test de la fenêtre sans bordure
+    /// (`WM_NCHITTEST`, point écran dans `lParam`) :
+    /// bouton agrandir d'abord (`HTMAXBUTTON`, Snap
+    /// Layouts Windows 11), puis tirage des bords,
+    /// modèle pur `window_chrome`, état réel relu sur
+    /// la fenêtre, géométrie de ligne publiée par le
+    /// cycle d'interface. `None` = laisser la
+    /// procédure d'origine répondre (zone client,
+    /// menus, épingle, réduire, croix).
+    fn chrome_hit_test(hwnd: isize, lparam: isize) -> Option<isize> {
+        // Coordonnées écran signées 16 bits chacune.
+        let point = PointW {
+            x: (lparam & 0xffff) as i16 as i32,
+            y: ((lparam >> 16) & 0xffff) as i16 as i32,
+        };
+        if maximize_at(hwnd, point) {
+            return Some(crate::window_chrome::Hit::MaxButton.code());
+        }
         // WS_SIZEBOX : redimensionnable ; WS_SYSMENU
         // absent = plein écran winit (styles overlapped
         // retirés), aucun tirage dans les deux cas
@@ -1009,12 +1148,9 @@ mod win {
             return None;
         }
         let mut rect = RectW::default();
-        let mut point = PointW::default();
-        // Sûr : structures locales, pointeurs valides
-        // pendant les appels.
-        if unsafe { GetWindowRect(hwnd, &mut rect) } == 0
-            || unsafe { GetCursorPos(&mut point) } == 0
-        {
+        // Sûr : structure locale, pointeur valide
+        // pendant l'appel.
+        if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
             return None;
         }
         let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
@@ -1061,13 +1197,68 @@ mod win {
         wparam: usize,
         lparam: isize,
     ) -> isize {
-        // Fenêtre sans bordure : tirage des bords et
-        // coins rendu ici, tout le reste (menus, titre,
-        // épingle, boutons fenêtre) reste client.
+        // Fenêtre sans bordure : bouton agrandir
+        // (Snap Layouts) et tirage des bords rendus
+        // ici, tout le reste (menus, titre, épingle,
+        // réduire, croix) reste client.
         if msg == 0x0084 {
-            if let Some(code) = chrome_hit_test(hwnd) {
+            if let Some(code) = chrome_hit_test(hwnd, lparam) {
                 return code;
             }
+        }
+        // Clics non-client du bouton agrandir : avalés
+        // (Windows dessinerait son bouton classique),
+        // commande système postée au relâchement dans
+        // le bouton seulement si l'appui a commencé
+        // ici — le second relâchement d'un double-clic
+        // ne doit pas annuler le premier.
+        const HTMAXBUTTON: usize = 9;
+        match msg {
+            // WM_NCMOUSEMOVE
+            0x00a0 => {
+                CHROME_MAX_HOVER
+                    .store(wparam == HTMAXBUTTON, Ordering::Relaxed);
+                if wparam == HTMAXBUTTON {
+                    return 0;
+                }
+            }
+            // WM_NCMOUSELEAVE / WM_CAPTURECHANGED
+            0x02a2 | 0x0215 => {
+                CHROME_MAX_HOVER.store(false, Ordering::Relaxed);
+                CHROME_MAX_PRESSED.store(false, Ordering::Relaxed);
+            }
+            // WM_NCLBUTTONDOWN
+            0x00a1 if wparam == HTMAXBUTTON => {
+                CHROME_MAX_HOVER.store(true, Ordering::Relaxed);
+                CHROME_MAX_PRESSED.store(true, Ordering::Relaxed);
+                return 0;
+            }
+            // WM_NCLBUTTONDBLCLK : avalé sans armer le
+            // relâchement suivant.
+            0x00a3 if wparam == HTMAXBUTTON => {
+                CHROME_MAX_PRESSED.store(false, Ordering::Relaxed);
+                return 0;
+            }
+            // WM_NCLBUTTONUP
+            0x00a2 if wparam == HTMAXBUTTON => {
+                let pressed = CHROME_MAX_PRESSED
+                    .swap(false, Ordering::Relaxed);
+                CHROME_MAX_HOVER.store(true, Ordering::Relaxed);
+                if pressed && maximize_hover_now(hwnd) {
+                    // WM_SYSCOMMAND, SC_MAXIMIZE/SC_RESTORE
+                    // selon l'état réel relu.
+                    let command = if unsafe { IsZoomed(hwnd) } != 0 {
+                        0xf120
+                    } else {
+                        0xf030
+                    };
+                    unsafe {
+                        PostMessageW(hwnd, 0x0112, command, 0)
+                    };
+                }
+                return 0;
+            }
+            _ => {}
         }
         if msg == WM_COMMAND {
             if let Some(button) = decode_command(wparam) {
@@ -1576,14 +1767,36 @@ mod win {
             hwnd: isize,
             bar_h_px: i32,
             caption_reserve_px: i32,
-        ) {
+            max_btn_w_px: i32,
+            snap_enabled: bool,
+        ) -> (bool, bool) {
             if hwnd == 0 {
-                return;
+                return (false, false);
             }
             CHROME_BAR_H_PX.store(bar_h_px, Ordering::Relaxed);
             CHROME_RESERVE_PX
                 .store(caption_reserve_px, Ordering::Relaxed);
+            CHROME_MAX_BTN_W_PX
+                .store(max_btn_w_px, Ordering::Relaxed);
+            CHROME_SNAP_ENABLED
+                .store(snap_enabled, Ordering::Relaxed);
             self.ensure_subclass(hwnd);
+            if snap_enabled {
+                ensure_maximize_box(hwnd);
+            }
+            // Survol relu au curseur réel, pressé seulement
+            // bouton gauche encore tenu : aucun état figé
+            // après sortie du bouton ou relâchement hors
+            // fenêtre.
+            let hover = maximize_hover_now(hwnd);
+            CHROME_MAX_HOVER.store(hover, Ordering::Relaxed);
+            // VK_LBUTTON : bit de poids fort = tenu.
+            let held = unsafe { GetAsyncKeyState(0x01) } < 0;
+            if !held {
+                CHROME_MAX_PRESSED.store(false, Ordering::Relaxed);
+            }
+            let pressed =
+                held && CHROME_MAX_PRESSED.load(Ordering::Relaxed);
             // Coins arrondis DWM une fois par fenêtre :
             // sans bordure native, Windows 11 ne les
             // donne pas tout seul à une fenêtre winit.
@@ -1602,6 +1815,7 @@ mod win {
                     )
                 };
             }
+            (hover, pressed)
         }
 
         pub fn sync(&mut self, hwnd: isize, snapshot: &Snapshot) -> bool {

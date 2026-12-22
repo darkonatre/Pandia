@@ -5045,6 +5045,12 @@ export component App inherits Window {
     // □/❐ du bouton fenêtre de la ligne unique,
     // jamais deviné ici.
     in-out property <bool> window-maximized: false;
+    // Snap Layouts Windows 11 : le survol/pressé du
+    // bouton agrandir arrive en non-client (HTMAXBUTTON),
+    // republié par Rust ; le voile monochrome reste le
+    // nôtre, aucun bleu.
+    in-out property <bool> maximize-hover: false;
+    in-out property <bool> maximize-pressed: false;
     in-out property <string> fullscreen-status: "";
     // Matériau verre façon Liquid Glass IINA (cahier §5,
     // trois interrupteurs Layout) : translucide teinté
@@ -8385,8 +8391,10 @@ export component App inherits Window {
             width: root.caption-btn-w;
             height: parent.height;
             background: btn-touch.pressed
+                    || (i == 1 && root.maximize-pressed)
                 ? (i == 2 ? #f1707a : Palette.veil-18)
                 : btn-touch.has-hover
+                    || (i == 1 && root.maximize-hover)
                 ? (i == 2 ? #e81123 : Palette.veil-15)
                 : transparent;
             animate background { duration: root.controls-dur; easing: ease-in-out; }

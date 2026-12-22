@@ -16,13 +16,17 @@
 //! glyphes redessinés dans `ui/app.slint`, aucun bleu,
 //! rouge Windows seulement au survol de la croix.
 //!
-//! Limites honnêtes : pas de Snap Layouts au survol du
-//! bouton agrandir (il faudrait rendre `HTMAXBUTTON`
-//! et gérer les clics non-client, non prouvé à
-//! l'écran) ; le snap par glisser au bord, Win+flèches
-//! et Alt+Espace restent natifs. Les fenêtres
-//! secondaires (Réglages, Historique…) gardent leur
-//! cadre Windows natif, sobres comme décidé.
+//! Snap Layouts Windows 11 : la sous-classe rend
+//! `HTMAXBUTTON` sur le seul bouton agrandir/restaurer
+//! (jamais en plein écran ni en musique/mini verrouillé),
+//! avale ses clics non-client et poste la commande
+//! système au relâchement dans le bouton ; survol et
+//! pressé sont republiés à l'interface, qui garde le
+//! glyphe maison et le bouton Narrator. Le snap par
+//! glisser au bord, Win+flèches et Alt+Espace restent
+//! natifs. Les fenêtres secondaires (Réglages,
+//! Historique…) gardent leur cadre Windows natif,
+//! sobres comme décidé.
 
 /// Largeur d'un bouton fenêtre (—, □/❐, ×) en fenêtre
 /// normale : 46 pt logiques, la largeur caption
@@ -65,6 +69,18 @@ pub fn caption_reserve(music_or_mini: bool, k: f32) -> f32 {
         MUSIC_PIN_ZONE_W + 3.0 * MUSIC_CAPTION_BTN_W
     } else {
         (PIN_ZONE_W + 3.0 * CAPTION_BTN_W) * k.max(0.1)
+    }
+}
+
+/// Largeur d'un bouton fenêtre (miroir
+/// `caption-btn-w` dans `ui/app.slint`) : le hit-test
+/// Snap Layouts en déduit le rectangle exact du bouton
+/// agrandir, juste avant la croix.
+pub fn caption_btn_w(music_or_mini: bool, k: f32) -> f32 {
+    if music_or_mini {
+        MUSIC_CAPTION_BTN_W
+    } else {
+        CAPTION_BTN_W * k.max(0.1)
     }
 }
 
@@ -128,6 +144,9 @@ pub fn control_action(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
     Client,
+    /// Bouton agrandir/restaurer : Windows 11 y offre
+    /// les Snap Layouts au survol.
+    MaxButton,
     Left,
     Right,
     Top,
@@ -143,6 +162,7 @@ impl Hit {
     pub fn code(self) -> isize {
         match self {
             Hit::Client => 1,       // HTCLIENT
+            Hit::MaxButton => 9,    // HTMAXBUTTON
             Hit::Left => 10,        // HTLEFT
             Hit::Right => 11,       // HTRIGHT
             Hit::Top => 12,         // HTTOP
@@ -153,6 +173,32 @@ impl Hit {
             Hit::BottomRight => 17, // HTBOTTOMRIGHT
         }
     }
+}
+
+/// Le point est-il sur le bouton agrandir/restaurer ?
+/// Modèle pur en pixels physiques : bouton juste avant
+/// la croix, pleine hauteur de la ligne unique. Jamais
+/// quand Snap Layouts est coupé (plein écran,
+/// musique/mini verrouillé, géométrie invalide) ;
+/// maximisé reste éligible, comme le bouton restaurer
+/// natif. Prioritaire sur les bords de tirage : le
+/// bouton touche le haut de la fenêtre.
+pub fn maximize_hit(
+    x: f32,
+    y: f32,
+    width: f32,
+    bar_h: f32,
+    btn_w: f32,
+    enabled: bool,
+) -> bool {
+    enabled
+        && width > 0.0
+        && bar_h > 0.0
+        && btn_w > 0.0
+        && x >= width - 2.0 * btn_w
+        && x < width - btn_w
+        && y >= 0.0
+        && y < bar_h
 }
 
 /// Hit-test pur, en pixels physiques côté Windows
@@ -346,8 +392,30 @@ mod tests {
     #[test]
     fn codes_ht_windows() {
         assert_eq!(Hit::Client.code(), 1);
+        assert_eq!(Hit::MaxButton.code(), 9);
+        assert_eq!(caption_btn_w(false, 1.0), 46.0);
+        assert_eq!(caption_btn_w(false, 1.25), 57.5);
+        assert_eq!(caption_btn_w(true, 1.5), 32.0);
         assert_eq!(Hit::Left.code(), 10);
         assert_eq!(Hit::BottomRight.code(), 17);
+    }
+
+    #[test]
+    fn snap_layouts_bouton_agrandir_exact() {
+        // Fenêtre 1280, barre 36, bouton 46 : agrandir
+        // occupe [1188, 1234), croix [1234, 1280).
+        assert!(maximize_hit(1188.0, 0.0, 1280.0, 36.0, 46.0, true));
+        assert!(maximize_hit(1233.9, 35.9, 1280.0, 36.0, 46.0, true));
+        assert!(!maximize_hit(1187.9, 18.0, 1280.0, 36.0, 46.0, true));
+        assert!(!maximize_hit(1234.0, 18.0, 1280.0, 36.0, 46.0, true));
+        assert!(!maximize_hit(1210.0, 36.0, 1280.0, 36.0, 46.0, true));
+        assert!(!maximize_hit(1210.0, -1.0, 1280.0, 36.0, 46.0, true));
+        // Coupé (plein écran, musique/mini) : jamais.
+        assert!(!maximize_hit(1210.0, 18.0, 1280.0, 36.0, 46.0, false));
+        // Géométrie invalide : jamais inventé.
+        assert!(!maximize_hit(0.0, 0.0, 0.0, 36.0, 46.0, true));
+        assert!(!maximize_hit(1210.0, 18.0, 1280.0, 0.0, 46.0, true));
+        assert!(!maximize_hit(1210.0, 18.0, 1280.0, 36.0, 0.0, true));
     }
 
     #[test]
@@ -367,6 +435,8 @@ mod tests {
             "callback window-control(string);",
             "callback window-drag-start();",
             "in-out property <bool> window-maximized: false;",
+            "in-out property <bool> maximize-hover: false;",
+            "in-out property <bool> maximize-pressed: false;",
             "property <length> caption-btn-w:",
             "property <length> caption-reserve-w:",
             "root.window-control(\"minimize\")",

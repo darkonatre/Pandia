@@ -1493,6 +1493,84 @@ pub fn playlist_display_rows(
     rows
 }
 
+/// Recherche playlist façon IINA, dépassée pour les
+/// grandes listes IPTV propres à l'utilisateur :
+/// requête pliée (casse et accents ignorés, même
+/// `fold_text` que l'historique), chaque mot doit se
+/// retrouver dans le titre ou le groupe. Requête vide
+/// ou blanche = [`playlist_display_rows`] exacte,
+/// repli compris. Pendant la recherche, les groupes
+/// sont toujours dépliés à l'écran (l'état replié
+/// persisté n'est jamais touché et revient quand la
+/// recherche s'efface), seuls les tronçons avec au
+/// moins un résultat gardent leur en-tête, et le
+/// compte de l'en-tête dit les résultats du tronçon,
+/// pas son total caché. Les indices restent les
+/// indices réels : clic, sélection, menu et boutons
+/// monter/descendre visent toujours la bonne entrée.
+pub fn playlist_display_rows_filtered(
+    items: &[PlaylistItem],
+    collapsed: &[String],
+    current: Option<usize>,
+    query: &str,
+) -> Vec<PlaylistDisplayRow> {
+    let tokens: Vec<String> = fold_text(query)
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    if tokens.is_empty() {
+        return playlist_display_rows(items, collapsed, current);
+    }
+    let matches = |item: &PlaylistItem| {
+        let haystack = fold_text(&format!(
+            "{} {}",
+            item.title,
+            item.group.as_deref().unwrap_or_default()
+        ));
+        tokens.iter().all(|token| haystack.contains(token))
+    };
+    if !items.iter().any(|item| playlist_group_of(item).is_some()) {
+        return items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| matches(item))
+            .map(|(index, _)| PlaylistDisplayRow::Entry { index })
+            .collect();
+    }
+    let current = current.filter(|cur| *cur < items.len());
+    let mut rows = Vec::new();
+    let mut start = 0;
+    while start < items.len() {
+        let label = playlist_group_of(&items[start]);
+        let mut end = start + 1;
+        while end < items.len()
+            && playlist_group_of(&items[end]) == label
+        {
+            end += 1;
+        }
+        let hits: Vec<usize> = (start..end)
+            .filter(|index| matches(&items[*index]))
+            .collect();
+        if !hits.is_empty() {
+            rows.push(PlaylistDisplayRow::Header {
+                key: playlist_group_key(label.as_deref()),
+                label,
+                count: hits.len(),
+                expanded: true,
+                first_index: hits[0],
+                contains_current: current
+                    .is_some_and(|cur| (start..end).contains(&cur)),
+            });
+            rows.extend(
+                hits.into_iter()
+                    .map(|index| PlaylistDisplayRow::Entry { index }),
+            );
+        }
+        start = end;
+    }
+    rows
+}
+
 /// La playlist s'affiche-t-elle avec des en-têtes de
 /// groupes ? (au moins un groupe annoncé)
 pub fn playlist_is_grouped(rows: &[PlaylistDisplayRow]) -> bool {
@@ -4580,6 +4658,61 @@ mod tests {
         assert_eq!(playlist_entry_at_display(&rows, 99), None);
         assert_eq!(playlist_display_row_of_entry(&rows, 4), Some(8));
         assert_eq!(playlist_display_row_of_entry(&rows, 99), None);
+    }
+
+    #[test]
+    fn playlist_recherche_pliee_groupes_deplies() {
+        let items = vec![
+            grouped_item("Chaîne Cinéma", Some("Films")),
+            grouped_item("Sport Direct", Some("Sport")),
+            grouped_item("Cinéma Classique", Some("Films")),
+            grouped_item("Météo", None),
+        ];
+        let collapsed = vec![playlist_group_key(Some("Films"))];
+        // Requête vide/blanche : affichage exact, repli
+        // compris, aucun filtrage deviné.
+        assert_eq!(
+            playlist_display_rows_filtered(
+                &items, &collapsed, Some(1), "  "),
+            playlist_display_rows(&items, &collapsed, Some(1))
+        );
+        // Accents et casse pliés, chaque mot requis,
+        // groupe cherchable, groupes dépliés pendant la
+        // recherche malgré l'état replié persisté,
+        // compte = résultats du tronçon, indices réels.
+        let rows = playlist_display_rows_filtered(
+            &items, &collapsed, Some(1), "CINEMA films");
+        assert_eq!(rows.len(), 4);
+        assert!(matches!(
+            &rows[0],
+            PlaylistDisplayRow::Header {
+                count: 1, expanded: true, first_index: 0, ..
+            }
+        ));
+        assert_eq!(playlist_entry_at_display(&rows, 1), Some(0));
+        assert!(matches!(
+            &rows[2],
+            PlaylistDisplayRow::Header {
+                count: 1, expanded: true, first_index: 2, ..
+            }
+        ));
+        assert_eq!(playlist_entry_at_display(&rows, 3), Some(2));
+        // Mot absent d'un titre : aucun résultat, jamais
+        // la ligne voisine.
+        assert!(playlist_display_rows_filtered(
+            &items, &collapsed, None, "cinema sport")
+            .is_empty());
+        // Sans groupe : entrées filtrées seules, indices
+        // réels gardés.
+        let plain = vec![item("Alpha"), item("Bêta"), item("Alphabet")];
+        assert_eq!(
+            playlist_display_rows_filtered(
+                &plain, &[], None, "alpha"),
+            [
+                PlaylistDisplayRow::Entry { index: 0 },
+                PlaylistDisplayRow::Entry { index: 2 },
+            ]
+        );
     }
 
     #[test]

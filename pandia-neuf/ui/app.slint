@@ -966,6 +966,11 @@ component SidebarPanel inherits Rectangle {
     in property <int> playlist-sort-mode: 0;
     in property <int> panel-current-index: -1;
     in property <int> playlist-selection-count: 0;
+    // Recherche playlist (instance playlist seulement) :
+    // champ sous les onglets, filtrage côté Rust
+    // (panels::playlist_display_rows_filtered), aucun
+    // bleu, groupes dépliés pendant la recherche.
+    in-out property <string> playlist-query: "";
     // Sélection visible (groupes repliés exclus) : la
     // géométrie du glisser multi-lignes compte des
     // lignes affichées, pas des entrées cachées.
@@ -1172,6 +1177,7 @@ component SidebarPanel inherits Rectangle {
     callback playlist-action(string, int);
     callback playlist-move-to(int, int);
     callback playlist-select-click(int, bool, bool);
+    callback playlist-query-changed(string);
     callback history-remove(int);
     callback history-clear();
     callback history-query-changed(string);
@@ -1378,6 +1384,96 @@ component SidebarPanel inherits Rectangle {
                     accessible-item-count: root.tabs.length;
                     accessible-action-default => { if (root.open) { self.clicked(); } }
                     enabled: root.open; clicked => { root.panel-tab-clicked(i); } }
+            }
+        }
+        // Recherche playlist façon IINA, pour les grandes
+        // listes IPTV de l'utilisateur : pilule sous les
+        // onglets, seulement onglet Playlist (hauteur 0
+        // et champ désactivé ailleurs, aucun overlay
+        // invisible). Échap vide puis rend le focus,
+        // Entrée rend le focus sans fermer ; la frappe
+        // ne déclenche aucun raccourci lecteur.
+        Rectangle {
+            visible: root.playlist-mode;
+            height: root.playlist-mode
+                ? (root.compact ? 28px : 32px) : 0px;
+            opacity: root.playlist-mode ? 1 : 0;
+                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            border-radius: self.height / 2;
+            background: Palette.veil-08;
+            border-width: 1px;
+            border-color: playlist-search.has-focus
+                ? Palette.accent-fill : Palette.veil-18;
+            animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+            Text {
+                accessible-role: none;
+                visible: root.playlist-query == "";
+                x: 14px; width: parent.width - 52px;
+                text: root.lang-en
+                    ? "Search playlist…" : "Rechercher dans la playlist…";
+                font-size: root.panel-row-font;
+                color: Palette.text-secondary;
+                vertical-alignment: center; overflow: elide;
+            }
+            playlist-search := TextInput {
+                accessible-role: text-input;
+                accessible-label: root.lang-en
+                    ? "Search playlist" : "Rechercher dans la playlist";
+                accessible-value: self.text;
+                accessible-enabled: root.open && root.playlist-mode;
+                enabled: root.open && root.playlist-mode;
+                x: 14px;
+                width: parent.width - 52px;
+                height: parent.height;
+                text <=> root.playlist-query;
+                font-size: root.panel-row-font;
+                color: Palette.text;
+                vertical-alignment: center;
+                single-line: true;
+                edited => { root.playlist-query-changed(self.text); }
+                key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        if (root.playlist-query != "") {
+                            root.playlist-query = "";
+                            root.playlist-query-changed("");
+                        } else {
+                            root.focus-player();
+                        }
+                        return accept;
+                    }
+                    if (event.text == Key.Return) {
+                        root.focus-player();
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            if root.playlist-query != "": Rectangle {
+                x: parent.width - 34px;
+                width: 26px; height: 26px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 13px;
+                background: playlist-clear-query-touch.has-hover
+                    ? Palette.veil-18 : transparent;
+                DrawnGlyph { kind: 0; glyph-color: Palette.text;
+                             glyph-size: 12px;
+                             width: parent.width; height: parent.height; }
+                playlist-clear-query-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.lang-en
+                        ? "Clear search" : "Effacer la recherche";
+                    accessible-enabled: root.playlist-mode;
+                    accessible-action-default => {
+                        if (root.playlist-mode) {
+                            self.clicked();
+                        }
+                    }
+                    enabled: root.playlist-mode;
+                    clicked => {
+                        root.playlist-query = "";
+                        root.playlist-query-changed("");
+                        playlist-search.focus();
+                    } }
             }
         }
         // Recherche historique façon IINA : pilule sous
@@ -1969,6 +2065,7 @@ component SidebarPanel inherits Rectangle {
                                 root.playlist-click-shift =
                                     event.modifiers.shift;
                                 if (root.playlist-mode
+                                        && root.playlist-query == ""
                                         && !item.header
                                         && root.items.length > 1
                                         && !root.playlist-click-ctrl
@@ -3440,6 +3537,9 @@ component SidebarPanel inherits Rectangle {
             text: root.history-mode && root.history-query != ""
                 ? (root.lang-en ? "No history matches this search."
                                 : "Aucun historique ne correspond à cette recherche.")
+                : root.playlist-mode && root.playlist-query != ""
+                ? (root.lang-en ? "No playlist item matches this search."
+                                : "Aucun élément ne correspond à cette recherche.")
                 : "Rien ici pour l’instant.";
             font-size: root.panel-row-font; color: Palette.text-secondary;
             horizontal-alignment: center; vertical-alignment: center;
@@ -3970,6 +4070,9 @@ export component App inherits Window {
     // capturés à l'appui dans SidebarPanel.
     in-out property <int> playlist-selection-count: 0;
     in-out property <int> playlist-visible-selection-count: 0;
+    // Recherche playlist : texte gardé ici, filtrage
+    // et groupes dépliés côté Rust (panels.rs).
+    in-out property <string> playlist-query: "";
     // Sidebar historique (panel 3) : retrait d'entrée au
     // survol et pied « Tout effacer » en deux temps, façon
     // IINA. L'état (armé ou non) vient du modèle Rust,
@@ -4936,6 +5039,7 @@ export component App inherits Window {
     // l'ancre) sur une ligne playlist : sélection seule,
     // jamais de lecture. Le clic simple garde panel-item.
     callback playlist-select-click(int, bool, bool);
+    callback playlist-query-changed(string);
     // Historique : retirer l'entrée i (jamais le fichier),
     // et « Tout effacer » (premier clic arme, second
     // efface ; logique et délai côté Rust, history.rs).
@@ -7223,6 +7327,7 @@ export component App inherits Window {
         playlist-sort-mode: root.playlist-sort-mode;
         panel-current-index: root.panel-current-index;
         playlist-selection-count: root.playlist-selection-count;
+        playlist-query <=> root.playlist-query;
         playlist-visible-selection-count:
             root.playlist-visible-selection-count;
         music-list-h: root.music-list-h;
@@ -7254,6 +7359,9 @@ export component App inherits Window {
         playlist-move-to(f, to) => { root.playlist-move-to(f, to); }
         playlist-select-click(i, c, s) => {
             root.playlist-select-click(i, c, s);
+        }
+        playlist-query-changed(q) => {
+            root.playlist-query-changed(q);
         }
         row-context-menu(i, x, y) => {
             root.panel-focus = 1; root.row-context-menu(i, x, y);

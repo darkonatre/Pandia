@@ -8080,6 +8080,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let playlist_row_map: Rc<
         RefCell<Vec<pandia_neuf::panels::PlaylistDisplayRow>>,
     > = Rc::new(RefCell::new(Vec::new()));
+    // Recherche playlist (grandes listes IPTV) :
+    // requête seule, filtrage pur côté panels.rs,
+    // groupes dépliés pendant la recherche, état
+    // replié persisté jamais touché.
+    let playlist_query: Rc<RefCell<String>> =
+        Rc::new(RefCell::new(String::new()));
     // Recherches récentes persistées + fenêtre historique
     // séparée façon IINA (cahier §4) : même état partagé
     // que le panneau latéral, ouvert/fermé suivi ici pour
@@ -9631,6 +9637,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     PlayerEvent::Volume(v) => state.borrow_mut().volume = v,
                     PlayerEvent::Muted(v) => state.borrow_mut().muted = v,
                     PlayerEvent::Speed(v) => state.borrow_mut().speed = v,
+                    PlayerEvent::Buffered(v) => {
+                        state.borrow_mut().buffered_ahead_s = v;
+                    }
                     PlayerEvent::Title(t) => {
                         if !t.is_empty() { state.borrow_mut().title = t; }
                     }
@@ -10671,6 +10680,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             app.set_media_title(title.into());
             app.set_progress(progress);
+            // Zone tampon distincte, flux réseau à durée
+            // connue seulement (state::buffered_progress).
+            app.set_buffered_progress(state.borrow()
+                .buffered_progress(pandia_neuf::launch::is_stream_url(
+                    &current_timer.borrow())));
             app.set_pos_label(pandia_neuf::fmt_time(pos_s).into());
             // Curseur seek accessible : secondes arrondies,
             // republiées seulement au changement pour ne pas
@@ -12234,6 +12248,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_collapsed = history_collapsed.clone();
         let history_row_map = history_row_map.clone();
         let playlist_row_map = playlist_row_map.clone();
+        let playlist_query = playlist_query.clone();
         let history_searches = history_searches.clone();
         let history_window_open = history_window_open.clone();
         let history_selected = history_selected.clone();
@@ -12779,11 +12794,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // Sans groupe annoncé, entrées
                         // seules comme avant.
                         let display_rows =
-                            pandia_neuf::panels::playlist_display_rows(
+                            pandia_neuf::panels::playlist_display_rows_filtered(
                                 pl.items(),
                                 &prefs.borrow()
                                     .playlist_collapsed_groups,
                                 pl.current_index(),
+                                &playlist_query.borrow(),
                             );
                         *playlist_row_map.borrow_mut() =
                             display_rows.clone();
@@ -13535,6 +13551,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if panels.playlist_open && app.get_playlist_tab() == 0 {
                 let pl = playlist.borrow();
                 app.set_playlist_mode(true);
+                if app.get_playlist_query().as_str()
+                    != playlist_query.borrow().as_str()
+                {
+                    app.set_playlist_query(
+                        playlist_query.borrow().clone().into());
+                }
                 app.set_playlist_shuffled(pl.is_shuffled());
                 app.set_playlist_loop_mode(match pl.loop_mode() {
                     pandia_neuf::panels::LoopMode::Off => 0,
@@ -15735,6 +15757,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let open_add = open_launch_items.clone();
             let refresh_add = refresh_panel.clone();
             app.on_playlist_action(move |action, index| {
+                // Recherche active : les actions globales
+                // (tri, mélange, vider, retirer la
+                // sélection) agiraient sur des entrées
+                // cachées par le filtre, effet surprise
+                // refusé et dit ; boucle, ajout et actions
+                // de ligne visible restent permis.
+                if matches!(action.as_str(),
+                    "sort-name" | "sort-path" | "shuffle"
+                    | "clear" | "remove-selected")
+                {
+                    if let Some(app) = weak_add.upgrade() {
+                        if !app.get_playlist_query().is_empty() {
+                            app.set_notice(video_notice(
+                                "Efface la recherche pour trier, mélanger, vider ou retirer la sélection : ces actions visent toute la liste, entrées cachées comprises.",
+                                "Clear the search to sort, shuffle, clear or remove the selection: those actions affect the whole list, hidden items included.",
+                                app.get_lang_en()).into());
+                            return;
+                        }
+                    }
+                }
                 // Ajouter (barre du bas façon IINA) : dialogue
                 // fichiers, listes .m3u/.pls dépliées comme à
                 // l'ouverture. Liste non vide = file d'attente
@@ -16005,6 +16047,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     refresh();
                 }
             }
+        });
+    }
+    {
+        // Recherche playlist : chaque frappe refiltre,
+        // groupes dépliés pendant la recherche
+        // (panels.rs) ; hors onglet Playlist, callback
+        // périmé ignoré. Le glisser de réordonnancement
+        // est coupé dans l'interface pendant la
+        // recherche (liste complète seulement).
+        let weak = app.as_weak(); let refresh = refresh_panel.clone();
+        let playlist_query = playlist_query.clone();
+        app.on_playlist_query_changed(move |query| {
+            let Some(app) = weak.upgrade() else { return };
+            if !app.get_playlist_open()
+                || app.get_playlist_tab() != 0
+            {
+                return;
+            }
+            *playlist_query.borrow_mut() = query.to_string();
+            refresh();
         });
     }
     {

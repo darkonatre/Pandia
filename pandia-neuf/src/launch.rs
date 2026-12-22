@@ -1128,15 +1128,38 @@ pub fn sanitize_logo_url(raw: &str) -> Option<String> {
     Some(value.split('#').next().unwrap_or(value).to_string())
 }
 
-/// Initiales de pastille logo : deux premières lettres
-/// ou chiffres du titre, majuscules, jamais inventées
+/// Initiales de pastille logo : première lettre ou
+/// chiffre des deux premiers mots du titre, majuscules
+/// (« Chaîne A » = CA, « TF1 » = TF), jamais inventées
 /// au-delà du titre réel.
 pub fn logo_initials(title: &str) -> String {
-    title.chars()
-        .filter(|c| c.is_alphanumeric())
-        .take(2)
-        .flat_map(|c| c.to_uppercase())
-        .collect()
+    let words: Vec<&str> = title
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let initials: String = match words.as_slice() {
+        [] => String::new(),
+        [only] => only.chars().take(2)
+            .flat_map(|c| c.to_uppercase()).collect(),
+        [first, second, ..] => [first, second].iter()
+            .filter_map(|w| w.chars().next())
+            .flat_map(|c| c.to_uppercase()).collect(),
+    };
+    // Plafond d'affichage : une majuscule Unicode peut
+    // s'étendre (ß = SS), la pastille ne porte jamais
+    // plus de deux caractères.
+    initials.chars().take(2).collect()
+}
+
+/// Monogramme de chaîne playlist : toute entrée flux
+/// (chaîne IPTV de la liste de l'utilisateur, logo
+/// annoncé ou non) porte sa pastille d'initiales, pour
+/// un repère visuel cohérent d'une ligne à l'autre.
+/// Un fichier local n'en porte jamais : son affichage
+/// historique façon IINA reste inchangé. Aucune image
+/// distante n'est téléchargée.
+pub fn channel_monogram(title: &str, is_stream: bool) -> String {
+    if is_stream { logo_initials(title) } else { String::new() }
 }
 
 fn extinf_attribute(rest: &str, name: &str) -> Option<String> {
@@ -3383,8 +3406,15 @@ mod tests {
             Some("https://exemple.test/a,b.png"));
         assert_eq!(entries[1].logo, None);
         assert_eq!(entries[2].logo, None);
-        assert_eq!(logo_initials("Chaîne A"), "CH");
+        assert_eq!(logo_initials("Chaîne A"), "CA");
         assert_eq!(logo_initials("  7 sur 7"), "7S");
+        assert_eq!(logo_initials("TF1"), "TF");
+        assert_eq!(logo_initials("!!!"), "");
+        assert_eq!(logo_initials("ßa ßb"), "SS");
+        // Monogramme : flux toujours, fichier local jamais.
+        assert_eq!(channel_monogram("Chaîne A", true), "CA");
+        assert_eq!(channel_monogram("Chaîne A", false), "");
+        assert_eq!(channel_monogram("!!!", true), "");
     }
 
     #[test]

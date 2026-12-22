@@ -12986,11 +12986,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                      None if current => "En cours".into(),
                                      None => String::new(),
                                  });
-                             if it.logo.is_some() {
-                                row.logo_initials =
-                                    pandia_neuf::launch::logo_initials(
-                                        &it.title).into();
-                            }
+                             // Pastille monogramme pour
+                            // toute chaîne flux, logo
+                            // annoncé ou non : repère
+                            // cohérent, aucune image
+                            // distante téléchargée.
+                            row.logo_initials =
+                                pandia_neuf::launch::channel_monogram(
+                                    &it.title,
+                                    pandia_neuf::launch::is_stream_url(
+                                        &it.path.to_string_lossy()))
+                                    .into();
                             row.missing = it.missing;
                              row.selected = selected;
                              row.grouped = grouped;

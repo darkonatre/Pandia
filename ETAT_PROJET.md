@@ -8,6 +8,12 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — titres propres accueil et playlist, 9,1/10, 22 décembre 2026
+
+- Retests écran : Spider-Man et Hunter encore en noms bruts tronqués à l'accueil, playlist brute. Cause : titre historique stocké = stem brut sans extension, non reconnu comme nom de fichier, pris pour un vrai titre. Correctif : détection normalisée titre = nom/stem sur le titre brut avant troncature, marqueurs DUAL/WEB-DL/DDP/CR ajoutés, playlist locale au même titre propre que l'accueil, vrai titre IPTV/PLS et adresse réseau inchangés. Exemples : « Spider-Man Brand New Day 2026 », « Hunter x Hunter 2011 S01E03 Rivals x In x Survival ».
+- Audit conseil Manus compris : Manus UX 8,5/10, Groq cas limites 7/10 sur brief seul, craintes vérifiées (collisions de releases et preuve écran réelles, reste hypothétique ou déjà couvert). **Note arbitrée du morceau : 9,1/10** ; empêchent le 10 : preuve à son écran à refaire, deux releases du même film indistinguables. **Ressemblance IINA environ 87 %, distribuable environ 80 %**, inchangés avant revalidation écran.
+- 839 tests verts en local. Miniature seek en direct poussée `6d5c3bb`, prouvée chez lui : pull fast-forward, 838 tests verts sur son PC, exécutable release frais 13 h 13. Ancien intact, aucune suppression.
+
 ## Lecteur neuf — miniature seek suivant la souris en direct, 9,0/10, 22 décembre 2026
 
 - Demande Redouane après retest miniature 9,1/10 : image suivant la souris en direct au fil du déplacement. Bulle déjà sur `changed mouse-x` ; resserrement du suivi image : pas de quantification 1 s jusqu'à 1 h et 2 s au-delà (avant 2/5 s), stabilisation avant seek 40→12 ms, réception UI 50→16 ms, préchargement voisins ±1,±2 seulement si génération inchangée. Garde-fous inchangés : thread unique dernière demande gagnante, publication seulement si clé de survol exacte, image précédente conservée pendant le scrub, cache LRU 64 images/32 Mo, échecs bornés, repli bulle seule.

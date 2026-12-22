@@ -66,6 +66,18 @@ impl LaunchItem {
     /// repli historique (nom de fichier, adresse sans
     /// identifiants).
     pub fn display_title(&self) -> String {
+        // Fichier local sans vrai titre de liste : titre
+        // propre façon accueil (queue de release coupée),
+        // jamais le nom brut dans la playlist (capture
+        // Redouane 22 déc.). Adresse réseau et titre de
+        // liste IPTV/PLS : inchangés.
+        if !is_stream_url(&self.path) {
+            if let Some(clean) =
+                crate::menus::home_media_label(&self.path, self.title.as_deref())
+            {
+                return clean;
+            }
+        }
         match &self.title {
             Some(title) if !title.trim().is_empty() => title.clone(),
             _ => queue_title(&self.path),
@@ -2577,7 +2589,7 @@ mod tests {
             .map(|i| i.display_title()).collect();
         // Liste d'abord dans son ordre, absent grisé à sa
         // place, bonus direct ensuite, aucun doublon.
-        assert_eq!(titles, vs(&["Deuxième", "Perdu", "Premier", "bonus.mkv"]));
+        assert_eq!(titles, vs(&["Deuxième", "Perdu", "Premier", "bonus"]));
         assert!(plan.media[1].missing);
         assert_eq!(plan.subtitles.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2874,14 +2886,14 @@ mod tests {
         // durée quand même reprise.
         assert_eq!(entries[3].title, None);
         assert_eq!(entries[3].duration_secs, Some(120.0));
-        assert_eq!(entries[3].display_title(), "d.mkv");
+        assert_eq!(entries[3].display_title(), "d");
         assert_eq!(entries[4].title, None);
         assert_eq!(entries[4].duration_secs, Some(120.0));
         assert_eq!(entries[5].duration_secs, None);
         // Sans EXTINF : ni titre ni durée, comme avant.
         assert_eq!(entries[6].title, None);
         assert_eq!(entries[6].duration_secs, None);
-        assert_eq!(entries[6].display_title(), "g.mkv");
+        assert_eq!(entries[6].display_title(), "g");
     }
 
     #[test]

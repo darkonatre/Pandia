@@ -747,15 +747,38 @@ pub fn file_menu_label(path: &str) -> Option<String> {
 /// titre réel s'il existe et n'est pas simplement le nom de
 /// fichier brut, sinon le nom de fichier propre dérivé du
 /// chemin, sinon le titre nettoyé, sinon `None`.
-pub fn media_menu_label(path: &str, title: Option<&str>) -> Option<String> {
+/// Le titre stocké n'est-il que le nom de fichier (avec ou
+/// sans extension, points ou espaces) ? L'historique garde
+/// parfois le stem brut « Spider-Man.Brand.New.Day.2026… »
+/// sans `.mkv` : sans cette reconnaissance, l'accueil le
+/// prenait pour un vrai titre et l'affichait tel quel
+/// (capture Redouane 22 déc.). Comparaison normalisée :
+/// minuscules, séparateurs `.`/`_`/espaces retirés.
+fn title_is_file_name(path: &str, title: &str) -> bool {
+    fn norm(s: &str) -> String {
+        s.chars()
+            .filter(|c| !matches!(c, '.' | '_' | ' ' | '-'))
+            .flat_map(|c| c.to_lowercase())
+            .collect()
+    }
     let file_name = path
         .trim_end_matches(['/', '\\'])
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or(path);
-    if let Some(title) = title.and_then(clean_menu_label) {
-        if title != file_name {
-            return Some(title);
+    let stem = file_name.rsplit_once('.').map(|(s, _)| s).unwrap_or(file_name);
+    let t = norm(title);
+    !t.is_empty() && (t == norm(file_name) || t == norm(stem))
+}
+
+pub fn media_menu_label(path: &str, title: Option<&str>) -> Option<String> {
+    // Comparaison sur le titre brut : le nettoyage tronque
+    // les longs noms de release et fausserait la détection.
+    if let Some(raw) = title {
+        if !title_is_file_name(path, raw) {
+            if let Some(title) = clean_menu_label(raw) {
+                return Some(title);
+            }
         }
     }
     file_menu_label(path).or_else(|| title.and_then(clean_menu_label))
@@ -770,14 +793,8 @@ pub fn media_menu_label(path: &str, title: Option<&str>) -> Option<String> {
 /// épisode SxxExx, avant le marqueur, sont conservés.
 pub fn home_media_label(path: &str, title: Option<&str>) -> Option<String> {
     let label = media_menu_label(path, title)?;
-    let file_name = path
-        .trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path);
     let from_file = title
-        .and_then(clean_menu_label)
-        .map(|t| t == file_name)
+        .map(|t| title_is_file_name(path, t))
         .unwrap_or(true);
     if !from_file {
         return Some(label);
@@ -788,6 +805,7 @@ pub fn home_media_label(path: &str, title: Option<&str>) -> Option<String> {
         "hdtv", "remux", "av1", "x264", "x265", "h264", "h265", "hevc",
         "eac3", "ac3", "dts", "aac", "10bits", "10bit", "hdr", "hdr10",
         "dolby", "atmos", "repack", "proper", "internal", "limited",
+        "dual", "ddp2", "ddp5", "dd5", "cr", "amzn", "nf", "dsnp",
     ];
     let mut kept: Vec<&str> = Vec::new();
     for token in label.split(' ') {
@@ -795,7 +813,10 @@ pub fn home_media_label(path: &str, title: Option<&str>) -> Option<String> {
         let resolution = low.len() >= 4
             && low.ends_with('p')
             && low[..low.len() - 1].chars().all(|c| c.is_ascii_digit());
-        if !kept.is_empty() && (resolution || MARKERS.contains(&low.as_str())) {
+        let head = low.split('-').next().unwrap_or(&low);
+        if !kept.is_empty()
+            && (resolution || MARKERS.contains(&low.as_str()) || MARKERS.contains(&head))
+        {
             break;
         }
         kept.push(token);
@@ -2910,6 +2931,22 @@ mod tests {
             home_media_label(
                 "/x/Hunter.x.Hunter.2011.S01E03.Rivals.x.In.x.Survival.REPACK.1080p.CR.WEB-DL.DUAL.DDP2.0.H.264-Kitsune.mkv",
                 None,
+            ).as_deref(),
+            Some("Hunter x Hunter 2011 S01E03 Rivals x In x Survival")
+        );
+        // Titre historique = stem brut sans extension :
+        // reconnu comme nom de fichier, pas vrai titre.
+        assert_eq!(
+            home_media_label(
+                r"D:\dev\multimedia\Spider-Man.Brand.New.Day.2026.MULTi.VFF.1080p.WEBRip.10bits.EAC3.5.1.AV1-MonoDiSC.mkv",
+                Some("Spider-Man.Brand.New.Day.2026.MULTi.VFF.1080p.WEBRip.10bits.EAC3.5.1.AV1-MonoDiSC"),
+            ).as_deref(),
+            Some("Spider-Man Brand New Day 2026")
+        );
+        assert_eq!(
+            home_media_label(
+                r"D:\dev\multimedia\Hunter.x.Hunter.2011.S01E03.Rivals.x.In.x.Survival.REPACK.1080p.CR.WEB-DL.DUAL.DDP2.0.H.264-Kitsune.mkv",
+                Some("Hunter.x.Hunter.2011.S01E03.Rivals.x.In.x.Survival.REPACK.1080p.CR.WEB-DL.DUAL.DDP2.0.H.264-Kitsune"),
             ).as_deref(),
             Some("Hunter x Hunter 2011 S01E03 Rivals x In x Survival")
         );

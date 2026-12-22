@@ -1271,7 +1271,7 @@ https://exemple.test/v
         assert_eq!(entries[2].duration_secs, None);
         assert_eq!(entries[3].title, None);
         assert_eq!(entries[3].duration_secs, Some(60.0));
-        assert_eq!(entries[3].display_title(), "ep3.mkv");
+        assert_eq!(entries[3].display_title(), "ep3");
         assert_eq!(entries[4].duration_secs, None);
     }
 

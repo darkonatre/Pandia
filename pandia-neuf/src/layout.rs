@@ -1915,7 +1915,7 @@ mod tests {
             "property <length> osc-dock-h: (root.compact-interface ? 38px : 44px) * root.k;",
             "property <length> menu-bar-h: (root.compact-interface ? 24px : 28px) * root.k;",
             "property <length> osc-top-y: 40px * root.k + root.menu-bar-h;",
-            "property <length> music-bottom-h: (root.compact-interface ? 65px : 72px) * root.k;",
+            "property <length> music-bottom-h: (root.compact-interface ? 88px : 96px) * root.k;",
             "height: root.music-mode ? root.music-bottom-h : root.osc-docked ? root.osc-dock-h : root.osc-float-h;",
             "property <length> osc-row-y: (root.compact-interface ? 10px : 14px) * root.k;",
             "property <length> osc-seek-y: root.osc-float-h - (root.compact-interface ? 18px : 21px) * root.k;",

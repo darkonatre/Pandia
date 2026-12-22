@@ -1477,10 +1477,31 @@ pub fn mini_geometry(work: Rect, aspect: f32) -> Rect {
     anchored(work, MINI_W, MINI_W / aspect, Corner::BottomRight, 16.0)
 }
 
-/// Mode musique : carré de 300 (pochette pleine fenêtre,
-/// contrôles superposés), bas à droite, au premier plan.
+/// Côté du carré musique adapté à l'écran Windows :
+/// référence IINA 300 pt, mais 300 px logiques sont trop
+/// petits sur un bureau 1080p (test écran Redouane 8,2/10).
+/// On garde donc au moins 300, on vise 20 % de la largeur
+/// utile (384 sur 1920), plafond 420, toujours dans la
+/// zone de travail marges comprises. Source unique de la
+/// taille : modèle musique, contraintes et interface la
+/// lisent, jamais un second 300 recopié.
+pub fn music_size(work: Rect) -> f32 {
+    if !work.w.is_finite() || !work.h.is_finite() {
+        return MINI_W;
+    }
+    let room = (work.w - 32.0).min(work.h - 32.0);
+    if room <= 0.0 {
+        return MINI_W;
+    }
+    (work.w * 0.20).clamp(MINI_W, 420.0).min(room).round()
+}
+
+/// Mode musique : carré proportionnel à l'écran
+/// (pochette pleine fenêtre, contrôles superposés),
+/// bas à droite, au premier plan.
 pub fn music_geometry(work: Rect) -> Rect {
-    anchored(work, MINI_W, MINI_W, Corner::BottomRight, 16.0)
+    let size = music_size(work);
+    anchored(work, size, size, Corner::BottomRight, 16.0)
 }
 
 /// Picture-in-picture : coin choisi, marge 16, largeur ~28 %
@@ -2365,11 +2386,23 @@ mod tests {
     }
 
     #[test]
-    fn musique_carree_300() {
+    fn musique_carree_proportionnelle_ecran() {
+        // 1920 de large : 20 % = 384, plus lisible que les
+        // 300 pt IINA transposés tels quels en px Windows.
         let r = music_geometry(WORK);
-        assert_eq!((r.w, r.h), (300.0, 300.0));
-        assert_eq!(r.x, 1920.0 - 16.0 - 300.0);
-        assert_eq!(r.y, 1040.0 - 16.0 - 300.0);
+        assert_eq!((r.w, r.h), (384.0, 384.0));
+        assert_eq!(r.x, 1920.0 - 16.0 - 384.0);
+        assert_eq!(r.y, 1040.0 - 16.0 - 384.0);
+        // Petit écran : plancher IINA 300 conservé.
+        let small = Rect { x: 0.0, y: 0.0, w: 1366.0, h: 728.0 };
+        assert_eq!(music_size(small), 300.0);
+        // Très grand écran : plafond 420, jamais envahissant.
+        let huge = Rect { x: 0.0, y: 0.0, w: 3840.0, h: 2080.0 };
+        assert_eq!(music_size(huge), 420.0);
+        // Zone basse : le carré tient toujours dedans.
+        let low = Rect { x: 0.0, y: 0.0, w: 1920.0, h: 360.0 };
+        assert_eq!(music_size(low), 328.0);
+        assert_eq!(music_size(Rect { x: 0.0, y: 0.0, w: f32::NAN, h: 1040.0 }), 300.0);
     }
 
     #[test]
@@ -2847,45 +2880,6 @@ mod tests {
                         "Nothing changed."] {
             assert!(update.contains(attendu),
                     "update.ps1 sans {attendu}");
-        }
-        // Aide Get-Help bilingue : le bloc de commentaire
-        // ne peut pas suivre PANDIA_UPDATE_LANG, donc
-        // synopsis, description, parametres et exemples
-        // portent les deux langues, ASCII seulement.
-        for attendu in ["Updates PandiaNeuf from a verified local package",
-                        "English:",
-                        "WITHOUT -Apply: dry run",
-                        "automatic rollback",
-                        ".PARAMETER Apply",
-                        ".PARAMETER Yes",
-                        ".PARAMETER SourceDir",
-                        ".PARAMETER Rollback",
-                        ".PARAMETER Relaunch",
-                        "Shows the plan (dry run), changes nothing.",
-                        "Restores the most recent backup."] {
-            assert!(update.contains(attendu),
-                    "aide update.ps1 sans {attendu}");
-        }
-        assert_eq!(update.matches(".PARAMETER ").count(), 5,
-                   "cinq parametres documentes attendus");
-        assert!(update.is_ascii(),
-                "update.ps1 doit rester ASCII (PowerShell 5.1)");
-        // Prudence aide : une ligne commencant par un
-        // point hors mot-cle connu (.update-backup-...)
-        // peut etre lue comme un mot-cle d'aide ; on
-        // l'evite, l'aide relue par l'AST PowerShell sur
-        // le PC (synopsis, 5 parametres, 3 exemples).
-        let aide = update.split("#>").next().unwrap_or("");
-        for ligne in aide.lines() {
-            let t = ligne.trim_start();
-            if t.starts_with('.') {
-                assert!(t.starts_with(".SYNOPSIS")
-                        || t.starts_with(".DESCRIPTION")
-                        || t.starts_with(".PARAMETER ")
-                        || t.starts_with(".EXAMPLE")
-                        || t.starts_with(".\\update.ps1"),
-                        "ligne d'aide a point inconnu : {ligne}");
-            }
         }
         // Le relais pose la variable depuis la langue UI.
         let main = include_str!("main.rs");

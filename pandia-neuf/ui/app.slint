@@ -3290,7 +3290,7 @@ component SidebarPanel inherits Rectangle {
 
 export component App inherits Window {
     default-font-family: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
-    title: "Pandia (neuf — prototype 0B)";
+    title: "Pandia";
     preferred-width: 1280px;
     preferred-height: 720px;
     background: transparent;
@@ -3491,9 +3491,10 @@ export component App inherits Window {
     // liste monte de sa propre hauteur.
     property <float> music-list-slide: 0;
     animate music-list-slide { duration: root.music-list-dur; easing: ease-in; }
-    property <bool> music-controls-shown: !root.music-mode
-        || root.osc-visible || root.volume-dragging
-        || root.music-volume-open;
+    // Dépasser IINA : titre, contrôles et progression
+    // permanents en musique, aucun élément ne disparaît
+    // au repos ni ne remplace le titre au survol.
+    property <bool> music-controls-shown: true;
     changed music-mode => {
         root.music-chrome-revealed = false;
         if (!root.music-mode) {
@@ -3740,7 +3741,7 @@ export component App inherits Window {
     // d'autant, progression déjà à osc-seek-y compact) et
     // respiration OSD resserrée sans toucher à la taille
     // de texte choisie. Normal = historique inchangé.
-    property <length> music-bottom-h: (root.compact-interface ? 65px : 72px) * root.k;
+    property <length> music-bottom-h: (root.compact-interface ? 88px : 96px) * root.k;
     property <length> osd-pill-h: (max(root.compact-interface ? 36px : 40px, root.osd-text-size * 1.2px + (root.compact-interface ? 12px : 16px)) + (root.osd-bar-shown ? (root.compact-interface ? 11px : 14px) : 0px)) * root.k;
     // Géométrie des deux sidebars, mêmes formules que
     // layout::dual_sidebar_layout côté Rust : largeurs
@@ -4107,7 +4108,7 @@ export component App inherits Window {
     property <duration> osd-out-dur: root.animations-enabled ? 500ms : 0ms;
     // Défilement titre musique : coupé avec les animations,
     // hors musique et dès que les contrôles remplacent le titre.
-    property <duration> music-marquee-dur: root.animations-enabled ? (root.music-mode && !root.music-controls-shown ? 6000ms : 0ms) : 0ms;
+    property <duration> music-marquee-dur: root.animations-enabled ? (root.music-mode ? 6000ms : 0ms) : 0ms;
     // Texte retenu pendant le fondu de sortie (OSD 500 ms,
     // reprise accueil) : sans lui, le texte disparaîtrait
     // d'un coup dès la fermeture, fondu vide.
@@ -5647,7 +5648,7 @@ export component App inherits Window {
             x: root.osc-docked ? 12px * root.k
                 : root.music-mode ? (parent.width - 120px * root.k) / 2
                 : (parent.width - 108px * root.k) / 2;
-            y: root.music-mode ? 4px * root.k : root.osc-docked ? root.osc-dock-row-y : root.osc-row-y;
+            y: root.music-mode ? (root.compact-interface ? 32px : 38px) * root.k : root.osc-docked ? root.osc-dock-row-y : root.osc-row-y;
             width: 120px * root.k;
             height: root.osc-row-h;
             opacity: root.music-controls-shown ? 1 : 0;
@@ -5739,9 +5740,9 @@ export component App inherits Window {
             visible: root.music-mode;
             clip: true;
             x: 12px * root.k; width: parent.width - 24px * root.k;
-            y: root.music-subtitle == "" ? 9px * root.k : 2px * root.k;
+            y: 4px * root.k;
             height: 18px * root.k;
-            opacity: root.music-mode && !root.music-controls-shown ? 1 : 0;
+            opacity: root.music-mode ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             music-title-text := Text {
                 accessible-role: none;
@@ -5763,8 +5764,8 @@ export component App inherits Window {
             accessible-role: none;
             visible: root.music-mode && root.music-subtitle != "";
             x: 12px * root.k; width: parent.width - 24px * root.k;
-            y: 20px * root.k; height: 14px * root.k;
-            opacity: root.music-mode && !root.music-controls-shown ? 1 : 0;
+            y: 22px * root.k; height: 14px * root.k;
+            opacity: root.music-mode ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             text: root.music-subtitle;
             font-size: 11px * root.k; color: Palette.text-secondary;
@@ -5775,7 +5776,7 @@ export component App inherits Window {
         // volume popover (rayon 18) au-dessus de la zone.
         Rectangle {
             visible: root.music-mode;
-            x: 8px * root.k; y: 4px * root.k;
+            x: 8px * root.k; y: (root.compact-interface ? 32px : 38px) * root.k;
             width: 24px * root.k; height: 28px * root.k;
             border-radius: 12px * root.k;
             background: music-speaker-touch.pressed ? Palette.veil-18 : root.music-volume-open || music-speaker-touch.has-hover ? Palette.veil-12 : transparent;
@@ -5819,7 +5820,7 @@ export component App inherits Window {
         // pochette, retour fenêtre principale (cahier §8).
         HorizontalLayout {
             visible: root.music-mode;
-            x: parent.width - 88px * root.k; y: 4px * root.k;
+            x: parent.width - 88px * root.k; y: (root.compact-interface ? 32px : 38px) * root.k;
             width: 80px * root.k; height: 28px * root.k;
             spacing: 4px * root.k;
             opacity: root.music-controls-shown ? 1 : 0;
@@ -5924,7 +5925,7 @@ export component App inherits Window {
             accessible-role: none;
             visible: root.osc-labels-shown;
             x: root.osc-docked ? 140px * root.k : 8px * root.k;
-            y: root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
+            y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
             // Musique §8 : temps 9 mono, réserve 32 (la piste
             // récupère la différence) ; ailleurs 46 (§2).
             width: root.music-mode ? 32px * root.k : 46px * root.k;
@@ -5947,7 +5948,7 @@ export component App inherits Window {
             // mêmes constantes côté Rust pour la bulle
             // seek. Jamais négative.
             x: root.osc-docked ? (root.osc-labels-shown ? 194px : 140px) * root.k : root.music-mode ? 44px * root.k : 58px * root.k;
-            y: root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
+            y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
             width: root.osc-docked ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : root.music-mode ? parent.width - 88px * root.k : parent.width - 116px * root.k;
             height: root.osc-docked ? 16px * root.k : 13px * root.k;
             Rectangle {
@@ -6084,7 +6085,7 @@ export component App inherits Window {
         Rectangle {
             visible: root.osc-labels-shown;
             x: root.osc-docked ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : root.music-mode ? parent.width - 40px * root.k : parent.width - 54px * root.k;
-            y: root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
+            y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked ? root.osc-dock-seek-y : root.osc-seek-y;
             width: root.music-mode ? 32px * root.k : 46px * root.k;
             height: root.osc-docked ? 16px * root.k : 13px * root.k;
             opacity: root.osc-labels-shown ? 1 : 0;

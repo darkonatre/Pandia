@@ -4209,7 +4209,7 @@ fn apply_music_constraints(
     };
     if active && !mini && spec.mode == pandia_neuf::install::WindowMode::Music {
         let music_h = if playlist_expanded {
-            pandia_neuf::music_mode::MUSIC_SIZE + shown_h.max(0.0)
+            spec.min_w + shown_h.max(0.0)
         } else {
             spec.min_h
         };
@@ -10550,7 +10550,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let win = app.window().size();
             let scale = app.window().scale_factor().max(0.1);
             let (w, h) = (win.width as f32 / scale, win.height as f32 / scale);
-            app.set_k(pandia_neuf::layout::proportion_k(w));
+            // Musique : l'échelle suit le carré réel
+            // proportionnel à l'écran (384/300 sur 1920),
+            // sinon fenêtre agrandie mais contrôles restés
+            // à l'échelle 300. Hors musique, proportion
+            // fenêtre habituelle.
+            app.set_k(if music_active {
+                music_timer.borrow().size()
+                    / pandia_neuf::music_mode::MUSIC_SIZE
+            } else {
+                pandia_neuf::layout::proportion_k(w)
+            });
             // Fenêtre redimensionnée menu ouvert : la cascade
             // serait mal placée, on ferme comme les menus
             // natifs plutôt que de la laisser flotter.
@@ -23259,12 +23269,14 @@ mod tests {
             "in-out property <string> music-subtitle:",
             "in-out property <bool> music-cover: false;",
             "root.music-cover && !root.music-cover-hidden ? transparent : Palette.surface",
-            // Zone basse 72 façon IINA : titre/artiste au
-            // repos, contrôles au survol, pilule volume
-            // rayon 18, bascules playlist/pochette/retour.
+            // Zone basse 96 : titre/artiste, contrôles et
+            // progression permanents (dépasser IINA),
+            // pilule volume rayon 18, bascules
+            // playlist/pochette/retour.
             "height: root.music-mode ? root.music-bottom-h",
-            "property <bool> music-controls-shown:",
-            "opacity: root.music-mode && !root.music-controls-shown ? 1 : 0;",
+            "property <bool> music-controls-shown: true;",
+            "opacity: root.music-mode ? 1 : 0;",
+            "title: \"Pandia\";",
             "border-radius: root.music-mode ? 18px * root.k : 0px;",
             "root.tool-clicked(\"music-return\")",
             // Liste dépliée sous le carré à hauteur tirée,

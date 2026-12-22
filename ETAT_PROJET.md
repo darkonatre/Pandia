@@ -8,6 +8,12 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — mini-lecteur musique proportionnel, titre permanent 9,1/10, 22 décembre 2026
+
+- Test écran Redouane : mini musique 8,2/10, trop petit bas-droite, titre invisible au survol, titre fenêtre tronqué, bande noire. Correctif dépasser IINA : carré proportionnel à l'écran (20 % largeur utile, borné 300–420, soit 384 sur 1920), taille portée par l'état unique (playlist dépliée 384×684, mini suspendu 384×256, contraintes, marge pochette, échelle interface taille/300), zone basse 96 avec titre/artiste, contrôles et progression permanents, titre fenêtre « Pandia », pochette moins letterboxée.
+- **Note du morceau : 9,1/10** après audit conseil rôles distincts Manus compris, défauts réels vérifiés contre le code (source taille unique, retour exact, petits écrans au plancher 300). Ce qui empêche le 10 : preuve à son écran encore à refaire. **Ressemblance IINA environ 87 %, distribuable environ 80 %**, inchangés avant revalidation écran.
+- 823 tests verts en local. Preuve PC après push/pull chez lui, preuve écran à refaire. Ancien intact, aucune suppression.
+
 ## Lecteur neuf — sous-titre au-dessus de l'OSC 9,0/10, 22 décembre 2026
 
 - Test écran Redouane : sous-titre partiellement derrière la barre flottante. Correctif façon IINA : remontée temporaire au-dessus de la barre basse visible (flottante à sa fraction réelle, dockée basse), marge 2 %, plafond 22 %, transition douce 6 %/100 ms, retour exact à la position choisie au masquage, réglage persisté jamais touché, jamais musique ni dockée haute, cache réinitialisé au nouveau média.

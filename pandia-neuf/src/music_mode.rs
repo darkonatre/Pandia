@@ -61,11 +61,13 @@
 //! [`crate::install::mode_spec`], déjà testées : ce module
 //! les orchestre, il ne les redéfinit pas.
 
-use crate::install::{mode_spec, music_geometry, Rect as WorkRect, WindowMode};
+use crate::install::{mode_spec, music_geometry, music_size, Rect as WorkRect, WindowMode};
 use crate::menus::{clean_menu_label, file_menu_label};
 
-/// Côté du carré musique, aligné sur
-/// [`crate::install::MINI_W`] (300 logiques façon IINA).
+/// Plancher du carré musique, aligné sur
+/// [`crate::install::MINI_W`] (300 pt façon IINA). Le côté
+/// réel est proportionnel à l'écran ([`music_size`],
+/// 384 sur 1920) et porté par l'état, source unique.
 pub const MUSIC_SIZE: f32 = crate::install::MINI_W;
 /// Hauteur du mini sans rapport vidéo connu (audio,
 /// musique suspendue) : 300×200. Avec une vidéo, la
@@ -87,11 +89,20 @@ pub const MINI_MAX_H: f32 = 450.0;
 /// aberrant (audio, taille pas encore connue) = repli
 /// honnête [`MINI_H`], jamais une hauteur devinée.
 pub fn mini_height(aspect: Option<f32>) -> f32 {
+    mini_height_for(MUSIC_SIZE, aspect)
+}
+
+/// Hauteur mini pour une largeur donnée : suspension
+/// musique à la largeur du carré (aucun saut latéral),
+/// mini film à 300. Sans rapport connu, hauteur
+/// proportionnelle au plancher 300×200.
+pub fn mini_height_for(width: f32, aspect: Option<f32>) -> f32 {
+    let width = if width.is_finite() && width >= MUSIC_SIZE { width } else { MUSIC_SIZE };
     match aspect {
         Some(a) if a.is_finite() && a > 0.0 => {
-            (MUSIC_SIZE / a).round().clamp(MINI_MIN_H, MINI_MAX_H)
+            (width / a).round().clamp(MINI_MIN_H, MINI_MAX_H * width / MUSIC_SIZE)
         }
-        _ => MINI_H,
+        _ => (MINI_H * width / MUSIC_SIZE).round(),
     }
 }
 /// Hauteur par défaut de la playlist dépliée sous la zone
@@ -249,9 +260,13 @@ pub fn playlist_height(requested: f32) -> f32 {
 /// prend ce qui reste (même sous 200, état déplié gardé),
 /// la préférence n'est jamais écrasée par l'affichage.
 pub fn displayed_playlist_height(preferred: f32, work_h: f32) -> f32 {
+    displayed_playlist_height_for(MUSIC_SIZE, preferred, work_h)
+}
+
+fn displayed_playlist_height_for(size: f32, preferred: f32, work_h: f32) -> f32 {
     let preferred = playlist_height(preferred);
-    if work_h.is_finite() && work_h > MUSIC_SIZE {
-        preferred.min(work_h - MUSIC_SIZE)
+    if work_h.is_finite() && work_h > size {
+        preferred.min(work_h - size)
     } else if work_h.is_finite() && work_h > 0.0 {
         // Zone pas plus haute que le carré : aucun espace
         // liste honnête, mais l'état déplié survit à un
@@ -308,8 +323,8 @@ impl WindowRect {
         }
     }
 
-    fn is_square_music(self) -> bool {
-        (self.w - MUSIC_SIZE).abs() <= 2.0 && (self.h - MUSIC_SIZE).abs() <= 2.0
+    fn is_square_music(self, size: f32) -> bool {
+        (self.w - size).abs() <= 2.0 && (self.h - size).abs() <= 2.0
     }
 
     /// Fenêtre musique playlist dépliée posée : largeur du
@@ -317,10 +332,10 @@ impl WindowRect {
     /// préféré (hauteur tirée, zone basse bornée par
     /// l'écran, aperçu de glisser sous le seuil compris :
     /// liste plus courte mais jamais hors écran).
-    fn is_expanded_music(self) -> bool {
-        (self.w - MUSIC_SIZE).abs() <= 2.0
-            && self.h > MUSIC_SIZE + 20.0
-            && self.h <= MUSIC_SIZE + MUSIC_PLAYLIST_MAX_H + 2.0
+    fn is_expanded_music(self, size: f32) -> bool {
+        (self.w - size).abs() <= 2.0
+            && self.h > size + 20.0
+            && self.h <= size + MUSIC_PLAYLIST_MAX_H + 2.0
     }
 }
 
@@ -349,6 +364,10 @@ pub fn expanded_height(work_h: f32, preferred: f32) -> f32 {
     MUSIC_SIZE + displayed_playlist_height(preferred, work_h)
 }
 
+fn expanded_height_for(size: f32, work_h: f32, preferred: f32) -> f32 {
+    size + displayed_playlist_height_for(size, preferred, work_h)
+}
+
 /// Rectangle déplié depuis le carré du haut : la fenêtre
 /// grandit vers le bas si la place existe (pochette
 /// immobile, façon IINA), sinon vers le haut en gardant
@@ -356,18 +375,18 @@ pub fn expanded_height(work_h: f32, preferred: f32) -> f32 {
 /// dans la zone de travail. Le carré mémorisé devient le
 /// haut du rectangle déplié : replier garde la pochette
 /// où elle est et retire la liste par le bas.
-fn expanded_rect(square: WindowRect, work: WindowRect, preferred: f32) -> WindowRect {
+fn expanded_rect(size: f32, square: WindowRect, work: WindowRect, preferred: f32) -> WindowRect {
     let work = sanitize_work(work);
     let square = square.sanitized();
-    let h = expanded_height(work.h, preferred);
-    let x = square.x.clamp(work.x, (work.x + work.w - MUSIC_SIZE).max(work.x));
+    let h = expanded_height_for(size, work.h, preferred);
+    let x = square.x.clamp(work.x, (work.x + work.w - size).max(work.x));
     let y = if square.y + h <= work.y + work.h {
         square.y
     } else {
-        (square.y + MUSIC_SIZE - h).max(work.y)
+        (square.y + size - h).max(work.y)
     };
     let y = y.clamp(work.y, (work.y + work.h - h).max(work.y));
-    WindowRect::new(x, y, MUSIC_SIZE, h).sanitized()
+    WindowRect::new(x, y, size, h).sanitized()
 }
 
 /// Rectangle déplié pour une hauteur de liste affichée,
@@ -382,6 +401,7 @@ fn expanded_rect(square: WindowRect, work: WindowRect, preferred: f32) -> Window
 /// puis le bas remonte. Fonction de la seule hauteur
 /// visée et du départ, aucun état caché, aucun saut.
 fn rect_for_playlist_height(
+    size: f32,
     start: WindowRect,
     shown_h: f32,
     work: WindowRect,
@@ -389,17 +409,17 @@ fn rect_for_playlist_height(
     let work = sanitize_work(work);
     let start = start.sanitized();
     let shown_h = if shown_h.is_finite() {
-        shown_h.clamp(0.0, (work.h - MUSIC_SIZE).max(0.0))
+        shown_h.clamp(0.0, (work.h - size).max(0.0))
     } else {
-        displayed_playlist_height(MUSIC_PLAYLIST_H, work.h)
+        displayed_playlist_height_for(size, MUSIC_PLAYLIST_H, work.h)
     };
-    let h = MUSIC_SIZE + shown_h;
-    let x = start.x.clamp(work.x, (work.x + work.w - MUSIC_SIZE).max(work.x));
+    let h = size + shown_h;
+    let x = start.x.clamp(work.x, (work.x + work.w - size).max(work.x));
     let y = start
         .y
         .min(work.y + work.h - h)
         .clamp(work.y, (work.y + work.h - h).max(work.y));
-    WindowRect::new(x, y, MUSIC_SIZE, h).sanitized()
+    WindowRect::new(x, y, size, h).sanitized()
 }
 
 /// Recadre un rectangle dans la zone de travail sans
@@ -604,6 +624,10 @@ impl PlaylistHeightResult {
 #[derive(Clone, Debug)]
 pub struct MusicMode {
     active: bool,
+    /// Côté réel du carré, proportionnel à l'écran
+    /// d'entrée ([`music_size`]) : playlist, mini suspendu,
+    /// contraintes et échelle interface le suivent.
+    size: f32,
     origin: Option<Origin>,
     saved: Option<SavedWindow>,
     /// Dernier carré connu (position suivie quand
@@ -660,6 +684,7 @@ impl Default for MusicMode {
     fn default() -> Self {
         Self {
             active: false,
+            size: MUSIC_SIZE,
             origin: None,
             saved: None,
             music_rect: None,
@@ -689,6 +714,11 @@ impl MusicMode {
     /// mini) : coche du menu et présentation compacte.
     pub fn is_active(&self) -> bool {
         self.active
+    }
+
+    /// Côté réel du carré musique posé ou visé.
+    pub fn size(&self) -> f32 {
+        self.size
     }
 
     /// Mini/PiP actif, musique suspendue comprise.
@@ -736,7 +766,7 @@ impl MusicMode {
     /// hauteur tirée. 0 hors dépliée.
     pub fn playlist_margin_ratio(&self) -> f32 {
         if self.active && !self.mini && self.playlist_expanded {
-            let total = MUSIC_SIZE + self.playlist_shown_h.max(0.0);
+            let total = self.size + self.playlist_shown_h.max(0.0);
             (self.playlist_shown_h.max(0.0) / total).clamp(0.0, 0.95)
         } else {
             0.0
@@ -764,7 +794,10 @@ impl MusicMode {
     /// système refuserait la restauration.
     pub fn window_spec(&self) -> crate::install::ModeSpec {
         if self.active && !self.mini && !self.pending {
-            mode_spec(WindowMode::Music)
+            let mut spec = mode_spec(WindowMode::Music);
+            spec.min_w = self.size;
+            spec.min_h = self.size;
+            spec
         } else if self.mini {
             mode_spec(WindowMode::Mini)
         } else {
@@ -782,6 +815,7 @@ impl MusicMode {
         notice: Option<&'static str>,
     ) -> Transition {
         self.active = true;
+        self.size = music_size(sanitize_work(ctx.work));
         self.origin = Some(origin);
         self.saved = saved;
         self.mini = false;
@@ -1035,10 +1069,10 @@ impl MusicMode {
                 );
                 self.settled = false;
                 if self.playlist_expanded {
-                    let rect = expanded_rect(square, ctx.work, self.playlist_h);
-                    self.playlist_shown_h = rect.h - MUSIC_SIZE;
+                    let rect = expanded_rect(self.size, square, ctx.work, self.playlist_h);
+                    self.playlist_shown_h = rect.h - self.size;
                     self.music_rect =
-                        Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+                        Some(WindowRect::new(rect.x, rect.y, self.size, self.size));
                     return Transition::act_animated(
                         WindowAction::MusicPlaylist(rect),
                         Some("Mode musique"),
@@ -1088,28 +1122,28 @@ impl MusicMode {
             // relue à l'instant du geste si le carré vient
             // d'être déplacé (le poll de suivi a 100 ms de
             // retard possible, le geste non).
-            let square = if ctx.current.is_square_music() {
+            let square = if ctx.current.is_square_music(self.size) {
                 let current = ctx.current.sanitized();
                 self.music_rect = Some(current);
                 current
-            } else if ctx.current.is_expanded_music() {
+            } else if ctx.current.is_expanded_music(self.size) {
                 // Dépliée déplacée : le carré du haut suit,
                 // le mini part de la pochette.
                 let current = ctx.current.sanitized();
                 let square =
-                    WindowRect::new(current.x, current.y, MUSIC_SIZE, MUSIC_SIZE);
+                    WindowRect::new(current.x, current.y, self.size, self.size);
                 self.music_rect = Some(square);
                 square
             } else {
                 self.music_rect.unwrap_or(ctx.current)
             };
             let rect = clamp_into(
-                WindowRect::new(square.x, square.y, MUSIC_SIZE, mini_height(aspect)),
+                WindowRect::new(square.x, square.y, self.size, mini_height_for(self.size, aspect)),
                 ctx.work,
             );
             return Transition::act_animated(
                 WindowAction::Mini(rect),
-                Some("Mini-lecteur 300 — premier plan"),
+                Some("Mini-lecteur — premier plan"),
             );
         }
         self.mini_saved = Some(SavedWindow {
@@ -1121,7 +1155,7 @@ impl MusicMode {
             WindowRect::new(ctx.current.x, ctx.current.y, MUSIC_SIZE, mini_height(aspect)),
             ctx.work,
         );
-        Transition::act_animated(WindowAction::Mini(rect), Some("Mini-lecteur 300 — premier plan"))
+        Transition::act_animated(WindowAction::Mini(rect), Some("Mini-lecteur — premier plan"))
     }
 
     /// Réconcilie la playlist dépliée musique avec le
@@ -1148,22 +1182,22 @@ impl MusicMode {
             return Transition::none();
         }
         if want_open {
-            let square = if ctx.current.is_square_music() {
+            let square = if ctx.current.is_square_music(self.size) {
                 ctx.current.sanitized()
             } else {
                 self.music_rect.unwrap_or_else(|| music_rect(ctx.work))
             };
-            let rect = expanded_rect(square, ctx.work, self.playlist_h);
-            self.playlist_shown_h = rect.h - MUSIC_SIZE;
+            let rect = expanded_rect(self.size, square, ctx.work, self.playlist_h);
+            self.playlist_shown_h = rect.h - self.size;
             self.music_rect =
-                Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+                Some(WindowRect::new(rect.x, rect.y, self.size, self.size));
             self.playlist_expanded = true;
             self.settled = false;
             Transition::act_animated(WindowAction::MusicPlaylist(rect), None)
         } else {
-            let square = if ctx.current.is_expanded_music() {
+            let square = if ctx.current.is_expanded_music(self.size) {
                 let current = ctx.current.sanitized();
-                WindowRect::new(current.x, current.y, MUSIC_SIZE, MUSIC_SIZE)
+                WindowRect::new(current.x, current.y, self.size, self.size)
             } else {
                 self.music_rect.unwrap_or_else(|| music_rect(ctx.work))
             };
@@ -1181,15 +1215,15 @@ impl MusicMode {
     /// sinon le carré mémorisé augmenté de la hauteur
     /// affichée connue (jamais une géométrie inventée).
     fn expanded_start_rect(&self, ctx: &WindowContext) -> WindowRect {
-        if ctx.current.is_expanded_music() {
+        if ctx.current.is_expanded_music(self.size) {
             ctx.current.sanitized()
         } else {
             let square = self.music_rect.unwrap_or_else(|| music_rect(ctx.work));
             WindowRect::new(
                 square.x,
                 square.y,
-                MUSIC_SIZE,
-                MUSIC_SIZE + self.playlist_shown_h.max(0.0),
+                self.size,
+                self.size + self.playlist_shown_h.max(0.0),
             )
         }
     }
@@ -1199,7 +1233,7 @@ impl MusicMode {
     /// le plafond de préférence.
     fn playlist_shown_cap(&self, work: WindowRect) -> f32 {
         let work = sanitize_work(work);
-        (work.h - MUSIC_SIZE).clamp(0.0, MUSIC_PLAYLIST_MAX_H)
+        (work.h - self.size).clamp(0.0, MUSIC_PLAYLIST_MAX_H)
     }
 
     /// Début du glisser du bord bas de la liste dépliée.
@@ -1214,13 +1248,13 @@ impl MusicMode {
             || ctx.fullscreen
             || ctx.maximized
             || ctx.minimized
-            || !ctx.current.is_expanded_music()
+            || !ctx.current.is_expanded_music(self.size)
         {
             self.playlist_drag = None;
             return false;
         }
         let start_rect = ctx.current.sanitized();
-        let start_shown_h = (start_rect.h - MUSIC_SIZE)
+        let start_shown_h = (start_rect.h - self.size)
             .round()
             .clamp(0.0, MUSIC_PLAYLIST_MAX_H);
         self.playlist_shown_h = start_shown_h;
@@ -1276,10 +1310,10 @@ impl MusicMode {
         if (preview - self.playlist_shown_h).abs() < 0.5 {
             return PlaylistHeightResult { would_hide, ..PlaylistHeightResult::none() };
         }
-        let rect = rect_for_playlist_height(drag.start_rect, preview, ctx.work);
-        self.playlist_shown_h = rect.h - MUSIC_SIZE;
+        let rect = rect_for_playlist_height(self.size, drag.start_rect, preview, ctx.work);
+        self.playlist_shown_h = rect.h - self.size;
         self.music_rect =
-            Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+            Some(WindowRect::new(rect.x, rect.y, self.size, self.size));
         PlaylistHeightResult {
             transition: Transition::act(WindowAction::MusicPlaylist(rect), None),
             persist: None,
@@ -1314,10 +1348,10 @@ impl MusicMode {
             // Delta aberrant : retour à la hauteur de départ,
             // rien de persisté, jamais une géométrie devinée.
             let rect =
-                rect_for_playlist_height(drag.start_rect, drag.start_shown_h, ctx.work);
-            self.playlist_shown_h = rect.h - MUSIC_SIZE;
+                rect_for_playlist_height(self.size, drag.start_rect, drag.start_shown_h, ctx.work);
+            self.playlist_shown_h = rect.h - self.size;
             self.music_rect =
-                Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+                Some(WindowRect::new(rect.x, rect.y, self.size, self.size));
             return PlaylistHeightResult {
                 transition: Transition::act_animated(WindowAction::MusicPlaylist(rect), None),
                 ..PlaylistHeightResult::none()
@@ -1333,8 +1367,8 @@ impl MusicMode {
                     WindowRect::new(
                         drag.start_rect.x,
                         drag.start_rect.y,
-                        MUSIC_SIZE,
-                        MUSIC_SIZE,
+                        self.size,
+                        self.size,
                     )
                 });
             let rect = clamp_into(square, ctx.work);
@@ -1355,10 +1389,10 @@ impl MusicMode {
         } else {
             desired.clamp(MUSIC_PLAYLIST_PREVIEW_MIN_H.min(cap), cap)
         };
-        let rect = rect_for_playlist_height(drag.start_rect, shown, ctx.work);
-        self.playlist_shown_h = rect.h - MUSIC_SIZE;
+        let rect = rect_for_playlist_height(self.size, drag.start_rect, shown, ctx.work);
+        self.playlist_shown_h = rect.h - self.size;
         self.music_rect =
-            Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+            Some(WindowRect::new(rect.x, rect.y, self.size, self.size));
         self.settled = false;
         let persist = if self.playlist_h <= cap + 0.5
             && shown >= MUSIC_PLAYLIST_MIN_H
@@ -1387,10 +1421,10 @@ impl MusicMode {
             return Transition::none();
         };
         let rect =
-            rect_for_playlist_height(drag.start_rect, drag.start_shown_h, ctx.work);
-        self.playlist_shown_h = rect.h - MUSIC_SIZE;
+            rect_for_playlist_height(self.size, drag.start_rect, drag.start_shown_h, ctx.work);
+        self.playlist_shown_h = rect.h - self.size;
         self.music_rect =
-            Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+            Some(WindowRect::new(rect.x, rect.y, self.size, self.size));
         self.settled = false;
         Transition::act_animated(WindowAction::MusicPlaylist(rect), None)
     }
@@ -1415,11 +1449,11 @@ impl MusicMode {
             };
         }
         let start = self.expanded_start_rect(ctx);
-        let shown = displayed_playlist_height(height, sanitize_work(ctx.work).h);
-        let rect = rect_for_playlist_height(start, shown, ctx.work);
-        self.playlist_shown_h = rect.h - MUSIC_SIZE;
+        let shown = displayed_playlist_height_for(self.size, height, sanitize_work(ctx.work).h);
+        let rect = rect_for_playlist_height(self.size, start, shown, ctx.work);
+        self.playlist_shown_h = rect.h - self.size;
         self.music_rect =
-            Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+            Some(WindowRect::new(rect.x, rect.y, self.size, self.size));
         self.settled = false;
         PlaylistHeightResult {
             transition: Transition::act_animated(WindowAction::MusicPlaylist(rect), None),
@@ -1541,17 +1575,17 @@ impl MusicMode {
                 self.settled = false;
                 return Transition::act(WindowAction::LeaveMaximized, None);
             }
-            if self.playlist_expanded && ctx.current.is_expanded_music() {
+            if self.playlist_expanded && ctx.current.is_expanded_music(self.size) {
                 // Dépliée posée : suivre ses déplacements, le
                 // carré mémorisé est son haut (pochette).
                 self.settled = true;
                 let current = ctx.current.sanitized();
-                self.playlist_shown_h = (current.h - MUSIC_SIZE)
+                self.playlist_shown_h = (current.h - self.size)
                     .round()
                     .clamp(0.0, MUSIC_PLAYLIST_MAX_H);
                 self.music_rect =
-                    Some(WindowRect::new(current.x, current.y, MUSIC_SIZE, MUSIC_SIZE));
-            } else if !self.playlist_expanded && ctx.current.is_square_music() {
+                    Some(WindowRect::new(current.x, current.y, self.size, self.size));
+            } else if !self.playlist_expanded && ctx.current.is_square_music(self.size) {
                 // Carré posé : suivre ses déplacements pour
                 // que mini et retour partent du bon endroit.
                 self.settled = true;
@@ -1564,10 +1598,10 @@ impl MusicMode {
                 self.settled = false;
                 let square = self.music_rect.unwrap_or_else(|| music_rect(ctx.work));
                 if self.playlist_expanded {
-                    let rect = expanded_rect(square, ctx.work, self.playlist_h);
-                    self.playlist_shown_h = rect.h - MUSIC_SIZE;
+                    let rect = expanded_rect(self.size, square, ctx.work, self.playlist_h);
+                    self.playlist_shown_h = rect.h - self.size;
                     self.music_rect =
-                        Some(WindowRect::new(rect.x, rect.y, MUSIC_SIZE, MUSIC_SIZE));
+                        Some(WindowRect::new(rect.x, rect.y, self.size, self.size));
                     return Transition::act(WindowAction::MusicPlaylist(rect), None);
                 }
                 let rect = clamp_into(square, ctx.work);
@@ -1622,7 +1656,7 @@ pub fn music_info(
 mod tests {
     use super::*;
 
-    const WORK: WindowRect = WindowRect { x: 0.0, y: 0.0, w: 1920.0, h: 1040.0 };
+    const WORK: WindowRect = WindowRect { x: 0.0, y: 0.0, w: 1500.0, h: 1040.0 };
     const FILM: WindowRect = WindowRect { x: 320.0, y: 180.0, w: 1280.0, h: 720.0 };
     const WELCOME: WindowRect = WindowRect { x: 680.0, y: 300.0, w: 560.0, h: 440.0 };
 
@@ -1649,7 +1683,7 @@ mod tests {
         let rect = square(music.toggle_manual(true, false, &ctx(FILM)));
         assert_eq!((rect.w, rect.h), (300.0, 300.0));
         // Ancré bas-droite de la zone de travail, marge 16.
-        assert_eq!((rect.x, rect.y), (1920.0 - 16.0 - 300.0, 1040.0 - 16.0 - 300.0));
+        assert_eq!((rect.x, rect.y), (1500.0 - 16.0 - 300.0, 1040.0 - 16.0 - 300.0));
         assert!(music.is_active());
         assert!(music.effective_always_on_top(false));
         assert!(!music.window_spec().resizable);
@@ -1663,6 +1697,28 @@ mod tests {
         assert!(!music.effective_always_on_top(false));
         assert!(music.effective_always_on_top(true));
         assert!(music.window_spec().resizable);
+    }
+
+    #[test]
+    fn carre_proportionnel_1920_titre_et_playlist_suivent() {
+        // Bureau réel de Redouane : carré 384 (20 % de
+        // 1920), playlist dépliée même largeur, mini
+        // suspendu même largeur sans saut latéral.
+        let mut ctx1920 = ctx(FILM);
+        ctx1920.work = WindowRect::new(0.0, 0.0, 1920.0, 1040.0);
+        let mut music = MusicMode::new();
+        let rect = square(music.on_media(true, false, &ctx1920));
+        assert_eq!((rect.w, rect.h), (384.0, 384.0));
+        assert_eq!(music.size(), 384.0);
+        assert_eq!(music.window_spec().min_w, 384.0);
+        let open = expanded(music.sync_playlist(true, &ctx1920));
+        assert_eq!((open.w, open.h), (384.0, 684.0));
+        assert!((music.playlist_margin_ratio() - 300.0 / 684.0).abs() < 0.001);
+        let mini = music.toggle_mini(&ctx1920);
+        assert_eq!(
+            mini.action,
+            WindowAction::Mini(WindowRect::new(open.x, open.y, 384.0, 256.0))
+        );
     }
 
     #[test]
@@ -1959,7 +2015,8 @@ mod tests {
         bad_ctx.work = WindowRect::new(f32::NAN, 0.0, 0.0, -1.0);
         let rect = square(music.toggle_manual(true, false, &bad_ctx));
         assert!(rect.x.is_finite() && rect.y.is_finite());
-        assert_eq!((rect.w, rect.h), (300.0, 300.0));
+        // Zone aberrante : repli 1920×1080, donc carré 384.
+        assert_eq!((rect.w, rect.h), (384.0, 384.0));
         let back = music.toggle_manual(true, false, &ctx(rect));
         match back.action {
             WindowAction::Restore { rect, .. } => {
@@ -2123,7 +2180,7 @@ mod tests {
     #[test]
     fn glisser_bas_grandit_ancrage_bas_puis_persiste() {
         let (mut music, open) = expanded_music();
-        assert_eq!((open.x, open.y, open.h), (1604.0, 424.0, 600.0));
+        assert_eq!((open.x, open.y, open.h), (1184.0, 424.0, 600.0));
         assert!(music.begin_playlist_drag(&ctx(open)));
         // Tirer de 140 vers le bas : le bas resterait sous
         // l'écran, donc il s'ancre au bas de la zone (1040)
@@ -2409,7 +2466,7 @@ mod tests {
         // exacts, milieu à mi-chemin (smoothstep symétrique),
         // progression monotone sans dépassement, au-delà de
         // la durée arrivée tenue.
-        let square = WindowRect::new(1604.0, 724.0, 300.0, 300.0);
+        let square = WindowRect::new(1184.0, 724.0, 300.0, 300.0);
         assert_eq!(animated_rect(FILM, square, 0), FILM);
         assert_eq!(animated_rect(FILM, square, WINDOW_ANIM_MS), square);
         assert_eq!(animated_rect(FILM, square, WINDOW_ANIM_MS * 4), square);
@@ -2440,7 +2497,7 @@ mod tests {
 
     #[test]
     fn glissement_fenetre_refuse_quand_systeme_ou_reglage() {
-        let square = WindowRect::new(1604.0, 724.0, 300.0, 300.0);
+        let square = WindowRect::new(1184.0, 724.0, 300.0, 300.0);
         assert!(should_animate_window(FILM, square, true, false, false, false, false));
         // Animations coupées, arrivée/départ maximisé, plein
         // écran, réduit : pose instantanée comme avant.
@@ -2460,12 +2517,12 @@ mod tests {
         // départ et arrivée décalés du même delta, arrivée
         // toujours le carré exact 300×300, mais là où la
         // main l'a mise au lieu du coin prévu.
-        let square = WindowRect::new(1604.0, 724.0, 300.0, 300.0);
+        let square = WindowRect::new(1184.0, 724.0, 300.0, 300.0);
         let mid = animated_rect(FILM, square, WINDOW_ANIM_MS / 2);
         let grabbed = WindowRect::new(mid.x - 400.0, mid.y - 150.0, mid.w, mid.h);
         let (from, to) = retarget_window_animation(mid, grabbed, FILM, square)
             .expect("déplacement franc re-ciblé");
-        assert_eq!(to, WindowRect::new(1204.0, 574.0, 300.0, 300.0));
+        assert_eq!(to, WindowRect::new(784.0, 574.0, 300.0, 300.0));
         assert_eq!((from.x, from.y), (FILM.x - 400.0, FILM.y - 150.0));
         assert_eq!((from.w, from.h), (FILM.w, FILM.h));
         // La trajectoire re-ciblée finit exactement sur
@@ -2479,12 +2536,12 @@ mod tests {
         let grabbed2 = WindowRect::new(step.x + 60.0, step.y + 30.0, step.w, step.h);
         let (_, to2) = retarget_window_animation(step, grabbed2, from, to)
             .expect("second déplacement re-ciblé");
-        assert_eq!(to2, WindowRect::new(1264.0, 604.0, 300.0, 300.0));
+        assert_eq!(to2, WindowRect::new(844.0, 604.0, 300.0, 300.0));
     }
 
     #[test]
     fn glissement_arrondi_et_lecture_aberrante_sans_reciblage() {
-        let square = WindowRect::new(1604.0, 724.0, 300.0, 300.0);
+        let square = WindowRect::new(1184.0, 724.0, 300.0, 300.0);
         let mid = animated_rect(FILM, square, WINDOW_ANIM_MS / 2);
         // Arrondi DPI seul (≤ tolérance, bornes incluses) :
         // trajectoire inchangée, aucun re-ciblage.
@@ -2566,7 +2623,7 @@ mod tests {
         // notice honnête sans « PiP » accompli, retour exact.
         let mut music = MusicMode::new();
         let mini = music.toggle_mini_aspect(&ctx(FILM), Some(16.0 / 9.0));
-        assert_eq!(mini.notice, Some("Mini-lecteur 300 — premier plan"));
+        assert_eq!(mini.notice, Some("Mini-lecteur — premier plan"));
         match mini.action {
             WindowAction::Mini(rect) => assert_eq!(
                 rect,

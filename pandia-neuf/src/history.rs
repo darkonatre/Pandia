@@ -2585,6 +2585,10 @@ mod tests {
             "\"Lu le\"",
             "callback recent-search(string);",
             "callback record-search(string);",
+            "history-recent-searches",
+            "callback history-record-search(string);",
+            "callback history-clear-recent-searches();",
+            "Rechercher à nouveau dans l’historique : ",
             "panda_transparent.png",
             // Corbeille du fichier façon IINA §4, grisée
             // si impossible.
@@ -2599,6 +2603,9 @@ mod tests {
             "open_history_window",
             "CloseRequestResponse::HideWindow",
             "RecentSearches::load_from",
+            "on_history_record_search",
+            "on_history_clear_recent_searches",
+            "set_history_recent_searches",
             "display_row(",
             "arm_delete_confirmation(",
             "history_trash_enabled(",

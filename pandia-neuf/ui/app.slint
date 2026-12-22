@@ -1007,6 +1007,7 @@ component SidebarPanel inherits Rectangle {
     in property <int> history-count: 0;
     in property <bool> history-group-folder: false;
     in property <int> history-selected-row: -1;
+    in property <[string]> history-recent-searches: [];
     // État vide centré dans la zone de liste, miroir de
     // layout::panel_empty_state : titre et aide selon
     // playlist, historique, chapitres ou recherche sans
@@ -1292,6 +1293,8 @@ component SidebarPanel inherits Rectangle {
     callback history-remove(int);
     callback history-clear();
     callback history-query-changed(string);
+    callback history-record-search(string);
+    callback history-clear-recent-searches();
     callback history-expand-all(bool);
     callback history-grouping(bool);
     callback row-context-menu(int, float, float);
@@ -1782,6 +1785,7 @@ component SidebarPanel inherits Rectangle {
                         return accept;
                     }
                     if (event.text == Key.Return) {
+                        root.history-record-search(root.history-query);
                         root.focus-player();
                         return accept;
                     }
@@ -1818,6 +1822,85 @@ component SidebarPanel inherits Rectangle {
                         history-search.focus();
                     } }
             }
+        }
+        // Recherches récentes historique : mêmes pastilles
+        // que playlist/fenêtre séparée, requête vide seulement.
+        HorizontalLayout {
+            visible: root.history-mode && root.history-query == ""
+                && root.history-recent-searches.length > 0;
+            height: root.history-mode && root.history-query == ""
+                && root.history-recent-searches.length > 0
+                ? (root.compact ? 24px : 28px) : 0px;
+            opacity: root.history-mode && root.history-query == ""
+                && root.history-recent-searches.length > 0 ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            spacing: 6px;
+            Text { accessible-role: none;
+                text: root.lang-en ? "Recent:" : "Récentes :";
+                font-size: root.panel-footer-font;
+                color: Palette.text-secondary; vertical-alignment: center; }
+            Flickable {
+                horizontal-stretch: 1;
+                content-width: history-chips.preferred-width;
+                content-height: parent.height;
+                interactive: root.open && root.panel-id == 3
+                    && root.history-mode && root.history-query == "";
+                history-chips := HorizontalLayout {
+                    spacing: 6px; alignment: start;
+                    for search[i] in root.history-recent-searches: Rectangle {
+                        width: min(160px, history-chip-text.preferred-width + 24px);
+                        height: root.compact ? 24px : 28px;
+                        border-radius: self.height / 2;
+                        background: history-chip-touch.has-hover
+                            ? Palette.accent-fill : Palette.veil-08;
+                        animate background { duration: root.controls-dur; easing: ease-in-out; }
+                        history-chip-text := Text { accessible-role: none;
+                            x: 12px; width: parent.width - 24px; height: parent.height;
+                            text: search; font-size: root.panel-footer-font;
+                            color: history-chip-touch.has-hover
+                                ? Palette.on-accent : Palette.text;
+                            vertical-alignment: center; overflow: elide; }
+                        history-chip-touch := TouchArea {
+                            accessible-role: button;
+                            accessible-label: (root.lang-en
+                                ? "Search history again: "
+                                : "Rechercher à nouveau dans l’historique : ") + search;
+                            accessible-enabled: root.open && root.panel-id == 3
+                                && root.history-mode && root.history-query == "";
+                            accessible-action-default => {
+                                if (root.open && root.panel-id == 3
+                                    && root.history-mode
+                                    && root.history-query == "") { self.clicked(); } }
+                            enabled: root.open && root.panel-id == 3
+                                && root.history-mode && root.history-query == "";
+                            clicked => {
+                                root.history-query = search;
+                                root.history-query-changed(search);
+                                root.history-record-search(search);
+                            } } } } }
+            Rectangle {
+                width: root.compact ? 24px : 28px;
+                height: root.compact ? 24px : 28px;
+                border-radius: self.height / 2;
+                background: history-clear-recent-touch.has-hover
+                    ? Palette.veil-18 : Palette.veil-08;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                DrawnGlyph { kind: 0; glyph-color: Palette.text; glyph-size: 11px;
+                             width: parent.width; height: parent.height; }
+                history-clear-recent-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.lang-en
+                        ? "Clear recent history searches"
+                        : "Effacer les recherches récentes de l’historique";
+                    accessible-enabled: root.open && root.panel-id == 3
+                        && root.history-mode && root.history-query == "";
+                    accessible-action-default => {
+                        if (root.open && root.panel-id == 3
+                            && root.history-mode
+                            && root.history-query == "") { self.clicked(); } }
+                    enabled: root.open && root.panel-id == 3
+                        && root.history-mode && root.history-query == "";
+                    clicked => { root.history-clear-recent-searches(); } } }
         }
         // Basculeur groupes historique façon IINA :
         // Date | Dossier/site, pilule segmentée sous
@@ -4403,6 +4486,7 @@ export component App inherits Window {
     // récents de l'accueil et les menus natifs (aucune
     // animation de sélection à couper).
     in-out property <int> history-selected-row: -1;
+    in-out property <[string]> history-recent-searches: [];
     // Hauteur réelle de la zone défilante de la sidebar
     // historique, lue par Rust au moment de PageHaut/
     // PageBas (history::page_step).
@@ -5351,6 +5435,8 @@ export component App inherits Window {
     callback history-remove(int);
     callback history-clear();
     callback history-query-changed(string);
+    callback history-record-search(string);
+    callback history-clear-recent-searches();
     // Tout développer (true) / tout replier (false) les
     // groupes de date, façon IINA.
     callback history-expand-all(bool);
@@ -7751,6 +7837,7 @@ export component App inherits Window {
         history-count: root.history-count;
         history-group-folder: root.history-group-folder;
         history-selected-row: root.history-selected-row;
+        history-recent-searches: root.history-recent-searches;
         panel-item(i) => {
             root.panel-focus = root.settings-panel;
             root.panel-item(root.settings-panel, i);
@@ -7784,6 +7871,8 @@ export component App inherits Window {
         history-remove(i) => { root.history-remove(i); }
         history-clear => { root.history-clear(); }
         history-query-changed(q) => { root.history-query-changed(q); }
+        history-record-search(q) => { root.history-record-search(q); }
+        history-clear-recent-searches => { root.history-clear-recent-searches(); }
         history-expand-all(e) => { root.history-expand-all(e); }
         history-grouping(g) => { root.history-grouping(g); }
         row-context-menu(i, x, y) => {

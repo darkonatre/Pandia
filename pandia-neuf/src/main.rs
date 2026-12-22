@@ -12476,6 +12476,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *history_row_map.borrow_mut() = rows;
                 app.set_history_count(count);
                 app.set_history_selected_row(sidebar_selected_row);
+                app.set_history_recent_searches(
+                    slint::ModelRc::new(slint::VecModel::from(
+                        history_searches.borrow().items.iter()
+                            .take(5)
+                            .map(slint::SharedString::from)
+                            .collect::<Vec<_>>())));
                 if app.get_history_query().as_str() != query {
                     app.set_history_query(query.clone().into());
                 }
@@ -16175,6 +16181,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             disarm_history_clear(&app, &history_clear_confirm);
             *history_query.borrow_mut() = query.to_string();
+            refresh();
+        });
+    }
+    {
+        // Recherches récentes sidebar Historique : même
+        // modèle/fichier que fenêtre séparée, rollback si
+        // sauvegarde échoue, callback périmé ignoré.
+        let weak = app.as_weak(); let refresh = refresh_panel.clone();
+        let history_searches = history_searches.clone();
+        app.on_history_record_search(move |query| {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_settings_panel() != 3 { return; }
+            let backup = history_searches.borrow().clone();
+            if !history_searches.borrow_mut().add(query.as_str()) { return; }
+            let snapshot = history_searches.borrow().clone();
+            if snapshot.save_to(&pandia_neuf::history::RecentSearches::file()).is_err() {
+                *history_searches.borrow_mut() = backup;
+                app.set_notice(video_notice(
+                    "Recherche non gardée : sauvegarde en échec",
+                    "Search not kept: saving failed",
+                    app.get_lang_en()).into());
+            }
+            refresh();
+        });
+    }
+    {
+        let weak = app.as_weak(); let refresh = refresh_panel.clone();
+        let history_searches = history_searches.clone();
+        app.on_history_clear_recent_searches(move || {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_settings_panel() != 3 { return; }
+            let backup = history_searches.borrow().clone();
+            if history_searches.borrow_mut().clear() == 0 { return; }
+            let snapshot = history_searches.borrow().clone();
+            if snapshot.save_to(&pandia_neuf::history::RecentSearches::file()).is_err() {
+                *history_searches.borrow_mut() = backup;
+                app.set_notice(video_notice(
+                    "Recherches récentes non effacées : sauvegarde en échec",
+                    "Recent searches not cleared: saving failed",
+                    app.get_lang_en()).into());
+            }
             refresh();
         });
     }

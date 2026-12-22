@@ -8086,6 +8086,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // replié persisté jamais touché.
     let playlist_query: Rc<RefCell<String>> =
         Rc::new(RefCell::new(String::new()));
+    // Recherches récentes playlist, fichier séparé de
+    // l'historique : pastilles requête vide seulement,
+    // Entrée ou clic pastille enregistre/remonte.
+    let playlist_searches = Rc::new(RefCell::new(
+        pandia_neuf::history::RecentSearches::load_from(
+            &pandia_neuf::history::RecentSearches::playlist_file(),
+        ),
+    ));
     // Recherches récentes persistées + fenêtre historique
     // séparée façon IINA (cahier §4) : même état partagé
     // que le panneau latéral, ouvert/fermé suivi ici pour
@@ -12249,6 +12257,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_row_map = history_row_map.clone();
         let playlist_row_map = playlist_row_map.clone();
         let playlist_query = playlist_query.clone();
+        let playlist_searches = playlist_searches.clone();
         let history_searches = history_searches.clone();
         let history_window_open = history_window_open.clone();
         let history_selected = history_selected.clone();
@@ -13581,6 +13590,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &playlist_query.borrow(),
                         app.get_lang_en(),
                     ).unwrap_or_default().into());
+                app.set_playlist_recent_searches(
+                    slint::ModelRc::new(slint::VecModel::from(
+                        playlist_searches.borrow().items.iter()
+                            .take(5)
+                            .map(slint::SharedString::from)
+                            .collect::<Vec<_>>())));
                 app.set_playlist_shuffled(pl.is_shuffled());
                 app.set_playlist_loop_mode(match pl.loop_mode() {
                     pandia_neuf::panels::LoopMode::Off => 0,
@@ -13631,6 +13646,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_playlist_mode(false);
                 app.set_playlist_search_results("".into());
                 app.set_playlist_search_results_accessible("".into());
+                app.set_playlist_recent_searches(
+                    slint::ModelRc::new(slint::VecModel::from(
+                        Vec::<slint::SharedString>::new())));
                 app.set_playlist_shuffled(false);
                 app.set_playlist_loop_mode(0);
                 app.set_playlist_total("".into());
@@ -16093,6 +16111,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             *playlist_query.borrow_mut() = query.to_string();
             refresh();
+        });
+    }
+    {
+        // Recherches récentes playlist : Entrée et clic
+        // pastille enregistrent/remontent (dédup casse/
+        // accents, plafond du modèle), effacement séparé
+        // de l'historique. Hors onglet Playlist, callback
+        // périmé ignoré ; sauvegarde atomique du modèle.
+        let weak = app.as_weak(); let refresh = refresh_panel.clone();
+        let playlist_searches = playlist_searches.clone();
+        app.on_playlist_record_search(move |query| {
+            let Some(app) = weak.upgrade() else { return };
+            if !app.get_playlist_open()
+                || app.get_playlist_tab() != 0
+            {
+                return;
+            }
+            let changed = playlist_searches.borrow_mut()
+                .add(query.as_str());
+            if changed {
+                let snapshot = playlist_searches.borrow().clone();
+                let _ = snapshot.save_to(
+                    &pandia_neuf::history::RecentSearches::playlist_file());
+                refresh();
+            }
+        });
+    }
+    {
+        let weak = app.as_weak(); let refresh = refresh_panel.clone();
+        let playlist_searches = playlist_searches.clone();
+        app.on_playlist_clear_recent_searches(move || {
+            let Some(app) = weak.upgrade() else { return };
+            if !app.get_playlist_open()
+                || app.get_playlist_tab() != 0
+            {
+                return;
+            }
+            if playlist_searches.borrow_mut().clear() > 0 {
+                let snapshot = playlist_searches.borrow().clone();
+                let _ = snapshot.save_to(
+                    &pandia_neuf::history::RecentSearches::playlist_file());
+                refresh();
+            }
         });
     }
     {

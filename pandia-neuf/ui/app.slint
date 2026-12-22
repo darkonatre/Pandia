@@ -992,6 +992,10 @@ component SidebarPanel inherits Rectangle {
     // vide sans requête ; version complète Narrator.
     in property <string> playlist-search-results: "";
     in property <string> playlist-search-results-accessible: "";
+    // Recherches récentes playlist (5 plus récentes,
+    // composées côté Rust) : pastilles sous la pilule,
+    // seulement requête vide, aucun bleu.
+    in property <[string]> playlist-recent-searches: [];
     // Sélection visible (groupes repliés exclus) : la
     // géométrie du glisser multi-lignes compte des
     // lignes affichées, pas des entrées cachées.
@@ -1232,6 +1236,8 @@ component SidebarPanel inherits Rectangle {
     callback playlist-move-to(int, int);
     callback playlist-select-click(int, bool, bool);
     callback playlist-query-changed(string);
+    callback playlist-record-search(string);
+    callback playlist-clear-recent-searches();
     callback history-remove(int);
     callback history-clear();
     callback history-query-changed(string);
@@ -1518,6 +1524,8 @@ component SidebarPanel inherits Rectangle {
                         return accept;
                     }
                     if (event.text == Key.Return) {
+                        root.playlist-record-search(
+                            root.playlist-query);
                         root.focus-player();
                         return accept;
                     }
@@ -1550,6 +1558,120 @@ component SidebarPanel inherits Rectangle {
                         root.playlist-query-changed("");
                         playlist-search.focus();
                     } }
+            }
+        }
+        // Recherches récentes playlist : pastilles
+        // défilantes sous la pilule, seulement onglet
+        // Playlist et requête vide (hauteur 0 et clics
+        // gatés ailleurs, aucun overlay invisible).
+        // Clic = requête remplie, filtre appliqué et
+        // recherche remontée en tête côté Rust.
+        HorizontalLayout {
+            visible: root.playlist-mode
+                && root.playlist-query == ""
+                && root.playlist-recent-searches.length > 0;
+            height: root.playlist-mode
+                && root.playlist-query == ""
+                && root.playlist-recent-searches.length > 0
+                ? (root.compact ? 24px : 28px) : 0px;
+            opacity: root.playlist-mode
+                && root.playlist-query == ""
+                && root.playlist-recent-searches.length > 0
+                ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            spacing: 6px;
+            Text {
+                accessible-role: none;
+                text: root.lang-en ? "Recent:" : "Récentes :";
+                font-size: root.panel-footer-font;
+                color: Palette.text-secondary;
+                vertical-alignment: center;
+            }
+            Flickable {
+                horizontal-stretch: 1;
+                content-width: playlist-chips.preferred-width;
+                content-height: parent.height;
+                interactive: root.open && root.playlist-mode
+                    && root.playlist-query == "";
+                playlist-chips := HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for search[i] in root.playlist-recent-searches: Rectangle {
+                        width: min(160px,
+                            playlist-chip-text.preferred-width + 24px);
+                        height: root.compact ? 24px : 28px;
+                        border-radius: self.height / 2;
+                        background: playlist-chip-touch.has-hover
+                            ? Palette.accent-fill : Palette.veil-08;
+                        animate background { duration: root.controls-dur; easing: ease-in-out; }
+                        playlist-chip-text := Text {
+                            accessible-role: none;
+                            x: 12px;
+                            width: parent.width - 24px;
+                            height: parent.height;
+                            text: search;
+                            font-size: root.panel-footer-font;
+                            color: playlist-chip-touch.has-hover
+                                ? Palette.on-accent : Palette.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        playlist-chip-touch := TouchArea {
+                            accessible-role: button;
+                            accessible-label: (root.lang-en
+                                ? "Search playlist again: "
+                                : "Rechercher à nouveau dans la playlist : ")
+                                + search;
+                            accessible-enabled: root.open
+                                && root.playlist-mode
+                                && root.playlist-query == "";
+                            accessible-action-default => {
+                                if (root.open && root.playlist-mode
+                                    && root.playlist-query == "") {
+                                    self.clicked();
+                                }
+                            }
+                            enabled: root.open && root.playlist-mode
+                                && root.playlist-query == "";
+                            clicked => {
+                                root.playlist-query = search;
+                                root.playlist-query-changed(search);
+                                root.playlist-record-search(search);
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                width: root.compact ? 24px : 28px;
+                height: root.compact ? 24px : 28px;
+                border-radius: self.height / 2;
+                background: playlist-clear-recent-touch.has-hover
+                    ? Palette.veil-18 : Palette.veil-08;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                DrawnGlyph { kind: 0; glyph-color: Palette.text;
+                             glyph-size: 11px;
+                             width: parent.width; height: parent.height; }
+                playlist-clear-recent-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.lang-en
+                        ? "Clear recent playlist searches"
+                        : "Effacer les recherches récentes de la playlist";
+                    accessible-enabled: root.open
+                        && root.playlist-mode
+                        && root.playlist-query == "";
+                    accessible-action-default => {
+                        if (root.open && root.playlist-mode
+                            && root.playlist-query == "") {
+                            self.clicked();
+                        }
+                    }
+                    enabled: root.open && root.playlist-mode
+                        && root.playlist-query == "";
+                    clicked => {
+                        root.playlist-clear-recent-searches();
+                    }
+                }
             }
         }
         // Recherche historique façon IINA : pilule sous
@@ -4184,6 +4306,7 @@ export component App inherits Window {
     in-out property <string> playlist-query: "";
     in-out property <string> playlist-search-results: "";
     in-out property <string> playlist-search-results-accessible: "";
+    in-out property <[string]> playlist-recent-searches: [];
     // Sidebar historique (panel 3) : retrait d'entrée au
     // survol et pied « Tout effacer » en deux temps, façon
     // IINA. L'état (armé ou non) vient du modèle Rust,
@@ -5151,6 +5274,8 @@ export component App inherits Window {
     // jamais de lecture. Le clic simple garde panel-item.
     callback playlist-select-click(int, bool, bool);
     callback playlist-query-changed(string);
+    callback playlist-record-search(string);
+    callback playlist-clear-recent-searches();
     // Historique : retirer l'entrée i (jamais le fichier),
     // et « Tout effacer » (premier clic arme, second
     // efface ; logique et délai côté Rust, history.rs).
@@ -7442,6 +7567,8 @@ export component App inherits Window {
         playlist-search-results: root.playlist-search-results;
         playlist-search-results-accessible:
             root.playlist-search-results-accessible;
+        playlist-recent-searches:
+            root.playlist-recent-searches;
         playlist-visible-selection-count:
             root.playlist-visible-selection-count;
         music-list-h: root.music-list-h;
@@ -7476,6 +7603,12 @@ export component App inherits Window {
         }
         playlist-query-changed(q) => {
             root.playlist-query-changed(q);
+        }
+        playlist-record-search(q) => {
+            root.playlist-record-search(q);
+        }
+        playlist-clear-recent-searches => {
+            root.playlist-clear-recent-searches();
         }
         row-context-menu(i, x, y) => {
             root.panel-focus = 1; root.row-context-menu(i, x, y);

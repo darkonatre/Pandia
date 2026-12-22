@@ -1195,6 +1195,14 @@ impl RecentSearches {
             .join("history-searches.txt")
     }
 
+    /// Fichier séparé des recherches récentes playlist :
+    /// effacer l'historique ou ses recherches ne touche
+    /// jamais celles de la playlist, et inversement.
+    pub fn playlist_file() -> PathBuf {
+        crate::settings::Settings::data_dir()
+            .join("playlist-searches.txt")
+    }
+
     /// Retient une recherche validée (Entrée, ouverture
     /// d'un résultat, clic sur une récente). Vide ou
     /// espaces seuls : rien. Trop longue : tronquée à
@@ -1202,12 +1210,18 @@ impl RecentSearches {
     /// silence après coup. Renvoie vrai si la liste a
     /// changé (à sauvegarder).
     pub fn add(&mut self, query: &str) -> bool {
-        let trimmed = query.trim();
-        if trimmed.is_empty() {
+        // Espaces multiples/Unicode normalisés : la même
+        // recherche tapée autrement ne crée pas de
+        // doublon visuel dans les pastilles.
+        let normalized = query
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if normalized.is_empty() {
             return false;
         }
         let kept: String =
-            trimmed.chars().take(MAX_SEARCH_CHARS).collect();
+            normalized.chars().take(MAX_SEARCH_CHARS).collect();
         let key = crate::panels::fold_text(&kept);
         let before = self.items.clone();
         self.items
@@ -2436,6 +2450,7 @@ mod tests {
         assert_eq!(searches.items, vec!["ete a paris", "hiver"]);
         // Déjà en tête à l'identique : aucun changement.
         assert!(!searches.add("ete a paris"));
+        assert!(!searches.add("  ete   a\u{00a0}paris  "));
         for i in 0..20 {
             searches.add(&format!("recherche {i}"));
         }
@@ -2454,6 +2469,12 @@ mod tests {
         searches.add("Film");
         searches.save_to(&path).unwrap();
         assert_eq!(RecentSearches::load_from(&path), searches);
+        assert_ne!(
+            RecentSearches::file(),
+            RecentSearches::playlist_file()
+        );
+        assert!(RecentSearches::playlist_file()
+            .ends_with("playlist-searches.txt"));
         assert_eq!(
             RecentSearches::load_from(Path::new("/inexistant/s.txt")),
             RecentSearches::default()

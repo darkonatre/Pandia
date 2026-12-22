@@ -156,6 +156,62 @@ pub fn quick_adaptive_density(
     (row_h, spacing, row_h + spacing)
 }
 
+/// Densité adaptative de la playlist quand peu
+/// d'éléments laissent un grand vide central en fenêtre
+/// haute (défaut écran 22 déc.) : même logique bornée
+/// que les réglages rapides, plafonds plus sobres pour
+/// rester une liste IINA (ligne 34→41, écart 2→5,5, pas plafonné 46,5 ;
+/// compact 28→33, écart 1→3,5, pas 36,5), réserve basse gardée,
+/// fraction du surplus seulement. Chapitres, historique,
+/// musique dépliée et réglages gardent la base exacte :
+/// le miroir Slint ne l'applique qu'en playlist-mode
+/// hors music-expanded. Le pas effectif est lu par le
+/// glisser, le dépôt et l'auto-défilement, jamais 36 en
+/// dur. Formule continue monotone, aucune oscillation.
+pub const PLAYLIST_ADAPTIVE_RESERVE: f32 = 28.0;
+pub const PLAYLIST_ADAPTIVE_FACTOR: f32 = 0.12;
+pub const PLAYLIST_ADAPTIVE_MAX_EXTRA: f32 = 7.0;
+pub const PLAYLIST_COMPACT_ADAPTIVE_MAX_EXTRA: f32 = 5.0;
+pub const PLAYLIST_ADAPTIVE_SPACING_RATIO: f32 = 0.5;
+
+pub fn playlist_adaptive_density(
+    viewport_h: f32,
+    rows: usize,
+    compact: bool,
+) -> (f32, f32, f32) {
+    let (base_h, base_spacing, max_extra) = if compact {
+        (
+            COMPACT_ROW_H,
+            COMPACT_ROW_SPACING,
+            PLAYLIST_COMPACT_ADAPTIVE_MAX_EXTRA,
+        )
+    } else {
+        (
+            PANEL_ROW_H,
+            PANEL_ROW_SPACING,
+            PLAYLIST_ADAPTIVE_MAX_EXTRA,
+        )
+    };
+    let base = (base_h, base_spacing, base_h + base_spacing);
+    if rows == 0 || !viewport_h.is_finite() || viewport_h <= 0.0 {
+        return base;
+    }
+    let base_content = rows as f32 * base_h
+        + (rows - 1) as f32 * base_spacing;
+    let surplus =
+        viewport_h - PLAYLIST_ADAPTIVE_RESERVE - base_content;
+    if surplus <= 0.0 {
+        return base;
+    }
+    let extra = (surplus * PLAYLIST_ADAPTIVE_FACTOR
+        / rows as f32)
+        .min(max_extra);
+    let row_h = base_h + extra;
+    let spacing =
+        base_spacing + extra * PLAYLIST_ADAPTIVE_SPACING_RATIO;
+    (row_h, spacing, row_h + spacing)
+}
+
 /// Bornes de carte d'une ligne des réglages rapides :
 /// (première, dernière) de son groupe, par onglet, sans
 /// jamais ajouter ni déplacer de ligne (les indices
@@ -3118,6 +3174,76 @@ mod tests {
             "root.quick-surplus * 0.10",
             "root.compact ? 6px : 8px",
             "panel-flick.height - 28px",
+        ] {
+            assert!(ui.contains(needle), "garde source absente : {needle}");
+        }
+    }
+
+    #[test]
+    fn densite_adaptative_playlist_bornee() {
+        // 3 éléments en plein écran : plafond atteint,
+        // lignes 44 écart 8, réserve gardée, vide réduit
+        // sans look étiré.
+        let (row_h, spacing, pitch) =
+            playlist_adaptive_density(934.0, 3, false);
+        assert_eq!((row_h, spacing, pitch), (41.0, 5.5, 46.5));
+        assert!(3.0 * row_h + 2.0 * spacing
+            + PLAYLIST_ADAPTIVE_RESERVE <= 934.0);
+        // Compact borné aussi, jamais au-delà.
+        assert_eq!(
+            playlist_adaptive_density(4000.0, 3, true),
+            (33.0, 3.5, 36.5)
+        );
+        // Compact trop plein : repli 28/1, jamais 34/2.
+        assert_eq!(
+            playlist_adaptive_density(300.0, 20, true),
+            (COMPACT_ROW_H, COMPACT_ROW_SPACING, COMPACT_ROW_PITCH)
+        );
+        // Beaucoup d'éléments ou viewport petit/invalide :
+        // base exacte, défilement inchangé.
+        for (viewport, rows) in [
+            (934.0, 40),
+            (300.0, 20),
+            (0.0, 3),
+            (-10.0, 3),
+            (f32::NAN, 3),
+            (f32::INFINITY, 3),
+            (934.0, 0),
+        ] {
+            assert_eq!(
+                playlist_adaptive_density(viewport, rows, false),
+                (PANEL_ROW_H, PANEL_ROW_SPACING, PANEL_ROW_PITCH),
+                "{viewport} {rows}"
+            );
+        }
+        // Monotone, contenu toujours dans le viewport dès
+        // que la base y tient.
+        let mut previous = 0.0;
+        for viewport in (200..=1600).step_by(20) {
+            let viewport = viewport as f32;
+            let (row_h, spacing, pitch) =
+                playlist_adaptive_density(viewport, 5, false);
+            assert!(row_h >= previous, "{viewport}");
+            assert_eq!(pitch, row_h + spacing);
+            previous = row_h;
+            let content = 5.0 * row_h + 4.0 * spacing;
+            assert!(
+                content + PLAYLIST_ADAPTIVE_RESERVE <= viewport
+                    || viewport < 5.0 * PANEL_ROW_H
+                        + 4.0 * PANEL_ROW_SPACING
+                        + PLAYLIST_ADAPTIVE_RESERVE,
+                "{viewport} {content}"
+            );
+        }
+        // Gardes source : Slint porte la même formule,
+        // playlist seulement hors musique dépliée.
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        for needle in [
+            "root.playlist-mode && !root.music-expanded",
+            "root.playlist-surplus * 0.12",
+            "root.compact ? 5px : 7px",
+            "root.playlist-extra * 0.5",
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");
         }

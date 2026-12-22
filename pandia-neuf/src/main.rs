@@ -12199,6 +12199,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let refresh_panel = {
         let weak = app.as_weak();
         let playlist = playlist.clone(); let quick = quick.clone();
+        let state = state.clone();
+        let current_path = current_path.clone();
         let prefs = prefs.clone(); let history = history.clone();
         let chapters = chapters.clone(); let player = player.clone();
         let history_clear_confirm = history_clear_confirm.clone();
@@ -12659,6 +12661,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if window.get_query().as_str() != query {
                         window.set_query(query.into());
                     }
+                }
+            }
+            // Durées playlist apprises des sources déjà
+            // connues, façon IINA : historique de lecture
+            // (films déjà lus) et durée réelle du média en
+            // cours. Sans cela, une playlist née de
+            // l'ajout automatique du dossier affichait
+            // « durée inconnue » pour des films connus.
+            // Idempotent et borné (historique plafonné),
+            // aucune durée inventée ni écrasée.
+            {
+                // Priorité déterministe : durée annoncée par
+                // la liste (jamais écrasée, modèle), puis
+                // durée réelle du média en cours, puis
+                // historique. La première connue gagne.
+                let mut known: Vec<(String, f64)> = Vec::new();
+                let live = state.borrow().duration_s;
+                let current = current_path.borrow().clone();
+                if live > 0.0 && !current.is_empty() {
+                    known.push((current, live));
+                }
+                known.extend(history
+                    .borrow()
+                    .recents
+                    .iter()
+                    .filter(|r| r.duration_s > 0.0)
+                    .map(|r| (r.path.clone(), r.duration_s)));
+                if !known.is_empty() {
+                    playlist.borrow_mut().learn_durations(
+                        known.iter().map(|(p, d)| (p.as_str(), *d)));
                 }
             }
             // Contenu construit par emplacement : les deux

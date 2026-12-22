@@ -8,6 +8,12 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — playlist durées connues, 9,0/10, 22 décembre 2026
+
+- Retest écran playlist 8,6/10 : noms propres depuis, mais « durée inconnue » pour des films déjà lus et grand vide. Cause : playlist née de l'ajout automatique du dossier sans durée, historique et média en cours jamais utilisés pour la compléter. Correctif façon IINA : `Playlist::learn_durations` complète seulement les durées inconnues depuis l'historique plafonné et la durée réelle du média en cours, priorité liste d'origine > live > historique, jamais d'écrasement ni d'invention, correspondance `dedup_key` (casse Unicode, séparateurs, segments `.`/`..`, adresse exacte), idempotent, lignes et pied total honnête `≥` inchangés, aucun bleu.
+- Audit conseil rôles distincts, Manus compris : Manus UX 8,9/10 sur brief seul ; Groq cas limites 8,0 et OpenRouter performance/accessibilité sur prémisses vérifiées fausses contre le code écartées (priorité, identité chemin complet, total `≥`, Narrator, plafond historique, idempotence testée). Défaut réel corrigé : durée live prioritaire sur historique. **Note arbitrée du morceau : 9,0/10** ; empêchent le 10 : preuve à son écran à refaire, provenance de chaque durée non affichée, films jamais lus toujours sans durée avant lecture. **Ressemblance IINA environ 87 %, distribuable environ 80 %**, inchangés avant revalidation écran.
+- 848 tests verts en local, compilation Windows GNU OK (2 warnings préexistants). Preuve PC après push/pull chez lui, preuve écran à refaire. Ancien intact, aucune suppression.
+
 ## Lecteur neuf — accueil centré verticalement, 9,0/10, 22 décembre 2026
 
 - Retest écran accueil 8,9/10 : colonne centrée bornée 760 mais grand vide vertical en plein écran. Correctif : hauteur bornée au contenu réel (en-tête 68, bannière 92 si présente, reprise 36 si présente, label 16, récents 32/ligne plafonnés 320 défilants, espacements 60), centrée verticalement sous la barre de menus, petite fenêtre hauteur disponible entière marges 24, déplacement lissé par fade-dur coupable par le réglage animations, aucun bleu, Liquid Glass inchangé.

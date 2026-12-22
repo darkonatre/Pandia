@@ -1089,6 +1089,45 @@ impl Playlist {
         self.selection_anchor = None;
     }
 
+    /// Complète les durées inconnues depuis des durées déjà
+    /// connues ailleurs (historique de lecture, média en
+    /// cours), façon IINA : la playlist affiche la durée de
+    /// chaque élément dès qu'elle a été vue, au lieu de
+    /// « durée inconnue » pour des films déjà lus. Une durée
+    /// déjà annoncée par la liste d'origine n'est jamais
+    /// écrasée, une durée invalide ou nulle n'apprend rien,
+    /// et la correspondance suit la même clé que le
+    /// dédoublonnage (casse et séparateurs Windows ignorés,
+    /// adresse exacte). Renvoie le nombre d'éléments appris.
+    pub fn learn_durations<'a>(
+        &mut self,
+        known: impl IntoIterator<Item = (&'a str, f64)>,
+    ) -> usize {
+        let known: Vec<(String, f64)> = known
+            .into_iter()
+            .filter(|(_, d)| d.is_finite() && *d > 0.0)
+            .map(|(path, d)| (crate::launch::dedup_key(path), d))
+            .collect();
+        if known.is_empty() {
+            return 0;
+        }
+        let mut learned = 0;
+        for item in &mut self.items {
+            if item.duration_secs.is_some() {
+                continue;
+            }
+            let key = crate::launch::dedup_key(
+                &item.path.to_string_lossy());
+            if let Some((_, duration)) =
+                known.iter().find(|(k, _)| *k == key)
+            {
+                item.duration_secs = Some(*duration);
+                learned += 1;
+            }
+        }
+        learned
+    }
+
     /// Durée totale des éléments dont la durée est connue, en secondes.
     pub fn known_total_duration_secs(&self) -> f64 {
         self.items.iter().filter_map(|i| i.duration_secs).sum()
@@ -4164,6 +4203,31 @@ mod tests {
         );
         let inconnues = Playlist::from_items([PlaylistItem::new("/x.mkv", "X", None)]);
         assert_eq!(inconnues.total_duration_label(false), "1 élément · durée inconnue");
+    }
+
+    #[test]
+    fn playlist_apprend_les_durees_connues() {
+        let mut p = Playlist::from_items([
+            PlaylistItem::new("D:\\films\\Clayface.mkv", "Clayface", None),
+            PlaylistItem::new("/b.mkv", "B", Some(59.0)),
+            PlaylistItem::new("/c.mkv", "C", None),
+        ]);
+        // Casse et séparateurs Windows ignorés, durée
+        // annoncée jamais écrasée, invalides ignorées.
+        let learned = p.learn_durations([
+            ("d:/films/clayface.mkv", 6510.0),
+            ("/b.mkv", 999.0),
+            ("/c.mkv", f64::NAN),
+            ("/absent.mkv", 10.0),
+        ]);
+        assert_eq!(learned, 1);
+        assert_eq!(p.items()[0].duration_secs, Some(6510.0));
+        assert_eq!(p.items()[1].duration_secs, Some(59.0));
+        assert_eq!(p.items()[2].duration_secs, None);
+        assert_eq!(p.total_duration_label(false), "3 · ≥ 1:49:29");
+        // Idempotent : réapprendre ne change rien.
+        assert_eq!(p.learn_durations([("D:\\films\\Clayface.mkv", 1.0)]), 0);
+        assert_eq!(p.items()[0].duration_secs, Some(6510.0));
     }
 
     #[test]

@@ -2013,3 +2013,13 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   écran/PowerShell réel restent) : recalcul ≈ 88,3,
   annoncé prudemment **≈ 87 %**, non vu écran compté
   moitié. Distribuable ≈ 80 %.
+- 22 déc. 2026, glyphes principaux OSC/musique et
+  épingle du titre redessinés maison arrondis
+  harmonieux aux mêmes emplacements (transport,
+  haut-parleur, playlist panneau listé, PiP, plein
+  écran/retour, pochette, épingle ; états actifs
+  accent Pandia + fond voilé, fond pressé plus
+  marqué, planche grand/petit sombre/clair
+  inspectée ; preuve écran/DPI restent) : recalcul
+  ≈ 88,4, annoncé prudemment **≈ 87 %**, non vu
+  écran compté moitié. Distribuable ≈ 80 %.

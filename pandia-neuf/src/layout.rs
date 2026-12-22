@@ -2340,6 +2340,54 @@ mod tests {
             "ancien glyphe étoile des réglages revenu");
         assert!(!ui.contains("M 6.40 2.84 L 6.80 1.00"),
             "ancien engrenage anguleux revenu");
+        // Glyphes principaux OSC/musique et épingle du
+        // titre : formes maison arrondies harmonisées
+        // avec l'engrenage, mêmes emplacements relevés,
+        // playlist en panneau listé, haut-parleur et
+        // plein écran/retour aux extrémités rondes,
+        // états actifs bleus Pandia et fond pressé plus
+        // marqué. Aucun ancien tracé anguleux ne revient,
+        // aucune zone ni libellé Narrator ne change.
+        for requis in [
+            "commands: \"M 3.8 1 H 8.2 Q 9 1 8.9 1.8",
+            "commands: \"M 3 2.5 Q 3 1 4.5 1 Q 6 1 6 2.5",
+            "commands: \"M 1 2.6 Q 1 1 2.5 1.9 L 12.6 7.9",
+            "commands: \"M 2 2.8 Q 2 1 3.6 1.8 L 12.4 6.2",
+            "border-radius: 2px * root.k; background: Palette.text;",
+            "commands: \"M 3.5 1 H 12.5 Q 15 1 15 3.5",
+            "fill: root.playlist-open ? Palette.accent-soft-20 : transparent;",
+            "stroke: root.playlist-open ? Palette.accent : Palette.text;",
+            "commands: \"M 1 6 V 2.8 Q 1 1 2.8 1 H 6",
+            "stroke: root.fullscreen ? Palette.accent : Palette.text;",
+            "border-color: root.mini-mode ? Palette.accent : Palette.text;",
+            "background: root.mini-mode ? Palette.accent : Palette.text;",
+            "background: back-touch.pressed ? Palette.veil-18",
+            "background: play-touch.pressed ? Palette.veil-18",
+            "background: list-touch.pressed ? Palette.veil-18 : list-touch.has-hover || root.playlist-open",
+            "background: gear-touch.pressed ? Palette.veil-18 : gear-touch.has-hover || root.settings-panel == 2",
+            "background: fs-touch.pressed ? Palette.veil-18 : fs-touch.has-hover || root.fullscreen",
+        ] {
+            assert!(ui.contains(requis),
+                "garde glyphes OSC arrondis absente : {requis}");
+        }
+        assert_eq!(
+            ui.matches("M 3.5 1 H 12.5 Q 15 1 15 3.5").count(),
+            2, "glyphe playlist OSC + musique");
+        assert_eq!(
+            ui.matches("M 1 6 V 2.8 Q 1 1 2.8 1 H 6").count(),
+            2, "glyphe plein écran + retour musique");
+        for ancien in [
+            "M 3 1 L 9 1 L 8 6 L 11 9",
+            "M 3 1 L 6 1 L 6 13 L 3 13 Z M 20 1",
+            "M 1 1 L 14 9 L 1 17 Z",
+            "M 2 1 L 14 7 L 2 13 Z M 16 1",
+            "M 1 2 L 15 2 M 1 7 L 15 7",
+            "M 1 6 L 1 1 L 6 1 M 10 1 L 15 1",
+            "M 0 6 L 5 1 L 9 4 L 11 2 L 14 6",
+        ] {
+            assert!(!ui.contains(ancien),
+                "ancien glyphe OSC anguleux revenu : {ancien}");
+        }
         // Catégories Réglages : onze glyphes dessinés
         // maison arrondis, aucun symbole texte dépendant
         // de la police, sélection et Narrator inchangés.

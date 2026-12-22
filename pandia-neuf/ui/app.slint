@@ -3321,6 +3321,14 @@ export component App inherits Window {
     preferred-width: 1280px;
     preferred-height: 720px;
     background: transparent;
+    // Barre haute fusionnée une ligne (window_chrome.rs) :
+    // pas de barre Windows native au-dessus des menus,
+    // la ligne Pandia porte menus, titre, épingle et
+    // boutons fenêtre. winit garde menu système, snap
+    // et boutons système ; le tirage des bords est
+    // rendu par le hit-test de la sous-classe Windows.
+    // Fenêtres secondaires : cadre natif inchangé.
+    no-frame: true;
 
     in-out property <bool> has-media: false;
     in-out property <bool> paused: true;
@@ -3744,6 +3752,56 @@ export component App inherits Window {
     property <length> osc-float-h: (root.compact-interface ? 60px : 67px) * root.k;
     property <length> osc-dock-h: (root.compact-interface ? 38px : 44px) * root.k;
     property <length> menu-bar-h: (root.compact-interface ? 32px : 36px) * root.k;
+    // Ligne unique fusionnée (window_chrome.rs, mêmes
+    // nombres) : à droite épingle puis —, □/❐, × ;
+    // musique/mini resserrés pour garder les menus sur
+    // la même ligne du carré. Titre, vitesse et menus
+    // s'arrêtent avant cette réserve, jamais dessous.
+    property <length> caption-btn-w: root.music-mode || root.mini-mode
+        ? 32px : 46px * root.k;
+    property <length> pin-zone-w: root.music-mode || root.mini-mode
+        ? 32px : 40px * root.k;
+    property <length> caption-reserve-w: root.pin-zone-w
+        + 3 * root.caption-btn-w;
+    // Libellé vitesse avant l'épingle : texte 60 × k
+    // plus écart 8 × k, source unique des bornes titre.
+    property <length> speed-zone-w: (60px + 8px) * root.k;
+    // Échelle des familles de menus : pleine largeur
+    // dès que la fenêtre laisse la place aux menus et
+    // à la réserve droite, resserrée sinon (fenêtre
+    // étroite) plutôt que passer sous les boutons.
+    property <float> menu-scale: min(1, max(0.3,
+        (root.width - root.caption-reserve-w - 60px * root.k)
+            / (546px * root.k)));
+    property <length> menus-end-w: root.music-mode || root.mini-mode
+        ? root.width - root.caption-reserve-w
+        : 12px * root.k + 546px * root.k * root.menu-scale
+            + 36px * root.k;
+    // Glisser de la ligne unique : appui mémorisé,
+    // seuil 5 pt (window_chrome::DRAG_THRESHOLD) ;
+    // en dessous le clic garde son sens existant
+    // (menu chemin, pause, famille), au-dessus la
+    // fenêtre suit en boucle native et le clic de
+    // relâchement est avalé par ce drapeau.
+    property <length> caption-press-x: 0px;
+    property <length> caption-press-y: 0px;
+    property <bool> caption-dragged: false;
+    public function caption-pressed(x: length, y: length) {
+        root.caption-press-x = x;
+        root.caption-press-y = y;
+        root.caption-dragged = false;
+    }
+    public function caption-moved(x: length, y: length) {
+        if (!root.caption-dragged && !root.fullscreen
+                && !root.menu-open
+                && (x - root.caption-press-x > 5px
+                    || root.caption-press-x - x > 5px
+                    || y - root.caption-press-y > 5px
+                    || root.caption-press-y - y > 5px)) {
+            root.caption-dragged = true;
+            root.window-drag-start();
+        }
+    }
     property <length> osc-top-y: root.menu-bar-h;
     // Sidebars sous le chrome du haut (tests écran 22 déc. :
     // onglets coupés par la barre de menus). Avec média,
@@ -3997,6 +4055,10 @@ export component App inherits Window {
     // premier plan permanent choisi par l’utilisateur,
     // publié par Rust ; musique/mini l’imposent en plus.
     in-out property <bool> pin-on-top: false;
+    // État maximisé réel publié par Rust : glyphe
+    // □/❐ du bouton fenêtre de la ligne unique,
+    // jamais deviné ici.
+    in-out property <bool> window-maximized: false;
     in-out property <string> fullscreen-status: "";
     // Matériau verre façon Liquid Glass IINA (cahier §5,
     // trois interrupteurs Layout) : translucide teinté
@@ -4443,6 +4505,22 @@ export component App inherits Window {
     callback toggle-fullscreen();
     callback pointer-activity();
     callback tool-clicked(string);
+    // Boutons fenêtre de la ligne unique :
+    // "minimize" / "maximize" / "close", décision
+    // pure window_chrome::control_action côté Rust,
+    // fermeture par le même chemin que la croix
+    // native (WM_CLOSE, géométries sauvées).
+    callback window-control(string);
+    // Glisser de la barre au seuil franchi : Rust
+    // lance la boucle de déplacement native Windows
+    // (snap au bord compris), jamais un déplacement
+    // maison image par image.
+    callback window-drag-start();
+    // Clic droit sur la zone vide de la ligne unique :
+    // menu système Windows natif au point du clic
+    // (restaurer/déplacer/taille/réduire/agrandir/
+    // fermer), comme sur l'ancienne barre native.
+    callback window-system-menu(float, float);
     // Action OSD capture : "reveal" / "edit" / "delete" /
     // "dismiss", décodée et identité revérifiée côté Rust.
     callback screenshot-action(string);
@@ -5391,8 +5469,26 @@ export component App inherits Window {
                         (self.mouse-x + self.absolute-position.x) / 1px,
                         (self.mouse-y + self.absolute-position.y) / 1px);
                 }
+                if (event.kind == PointerEventKind.down
+                    && event.button == PointerEventButton.left) {
+                    root.caption-pressed(
+                        self.mouse-x + self.absolute-position.x,
+                        self.mouse-y + self.absolute-position.y);
+                }
             }
-            clicked => { fs.focus(); root.video-click(); }
+            moved => {
+                if (self.pressed) {
+                    root.caption-moved(
+                        self.mouse-x + self.absolute-position.x,
+                        self.mouse-y + self.absolute-position.y);
+                }
+            }
+            clicked => {
+                if (!root.caption-dragged) {
+                    fs.focus(); root.video-click();
+                }
+                root.caption-dragged = false;
+            }
             double-clicked => { root.video-double-click(); }
             scroll-event(event) => { root.video-scroll(event.delta-y / 1px); return accept; }
             changed mouse-x => { root.pointer-activity(); }
@@ -5410,7 +5506,8 @@ export component App inherits Window {
             x: 598px * root.k;
             y: (parent.height - 32px * root.k) / 2;
             width: max(0px, parent.width - 598px * root.k
-                - (root.speed != 1.0 ? 136px : 68px) * root.k);
+                - root.caption-reserve-w
+                - (root.speed != 1.0 ? root.speed-zone-w + 8px * root.k : 8px * root.k));
             height: 32px * root.k;
             border-radius: 6px * root.k;
             background: title-touch.has-hover
@@ -5420,7 +5517,8 @@ export component App inherits Window {
         title-touch := TouchArea {
             x: 594px * root.k;
             width: max(0px, parent.width - 594px * root.k
-                - (root.speed != 1.0 ? 128px : 60px) * root.k);
+                - root.caption-reserve-w
+                - (root.speed != 1.0 ? root.speed-zone-w : 0px));
             height: parent.height;
             accessible-role: button;
             accessible-label: (root.lang-en
@@ -5442,12 +5540,31 @@ export component App inherits Window {
                         (self.mouse-x + self.absolute-position.x) / 1px,
                         (self.mouse-y + self.absolute-position.y) / 1px);
                 }
+                if (event.kind == PointerEventKind.down
+                    && event.button == PointerEventButton.left) {
+                    root.caption-pressed(
+                        self.mouse-x + self.absolute-position.x,
+                        self.mouse-y + self.absolute-position.y);
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.caption-moved(
+                        self.mouse-x + self.absolute-position.x,
+                        self.mouse-y + self.absolute-position.y);
+                }
             }
             clicked => {
-                fs.focus();
-                root.title-path-menu(
-                    (self.mouse-x + self.absolute-position.x) / 1px,
-                    (self.mouse-y + self.absolute-position.y) / 1px);
+                // Glisser de fenêtre au seuil franchi :
+                // le relâchement n'ouvre pas le menu
+                // chemin, le clic simple le garde.
+                if (!root.caption-dragged) {
+                    fs.focus();
+                    root.title-path-menu(
+                        (self.mouse-x + self.absolute-position.x) / 1px,
+                        (self.mouse-y + self.absolute-position.y) / 1px);
+                }
+                root.caption-dragged = false;
             }
             double-clicked => {
                 // Menu ouvert au premier clic : le second
@@ -5480,7 +5597,7 @@ export component App inherits Window {
             accessible-role: none;
             visible: !root.music-mode && root.width > 760px * root.k;
             x: 626px * root.k;
-            width: max(0px, parent.width - 626px * root.k - (root.speed != 1.0 ? 128px : 60px) * root.k);
+            width: max(0px, parent.width - 626px * root.k - root.caption-reserve-w - (root.speed != 1.0 ? root.speed-zone-w : 8px * root.k));
             text: root.media-title;
             font-size: 13px * root.k;
             font-weight: 700;
@@ -5493,7 +5610,7 @@ export component App inherits Window {
             visible: root.speed != 1.0;
             opacity: root.speed != 1.0 ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            x: parent.width - 108px * root.k;
+            x: parent.width - root.caption-reserve-w - root.speed-zone-w;
             width: 60px * root.k;
             text: root.speed-shown;
             font-size: 10px * root.k;
@@ -5501,48 +5618,7 @@ export component App inherits Window {
             horizontal-alignment: right;
             vertical-alignment: center;
         }
-        // Épingle premier plan à droite (accessoire 16,
-        // glyphe 12 redessiné, jamais un asset Apple) :
-        // monochrome si active, musique/mini comprise.
-        // Zone de clic 32 × k, fermée = aucun clic avalé
-        // (enabled suit exactement title-wanted).
-        Rectangle {
-            x: parent.width - 40px * root.k;
-            y: (parent.height - 32px * root.k) / 2;
-            width: 32px * root.k; height: 32px * root.k;
-            border-radius: 8px * root.k;
-            background: pin-touch.pressed ? Palette.veil-18 : pin-touch.has-hover || root.pin-on-top || root.music-mode || root.mini-mode ? Palette.veil-12 : transparent;
-            animate background { duration: root.controls-dur; easing: ease-in-out; }
-            Path {
-                x: (parent.width - 12px * root.k) / 2;
-                y: (parent.height - 16px * root.k) / 2;
-                width: 12px * root.k; height: 16px * root.k;
-                viewbox-width: 12; viewbox-height: 16;
-                fill: root.pin-on-top || root.music-mode || root.mini-mode ? Palette.accent : Palette.text;
-                stroke: root.pin-on-top || root.music-mode || root.mini-mode ? Palette.accent : Palette.text;
-                stroke-width: 1.2px;
-                stroke-line-cap: round;
-                stroke-line-join: round;
-                commands: "M 3.8 1 H 8.2 Q 9 1 8.9 1.8 L 8.1 5.7 L 10.6 8.2 Q 11.3 9 10.3 9 H 1.7 Q 0.7 9 1.4 8.2 L 3.9 5.7 L 3.1 1.8 Q 3 1 3.8 1 Z M 6 9 V 14.2";
-            }
-            pin-touch := TouchArea {
-                accessible-role: button;
-                accessible-label: root.lang-en ? "Always on top" : "Toujours au premier plan";
-                accessible-checkable: true;
-                accessible-checked: root.pin-on-top || root.music-mode || root.mini-mode;
-                accessible-description: root.music-mode || root.mini-mode
-                    ? (root.lang-en ? "Forced in music/mini mode" : "Imposé en mode musique/mini") : "";
-                accessible-enabled: root.title-wanted;
-                accessible-action-default => {
-                    if (root.title-wanted) { self.clicked(); }
-                }
-                enabled: root.title-wanted;
-                clicked => { root.pointer-activity(); root.tool-clicked("pin"); }
-                changed has-hover => {
-                    if (self.has-hover) { root.pointer-activity(); }
-                }
-            }
-        }
+
     }
 
     // Barre OSC : flottante cible 460 × k, rayon 12, bas
@@ -7033,14 +7109,60 @@ export component App inherits Window {
             width: parent.width; height: 1px;
             background: Palette.veil-18;
         }
+        // Zone vide de la ligne unique (accueil, titre
+        // masqué) : glisser la fenêtre au seuil, clic
+        // et double-clic gardent leur sens ; avec titre,
+        // la zone titre dessous fait le même travail.
+        caption-drag-touch := TouchArea {
+            x: root.menus-end-w;
+            width: max(0px, parent.width
+                - root.caption-reserve-w - root.menus-end-w);
+            height: parent.height;
+            enabled: root.top-chrome-visible && !root.title-wanted;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down
+                    && event.button == PointerEventButton.right) {
+                    root.window-system-menu(
+                        (self.mouse-x + self.absolute-position.x) / 1px,
+                        (self.mouse-y + self.absolute-position.y) / 1px);
+                }
+                if (event.kind == PointerEventKind.down
+                    && event.button == PointerEventButton.left) {
+                    root.caption-pressed(
+                        self.mouse-x + self.absolute-position.x,
+                        self.mouse-y + self.absolute-position.y);
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.caption-moved(
+                        self.mouse-x + self.absolute-position.x,
+                        self.mouse-y + self.absolute-position.y);
+                }
+            }
+            clicked => {
+                if (!root.caption-dragged && root.has-media) {
+                    fs.focus(); root.video-click();
+                }
+                root.caption-dragged = false;
+            }
+            double-clicked => {
+                if (root.has-media) {
+                    root.video-double-click();
+                } else {
+                    root.window-control("maximize");
+                }
+            }
+            changed mouse-x => { root.pointer-activity(); }
+        }
         HorizontalLayout {
-            x: root.music-mode ? 4px : 12px * root.k;
-            spacing: root.music-mode ? 0px : 4px * root.k; alignment: start;
+            x: root.music-mode || root.mini-mode ? 4px : 12px * root.k;
+            spacing: root.music-mode || root.mini-mode ? 0px : 4px * root.k; alignment: start;
             for fam[i] in ["Pandia", "Fichier", "Édition", "Lecture", "Vidéo", "Audio", "Sous-titres", "Plugin", "Fenêtre", "Aide"]: Rectangle {
                 // Carré 300 : les 10 familles tiennent en
                 // se resserrant (libellés élidés, clic et
                 // clavier inchangés) plutôt que déborder.
-                width: root.music-mode ? (root.width - 56px) / 10 : [56px,52px,54px,58px,48px,48px,76px,50px,60px,44px][i] * root.k * min(1, root.width / (680px * root.k));
+                width: root.music-mode || root.mini-mode ? (root.width - 4px - root.caption-reserve-w) / 10 : [56px,52px,54px,58px,48px,48px,76px,50px,60px,44px][i] * root.k * root.menu-scale;
                 height: parent.height; border-radius: 6px;
                 background: root.menu-open && i == root.menu-family-index ? Palette.accent-fill
                     : fam-touch.has-hover ? Palette.veil-15 : transparent;
@@ -7048,12 +7170,12 @@ export component App inherits Window {
                 // Carré musique : libellés courts lisibles
                 // plutôt que familles élidées au hasard ; le
                 // clic envoie toujours le nom complet.
-                Text { accessible-role: none; text: root.music-mode
+                Text { accessible-role: none; text: root.music-mode || root.mini-mode
                            ? ["Pan", "Fich", "Édit", "Lect", "Vid",
                               "Aud", "S.-t", "Plug", "Fen", "Aide"][i]
                            : fam;
                        width: parent.width;
-                       font-size: root.music-mode ? 10px : (root.compact-interface ? 11px : 12px) * root.k; color: root.menu-open && i == root.menu-family-index ? Palette.on-accent : Palette.text;
+                       font-size: root.music-mode || root.mini-mode ? 10px : (root.compact-interface ? 11px : 12px) * root.k; color: root.menu-open && i == root.menu-family-index ? Palette.on-accent : Palette.text;
                        horizontal-alignment: center; vertical-alignment: center;
                        overflow: elide; }
                 fam-touch := TouchArea {
@@ -7070,14 +7192,166 @@ export component App inherits Window {
                     enabled: root.top-chrome-visible;
                     // Clic droit sur la barre : bloqué, le menu
                     // contextuel ne se rouvre pas sur la barre.
-                    pointer-event(event) => { }
-                    clicked => { root.menu-family(fam); }
+                    // Glisser au seuil (menu fermé) : la
+                    // fenêtre suit, indispensable en
+                    // musique/mini où les menus remplissent
+                    // la ligne ; le clic simple ouvre.
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down
+                            && event.button
+                                == PointerEventButton.left) {
+                            root.caption-pressed(
+                                self.mouse-x
+                                    + self.absolute-position.x,
+                                self.mouse-y
+                                    + self.absolute-position.y);
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            root.caption-moved(
+                                self.mouse-x
+                                    + self.absolute-position.x,
+                                self.mouse-y
+                                    + self.absolute-position.y);
+                        }
+                    }
+                    clicked => {
+                        if (!root.caption-dragged) {
+                            root.menu-family(fam);
+                        }
+                        root.caption-dragged = false;
+                    }
                     changed has-hover => {
                         if (self.has-hover && root.menu-open && i != root.menu-family-index) {
                             root.menu-family(fam);
                         }
                     }
                     changed mouse-x => { if (root.has-media) { root.pointer-activity(); } }
+                }
+            }
+        }
+        // Épingle premier plan, juste avant les boutons
+        // fenêtre sur la même ligne (glyphe redessiné,
+        // monochrome si active, musique/mini comprise).
+        // Visible dès que la ligne l'est, accueil compris :
+        // sans barre Windows, elle ne doit pas dépendre
+        // du titre du média.
+        Rectangle {
+            x: parent.width - root.caption-reserve-w
+                + (root.pin-zone-w
+                    - min(32px * root.k, root.pin-zone-w)) / 2;
+            y: (parent.height
+                - min(32px * root.k, parent.height)) / 2;
+            width: min(32px * root.k, root.pin-zone-w);
+            height: min(32px * root.k, parent.height);
+            border-radius: 8px * root.k;
+            background: pin-touch.pressed ? Palette.veil-18 : pin-touch.has-hover || root.pin-on-top || root.music-mode || root.mini-mode ? Palette.veil-12 : transparent;
+            animate background { duration: root.controls-dur; easing: ease-in-out; }
+            Path {
+                x: (parent.width - 12px * root.k) / 2;
+                y: (parent.height - 16px * root.k) / 2;
+                width: 12px * root.k; height: 16px * root.k;
+                viewbox-width: 12; viewbox-height: 16;
+                fill: root.pin-on-top || root.music-mode || root.mini-mode ? Palette.accent : Palette.text;
+                stroke: root.pin-on-top || root.music-mode || root.mini-mode ? Palette.accent : Palette.text;
+                stroke-width: 1.2px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: "M 3.8 1 H 8.2 Q 9 1 8.9 1.8 L 8.1 5.7 L 10.6 8.2 Q 11.3 9 10.3 9 H 1.7 Q 0.7 9 1.4 8.2 L 3.9 5.7 L 3.1 1.8 Q 3 1 3.8 1 Z M 6 9 V 14.2";
+            }
+            pin-touch := TouchArea {
+                accessible-role: button;
+                accessible-label: root.lang-en ? "Always on top" : "Toujours au premier plan";
+                accessible-checkable: true;
+                accessible-checked: root.pin-on-top || root.music-mode || root.mini-mode;
+                accessible-description: root.music-mode || root.mini-mode
+                    ? (root.lang-en ? "Forced in music/mini mode" : "Imposé en mode musique/mini") : "";
+                accessible-enabled: root.top-chrome-visible;
+                accessible-action-default => {
+                    if (root.top-chrome-visible) { self.clicked(); }
+                }
+                enabled: root.top-chrome-visible;
+                clicked => { root.pointer-activity(); root.tool-clicked("pin"); }
+                changed has-hover => {
+                    if (self.has-hover) { root.pointer-activity(); }
+                }
+            }
+        }
+        // Boutons fenêtre —, □/❐, × alignés sur la
+        // hauteur de la ligne, glyphes fins redessinés
+        // (aucun asset Windows collé), aucun bleu :
+        // survol voile monochrome, croix rouge Windows
+        // au survol seulement. Décision côté Rust
+        // (window_chrome::control_action).
+        for btn[i] in ["minimize", "maximize", "close"]: Rectangle {
+            x: parent.width - (3 - i) * root.caption-btn-w;
+            width: root.caption-btn-w;
+            height: parent.height;
+            background: btn-touch.pressed
+                ? (i == 2 ? #f1707a : Palette.veil-18)
+                : btn-touch.has-hover
+                ? (i == 2 ? #e81123 : Palette.veil-15)
+                : transparent;
+            animate background { duration: root.controls-dur; easing: ease-in-out; }
+            Path {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 12px * (root.music-mode || root.mini-mode
+                    ? 1 : min(root.k, 1.3));
+                height: 12px * (root.music-mode || root.mini-mode
+                    ? 1 : min(root.k, 1.3));
+                viewbox-width: 12; viewbox-height: 12;
+                fill: transparent;
+                stroke: i == 2 && (btn-touch.has-hover
+                    || btn-touch.pressed)
+                    ? #ffffff
+                    : i == 1 && (root.music-mode || root.mini-mode)
+                        && !root.fullscreen
+                    ? Palette.text-secondary : Palette.text;
+                stroke-width: 1px;
+                commands: i == 0 ? "M 1 6 H 11"
+                    : i == 2 ? "M 1.5 1.5 L 10.5 10.5 M 10.5 1.5 L 1.5 10.5"
+                    : root.window-maximized || root.fullscreen
+                    ? "M 3.5 1.5 H 10.5 V 8.5 H 8.5 M 1.5 3.5 H 8.5 V 10.5 H 1.5 Z"
+                    : "M 1.5 1.5 H 10.5 V 10.5 H 1.5 Z";
+            }
+            btn-touch := TouchArea {
+                accessible-role: button;
+                accessible-label: i == 0
+                    ? (root.lang-en ? "Minimize" : "Réduire")
+                    : i == 2
+                    ? (root.lang-en ? "Close" : "Fermer")
+                    : root.fullscreen
+                    ? (root.lang-en
+                        ? "Exit full screen"
+                        : "Quitter le plein écran")
+                    : root.window-maximized
+                    ? (root.lang-en ? "Restore" : "Restaurer")
+                    : (root.lang-en ? "Maximize" : "Agrandir");
+                accessible-description: i == 1
+                        && (root.music-mode || root.mini-mode)
+                        && !root.fullscreen
+                    ? (root.lang-en
+                        ? "Locked in music/mini mode"
+                        : "Verrouillé en mode musique/mini") : "";
+                accessible-enabled: root.top-chrome-visible;
+                accessible-action-default => {
+                    if (root.top-chrome-visible) { self.clicked(); }
+                }
+                enabled: root.top-chrome-visible;
+                clicked => {
+                    root.pointer-activity();
+                    if (i == 0) {
+                        root.window-control("minimize");
+                    } else if (i == 1) {
+                        root.window-control("maximize");
+                    } else {
+                        root.window-control("close");
+                    }
+                }
+                changed has-hover => {
+                    if (self.has-hover) { root.pointer-activity(); }
                 }
             }
         }

@@ -239,19 +239,30 @@ impl ChromeDensity {
     /// les menus natifs macOS/IINA (capture Redouane du
     /// 22 déc. 2026 : Aide restait à gauche). Même
     /// géométrie que la barre en Slint : marge 12 × k,
-    /// familles 76 × k espacées de 4 × k ; en carré
-    /// musique, marge 4 et dix familles égales sur la
-    /// largeur restante. Borné à droite pour que le
-    /// panneau reste dans la fenêtre, jamais avant 8.
+    /// familles espacées de 4 × k, resserrées par
+    /// `menu-scale` quand la réserve droite de la ligne
+    /// fusionnée (épingle + boutons fenêtre,
+    /// window_chrome.rs) ne laisserait plus la place ;
+    /// en musique/mini, marge 4 et dix familles égales
+    /// sur la largeur avant cette réserve. Borné à
+    /// droite pour que le panneau reste dans la
+    /// fenêtre, jamais avant 8.
     pub fn menu_family_x(&self, family: i32, win_w: f32,
-                         panel_w: f32, k: f32, music_mode: bool) -> f32 {
+                         panel_w: f32, k: f32,
+                         music_or_mini: bool) -> f32 {
         let index = family.clamp(0, 9) as f32;
-        let anchor = if music_mode {
-            4.0 + index * ((win_w - 56.0).max(0.0) / 10.0)
+        let reserve =
+            crate::window_chrome::caption_reserve(music_or_mini, k);
+        let anchor = if music_or_mini {
+            4.0 + index
+                * ((win_w - 4.0 - reserve).max(0.0) / 10.0)
         } else {
             const W: [f32; 10] = [56.0,52.0,54.0,58.0,48.0,48.0,76.0,50.0,60.0,44.0];
-            let scale = (win_w / k.max(0.1) / 680.0).min(1.0);
-            (12.0 + (W.iter().take(index as usize).sum::<f32>() + index * 4.0) * scale) * k
+            let scale = ((win_w - reserve - 60.0 * k)
+                / (546.0 * k.max(0.1)))
+            .clamp(0.3, 1.0);
+            (12.0 + W.iter().take(index as usize).sum::<f32>()
+                * scale + index * 4.0) * k
         };
         anchor.min((win_w - panel_w - 8.0).max(8.0)).max(8.0)
     }
@@ -1895,6 +1906,11 @@ mod tests {
         assert_eq!(d.menu_family_x(99, 1920.0, 340.0, 1.0, false), 550.0);
         // Carré musique 300 : dix familles égales, panneau
         // presque pleine largeur borné dans la fenêtre.
+        // Fenêtre étroite 700 : familles resserrées
+        // avant la réserve épingle + boutons (178),
+        // Aide ancrée sous son titre resserré.
+        let aide700 = d.menu_family_x(9, 700.0, 200.0, 1.0, false);
+        assert!((aide700 - 472.8).abs() < 0.5, "{aide700}");
         assert_eq!(d.menu_family_x(0, 300.0, 276.0, 1.0, true), 8.0);
         assert_eq!(d.menu_family_x(9, 300.0, 276.0, 1.0, true), 16.0);
         // Garde source : accueil sous la barre de menus,

@@ -557,6 +557,31 @@ impl Taskbar {
         }
     }
 
+    /// Barre haute fusionnée sans bordure
+    /// (window_chrome.rs) : pose la sous-classe dès
+    /// l'accueil (le tirage des bords ne peut pas
+    /// attendre le premier média) et publie la
+    /// géométrie physique de la ligne pour le
+    /// hit-test `WM_NCHITTEST`. Aucun COM ici : les
+    /// boutons d'aperçu gardent leur chemin différé.
+    /// Hors Windows : inerte.
+    pub fn sync_window_chrome(
+        &mut self,
+        hwnd: isize,
+        bar_h_px: i32,
+        caption_reserve_px: i32,
+    ) {
+        #[cfg(windows)]
+        {
+            self.inner
+                .sync_window_chrome(hwnd, bar_h_px, caption_reserve_px);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (hwnd, bar_h_px, caption_reserve_px);
+        }
+    }
+
     /// Retrait propre : progression éteinte, sous-classe
     /// retirée, icônes et COM libérés, avant les
     /// sauvegardes de sortie. Idempotent.
@@ -894,6 +919,133 @@ mod win {
     /// pas encore), et armement de ré-ajout après
     /// redémarrage de l'Explorateur.
     static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
+    /// Géométrie physique de la ligne unique fusionnée
+    /// (hauteur de barre, réserve épingle + boutons),
+    /// publiée à chaque cycle par
+    /// `sync_window_chrome`, lue par le hit-test de la
+    /// sous-classe. 0 = pas encore publiée : replis
+    /// 36/178 × DPI dans le hit-test.
+    static CHROME_BAR_H_PX: std::sync::atomic::AtomicI32 =
+        std::sync::atomic::AtomicI32::new(0);
+    static CHROME_RESERVE_PX: std::sync::atomic::AtomicI32 =
+        std::sync::atomic::AtomicI32::new(0);
+    /// HWND ayant reçu les coins arrondis DWM (une
+    /// fois par fenêtre, échec silencieux Windows 10).
+    static CHROME_CORNERS_HWND: std::sync::atomic::AtomicIsize =
+        std::sync::atomic::AtomicIsize::new(0);
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct RectW {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct PointW {
+        x: i32,
+        y: i32,
+    }
+
+    #[cfg_attr(target_env = "msvc", link(name = "user32", kind = "raw-dylib"))]
+    #[cfg_attr(not(target_env = "msvc"), link(name = "user32"))]
+    extern "system" {
+        fn GetWindowRect(hwnd: isize, rect: *mut RectW) -> i32;
+        fn GetCursorPos(point: *mut PointW) -> i32;
+        fn IsZoomed(hwnd: isize) -> i32;
+        fn IsIconic(hwnd: isize) -> i32;
+    }
+
+    // Coins arrondis Windows 11 pour la fenêtre sans
+    // bordure : dwmapi, attribut ignoré sous
+    // Windows 10 (échec sans conséquence).
+    #[cfg_attr(target_env = "msvc", link(name = "dwmapi", kind = "raw-dylib"))]
+    #[cfg_attr(not(target_env = "msvc"), link(name = "dwmapi"))]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            attribute: u32,
+            value: *const c_void,
+            size: u32,
+        ) -> i32;
+    }
+
+    /// Style `GWL_STYLE` (-16) de la fenêtre.
+    unsafe fn get_style(hwnd: isize) -> u32 {
+        #[cfg(target_pointer_width = "64")]
+        {
+            unsafe { GetWindowLongPtrW(hwnd, -16) as u32 }
+        }
+        #[cfg(not(target_pointer_width = "64"))]
+        {
+            unsafe { GetWindowLongW(hwnd, -16) as u32 }
+        }
+    }
+
+    /// Hit-test de tirage des bords pour la fenêtre
+    /// sans bordure (`WM_NCHITTEST`) : modèle pur
+    /// `window_chrome::hit_test`, état réel relu sur
+    /// la fenêtre (style, maximisé, réduit), géométrie
+    /// de ligne publiée par le cycle d'interface.
+    /// `None` = laisser la procédure d'origine répondre
+    /// (zone client, boutons, menus).
+    fn chrome_hit_test(hwnd: isize) -> Option<isize> {
+        // WS_SIZEBOX : redimensionnable ; WS_SYSMENU
+        // absent = plein écran winit (styles overlapped
+        // retirés), aucun tirage dans les deux cas
+        // contraires, comme le cadre natif.
+        let style = unsafe { get_style(hwnd) };
+        let resizable = style & 0x0004_0000 != 0;
+        let fullscreen = style & 0x0008_0000 == 0;
+        if !resizable || fullscreen {
+            return None;
+        }
+        // Sûr : HWND principal vivant, lectures bornées.
+        if unsafe { IsZoomed(hwnd) } != 0
+            || unsafe { IsIconic(hwnd) } != 0
+        {
+            return None;
+        }
+        let mut rect = RectW::default();
+        let mut point = PointW::default();
+        // Sûr : structures locales, pointeurs valides
+        // pendant les appels.
+        if unsafe { GetWindowRect(hwnd, &mut rect) } == 0
+            || unsafe { GetCursorPos(&mut point) } == 0
+        {
+            return None;
+        }
+        let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
+        let scale = dpi / 96.0;
+        let bar_h = CHROME_BAR_H_PX.load(Ordering::Relaxed);
+        let reserve = CHROME_RESERVE_PX.load(Ordering::Relaxed);
+        let hit = crate::window_chrome::hit_test(
+            (point.x - rect.left) as f32,
+            (point.y - rect.top) as f32,
+            (rect.right - rect.left) as f32,
+            (rect.bottom - rect.top) as f32,
+            crate::window_chrome::RESIZE_BORDER * scale,
+            crate::window_chrome::RESIZE_BORDER_TOP * scale,
+            if bar_h > 0 {
+                bar_h as f32
+            } else {
+                crate::window_chrome::MENU_BAR_H * scale
+            },
+            if reserve > 0 {
+                reserve as f32
+            } else {
+                crate::window_chrome::caption_reserve(false, 1.0)
+                    * scale
+            },
+            true,
+            false,
+            false,
+        );
+        (hit != crate::window_chrome::Hit::Client)
+            .then(|| hit.code())
+    }
     static EXPLORER_RESTARTED: AtomicBool = AtomicBool::new(false);
 
     /// Sous-classe de la fenêtre principale : intercepte
@@ -909,6 +1061,14 @@ mod win {
         wparam: usize,
         lparam: isize,
     ) -> isize {
+        // Fenêtre sans bordure : tirage des bords et
+        // coins rendu ici, tout le reste (menus, titre,
+        // épingle, boutons fenêtre) reste client.
+        if msg == 0x0084 {
+            if let Some(code) = chrome_hit_test(hwnd) {
+                return code;
+            }
+        }
         if msg == WM_COMMAND {
             if let Some(button) = decode_command(wparam) {
                 if let Ok(sender) = CLICK_SENDER.try_lock() {
@@ -1408,6 +1568,39 @@ mod win {
                 self.last_progress = None;
                 self.progress_retry_at =
                     Some(Instant::now() + Duration::from_millis(500));
+            }
+        }
+
+        pub fn sync_window_chrome(
+            &mut self,
+            hwnd: isize,
+            bar_h_px: i32,
+            caption_reserve_px: i32,
+        ) {
+            if hwnd == 0 {
+                return;
+            }
+            CHROME_BAR_H_PX.store(bar_h_px, Ordering::Relaxed);
+            CHROME_RESERVE_PX
+                .store(caption_reserve_px, Ordering::Relaxed);
+            self.ensure_subclass(hwnd);
+            // Coins arrondis DWM une fois par fenêtre :
+            // sans bordure native, Windows 11 ne les
+            // donne pas tout seul à une fenêtre winit.
+            if CHROME_CORNERS_HWND.load(Ordering::Relaxed) != hwnd {
+                CHROME_CORNERS_HWND.store(hwnd, Ordering::Relaxed);
+                // DWMWA_WINDOW_CORNER_PREFERENCE (33) =
+                // DWMWCP_ROUND (2). Sûr : valeur locale
+                // vivante pendant l'appel, échec ignoré.
+                let preference: u32 = 2;
+                unsafe {
+                    DwmSetWindowAttribute(
+                        hwnd,
+                        33,
+                        &preference as *const u32 as *const c_void,
+                        4,
+                    )
+                };
             }
         }
 

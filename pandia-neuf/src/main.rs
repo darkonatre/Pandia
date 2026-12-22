@@ -1536,7 +1536,8 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
         // gauche ; le survol d'une autre famille le fait
         // glisser sous le nouveau titre.
         _ => (chrome.menu_family_x(view.family, win_w, panel_w, k,
-                                    app.get_music_mode()),
+                                    app.get_music_mode()
+                                        || app.get_mini_mode()),
               if app.get_has_media() { chrome.osc_top_y() * k } else { chrome.menu_bar_h * k }),
     };
     app.set_menu_x(root_x);
@@ -7572,6 +7573,39 @@ fn window_hwnd(app: &App) -> isize {
     }
 }
 
+/// Fermeture par le bouton × de la ligne unique :
+/// même chemin que la croix native (`WM_CLOSE` vers
+/// la fenêtre, donc `on_close_requested` : géométries
+/// des fenêtres secondaires sauvées, masquages, quit
+/// propre), jamais un quit direct qui sauterait ces
+/// sauvegardes. Hors Windows / sans HWND : quit
+/// demandé directement, rien d'autre à sauver ici.
+fn request_window_close(app: &App) {
+    #[cfg(windows)]
+    {
+        let hwnd = window_hwnd(app);
+        if hwnd != 0 {
+            #[link(name = "user32")]
+            extern "system" {
+                fn PostMessageW(
+                    hwnd: isize,
+                    msg: u32,
+                    wparam: usize,
+                    lparam: isize,
+                ) -> i32;
+            }
+            // WM_CLOSE (0x0010). Sûr : HWND de notre
+            // fenêtre principale vivante, message sans
+            // pointeur ; échec = repli quit ci-dessous.
+            if unsafe { PostMessageW(hwnd, 0x0010, 0, 0) } != 0 {
+                return;
+            }
+        }
+    }
+    let _ = app;
+    request_quit("bouton fermer ligne unique");
+}
+
 /// Fenêtre de Pandia au premier plan ? Vrai si la
 /// fenêtre foreground appartient à ce processus : les
 /// fenêtres séparées (Réglages, Historique…) et les
@@ -10915,6 +10949,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let fullscreen = app.window().is_fullscreen();
                 if app.get_fullscreen() != fullscreen {
                     app.set_fullscreen(fullscreen);
+                }
+                // Glyphe □/❐ de la ligne unique : état
+                // maximisé réel republié sur changement.
+                let maximized = app.window().is_maximized();
+                if app.get_window_maximized() != maximized {
+                    app.set_window_maximized(maximized);
                 }
                 let shown = pandia_neuf::fullscreen_status::should_show(
                     fullscreen, has_media, app.get_osc_visible(),
@@ -14439,6 +14479,85 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 _ => {}
             }
             refresh();
+        });
+    }
+    {
+        // Boutons fenêtre de la ligne unique fusionnée
+        // (window_chrome.rs) : décision pure selon
+        // l'état réel, application ici seulement.
+        // Agrandir en musique/mini = même refus dit
+        // que le menu Fenêtre ; plein écran, restaurer
+        // en sort et réduire en sort puis réduit ;
+        // fermer suit le chemin de la croix native.
+        let weak = app.as_weak();
+        let music_control = music_mode.clone();
+        app.on_window_control(move |name| {
+            let Some(app) = weak.upgrade() else { return };
+            let music_or_mini = {
+                let music = music_control.borrow();
+                music.is_active() || music.is_mini()
+            };
+            use pandia_neuf::window_chrome::ControlAction;
+            match pandia_neuf::window_chrome::control_action(
+                name.as_str(),
+                app.window().is_fullscreen(),
+                music_or_mini,
+            ) {
+                ControlAction::Minimize => {
+                    app.window().set_minimized(true)
+                }
+                ControlAction::ToggleMaximize => {
+                    let maximized = app.window().is_maximized();
+                    app.window().set_maximized(!maximized);
+                }
+                ControlAction::ExitFullscreen => {
+                    app.window().set_fullscreen(false)
+                }
+                ControlAction::ExitFullscreenAndMinimize => {
+                    app.window().set_fullscreen(false);
+                    app.window().set_minimized(true);
+                }
+                ControlAction::Close => request_window_close(&app),
+                ControlAction::LockedNotice => {
+                    app.set_notice(video_size_locked_notice(
+                        app.get_lang_en()).into())
+                }
+                ControlAction::None => {}
+            }
+        });
+    }
+    {
+        // Glisser de la ligne unique au seuil franchi :
+        // boucle de déplacement native Windows via
+        // winit (`WM_NCLBUTTONDOWN` HTCAPTION : snap au
+        // bord, démaximisation au glisser), jamais un
+        // déplacement maison. Plein écran déjà écarté
+        // côté Slint, revérifié ici.
+        let weak = app.as_weak();
+        app.on_window_drag_start(move || {
+            let Some(app) = weak.upgrade() else { return };
+            if app.window().is_fullscreen() {
+                return;
+            }
+            use slint::winit_030::WinitWindowAccessor;
+            app.window().with_winit_window(|w| {
+                let _ = w.drag_window();
+            });
+        });
+    }
+    {
+        // Menu système natif au clic droit sur la zone
+        // vide de la ligne unique, au point du clic :
+        // winit le construit depuis WS_SYSMENU et
+        // grise déplacer/taille/agrandir selon l'état.
+        let weak = app.as_weak();
+        app.on_window_system_menu(move |x, y| {
+            let Some(app) = weak.upgrade() else { return };
+            use slint::winit_030::{winit, WinitWindowAccessor};
+            app.window().with_winit_window(|w| {
+                w.show_window_menu(winit::dpi::LogicalPosition::new(
+                    x as f64, y as f64));
+            });
         });
     }
     {
@@ -21871,6 +21990,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // et la boucle playlist, comme l'action
                 // existante ; playlist déjà empruntée =
                 // cycle reporté, aucun clignotement.
+                // Ligne unique sans bordure : sous-classe
+                // et géométrie de hit-test publiées dès
+                // l'accueil, média ou non (le tirage des
+                // bords ne peut pas attendre un film) ;
+                // aucun COM avant le chemin différé
+                // ci-dessous. Ombre DWM de la fenêtre
+                // sans bordure posée une fois (winit la
+                // laisse coupée par défaut).
+                {
+                    let scale = app.window().scale_factor().max(0.1);
+                    let music_or_mini =
+                        app.get_music_mode() || app.get_mini_mode();
+                    let bar_h_px = (pandia_neuf::window_chrome::menu_bar_h(
+                        app.get_compact_interface(), app.get_k())
+                        * scale)
+                        .round() as i32;
+                    let reserve_px =
+                        (pandia_neuf::window_chrome::caption_reserve(
+                            music_or_mini, app.get_k())
+                            * scale)
+                            .round() as i32;
+                    taskbar.borrow_mut().sync_window_chrome(
+                        window_hwnd(&app), bar_h_px, reserve_px);
+                    static CHROME_SHADOW_SET:
+                        std::sync::atomic::AtomicBool =
+                        std::sync::atomic::AtomicBool::new(false);
+                    if !CHROME_SHADOW_SET
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                    {
+                        use slint::winit_030::WinitWindowAccessor;
+                        #[cfg(windows)]
+                        {
+                            use slint::winit_030::winit::platform::windows::WindowExtWindows;
+                            let done = app
+                                .window()
+                                .with_winit_window(|w| {
+                                    w.set_undecorated_shadow(true);
+                                })
+                                .is_some();
+                            if done {
+                                CHROME_SHADOW_SET.store(
+                                    true,
+                                    std::sync::atomic::Ordering::Relaxed,
+                                );
+                            }
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            CHROME_SHADOW_SET.store(
+                                true,
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
+                        }
+                    }
+                }
                 taskbar_color_ticks += 1;
                 if taskbar_color_ticks >= 100 {
                     taskbar_color_ticks = 0;

@@ -53,6 +53,7 @@ pub mod tracks;
 pub mod trash;
 pub mod update_network;
 pub mod update_trigger;
+pub mod window_chrome;
 
 pub fn fmt_time(seconds: f64) -> String {
     if !seconds.is_finite() || seconds < 0.0 {

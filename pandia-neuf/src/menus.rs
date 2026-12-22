@@ -761,6 +761,48 @@ pub fn media_menu_label(path: &str, title: Option<&str>) -> Option<String> {
     file_menu_label(path).or_else(|| title.and_then(clean_menu_label))
 }
 
+/// Titre propre de l'accueil (règle 3, mieux qu'IINA qui
+/// montre le nom brut) : libellé média nettoyé, puis queue
+/// technique de release coupée au premier marqueur connu
+/// (langue, résolution, source, codec…). Le titre réel
+/// d'un média (différent du nom de fichier) n'est jamais
+/// tronqué : « Multi » dans un vrai titre reste. Année et
+/// épisode SxxExx, avant le marqueur, sont conservés.
+pub fn home_media_label(path: &str, title: Option<&str>) -> Option<String> {
+    let label = media_menu_label(path, title)?;
+    let file_name = path
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path);
+    let from_file = title
+        .and_then(clean_menu_label)
+        .map(|t| t == file_name)
+        .unwrap_or(true);
+    if !from_file {
+        return Some(label);
+    }
+    const MARKERS: &[&str] = &[
+        "multi", "vff", "vf", "vostfr", "vo", "truefrench", "french",
+        "webrip", "web", "bluray", "bdrip", "brrip", "hdrip", "dvdrip",
+        "hdtv", "remux", "av1", "x264", "x265", "h264", "h265", "hevc",
+        "eac3", "ac3", "dts", "aac", "10bits", "10bit", "hdr", "hdr10",
+        "dolby", "atmos", "repack", "proper", "internal", "limited",
+    ];
+    let mut kept: Vec<&str> = Vec::new();
+    for token in label.split(' ') {
+        let low = token.to_ascii_lowercase();
+        let resolution = low.len() >= 4
+            && low.ends_with('p')
+            && low[..low.len() - 1].chars().all(|c| c.is_ascii_digit());
+        if !kept.is_empty() && (resolution || MARKERS.contains(&low.as_str())) {
+            break;
+        }
+        kept.push(token);
+    }
+    clean_menu_label(&kept.join(" ")).or(Some(label))
+}
+
 /// Sous-menu dynamique (pistes, chapitres, éléments…) : libellé
 /// réel injecté quand il existe, repli générique numéroté sinon,
 /// coche sur l'indice courant, placeholder grisé si vide. Les
@@ -2854,6 +2896,31 @@ mod tests {
         assert_eq!(
             media_menu_label("/x/film.mkv", Some("")).as_deref(),
             Some("film")
+        );
+        // Accueil : queue technique coupée, année/épisode
+        // gardés, vrai titre jamais tronqué.
+        assert_eq!(
+            home_media_label(
+                r"D:\dev\multimedia\Clayface.2026.MULTi.VFF.1080p.WEBRip.10bits.EAC3.5.1.AV1-MonoDiSC.mkv",
+                Some("Clayface.2026.MULTi.VFF.1080p.WEBRip.10bits.EAC3.5.1.AV1-MonoDiSC.mkv"),
+            ).as_deref(),
+            Some("Clayface 2026")
+        );
+        assert_eq!(
+            home_media_label(
+                "/x/Hunter.x.Hunter.2011.S01E03.Rivals.x.In.x.Survival.REPACK.1080p.CR.WEB-DL.DUAL.DDP2.0.H.264-Kitsune.mkv",
+                None,
+            ).as_deref(),
+            Some("Hunter x Hunter 2011 S01E03 Rivals x In x Survival")
+        );
+        assert_eq!(
+            home_media_label("/x/film.mkv", Some("Multi le film")).as_deref(),
+            Some("Multi le film")
+        );
+        assert_eq!(
+            home_media_label("/x/Gerudo Valley - The Legend of Zelda Ocarina Of Time.mp3", None)
+                .as_deref(),
+            Some("Gerudo Valley - The Legend of Zelda Ocarina Of Time")
         );
     }
 

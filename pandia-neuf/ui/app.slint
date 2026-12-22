@@ -4878,8 +4878,13 @@ export component App inherits Window {
             // l'accueil) : avant, y 24 passait sous la
             // barre et la tête du panda était coupée
             // (capture Redouane du 22 déc. 2026).
-            x: 32px; y: root.menu-bar-h + 24px;
-            width: parent.width - 64px;
+            // Colonne centrée bornée : en plein écran,
+            // l'accueil ne s'étale plus bord à bord
+            // (capture Redouane 22 déc., 8,6/10) ; en
+            // petite fenêtre, marges 32 inchangées.
+            width: max(0px, min(parent.width - 64px, 760px));
+            x: (parent.width - self.width) / 2;
+            y: root.menu-bar-h + 24px;
             height: max(0px, parent.height - root.menu-bar-h - 48px);
             spacing: 12px;
             HorizontalLayout {

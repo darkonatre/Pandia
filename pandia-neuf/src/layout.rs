@@ -1892,7 +1892,11 @@ mod tests {
         // tête du panda jamais coupée par elle.
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         assert!(ui.contains(
-            "x: 32px; y: root.menu-bar-h + 24px;"));
+            "width: max(0px, min(parent.width - 64px, 760px));"));
+        assert!(ui.contains(
+            "x: (parent.width - self.width) / 2;"));
+        assert!(ui.contains(
+            "y: root.menu-bar-h + 24px;"));
         assert!(ui.contains(
             "height: max(0px, parent.height - root.menu-bar-h - 48px);"));
         let main = include_str!("main.rs").replace("\r\n", "\n");

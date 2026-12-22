@@ -474,7 +474,11 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
             .iter()
             .enumerate()
             .map(|(i, r)| HomeRecent {
-                title: r.media_title().to_string().into(),
+                // Titre propre accueil : jamais le nom brut
+                // de release (capture Redouane 22 déc.).
+                title: pandia_neuf::menus::home_media_label(&r.path, Some(&r.title))
+                    .unwrap_or_else(|| r.media_title().to_string())
+                    .into(),
                 detail: pandia_neuf::history::home_recent_detail(r, now, en).into(),
                 kind: pandia_neuf::history::HomeRecentKind::of(r).code(),
                 selected: selected == Some(i),
@@ -486,7 +490,15 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
             })
             .collect();
         let resume = history.recents.first()
-            .and_then(|r| r.resume_at().map(|at| format!("Reprendre {} à {}", r.title, pandia_neuf::fmt_time(at))))
+            .and_then(|r| r.resume_at().map(|at| {
+                let clean = pandia_neuf::menus::home_media_label(&r.path, Some(&r.title))
+                    .unwrap_or_else(|| r.media_title().to_string());
+                if en {
+                    format!("Resume {clean} at {}", pandia_neuf::fmt_time(at))
+                } else {
+                    format!("Reprendre {clean} à {}", pandia_neuf::fmt_time(at))
+                }
+            }))
             .unwrap_or_default();
         (rows, resume, selected)
     };

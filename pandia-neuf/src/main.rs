@@ -6096,7 +6096,7 @@ fn update_seek_thumbnail(
     let sent = ui
         .worker
         .as_mut()
-        .is_some_and(|worker| worker.request(key.clone(), request_seconds, duration));
+        .is_some_and(|worker| worker.request(key.clone(), request_seconds, duration, settings.cache));
     if !sent {
         ui.spawn_failed = true;
         ui.worker = None;
@@ -6186,7 +6186,14 @@ fn poll_seek_thumbnails(
                     if ui.pending_key.as_ref() == Some(&key) {
                         ui.pending_key = None;
                     }
-                    let collapse = ui.hover_key.as_ref() == Some(&key);
+                    // Échec du pas survolé : l'image
+                    // précédente de la même source reste
+                    // affichée, jamais de flash vide ; on
+                    // ne replie que sans image à montrer.
+                    let keep_previous = ui.shown_key.as_ref().is_some_and(
+                        |shown| shown.source == key.source && shown != &key);
+                    let collapse = ui.hover_key.as_ref() == Some(&key)
+                        && !keep_previous;
                     if collapse {
                         ui.shown_key = None;
                     }

@@ -438,6 +438,60 @@ pub struct ThumbRequest {
     pub seconds: f64,
     pub duration_s: f64,
     pub generation: u64,
+    /// Précharger les voisins seulement si l'interface
+    /// les mettra en cache : cache coupé = aucun travail
+    /// invisible qui retarderait le scrub suivant.
+    pub prefetch: bool,
+}
+
+/// Ordre des voisins selon le sens du scrub : le pas
+/// vers lequel la souris avance d'abord. Sens inconnu
+/// (premier survol, saut) : avant puis arrière.
+pub fn prefetch_order(direction: i64) -> [i64; 4] {
+    if direction < 0 { [-1, -2, 1, 2] } else { [1, 2, -1, -2] }
+}
+
+/// Sens du scrub déduit de deux demandes successives :
+/// seulement même source, largeur et transformation,
+/// sinon 0 (inconnu) plutôt qu'un sens inventé.
+pub fn scrub_direction(previous: Option<&ThumbKey>, current: &ThumbKey) -> i64 {
+    match previous {
+        Some(prev)
+            if prev.source == current.source
+                && prev.width_px == current.width_px
+                && prev.transform == current.transform =>
+        {
+            (current.bucket - prev.bucket).signum()
+        }
+        _ => 0,
+    }
+}
+
+/// Mémoire bornée des clés déjà générées par le worker :
+/// un voisin déjà produit (donc déjà en cache côté
+/// interface) n'est jamais regénéré par un seek exact
+/// qui bloquerait le scrub suivant.
+#[derive(Default)]
+pub struct GeneratedKeys {
+    keys: VecDeque<ThumbKey>,
+}
+
+pub const GENERATED_MAX: usize = CACHE_MAX_ENTRIES;
+
+impl GeneratedKeys {
+    pub fn contains(&self, key: &ThumbKey) -> bool {
+        self.keys.iter().any(|k| k == key)
+    }
+
+    pub fn record(&mut self, key: ThumbKey) {
+        if self.contains(&key) {
+            return;
+        }
+        self.keys.push_back(key);
+        while self.keys.len() > GENERATED_MAX {
+            self.keys.pop_front();
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -471,7 +525,13 @@ impl ThumbWorker {
     /// Envoie une demande, dernière gagnante. `false` si
     /// le thread est mort (l'appelant retombe sur la
     /// bulle seule et n'insiste pas).
-    pub fn request(&mut self, key: ThumbKey, seconds: f64, duration_s: f64) -> bool {
+    pub fn request(
+        &mut self,
+        key: ThumbKey,
+        seconds: f64,
+        duration_s: f64,
+        prefetch: bool,
+    ) -> bool {
         self.generation = self.generation.wrapping_add(1);
         self.latest.store(self.generation, Ordering::Release);
         self.tx
@@ -480,6 +540,7 @@ impl ThumbWorker {
                 seconds,
                 duration_s,
                 generation: self.generation,
+                prefetch,
             })
             .is_ok()
     }
@@ -544,6 +605,10 @@ const SEEK_TIMEOUT: Duration = Duration::from_millis(2000);
 /// seek précédent (prouvé sur la DLL embarquée).
 const FRAME_TIMEOUT: Duration = Duration::from_millis(1500);
 const SETTLE: Duration = Duration::from_millis(12);
+/// Repos avant préchargement : la souris encore en
+/// mouvement annule par une nouvelle demande, le
+/// préchargement ne part que sur un survol posé.
+const PREFETCH_IDLE: Duration = Duration::from_millis(24);
 
 fn worker_loop(
     rx: Receiver<ThumbRequest>,
@@ -557,7 +622,19 @@ fn worker_loop(
     // rendu sans risque d'image périmée.
     let mut last_rendered: Option<(String, f64)> = None;
     let mut applied_transform = String::new();
-    while let Ok(first) = rx.recv() {
+    let mut generated = GeneratedKeys::default();
+    let mut previous_key: Option<ThumbKey> = None;
+    // Demande reçue pendant l'attente de préchargement :
+    // conservée, jamais perdue ni traitée en retard.
+    let mut pending: Option<ThumbRequest> = None;
+    loop {
+        let first = match pending.take() {
+            Some(request) => request,
+            None => match rx.recv() {
+                Ok(request) => request,
+                Err(_) => break,
+            },
+        };
         // Stabilisation + dernière gagnante : un survol
         // rapide envoie beaucoup de pas, seul le dernier
         // mérite un seek.
@@ -569,25 +646,49 @@ fn worker_loop(
         if request.generation != latest.load(Ordering::Acquire) {
             continue;
         }
+        let direction = scrub_direction(previous_key.as_ref(), &request.key);
+        previous_key = Some(request.key.clone());
         let result = generate(&mut engine, &mut loaded_source, &mut last_rendered, &mut applied_transform, &request, &latest);
         match result {
             GenerateOutcome::Ready(image) => {
+                generated.record(image.key.clone());
                 let _ = resp_tx.send(ThumbResponse::Ready(image));
                 // Préchargement des pas voisins façon
-                // IINA, seulement si le survol s'est posé
-                // (même génération) : le scrub suivant
+                // IINA, seulement cache activé, survol
+                // posé (repos interruptible) et pas
+                // jamais déjà généré : le scrub suivant
                 // trouve l'image en cache au lieu
-                // d'attendre un seek. Borné à quatre pas voisins,
-                // annulable par tout nouveau survol,
-                // échec silencieux (jamais compté contre
-                // la source, le pas fautif reste
-                // demandable au survol réel).
-                for delta in [1i64, -1, 2, -2] {
+                // d'attendre un seek, et aucun seek exact
+                // invisible ne bloque une souris encore
+                // en mouvement. Échec silencieux (jamais
+                // compté contre la source).
+                if !request.prefetch
+                    || request.generation != latest.load(Ordering::Acquire)
+                {
+                    continue;
+                }
+                match rx.recv_timeout(PREFETCH_IDLE) {
+                    Ok(newer) => {
+                        pending = Some(newer);
+                        continue;
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                }
+                for delta in prefetch_order(direction) {
                     if request.generation != latest.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if let Ok(newer) = rx.try_recv() {
+                        pending = Some(newer);
                         break;
                     }
                     let bucket = request.key.bucket + delta;
                     if bucket < 0 {
+                        continue;
+                    }
+                    let neighbor_key = ThumbKey { bucket, ..request.key.clone() };
+                    if generated.contains(&neighbor_key) {
                         continue;
                     }
                     let seconds = bucket_seconds(bucket, request.duration_s);
@@ -595,12 +696,13 @@ fn worker_loop(
                         continue;
                     }
                     let neighbor = ThumbRequest {
-                        key: ThumbKey { bucket, ..request.key.clone() },
+                        key: neighbor_key,
                         seconds,
                         duration_s: request.duration_s,
                         generation: request.generation,
+                        prefetch: false,
                     };
-                    if let GenerateOutcome::Ready(image) = generate(
+                    match generate(
                         &mut engine,
                         &mut loaded_source,
                         &mut last_rendered,
@@ -608,7 +710,19 @@ fn worker_loop(
                         &neighbor,
                         &latest,
                     ) {
-                        let _ = resp_tx.send(ThumbResponse::Ready(image));
+                        GenerateOutcome::Ready(image) => {
+                            generated.record(image.key.clone());
+                            let _ = resp_tx.send(ThumbResponse::Ready(image));
+                        }
+                        // Échec de voisin mémorisé : pas de
+                        // seek exact répété à chaque survol
+                        // proche ; le survol réel du pas
+                        // reste demandable côté interface.
+                        GenerateOutcome::Failed => {
+                            generated.record(neighbor.key.clone());
+                        }
+                        GenerateOutcome::Superseded
+                        | GenerateOutcome::EngineDead => {}
                     }
                 }
             }
@@ -673,7 +787,7 @@ fn wait_for(
         if remaining.is_zero() {
             return WaitOutcome::Failed;
         }
-        let slice = remaining.min(Duration::from_millis(50)).as_secs_f64();
+        let slice = remaining.min(Duration::from_millis(10)).as_secs_f64();
         match mpv.wait_event_raw(slice) {
             Some((id, _error)) if wanted.contains(&id) => {
                 return WaitOutcome::Reached;
@@ -800,7 +914,7 @@ fn generate(
             if superseded(request, latest) {
                 return GenerateOutcome::Superseded;
             }
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(2));
         }
         let same_as_rendered = last_rendered.as_ref().is_some_and(|(source, secs)| {
             source == &request.key.source && (secs - request.seconds).abs() < 0.01
@@ -985,5 +1099,33 @@ mod tests {
         tracker.record_failure(&key(2));
         tracker.record_failure(&key(3));
         assert!(tracker.may_request(&key(4)));
+    }
+
+    #[test]
+    fn prechargement_direction_et_deja_genere() {
+        // Sens du scrub : voisins vers l'avant d'abord,
+        // vers l'arrière si la souris recule, inconnu =
+        // avant d'abord sans sens inventé.
+        assert_eq!(prefetch_order(1), [1, 2, -1, -2]);
+        assert_eq!(prefetch_order(-1), [-1, -2, 1, 2]);
+        assert_eq!(prefetch_order(0), [1, 2, -1, -2]);
+        assert_eq!(scrub_direction(Some(&key(10)), &key(12)), 1);
+        assert_eq!(scrub_direction(Some(&key(10)), &key(9)), -1);
+        assert_eq!(scrub_direction(Some(&key(10)), &key(10)), 0);
+        assert_eq!(scrub_direction(None, &key(10)), 0);
+        let other = ThumbKey { source: "autre.mkv".into(), ..key(12) };
+        assert_eq!(scrub_direction(Some(&key(10)), &other), 0);
+        let wider = ThumbKey { width_px: 320, ..key(12) };
+        assert_eq!(scrub_direction(Some(&key(10)), &wider), 0);
+        // Déjà généré : jamais regénéré, mémoire bornée.
+        let mut generated = GeneratedKeys::default();
+        generated.record(key(11));
+        assert!(generated.contains(&key(11)));
+        assert!(!generated.contains(&key(12)));
+        for bucket in 0..(GENERATED_MAX as i64 + 20) {
+            generated.record(key(bucket));
+        }
+        assert_eq!(generated.keys.len(), GENERATED_MAX);
+        assert!(!generated.contains(&key(0)), "plus ancien évincé");
     }
 }

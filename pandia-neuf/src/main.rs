@@ -945,6 +945,7 @@ fn panel_row(label: String, accessible_label: String,
         value: value.into(),
         kind, checkable, checked, header, enabled,
         browse: false,
+        logo_initials: "".into(),
         browse_label: "".into(),
         missing: false,
         selected: false,
@@ -11145,6 +11146,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mut entry = PlaylistItem::new(
                     path.clone(), title.clone(), item.duration_secs);
                 entry.group = item.group.clone();
+                entry.logo = item.logo.clone();
                 entry.headers = item.headers.clone();
                 let (i, added) = pl.add_or_enrich(entry);
                 pl.set_current(i);
@@ -11283,6 +11285,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         path, item.display_title(), item.duration_secs);
                     entry.missing = item.missing;
                     entry.group = item.group.clone();
+                entry.logo = item.logo.clone();
                     entry.headers = item.headers.clone();
                     let (index, _) =
                         playlist_q.borrow_mut().add_or_enrich(entry);
@@ -11358,6 +11361,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
                 entry.missing = item.missing;
                 entry.group = item.group.clone();
+                entry.logo = item.logo.clone();
                 entry.headers = item.headers.clone();
                 if playlist_q.borrow_mut().add(entry) {
                     queued += 1;
@@ -11560,7 +11564,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mut entry=PlaylistItem::new(
                     std::path::PathBuf::from(url.clone()), title,
                     item.duration_secs);
-                entry.group=item.group.clone();
+                entry.group=item.group.clone(); entry.logo=item.logo.clone();
                 entry.headers=item.headers.clone();
                 let (i,added)=pl.add_or_enrich(entry);
                 pl.set_current(i);
@@ -12714,7 +12718,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                      None if current => "En cours".into(),
                                      None => String::new(),
                                  });
-                             row.missing = it.missing;
+                             if it.logo.is_some() {
+                                row.logo_initials =
+                                    pandia_neuf::launch::logo_initials(
+                                        &it.title).into();
+                            }
+                            row.missing = it.missing;
                              row.selected = selected;
                              // Rang dans la sélection : le glisser
                              // multi-lignes calcule le bord réel du
@@ -12729,7 +12738,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                              // la description ci-dessus,
                              // sélection dite ici, toujours
                              // (sélectionné ou non).
-                             if let Some(group) = &it.group {
+                             if it.logo.is_some() {
+                                row.description = format!(
+                                    "{}logo de chaîne annoncé, ",
+                                    if row.description.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!("{}, ", row.description)
+                                    }).into();
+                            }
+                            if let Some(group) = &it.group {
                                  row.description = format!(
                                      "{}groupe {group}{}",
                                      if row.description.is_empty() {
@@ -18263,6 +18281,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // annoncée à l'import si elle manquait.
                         let entries: Vec<(
                             String, String, Option<f64>, Option<String>,
+                            Option<String>,
                             pandia_neuf::launch::HttpHeaders,
                         )> = {
                             let pl = playlist.borrow();
@@ -18276,7 +18295,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 });
                                 (it.path.to_string_lossy().into_owned(),
                                  it.title.clone(), duration,
-                                 it.group.clone(), it.headers.clone())
+                                 it.group.clone(), it.logo.clone(),
+                                 it.headers.clone())
                             }).collect()
                         };
                         if let Some(dest) = rfd::FileDialog::new()
@@ -18285,9 +18305,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .save_file()
                         {
                             let content = pandia_neuf::actions::playlist_m3u(
-                                entries.iter().map(|(path, title, duration, group, headers)| {
+                                entries.iter().map(|(path, title, duration, group, logo, headers)| {
                                     (path.as_str(), title.as_str(), *duration,
-                                     group.as_deref(), headers)
+                                     group.as_deref(), logo.as_deref(), headers)
                                 }));
                             // Atomique : un crash pendant la
                             // sauvegarde ne tronque pas la
@@ -21711,7 +21731,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Windows, relu toutes les 5 s comme le thème.
         let mut taskbar_glyph_rgb = pandia_neuf::theme::system_high_contrast()
             .map(|colors| colors.window_text)
-            .unwrap_or(pandia_neuf::theme::BLUE);
+            .unwrap_or(pandia_neuf::theme::ACCENT);
         let mut taskbar_color_ticks: u32 = 0;
         let mut smtc_cover_rx: Option<
             std::sync::mpsc::Receiver<(
@@ -21855,7 +21875,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     taskbar_glyph_rgb =
                         pandia_neuf::theme::system_high_contrast()
                             .map(|colors| colors.window_text)
-                            .unwrap_or(pandia_neuf::theme::BLUE);
+                            .unwrap_or(pandia_neuf::theme::ACCENT);
                 }
                 if let Ok(pl) = playlist_taskbar.try_borrow() {
                     let wrap = pl.loop_mode()

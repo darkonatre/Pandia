@@ -1,5 +1,5 @@
 // Prototype 0B lecteur neuf — composition vidéo + barre OSC
-// proportion IINA (460 × k), bleu Pandia #3b9bff, panda détouré.
+// proportion IINA (460 × k), coloris IINA monochromes, aucun bleu, panda détouré.
 // Glyphes redessinés en formes Slint originales, aucun asset
 // Apple/IINA.
 
@@ -54,6 +54,10 @@ export struct PanelRow {
     // seulement sur ces lignes, libellé accessible
     // nommant le champ pour Narrator.
     browse: bool,
+    // Pastille logo IPTV : initiales du titre quand la
+    // liste utilisateur annonce tvg-logo, vide sinon.
+    // Aucune image distante téléchargée.
+    logo-initials: string,
     browse-label: string,
     selected: bool,
     // En-tête de groupe historique déplié (Narrator :
@@ -174,27 +178,26 @@ export global Palette {
     in-out property <color> hc-highlight-text: black;
     in-out property <color> hc-hotlight: #00ffff;
     in-out property <color> hc-gray-text: #00ff00;
-    out property <color> surface: high-contrast ? hc-window : light ? #f2f5fa : #10141c;
-    out property <color> surface-2: high-contrast ? hc-window : light ? #e8eef6 : #141a24;
-    out property <color> surface-3: high-contrast ? hc-window : light ? #ffffff : #171d28;
-    out property <color> surface-soft: high-contrast ? hc-window : light ? #eef3f9 : #101722;
-    out property <color> text: high-contrast ? hc-window-text : light ? #10141c : white;
-    // Accent texte/icônes : bleu Pandia exact en sombre,
-    // variante assombrie lisible en clair (les aplats
-    // gardent #3b9bff exact), lien système en contraste
+    out property <color> surface: high-contrast ? hc-window : light ? #f2f2f2 : #1c1c1e;
+    out property <color> surface-2: high-contrast ? hc-window : light ? #e8e8e8 : #242426;
+    out property <color> surface-3: high-contrast ? hc-window : light ? #ffffff : #2c2c2e;
+    out property <color> surface-soft: high-contrast ? hc-window : light ? #eeeeee : #1a1a1c;
+    out property <color> text: high-contrast ? hc-window-text : light ? #1c1c1e : white;
+    // Accent monochrome IINA : blanc cassé en sombre,
+    // anthracite en clair, aucun bleu, lien système en contraste
     // élevé.
-    out property <color> accent: high-contrast ? hc-hotlight : light ? #1668c4 : #3b9bff;
-    out property <color> accent-fill: high-contrast ? hc-highlight : #3b9bff;
-    out property <color> accent-fill-hover: high-contrast ? hc-highlight : #5caeff;
-    out property <color> accent-fill-pressed: high-contrast ? hc-highlight : #2f86e0;
-    out property <color> accent-strong: high-contrast ? hc-highlight : #2f7bff;
-    out property <color> focus: high-contrast ? hc-window-text : #3b9bff;
-    out property <color> on-accent: high-contrast ? hc-highlight-text : light ? #10141c : white;
-    out property <color> accent-soft-15: high-contrast ? hc-highlight.with-alpha(0.15) : #3b9bff26;
-    out property <color> accent-soft-20: high-contrast ? hc-highlight.with-alpha(0.20) : #3b9bff33;
-    out property <color> accent-soft-25: high-contrast ? hc-highlight.with-alpha(0.25) : #3b9bff40;
-    out property <color> accent-soft-35: high-contrast ? hc-highlight.with-alpha(0.35) : #3b9bff59;
-    out property <color> accent-soft-40: high-contrast ? hc-highlight.with-alpha(0.40) : #3b9bff66;
+    out property <color> accent: high-contrast ? hc-hotlight : light ? #1c1c1e : #f2f2f2;
+    out property <color> accent-fill: high-contrast ? hc-highlight : light ? #2c2c2e : #f2f2f2;
+    out property <color> accent-fill-hover: high-contrast ? hc-highlight : light ? #3a3a3c : #ffffff;
+    out property <color> accent-fill-pressed: high-contrast ? hc-highlight : light ? #1c1c1e : #d9d9d9;
+    out property <color> accent-strong: high-contrast ? hc-highlight : light ? #000000 : #ffffff;
+    out property <color> focus: high-contrast ? hc-window-text : light ? #1c1c1e : #ffffff;
+    out property <color> on-accent: high-contrast ? hc-highlight-text : light ? white : #1c1c1e;
+    out property <color> accent-soft-15: high-contrast ? hc-highlight.with-alpha(0.15) : light ? #1c1c1e26 : #ffffff26;
+    out property <color> accent-soft-20: high-contrast ? hc-highlight.with-alpha(0.20) : light ? #1c1c1e33 : #ffffff33;
+    out property <color> accent-soft-25: high-contrast ? hc-highlight.with-alpha(0.25) : light ? #1c1c1e40 : #ffffff40;
+    out property <color> accent-soft-35: high-contrast ? hc-highlight.with-alpha(0.35) : light ? #1c1c1e59 : #ffffff59;
+    out property <color> accent-soft-40: high-contrast ? hc-highlight.with-alpha(0.40) : light ? #1c1c1e66 : #ffffff66;
     out property <color> danger: high-contrast ? hc-window-text : #ff5a76;
     out property <color> danger-soft-20: high-contrast ? hc-window-text.with-alpha(0.20) : #ff5a7633;
     out property <color> danger-fill: high-contrast ? hc-highlight : #b3261e;
@@ -203,44 +206,51 @@ export global Palette {
     out property <color> log-error-bar: high-contrast ? hc-window-text : #ff6b5e;
     out property <color> log-warning: high-contrast ? hc-window-text : #ffcf87;
     out property <color> log-warning-bar: high-contrast ? hc-window-text : #ffb340;
-    out property <color> log-debug: high-contrast ? hc-hotlight : #cdb4f0;
-    out property <color> log-debug-bar: high-contrast ? hc-hotlight : #b388ff;
-    out property <color> section-title: high-contrast ? hc-hotlight : #8fc7ff;
-    out property <color> text-soft: high-contrast ? hc-window-text : light ? #2c3a4d : #c7d2e0;
-    out property <color> text-secondary: high-contrast ? hc-window-text : light ? #54657c : #93a3b8;
-    out property <color> text-muted: high-contrast ? hc-gray-text : light ? #5f7089 : #8b98ab;
-    out property <color> text-faint: high-contrast ? hc-window-text : light ? #687b93 : #a9b8ca;
-    out property <color> text-bright: high-contrast ? hc-window-text : light ? #16202e : #d7e3f2;
-    out property <color> text-brighter: high-contrast ? hc-window-text : light ? #10141c : #e6eef8;
-    out property <color> veil-05: high-contrast ? hc-window-text.with-alpha(0.05) : light ? #10141c0d : #ffffff0d;
-    out property <color> veil-08: high-contrast ? hc-window-text.with-alpha(0.08) : light ? #10141c14 : #ffffff14;
-    out property <color> veil-10: high-contrast ? hc-window-text.with-alpha(0.10) : light ? #10141c1a : #ffffff1a;
-    out property <color> veil-12: high-contrast ? hc-window-text.with-alpha(0.12) : light ? #10141c1f : #ffffff1f;
-    out property <color> veil-14: high-contrast ? hc-window-text.with-alpha(0.14) : light ? #10141c24 : #ffffff24;
-    out property <color> veil-15: high-contrast ? hc-window-text.with-alpha(0.15) : light ? #10141c26 : #ffffff26;
-    out property <color> veil-18: high-contrast ? hc-window-text.with-alpha(0.18) : light ? #10141c2e : #ffffff2e;
-    out property <color> veil-20: high-contrast ? hc-window-text.with-alpha(0.20) : light ? #10141c33 : #ffffff33;
-    out property <color> veil-25: high-contrast ? hc-window-text.with-alpha(0.25) : light ? #10141c40 : #ffffff40;
-    out property <color> veil-33: high-contrast ? hc-window-text.with-alpha(0.33) : light ? #10141c55 : #ffffff55;
-    out property <color> veil-35: high-contrast ? hc-window-text.with-alpha(0.35) : light ? #10141c59 : #ffffff59;
-    out property <color> veil-40: high-contrast ? hc-window-text.with-alpha(0.40) : light ? #10141c66 : #ffffff66;
-    out property <color> veil-55: high-contrast ? hc-window-text.with-alpha(0.55) : light ? #10141c8c : #ffffff8c;
-    out property <color> veil-60: high-contrast ? hc-window-text.with-alpha(0.60) : light ? #10141c99 : #ffffff99;
-    out property <color> veil-67: high-contrast ? hc-window-text.with-alpha(0.67) : light ? #10141caa : #ffffffaa;
-    out property <color> surface-a60: high-contrast ? hc-window : light ? #f2f5fa99 : #10141c99;
-    out property <color> surface-a65: high-contrast ? hc-window : light ? #f2f5faa6 : #10141ca6;
-    out property <color> surface-a78: high-contrast ? hc-window : light ? #f2f5fac7 : #10141cc7;
-    out property <color> surface-a85: high-contrast ? hc-window : light ? #f2f5fad9 : #10141cd9;
-    out property <color> surface-a90: high-contrast ? hc-window : light ? #f2f5fae6 : #10141ce6;
-    out property <color> surface-a91: high-contrast ? hc-window : light ? #f2f5fae8 : #10141ce8;
-    out property <color> surface-a95: high-contrast ? hc-window : light ? #f2f5faf2 : #10141cf2;
-    out property <color> panel-a85: high-contrast ? hc-window : light ? #e8eef6d9 : #141a24d9;
-    out property <color> menu-a95: high-contrast ? hc-window : light ? #fffffff2 : #171d28f2;
+    out property <color> log-debug: high-contrast ? hc-hotlight : #c7c7cc;
+    out property <color> log-debug-bar: high-contrast ? hc-hotlight : #aeaeb2;
+    out property <color> section-title: high-contrast ? hc-hotlight : #aeaeb2;
+    out property <color> text-soft: high-contrast ? hc-window-text : light ? #2c2c2e : #d1d1d6;
+    out property <color> text-secondary: high-contrast ? hc-window-text : light ? #5a5a5e : #aeaeb2;
+    out property <color> text-muted: high-contrast ? hc-gray-text : light ? #636366 : #98989d;
+    out property <color> text-faint: high-contrast ? hc-window-text : light ? #6e6e73 : #b8b8bc;
+    out property <color> text-bright: high-contrast ? hc-window-text : light ? #242426 : #e5e5e7;
+    out property <color> text-brighter: high-contrast ? hc-window-text : light ? #1c1c1e : #f2f2f2;
+    out property <color> veil-05: high-contrast ? hc-window-text.with-alpha(0.05) : light ? #1c1c1e0d : #ffffff0d;
+    out property <color> veil-08: high-contrast ? hc-window-text.with-alpha(0.08) : light ? #1c1c1e14 : #ffffff14;
+    out property <color> veil-10: high-contrast ? hc-window-text.with-alpha(0.10) : light ? #1c1c1e1a : #ffffff1a;
+    out property <color> veil-12: high-contrast ? hc-window-text.with-alpha(0.12) : light ? #1c1c1e1f : #ffffff1f;
+    out property <color> veil-14: high-contrast ? hc-window-text.with-alpha(0.14) : light ? #1c1c1e24 : #ffffff24;
+    out property <color> veil-15: high-contrast ? hc-window-text.with-alpha(0.15) : light ? #1c1c1e26 : #ffffff26;
+    out property <color> veil-18: high-contrast ? hc-window-text.with-alpha(0.18) : light ? #1c1c1e2e : #ffffff2e;
+    out property <color> veil-20: high-contrast ? hc-window-text.with-alpha(0.20) : light ? #1c1c1e33 : #ffffff33;
+    out property <color> veil-25: high-contrast ? hc-window-text.with-alpha(0.25) : light ? #1c1c1e40 : #ffffff40;
+    out property <color> veil-33: high-contrast ? hc-window-text.with-alpha(0.33) : light ? #1c1c1e55 : #ffffff55;
+    out property <color> veil-35: high-contrast ? hc-window-text.with-alpha(0.35) : light ? #1c1c1e59 : #ffffff59;
+    out property <color> veil-40: high-contrast ? hc-window-text.with-alpha(0.40) : light ? #1c1c1e66 : #ffffff66;
+    out property <color> veil-55: high-contrast ? hc-window-text.with-alpha(0.55) : light ? #1c1c1e8c : #ffffff8c;
+    out property <color> veil-60: high-contrast ? hc-window-text.with-alpha(0.60) : light ? #1c1c1e99 : #ffffff99;
+    out property <color> veil-67: high-contrast ? hc-window-text.with-alpha(0.67) : light ? #1c1c1eaa : #ffffffaa;
+    out property <color> surface-a60: high-contrast ? hc-window : light ? #f2f2f299 : #1c1c1e99;
+    out property <color> surface-a65: high-contrast ? hc-window : light ? #f2f2f2a6 : #1c1c1ea6;
+    out property <color> surface-a78: high-contrast ? hc-window : light ? #f2f2f2b8 : #1c1c1eb8;
+    out property <color> surface-a85: high-contrast ? hc-window : light ? #f2f2f2d9 : #1c1c1ed9;
+    out property <color> surface-a90: high-contrast ? hc-window : light ? #f2f2f2e6 : #1c1c1ee6;
+    out property <color> surface-a91: high-contrast ? hc-window : light ? #f2f2f2e8 : #1c1c1ee8;
+    out property <color> surface-a95: high-contrast ? hc-window : light ? #f2f2f2f2 : #1c1c1ef2;
+    out property <color> panel-a85: high-contrast ? hc-window : light ? #e8e8e8d9 : #242426d9;
+    out property <color> menu-a95: high-contrast ? hc-window : light ? #fffffff2 : #2c2c2ef2;
     // Ombre portée des surfaces flottantes (OSC, OSD,
     // bulle) : noire translucide, absente en contraste
     // élevé où les surfaces système priment.
-    out property <color> shadow: high-contrast ? transparent : light ? #10141c2e : #00000059;
-    out property <color> selected-a95: high-contrast ? hc-highlight : light ? #d9eafff2 : #1b2740f2;
+    out property <color> shadow: high-contrast ? transparent : light ? #1c1c1e2e : #00000059;
+    out property <color> selected-a95: high-contrast ? hc-highlight : light ? #e5e5e7f2 : #3a3a3cf2;
+    // Liquid Glass partagé (22 déc. 2026) : même matériau
+    // partout, aucun bleu, aucune copie de trame. Fond
+    // anthracite translucide, bordure claire fine et
+    // reflet spéculaire haut/bas en simples voiles Slint.
+    out property <color> glass-border: high-contrast ? hc-window-text : light ? #1c1c1e24 : #ffffff24;
+    out property <color> glass-specular-top: high-contrast ? transparent : light ? #ffffff8c : #ffffff38;
+    out property <color> glass-specular-bottom: high-contrast ? transparent : light ? #ffffff26 : #ffffff0f;
 }
 
 // Petits glyphes d'action dessinés maison, arrondis et
@@ -365,7 +375,7 @@ component MenuPanel inherits Rectangle {
     border-radius: 10px;
     background: Palette.menu-a95;
     border-width: 1px;
-    border-color: Palette.veil-18;
+    border-color: Palette.glass-border;
     opacity: root.open ? 1 : 0;
     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
     animate x { duration: root.animate-position ? root.controls-dur : 0ms; easing: ease-in-out; }
@@ -374,6 +384,7 @@ component MenuPanel inherits Rectangle {
     // parent) : défilement remis en haut. Le survol ne
     // republie pas les mêmes lignes côté Rust, donc pas de
     // saut quand le pointeur traverse le panneau.
+    Rectangle { accessible-role: none; x: 8px; y: 1px; width: parent.width - 16px; height: 1px; background: Palette.glass-specular-top; }
     changed open => { if (root.open) { flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } }
     changed items => { flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); }
     // Sélection clavier toujours visible : défilement minimal
@@ -390,6 +401,7 @@ component MenuPanel inherits Rectangle {
             }
         }
     }
+    Rectangle { accessible-role: none; x: 8px; y: 1px; width: parent.width - 16px; height: 1px; background: Palette.glass-specular-top; }
     // Fond bloquant + réveil : un clic dans le vide du menu
     // ne met pas la vidéo en pause, le survol garde l'OSC.
     // pointer-event vide : un clic droit dans le panneau ne
@@ -1148,7 +1160,7 @@ component SidebarPanel inherits Rectangle {
     height: root.panel-h;
     background: root.glass ? Palette.panel-a85 : Palette.surface-2;
     border-width: 1px;
-    border-color: root.glass ? Palette.veil-35 : Palette.veil-18;
+    border-color: root.glass ? Palette.glass-border : Palette.veil-18;
     animate background { duration: root.controls-dur; easing: ease-in-out; }
     animate x { duration: root.sidebar-x-dur; easing: ease-in; }
     animate width { duration: root.sidebar-x-dur; easing: ease-in; }
@@ -1477,10 +1489,23 @@ component SidebarPanel inherits Rectangle {
                            kind: 13; x: root.compact ? 6px : 7px; width: 12px;
                            height: parent.height; glyph-size: 10px;
                            glyph-color: item.missing ? Palette.veil-35 : Palette.accent; }
+                    if root.playlist-mode && item.logo-initials != "": Rectangle {
+                           x: root.compact ? 20px : 22px;
+                           y: (parent.height - (root.compact ? 20px : 22px)) / 2;
+                           width: root.compact ? 20px : 22px;
+                           height: root.compact ? 20px : 22px;
+                           border-radius: (root.compact ? 6px : 7px);
+                           background: Palette.accent-soft-20;
+                           border-width: 1px;
+                           border-color: Palette.accent-soft-40;
+                           Text { accessible-role: none; text: item.logo-initials;
+                                  font-size: root.compact ? 8px : 9px; font-weight: 700;
+                                  color: Palette.accent; horizontal-alignment: center;
+                                  vertical-alignment: center; } }
                     if !item.header && item.kind != 8: Text { accessible-role: none;
-                           x: root.playlist-mode ? (root.compact ? 20px : 22px) : (root.compact ? 8px : 10px);
+                           x: root.playlist-mode ? ((root.compact ? 20px : 22px) + (item.logo-initials != "" ? (root.compact ? 26px : 28px) : 0px)) : (root.compact ? 8px : 10px);
                            width: panel-row.slider-row ? panel-row.slider-label-w
-                               : parent.width - (root.playlist-mode ? (root.compact ? 102px : 116px) : item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : (root.compact ? 16px : 20px));
+                               : parent.width - (root.playlist-mode ? ((root.compact ? 102px : 116px) + (item.logo-initials != "" ? (root.compact ? 26px : 28px) : 0px)) : item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : (root.compact ? 16px : 20px));
                            text: item.label;
                            font-size: root.panel-row-font;
                            color: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.veil-40
@@ -1762,7 +1787,7 @@ component SidebarPanel inherits Rectangle {
                             border-radius: 5px;
                             background: Palette.text;
                             border-width: 1px;
-                            border-color: Palette.veil-35;
+                            border-color: Palette.glass-border;
                         }
                     }
                     // Champ numérique noir façon IINA (cahier
@@ -5578,13 +5603,14 @@ export component App inherits Window {
         // ombre portée qui la détache de la vidéo ; dockée
         // et musique collées aux bords : ni l'une ni l'autre.
         border-color: !root.music-mode && !root.osc-docked
-            ? Palette.veil-35 : Palette.veil-18;
+            ? Palette.glass-border : Palette.veil-18;
         drop-shadow-blur: root.music-mode || root.osc-docked ? 0px : 18px * root.k;
         drop-shadow-offset-y: root.music-mode || root.osc-docked ? 0px : 4px * root.k;
         drop-shadow-color: Palette.shadow;
         animate background { duration: root.controls-dur; easing: ease-in-out; }
         opacity: root.has-media && root.osc-shown ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
+        Rectangle { accessible-role: none; x: 12px * root.k; y: 1px; width: parent.width - 24px * root.k; height: 1px; background: !root.music-mode && !root.osc-docked ? Palette.glass-specular-top : transparent; }
         // Fond de la barre : en flottante, saisissable pour
         // déplacer la barre façon IINA (curseur move,
         // grabbing pendant) ; les contrôles enfants gardent
@@ -6142,7 +6168,7 @@ export component App inherits Window {
                 ? (root.glass-osc ? Palette.surface-a90 : Palette.surface)
                 : transparent;
             border-width: root.music-mode ? 1px : 0px;
-            border-color: Palette.veil-35;
+            border-color: Palette.glass-border;
             drop-shadow-blur: root.music-mode ? 18px * root.k : 0px;
             drop-shadow-offset-y: root.music-mode ? 4px * root.k : 0px;
             drop-shadow-color: Palette.shadow;
@@ -6433,7 +6459,7 @@ export component App inherits Window {
         border-radius: 10px * root.k;
         background: root.glass-osc ? Palette.surface-a90 : Palette.surface;
         border-width: 1px;
-        border-color: Palette.veil-35;
+        border-color: Palette.glass-border;
         drop-shadow-blur: 18px * root.k;
         drop-shadow-offset-y: 4px * root.k;
         drop-shadow-color: Palette.shadow;
@@ -6560,10 +6586,11 @@ export component App inherits Window {
             border-radius: 16px * root.k;
         background: root.glass-osd ? Palette.surface-a78 : Palette.surface;
         border-width: 1px;
-        border-color: Palette.veil-35;
+        border-color: Palette.glass-border;
         drop-shadow-blur: 18px * root.k;
         drop-shadow-offset-y: 4px * root.k;
         drop-shadow-color: Palette.shadow;
+        Rectangle { accessible-role: none; x: 14px * root.k; y: 1px; width: parent.width - 28px * root.k; height: 1px; background: Palette.glass-specular-top; }
         // Fond de la pilule actionnable : survol gardé par
         // Rust (la pilule ne disparaît pas sous la main),
         // clics bloqués pour ne pas mettre en pause.
@@ -7862,7 +7889,7 @@ export component App inherits Window {
         border-radius: 16px * root.k;
         background: Palette.surface-a91;
         border-width: 1px;
-        border-color: Palette.veil-35;
+        border-color: Palette.glass-border;
         drop-shadow-blur: 18px * root.k;
         drop-shadow-offset-y: 4px * root.k;
         drop-shadow-color: Palette.shadow;

@@ -783,8 +783,8 @@ mod gui {
     const SPI_GETHIGHCONTRAST: u32 = 0x0042;
     const HCF_HIGHCONTRASTON: u32 = 0x0000_0001;
     const LOGPIXELSX: i32 = 88;
-    /// Bleu Pandia #3b9bff en COLORREF (0x00BBGGRR).
-    const BLUE: u32 = 0x00FF_9B3B;
+    /// Accent monochrome #f2f2f2 en COLORREF (0x00BBGGRR).
+    const ACCENT: u32 = 0x00F2_F2F2;
     const WHITE: u32 = 0x00FF_FFFF;
     const DARK: u32 = 0x0022_2222;
 
@@ -1118,7 +1118,7 @@ mod gui {
         let header = if hc {
             GetSysColor(COLOR_BTNFACE)
         } else {
-            BLUE
+            ACCENT
         };
         let body = if hc { GetSysColor(COLOR_WINDOW) } else { WHITE };
         (

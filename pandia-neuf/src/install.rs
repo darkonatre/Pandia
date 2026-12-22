@@ -48,8 +48,8 @@ pub const PANDA_PNG: &str = "panda.png";
 /// `HKCU`, jamais `HKLM`, donc aucun droit administrateur.
 pub const UNINSTALL_REGISTRY_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PandiaNeuf";
-/// Bleu Pandia, aligné sur `theme::BLUE`.
-pub const BLUE: u32 = 0x3b9bff;
+/// Accent monochrome, aligné sur `theme::ACCENT`.
+pub const ACCENT: u32 = 0xf2f2f2;
 /// Largeur du mini-lecteur, alignée sur `layout::MINI_W`.
 pub const MINI_W: f32 = 300.0;
 
@@ -1333,7 +1333,7 @@ pub fn update_screen(state: &UpdateState) -> UpdateScreen {
     UpdateScreen {
         width: 420.0,
         height: 320.0,
-        background_blue: BLUE,
+        background_blue: ACCENT,
         panda_asset: PANDA_PNG,
         panda_cutout: true,
         title_fr: "Mise à jour de Pandia",
@@ -2363,7 +2363,7 @@ mod tests {
             version: v("0.9.0"),
             percent: 50,
         });
-        assert_eq!(s.background_blue, 0x3b9bff);
+        assert_eq!(s.background_blue, 0xf2f2f2);
         assert_eq!(s.panda_asset, PANDA_PNG);
         assert!(s.panda_cutout);
         assert_eq!(s.bar_percent, Some(35)); // 50 % du téléchargement = 35 global

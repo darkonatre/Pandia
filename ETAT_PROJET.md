@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — aucun bleu, Liquid Glass monochrome partout, 22 décembre 2026
+
+- Décision Redouane après retests écran : bleu supprimé complètement partout, coloris IINA monochromes, Liquid Glass maximum partout sans lourdeur. Palette neutre anthracite `#1c1c1e` / blanc cassé `#f2f2f2`, accent monochrome (clair : anthracite, sombre : blanc cassé), surfaces et textes secondaires neutralisés, barre des tâches et installateur alignés, ancien Pandia intact.
+- Matériau verre partagé Slint : fond `#1c1c1eb8`, bordure `#ffffff24`, reflet spéculaire haut, ombre courte existante, OSC/menus/sidebars/OSD/miniature, aucune copie de trame, aucun shader, fallback opaque existant par les interrupteurs verre et contraste élevé système.
+- Fidélité Liquid Glass estimée honnête : environ 80–85 % du macOS sous Windows sans réfraction ni flou d'arrière-plan ; coût ajouté limité à quelques rectangles 1 px, VRAM supplémentaire quasi nulle, mesure écran à refaire chez Redouane.
+- 839 tests verts en local. Preuve PC et écran après push/pull chez lui.
+
 ## Lecteur neuf — mini-lecteur musique proportionnel, titre permanent 9,1/10, 22 décembre 2026
 
 - Test écran Redouane : mini musique 8,2/10, trop petit bas-droite, titre invisible au survol, titre fenêtre tronqué, bande noire. Correctif dépasser IINA : carré proportionnel à l'écran (20 % largeur utile, borné 300–420, soit 384 sur 1920), taille portée par l'état unique (playlist dépliée 384×684, mini suspendu 384×256, contraintes, marge pochette, échelle interface taille/300), zone basse 96 avec titre/artiste, contrôles et progression permanents, titre fenêtre « Pandia », pochette moins letterboxée.

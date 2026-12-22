@@ -1,14 +1,14 @@
 //! Thème par rôles. Seule identité gardée de l'ancien Pandia :
-//! le bleu `#3b9bff` et le panda détouré. Surfaces sombres
+//! aucun bleu, coloris IINA monochromes et panda détouré. Surfaces sombres
 //! translucides façon cahier IINA, sans flou sur la vidéo
 //! (Redouane 14:23 : aucune limite RAM/CPU, mais le flou temps
 //! réel sur vidéo reste écarté tant qu'il n'est pas prouvé
 //! stable — la totale passe par libmpv, pas par un effet qui
 //! saccade).
 
-pub const BLUE: u32 = 0x3b9bff;
-pub const SURFACE: u32 = 0x10141c; // fond fenêtre / accueil
-pub const OSC_BG_ALPHA: f32 = 0.78;
+pub const ACCENT: u32 = 0xf2f2f2;
+pub const SURFACE: u32 = 0x1c1c1e; // fond fenêtre / accueil
+pub const OSC_BG_ALPHA: f32 = 0.72;
 pub const TEXT: u32 = 0xffffff;
 
 /// Matériau verre façon Liquid Glass IINA (cahier §5 :
@@ -18,7 +18,7 @@ pub const TEXT: u32 = 0xffffff;
 /// aucun flou temps réel sur la vidéo. Coupé = surface
 /// opaque unie, plus lisible sur image claire. Les
 /// alphas ci-dessous sont la source des couleurs Slint
-/// (`#10141cc7` = 0,78, `#141a24d9` = 0,85) ; un test
+/// (`#1c1c1eb8` = 0,72, `#242426d9` = 0,85) ; un test
 /// garde les deux en accord.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GlassMaterials {
@@ -29,12 +29,12 @@ pub struct GlassMaterials {
 
 impl GlassMaterials {
     pub const OSC_ALPHA: f32 = OSC_BG_ALPHA;
-    pub const OSD_ALPHA: f32 = 0.78;
+    pub const OSD_ALPHA: f32 = 0.72;
     pub const SIDEBAR_ALPHA: f32 = 0.85;
     /// Bordure claire du verre, plus présente que le
     /// filet discret des surfaces opaques.
-    pub const GLASS_BORDER_ALPHA: f32 = 0.35;
-    pub const SOLID_BORDER_ALPHA: f32 = 0.18;
+    pub const GLASS_BORDER_ALPHA: f32 = 0.14;
+    pub const SOLID_BORDER_ALPHA: f32 = 0.08;
 
     pub fn alpha(self, surface: GlassSurface) -> f32 {
         match surface {
@@ -73,7 +73,7 @@ pub enum GlassSurface {
     Osd,
     Sidebar,
 }
-pub const TEXT_SECONDARY: u32 = 0x93a3b8;
+pub const TEXT_SECONDARY: u32 = 0xaeaeb2;
 
 /// Échelle typographique IINA relevée : 20/14/13/12/11/9.
 pub const FONT_SCALE: [f32; 6] = [20.0, 14.0, 13.0, 12.0, 11.0, 9.0];
@@ -380,13 +380,13 @@ mod tests {
         // 2e = 0,18), gardés ici contre toute dérive.
         let on = GlassMaterials::default();
         assert!(on.osc && on.osd && on.sidebar);
-        assert_eq!(on.alpha(GlassSurface::Osc), 0.78);
-        assert_eq!(on.alpha(GlassSurface::Osd), 0.78);
+        assert_eq!(on.alpha(GlassSurface::Osc), 0.72);
+        assert_eq!(on.alpha(GlassSurface::Osd), 0.72);
         assert_eq!(on.alpha(GlassSurface::Sidebar), 0.85);
         let off = GlassMaterials {
             osc: false, osd: true, sidebar: false };
         assert_eq!(off.alpha(GlassSurface::Osc), 1.0);
-        assert_eq!(off.alpha(GlassSurface::Osd), 0.78);
+        assert_eq!(off.alpha(GlassSurface::Osd), 0.72);
         assert_eq!(off.alpha(GlassSurface::Sidebar), 1.0);
         assert!(on.border_alpha(GlassSurface::Osc)
             > off.border_alpha(GlassSurface::Osc));
@@ -400,7 +400,7 @@ mod tests {
             "background: root.glass-osd ? Palette.surface-a78 : Palette.surface;",
             "background: root.glass ? Palette.panel-a85 : Palette.surface-2;",
             "glass: root.glass-sidebar;",
-            "? Palette.veil-35 : Palette.veil-18;",
+            "? Palette.glass-border : Palette.veil-18;",
         ] {
             assert!(ui.contains(requis),
                     "verre absent de l'interface : {requis}");
@@ -426,8 +426,8 @@ mod tests {
         for requis in [
             "export global Palette {",
             "in-out property <bool> light: false;",
-            "out property <color> surface: high-contrast ? hc-window : light ? #f2f5fa : #10141c;",
-            "out property <color> text: high-contrast ? hc-window-text : light ? #10141c : white;",
+            "out property <color> surface: high-contrast ? hc-window : light ? #f2f2f2 : #1c1c1e;",
+            "out property <color> text: high-contrast ? hc-window-text : light ? #1c1c1e : white;",
             "background: Palette.surface;",
         ] {
             assert!(ui.contains(requis), "palette absente : {requis}");
@@ -466,15 +466,19 @@ mod tests {
         // le clair couvre toutes les fenêtres, le sombre
         // garde ses hex exacts dans la palette seule.
         let hors_palette = ui.split("component MenuPanel").nth(1).unwrap();
-        for interdit in ["#10141c", "#141a24", "#171d28", "#93a3b8", "#c7d2e0"] {
+        for interdit in ["#1c1c1e", "#242426", "#2c2c2e", "#aeaeb2", "#d1d1d6"] {
             assert!(!hors_palette.contains(interdit),
                     "couleur sombre hors palette : {interdit}");
         }
     }
 
     #[test]
-    fn bleu_pandia_exact() {
-        assert_eq!(BLUE, 0x3b9bff);
+    fn aucun_bleu_accent_monochrome_exact() {
+        assert_eq!(ACCENT, 0xf2f2f2);
+        let ui = UI.to_lowercase();
+        for interdit in ["#3b9bff", "#2f7bff", "#1668c4", "#8fc7ff"] {
+            assert!(!ui.contains(interdit), "bleu restant : {interdit}");
+        }
     }
     #[test]
     fn animations_coupables() {

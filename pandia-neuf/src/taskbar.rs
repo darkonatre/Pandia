@@ -1601,7 +1601,7 @@ mod tests {
             position_s: 30.0,
             duration_s: 120.0,
             lang_en: false,
-            glyph_rgb: crate::theme::BLUE,
+            glyph_rgb: crate::theme::ACCENT,
         }
     }
 
@@ -1758,9 +1758,9 @@ mod tests {
     }
 
     #[test]
-    fn glyphes_dessines_bleu_pandia() {
+    fn glyphes_dessines_accent_monochrome() {
         for glyph in [Glyph::Previous, Glyph::Play, Glyph::Pause, Glyph::Next] {
-            let pixels = glyph_bgra(glyph, crate::theme::BLUE);
+            let pixels = glyph_bgra(glyph, crate::theme::ACCENT);
             assert_eq!(pixels.len(), GLYPH_SIZE * GLYPH_SIZE * 4);
             let opaque: Vec<&[u8]> = pixels
                 .chunks_exact(4)
@@ -1769,18 +1769,18 @@ mod tests {
             // Forme pleine réelle, ni vide ni pavé.
             assert!(opaque.len() > 80, "{glyph:?} trop vide");
             assert!(opaque.len() < 700, "{glyph:?} trop plein");
-            // BGRA du bleu Pandia #3b9bff exact.
+            // BGRA de l’accent monochrome #f2f2f2 exact.
             assert!(opaque
                 .iter()
-                .all(|p| p[0] == 0xff && p[1] == 0x9b && p[2] == 0x3b));
+                .all(|p| p[0] == 0xf2 && p[1] == 0xf2 && p[2] == 0xf2));
             // Coins transparents : pas de fond carré.
             assert_eq!(pixels[3], 0);
             assert_eq!(pixels[pixels.len() - 1], 0);
         }
         // Précédent et suivant sont miroirs l'un de
         // l'autre, lecture et pause diffèrent.
-        let prev = glyph_bgra(Glyph::Previous, crate::theme::BLUE);
-        let next = glyph_bgra(Glyph::Next, crate::theme::BLUE);
+        let prev = glyph_bgra(Glyph::Previous, crate::theme::ACCENT);
+        let next = glyph_bgra(Glyph::Next, crate::theme::ACCENT);
         for y in 0..GLYPH_SIZE {
             for x in 0..GLYPH_SIZE {
                 let a = prev[(y * GLYPH_SIZE + x) * 4 + 3];
@@ -1789,8 +1789,8 @@ mod tests {
             }
         }
         assert_ne!(
-            glyph_bgra(Glyph::Play, crate::theme::BLUE),
-            glyph_bgra(Glyph::Pause, crate::theme::BLUE)
+            glyph_bgra(Glyph::Play, crate::theme::ACCENT),
+            glyph_bgra(Glyph::Pause, crate::theme::ACCENT)
         );
     }
 
@@ -1803,7 +1803,7 @@ mod tests {
         assert_eq!(glyph_size_for_dpi(480), 64);
         for size in [32usize, 48, 64] {
             let pixels =
-                glyph_bgra_size(Glyph::Play, crate::theme::BLUE, size);
+                glyph_bgra_size(Glyph::Play, crate::theme::ACCENT, size);
             assert_eq!(pixels.len(), size * size * 4);
             assert!(pixels.chunks_exact(4).any(|p| p[3] == 255));
             assert_eq!(pixels[3], 0, "coin transparent à {size}");

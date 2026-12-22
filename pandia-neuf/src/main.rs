@@ -13648,6 +13648,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .take(5)
                             .map(slint::SharedString::from)
                             .collect::<Vec<_>>())));
+                app.set_playlist_grouped(
+                    pandia_neuf::panels::playlist_is_grouped(
+                        &playlist_row_map.borrow()));
                 app.set_playlist_shuffled(pl.is_shuffled());
                 app.set_playlist_loop_mode(match pl.loop_mode() {
                     pandia_neuf::panels::LoopMode::Off => 0,
@@ -13701,6 +13704,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_playlist_recent_searches(
                     slint::ModelRc::new(slint::VecModel::from(
                         Vec::<slint::SharedString>::new())));
+                app.set_playlist_grouped(false);
                 app.set_playlist_shuffled(false);
                 app.set_playlist_loop_mode(0);
                 app.set_playlist_total("".into());
@@ -15852,6 +15856,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let queue_add = queue_items.clone();
             let open_add = open_launch_items.clone();
             let refresh_add = refresh_panel.clone();
+            let prefs_groups = prefs.clone();
             app.on_playlist_action(move |action, index| {
                 // Recherche active : les actions globales
                 // (tri, mélange, vider, retirer la
@@ -15872,6 +15877,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             return;
                         }
                     }
+                }
+                // Tout déplier/replier les groupes IPTV :
+                // état persisté seul, ordre et lecture
+                // intacts, groupe du courant gardé visible.
+                // Pendant une recherche les groupes sont
+                // forcés dépliés : refus dit, aucun état
+                // invisible modifié.
+                if matches!(action.as_str(),
+                    "expand-all" | "collapse-all") && index == 0
+                {
+                    let Some(app) = weak_add.upgrade() else { return };
+                    if !app.get_playlist_open()
+                        || app.get_playlist_tab() != 0
+                    {
+                        return;
+                    }
+                    if !app.get_playlist_query().is_empty() {
+                        app.set_notice(video_notice(
+                            "Efface la recherche pour déplier ou replier les groupes : pendant la recherche, ils restent dépliés pour montrer les résultats.",
+                            "Clear the search to expand or collapse groups: during a search they stay expanded to show results.",
+                            app.get_lang_en()).into());
+                        return;
+                    }
+                    let expand = action.as_str() == "expand-all";
+                    let changed = {
+                        let pl = playlist_add.borrow();
+                        pandia_neuf::panels::set_playlist_collapsed_all(
+                            &mut prefs_groups.borrow_mut()
+                                .playlist_collapsed_groups,
+                            pl.items(),
+                            pl.current_index(),
+                            expand)
+                    };
+                    if changed > 0 {
+                        save_prefs(&prefs_groups);
+                    }
+                    refresh_add();
+                    return;
                 }
                 // Ajouter (barre du bas façon IINA) : dialogue
                 // fichiers, listes .m3u/.pls dépliées comme à

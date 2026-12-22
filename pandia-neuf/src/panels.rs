@@ -1847,6 +1847,84 @@ pub fn toggle_playlist_collapsed(
     }
 }
 
+/// Tout déplier / tout replier les groupes de la
+/// playlist affichée, pour les grandes listes IPTV :
+/// - déplier retire seulement les clés des tronçons
+///   présents, les replis d'autres listes sont gardés ;
+/// - replier ajoute chaque clé présente une fois,
+///   sauf le tronçon du courant qui reste visible ;
+/// - sans groupe ni source, aucun état fantôme ;
+/// - plafond persisté respecté, les clés déjà là et
+///   celles de cette liste passent avant les anciennes
+///   d'autres listes seulement si le plafond force.
+/// Retourne le nombre de tronçons dont l'état a changé.
+pub fn set_playlist_collapsed_all(
+    collapsed: &mut Vec<String>,
+    items: &[PlaylistItem],
+    current: Option<usize>,
+    expand: bool,
+) -> usize {
+    if !playlist_has_sections(items) {
+        return 0;
+    }
+    let current = current.filter(|cur| *cur < items.len());
+    let current_key = current.map(|cur| {
+        let section = playlist_section_of(&items[cur]);
+        playlist_section_key(
+            section.0.as_deref(), section.1.as_deref())
+    });
+    let mut keys: Vec<String> = Vec::new();
+    for item in items {
+        let section = playlist_section_of(item);
+        let key = playlist_section_key(
+            section.0.as_deref(), section.1.as_deref());
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    if expand {
+        let before = collapsed.len();
+        collapsed.retain(|key| !keys.contains(key));
+        while collapsed.len() > PLAYLIST_COLLAPSED_GROUPS_MAX {
+            collapsed.remove(0);
+        }
+        return before - collapsed.len();
+    }
+    // Le groupe du courant reste déplié pour de vrai :
+    // un ancien repli persisté est retiré, sinon il
+    // se refermerait dès que le courant part ailleurs.
+    let mut changed = 0;
+    if let Some(key) = &current_key {
+        if let Some(pos) =
+            collapsed.iter().position(|k| k == key)
+        {
+            collapsed.remove(pos);
+            changed += 1;
+        }
+    }
+    for key in keys {
+        if Some(&key) == current_key.as_ref() {
+            continue;
+        }
+        // Clé déjà repliée : rafraîchie en fin de liste,
+        // le plafond évince d'abord les replis anciens
+        // d'autres listes, pas ceux qu'on vient de viser.
+        if let Some(pos) =
+            collapsed.iter().position(|k| *k == key)
+        {
+            let key = collapsed.remove(pos);
+            collapsed.push(key);
+        } else {
+            collapsed.push(key);
+            changed += 1;
+        }
+    }
+    while collapsed.len() > PLAYLIST_COLLAPSED_GROUPS_MAX {
+        collapsed.remove(0);
+    }
+    changed
+}
+
 /// Plafond de groupes repliés persistés : au-delà, les
 /// plus anciens sortent (une liste IPTV géante ne doit
 /// pas faire grossir le fichier de préférences sans
@@ -4797,6 +4875,61 @@ mod tests {
             2);
         // Sans source, clé historique inchangée.
         assert_eq!(playlist_group_key(Some("Sport")), "group:Sport");
+    }
+
+    #[test]
+    fn playlist_tout_deplier_replier_groupes() {
+        let mut a = grouped_item("a1", Some("Sport"));
+        a.source = Some("Mes chaînes".into());
+        let mut b = grouped_item("b1", Some("Sport"));
+        b.source = Some("Autre liste".into());
+        let items = vec![
+            a, b, grouped_item("c1", Some("Infos"))];
+        // Replier tout : courant (Infos) gardé visible,
+        // sources distinctes, autre liste préservée.
+        let mut collapsed = vec!["group:Ancien".to_string()];
+        assert_eq!(
+            set_playlist_collapsed_all(
+                &mut collapsed, &items, Some(2), false),
+            2);
+        assert_eq!(collapsed.len(), 3);
+        assert!(!collapsed.contains(
+            &playlist_group_key(Some("Infos"))));
+        // Idempotent, aucun doublon.
+        assert_eq!(
+            set_playlist_collapsed_all(
+                &mut collapsed, &items, Some(2), false),
+            0);
+        // Déplier tout : seules les clés présentes
+        // partent, l'ancien repli d'autre liste reste.
+        assert_eq!(
+            set_playlist_collapsed_all(
+                &mut collapsed, &items, Some(2), true),
+            2);
+        assert_eq!(collapsed, ["group:Ancien"]);
+        // Sans groupe : aucun état fantôme.
+        let plats = vec![item("x"), item("y")];
+        assert_eq!(
+            set_playlist_collapsed_all(
+                &mut collapsed, &plats, Some(0), false),
+            0);
+        assert_eq!(collapsed, ["group:Ancien"]);
+        // Courant déjà replié en persisté : tout
+        // replier le déplie pour de vrai.
+        let mut courant = vec![
+            playlist_group_key(Some("Infos"))];
+        assert_eq!(
+            set_playlist_collapsed_all(
+                &mut courant, &items, Some(2), false),
+            3);
+        assert!(!courant.contains(
+            &playlist_group_key(Some("Infos"))));
+        // Courant hors limites : rien n'est protégé.
+        let mut tous = Vec::new();
+        assert_eq!(
+            set_playlist_collapsed_all(
+                &mut tous, &items, Some(99), false),
+            3);
     }
 
     #[test]

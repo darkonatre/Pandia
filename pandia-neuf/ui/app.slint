@@ -1009,6 +1009,9 @@ component SidebarPanel inherits Rectangle {
     // État playlist (instance playlist seulement, faux/vide
     // dans l'autre : aucun pied ni action de ligne fantôme).
     in property <bool> playlist-mode: false;
+    // Groupes IPTV présents : boutons tout déplier/
+    // replier du pied, composés côté Rust.
+    in property <bool> playlist-grouped: false;
     in property <bool> playlist-shuffled: false;
     in property <int> playlist-loop-mode: 0;
     in property <string> playlist-total: "";
@@ -3855,6 +3858,54 @@ component SidebarPanel inherits Rectangle {
                     }
                     enabled: root.open && root.playlist-mode;
                     clicked => { root.playlist-action("add", 0); } } }
+            // Tout déplier/replier les groupes IPTV :
+            // seulement si des groupes existent, grisé
+            // pendant une recherche (groupes forcés
+            // dépliés à l'écran, état persisté intact).
+            if root.playlist-grouped: Rectangle { width: 38px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+                background: expand-all-touch.has-hover && root.playlist-query == "" ? Palette.veil-15 : Palette.veil-08;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                DrawnGlyph { kind: 14; glyph-size: root.compact ? 14px : 16px;
+                             glyph-color: root.playlist-query == "" ? Palette.text : Palette.text-muted;
+                             width: parent.width; height: parent.height; }
+                expand-all-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.lang-en
+                        ? "Expand all playlist groups"
+                        : "Déplier tous les groupes de la playlist";
+                    accessible-enabled: root.open && root.playlist-mode
+                        && root.playlist-query == "";
+                    accessible-action-default => {
+                        if (root.open && root.playlist-mode
+                                && root.playlist-query == "") {
+                            self.clicked();
+                        }
+                    }
+                    enabled: root.open && root.playlist-mode
+                        && root.playlist-query == "";
+                    clicked => { root.playlist-action("expand-all", 0); } } }
+            if root.playlist-grouped: Rectangle { width: 38px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+                background: collapse-all-touch.has-hover && root.playlist-query == "" ? Palette.veil-15 : Palette.veil-08;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                DrawnGlyph { kind: 15; glyph-size: root.compact ? 14px : 16px;
+                             glyph-color: root.playlist-query == "" ? Palette.text : Palette.text-muted;
+                             width: parent.width; height: parent.height; }
+                collapse-all-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.lang-en
+                        ? "Collapse all playlist groups, current group stays expanded"
+                        : "Replier tous les groupes de la playlist, le groupe en cours reste déplié";
+                    accessible-enabled: root.open && root.playlist-mode
+                        && root.playlist-query == "";
+                    accessible-action-default => {
+                        if (root.open && root.playlist-mode
+                                && root.playlist-query == "") {
+                            self.clicked();
+                        }
+                    }
+                    enabled: root.open && root.playlist-mode
+                        && root.playlist-query == "";
+                    clicked => { root.playlist-action("collapse-all", 0); } } }
             Rectangle { horizontal-stretch: 1; height: root.panel-footer-h;
                 accessible-role: text;
                 accessible-label: root.playlist-total-accessible;
@@ -4564,6 +4615,7 @@ export component App inherits Window {
     // (mélanger/restaurer, vider sauf en cours), façon
     // IINA. L'état vient du modèle Rust, jamais deviné ici.
     in-out property <bool> playlist-mode: false;
+    in-out property <bool> playlist-grouped: false;
     in-out property <bool> playlist-shuffled: false;
     // Barre du bas playlist façon IINA : boucle exclusive
     // 0 éteinte / 1 fichier / 2 liste (mode unique partagé
@@ -7849,6 +7901,7 @@ export component App inherits Window {
             ? (root.compact-interface ? 6px : 8px)
             : (root.compact-interface ? 6px : 10px);
         playlist-mode: root.playlist-open && root.playlist-tab == 0;
+        playlist-grouped: root.playlist-grouped;
         playlist-shuffled: root.playlist-shuffled;
         playlist-loop-mode: root.playlist-loop-mode;
         playlist-total: root.playlist-total;

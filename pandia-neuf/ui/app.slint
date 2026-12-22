@@ -59,6 +59,9 @@ export struct PanelRow {
     // Aucune image distante téléchargée.
     logo-initials: string,
     browse-label: string,
+    // Lignes visuelles de description Réglages (0 hors
+    // fenêtre Réglages), calculées côté Rust bornées 0..3.
+    description-lines: int,
     selected: bool,
     // En-tête de groupe historique déplié (Narrator :
     // accessible-expandable/expanded, comme la fenêtre
@@ -9588,25 +9591,38 @@ export component SettingsWindow inherits Window {
                     wrap: word-wrap;
                     vertical-alignment: center;
                 }
-                Flickable {
+                Rectangle {
                     vertical-stretch: 1;
+                settings-flick := Flickable {
+                    width: parent.width;
+                    height: parent.height;
                     accessible-role: list;
                     accessible-label: root.page-title;
                     accessible-item-count: root.rows.length;
                     content-height: settings-rows.preferred-height;
                     settings-rows := VerticalLayout {
-                        width: parent.width;
+                        width: parent.width - 8px;
                         alignment: start;
-                        spacing: 6px;
+                        spacing: 4px;
                         for item[i] in root.rows: Rectangle {
-                            height: item.header ? 28px
+                            // Hauteur adaptée à la description
+                            // (1 à 3 lignes calculées côté
+                            // Rust, espacements multiples de
+                            // 4 façon Fluent 2, hiérarchie
+                            // Apple HIG après IINA) : aide
+                            // courte = carte basse, aide
+                            // longue = carte haute, jamais
+                            // le texte écrasé en 62 px fixe.
+                            height: item.header ? 36px
                                 : item.browse
-                                    ? (item.description != ""
-                                        ? (root.compact ? 78px : 86px)
-                                        : (root.compact ? 56px : 62px))
+                                    ? (root.compact ? 60px : 64px)
+                                        + max(1, item.description-lines)
+                                            * 16px
                                     : item.description != ""
-                                        ? (root.compact ? 54px : 62px)
-                                        : (root.compact ? 36px : 42px);
+                                        ? (root.compact ? 36px : 40px)
+                                            + max(1, item.description-lines)
+                                                * 16px
+                                        : (root.compact ? 36px : 40px);
                             border-radius: item.header ? 0px : 10px;
                             background: item.header ? transparent
                                 : settings-row-touch.has-hover
@@ -9622,7 +9638,7 @@ export component SettingsWindow inherits Window {
                                 text: item.label;
                                 font-size: 12px; font-weight: 700;
                                 color: Palette.section-title;
-                                vertical-alignment: center;
+                                vertical-alignment: bottom;
                                 overflow: elide;
                             }
                             if !item.header: Text {
@@ -9646,8 +9662,8 @@ export component SettingsWindow inherits Window {
                                 width: parent.width
                                     - (item.browse ? 24px
                                         : item.kind == 2 ? 76px : 136px);
-                                height: item.browse ? 30px
-                                    : parent.height - 31px;
+                                height: max(1, item.description-lines)
+                                    * 16px;
                                 text: item.description;
                                 font-size: 11px;
                                 color: Palette.text-secondary;
@@ -9789,7 +9805,31 @@ export component SettingsWindow inherits Window {
                                 vertical-alignment: center;
                             }
                         }
+                        // Respiration de fin de liste : la
+                        // dernière carte n'est plus coupée
+                        // au bord bas (défaut retest).
+                        Rectangle { height: 24px; }
                     }
+                }
+                // Indicateur de défilement fin monochrome,
+                // aucun bleu : visible seulement si la
+                // liste dépasse, position et taille
+                // proportionnelles au contenu réel.
+                if settings-flick.content-height
+                        > settings-flick.height + 1px: Rectangle {
+                    accessible-role: none;
+                    x: parent.width - 4px;
+                    width: 4px;
+                    height: max(32px, parent.height
+                        * settings-flick.height
+                        / settings-flick.content-height);
+                    y: (parent.height - self.height)
+                        * (-settings-flick.content-y)
+                        / max(1px, settings-flick.content-height
+                            - settings-flick.height);
+                    border-radius: 2px;
+                    background: Palette.veil-55;
+                }
                 }
                 if root.default-apps-visible: VerticalLayout {
                     spacing: 4px;

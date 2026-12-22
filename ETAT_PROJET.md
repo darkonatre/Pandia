@@ -8,6 +8,12 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — Réglages descriptions lisibles, 9,0/10, 22 décembre 2026
+
+- Retest écran Réglages complets 8,9/10 : descriptions denses élidées en hauteur fixe 62 et bas de liste coupé. Correctif IINA d'abord, Apple HIG ensuite, Fluent 2 en mesures : hauteur de description adaptée 1 à 3 lignes estimée côté Rust selon la largeur réelle du type de ligne (dossier pleine largeur, interrupteur resserré, valeur à droite plus resserrée), cartes 56/72/88 en normal et 52/68/84 en compact, dossier 80/96/112, en-têtes de section respirants alignés en bas, respiration basse 24, indicateur de défilement fin monochrome contrasté seulement si la liste dépasse, aucun bleu, texte Narrator complet inchangé.
+- Audit conseil rôles distincts, Manus compris : Manus UX 6,5/10 et Groq accessibilité 5/10 sur brief seul ; défauts réels corrigés après audit (hauteurs multiples de 4, respiration basse portée à 24, indicateur renforcé), prémisses vérifiées écartées (focus Parcourir, libellés Narrator, contraste élevé et états monochromes existent déjà ; hauteur estimée stable au redimensionnement, aucun saut). **Note arbitrée du morceau : 9,0/10** ; empêchent le 10 : estimation par caractères plutôt que mesure réelle du texte rendu, preuve à son écran à refaire. **Ressemblance IINA environ 87 %, distribuable environ 80 %**, inchangés avant revalidation écran.
+- 849 tests verts en local, compilation Windows GNU OK. Preuve PC après push/pull chez lui, preuve écran à refaire. Ancien intact, aucune suppression.
+
 ## Lecteur neuf — playlist durées connues, 9,0/10, 22 décembre 2026
 
 - Retest écran playlist 8,6/10 : noms propres depuis, mais « durée inconnue » pour des films déjà lus et grand vide. Cause : playlist née de l'ajout automatique du dossier sans durée, historique et média en cours jamais utilisés pour la compléter. Correctif façon IINA : `Playlist::learn_durations` complète seulement les durées inconnues depuis l'historique plafonné et la durée réelle du média en cours, priorité liste d'origine > live > historique, jamais d'écrasement ni d'invention, correspondance `dedup_key` (casse Unicode, séparateurs, segments `.`/`..`, adresse exacte), idempotent, lignes et pied total honnête `≥` inchangés, aucun bleu.

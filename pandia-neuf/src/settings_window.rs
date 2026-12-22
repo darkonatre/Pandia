@@ -748,6 +748,34 @@ pub fn settings_display_rows_lang(
     rows
 }
 
+/// Lignes visuelles réservées à la description d'un
+/// champ Réglages. Estimation prudente à la largeur
+/// minimale utile (44 caractères par ligne en 11 px),
+/// bornée à trois lignes : les aides courtes ne gonflent
+/// plus la carte, les aides longues ne sont plus
+/// écrasées dans la hauteur fixe historique. Le texte
+/// complet reste porté par la description Narrator.
+/// `browse` élargit la description (valeur dessous),
+/// un interrupteur la resserre (valeur à droite).
+pub fn description_lines(
+    description: &str,
+    browse: bool,
+    toggle: bool,
+) -> i32 {
+    let chars = description.trim().chars().count();
+    if chars == 0 {
+        return 0;
+    }
+    let per_line = if browse {
+        52
+    } else if toggle {
+        40
+    } else {
+        36
+    };
+    chars.div_ceil(per_line).clamp(1, 3) as i32
+}
+
 /// Nombre de champs correspondant à une recherche, sans
 /// compter les en-têtes. Sert au pied de fenêtre honnête.
 pub fn settings_result_count(rows: &[SettingsDisplayRow]) -> usize {
@@ -1414,6 +1442,33 @@ mod tests {
     }
 
     #[test]
+    fn description_reglages_hauteur_adaptee_bornee() {
+        assert_eq!(description_lines("", false, false), 0);
+        assert_eq!(description_lines("  ", false, true), 0);
+        assert_eq!(description_lines("Court.", false, true), 1);
+        assert_eq!(
+            description_lines(&"a".repeat(41), false, true),
+            2,
+            "interrupteur : valeur à droite, ligne resserrée"
+        );
+        assert_eq!(
+            description_lines(&"a".repeat(41), true, false),
+            1,
+            "dossier : description pleine largeur"
+        );
+        assert_eq!(
+            description_lines(&"a".repeat(500), false, false),
+            3,
+            "plafond trois lignes, jamais une carte géante"
+        );
+        assert_eq!(
+            description_lines(&"é".repeat(37), false, false),
+            2,
+            "caractères Unicode comptés, pas octets"
+        );
+    }
+
+    #[test]
     fn fenetre_reglages_separee_source() {
         let ui = include_str!("../ui/app.slint");
         for requis in [
@@ -1432,6 +1487,10 @@ mod tests {
             "browse-label: string,",
             "accessible-label: item.browse-label;",
             "root.browse-clicked(i);",
+            "description-lines: int,",
+            "max(1, item.description-lines)",
+            "settings-flick.content-height",
+            "Rectangle { height: 24px; }",
         ] {
             assert!(ui.contains(requis), "fenêtre Réglages incomplète : {requis}");
         }

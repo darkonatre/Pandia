@@ -947,6 +947,7 @@ fn panel_row(label: String, accessible_label: String,
         browse: false,
         logo_initials: "".into(),
         browse_label: "".into(),
+        description_lines: 0,
         missing: false,
         selected: false,
         expanded: false,
@@ -12582,12 +12583,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let label =
                                 pandia_neuf::settings_window::field_label_lang(
                                     field, en);
+                            let browse =
+                                pandia_neuf::settings_window::browse_folder_field(field.id);
+                            let lines =
+                                pandia_neuf::settings_window::description_lines(
+                                    &description, browse, kind == 2);
                             let mut row = panel_row(
                                 label.to_string(),
                                 label.to_string(),
                                 description, v,
                                 kind, checkable, checked, false, true);
-                            if pandia_neuf::settings_window::browse_folder_field(field.id) {
+                            row.description_lines = lines;
+                            if browse {
                                 row.browse = true;
                                 // Narrator entend le champ et
                                 // le dossier actuel, comme la

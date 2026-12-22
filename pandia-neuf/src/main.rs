@@ -1050,10 +1050,10 @@ fn panel_stepper_precise(label: String, accessible_label: String,
     row
 }
 
-/// Ligne interrupteur du panneau Layout : libellé
-/// visuel « Nom : activé/coupé » (« Name: on/off » en
-/// anglais), Narrator entend le nom, la description et
-/// l'état coché séparément.
+/// Ligne interrupteur des cartes rapides façon IINA :
+/// libellé visuel = le nom seul, l'interrupteur dessiné
+/// montre l'état ; Narrator entend le nom, la
+/// description, la valeur et l'état coché séparément.
 fn panel_toggle(label: &str, description: &str, on: bool,
                 lang_en: bool) -> PanelRow {
     let state = match (on, lang_en) {
@@ -1063,11 +1063,7 @@ fn panel_toggle(label: &str, description: &str, on: bool,
         (false, false) => "coupé",
     };
     panel_row(
-        if lang_en {
-            format!("{label}: {state}")
-        } else {
-            format!("{label} : {state}")
-        },
+        label.to_string(),
         label.to_string(),
         description.to_string(),
         state.into(),
@@ -12880,9 +12876,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         0 => vec![
                             panel_row(
                                 if lang_en {
-                                    format!("Theme: {theme_value} (IINA monochrome, no blue)")
+                                    format!("Theme: {theme_value}")
                                 } else {
-                                    format!("Thème : {theme_value} (monochrome IINA, aucun bleu)")
+                                    format!("Thème : {theme_value}")
                                 },
                                 if lang_en { "Theme" } else { "Thème" }.into(),
                                 if lang_en {
@@ -12893,13 +12889,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 theme_value.into(),
                                 3, false, false, false, true),
                             panel_row(
-                                if lang_en {
-                                    format!("Compact interface: {}",
-                                        if compact { "on" } else { "off" })
-                                } else {
-                                    format!("Interface compacte : {}",
-                                        if compact { "activée" } else { "coupée" })
-                                },
+                                if lang_en { "Compact interface" } else { "Interface compacte" }.into(),
                                 if lang_en { "Compact interface" } else { "Interface compacte" }.into(),
                                 if lang_en {
                                     "Tightens panels, the control bar and menus"
@@ -12914,13 +12904,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }.into(),
                                 2, true, compact, false, true),
                             panel_row(
-                                if lang_en {
-                                    format!("Edge-to-edge video: {}",
-                                        if edge { "on" } else { "off" })
-                                } else {
-                                    format!("Vidéo bord à bord : {}",
-                                        if edge { "activée" } else { "coupée" })
-                                },
+                                if lang_en { "Edge-to-edge video" } else { "Vidéo bord à bord" }.into(),
                                 if lang_en { "Edge-to-edge video" } else { "Vidéo bord à bord" }.into(),
                                 match (edge, lang_en) {
                                     (true, true) =>
@@ -13001,13 +12985,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 },
                                 aspect_lock_refresh.get().is_enabled(), lang_en),
                             panel_row(
-                                if lang_en {
-                                    format!("Animations: {}",
-                                        if animations { "on" } else { "off" })
-                                } else {
-                                    format!("Animations : {}",
-                                        if animations { "activées" } else { "coupées" })
-                                },
+                                "Animations".into(),
                                 "Animations".into(), String::new(),
                                 match (animations, lang_en) {
                                     (true, true) => "on",
@@ -22429,23 +22407,23 @@ mod tests {
         // Interrupteur Layout : libellé visible, libellé
         // accessible, description et valeur Narrator.
         let en = panel_toggle("Controls glass", "desc", true, true);
-        assert_eq!(en.label.as_str(), "Controls glass: on");
+        assert_eq!(en.label.as_str(), "Controls glass");
         assert_eq!(en.accessible_label.as_str(), "Controls glass");
         assert_eq!(en.description.as_str(), "desc");
         assert_eq!(en.value.as_str(), "on");
         let en_off = panel_toggle("Controls glass", "desc",
                                   false, true);
-        assert_eq!(en_off.label.as_str(), "Controls glass: off");
+        assert_eq!(en_off.label.as_str(), "Controls glass");
         assert_eq!(en_off.value.as_str(), "off");
         let fr = panel_toggle("Verre des contrôles", "desc",
                               true, false);
         assert_eq!(fr.label.as_str(),
-                   "Verre des contrôles : activé");
+                   "Verre des contrôles");
         assert_eq!(fr.value.as_str(), "activé");
         let fr_off = panel_toggle("Verre des contrôles", "desc",
                                   false, false);
         assert_eq!(fr_off.label.as_str(),
-                   "Verre des contrôles : coupé");
+                   "Verre des contrôles");
         assert_eq!(fr_off.value.as_str(), "coupé");
 
         // Garde source sur la région du panneau 2 :

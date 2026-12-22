@@ -61,6 +61,59 @@ pub const COMPACT_PAD_X: f32 = 12.0;
 pub const COMPACT_PAD_Y: f32 = 10.0;
 pub const COMPACT_LAYOUT_SPACING: f32 = 6.0;
 
+/// Cartes des réglages rapides façon IINA (cahier §5 :
+/// contenu en cartes arrondies, libellés gras, grands
+/// coins) : lignes plus hautes que la playlist pour
+/// remplir le panneau sans vide mort en bas, écart de
+/// groupe visible entre cartes, aucun changement de
+/// largeur (360 défaut IINA gardé, redimensionnable
+/// 300-500). Source unique côté Rust ; Slint porte les
+/// mêmes nombres en formules conditionnelles sur le
+/// panneau 2, prouvées par les gardes source des tests.
+pub const QUICK_ROW_H: f32 = 44.0;
+pub const QUICK_ROW_SPACING: f32 = 12.0;
+pub const QUICK_ROW_PITCH: f32 = QUICK_ROW_H + QUICK_ROW_SPACING;
+pub const QUICK_ROW_FONT: f32 = 13.0;
+pub const QUICK_COMPACT_ROW_H: f32 = 36.0;
+pub const QUICK_COMPACT_ROW_SPACING: f32 = 10.0;
+pub const QUICK_COMPACT_ROW_PITCH: f32 =
+    QUICK_COMPACT_ROW_H + QUICK_COMPACT_ROW_SPACING;
+pub const QUICK_COMPACT_ROW_FONT: f32 = 12.0;
+pub const QUICK_CARD_RADIUS: f32 = 14.0;
+pub const QUICK_COMPACT_CARD_RADIUS: f32 = 12.0;
+
+/// Bornes de carte d'une ligne des réglages rapides :
+/// (première, dernière) de son groupe, par onglet, sans
+/// jamais ajouter ni déplacer de ligne (les indices
+/// portent les actions). Mise en page : apparence,
+/// verres, fenêtre, barre et sidebars, groupes de
+/// trois. Vidéo : format, curseurs d'image, réinitialiser.
+/// Audio : délai et volume, puis égaliseur entier
+/// (profils utilisateur variables en fin de liste).
+/// Sous-titres : taille et délai, position, secondaire.
+/// Onglet ou indice inconnu : carte d'une seule ligne,
+/// jamais de groupe inventé.
+pub fn quick_card_bounds(tab: i32, index: usize, count: usize)
+    -> (bool, bool) {
+    if index >= count {
+        return (true, true);
+    }
+    let groups: &[(usize, usize)] = match tab {
+        0 => &[(0, 3), (3, 6), (6, 9), (9, 12)],
+        1 => &[(0, 3), (3, 8), (8, 9)],
+        2 => &[(0, 2), (2, usize::MAX)],
+        3 => &[(0, 2), (2, 4), (4, 6)],
+        _ => return (true, true),
+    };
+    for &(start, end) in groups {
+        if index >= start && index < end {
+            return (index == start,
+                    index + 1 == end.min(count));
+        }
+    }
+    (true, true)
+}
+
 /// Une densité complète de panneau : le pas (`row_pitch`)
 /// est toujours hauteur + espacement, jamais recopié, pour
 /// que contenu défilant, glisser playlist, indicateurs de
@@ -2825,5 +2878,61 @@ mod tests {
             open_media_window_size(560.0, 440.0, 0.0, f32::NAN,
                                    false, false, false),
             Some((1280.0, 720.0)));
+    }
+
+    #[test]
+    fn cartes_reglages_rapides_groupes_et_densite() {
+        // Pas toujours hauteur + écart de groupe.
+        assert_eq!(QUICK_ROW_PITCH, 56.0);
+        assert_eq!(QUICK_COMPACT_ROW_PITCH, 46.0);
+        assert!(QUICK_ROW_H > PANEL_ROW_H);
+        assert!(QUICK_COMPACT_ROW_H > COMPACT_ROW_H);
+        assert!(QUICK_COMPACT_ROW_PITCH < QUICK_ROW_PITCH);
+        // Mise en page, 12 lignes : quatre cartes de trois.
+        for (i, want) in [(0, (true, false)), (1, (false, false)),
+                          (2, (false, true)), (3, (true, false)),
+                          (5, (false, true)), (6, (true, false)),
+                          (8, (false, true)), (9, (true, false)),
+                          (11, (false, true))] {
+            assert_eq!(quick_card_bounds(0, i, 12), want, "layout {i}");
+        }
+        // Vidéo, 9 lignes : format, cinq curseurs, reset seul.
+        assert_eq!(quick_card_bounds(1, 0, 9), (true, false));
+        assert_eq!(quick_card_bounds(1, 2, 9), (false, true));
+        assert_eq!(quick_card_bounds(1, 3, 9), (true, false));
+        assert_eq!(quick_card_bounds(1, 7, 9), (false, true));
+        assert_eq!(quick_card_bounds(1, 8, 9), (true, true));
+        // Audio : profils variables, la carte égaliseur
+        // finit toujours à la dernière ligne réelle.
+        for count in [5usize, 6, 7] {
+            assert_eq!(quick_card_bounds(2, 1, count), (false, true));
+            assert_eq!(quick_card_bounds(2, 2, count), (true, false));
+            assert_eq!(quick_card_bounds(2, count - 1, count),
+                       (false, true));
+        }
+        // Sous-titres, 6 lignes : trois cartes de deux.
+        for i in [0usize, 2, 4] {
+            assert_eq!(quick_card_bounds(3, i, 6), (true, false));
+            assert_eq!(quick_card_bounds(3, i + 1, 6), (false, true));
+        }
+        // Inconnu ou hors liste : carte seule, rien inventé.
+        assert_eq!(quick_card_bounds(9, 0, 4), (true, true));
+        assert_eq!(quick_card_bounds(0, 12, 12), (true, true));
+        assert_eq!(quick_card_bounds(0, 0, 0), (true, true));
+        // Gardes source : Slint porte les mêmes nombres et
+        // les mêmes groupes, seulement sur le panneau 2.
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        for needle in [
+            "card-mode: root.settings-panel == 2;",
+            "root.compact-interface ? 36px : 44px",
+            "root.compact-interface ? 10px : 12px",
+            "root.compact-interface ? 46px : 56px",
+            "root.compact-interface ? 12px : 13px",
+            "function card-first(tab: int, index: int, count: int) -> bool",
+            "function card-last(tab: int, index: int, count: int) -> bool",
+        ] {
+            assert!(ui.contains(needle), "garde source absente : {needle}");
+        }
     }
 }

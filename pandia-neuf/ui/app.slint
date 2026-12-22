@@ -812,6 +812,12 @@ component SidebarPanel inherits Rectangle {
     property <length> eq-track-h: root.compact ? 92px : 118px;
     property <length> eq-track-y: root.compact ? 30px : 34px;
     in property <bool> compact: false;
+    // Cartes des réglages rapides façon IINA (cahier §5) :
+    // vrai seulement panneau 2, playlist et historique
+    // gardent leurs lignes. Groupes par onglet, miroir de
+    // layout::quick_card_bounds, aucune ligne ajoutée ni
+    // déplacée (les indices portent les actions).
+    in property <bool> card-mode: false;
     in property <bool> lang-en: false;
     in property <bool> glass: true;
     in property <bool> animations-enabled: true;
@@ -943,6 +949,23 @@ component SidebarPanel inherits Rectangle {
         }
         return (signed && value > 0 ? "+" : "")
             + round(value);
+    }
+    function card-first(tab: int, index: int, count: int) -> bool {
+        return count <= 0 || index >= count ? true
+            : tab == 0 ? index == 0 || index == 3
+                || index == 6 || index == 9
+            : tab == 1 ? index == 0 || index == 3 || index == 8
+            : tab == 2 ? index == 0 || index == 2
+            : tab == 3 ? index == 0 || index == 2 || index == 4
+            : true;
+    }
+    function card-last(tab: int, index: int, count: int) -> bool {
+        return count <= 0 || index + 1 >= count ? true
+            : tab == 0 ? index == 2 || index == 5 || index == 8
+            : tab == 1 ? index == 2 || index == 7
+            : tab == 2 ? index == 1
+            : tab == 3 ? index == 1 || index == 3
+            : true;
     }
     public function cancel-playlist-drag() {
         root.playlist-dragging = false;
@@ -1452,7 +1475,14 @@ component SidebarPanel inherits Rectangle {
                         root.compact ? 76px : 88px;
                     property <length> slider-track-x:
                         (root.compact ? 8px : 10px)
+                        + (root.card-mode ? 4px : 0px)
                         + self.slider-label-w + 6px;
+                    property <bool> card-first-row:
+                        root.card-first(root.tab, i,
+                            root.items.length);
+                    property <bool> card-last-row:
+                        root.card-last(root.tab, i,
+                            root.items.length);
                     property <bool> slider-value-hover: false;
                     property <length> slider-value-w:
                         root.compact ? 50px : 56px;
@@ -1464,7 +1494,8 @@ component SidebarPanel inherits Rectangle {
                     // en cours de glisser : emplacement
                     // d'origine en creux bleu, le fantôme
                     // qui suit le pointeur porte le titre.
-                    background: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.accent-soft-15
+                    background: root.card-mode ? transparent
+                        : root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.accent-soft-15
                         : root.history-mode && item.selected ? Palette.accent-soft-35
                         : root.playlist-mode && i == root.panel-current-index ? Palette.accent-soft-20
                         : root.playlist-mode && item.selected ? Palette.veil-18
@@ -1483,13 +1514,57 @@ component SidebarPanel inherits Rectangle {
                         : root.playlist-mode && item.selected
                         && !(root.playlist-dragging && (i == root.playlist-drag-from || root.playlist-drag-multi))
                         ? Palette.veil-55 : Palette.accent-soft-40;
+                    // Fond de carte continu : chaque ligne
+                    // peint jusqu'à la précédente dans le
+                    // même groupe, l'écart entre groupes
+                    // reste visible, coins arrondis aux
+                    // seuls bords de la carte, filet inset
+                    // entre lignes du groupe. Aucun bleu,
+                    // voiles monochromes, survol par ligne.
+                    if root.card-mode: Rectangle {
+                        accessible-role: none;
+                        x: 0px;
+                        y: panel-row.card-first-row
+                            ? 0px : -root.panel-row-spacing;
+                        width: parent.width;
+                        height: parent.height
+                            + (panel-row.card-first-row
+                                ? 0px : root.panel-row-spacing);
+                        border-top-left-radius:
+                            panel-row.card-first-row
+                            ? (root.compact ? 12px : 14px) : 0px;
+                        border-top-right-radius:
+                            panel-row.card-first-row
+                            ? (root.compact ? 12px : 14px) : 0px;
+                        border-bottom-left-radius:
+                            panel-row.card-last-row
+                            ? (root.compact ? 12px : 14px) : 0px;
+                        border-bottom-right-radius:
+                            panel-row.card-last-row
+                            ? (root.compact ? 12px : 14px) : 0px;
+                        background: pi-touch.has-hover
+                            && item.enabled
+                            ? Palette.veil-12 : Palette.veil-08;
+                        animate background { duration: root.controls-dur; easing: ease-in-out; }
+                    }
+                    if root.card-mode
+                            && !panel-row.card-first-row: Rectangle {
+                        accessible-role: none;
+                        x: root.compact ? 10px : 12px;
+                        y: -root.panel-row-spacing / 2;
+                        width: parent.width
+                            - (root.compact ? 20px : 24px);
+                        height: 1px;
+                        background: Palette.veil-12;
+                    }
                     if item.header: Text {
                            accessible-role: text;
                            accessible-label: item.accessible-label;
                            x: root.compact ? 8px : 10px;
                            width: parent.width - (root.compact ? 16px : 20px);
                            text: item.label;
-                           font-size: root.panel-row-font; color: Palette.text;
+                           font-size: root.panel-row-font;
+                           font-weight: root.card-mode ? 600 : 400; color: Palette.text;
                            vertical-alignment: center; overflow: elide; }
                     if root.playlist-mode && i == root.panel-current-index: DrawnGlyph {
                            kind: 13; x: root.compact ? 6px : 7px; width: 12px;
@@ -1509,14 +1584,52 @@ component SidebarPanel inherits Rectangle {
                                   color: Palette.accent; horizontal-alignment: center;
                                   vertical-alignment: center; } }
                     if !item.header && item.kind != 8: Text { accessible-role: none;
-                           x: root.playlist-mode ? ((root.compact ? 20px : 22px) + (item.logo-initials != "" ? (root.compact ? 26px : 28px) : 0px)) : (root.compact ? 8px : 10px);
+                           x: root.playlist-mode ? ((root.compact ? 20px : 22px) + (item.logo-initials != "" ? (root.compact ? 26px : 28px) : 0px)) : root.card-mode ? (root.compact ? 12px : 14px) : (root.compact ? 8px : 10px);
                            width: panel-row.slider-row ? panel-row.slider-label-w
-                               : parent.width - (root.playlist-mode ? ((root.compact ? 102px : 116px) + (item.logo-initials != "" ? (root.compact ? 26px : 28px) : 0px)) : item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : (root.compact ? 16px : 20px));
+                               : parent.width - (root.playlist-mode ? ((root.compact ? 102px : 116px) + (item.logo-initials != "" ? (root.compact ? 26px : 28px) : 0px)) : item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : root.card-mode && item.kind == 2 ? (root.compact ? 76px : 80px) : root.card-mode && (item.kind == 3 || item.kind == 4) ? 44px : (root.compact ? 16px : 20px));
                            text: item.label;
                            font-size: root.panel-row-font;
                            color: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.veil-40
                                : item.missing ? Palette.veil-35 : item.enabled ? Palette.text : Palette.text-muted;
                            vertical-alignment: center; overflow: elide; }
+                    // Interrupteur visible des cartes
+                    // rapides, même géométrie que les
+                    // Réglages complets : l'état se lit
+                    // sans répéter « activé/coupé » dans
+                    // le libellé, Narrator garde valeur et
+                    // état coché par la zone de ligne.
+                    if root.card-mode && item.kind == 2: Rectangle {
+                        accessible-role: none;
+                        x: parent.width - 58px;
+                        y: (parent.height - self.height) / 2;
+                        width: 44px; height: 24px;
+                        border-radius: 12px;
+                        opacity: item.enabled ? 1 : 0.45;
+                        background: item.checked
+                            ? Palette.accent-fill : Palette.veil-15;
+                        animate background { duration: root.controls-dur; easing: ease-in-out; }
+                        Rectangle {
+                            x: item.checked ? 22px : 2px;
+                            y: 2px;
+                            width: 20px; height: 20px;
+                            border-radius: 10px;
+                            background: item.checked
+                                ? Palette.on-accent : Palette.text;
+                            animate x { duration: root.controls-dur; easing: ease-in-out; }
+                        }
+                    }
+                    // Chevron des choix et valeurs qui
+                    // tournent au clic, façon Réglages.
+                    if root.card-mode
+                            && (item.kind == 3
+                                || item.kind == 4): DrawnGlyph {
+                        kind: 5;
+                        x: parent.width - 30px;
+                        width: 16px;
+                        height: parent.height;
+                        glyph-size: 14px;
+                        glyph-color: Palette.text-secondary;
+                    }
                     pi-touch := TouchArea {
                         // Élément de liste, sauf pas à pas
                         // numérique (bande d'égaliseur) : la
@@ -6993,10 +7106,23 @@ export component App inherits Window {
         glass: root.glass-sidebar;
         animations-enabled: root.animations-enabled;
         side-switch: root.settings-side-switch;
-        panel-row-h: root.panel-row-h;
-        panel-row-spacing: root.panel-row-spacing;
-        panel-row-pitch: root.panel-row-pitch;
-        panel-row-font: root.panel-row-font;
+        // Réglages rapides en cartes façon IINA :
+        // lignes 44 + écart de groupe 12 (compact
+        // 36 + 10), libellés 13 (12 compact), miroir
+        // de layout::QUICK_* ; historique inchangé.
+        card-mode: root.settings-panel == 2;
+        panel-row-h: root.settings-panel == 2
+            ? (root.compact-interface ? 36px : 44px)
+            : root.panel-row-h;
+        panel-row-spacing: root.settings-panel == 2
+            ? (root.compact-interface ? 10px : 12px)
+            : root.panel-row-spacing;
+        panel-row-pitch: root.settings-panel == 2
+            ? (root.compact-interface ? 46px : 56px)
+            : root.panel-row-pitch;
+        panel-row-font: root.settings-panel == 2
+            ? (root.compact-interface ? 12px : 13px)
+            : root.panel-row-font;
         panel-tab-h: root.panel-tab-h;
         panel-tab-font: root.panel-tab-font;
         panel-header-h: root.panel-header-h;

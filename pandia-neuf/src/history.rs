@@ -437,6 +437,125 @@ pub fn home_recent_detail(recent: &Recent, now: i64, en: bool) -> String {
     played_label_lang(recent.played_at, now, en).unwrap_or_default()
 }
 
+/// Détails de toutes les lignes d'accueil, doublons de
+/// titre propre distingués (deux Clayface 2026, capture
+/// Redouane 22 déc. : 81 % contre 18 % ne disait pas
+/// lequel ouvrir). Titre unique : détail inchangé.
+/// Titre en double : on ajoute seulement ce qu'il faut
+/// pour distinguer, dans l'ordre variante du fichier
+/// (« VFF 1080p WEBRip »), durée, dossier parent, et on
+/// s'arrête dès que les lignes du groupe diffèrent.
+/// Rien d'inventé : chaque segment vient du chemin ou
+/// de la durée connue, jamais d'une supposition.
+pub fn home_recent_details(
+    recents: &[Recent],
+    titles: &[String],
+    now: i64,
+    en: bool,
+) -> Vec<String> {
+    let base: Vec<String> = recents
+        .iter()
+        .map(|r| home_recent_detail(r, now, en))
+        .collect();
+    let mut out = base.clone();
+    for i in 0..recents.len() {
+        let key = titles.get(i).map(|t| t.trim().to_lowercase());
+        let Some(key) = key.filter(|k| !k.is_empty()) else {
+            continue;
+        };
+        let group: Vec<usize> = (0..recents.len())
+            .filter(|&j| {
+                titles
+                    .get(j)
+                    .map(|t| t.trim().to_lowercase() == key)
+                    .unwrap_or(false)
+            })
+            .collect();
+        if group.len() < 2 || group.first() != Some(&i) {
+            continue;
+        }
+        // Niveaux de distinction croissants, le premier
+        // qui rend toutes les lignes du groupe différentes
+        // gagne ; sinon le plus complet reste affiché.
+        let compose = |level: usize, j: usize| -> String {
+            let r = &recents[j];
+            let mut segments: Vec<String> = Vec::new();
+            if level >= 1 {
+                if let Some(variant) = crate::menus::media_variant_label(&r.path) {
+                    segments.push(variant);
+                }
+            }
+            if level >= 2 && r.duration_s > 0.0 && r.duration_s.is_finite() {
+                segments.push(crate::fmt_time(r.duration_s));
+            }
+            if level >= 3 {
+                if let Some(folder) = parent_folder_label(&r.path) {
+                    segments.push(folder);
+                }
+            }
+            if !base[j].is_empty() {
+                segments.push(base[j].clone());
+            }
+            segments.join(" \u{b7} ")
+        };
+        // Niveau 1 minimum : un pourcentage seul ne dit
+        // pas quel fichier ouvrir, même s'il diffère.
+        let mut chosen = 3;
+        for level in 1..=3 {
+            let labels: Vec<String> = group.iter().map(|&j| compose(level, j)).collect();
+            let distinct = labels
+                .iter()
+                .all(|l| labels.iter().filter(|o| *o == l).count() == 1);
+            if distinct {
+                chosen = level;
+                break;
+            }
+        }
+        for &j in &group {
+            out[j] = compose(chosen, j);
+        }
+        // Collision totale (même variante, durée et
+        // dossier) : suffixe d'occurrence, comme les
+        // sous-menus numérotés, jamais deux lignes
+        // strictement identiques à l'écran.
+        let labels: Vec<String> = group.iter().map(|&j| out[j].clone()).collect();
+        for (pos, &j) in group.iter().enumerate() {
+            let total = labels.iter().filter(|l| *l == &labels[pos]).count();
+            if total > 1 {
+                let occurrence =
+                    labels[..=pos].iter().filter(|l| *l == &labels[pos]).count();
+                out[j] = if out[j].is_empty() {
+                    format!("({occurrence})")
+                } else {
+                    format!("{} ({occurrence})", out[j])
+                };
+            }
+        }
+    }
+    out
+}
+
+/// Nom du dossier parent d'un chemin local, borné et
+/// nettoyé (« Films », « multimedia ») ; `None` pour un
+/// flux, une racine de disque ou un nom vide. Dernier
+/// recours pour distinguer deux fichiers homonymes,
+/// jamais le chemin entier à l'écran.
+fn parent_folder_label(path: &str) -> Option<String> {
+    if crate::launch::is_stream_url(path) {
+        return None;
+    }
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    let mut parts = trimmed.rsplit(['/', '\\']);
+    let _file = parts.next()?;
+    let folder = parts.next()?.trim();
+    // Racine de disque (« D: ») ou composant vide : rien.
+    if folder.is_empty() || (folder.len() == 2 && folder.ends_with(':')) {
+        return None;
+    }
+    let cleaned = crate::menus::clean_menu_label(folder)?;
+    Some(cleaned.chars().take(24).collect())
+}
+
 /// Sélection clavier des récents de l'accueil (cahier
 /// §3 : navigation clavier), par identité de chemin
 /// façon Windows : un réordonnancement de l'historique
@@ -2123,6 +2242,56 @@ mod tests {
         mid.position_s = 420.0;
         mid.duration_s = 1000.0;
         assert_eq!(home_recent_detail(&mid, NOW, false), "42 %");
+    }
+
+    #[test]
+    fn accueil_doublons_de_titre_distinguables() {
+        // Deux Clayface 2026 (capture Redouane 22 déc.) :
+        // la variante du fichier distingue, le titre
+        // unique voisin garde son détail inchangé.
+        let mut a = recent(
+            r"D:\dev\multimedia\Clayface.2026.MULTi.VFF.1080p.WEBRip.AV1.mkv",
+            "Clayface", NOW);
+        a.position_s = 810.0; a.duration_s = 1000.0;
+        let mut b = recent(
+            r"D:\Films\Clayface.2026.VOSTFR.720p.BluRay.x264.mkv",
+            "Clayface", NOW);
+        b.position_s = 180.0; b.duration_s = 1000.0;
+        let mut c = recent(r"D:\Films\Spider-Man.2026.1080p.WEBRip.mkv", "Spider", NOW);
+        c.position_s = 80.0; c.duration_s = 1000.0;
+        let titles = vec!["Clayface 2026".into(), "Clayface 2026".into(),
+                          "Spider-Man 2026".into()];
+        let details = home_recent_details(&[a, b, c], &titles, NOW, false);
+        assert_eq!(details[0], "MULTi 1080p WEBRip \u{b7} 81 %");
+        assert_eq!(details[1], "VOSTFR 720p BluRay \u{b7} 18 %");
+        assert_eq!(details[2], "8 %");
+        // Même variante : la durée tranche.
+        let mut d = recent(r"D:\A\Film.2024.1080p.WEBRip.mkv", "Film", NOW);
+        d.duration_s = 3600.0;
+        let mut e = recent(r"D:\B\Film.2024.1080p.WEBRip.mkv", "Film", NOW);
+        e.duration_s = 5400.0;
+        let titles = vec!["Film 2024".into(), "Film 2024".into()];
+        let details = home_recent_details(&[d, e], &titles, NOW, false);
+        assert_eq!(details[0], "1080p WEBRip \u{b7} 1:00:00 \u{b7} aujourd'hui");
+        assert_eq!(details[1], "1080p WEBRip \u{b7} 1:30:00 \u{b7} aujourd'hui");
+        // Même variante et même durée : le dossier tranche,
+        // jamais le chemin entier.
+        let mut f = recent(r"D:\Films\Film.2024.1080p.WEBRip.mkv", "Film", NOW);
+        f.duration_s = 3600.0;
+        let mut g = recent(r"D:\Séries\Film.2024.1080p.WEBRip.mkv", "Film", NOW);
+        g.duration_s = 3600.0;
+        let details = home_recent_details(&[f, g], &titles, NOW, false);
+        assert!(details[0].contains("Films"), "{}", details[0]);
+        assert!(details[1].contains("Séries"), "{}", details[1]);
+        assert_ne!(details[0], details[1]);
+        // Collision totale : suffixe d'occurrence.
+        let mut h = recent(r"D:\Films\Film.2024.1080p.WEBRip.mkv", "Film", NOW);
+        h.duration_s = 3600.0;
+        let mut i2 = recent(r"E:\Films\Film.2024.1080p.WEBRip.mkv", "Film", NOW);
+        i2.duration_s = 3600.0;
+        let details = home_recent_details(&[h, i2], &titles, NOW, false);
+        assert!(details[0].ends_with("(1)"), "{}", details[0]);
+        assert!(details[1].ends_with("(2)"), "{}", details[1]);
     }
 
     #[test]

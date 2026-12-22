@@ -5424,8 +5424,12 @@ export component App inherits Window {
                         }
                         row-touch := TouchArea {
                             accessible-role: list-item;
-                            accessible-label: row.title;
-                            accessible-description: row.detail;
+                            // Narrator : titre puis détail
+                            // discriminant dans le même libellé,
+                            // jamais le titre seul en double.
+                            accessible-label: row.detail == "" ? row.title
+                                : row.title + ", " + row.detail;
+                            accessible-description: "";
                             accessible-enabled: !root.has-media;
                             accessible-item-selectable: true;
                             accessible-item-selected: row.selected;

@@ -824,6 +824,111 @@ pub fn home_media_label(path: &str, title: Option<&str>) -> Option<String> {
     clean_menu_label(&kept.join(" ")).or(Some(label))
 }
 
+/// Variante honnête d'un fichier, lue dans son nom :
+/// langue, résolution et source quand ils y sont écrits
+/// (« VFF 1080p WEBRip »), rien d'inventé sinon. Sert à
+/// distinguer deux récents au même titre propre (deux
+/// Clayface 2026 à l'accueil, capture Redouane 22 déc.)
+/// sans réafficher le nom de release brut entier.
+pub fn media_variant_label(path: &str) -> Option<String> {
+    let label = file_menu_label(path)?;
+    let all: Vec<String> = label
+        .split(|c: char| c == ' ' || c == '-')
+        .map(|t| {
+            t.trim_matches(['[', ']', '(', ')', '{', '}'])
+                .to_ascii_lowercase()
+        })
+        .filter(|t| !t.is_empty())
+        .collect();
+    // La variante vit dans la queue technique, après
+    // l'année ou l'épisode quand ils existent : « French
+    // Connection 1971 1080p » ne devient pas un faux VF.
+    // Sans année ni épisode, le premier jeton (début du
+    // titre) est écarté pour la même raison.
+    let boundary = all.iter().position(|t| {
+        (t.len() == 4
+            && t.chars().all(|c| c.is_ascii_digit())
+            && (t.starts_with("19") || t.starts_with("20")))
+            || (t.len() >= 6
+                && t.starts_with('s')
+                && t[1..3].chars().all(|c| c.is_ascii_digit())
+                && t[3..].starts_with('e'))
+    });
+    let tokens: &[String] = match boundary {
+        Some(i) => &all[i + 1..],
+        None if all.len() > 1 => &all[1..],
+        None => &all[..],
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    // Langue : premier marqueur rencontré, casse canonique.
+    for token in tokens {
+        let lang = match token.as_str() {
+            "multi" => Some("MULTi"),
+            "vff" => Some("VFF"),
+            "vostfr" => Some("VOSTFR"),
+            "truefrench" | "french" => Some("VF"),
+            "vf" => Some("VF"),
+            "vo" => Some("VO"),
+            _ => None,
+        };
+        if let Some(lang) = lang {
+            parts.push(lang);
+            break;
+        }
+    }
+    // Résolution : 720p/1080p/2160p… ou 4K/UHD.
+    for token in tokens {
+        let resolution = (token.len() >= 4
+            && token.ends_with('p')
+            && token[..token.len() - 1].chars().all(|c| c.is_ascii_digit()))
+            .then(|| match token.as_str() {
+                "480p" => "480p",
+                "576p" => "576p",
+                "720p" => "720p",
+                "1080p" => "1080p",
+                "1440p" => "1440p",
+                "2160p" => "2160p",
+                _ => "",
+            })
+            .filter(|r| !r.is_empty())
+            .or_else(|| matches!(token.as_str(), "4k" | "uhd").then_some("4K"));
+        if let Some(resolution) = resolution {
+            parts.push(resolution);
+            break;
+        }
+    }
+    // Source : WEB-DL arrive en deux jetons (web + dl).
+    let mut source = None;
+    for (i, token) in tokens.iter().enumerate() {
+        source = match token.as_str() {
+            "webrip" => Some("WEBRip"),
+            "webdl" => Some("WEB-DL"),
+            "web" if tokens.get(i + 1).map(String::as_str) == Some("dl") => {
+                Some("WEB-DL")
+            }
+            "bluray" => Some("BluRay"),
+            "bdrip" => Some("BDRip"),
+            "brrip" => Some("BRRip"),
+            "hdrip" => Some("HDRip"),
+            "dvdrip" => Some("DVDRip"),
+            "hdtv" => Some("HDTV"),
+            "remux" => Some("REMUX"),
+            _ => None,
+        };
+        if source.is_some() {
+            break;
+        }
+    }
+    if let Some(source) = source {
+        parts.push(source);
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" "))
+    }
+}
+
 /// Sous-menu dynamique (pistes, chapitres, éléments…) : libellé
 /// réel injecté quand il existe, repli générique numéroté sinon,
 /// coche sur l'indice courant, placeholder grisé si vide. Les
@@ -2959,6 +3064,33 @@ mod tests {
                 .as_deref(),
             Some("Gerudo Valley - The Legend of Zelda Ocarina Of Time")
         );
+    }
+
+    #[test]
+    fn variante_fichier_honnete() {
+        assert_eq!(
+            media_variant_label(
+                r"D:\dev\multimedia\Clayface.2026.MULTi.VFF.1080p.WEBRip.10bits.EAC3.5.1.AV1-MonoDiSC.mkv"
+            ).as_deref(),
+            Some("MULTi 1080p WEBRip"));
+        assert_eq!(
+            media_variant_label("/x/Hunter.2011.1080p.CR.WEB-DL.DUAL.H.264-Kitsune.mkv")
+                .as_deref(),
+            Some("1080p WEB-DL"));
+        assert_eq!(
+            media_variant_label("/x/Film.2024.2160p.BluRay.REMUX.mkv").as_deref(),
+            Some("2160p BluRay"));
+        // Rien d'écrit dans le nom : rien d'inventé.
+        assert_eq!(media_variant_label("/x/Gerudo Valley.mp3"), None);
+        assert_eq!(media_variant_label("/x/Film 2024.mkv"), None);
+        // Crochets et WEBDL sans tiret reconnus.
+        assert_eq!(
+            media_variant_label("/x/Film.2024.[1080p].WEBDL.mkv").as_deref(),
+            Some("1080p WEB-DL"));
+        // Mot du titre avant l'année : pas un faux marqueur.
+        assert_eq!(
+            media_variant_label("/x/French.Connection.1971.1080p.BluRay.mkv").as_deref(),
+            Some("1080p BluRay"));
     }
 
     #[test]

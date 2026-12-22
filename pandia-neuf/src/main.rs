@@ -469,17 +469,26 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
         let selected = HOME_SELECTION.with(|sel| {
             sel.try_borrow().ok().and_then(|sel| sel.index(&history.recents))
         });
+        // Titres propres d'abord : les doublons de titre
+        // (deux Clayface 2026) reçoivent un détail qui les
+        // distingue, variante puis durée puis dossier.
+        let titles: Vec<String> = history
+            .recents
+            .iter()
+            .map(|r| {
+                pandia_neuf::menus::home_media_label(&r.path, Some(&r.title))
+                    .unwrap_or_else(|| r.media_title().to_string())
+            })
+            .collect();
+        let details =
+            pandia_neuf::history::home_recent_details(&history.recents, &titles, now, en);
         let rows: Vec<HomeRecent> = history
             .recents
             .iter()
             .enumerate()
             .map(|(i, r)| HomeRecent {
-                // Titre propre accueil : jamais le nom brut
-                // de release (capture Redouane 22 déc.).
-                title: pandia_neuf::menus::home_media_label(&r.path, Some(&r.title))
-                    .unwrap_or_else(|| r.media_title().to_string())
-                    .into(),
-                detail: pandia_neuf::history::home_recent_detail(r, now, en).into(),
+                title: titles[i].clone().into(),
+                detail: details[i].clone().into(),
                 kind: pandia_neuf::history::HomeRecentKind::of(r).code(),
                 selected: selected == Some(i),
                 progress: if r.resume_at().is_some() {
@@ -24135,7 +24144,7 @@ mod tests {
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         for requis in [
             "history::HomeSelection",
-            "history::home_recent_detail",
+            "history::home_recent_details",
             "history::HomeRecentKind::of",
             "app.set_recent_rows",
             "app.set_recent_selected",

@@ -4994,8 +4994,22 @@ export component App inherits Window {
             // petite fenêtre, marges 32 inchangées.
             width: max(0px, min(parent.width - 64px, 760px));
             x: (parent.width - self.width) / 2;
-            y: root.menu-bar-h + 24px;
-            height: max(0px, parent.height - root.menu-bar-h - 48px);
+            // Centrée verticalement et bornée au contenu
+            // réel : en plein écran, plus de grand vide
+            // sous les récents (retest 8,9/10) ; en
+            // petite fenêtre, hauteur disponible entière
+            // et marges 24 inchangées, récents défilants.
+            height: max(0px, min(
+                parent.height - root.menu-bar-h - 48px,
+                68px + (root.update-banner-wanted && !root.has-media
+                    ? 92px : 0px)
+                + (root.resume-label != "" ? 36px : 0px)
+                + 16px
+                + min(root.recent-rows.length * 32px, 320px)
+                + 60px));
+            y: root.menu-bar-h + max(24px,
+                (parent.height - root.menu-bar-h - self.height) / 2);
+            animate y, height { duration: root.fade-dur; easing: ease-in-out; }
             spacing: 12px;
             HorizontalLayout {
                 height: 68px;

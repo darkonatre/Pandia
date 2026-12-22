@@ -1920,10 +1920,12 @@ mod tests {
             "width: max(0px, min(parent.width - 64px, 760px));"));
         assert!(ui.contains(
             "x: (parent.width - self.width) / 2;"));
+        // Accueil centré verticalement, borné au
+        // contenu (retest plein écran : grand vide bas).
         assert!(ui.contains(
-            "y: root.menu-bar-h + 24px;"));
+            "min(root.recent-rows.length * 32px, 320px)"));
         assert!(ui.contains(
-            "height: max(0px, parent.height - root.menu-bar-h - 48px);"));
+            "(parent.height - root.menu-bar-h - self.height) / 2"));
         let main = include_str!("main.rs").replace("\r\n", "\n");
         assert!(main.contains("chrome.menu_family_x(view.family"));
     }

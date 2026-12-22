@@ -1480,8 +1480,9 @@ pub fn mini_geometry(work: Rect, aspect: f32) -> Rect {
 /// Côté du carré musique adapté à l'écran Windows :
 /// référence IINA 300 pt, mais 300 px logiques sont trop
 /// petits sur un bureau 1080p (test écran Redouane 8,2/10).
-/// On vise 20 % de la largeur utile (384 sur 1920),
-/// plafond 420, plancher 300 tant que la zone réelle le
+/// On vise 22 % de la largeur utile (422 sur 1920,
+/// test écran 22 déc. : encore petit à 384), plafond 440,
+/// plancher 300 tant que la zone réelle le
 /// permet. Petit écran logique : les marges cèdent d'abord
 /// (carré 300 dans une zone de 320), puis le carré rétrécit
 /// honnêtement à la plus petite dimension réelle de la
@@ -1493,7 +1494,7 @@ pub fn music_size(work: Rect) -> f32 {
     if !work.w.is_finite() || !work.h.is_finite() || work.w <= 0.0 || work.h <= 0.0 {
         return MINI_W;
     }
-    let desired = (work.w * 0.20).clamp(MINI_W, 420.0);
+    let desired = (work.w * 0.22).clamp(MINI_W, 440.0);
     let room_with_margins = (work.w - 32.0).min(work.h - 32.0);
     if room_with_margins >= MINI_W {
         desired.min(room_with_margins).round()
@@ -2406,18 +2407,19 @@ mod tests {
 
     #[test]
     fn musique_carree_proportionnelle_ecran() {
-        // 1920 de large : 20 % = 384, plus lisible que les
+        // 1920 de large : 22 % = 422, plus lisible que les
         // 300 pt IINA transposés tels quels en px Windows.
         let r = music_geometry(WORK);
-        assert_eq!((r.w, r.h), (384.0, 384.0));
-        assert_eq!(r.x, 1920.0 - 16.0 - 384.0);
-        assert_eq!(r.y, 1040.0 - 16.0 - 384.0);
-        // Petit écran : plancher IINA 300 conservé.
+        assert_eq!((r.w, r.h), (422.0, 422.0));
+        assert_eq!(r.x, 1920.0 - 16.0 - 422.0);
+        assert_eq!(r.y, 1040.0 - 16.0 - 422.0);
+        // Petit écran 1366 : 22 % = 301, proche du
+        // plancher IINA 300.
         let small = Rect { x: 0.0, y: 0.0, w: 1366.0, h: 728.0 };
-        assert_eq!(music_size(small), 300.0);
-        // Très grand écran : plafond 420, jamais envahissant.
+        assert_eq!(music_size(small), 301.0);
+        // Très grand écran : plafond 440, jamais envahissant.
         let huge = Rect { x: 0.0, y: 0.0, w: 3840.0, h: 2080.0 };
-        assert_eq!(music_size(huge), 420.0);
+        assert_eq!(music_size(huge), 440.0);
         // Zone basse : le carré tient toujours dedans.
         let low = Rect { x: 0.0, y: 0.0, w: 1920.0, h: 360.0 };
         assert_eq!(music_size(low), 328.0);

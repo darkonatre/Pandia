@@ -67,7 +67,7 @@ use crate::menus::{clean_menu_label, file_menu_label};
 /// Plancher du carré musique, aligné sur
 /// [`crate::install::MINI_W`] (300 pt façon IINA). Le côté
 /// réel est proportionnel à l'écran ([`music_size`],
-/// 384 sur 1920) et porté par l'état, source unique.
+/// 422 sur 1920) et porté par l'état, source unique.
 pub const MUSIC_SIZE: f32 = crate::install::MINI_W;
 /// Hauteur du mini sans rapport vidéo connu (audio,
 /// musique suspendue) : 300×200. Avec une vidéo, la
@@ -1628,6 +1628,21 @@ impl MusicMode {
 /// nettoyés comme les menus (contrôles et marques de
 /// direction retirés, 80 caractères) : un tag hostile ne
 /// casse ni l'affichage ni la fenêtre.
+/// Phase du défilement du titre musique (0..1 en
+/// aller-retour) remappée avec une pause lisible à
+/// chaque extrémité : le début du titre reste affiché
+/// entier un moment avant de glisser, puis la fin reste
+/// affichée avant le retour (test écran 22 déc. : titre
+/// coupé des deux côtés, début illisible). Miroir exact
+/// de l'expression Slint du titre ; entrée aberrante
+/// bornée, jamais de saut.
+pub fn music_title_marquee_phase(phase: f32) -> f32 {
+    if !phase.is_finite() {
+        return 0.0;
+    }
+    ((phase.clamp(0.0, 1.0) - 0.22) / 0.56).clamp(0.0, 1.0)
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MusicInfo {
     pub title: String,
@@ -1665,7 +1680,7 @@ pub fn music_info(
 mod tests {
     use super::*;
 
-    const WORK: WindowRect = WindowRect { x: 0.0, y: 0.0, w: 1500.0, h: 1040.0 };
+    const WORK: WindowRect = WindowRect { x: 0.0, y: 0.0, w: 1360.0, h: 1040.0 };
     const FILM: WindowRect = WindowRect { x: 320.0, y: 180.0, w: 1280.0, h: 720.0 };
     const WELCOME: WindowRect = WindowRect { x: 680.0, y: 300.0, w: 560.0, h: 440.0 };
 
@@ -1687,12 +1702,35 @@ mod tests {
     }
 
     #[test]
+    fn titre_musique_pause_aux_extremites() {
+        // Pause au début et à la fin, glissement au centre.
+        assert_eq!(music_title_marquee_phase(0.0), 0.0);
+        assert_eq!(music_title_marquee_phase(0.22), 0.0);
+        assert_eq!(music_title_marquee_phase(0.5), 0.5);
+        assert!((music_title_marquee_phase(0.78) - 1.0).abs() < 0.001);
+        assert_eq!(music_title_marquee_phase(1.0), 1.0);
+        assert_eq!(music_title_marquee_phase(f32::NAN), 0.0);
+        assert_eq!(music_title_marquee_phase(-1.0), 0.0);
+        assert_eq!(music_title_marquee_phase(2.0), 1.0);
+        // Miroir Slint : mêmes bornes, titre élargi et
+        // police réduite pour tenir sans défilement quand
+        // le dépassement est faible.
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        for requis in [
+            "(root.music-marquee - 0.22) / 0.56",
+            "x: 8px * root.k; width: parent.width - 16px * root.k;",
+            "font-size: 12px * root.k; font-weight: 700;",
+        ] {
+            assert!(ui.contains(requis), "titre musique absent : {requis}");
+        }
+    }
+
     fn manuel_carre_300_puis_retour_exact() {
         let mut music = MusicMode::new();
         let rect = square(music.toggle_manual(true, false, &ctx(FILM)));
         assert_eq!((rect.w, rect.h), (300.0, 300.0));
         // Ancré bas-droite de la zone de travail, marge 16.
-        assert_eq!((rect.x, rect.y), (1500.0 - 16.0 - 300.0, 1040.0 - 16.0 - 300.0));
+        assert_eq!((rect.x, rect.y), (1360.0 - 16.0 - 300.0, 1040.0 - 16.0 - 300.0));
         assert!(music.is_active());
         assert!(music.effective_always_on_top(false));
         assert!(!music.window_spec().resizable);
@@ -1710,24 +1748,24 @@ mod tests {
 
     #[test]
     fn carre_proportionnel_1920_titre_et_playlist_suivent() {
-        // Bureau réel de Redouane : carré 384 (20 % de
+        // Bureau réel de Redouane : carré 422 (22 % de
         // 1920), playlist dépliée même largeur, mini
         // suspendu même largeur sans saut latéral.
         let mut ctx1920 = ctx(FILM);
         ctx1920.work = WindowRect::new(0.0, 0.0, 1920.0, 1040.0);
         let mut music = MusicMode::new();
         let rect = square(music.on_media(true, false, &ctx1920));
-        assert_eq!((rect.w, rect.h), (384.0, 384.0));
-        assert_eq!(music.size(), 384.0);
-        assert_eq!(music.window_spec().min_w, 384.0);
+        assert_eq!((rect.w, rect.h), (422.0, 422.0));
+        assert_eq!(music.size(), 422.0);
+        assert_eq!(music.window_spec().min_w, 422.0);
         let open = expanded(music.sync_playlist(true, &ctx1920));
-        assert_eq!((open.w, open.h), (384.0, 684.0));
-        // Marge basse = playlist 300 + zone basse 96 × 1,28.
-        assert!((music.bottom_margin_ratio(false) - 422.88 / 684.0).abs() < 0.001);
+        assert_eq!((open.w, open.h), (422.0, 722.0));
+        // Marge basse = playlist 300 + zone basse 96 × 422/300.
+        assert!((music.bottom_margin_ratio(false) - 435.04 / 722.0).abs() < 0.001);
         let mini = music.toggle_mini(&ctx1920);
         assert_eq!(
             mini.action,
-            WindowAction::Mini(WindowRect::new(open.x, open.y, 384.0, 256.0))
+            WindowAction::Mini(WindowRect::new(open.x, open.y, 422.0, 281.0))
         );
     }
 
@@ -2056,8 +2094,8 @@ mod tests {
         bad_ctx.work = WindowRect::new(f32::NAN, 0.0, 0.0, -1.0);
         let rect = square(music.toggle_manual(true, false, &bad_ctx));
         assert!(rect.x.is_finite() && rect.y.is_finite());
-        // Zone aberrante : repli 1920×1080, donc carré 384.
-        assert_eq!((rect.w, rect.h), (384.0, 384.0));
+        // Zone aberrante : repli 1920×1080, donc carré 422.
+        assert_eq!((rect.w, rect.h), (422.0, 422.0));
         let back = music.toggle_manual(true, false, &ctx(rect));
         match back.action {
             WindowAction::Restore { rect, .. } => {
@@ -2221,7 +2259,7 @@ mod tests {
     #[test]
     fn glisser_bas_grandit_ancrage_bas_puis_persiste() {
         let (mut music, open) = expanded_music();
-        assert_eq!((open.x, open.y, open.h), (1184.0, 424.0, 600.0));
+        assert_eq!((open.x, open.y, open.h), (1044.0, 424.0, 600.0));
         assert!(music.begin_playlist_drag(&ctx(open)));
         // Tirer de 140 vers le bas : le bas resterait sous
         // l'écran, donc il s'ancre au bas de la zone (1040)

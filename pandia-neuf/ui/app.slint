@@ -4508,7 +4508,7 @@ export component App inherits Window {
     property <duration> osd-out-dur: root.animations-enabled ? 500ms : 0ms;
     // Défilement titre musique : coupé avec les animations,
     // hors musique et dès que les contrôles remplacent le titre.
-    property <duration> music-marquee-dur: root.animations-enabled ? (root.music-mode ? 6000ms : 0ms) : 0ms;
+    property <duration> music-marquee-dur: root.animations-enabled ? (root.music-mode ? 8000ms : 0ms) : 0ms;
     // Texte retenu pendant le fondu de sortie (OSD 500 ms,
     // reprise accueil) : sans lui, le texte disparaîtrait
     // d'un coup dès la fermeture, fondu vide.
@@ -6056,7 +6056,7 @@ export component App inherits Window {
         Rectangle {
             visible: root.music-mode;
             clip: true;
-            x: 12px * root.k; width: parent.width - 24px * root.k;
+            x: 8px * root.k; width: parent.width - 16px * root.k;
             y: 4px * root.k;
             height: 18px * root.k;
             opacity: root.music-mode ? 1 : 0;
@@ -6064,14 +6064,18 @@ export component App inherits Window {
             music-title-text := Text {
                 accessible-role: none;
                 // Tient dans la zone : centré. Trop long :
-                // défile lentement d'un bord à l'autre
-                // (aller-retour 6 s) ; animations coupées,
-                // élidé avec ellipse, jamais coupé net.
+                // pause lisible au début, glissement lent,
+                // pause à la fin, retour (aller-retour
+                // 8 s, phase remappée comme
+                // music_mode::music_title_marquee_phase) ;
+                // animations coupées, élidé avec ellipse,
+                // jamais coupé net des deux côtés.
                 x: self.preferred-width <= parent.width
                     ? (parent.width - self.preferred-width) / 2
                     : root.animations-enabled
                         ? -(self.preferred-width - parent.width)
-                            * root.music-marquee
+                            * max(0, min(1,
+                                (root.music-marquee - 0.22) / 0.56))
                         : 0px;
                 width: root.animations-enabled
                     ? self.preferred-width : parent.width;
@@ -6079,8 +6083,20 @@ export component App inherits Window {
                 horizontal-alignment: center;
                 height: parent.height;
                 text: root.music-title != "" ? root.music-title : root.media-title;
-                font-size: 13px * root.k; font-weight: 700; color: Palette.text;
+                font-size: 12px * root.k; font-weight: 700; color: Palette.text;
                 vertical-alignment: center;
+            }
+            // Fondus de bord du défilement : le titre ne
+            // se coupe plus net contre le cadre.
+            Rectangle {
+                x: 0; width: 14px * root.k; height: parent.height;
+                background: @linear-gradient(90deg, Palette.surface 0%, transparent 100%);
+                opacity: music-title-text.preferred-width > parent.width && root.animations-enabled ? 1 : 0;
+            }
+            Rectangle {
+                x: parent.width - 14px * root.k; width: 14px * root.k; height: parent.height;
+                background: @linear-gradient(90deg, transparent 0%, Palette.surface 100%);
+                opacity: music-title-text.preferred-width > parent.width && root.animations-enabled ? 1 : 0;
             }
         }
         Text {

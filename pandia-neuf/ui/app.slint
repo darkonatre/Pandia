@@ -1007,6 +1007,57 @@ component SidebarPanel inherits Rectangle {
     in property <int> history-count: 0;
     in property <bool> history-group-folder: false;
     in property <int> history-selected-row: -1;
+    // État vide centré dans la zone de liste, miroir de
+    // layout::panel_empty_state : titre et aide selon
+    // playlist, historique, chapitres ou recherche sans
+    // résultat, FR/EN, aucun bleu, aucune TouchArea.
+    property <string> empty-title:
+        root.history-mode && root.history-count > 0
+            && root.history-query != ""
+        ? (root.lang-en
+            ? "No history matches this search."
+            : "Aucun historique ne correspond à cette recherche.")
+        : root.playlist-mode
+            && root.playlist-search-results != ""
+        ? (root.lang-en
+            ? "No playlist item matches this search."
+            : "Aucun élément ne correspond à cette recherche.")
+        : root.history-mode
+        ? (root.lang-en
+            ? "No history yet."
+            : "Aucun historique pour l’instant.")
+        : root.playlist-mode
+        ? (root.lang-en
+            ? "The playlist is empty."
+            : "La playlist est vide.")
+        : root.panel-id == 1 && root.tab == 1
+        ? (root.lang-en
+            ? "No chapters in this media."
+            : "Aucun chapitre dans ce média.")
+        : (root.lang-en
+            ? "Nothing here yet."
+            : "Rien ici pour l’instant.");
+    property <string> empty-hint:
+        (root.history-mode && root.history-count > 0
+            && root.history-query != "")
+            || (root.playlist-mode
+                && root.playlist-search-results != "")
+        ? (root.lang-en
+            ? "Try another word or clear the search."
+            : "Essayez un autre mot ou effacez la recherche.")
+        : root.history-mode
+        ? (root.lang-en
+            ? "Media you play will appear here."
+            : "Les médias lus apparaîtront ici.")
+        : root.playlist-mode
+        ? (root.lang-en
+            ? "Add files or an M3U/M3U8 list with the buttons below."
+            : "Ajoutez des fichiers ou une liste M3U/M3U8 avec les boutons ci-dessous.")
+        : root.panel-id == 1 && root.tab == 1
+        ? (root.lang-en
+            ? "File chapters will appear here when it has any."
+            : "Les chapitres du fichier apparaîtront ici quand il en contient.")
+        : "";
     // Liste musique dépliée (instance playlist).
     in property <float> music-list-h: 300;
     in-out property <bool> music-list-would-hide: false;
@@ -3447,6 +3498,39 @@ component SidebarPanel inherits Rectangle {
                 opacity: root.playlist-drag-outside ? 0.25 : 1;
             }
             }
+            // État vide centré dans le vide réel de la
+            // liste, façon IINA : titre semibold et aide
+            // secondaire enroulée, marges latérales
+            // bornées, aucun fond ajouté, aucune
+            // TouchArea donc aucun clic volé au panneau.
+            if root.open && root.items.length == 0:
+                VerticalLayout {
+                x: root.compact ? 20px : 28px;
+                width: parent.width
+                    - (root.compact ? 40px : 56px);
+                height: parent.height;
+                alignment: center;
+                spacing: root.compact ? 4px : 6px;
+                Text {
+                    accessible-role: text;
+                    accessible-label: root.empty-title;
+                    text: root.empty-title;
+                    font-size: root.panel-row-font + 2px;
+                    font-weight: 600;
+                    color: Palette.text;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                if root.empty-hint != "": Text {
+                    accessible-role: text;
+                    accessible-label: root.empty-hint;
+                    text: root.empty-hint;
+                    font-size: root.panel-footer-font;
+                    color: Palette.text-secondary;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
         }
         // Barre du bas playlist façon IINA (cahier §6) :
         // boucle cyclique exclusive, tri par nom, tri par
@@ -3759,21 +3843,6 @@ component SidebarPanel inherits Rectangle {
                     enabled: root.open && root.panel-id == 3 && root.history-mode
                         && root.history-count > 0;
                     clicked => { root.history-clear(); } } }
-        }
-        Text {
-            visible: root.items.length == 0;
-            height: root.items.length == 0 ? (root.compact ? 14px : 16px) : 0px;
-            opacity: root.items.length == 0 ? 1 : 0;
-                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            text: root.history-mode && root.history-query != ""
-                ? (root.lang-en ? "No history matches this search."
-                                : "Aucun historique ne correspond à cette recherche.")
-                : root.playlist-mode && root.playlist-query != ""
-                ? (root.lang-en ? "No playlist item matches this search."
-                                : "Aucun élément ne correspond à cette recherche.")
-                : "Rien ici pour l’instant.";
-            font-size: root.panel-row-font; color: Palette.text-secondary;
-            horizontal-alignment: center; vertical-alignment: center;
         }
     }
     // Fantôme de la ligne playlist en cours de glisser :

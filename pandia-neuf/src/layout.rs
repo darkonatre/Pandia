@@ -310,6 +310,65 @@ pub fn quick_group_title_count(tab: i32, count: usize)
         .count()
 }
 
+/// État vide centré d'un panneau latéral : titre court
+/// et aide utile, FR/EN, selon le contexte réel. Miroir
+/// exact de `empty-title` / `empty-hint` dans app.slint,
+/// prouvé par gardes source. Aucune action inventée :
+/// l'aide ne cite que les boutons déjà présents ou le
+/// geste d'effacer la recherche.
+pub fn panel_empty_state(
+    playlist: bool,
+    history: bool,
+    chapters: bool,
+    searching: bool,
+    lang_en: bool,
+) -> (&'static str, &'static str) {
+    match (history, playlist, chapters, searching, lang_en) {
+        (true, _, _, true, false) => (
+            "Aucun historique ne correspond à cette recherche.",
+            "Essayez un autre mot ou effacez la recherche.",
+        ),
+        (true, _, _, true, true) => (
+            "No history matches this search.",
+            "Try another word or clear the search.",
+        ),
+        (_, true, _, true, false) => (
+            "Aucun élément ne correspond à cette recherche.",
+            "Essayez un autre mot ou effacez la recherche.",
+        ),
+        (_, true, _, true, true) => (
+            "No playlist item matches this search.",
+            "Try another word or clear the search.",
+        ),
+        (true, _, _, false, false) => (
+            "Aucun historique pour l’instant.",
+            "Les médias lus apparaîtront ici.",
+        ),
+        (true, _, _, false, true) => (
+            "No history yet.",
+            "Media you play will appear here.",
+        ),
+        (_, true, _, false, false) => (
+            "La playlist est vide.",
+            "Ajoutez des fichiers ou une liste M3U/M3U8 avec les boutons ci-dessous.",
+        ),
+        (_, true, _, false, true) => (
+            "The playlist is empty.",
+            "Add files or an M3U/M3U8 list with the buttons below.",
+        ),
+        (_, _, true, _, false) => (
+            "Aucun chapitre dans ce média.",
+            "Les chapitres du fichier apparaîtront ici quand il en contient.",
+        ),
+        (_, _, true, _, true) => (
+            "No chapters in this media.",
+            "File chapters will appear here when it has any.",
+        ),
+        (_, _, _, _, false) => ("Rien ici pour l’instant.", ""),
+        (_, _, _, _, true) => ("Nothing here yet.", ""),
+    }
+}
+
 /// Une densité complète de panneau : le pas (`row_pitch`)
 /// est toujours hauteur + espacement, jamais recopié, pour
 /// que contenu défilant, glisser playlist, indicateurs de
@@ -3365,5 +3424,51 @@ mod tests {
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");
         }
+    }
+
+    #[test]
+    fn etat_vide_panneau_centre_bilingue() {
+        assert_eq!(
+            panel_empty_state(true, false, false, false, false).0,
+            "La playlist est vide."
+        );
+        assert!(panel_empty_state(true, false, false, false, true)
+            .1
+            .contains("M3U/M3U8"));
+        assert_eq!(
+            panel_empty_state(true, false, false, true, true).0,
+            "No playlist item matches this search."
+        );
+        assert_eq!(
+            panel_empty_state(false, true, false, false, false).0,
+            "Aucun historique pour l’instant."
+        );
+        assert_eq!(
+            panel_empty_state(false, true, false, true, true).0,
+            "No history matches this search."
+        );
+        assert_eq!(
+            panel_empty_state(false, false, true, false, true).0,
+            "No chapters in this media."
+        );
+        assert_eq!(
+            panel_empty_state(false, false, false, false, true),
+            ("Nothing here yet.", "")
+        );
+        // Gardes source : centré dans la liste, aide
+        // enroulée, ancien message du bas remplacé.
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        for needle in [
+            "property <string> empty-title:",
+            "property <string> empty-hint:",
+            "if root.open && root.items.length == 0:",
+            "alignment: center;",
+            "wrap: word-wrap;",
+            "\"Nothing here yet.\"",
+        ] {
+            assert!(ui.contains(needle), "garde source absente : {needle}");
+        }
+        assert_eq!(ui.matches("Rien ici pour l’instant.").count(), 1);
     }
 }

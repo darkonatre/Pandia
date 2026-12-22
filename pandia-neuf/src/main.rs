@@ -3770,6 +3770,58 @@ fn apply_window_size(
         .set_size(slint::LogicalSize::new(size.w, size.h));
 }
 
+/// Première ouverture d'un film (fichier et URL, même
+/// chemin) : agrandit seulement depuis l'accueil petit
+/// vers la cible layout bornée à l'écran, position ramenée
+/// dans la zone de travail si l'agrandissement débordait.
+/// Maximisé, plein écran, réduit, fenêtre déjà grande,
+/// musique/mini, transition musique en cours ou média déjà
+/// présent : géométrie en cours intacte, jamais le
+/// rétrécissement 1280×720 inconditionnel du défaut écran
+/// du 22 déc. (accueil plein écran réduit aux deux tiers).
+fn grow_window_for_open(
+    app: &App,
+    lock: &Rc<std::cell::Cell<pandia_neuf::aspect_lock::AspectLock>>,
+    had_media: bool,
+    transitioned: bool,
+    music_active: bool,
+    mini: bool,
+) {
+    if had_media || transitioned || music_active || mini {
+        return;
+    }
+    let rect = window_rect(app);
+    let bounds = window_bounds(app);
+    let Some((w, h)) = pandia_neuf::layout::open_media_window_size(
+        rect.w,
+        rect.h,
+        bounds.max_w,
+        bounds.max_h,
+        app.window().is_fullscreen(),
+        app.window().is_maximized(),
+        app.window().is_minimized(),
+    ) else {
+        return;
+    };
+    let work = work_rect(app);
+    let (x, y) = pandia_neuf::layout::clamp_window_position(
+        rect.x, rect.y, w, h, work.x, work.y, work.w, work.h,
+    );
+    if (x - rect.x).abs() > 0.5 || (y - rect.y).abs() > 0.5 {
+        use slint::winit_030::{winit, WinitWindowAccessor};
+        app.window().with_winit_window(|win| {
+            win.set_outer_position(
+                winit::dpi::LogicalPosition::new(x, y),
+            );
+        });
+    }
+    apply_window_size(
+        app,
+        lock,
+        pandia_neuf::aspect_lock::WindowSize::new(w, h),
+    );
+}
+
 /// Contexte + taille native pour « Ajuster la fenêtre à
 /// la vidéo » (Layout IINA) : lecture ponctuelle
 /// `dwidth`/`dheight`, aucun emprunt vivant au retour.
@@ -10944,18 +10996,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }.into());
                 } else {
                     app.set_has_media(true);
-                    // Fenêtre de lecture séparée façon IINA :
-                    // on quitte le 560x440 de l'accueil pour un
-                    // film. En musique/mini ou déjà en lecture,
-                    // la géométrie en cours fait foi (retour
-                    // exact ensuite), jamais un 1280 imposé.
-                    if !had_media && !transitioned
-                        && !music_open.borrow().is_active()
-                        && !music_open.borrow().is_mini()
-                        && !app.window().is_fullscreen() {
-                        apply_window_size(&app, &aspect_lock_open,
-                            pandia_neuf::aspect_lock::WindowSize::new(1280.0, 720.0));
-                    }
+                    // Fenêtre de lecture façon IINA : agrandie
+                    // seulement depuis l'accueil petit, jamais
+                    // rétrécie (maximisé/plein écran/grande
+                    // fenêtre conservés, helper partagé URL).
+                    grow_window_for_open(
+                        &app, &aspect_lock_open, had_media,
+                        transitioned,
+                        music_open.borrow().is_active(),
+                        music_open.borrow().is_mini());
                 }
                 refresh_recents(&app, &history);
                 app.set_osc_visible(true);
@@ -11248,13 +11297,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }.into());
                 } else {
                     app.set_has_media(true);
-                    if !had_media && !transitioned
-                        && !music_url.borrow().is_active()
-                        && !music_url.borrow().is_mini()
-                        && !app.window().is_fullscreen() {
-                        apply_window_size(&app, &aspect_lock_url,
-                            pandia_neuf::aspect_lock::WindowSize::new(1280.0, 720.0));
-                    }
+                    grow_window_for_open(
+                        &app, &aspect_lock_url, had_media,
+                        transitioned,
+                        music_url.borrow().is_active(),
+                        music_url.borrow().is_mini());
                 }
             }
         })
@@ -23459,5 +23506,23 @@ mod tests {
             assert!(!main.contains(ancien),
                     "ancienne rangée encore présente : {ancien}");
         }
+    }
+
+    #[test]
+    fn garde_ouverture_sans_retrecissement() {
+        // Défaut écran 22 déc. : plus aucun 1280×720 imposé
+        // à l'ouverture, un seul helper partagé fichier/URL
+        // (définition + deux appels), gardes maximisé/plein
+        // écran/réduit dans le modèle pur layout.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {").next().unwrap_or("");
+        assert!(!prod.contains(
+            "WindowSize::new(1280.0, 720.0)"),
+            "1280x720 inconditionnel revenu à l'ouverture");
+        assert_eq!(prod.matches("grow_window_for_open(").count(), 3,
+                   "helper + appels fichier et URL attendus");
+        assert!(prod.contains("open_media_window_size("));
+        assert!(prod.contains("app.window().is_maximized()"));
+        assert!(prod.contains("app.window().is_minimized()"));
     }
 }

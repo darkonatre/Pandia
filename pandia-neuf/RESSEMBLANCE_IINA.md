@@ -2057,3 +2057,11 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   (tests écran 8,7) : ressemblance prudente
   **≈ 87 %**, distribuable ≈ 80 %, preuve écran
   à refaire.
+- 22 déc. 2026, ouverture film sans rétrécissement
+  (tests écran 8,4 : accueil plein écran réduit aux
+  deux tiers par 1280×720 imposé ; modèle pur layout,
+  maximisé/plein écran/réduit et dimensions déjà
+  grandes conservés, agrandissement borné écran
+  depuis accueil petit seulement, helper unique
+  fichier/URL) : ressemblance prudente **≈ 87 %**,
+  distribuable ≈ 80 %, preuve écran à refaire.

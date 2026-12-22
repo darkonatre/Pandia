@@ -1236,6 +1236,62 @@ impl OscTools {
     }
 }
 
+/// Taille visée à la première ouverture d'un film depuis
+/// l'accueil petit (560×440) : fenêtre de lecture façon
+/// IINA, jamais imposée à une fenêtre déjà grande.
+pub const OPEN_MEDIA_TARGET_W: f32 = 1280.0;
+pub const OPEN_MEDIA_TARGET_H: f32 = 720.0;
+
+/// Décision pure d'ouverture (fichier et URL, même chemin) :
+/// `Some(taille)` seulement s'il faut agrandir, `None` si la
+/// géométrie en cours fait foi. Plein écran, maximisé ou
+/// réduit : jamais touchés (le défaut écran du 22 déc. :
+/// accueil plein écran/maximisé rétréci à 1280×720 par un
+/// `set_size` inconditionnel). Sinon agrandissement
+/// dimension par dimension : une largeur ou une hauteur déjà
+/// au moins égale à la cible est conservée telle quelle
+/// (jamais de rétrécissement, même si elle dépasse l'écran
+/// rapporté — l'utilisateur l'a placée ainsi), l'autre
+/// monte vers la cible bornée à l'écran (`max_w`/`max_h`,
+/// marges système déjà retirées par l'appelant). Fenêtre
+/// déjà assez grande des deux côtés, ou taille courante
+/// invalide : `None`, aucun saut inventé. Bornes écran
+/// invalides : cible pleine, le système borne le reste.
+pub fn open_media_window_size(
+    current_w: f32,
+    current_h: f32,
+    max_w: f32,
+    max_h: f32,
+    fullscreen: bool,
+    maximized: bool,
+    minimized: bool,
+) -> Option<(f32, f32)> {
+    if fullscreen || maximized || minimized {
+        return None;
+    }
+    let plausible = |v: f32| v.is_finite() && v > 0.0 && v <= 32_768.0;
+    if !plausible(current_w) || !plausible(current_h) {
+        return None;
+    }
+    let target_w = if plausible(max_w) {
+        OPEN_MEDIA_TARGET_W.min(max_w)
+    } else {
+        OPEN_MEDIA_TARGET_W
+    };
+    let target_h = if plausible(max_h) {
+        OPEN_MEDIA_TARGET_H.min(max_h)
+    } else {
+        OPEN_MEDIA_TARGET_H
+    };
+    let w = current_w.max(target_w);
+    let h = current_h.max(target_h);
+    if (w - current_w).abs() < 0.5 && (h - current_h).abs() < 0.5 {
+        None
+    } else {
+        Some((w, h))
+    }
+}
+
 /// Position fenêtre ramenée dans la zone de travail après
 /// un ajustement qui agrandit : déplacement minimal, la
 /// fenêtre ne bouge que si elle déborderait à droite ou en
@@ -2661,5 +2717,69 @@ mod tests {
             assert_eq!(main.matches(id).count(), 0,
                 "identifiant {id} recopié dans main au lieu du modèle");
         }
+    }
+
+    #[test]
+    fn ouverture_film_ne_retrecit_jamais_la_fenetre() {
+        // Accueil petit 560×440 : agrandi vers la cible.
+        assert_eq!(
+            open_media_window_size(560.0, 440.0, 1900.0, 1015.0,
+                                   false, false, false),
+            Some((1280.0, 720.0)));
+        // Accueil maximisé / plein écran / réduit : intact.
+        for (fs, max, min) in [(true, false, false),
+                               (false, true, false),
+                               (false, false, true)] {
+            assert_eq!(
+                open_media_window_size(1920.0, 1040.0, 1900.0,
+                                       1015.0, fs, max, min),
+                None);
+            assert_eq!(
+                open_media_window_size(560.0, 440.0, 1900.0,
+                                       1015.0, fs, max, min),
+                None);
+        }
+        // Déjà grande des deux côtés : aucun resize.
+        assert_eq!(
+            open_media_window_size(1600.0, 900.0, 1900.0, 1015.0,
+                                   false, false, false),
+            None);
+        assert_eq!(
+            open_media_window_size(1280.0, 720.0, 1900.0, 1015.0,
+                                   false, false, false),
+            None);
+        // Une dimension déjà grande conservée, l'autre monte.
+        assert_eq!(
+            open_media_window_size(1600.0, 600.0, 1900.0, 1015.0,
+                                   false, false, false),
+            Some((1600.0, 720.0)));
+        assert_eq!(
+            open_media_window_size(900.0, 900.0, 1900.0, 1015.0,
+                                   false, false, false),
+            Some((1280.0, 900.0)));
+        // Petit écran : cible bornée, jamais au-delà.
+        assert_eq!(
+            open_media_window_size(560.0, 440.0, 1024.0, 600.0,
+                                   false, false, false),
+            Some((1024.0, 600.0)));
+        // Fenêtre plus grande que l'écran rapporté : pas
+        // de rétrécissement forcé vers les bornes.
+        assert_eq!(
+            open_media_window_size(2000.0, 500.0, 1900.0, 1015.0,
+                                   false, false, false),
+            Some((2000.0, 720.0)));
+        // Tailles invalides : rien d'inventé ; bornes
+        // invalides : cible pleine.
+        for (w, h) in [(0.0, 440.0), (560.0, f32::NAN),
+                       (f32::INFINITY, 720.0)] {
+            assert_eq!(
+                open_media_window_size(w, h, 1900.0, 1015.0,
+                                       false, false, false),
+                None);
+        }
+        assert_eq!(
+            open_media_window_size(560.0, 440.0, 0.0, f32::NAN,
+                                   false, false, false),
+            Some((1280.0, 720.0)));
     }
 }

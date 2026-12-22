@@ -8,6 +8,12 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — sous-titre au-dessus de l'OSC 9,0/10, 22 décembre 2026
+
+- Test écran Redouane : sous-titre partiellement derrière la barre flottante. Correctif façon IINA : remontée temporaire au-dessus de la barre basse visible (flottante à sa fraction réelle, dockée basse), marge 2 %, plafond 22 %, transition douce 6 %/100 ms, retour exact à la position choisie au masquage, réglage persisté jamais touché, jamais musique ni dockée haute, cache réinitialisé au nouveau média.
+- **Note du morceau : 9,0/10** après audit conseil rôles distincts Manus compris, défauts réels corrigés (cache arrivée média, saut sec). **Ressemblance IINA environ 87 %, distribuable environ 80 %**, inchangés avant revalidation écran.
+- 822 tests verts en local. Preuve PC après push/pull chez lui, preuve écran à refaire. Ancien intact, aucune suppression.
+
 ## Lecteur neuf — miniature seek rebords fins 9,1/10, 22 décembre 2026
 
 - Test écran Redouane : rebords de la miniature seek trop gros (bulle 240 pt, image 200 pt, 20 pt par côté), note écran révisée 8,9/10. Correctif : bulle = image + 8 pt (4 pt par côté, rayon image 6 = rayon bulle 10 − rebord), padding Slint conditionnel 4 pt côtés/haut avec miniature, bulle texte seule inchangée, fonction pure `thumb_bubble_width_pt` testée.

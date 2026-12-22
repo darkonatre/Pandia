@@ -9104,6 +9104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_path_timer = history_path.clone();
         let playlist_timer = playlist.clone();
         let prefs_timer = prefs.clone();
+        let quick_timer = quick.clone();
         let track_store_timer = track_store.clone();
         let chapters_timer = chapters.clone();
         let drop_subtitles_timer = pending_drop_subtitles.clone();
@@ -9283,6 +9284,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // jour la ligne de mesures du prototype.
         let timer = slint::Timer::default();
         let mut first_tick_logged = false;
+        // Dernière position effective des sous-titres
+        // envoyée à libmpv (remontée OSC comprise) : on
+        // n'écrit que sur changement, jamais à chaque tick.
+        let mut sub_pos_applied: Option<f64> = None;
+        let mut sub_pos_had_media = false;
         timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), move || {
             let main_tick = STARTUP_MAIN_TICKS.fetch_add(1, Ordering::AcqRel) + 1;
             if !first_tick_logged {
@@ -10733,6 +10739,70 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_osc_visible(false);
             } else if has_media {
                 app.set_osc_visible(true);
+            }
+            // Sous-titre au-dessus de la barre basse visible,
+            // façon IINA : remontée temporaire calculée du
+            // haut réel de la barre (flottante à sa fraction
+            // basse, dockée basse pleine hauteur de barre),
+            // retour exact à la position choisie au masquage.
+            // Jamais en musique ni en dockée haute, le
+            // réglage persisté n'est jamais touché.
+            {
+                // Nouveau média ou lecteur arrivé : libmpv a
+                // pu réinitialiser sub-pos, le cache repart
+                // pour réécrire la valeur effective une fois.
+                if has_media && !sub_pos_had_media {
+                    sub_pos_applied = None;
+                }
+                sub_pos_had_media = has_media;
+                let pos = app.get_osc_position();
+                let shown_bottom = has_media && !music_active
+                    && (pos == 1
+                        || (pos == 0 && app.get_osc_visible()));
+                let win = app.window().size();
+                let scale = app.window().scale_factor().max(0.1);
+                let win_h = win.height as f32 / scale;
+                let osc_top_frac = if pos == 1 {
+                    // Dockée basse : hauteur de barre dockée
+                    // (rangée + timeline, miroir app.slint).
+                    let dock_h = (if app.get_compact_interface() {
+                        38.0
+                    } else { 44.0 }) * app.get_k();
+                    if win_h > 0.0 {
+                        ((win_h - dock_h) / win_h) as f64
+                    } else { 1.0 }
+                } else {
+                    // Flottante : bas à osc-bottom-frac de la
+                    // fenêtre, hauteur OSC_H × k (layout.rs).
+                    let bottom = app.get_osc_bottom_frac() as f64;
+                    let float_h = if app.get_compact_interface() {
+                        60.0
+                    } else { pandia_neuf::layout::OSC_H };
+                    let h_frac = if win_h > 0.0 {
+                        (float_h * app.get_k() / win_h) as f64
+                    } else { 0.0 };
+                    bottom - h_frac
+                };
+                let effective = pandia_neuf::panels::effective_sub_pos(
+                    quick_timer.borrow().sub_pos(),
+                    shown_bottom,
+                    osc_top_frac,
+                );
+                // Transition douce façon IINA, jamais de saut
+                // sec : au plus 6 % par tick de 100 ms vers la
+                // cible, arrivée exacte ensuite.
+                let stepped = match sub_pos_applied {
+                    Some(current) if (effective - current).abs() > 6.0 => {
+                        current + 6.0 * (effective - current).signum()
+                    }
+                    _ => effective,
+                };
+                if sub_pos_applied != Some(stepped) {
+                    if let Some(m) = player_timer.borrow().as_ref() {
+                        m.set_double("sub-pos", stepped);
+                        sub_pos_applied = Some(stepped);
+                    }
+                }
             }
             // Heure + batterie plein écran façon IINA
             // (fullscreen_status.rs) : publié après la

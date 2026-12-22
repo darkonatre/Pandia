@@ -1625,6 +1625,28 @@ pub fn sub_pos_step_fine(current: f64, steps: i32) -> f64 {
     sanitize_sub_pos(sanitize_sub_pos(current) + steps as f64)
 }
 
+/// Remontée temporaire du sous-titre quand la barre de
+/// lecture basse est visible, façon IINA : le texte passe
+/// au-dessus de la barre au lieu de derrière, puis revient
+/// exactement à la position choisie quand elle se masque.
+/// `osc_top_frac` = haut de la barre en fraction de la
+/// hauteur fenêtre (0..=1). On ne remonte jamais un
+/// sous-titre déjà placé au-dessus de la barre, et la
+/// remontée est plafonnée pour rester lisible en petite
+/// fenêtre. Le réglage persisté n'est jamais modifié.
+pub fn effective_sub_pos(user_pos: f64, osc_shown_bottom: bool, osc_top_frac: f64) -> f64 {
+    let user = sanitize_sub_pos(user_pos);
+    if !osc_shown_bottom || !osc_top_frac.is_finite() {
+        return user;
+    }
+    // Marge de respiration au-dessus de la barre : 2 % de
+    // la hauteur, plafonnée avec la remontée totale à 22 %.
+    let ceiling = (osc_top_frac.clamp(0.0, 1.0) * 100.0 - 2.0)
+        .max(user - 22.0)
+        .clamp(0.0, 100.0);
+    user.min(ceiling)
+}
+
 /// Fraction 0..=1 d'une valeur sur la piste d'un curseur
 /// du panneau rapide (ajustements vidéo, bandes
 /// d'égaliseur, positions de sous-titres) : bornée,
@@ -4607,6 +4629,17 @@ mod tests {
         assert_eq!(secondary_sub_pos_step(0.0, -1), 0.0);
         assert_eq!(secondary_sub_pos_step(100.0, 1), 100.0);
         assert_eq!(sanitize_secondary_sub_pos(f64::NAN), SECONDARY_SUB_POS_DEFAULT);
+        // Remontée OSC visible façon IINA : défaut bas
+        // remonté au-dessus de la barre (haut à 84 % de la
+        // fenêtre, marge 2 %), retour exact au masquage,
+        // position déjà haute intacte, plafond 22 % en
+        // petite fenêtre, valeurs aberrantes sans effet.
+        assert_eq!(effective_sub_pos(100.0, true, 0.84), 82.0);
+        assert_eq!(effective_sub_pos(100.0, false, 0.84), 100.0);
+        assert_eq!(effective_sub_pos(50.0, true, 0.84), 50.0);
+        assert_eq!(effective_sub_pos(100.0, true, 0.40), 78.0);
+        assert_eq!(effective_sub_pos(100.0, true, f64::NAN), 100.0);
+        assert_eq!(effective_sub_pos(f64::NAN, true, 0.84), 82.0);
         // Le champ Réglages existe, défaut bas, pas 5.
         let prefs = Preferences::new();
         let field = prefs.field("subtitles.position").unwrap();

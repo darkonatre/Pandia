@@ -320,6 +320,27 @@ impl ChromeDensity {
         anchor.min((win_w - panel_w - 8.0).max(8.0)).max(8.0)
     }
 
+    /// Libellés courts des familles quand la ligne est
+    /// resserrée (accueil 560 : échelle ≈ 0,59, libellés
+    /// pleins élidés illisibles, capture Redouane du
+    /// 22 déc. 2026) ou en musique/mini. Même seuil que
+    /// `menu-short` en Slint ; le clic et Narrator
+    /// gardent toujours le nom complet.
+    pub fn menu_short_labels(scale: f32,
+                             music_or_mini: bool) -> bool {
+        music_or_mini || !scale.is_finite() || scale < 0.9
+    }
+
+    /// Titre du média dans la ligne unique : visible
+    /// seulement si la place après les menus laisse au
+    /// moins 180 pt au titre avant vitesse et réserve
+    /// droite, jamais écrasé contre les boutons.
+    pub fn title_in_bar(win_w: f32, menus_end: f32,
+                        reserve: f32, speed_w: f32) -> bool {
+        win_w.is_finite() && menus_end.is_finite()
+            && win_w - menus_end - reserve - speed_w >= 180.0
+    }
+
     /// Hauteur totale d'un panneau de menu natif :
     /// marges 6 + 6, aucun en-tête répété, lignes en px
     /// logiques non gonflées par le facteur proportionnel
@@ -1981,6 +2002,24 @@ mod tests {
             "(parent.height - root.menu-bar-h - self.height) / 2"));
         let main = include_str!("main.rs").replace("\r\n", "\n");
         assert!(main.contains("chrome.menu_family_x(view.family"));
+        // Petite fenêtre : libellés courts lisibles,
+        // pleine largeur : libellés pleins IINA.
+        assert!(ChromeDensity::menu_short_labels(0.59, false));
+        assert!(ChromeDensity::menu_short_labels(1.0, true));
+        assert!(!ChromeDensity::menu_short_labels(0.9, false));
+        assert!(!ChromeDensity::menu_short_labels(1.0, false));
+        assert!(ChromeDensity::menu_short_labels(f32::NAN, false));
+        // Titre dans la ligne : place réelle exigée.
+        assert!(ChromeDensity::title_in_bar(
+            1920.0, 594.0, 178.0, 0.0));
+        assert!(!ChromeDensity::title_in_bar(
+            800.0, 594.0, 178.0, 0.0));
+        assert!(!ChromeDensity::title_in_bar(
+            f32::NAN, 594.0, 178.0, 0.0));
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        assert!(ui.contains("property <bool> menu-short:"));
+        assert!(ui.contains("root.title-in-bar"));
     }
 
     #[test]
@@ -2118,7 +2157,7 @@ mod tests {
             assert!(ui.contains(requis), "finition OSC/OSD absente : {requis}");
         }
         // Vitesse 10 masquée à 1x, temps mono 11.
-        assert!(ui.contains("visible: root.speed != 1.0;"));
+        assert!(ui.contains("visible: root.title-in-bar && root.speed != 1.0;"));
         assert_eq!(ui.matches("font-size: 11px * root.k;").count() >= 2, true);
         // Plus aucun plafond volume 130 en dur dans l'UI.
         assert!(!ui.contains("min(130,"));
@@ -2456,7 +2495,7 @@ mod tests {
             "enabled: root.title-wanted;",
             "root.tool-clicked(\"pin\");",
             "background: Palette.surface;",
-            "626px * root.k",
+            "root.menus-end-w + 4px * root.k",
             "Imposé en mode musique/mini",
         ] {
             assert!(ui.contains(requis), "garde titre absente : {requis}");

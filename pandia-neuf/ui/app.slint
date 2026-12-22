@@ -4070,6 +4070,20 @@ export component App inherits Window {
         ? root.width - root.caption-reserve-w
         : 12px * root.k + 546px * root.k * root.menu-scale
             + 36px * root.k;
+    // Libellés courts lisibles quand la ligne est
+    // resserrée (accueil 560 : pleins élidés illisibles)
+    // ; même seuil que layout::menu_short_labels.
+    property <bool> menu-short: root.music-mode
+        || root.mini-mode || root.menu-scale < 0.9;
+    // Titre du média dans la ligne unique, seulement
+    // avec 180 pt réels après les menus (même règle
+    // que layout::title_in_bar).
+    property <bool> title-in-bar: root.title-wanted
+        && !root.music-mode && !root.mini-mode
+        && root.width - root.menus-end-w
+            - root.caption-reserve-w
+            - (root.speed != 1.0 ? root.speed-zone-w : 0px)
+            >= 180px * root.k;
     // Glisser de la ligne unique : appui mémorisé,
     // seuil 5 pt (window_chrome::DRAG_THRESHOLD) ;
     // en dessous le clic garde son sens existant
@@ -5802,131 +5816,9 @@ export component App inherits Window {
             changed mouse-x => { root.pointer-activity(); }
             changed mouse-y => { root.pointer-activity(); }
         }
-        // Panda + titre : menu chemin façon IINA (cahier
-        // menus contextuels : clic titre = menu chemin).
-        // Zone bornée avant vitesse/épingle, active
-        // seulement titre voulu : masqué, elle n'avale
-        // aucun clic. Clic droit, molette et réveil au
-        // survol gardent le comportement vidéo ; le reste
-        // de la barre garde pause/double-clic plein écran.
-        Rectangle {
-            accessible-role: none;
-            x: 598px * root.k;
-            y: (parent.height - 32px * root.k) / 2;
-            width: max(0px, parent.width - 598px * root.k
-                - root.caption-reserve-w
-                - (root.speed != 1.0 ? root.speed-zone-w + 8px * root.k : 8px * root.k));
-            height: 32px * root.k;
-            border-radius: 6px * root.k;
-            background: title-touch.has-hover
-                ? Palette.veil-08 : transparent;
-            animate background { duration: root.controls-dur; easing: ease-in-out; }
-        }
-        title-touch := TouchArea {
-            x: 594px * root.k;
-            width: max(0px, parent.width - 594px * root.k
-                - root.caption-reserve-w
-                - (root.speed != 1.0 ? root.speed-zone-w : 0px));
-            height: parent.height;
-            accessible-role: button;
-            accessible-label: (root.lang-en
-                ? "File path: " : "Chemin du fichier : ")
-                + root.media-title;
-            accessible-expandable: true;
-            accessible-expanded: root.menu-open
-                && root.menu-title-context;
-            accessible-enabled: root.title-wanted;
-            accessible-action-default => {
-                if (root.title-wanted) { self.clicked(); }
-            }
-            enabled: root.title-wanted;
-            pointer-event(event) => {
-                if (event.kind == PointerEventKind.down
-                    && event.button == PointerEventButton.right) {
-                    fs.focus();
-                    root.video-context-menu(
-                        (self.mouse-x + self.absolute-position.x) / 1px,
-                        (self.mouse-y + self.absolute-position.y) / 1px);
-                }
-                if (event.kind == PointerEventKind.down
-                    && event.button == PointerEventButton.left) {
-                    root.caption-pressed(
-                        self.mouse-x + self.absolute-position.x,
-                        self.mouse-y + self.absolute-position.y);
-                }
-            }
-            moved => {
-                if (self.pressed) {
-                    root.caption-moved(
-                        self.mouse-x + self.absolute-position.x,
-                        self.mouse-y + self.absolute-position.y);
-                }
-            }
-            clicked => {
-                // Glisser de fenêtre au seuil franchi :
-                // le relâchement n'ouvre pas le menu
-                // chemin, le clic simple le garde.
-                if (!root.caption-dragged) {
-                    fs.focus();
-                    root.title-path-menu(
-                        (self.mouse-x + self.absolute-position.x) / 1px,
-                        (self.mouse-y + self.absolute-position.y) / 1px);
-                }
-                root.caption-dragged = false;
-            }
-            double-clicked => {
-                // Menu ouvert au premier clic : le second
-                // tombe sur le voile qui ferme, jamais ici.
-                // Ouverture refusée (modale) : le double-clic
-                // garde le plein écran comme la vidéo.
-                if (!root.menu-open) {
-                    root.video-double-click();
-                }
-            }
-            scroll-event(event) => { root.video-scroll(event.delta-y / 1px); return accept; }
-            changed mouse-x => { root.pointer-activity(); }
-            changed mouse-y => { root.pointer-activity(); }
-        }
-        // Pas de filet entre titre et menus : un seul bloc
-        // opaque du haut, le filet vit sous la barre de
-        // menus, séparée de la vidéo comme chez IINA.
-        // Icône de fichier remplacée par le panda détouré
-        // Pandia (16 × k, écarts 8 du cahier §1).
-        Image {
-            accessible-role: none;
-            source: @image-url("../../rust/assets/panda_transparent.png");
-            visible: !root.music-mode && root.width > 760px * root.k;
-            x: 602px * root.k;
-            y: (parent.height - 16px * root.k) / 2;
-            width: 16px * root.k; height: 16px * root.k;
-            image-fit: contain;
-        }
-        Text {
-            accessible-role: none;
-            visible: !root.music-mode && root.width > 760px * root.k;
-            x: 626px * root.k;
-            width: max(0px, parent.width - 626px * root.k - root.caption-reserve-w - (root.speed != 1.0 ? root.speed-zone-w : 8px * root.k));
-            text: root.media-title;
-            font-size: 13px * root.k;
-            font-weight: 700;
-            color: Palette.text;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        Text {
-            accessible-role: none;
-            visible: root.speed != 1.0;
-            opacity: root.speed != 1.0 ? 1 : 0;
-            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            x: parent.width - root.caption-reserve-w - root.speed-zone-w;
-            width: 60px * root.k;
-            text: root.speed-shown;
-            font-size: 10px * root.k;
-            color: Palette.text-secondary;
-            horizontal-alignment: right;
-            vertical-alignment: center;
-        }
-
+        // Panda, titre et vitesse vivent dans la barre
+        // de menus opaque dessinée après (title-in-bar) :
+        // ici ils étaient recouverts et invisibles.
     }
 
     // Barre OSC : flottante cible 460 × k, rayon 12, bas
@@ -7454,7 +7346,7 @@ export component App inherits Window {
             width: max(0px, parent.width
                 - root.caption-reserve-w - root.menus-end-w);
             height: parent.height;
-            enabled: root.top-chrome-visible && !root.title-wanted;
+            enabled: root.top-chrome-visible && !root.title-in-bar;
             pointer-event(event) => {
                 if (event.kind == PointerEventKind.down
                     && event.button == PointerEventButton.right) {
@@ -7506,12 +7398,12 @@ export component App inherits Window {
                 // Carré musique : libellés courts lisibles
                 // plutôt que familles élidées au hasard ; le
                 // clic envoie toujours le nom complet.
-                Text { accessible-role: none; text: root.music-mode || root.mini-mode
+                Text { accessible-role: none; text: root.menu-short
                            ? ["Pan", "Fich", "Édit", "Lect", "Vid",
                               "Aud", "S.-t", "Plug", "Fen", "Aide"][i]
                            : fam;
                        width: parent.width;
-                       font-size: root.music-mode || root.mini-mode ? 10px : (root.compact-interface ? 11px : 12px) * root.k; color: root.menu-open && i == root.menu-family-index ? Palette.on-accent : Palette.text;
+                       font-size: root.music-mode || root.mini-mode ? 10px : root.menu-short ? 11px * root.k : (root.compact-interface ? 11px : 12px) * root.k; color: root.menu-open && i == root.menu-family-index ? Palette.on-accent : Palette.text;
                        horizontal-alignment: center; vertical-alignment: center;
                        overflow: elide; }
                 fam-touch := TouchArea {
@@ -7566,6 +7458,120 @@ export component App inherits Window {
                     changed mouse-x => { if (root.has-media) { root.pointer-activity(); } }
                 }
             }
+        }
+        // Panda + titre du média dans la ligne unique :
+        // dessiné ici, dans la barre opaque, jamais
+        // recouvert par elle (défaut écran 22 déc. :
+        // titre absent en lecture). Clic = menu chemin
+        // façon IINA, glisser = fenêtre, clic droit et
+        // molette comme la vidéo.
+        Rectangle {
+            accessible-role: none;
+            visible: root.title-in-bar;
+            x: root.menus-end-w + 4px * root.k;
+            y: (parent.height - 32px * root.k) / 2;
+            width: max(0px, parent.width - root.menus-end-w
+                - root.caption-reserve-w - 8px * root.k
+                - (root.speed != 1.0
+                    ? root.speed-zone-w : 0px));
+            height: 32px * root.k;
+            border-radius: 6px * root.k;
+            background: bar-title-touch.has-hover
+                ? Palette.veil-08 : transparent;
+            animate background { duration: root.controls-dur; easing: ease-in-out; }
+            Image {
+                accessible-role: none;
+                source: @image-url("../../rust/assets/panda_transparent.png");
+                x: 4px * root.k;
+                y: (parent.height - 16px * root.k) / 2;
+                width: 16px * root.k; height: 16px * root.k;
+                image-fit: contain;
+            }
+            Text {
+                accessible-role: text;
+                accessible-label: root.media-title;
+                x: 28px * root.k;
+                width: max(0px, parent.width - 32px * root.k);
+                height: parent.height;
+                text: root.media-title;
+                font-size: 13px * root.k;
+                font-weight: 700;
+                color: Palette.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        bar-title-touch := TouchArea {
+            x: root.menus-end-w;
+            width: max(0px, parent.width - root.menus-end-w
+                - root.caption-reserve-w
+                - (root.speed != 1.0
+                    ? root.speed-zone-w : 0px));
+            height: parent.height;
+            accessible-role: button;
+            accessible-label: (root.lang-en
+                ? "File path: " : "Chemin du fichier : ")
+                + root.media-title;
+            accessible-expandable: true;
+            accessible-expanded: root.menu-open
+                && root.menu-title-context;
+            accessible-enabled: root.title-in-bar;
+            accessible-action-default => {
+                if (root.title-in-bar) { self.clicked(); }
+            }
+            enabled: root.title-in-bar;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down
+                    && event.button == PointerEventButton.right) {
+                    fs.focus();
+                    root.video-context-menu(
+                        (self.mouse-x + self.absolute-position.x) / 1px,
+                        (self.mouse-y + self.absolute-position.y) / 1px);
+                }
+                if (event.kind == PointerEventKind.down
+                    && event.button == PointerEventButton.left) {
+                    root.caption-pressed(
+                        self.mouse-x + self.absolute-position.x,
+                        self.mouse-y + self.absolute-position.y);
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.caption-moved(
+                        self.mouse-x + self.absolute-position.x,
+                        self.mouse-y + self.absolute-position.y);
+                }
+            }
+            clicked => {
+                if (!root.caption-dragged) {
+                    fs.focus();
+                    root.title-path-menu(
+                        (self.mouse-x + self.absolute-position.x) / 1px,
+                        (self.mouse-y + self.absolute-position.y) / 1px);
+                }
+                root.caption-dragged = false;
+            }
+            double-clicked => {
+                if (!root.menu-open) {
+                    root.video-double-click();
+                }
+            }
+            scroll-event(event) => { root.video-scroll(event.delta-y / 1px); return accept; }
+            changed mouse-x => { root.pointer-activity(); }
+            changed mouse-y => { root.pointer-activity(); }
+        }
+        Text {
+            accessible-role: none;
+            visible: root.title-in-bar && root.speed != 1.0;
+            x: parent.width - root.caption-reserve-w
+                - root.speed-zone-w;
+            width: 60px * root.k;
+            height: parent.height;
+            text: root.speed-shown;
+            font-size: 10px * root.k;
+            color: Palette.text-secondary;
+            horizontal-alignment: right;
+            vertical-alignment: center;
         }
         // Épingle premier plan, juste avant les boutons
         // fenêtre sur la même ligne (glyphe redessiné,

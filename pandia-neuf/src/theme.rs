@@ -528,13 +528,13 @@ mod tests {
         // Régression vécue chez Redouane 18 déc. : ../assets/panda.png
         // existait en local Muse, jamais poussé, compilation cassée
         // chez lui. Le panda détouré vit dans rust/assets du dépôt.
-        // Onze usages : accueil, audio/musique, inspecteur,
-        // fenêtre À propos, titre du menu contextuel, fenêtre
+        // Dix usages : accueil, audio/musique, inspecteur,
+        // fenêtre À propos, fenêtre
         // historique, barre de titre fine, fenêtre Réglages,
         // fenêtre Journal, bandeau mise à jour, progression
         // de téléchargement réseau — même image.
         assert!(!UI.contains("../assets/panda.png"));
-        assert_eq!(UI.matches("../../rust/assets/panda_transparent.png").count(), 11);
+        assert_eq!(UI.matches("../../rust/assets/panda_transparent.png").count(), 10);
     }
 
     #[test]
@@ -848,14 +848,17 @@ mod tests {
             let zone = &ui[debut..debut + 220.min(ui.len() - debut)];
             assert!(!zone.contains("animate background"), "ligne animée : {ligne}");
         }
-        // Popover menu : hauteur animée au changement de
-        // famille, position publiée par Rust (collé à la
+        // Popover menu : hauteur instantanée au changement
+        // de famille comme les menus natifs, seul le fondu
+        // s'anime ; position publiée par Rust (collé à la
         // barre pour une famille, 68/28 × k dans publish_menu ;
         // au point du clic droit borné pour le contextuel).
         assert!(ui.contains("x: root.menu-x; y: root.menu-y;"));
         assert!(main.contains("chrome.osc_top_y() * k") && main.contains("chrome.menu_bar_h * k"));
         assert!(main.contains("clamp_context_position"));
-        assert!(ui.contains("animate height { duration: root.controls-dur; easing: ease-in-out; }"));
+        let menu_panel = ui.split("component MenuPanel").nth(1).unwrap()
+            .split("component OsdActionButton").next().unwrap();
+        assert!(!menu_panel.contains("animate height"), "hauteur menu animée");
         // Push du contenu d'onglet 300 ms directionnel, coupé
         // avec le réglage ; courbes non écrites chez IINA =
         // défaut système macOS ease-in-ease-out, plus aucun

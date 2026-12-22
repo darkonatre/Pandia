@@ -1489,17 +1489,28 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
     let size = app.window().size();
     let scale = app.window().scale_factor().max(0.1);
     let (win_w, win_h) = (size.width as f32 / scale, size.height as f32 / scale);
-    let panel_w = if win_w < 560.0 {
-        (win_w - 24.0).max(0.0)
-    } else {
-        (340.0 * k).min(((win_w - 28.0) / 2.0).max(120.0))
-    };
+    let panel_w = pandia_neuf::layout::ChromeDensity::menu_panel_w(win_w);
     // Densité chrome (compact OSC/menus) : même modèle pur
     // que les propriétés Slint, aucune constante recopiée.
     let chrome = pandia_neuf::layout::chrome_density(app.get_compact_interface());
     let root_len = view.rows.len();
-    let root_h = chrome.menu_panel_h(root_len, k)
-        .min((win_h - 16.0).max(chrome.menu_panel_h(0, k)));
+    let root_separators = view.rows.iter().filter(|r| r.separator).count();
+    // Préfixe séparateurs avant chaque rangée, gardé avant
+    // le déplacement des lignes vers le modèle Slint :
+    // alignement cascade au pixel, séparateurs fins compris.
+    let mut separators_before = Vec::with_capacity(view.rows.len() + 1);
+    let mut seen = 0usize;
+    for row in &view.rows {
+        separators_before.push(seen);
+        if row.separator { seen += 1; }
+    }
+    separators_before.push(seen);
+    app.set_menu_separator_count(root_separators as i32);
+    app.set_menu_selected_separators_before(view.rows.iter()
+        .take(view.selected.max(0) as usize)
+        .filter(|r| r.separator).count() as i32);
+    let root_h = chrome.menu_panel_h(root_len, root_separators)
+        .min((win_h - 16.0).max(chrome.menu_panel_h(0, 0)));
     // Famille : sous la barre. Contextuel : au point du clic
     // droit, borné dans la fenêtre (context_menu.rs).
     let (root_x, root_y) = match (view.context, view.anchor) {
@@ -1526,6 +1537,11 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
                 app.set_menu_sub_title(title.into());
             }
             let sub_len = rows.len();
+            let sub_separators = rows.iter().filter(|r| r.separator).count();
+            app.set_menu_sub_separator_count(sub_separators as i32);
+            app.set_menu_sub_selected_separators_before(rows.iter()
+                .take(selected.max(0) as usize)
+                .filter(|r| r.separator).count() as i32);
             set_menu_rows(app.get_menu_sub_items(), rows,
                           |rows| app.set_menu_sub_items(rows));
             app.set_menu_sub_selected(selected);
@@ -1534,9 +1550,13 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
             // fenêtre est étroite, bornée dans la fenêtre.
             // Le parent est le panneau publié ci-dessus :
             // barre de menus ou point du clic droit.
-            let panel_h = chrome.menu_panel_h(sub_len, k)
-                .min((win_h - 16.0).max(chrome.menu_panel_h(0, k)));
-            let desired_y = root_y + parent_row as f32 * chrome.menu_row_h * k - scroll_root;
+            let panel_h = chrome.menu_panel_h(sub_len, sub_separators)
+                .min((win_h - 16.0).max(chrome.menu_panel_h(0, 0)));
+            let separators_before_parent = separators_before
+                .get(parent_row).copied().unwrap_or(root_separators);
+            let desired_y = root_y + parent_row as f32 * chrome.menu_row_h
+                - separators_before_parent as f32 * (chrome.menu_row_h - 9.0)
+                - scroll_root;
             let (x, y) = pandia_neuf::menu_nav::cascade_position(
                 win_w, win_h, root_x, panel_w, desired_y,
                 panel_w, panel_h, 8.0);

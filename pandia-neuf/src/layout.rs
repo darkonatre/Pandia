@@ -161,10 +161,6 @@ pub struct ChromeDensity {
     pub menu_row_h: f32,
     /// Fonte d'une ligne de menu.
     pub menu_row_font: f32,
-    /// Hauteur de l'en-tête titre d'un panneau de menu.
-    pub menu_header_h: f32,
-    /// Fonte du titre d'un panneau de menu.
-    pub menu_title_font: f32,
     /// Hauteur de la zone basse musique (cahier §8 : 72
     /// normal ; compact −7 = deltas haut −4 / bas −3, la
     /// rangée progression suit déjà `osc_seek_y`).
@@ -194,10 +190,8 @@ pub fn chrome_density(compact: bool) -> ChromeDensity {
             osc_dock_seek_y: 11.0,
             menu_bar_h: 24.0,
             menu_bar_font: 11.0,
-            menu_row_h: 26.0,
-            menu_row_font: 11.0,
-            menu_header_h: 20.0,
-            menu_title_font: 12.0,
+            menu_row_h: 22.0,
+            menu_row_font: 12.0,
             music_bottom_h: 65.0,
             osd_pill_min_h: 36.0,
             osd_pill_text_factor: 1.2,
@@ -216,10 +210,8 @@ pub fn chrome_density(compact: bool) -> ChromeDensity {
             osc_dock_seek_y: 14.0,
             menu_bar_h: 28.0,
             menu_bar_font: 12.0,
-            menu_row_h: 30.0,
-            menu_row_font: 12.0,
-            menu_header_h: 24.0,
-            menu_title_font: 13.0,
+            menu_row_h: 24.0,
+            menu_row_font: 13.0,
             music_bottom_h: 72.0,
             osd_pill_min_h: 40.0,
             osd_pill_text_factor: 1.2,
@@ -257,11 +249,27 @@ impl ChromeDensity {
         anchor.min((win_w - panel_w - 8.0).max(8.0)).max(8.0)
     }
 
-    /// Hauteur totale d'un panneau de menu : marge haute 8
-    /// + en-tête + espacement 2 + lignes × k + marge basse
-    /// 8. Même formule que `MenuPanel` en Slint.
-    pub fn menu_panel_h(&self, rows: usize, k: f32) -> f32 {
-        16.0 + self.menu_header_h + 2.0 + rows as f32 * self.menu_row_h * sidebar_k(k)
+    /// Hauteur totale d'un panneau de menu natif :
+    /// marges 6 + 6, aucun en-tête répété, lignes en px
+    /// logiques non gonflées par le facteur proportionnel
+    /// de la fenêtre (le zoom Windows s'applique déjà).
+    /// Même formule que `MenuPanel` en Slint. Le paramètre
+    /// Séparateurs en demi-rangée de 9, comme les menus natifs.
+    pub fn menu_panel_h(&self, rows: usize, separators: usize) -> f32 {
+        let separators = separators.min(rows);
+        12.0 + (rows - separators) as f32 * self.menu_row_h
+            + separators as f32 * 9.0
+    }
+
+    /// Largeur d'un panneau de menu : 320 px logiques au
+    /// plus, jamais plus que la fenêtre moins ses marges,
+    /// sans rupture à un seuil (carré musique compris).
+    pub fn menu_panel_w(win_w: f32) -> f32 {
+        if win_w.is_finite() {
+            (win_w - 24.0).clamp(0.0, 320.0)
+        } else {
+            320.0
+        }
     }
 
     /// Y de la rangée progression dans l'OSC flottante :
@@ -1799,9 +1807,17 @@ mod tests {
         assert_eq!(normal.osc_row_y, 14.0);
         assert_eq!(normal.osc_dock_row_y, 7.0);
         assert_eq!(normal.menu_bar_h, 28.0);
-        assert_eq!(normal.menu_row_h, 30.0);
+        assert_eq!(normal.menu_row_h, 24.0);
         assert_eq!(normal.osc_top_y(), 68.0);
-        assert_eq!(normal.menu_panel_h(5, 1.0), 42.0 + 5.0 * 30.0);
+        assert_eq!(normal.menu_panel_h(5, 0), 12.0 + 5.0 * 24.0);
+        assert_eq!(normal.menu_panel_h(7, 2), 12.0 + 5.0 * 24.0 + 18.0);
+        // Largeur continue, aucune rupture de seuil :
+        // carré musique 300, fenêtre étroite, plein écran.
+        assert_eq!(ChromeDensity::menu_panel_w(300.0), 276.0);
+        assert_eq!(ChromeDensity::menu_panel_w(559.0), 320.0);
+        assert_eq!(ChromeDensity::menu_panel_w(560.0), 320.0);
+        assert_eq!(ChromeDensity::menu_panel_w(1920.0), 320.0);
+        assert_eq!(ChromeDensity::menu_panel_w(f32::NAN), 320.0);
         assert_eq!(normal.osc_seek_y(), 46.0);
         assert_eq!(normal.music_bottom_h, 72.0);
         assert_eq!(normal.music_bottom_pad(), 13.0);
@@ -1821,10 +1837,8 @@ mod tests {
         assert!(compact.menu_bar_font < normal.menu_bar_font);
         assert!(compact.menu_row_h < normal.menu_row_h);
         assert!(compact.menu_row_font < normal.menu_row_font);
-        assert!(compact.menu_header_h < normal.menu_header_h);
-        assert!(compact.menu_title_font < normal.menu_title_font);
         assert_eq!(compact.osc_top_y(), 64.0);
-        assert_eq!(compact.menu_panel_h(5, 1.0), 38.0 + 5.0 * 26.0);
+        assert_eq!(compact.menu_panel_h(5, 0), 12.0 + 5.0 * 22.0);
         assert_eq!(compact.osc_seek_y(), 42.0);
         // Zone basse musique et pilule OSD resserrées :
         // −7 (deltas −4/−3), marge basse 13 → 10 inchangée
@@ -1851,9 +1865,7 @@ mod tests {
             assert_eq!(d.osc_row_y + d.osc_row_h + 8.0, d.osc_seek_y(),
                 "écart inter-rangées relevé de 8");
             assert!(d.osc_dock_seek_y + 16.0 <= d.osc_dock_h);
-            // k aberrant assaini, jamais de hauteur inventée.
-            assert_eq!(d.menu_panel_h(0, f32::NAN),
-                18.0 + d.menu_header_h);
+            assert_eq!(d.menu_panel_h(0, 3), 12.0);
         }
     }
 
@@ -1916,9 +1928,9 @@ mod tests {
             // MenuPanel reçoit la densité, lignes et en-tête
             // resserrés, hauteur dérivée jamais recopiée.
             "in property <bool> compact: false;",
-            "property <length> row-h: (root.compact ? 26px : 30px) * root.k;",
-            "height: min(root.panel-max-height, (root.compact ? 38px : 42px) + root.items.length * root.row-h);",
-            "content-height: root.open ? root.items.length * root.row-h : 0px;",
+            "property <length> row-h: root.compact ? 22px : 24px;",
+            "height: min(root.panel-max-height, 12px + (root.items.length - root.separator-count) * root.row-h + root.separator-count * 9px);",
+            "content-height: root.open ? (root.items.length - root.separator-count) * root.row-h + root.separator-count * 9px : 0px;",
             "compact: root.compact-interface;",
             // Barre flottante déplaçable (cahier §2) :
             // fractions, position bornée source unique,
@@ -1984,11 +1996,13 @@ mod tests {
         // modèle pur, plus de 42/30/68 recopiés.
         for requis in [
             "pandia_neuf::layout::chrome_density(app.get_compact_interface())",
-            "chrome.menu_panel_h(root_len, k)",
-            "chrome.menu_panel_h(sub_len, k)",
+            "chrome.menu_panel_h(root_len, root_separators)",
+            "chrome.menu_panel_h(sub_len, sub_separators)",
             "chrome.osc_top_y() * k",
             "chrome.menu_bar_h * k",
-            "parent_row as f32 * chrome.menu_row_h * k",
+            "separators_before_parent as f32 * (chrome.menu_row_h - 9.0)",
+            "app.set_menu_selected_separators_before",
+            "app.set_menu_sub_selected_separators_before",
         ] {
             assert!(main.contains(requis), "câblage chrome absent : {requis}");
         }

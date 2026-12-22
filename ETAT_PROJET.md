@@ -8,6 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — menus natifs compacts 9,1/10, 22 décembre 2026
+
+- Tests écran Redouane : menu Aide 8,8/10 et clic droit 8,4/10, panneaux trop grands, titre répété. Correctif : lignes 24 px logiques (22 compact) non gonflées par k, largeur continue plafonnée 320, aucun en-tête répété, séparateurs fins 9 px comptés Rust/Slint, cascade alignée séparateurs compris et instantanée, hauteur instantanée, code mort retiré.
+- **Note du morceau : 9,1/10** après trois tours d'audit conseil rôles distincts Manus compris, défauts réels corrigés (rupture largeur 560, cascade/défilement séparateurs, glissement cascade). **Ressemblance IINA environ 87 %, distribuable environ 80 %**, inchangés avant revalidation à son écran.
+- Règles Redouane : 1 copier IINA au maximum, 2 signaler instantanément toute perte d'accès D:\dev, 3 dépasser IINA qualité/fluidité/options, IPTV M3U/M3U8 optionnelle.
+- 821 tests verts en local, compilation Windows GNU OK. Preuve PC après push/pull chez lui, preuve écran à refaire. Ancien intact, aucune suppression.
+
 ## Lecteur neuf — accueil et menus ancrés 9,1/10, 22 décembre 2026
 
 - Captures Redouane : tête du panda coupée par la barre de menus à l'accueil, menu Aide resté à gauche. Correctifs : accueil descendu sous la barre (panda entier), chaque menu famille descend directement sous son titre survolé/cliqué, position instantanée façon native, bornes fenêtre étroite/musique.

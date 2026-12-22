@@ -342,19 +342,18 @@ component MenuPanel inherits Rectangle {
     accessible-role: groupbox;
     accessible-label: root.title;
     accessible-enabled: root.open;
-    // Menu contextuel du clic droit : petit panda détouré
-    // devant le titre bleu Pandia, comme l'accueil.
-    in property <bool> show-panda: false;
     // Le menu contextuel naît au point du clic, sans glisser
     // depuis l'ancienne position du panneau.
     in property <bool> animate-position: true;
     in property <int> expanded-index: -1;
-    in property <float> k: 1.0;
-    // Interface compacte (cahier §5) : lignes 30 → 26,
-    // en-tête 24 → 20, fontes −1, mêmes nombres que
-    // layout::chrome_density côté Rust.
+    in property <int> separator-count: 0;
+    in property <int> selected-separators-before: 0;
+    // Menus natifs macOS/IINA, plus fins : lignes
+    // 24 (22 compact), aucun en-tête répété, px logiques
+    // non gonflés par k (zoom Windows déjà appliqué).
+    // Mêmes nombres que layout::chrome_density.
     in property <bool> compact: false;
-    property <length> row-h: (root.compact ? 26px : 30px) * root.k;
+    property <length> row-h: root.compact ? 22px : 24px;
     in property <duration> controls-dur: 200ms;
     in property <length> panel-max-height: 600px;
     callback hovered(int);
@@ -362,8 +361,8 @@ component MenuPanel inherits Rectangle {
     callback scrolled(float);
     callback activity();
 
-    height: min(root.panel-max-height, (root.compact ? 38px : 42px) + root.items.length * root.row-h);
-    border-radius: 12px;
+    height: min(root.panel-max-height, 12px + (root.items.length - root.separator-count) * root.row-h + root.separator-count * 9px);
+    border-radius: 10px;
     background: Palette.menu-a95;
     border-width: 1px;
     border-color: Palette.veil-18;
@@ -371,7 +370,6 @@ component MenuPanel inherits Rectangle {
     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
     animate x { duration: root.animate-position ? root.controls-dur : 0ms; easing: ease-in-out; }
     animate y { duration: root.animate-position ? root.controls-dur : 0ms; easing: ease-in-out; }
-    animate height { duration: root.controls-dur; easing: ease-in-out; }
     // Réouverture ou nouveau contenu (autre famille, autre
     // parent) : défilement remis en haut. Le survol ne
     // republie pas les mêmes lignes côté Rust, donc pas de
@@ -384,7 +382,7 @@ component MenuPanel inherits Rectangle {
     changed selected => {
         if (root.open && root.selected >= 0) {
             let row = root.row-h;
-            let top = root.selected * row;
+            let top = root.selected * row - root.selected-separators-before * (row - 9px);
             if (top < -flick.content-y) {
                 flick.scroll-to({ x: 0px, y: top }, ScrollBehavior.instant);
             } else if (top + row > -flick.content-y + flick.height) {
@@ -404,29 +402,18 @@ component MenuPanel inherits Rectangle {
         changed mouse-y => { root.activity(); }
     }
     VerticalLayout {
-        x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px; spacing: 2px;
-        HorizontalLayout {
-            height: root.compact ? 20px : 24px; spacing: 6px; alignment: start;
-            if root.show-panda: Image {
-                accessible-role: none;
-                source: @image-url("../../rust/assets/panda_transparent.png");
-                width: 22px; height: 22px;
-                image-fit: contain;
-            }
-            Text { accessible-role: none; text: root.title; font-size: root.compact ? 12px : 13px; font-weight: 700; color: Palette.accent; vertical-alignment: center; }
-        }
+        x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 12px; spacing: 0px;
         flick := Flickable {
             accessible-role: list;
-            accessible-label: root.title;
             accessible-item-count: root.items.length;
             accessible-delegate-focus: root.selected;
             vertical-stretch: 1;
             interactive: root.open;
-            content-height: root.open ? root.items.length * root.row-h : 0px;
+            content-height: root.open ? (root.items.length - root.separator-count) * root.row-h + root.separator-count * 9px : 0px;
             changed content-y => { root.scrolled(-self.content-y / 1px); }
             VerticalLayout { alignment: start;
                 for item[i] in root.items: Rectangle {
-                    height: root.row-h; border-radius: 6px;
+                    height: item.separator ? 9px : root.row-h; border-radius: 6px;
                     // Surbrillance de sélection instantanée,
                     // comme les listes natives macOS ; souris
                     // et clavier partagent la même sélection.
@@ -440,9 +427,9 @@ component MenuPanel inherits Rectangle {
                     // texte rendu en rectangle par la police).
                     if !item.separator && item.checked: Path {
                         accessible-role: none;
-                        x: 10px * root.k;
-                        y: (parent.height - 10px * root.k) / 2;
-                        width: 12px * root.k; height: 10px * root.k;
+                        x: 8px;
+                        y: (parent.height - 10px) / 2;
+                        width: 12px; height: 10px;
                         viewbox-width: 12; viewbox-height: 10;
                         stroke: i == root.selected ? Palette.on-accent
                             : item.enabled ? Palette.text : Palette.text-muted;
@@ -452,12 +439,12 @@ component MenuPanel inherits Rectangle {
                     }
                     if !item.separator: Text {
                         accessible-role: none;
-                        x: 30px * root.k;
-                        width: max(0px, parent.width - 30px * root.k
-                            - (item.shortcut != "" ? 104px * root.k : 0px)
-                            - (item.has-submenu ? 26px * root.k : 12px * root.k));
+                        x: 28px;
+                        width: max(0px, parent.width - 28px
+                            - (item.shortcut != "" ? 100px : 0px)
+                            - (item.has-submenu ? 24px : 10px));
                         text: item.label;
-                        font-size: (root.compact ? 11px : 12px) * root.k;
+                        font-size: root.compact ? 12px : 13px;
                         color: i == root.selected ? Palette.on-accent : item.enabled ? Palette.text : Palette.text-muted;
                         vertical-alignment: center; overflow: elide;
                     }
@@ -465,11 +452,11 @@ component MenuPanel inherits Rectangle {
                     // chevron de cascade dessiné.
                     if !item.separator && item.shortcut != "": Text {
                         accessible-role: none;
-                        x: parent.width - (item.has-submenu ? 26px : 12px) * root.k
-                            - 96px * root.k;
-                        width: 96px * root.k;
+                        x: parent.width - (item.has-submenu ? 24px : 10px)
+                            - 92px;
+                        width: 92px;
                         text: item.shortcut;
-                        font-size: (root.compact ? 11px : 12px) * root.k;
+                        font-size: root.compact ? 12px : 13px;
                         color: i == root.selected ? Palette.on-accent
                             : Palette.text-muted;
                         horizontal-alignment: right;
@@ -480,9 +467,9 @@ component MenuPanel inherits Rectangle {
                     // plus aucun rectangle après le libellé.
                     if !item.separator && item.has-submenu: Path {
                         accessible-role: none;
-                        x: parent.width - 20px * root.k;
-                        y: (parent.height - 10px * root.k) / 2;
-                        width: 6px * root.k; height: 10px * root.k;
+                        x: parent.width - 18px;
+                        y: (parent.height - 10px) / 2;
+                        width: 6px; height: 10px;
                         viewbox-width: 6; viewbox-height: 10;
                         stroke: i == root.selected ? Palette.on-accent
                             : item.enabled ? Palette.text-secondary
@@ -1211,8 +1198,7 @@ component SidebarPanel inherits Rectangle {
             accessible-item-count: root.tabs.length;
             height: root.tabs.length > 0 ? root.panel-tab-h : 0px; spacing: root.compact ? 4px : 6px;
             opacity: root.tabs.length > 0 ? 1 : 0;
-            animate height { duration: root.controls-dur; easing: ease-in-out; }
-            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             for tab[i] in root.tabs: Rectangle {
                 horizontal-stretch: 1; height: root.panel-tab-h; border-radius: root.panel-tab-h / 2;
                 background: i == root.tab ? Palette.accent-fill : tab-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
@@ -1243,8 +1229,7 @@ component SidebarPanel inherits Rectangle {
             height: root.history-mode
                 ? (root.compact ? 28px : 32px) : 0px;
             opacity: root.history-mode ? 1 : 0;
-            animate height { duration: root.controls-dur; easing: ease-in-out; }
-            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             border-radius: self.height / 2;
             background: Palette.veil-08;
             border-width: 1px;
@@ -1335,8 +1320,7 @@ component SidebarPanel inherits Rectangle {
             height: root.history-mode
                 ? (root.compact ? 24px : 28px) : 0px;
             opacity: root.history-mode ? 1 : 0;
-            animate height { duration: root.controls-dur; easing: ease-in-out; }
-            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             spacing: 4px;
             Rectangle {
                 horizontal-stretch: 1; height: parent.height;
@@ -1395,7 +1379,6 @@ component SidebarPanel inherits Rectangle {
             vertical-stretch: 1; clip: true;
             panel-flick := Flickable {
             accessible-role: list;
-            accessible-label: root.title;
             accessible-item-count: root.items.length;
             x: root.tab-slide;
             animate x { duration: root.tabs-dur; easing: ease-in-out; }
@@ -2773,8 +2756,7 @@ component SidebarPanel inherits Rectangle {
             visible: root.playlist-mode;
             height: root.playlist-mode ? root.panel-footer-h : 0px; spacing: root.compact ? 4px : 6px;
             opacity: root.playlist-mode ? 1 : 0;
-            animate height { duration: root.controls-dur; easing: ease-in-out; }
-            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             Rectangle { width: 38px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
                 background: root.playlist-loop-mode != 0 ? Palette.accent-fill
                     : loop-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
@@ -2891,8 +2873,7 @@ component SidebarPanel inherits Rectangle {
             visible: root.playlist-mode;
             height: root.playlist-mode ? root.panel-footer2-h : 0px; spacing: root.compact ? 6px : 8px;
             opacity: root.playlist-mode ? 1 : 0;
-            animate height { duration: root.controls-dur; easing: ease-in-out; }
-            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: root.compact ? 7px : 9px;
                 background: root.playlist-shuffled ? Palette.accent-fill
                     : shuffle-touch.has-hover && root.items.length > 2 ? Palette.veil-15 : Palette.veil-08;
@@ -3003,8 +2984,7 @@ component SidebarPanel inherits Rectangle {
             visible: root.history-mode;
             height: root.history-mode ? root.panel-footer2-h : 0px; spacing: root.compact ? 6px : 8px;
             opacity: root.history-mode ? 1 : 0;
-            animate height { duration: root.controls-dur; easing: ease-in-out; }
-            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             Rectangle { width: root.compact ? 74px : 84px; height: root.panel-footer2-h; border-radius: root.compact ? 7px : 9px;
                 background: hist-expand-touch.has-hover && root.history-count > 0 ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
@@ -3083,8 +3063,7 @@ component SidebarPanel inherits Rectangle {
             visible: root.items.length == 0;
             height: root.items.length == 0 ? (root.compact ? 14px : 16px) : 0px;
             opacity: root.items.length == 0 ? 1 : 0;
-            animate height { duration: root.controls-dur; easing: ease-in-out; }
-            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             text: root.history-mode && root.history-query != ""
                 ? (root.lang-en ? "No history matches this search."
                                 : "Aucun historique ne correspond à cette recherche.")
@@ -3641,12 +3620,14 @@ export component App inherits Window {
     in-out property <int> menu-family-index: -1;
     in-out property <string> menu-title: "";
     in-out property <[MenuRow]> menu-items: [];
+    in-out property <int> menu-separator-count: 0;
+    in-out property <int> menu-selected-separators-before: 0;
     in-out property <int> menu-selected: -1;
     // Position du panneau de menu, calculée côté Rust :
     // sous la barre pour une famille, au point du clic droit
     // borné dans la fenêtre pour le menu contextuel
-    // (context_menu.rs). menu-context affiche le panda
-    // détouré dans le titre et aucune famille surlignée.
+    // (context_menu.rs). menu-context : aucune famille
+    // surlignée, aucun en-tête répété dans le panneau.
     in-out property <length> menu-x: 12px;
     in-out property <length> menu-y: 68px;
     in-out property <bool> menu-context: false;
@@ -3668,6 +3649,8 @@ export component App inherits Window {
     in-out property <bool> menu-sub-open: false;
     in-out property <string> menu-sub-title: "";
     in-out property <[MenuRow]> menu-sub-items: [];
+    in-out property <int> menu-sub-separator-count: 0;
+    in-out property <int> menu-sub-selected-separators-before: 0;
     in-out property <int> menu-sub-selected: -1;
     in-out property <length> menu-sub-x: 356px;
     in-out property <length> menu-sub-y: 68px;
@@ -4952,8 +4935,7 @@ export component App inherits Window {
                     ? 92px : 0px;
                 opacity: root.update-banner-wanted && !root.has-media
                     ? 1 : 0;
-                animate height { duration: root.controls-dur; easing: ease-in-out; }
-                animate opacity { duration: root.fade-dur; easing: ease-in-out; }
+                            animate opacity { duration: root.fade-dur; easing: ease-in-out; }
                 version: root.update-banner-version-shown;
         notes: root.update-banner-notes-shown;
                 lang-en: root.lang-en;
@@ -4967,8 +4949,7 @@ export component App inherits Window {
                 visible: root.resume-a11y-shown;
                 height: root.resume-label != "" ? 36px : 0px; border-radius: 8px;
                 opacity: root.resume-label != "" ? 1 : 0;
-                animate height { duration: root.controls-dur; easing: ease-in-out; }
-                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 background: resume-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
                 Text { accessible-role: none; x: 12px; width: parent.width - 24px; text: root.resume-shown;
@@ -5110,8 +5091,7 @@ export component App inherits Window {
                 visible: root.recent-rows.length == 0;
                 height: root.recent-rows.length == 0 ? 16px : 0px;
                 opacity: root.recent-rows.length == 0 ? 1 : 0;
-                animate height { duration: root.controls-dur; easing: ease-in-out; }
-                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 text: root.lang-en ? "Drop movies, a folder or subtitles here." : "Glissez des films, un dossier ou des sous-titres ici.";
                 font-size: 12px; color: Palette.text-secondary; horizontal-alignment: center; vertical-alignment: center;
             }
@@ -5220,8 +5200,7 @@ export component App inherits Window {
                 : root.osc-position == 2 ? parent.height - self.height - 16px
                 : root.osc-float-y - self.height - 10px;
             height: root.music-subtitle == "" ? 26px : 46px;
-            animate height { duration: root.controls-dur; easing: ease-in-out; }
-            border-radius: 10px;
+                    border-radius: 10px;
             background: Palette.surface-a65;
             Text {
                 accessible-role: none;
@@ -6427,8 +6406,7 @@ export component App inherits Window {
         accessible-role: none;
         opacity: root.has-media && root.osc-shown && root.seek-hover-visible && root.seek-hover-time != "" ? 1 : 0;
         animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-        animate height { duration: root.controls-dur; easing: ease-in-out; }
-        width: root.seek-hover-width;
+            width: root.seek-hover-width;
         height: (root.seek-hover-chapter == "" ? 34px : 50px) * root.k
             + (root.seek-hover-thumb-h > 0px ? root.seek-hover-thumb-h + 4px * root.k : 0px);
         x: root.seek-hover-x;
@@ -6488,8 +6466,7 @@ export component App inherits Window {
                 visible: root.seek-hover-chapter != "";
                 height: root.seek-hover-chapter == "" ? 0px : 14px * root.k;
                 opacity: root.seek-hover-chapter == "" ? 0 : 1;
-                animate height { duration: root.controls-dur; easing: ease-in-out; }
-                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 text: root.chapter-shown;
                 font-size: 12px * root.k;
                 color: Palette.text-soft;
@@ -6560,8 +6537,7 @@ export component App inherits Window {
                         ? (root.compact-interface ? 11px : 14px) * root.k
                         : 0px))
             + (root.screenshot-actions-shown ? 42px * root.k : 0px);
-        animate height { duration: root.controls-dur; easing: ease-in-out; }
-        border-radius: 16px * root.k;
+            border-radius: 16px * root.k;
         background: root.glass-osd ? Palette.surface-a78 : Palette.surface;
         border-width: 1px;
         border-color: Palette.veil-35;
@@ -7064,21 +7040,20 @@ export component App inherits Window {
         // Fenêtre étroite (musique 300) : panneau presque
         // pleine largeur, cascade par-dessus ; sinon moitié
         // de fenêtre pour la cascade à côté.
-        width: parent.width < 560px ? parent.width - 24px
-            : min(340px * root.k, max(120px, (parent.width - 28px) / 2));
+        width: max(0px, min(320px, parent.width - 24px));
         panel-max-height: parent.height - self.y - 8px;
         title: root.menu-title;
         items: root.menu-items;
         selected: root.menu-selected;
         open: root.menu-open;
         shown: root.menu-shown;
-        show-panda: root.menu-context;
+        separator-count: root.menu-separator-count;
+        selected-separators-before: root.menu-selected-separators-before;
         expanded-index: root.menu-sub-open ? root.menu-selected : -1;
         // Position instantanée sous le titre, comme les
         // menus natifs macOS : seul le fondu s'anime,
         // aucun glissement latéral entre familles.
         animate-position: false;
-        k: root.k;
         compact: root.compact-interface;
         controls-dur: root.controls-dur;
         hovered(i) => { root.menu-hover(0, i); }
@@ -7088,8 +7063,7 @@ export component App inherits Window {
     }
     MenuPanel {
         x: root.menu-sub-x; y: root.menu-sub-y;
-        width: parent.width < 560px ? parent.width - 24px
-            : min(340px * root.k, max(120px, (parent.width - 28px) / 2));
+        width: max(0px, min(320px, parent.width - 24px));
         panel-max-height: parent.height - self.y - 8px;
         title: root.menu-sub-title;
         items: root.menu-sub-items;
@@ -7097,7 +7071,9 @@ export component App inherits Window {
         open: root.menu-open && root.menu-sub-open;
         shown: root.menu-shown;
         expanded-index: -1;
-        k: root.k;
+        separator-count: root.menu-sub-separator-count;
+        selected-separators-before: root.menu-sub-selected-separators-before;
+        animate-position: false;
         compact: root.compact-interface;
         controls-dur: root.controls-dur;
         hovered(i) => { root.menu-hover(1, i); }

@@ -1959,7 +1959,7 @@ mod tests {
             "callback video-context-menu(float, float);",
             "root.video-context-menu(",
             "menu-context",
-            "show-panda: root.menu-context;",
+            "separator-count: root.menu-separator-count;",
             // Panneau fermé totalement inerte : visible
             // retardé après le fondu + enabled gaté, jamais
             // opacity 0 seule (leçon clics du 18 déc.).
@@ -2764,7 +2764,7 @@ mod tests {
             "root.tool-clicked(\"pin\")",
             "text: root.speed-shown;",
             // Panda détouré et bleu Pandia du panneau menu.
-            "show-panda: root.menu-context;",
+            "separator-count: root.menu-separator-count;",
             "color: Palette.accent;",
         ] {
             assert!(ui.contains(requis),

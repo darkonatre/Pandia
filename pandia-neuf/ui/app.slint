@@ -6313,15 +6313,22 @@ export component App inherits Window {
                     border-radius: parent.border-radius;
                     background: Palette.veil-90;
                 }
-                // Repères chapitres contenus dans la piste :
-                // fins traits couleur surface, ils ne
-                // découpent plus la barre en segments.
+                // Repères chapitres discrets façon IINA :
+                // trait fin centré, translucide au repos
+                // pour ne jamais découper la progression
+                // en segments, plus net au survol quand on
+                // cherche un chapitre. Densité élevée =
+                // repos encore plus discret. Aucun bleu.
                 for frac in root.chapter-fractions: Rectangle {
-                    x: parent.width * frac - 0.75px * root.k;
-                    y: 0;
-                    width: 1.5px * root.k;
-                    height: parent.height;
+                    x: parent.width * frac - 0.5px * root.k;
+                    y: parent.height * 0.2;
+                    width: 1px * root.k;
+                    height: parent.height * 0.6;
+                    border-radius: 0.5px * root.k;
                     background: Palette.surface;
+                    opacity: root.seek-hover-visible ? 0.75
+                        : (root.chapter-fractions.length > 24 ? 0.35 : 0.5);
+                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 }
             }
             Rectangle {

@@ -809,11 +809,14 @@ mod tests {
             // au-dessus de la dockée basse/flottante.
             "opacity: root.has-media && root.osc-shown && root.seek-hover-visible",
             // Progression lisible façon IINA : écoulé quasi
-            // blanc, repères chapitres contenus dans la
-            // piste, épaississement au survol.
+            // blanc, repères chapitres fins centrés et
+            // translucides au repos (jamais segmentée),
+            // épaississement au survol.
             "background: Palette.veil-90;",
             "height: (root.seek-hover-visible ? 5px : 3px) * root.k;",
-            "width: 1.5px * root.k;",
+            "width: 1px * root.k;",
+            "height: parent.height * 0.6;",
+            "root.chapter-fractions.length > 24 ? 0.35 : 0.5",
             "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - root.music-bottom-h - self.height - 10px * root.k",
             ": root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k",
             ": max(8px * root.k, (root.osc-position == 1 ? parent.height - root.osc-dock-h : root.osc-float-y) - self.height - 10px * root.k);",

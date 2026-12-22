@@ -2799,4 +2799,57 @@ mod tests {
         assert!(uninstall.contains("$remaining = @(Get-ChildItem"),
                 "uninstall dossier vide sans bug .Count StrictMode");
     }
+
+    #[test]
+    fn update_ps1_messages_bilingues_exhaustifs() {
+        // Garde langue : tous les messages propres de
+        // update.ps1 passent par L (anglais seulement si
+        // PANDIA_UPDATE_LANG vaut exactement en, francais
+        // d'origine sinon), comptes exacts pour qu'un
+        // nouveau message non traduit casse le test.
+        let update = include_str!("../packaging/update.ps1");
+        assert!(update.contains(
+            "$pandiaEn = ($env:PANDIA_UPDATE_LANG -ceq 'en')"));
+        assert!(update.contains("function L([string]$Fr, [string]$En)"));
+        assert!(update.contains("if ($pandiaEn) { return $En }"));
+        assert!(update.contains("return $Fr"));
+        for cmd in ["throw (L ", "Write-Host (L ", "Write-Warning (L ",
+                    "Write-Step (L ", "Confirm-Action (L ",
+                    "Read-Host (L "] {
+            assert!(update.contains(cmd), "update.ps1 sans {cmd}");
+        }
+        // Aucun message direct non traduit : chaque
+        // throw/Write-* suivi d'une chaine doit etre (L.
+        for ligne in update.lines() {
+            let t = ligne.trim_start();
+            for cmd in ["throw \"", "throw '", "Write-Host \"",
+                        "Write-Host '", "Write-Warning \"",
+                        "Write-Warning '", "Write-Step \"",
+                        "Confirm-Action \"", "Read-Host \""] {
+                assert!(!t.starts_with(cmd),
+                        "message non traduit : {ligne}");
+            }
+        }
+        assert_eq!(update.matches("(L ").count(), 123);
+        // Piege PowerShell : "$Path: ..." est lu comme un
+        // prefixe de lecteur et casse l'analyse du script
+        // entier ; il faut ${Path}: en anglais.
+        for ligne in update.lines() {
+            for var in ["$Path: ", "$Exe: ", "$Dir: ", "$What: ",
+                        "$manifest: ", "$backupDir: "] {
+                assert!(!ligne.contains(var),
+                        "interpolation cassee : {ligne}");
+            }
+        }
+        for attendu in ["Update finished", "Dry run finished",
+                        "Cancelled: nothing was changed.",
+                        "(yes/no)", "Update failed",
+                        "Nothing changed."] {
+            assert!(update.contains(attendu),
+                    "update.ps1 sans {attendu}");
+        }
+        // Le relais pose la variable depuis la langue UI.
+        let main = include_str!("main.rs");
+        assert!(main.contains("\"PANDIA_UPDATE_LANG\""));
+    }
 }

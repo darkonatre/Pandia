@@ -43,6 +43,11 @@
       (fichiers connus verifies un a un). N'arrete aucun
       processus : si PandiaNeuf tourne depuis le dossier
       d'installation, il refuse et demande de le fermer.
+    - Langue des messages : francais par defaut, anglais si
+      la variable PANDIA_UPDATE_LANG vaut exactement en
+      (posee par le relais depuis la langue de l'interface).
+      Message language: French by default, English when
+      PANDIA_UPDATE_LANG is exactly en.
     - Honnete : SHA256SUMS detecte une copie corrompue, ce n'est
       pas une signature. Le canal de telechargement automatique
       n'est pas branche (aucune URL inventee) : ce script applique
@@ -75,6 +80,16 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# Langue des messages : anglais seulement si PANDIA_UPDATE_LANG
+# vaut exactement en (posee par le relais depuis la langue de
+# l'interface), francais d'origine mot pour mot sinon. ASCII
+# volontaire dans les deux langues (PowerShell 5.1).
+$pandiaEn = ($env:PANDIA_UPDATE_LANG -ceq 'en')
+function L([string]$Fr, [string]$En) {
+    if ($pandiaEn) { return $En }
+    return $Fr
+}
 
 $AppName = 'PandiaNeuf'
 $ExeName = 'PandiaNeuf.exe'
@@ -206,7 +221,11 @@ namespace PandiaNeufShell
             if (!string.Equals(readBack, appId, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
-                    "AppUserModelID relu different de celui demande sur " + path);
+                    (Environment.GetEnvironmentVariable(
+                        "PANDIA_UPDATE_LANG") == "en"
+                        ? "AppUserModelID read back differs from the requested one on "
+                        : "AppUserModelID relu different de celui demande sur ")
+                    + path);
             }
         }
 
@@ -320,7 +339,7 @@ function Test-ShortcutAppIdPreflight([string]$TargetExe) {
         [PandiaNeufShell.ShortcutAppId]::Set(
             $shortcut, $AppUserModelId)
     } catch {
-        throw "Preflight raccourcis (COM/AppUserModelID) echoue avant toute modification, operation refusee : $($_.Exception.Message)"
+        throw (L "Preflight raccourcis (COM/AppUserModelID) echoue avant toute modification, operation refusee : $($_.Exception.Message)" "Shortcut preflight (COM/AppUserModelID) failed before any change, operation refused: $($_.Exception.Message)")
     } finally {
         try {
             if ($createdDir -and
@@ -339,7 +358,7 @@ function Test-ShortcutAppIdPreflight([string]$TargetExe) {
                 Remove-Item -LiteralPath $dir -Force -ErrorAction Stop
             }
         } catch {
-            Write-Warning "Preflight : temporaire conserve ($dir) : $($_.Exception.Message)"
+            Write-Warning (L "Preflight : temporaire conserve ($dir) : $($_.Exception.Message)" "Preflight: temporary file kept ($dir): $($_.Exception.Message)")
         }
     }
 }
@@ -355,13 +374,13 @@ function Repair-ShortcutAppUserModelIds([string]$InstallDir) {
             continue
         }
         if (-not (Test-ShortcutBelongsToPandia $shortcut $InstallDir)) {
-            Write-Warning "Raccourci intouche (lien, cible relative/illisible ou etrangere a Pandia installe) : $shortcut"
+            Write-Warning (L "Raccourci intouche (lien, cible relative/illisible ou etrangere a Pandia installe) : $shortcut" "Shortcut untouched (link, relative/unreadable target, or not belonging to installed Pandia): $shortcut")
             continue
         }
         Initialize-ShortcutAppIdHelper
         [PandiaNeufShell.ShortcutAppId]::Set(
             $shortcut, $AppUserModelId)
-        Write-Host "AppUserModelID $AppUserModelId repose et relu : $shortcut"
+        Write-Host (L "AppUserModelID $AppUserModelId repose et relu : $shortcut" "AppUserModelID $AppUserModelId reapplied and read back: $shortcut")
     }
 }
 
@@ -387,7 +406,7 @@ function Test-DestinationWritable([string]$Dir, [string]$Label,
     # avant modification.
     if (-not $AllowMissingDir -and
             -not (Test-Path -LiteralPath $Dir -PathType Container)) {
-        throw "Refus : dossier destination absent pour $Label ($Dir). Rien modifie."
+        throw (L "Refus : dossier destination absent pour $Label ($Dir). Rien modifie." "Refused: destination folder missing for $Label ($Dir). Nothing changed.")
     }
     $probeDir = $Dir
     while ($probeDir -and
@@ -398,7 +417,7 @@ function Test-DestinationWritable([string]$Dir, [string]$Label,
     }
     if (-not $probeDir -or
             -not (Test-Path -LiteralPath $probeDir -PathType Container)) {
-        throw "Refus : dossier destination introuvable pour $Label ($Dir). Rien modifie."
+        throw (L "Refus : dossier destination introuvable pour $Label ($Dir). Rien modifie." "Refused: destination folder not found for $Label ($Dir). Nothing changed.")
     }
     $name = 'PandiaNeuf-probe-' +
         [System.Guid]::NewGuid().ToString('N') + '.tmp'
@@ -424,19 +443,19 @@ function Test-DestinationWritable([string]$Dir, [string]$Label,
             try { Remove-Item -LiteralPath $probe -Force `
                     -ErrorAction Stop } catch { }
         }
-        throw "Refus : destination non inscriptible pour $Label ($probeDir, OneDrive/ACL/acces controle ?) : $($_.Exception.Message) Rien modifie."
+        throw (L "Refus : destination non inscriptible pour $Label ($probeDir, OneDrive/ACL/acces controle ?) : $($_.Exception.Message) Rien modifie." "Refused: destination not writable for $Label ($probeDir, OneDrive/ACL/controlled access?): $($_.Exception.Message) Nothing changed.")
     }
     # Nettoyage exact du seul temporaire cree ci-dessus.
     if ((Split-Path -Parent $probe) -ine $probeDir -or
             (Split-Path -Leaf $probe) -ne $name) {
-        throw "Refus : sonde destination incoherente ($probe). Rien modifie."
+        throw (L "Refus : sonde destination incoherente ($probe). Rien modifie." "Refused: inconsistent destination probe ($probe). Nothing changed.")
     }
     try {
         Remove-Item -LiteralPath $probe -Force -ErrorAction Stop
     } catch {
-        throw "Refus : temporaire de sonde non nettoye ($probe) : $($_.Exception.Message) Rien modifie."
+        throw (L "Refus : temporaire de sonde non nettoye ($probe) : $($_.Exception.Message) Rien modifie." "Refused: probe temporary file not cleaned up ($probe): $($_.Exception.Message) Nothing changed.")
     }
-    Write-Host "Sonde destination OK : $Label ($probeDir, temporaire unique cree et supprime)."
+    Write-Host (L "Sonde destination OK : $Label ($probeDir, temporaire unique cree et supprime)." "Destination probe OK: $Label ($probeDir, unique temporary file created and deleted).")
 }
 
 
@@ -458,7 +477,7 @@ function Test-ShortcutRepairDestinations([string]$InstallDir) {
         if (-not $probedDirs.ContainsKey($shortcutDir)) {
             $probedDirs[$shortcutDir] = $true
             Test-DestinationWritable $shortcutDir `
-                "raccourci $shortcut" $false
+                (L "raccourci $shortcut" "shortcut $shortcut") $false
         }
     }
 }
@@ -467,8 +486,8 @@ if ($WhatIfPreference) { $Apply = $false }
 $DryRun = -not $Apply
 
 function Write-Step([string]$Message) {
-    if ($DryRun) { Write-Host "[DRY-RUN] $Message" }
-    else { Write-Host "[APPLY]   $Message" }
+    if ($DryRun) { Write-Host (L "[DRY-RUN] $Message" "[DRY-RUN] $Message") }
+    else { Write-Host (L "[APPLY]   $Message" "[APPLY]   $Message") }
 }
 
 function Assert-InsideDir([string]$Path, [string]$Dir) {
@@ -476,7 +495,7 @@ function Assert-InsideDir([string]$Path, [string]$Dir) {
     $prefix = [System.IO.Path]::GetFullPath($Dir).TrimEnd('\') + '\'
     if (-not $full.StartsWith($prefix,
             [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "Refus : '$full' est hors du dossier PandiaNeuf '$Dir'."
+        throw (L "Refus : '$full' est hors du dossier PandiaNeuf '$Dir'." "Refused: '$full' is outside the PandiaNeuf folder '$Dir'.")
     }
     return $full
 }
@@ -486,15 +505,15 @@ function Assert-NotReparsePoint([string]$Path) {
         $item = Get-Item -LiteralPath $Path -Force
         if ($item.Attributes -band
                 [System.IO.FileAttributes]::ReparsePoint) {
-            throw "Refus : '$Path' est un lien (reparse point)."
+            throw (L "Refus : '$Path' est un lien (reparse point)." "Refused: '$Path' is a link (reparse point).")
         }
     }
 }
 
 function Confirm-Action([string]$Question) {
     if ($Yes) { return $true }
-    $answer = Read-Host "$Question (oui/non)"
-    return ($answer -match '^(o|oui|y|yes)$')
+    $answer = Read-Host (L "$Question (oui/non)" "$Question (yes/no)")
+    return ($answer.Trim() -match '^(o|oui|y|yes)$')
 }
 
 function Get-Sha256([string]$Path) {
@@ -502,17 +521,17 @@ function Get-Sha256([string]$Path) {
         return (Get-FileHash -LiteralPath $Path -Algorithm SHA256 `
             -ErrorAction Stop).Hash.ToLowerInvariant()
     } catch {
-        throw "Empreinte illisible pour $Path : $($_.Exception.Message)"
+        throw (L "Empreinte illisible pour $Path : $($_.Exception.Message)" "Unreadable fingerprint for ${Path}: $($_.Exception.Message)")
     }
 }
 
 # Compare deux versions semver : -1, 0 ou 1. Preversion < release.
 function Compare-Version([string]$A, [string]$B) {
     $pattern = '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$'
-    if ($A -notmatch $pattern) { throw "Version invalide : $A" }
+    if ($A -notmatch $pattern) { throw (L "Version invalide : $A" "Invalid version: $A") }
     $aCore = @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
     $aPre = $Matches[4]
-    if ($B -notmatch $pattern) { throw "Version invalide : $B" }
+    if ($B -notmatch $pattern) { throw (L "Version invalide : $B" "Invalid version: $B") }
     $bCore = @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
     $bPre = $Matches[4]
     for ($i = 0; $i -lt 3; $i++) {
@@ -556,10 +575,10 @@ function Assert-ExeVersionMatches([string]$Exe, [string]$ExpectedVersion) {
     $core = ($ExpectedVersion -split '-')[0]
     $fileVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Exe).FileVersion
     if (-not $fileVersion -or $fileVersion -notmatch '^(\d+\.\d+\.\d+)') {
-        throw "Version embarquee illisible dans $Exe : paquet refuse, rien modifie."
+        throw (L "Version embarquee illisible dans $Exe : paquet refuse, rien modifie." "Unreadable embedded version in ${Exe}: package refused, nothing changed.")
     }
     if ($Matches[1] -ne $core) {
-        throw "Version du paquet ($ExpectedVersion) differente de la version embarquee dans l'executable ($fileVersion) : paquet refuse, rien modifie."
+        throw (L "Version du paquet ($ExpectedVersion) differente de la version embarquee dans l'executable ($fileVersion) : paquet refuse, rien modifie." "Package version ($ExpectedVersion) differs from the version embedded in the executable ($fileVersion): package refused, nothing changed.")
     }
 }
 
@@ -569,7 +588,7 @@ function Get-ExpectedUninstallCommands([string]$Dir) {
     $powershell = Join-Path $env:SystemRoot `
         'System32\WindowsPowerShell\v1.0\powershell.exe'
     if (-not (Test-Path -LiteralPath $powershell -PathType Leaf)) {
-        throw "powershell.exe systeme introuvable : $powershell"
+        throw (L "powershell.exe systeme introuvable : $powershell" "System powershell.exe not found: $powershell")
     }
     $script = Join-Path $Dir 'uninstall.ps1'
     $command = '"' + $powershell +
@@ -582,7 +601,7 @@ function Get-RegistryString($Item, [string]$Name) {
     if ($Item.GetValueNames() -notcontains $Name) { return $null }
     if ($Item.GetValueKind($Name) -ne
             [Microsoft.Win32.RegistryValueKind]::String) {
-        throw "Refus : valeur registre $Name de type inattendu dans l'entree Applications installees PandiaNeuf. Rien modifie."
+        throw (L "Refus : valeur registre $Name de type inattendu dans l'entree Applications installees PandiaNeuf. Rien modifie." "Refused: registry value $Name has an unexpected type in the PandiaNeuf Installed Apps entry. Nothing changed.")
     }
     return [string]$Item.GetValue($Name)
 }
@@ -595,14 +614,14 @@ function Assert-UninstallEntryOwnership([string]$Dir) {
     if (-not (Test-Path $UninstallKey)) { return }
     $item = Get-Item $UninstallKey
     if (@($item.GetSubKeyNames()).Count -gt 0) {
-        throw "Refus : l'entree Applications installees PandiaNeuf contient des sous-cles inconnues. Rien modifie."
+        throw (L "Refus : l'entree Applications installees PandiaNeuf contient des sous-cles inconnues. Rien modifie." "Refused: the PandiaNeuf Installed Apps entry contains unknown subkeys. Nothing changed.")
     }
     # Restauration complete garantie seulement pour les types
     # connus et sans valeur par defaut : sinon refus avant
     # toute ecriture, jamais une restauration partielle.
     foreach ($valueName in $item.GetValueNames()) {
         if ($valueName -eq '') {
-            throw "Refus : valeur par defaut presente dans l'entree PandiaNeuf. Rien modifie."
+            throw (L "Refus : valeur par defaut presente dans l'entree PandiaNeuf. Rien modifie." "Refused: default value present in the PandiaNeuf entry. Nothing changed.")
         }
         if ($item.GetValueKind($valueName) -notin @(
                 [Microsoft.Win32.RegistryValueKind]::String,
@@ -611,7 +630,7 @@ function Assert-UninstallEntryOwnership([string]$Dir) {
                 [Microsoft.Win32.RegistryValueKind]::DWord,
                 [Microsoft.Win32.RegistryValueKind]::MultiString,
                 [Microsoft.Win32.RegistryValueKind]::QWord)) {
-            throw "Refus : type registre non restaurable pour $valueName. Rien modifie."
+            throw (L "Refus : type registre non restaurable pour $valueName. Rien modifie." "Refused: registry type cannot be restored for $valueName. Nothing changed.")
         }
     }
     if (@($item.GetValueNames()).Count -eq 0) { return }
@@ -619,12 +638,12 @@ function Assert-UninstallEntryOwnership([string]$Dir) {
             'UninstallString', 'QuietUninstallString')) {
         $requiredValue = Get-RegistryString $item $required
         if ([string]::IsNullOrWhiteSpace($requiredValue)) {
-            throw "Refus : entree Applications installees PandiaNeuf partielle ($required absent ou vide). Rien modifie."
+            throw (L "Refus : entree Applications installees PandiaNeuf partielle ($required absent ou vide). Rien modifie." "Refused: partial PandiaNeuf Installed Apps entry ($required missing or empty). Nothing changed.")
         }
     }
     $displayName = Get-RegistryString $item 'DisplayName'
     if ($displayName -notin @($AppName, 'Pandia')) {
-        throw "Refus : l'entree Applications installees PandiaNeuf affiche '$displayName'. Rien modifie."
+        throw (L "Refus : l'entree Applications installees PandiaNeuf affiche '$displayName'. Rien modifie." "Refused: the PandiaNeuf Installed Apps entry shows '$displayName'. Nothing changed.")
     }
     $location = Get-RegistryString $item 'InstallLocation'
     if ($true) {
@@ -632,17 +651,17 @@ function Assert-UninstallEntryOwnership([string]$Dir) {
             [System.IO.Path]::GetFullPath($location).TrimEnd('\')
         } else { '' }
         if ($normalized -ine $Dir.TrimEnd('\')) {
-            throw "Refus : l'entree Applications installees PandiaNeuf vise '$location', pas '$Dir'. Rien modifie."
+            throw (L "Refus : l'entree Applications installees PandiaNeuf vise '$location', pas '$Dir'. Rien modifie." "Refused: the PandiaNeuf Installed Apps entry points to '$location', not '$Dir'. Nothing changed.")
         }
     }
     $expected = Get-ExpectedUninstallCommands $Dir
     $command = Get-RegistryString $item 'UninstallString'
     if ($command -ine $expected[0]) {
-        throw "Refus : l'entree Applications installees PandiaNeuf ne contient pas exactement notre commande de desinstallation. Rien modifie."
+        throw (L "Refus : l'entree Applications installees PandiaNeuf ne contient pas exactement notre commande de desinstallation. Rien modifie." "Refused: the PandiaNeuf Installed Apps entry does not contain exactly our uninstall command. Nothing changed.")
     }
     $quiet = Get-RegistryString $item 'QuietUninstallString'
     if ($quiet -ine $expected[1]) {
-        throw "Refus : QuietUninstallString de l'entree PandiaNeuf inattendu. Rien modifie."
+        throw (L "Refus : QuietUninstallString de l'entree PandiaNeuf inattendu. Rien modifie." "Refused: unexpected QuietUninstallString in the PandiaNeuf entry. Nothing changed.")
     }
 }
 
@@ -685,7 +704,7 @@ function Restore-UninstallEntrySnapshot($Snapshot) {
             ([Microsoft.Win32.RegistryValueKind]::DWord) { 'DWord' }
             ([Microsoft.Win32.RegistryValueKind]::MultiString) { 'MultiString' }
             ([Microsoft.Win32.RegistryValueKind]::QWord) { 'QWord' }
-            default { throw "Type registre non restaurable : $($entry.Kind)" }
+            default { throw (L "Type registre non restaurable : $($entry.Kind)" "Registry type cannot be restored: $($entry.Kind)") }
         }
         New-ItemProperty -Path $UninstallKey -Name $entry.Name `
             -Value $entry.Value -PropertyType $type -Force `
@@ -697,18 +716,18 @@ function Write-UninstallEntry([string]$Dir, [string]$Version,
         [string]$IconLocation, [string[]]$KnownFiles) {
     $uninstallScript = Join-Path $Dir 'uninstall.ps1'
     if (-not (Test-Path -LiteralPath $uninstallScript -PathType Leaf)) {
-        throw "uninstall.ps1 absent de $Dir : entree Applications installees impossible, operation refusee."
+        throw (L "uninstall.ps1 absent de $Dir : entree Applications installees impossible, operation refusee." "uninstall.ps1 missing from ${Dir}: Installed Apps entry cannot be created, operation refused.")
     }
     Assert-UninstallEntryOwnership $Dir
     $versionParts = $Version.Split('-')[0].Split('.')
     if ($versionParts.Count -ne 3) {
-        throw "Version invalide pour Applications installees : $Version"
+        throw (L "Version invalide pour Applications installees : $Version" "Invalid version for Installed Apps: $Version")
     }
     foreach ($part in $versionParts) {
         $parsed = [int64]0
         if (-not [int64]::TryParse($part, [ref]$parsed) -or
                 $parsed -gt [int]::MaxValue) {
-            throw "Version invalide pour Applications installees : $Version"
+            throw (L "Version invalide pour Applications installees : $Version" "Invalid version for Installed Apps: $Version")
         }
     }
     $snapshot = Get-UninstallEntrySnapshot
@@ -788,11 +807,11 @@ function Write-UninstallEntry([string]$Dir, [string]$Version,
         try {
             Restore-UninstallEntrySnapshot $snapshot
         } catch {
-            throw "Entree Applications installees echouee ($failure) ET restauration registre echouee ($($_.Exception.Message))."
+            throw (L "Entree Applications installees echouee ($failure) ET restauration registre echouee ($($_.Exception.Message))." "Installed Apps entry failed ($failure) AND registry restore failed ($($_.Exception.Message)).")
         }
-        throw "Entree Applications installees echouee, registre restaure : $failure"
+        throw (L "Entree Applications installees echouee, registre restaure : $failure" "Installed Apps entry failed, registry restored: $failure")
     }
-    Write-Host "Entree Applications installees synchronisee : $Version, $sizeKb Ko."
+    Write-Host (L "Entree Applications installees synchronisee : $Version, $sizeKb Ko." "Installed Apps entry synchronized: $Version, $sizeKb KB.")
 }
 
 function Sync-InstalledAppEntry([string]$Dir, [string]$Version) {
@@ -807,7 +826,7 @@ function Remove-InstalledAppEntryIfOurs([string]$Dir) {
     if (-not (Test-Path $UninstallKey)) { return }
     Assert-UninstallEntryOwnership $Dir
     Remove-Item -Path $UninstallKey -Recurse -Force -ErrorAction Stop
-    Write-Warning 'Entree Applications installees retiree : la version restauree ne contient pas uninstall.ps1.'
+    Write-Warning (L 'Entree Applications installees retiree : la version restauree ne contient pas uninstall.ps1.' "Installed Apps entry removed: the restored version does not contain uninstall.ps1.")
 }
 
 # --- Cle Applications (Jump List sans associations forcees) --
@@ -836,7 +855,7 @@ function Assert-ApplicationsSubKeys($Item, [string[]]$Allowed,
         [string]$What) {
     foreach ($name in @($Item.GetSubKeyNames())) {
         if ($name -notin $Allowed) {
-            throw "Refus : sous-cle inconnue '$name' dans $What (cle Applications PandiaNeuf.exe etrangere ou partielle). Rien modifie."
+            throw (L "Refus : sous-cle inconnue '$name' dans $What (cle Applications PandiaNeuf.exe etrangere ou partielle). Rien modifie." "Refused: unknown subkey '$name' in $What (foreign or partial Applications PandiaNeuf.exe key). Nothing changed.")
         }
     }
 }
@@ -845,10 +864,10 @@ function Assert-ApplicationsValueNames($Item, [string[]]$Allowed,
         [string]$What) {
     foreach ($name in @($Item.GetValueNames())) {
         if ($name -ieq 'NoOpenWith') {
-            throw "Refus : NoOpenWith present dans $What : il bloquerait la Jump List, cle laissee intacte. Rien modifie."
+            throw (L "Refus : NoOpenWith present dans $What : il bloquerait la Jump List, cle laissee intacte. Rien modifie." "Refused: NoOpenWith present in ${What}: it would block the Jump List, key left intact. Nothing changed.")
         }
         if ($name -notin $Allowed) {
-            throw "Refus : valeur inconnue '$name' dans $What (cle Applications PandiaNeuf.exe etrangere ou partielle). Rien modifie."
+            throw (L "Refus : valeur inconnue '$name' dans $What (cle Applications PandiaNeuf.exe etrangere ou partielle). Rien modifie." "Refused: unknown value '$name' in $What (foreign or partial Applications PandiaNeuf.exe key). Nothing changed.")
         }
     }
 }
@@ -858,10 +877,10 @@ function Assert-ApplicationsValue($Item, [string]$Name,
     if (@($Item.GetValueNames()) -notcontains $Name) { return }
     if ($Item.GetValueKind($Name) -ne
             [Microsoft.Win32.RegistryValueKind]::String) {
-        throw "Refus : valeur $Name de type inattendu dans $What. Rien modifie."
+        throw (L "Refus : valeur $Name de type inattendu dans $What. Rien modifie." "Refused: value $Name has an unexpected type in $What. Nothing changed.")
     }
     if ([string]$Item.GetValue($Name) -notin $AllowedValues) {
-        throw "Refus : valeur $Name inattendue dans $What (cle Applications PandiaNeuf.exe etrangere). Rien modifie."
+        throw (L "Refus : valeur $Name inattendue dans $What (cle Applications PandiaNeuf.exe etrangere). Rien modifie." "Refused: unexpected value $Name in $What (foreign Applications PandiaNeuf.exe key). Nothing changed.")
     }
 }
 
@@ -915,7 +934,7 @@ function Assert-ApplicationsKeyOwnership([string]$Dir,
         Assert-ApplicationsSubKeys $types @() 'SupportedTypes'
         foreach ($name in @($types.GetValueNames())) {
             if ($name -notin $AssociationExts) {
-                throw "Refus : type inconnu '$name' dans SupportedTypes (cle Applications PandiaNeuf.exe etrangere). Rien modifie."
+                throw (L "Refus : type inconnu '$name' dans SupportedTypes (cle Applications PandiaNeuf.exe etrangere). Rien modifie." "Refused: unknown type '$name' in SupportedTypes (foreign Applications PandiaNeuf.exe key). Nothing changed.")
             }
             Assert-ApplicationsValue $types $name @('') `
                 'SupportedTypes'
@@ -923,7 +942,7 @@ function Assert-ApplicationsKeyOwnership([string]$Dir,
         $count = @($types.GetValueNames()).Count
         if ($count -gt 0 -and $count -ne $AssociationExts.Count -and
                 -not $WithSupportedTypes) {
-            throw "Refus : SupportedTypes partiel ($count types) sans -RegisterAssociations : relancer install.ps1 avec -RegisterAssociations pour le completer, ou retirer la cle a la main. Rien modifie."
+            throw (L "Refus : SupportedTypes partiel ($count types) sans -RegisterAssociations : relancer install.ps1 avec -RegisterAssociations pour le completer, ou retirer la cle a la main. Rien modifie." "Refused: partial SupportedTypes ($count types) without -RegisterAssociations: run install.ps1 again with -RegisterAssociations to complete it, or remove the key manually. Nothing changed.")
         }
     }
 }
@@ -974,7 +993,7 @@ function Restore-RegistryTreeSnapshot([string]$Path, $Snapshot) {
         if ($entry.Name -eq '') {
             if ($entry.Kind -ne
                     [Microsoft.Win32.RegistryValueKind]::String) {
-                throw "Valeur par defaut non restaurable dans $Path : $($entry.Kind)"
+                throw (L "Valeur par defaut non restaurable dans $Path : $($entry.Kind)" "Default value cannot be restored in ${Path}: $($entry.Kind)")
             }
             Set-Item -Path $Path -Value $entry.Value `
                 -ErrorAction Stop
@@ -986,7 +1005,7 @@ function Restore-RegistryTreeSnapshot([string]$Path, $Snapshot) {
                 ([Microsoft.Win32.RegistryValueKind]::DWord) { 'DWord' }
                 ([Microsoft.Win32.RegistryValueKind]::MultiString) { 'MultiString' }
                 ([Microsoft.Win32.RegistryValueKind]::QWord) { 'QWord' }
-                default { throw "Type registre non restaurable : $($entry.Kind)" }
+                default { throw (L "Type registre non restaurable : $($entry.Kind)" "Registry type cannot be restored: $($entry.Kind)") }
             }
             New-ItemProperty -Path $Path -Name $entry.Name `
                 -Value $entry.Value -PropertyType $type -Force `
@@ -1045,39 +1064,39 @@ function Write-ApplicationsRegistration([string]$Dir,
         if ([string]$root.GetValue('FriendlyAppName') -cne 'Pandia' -or
                 [string](Get-Item "$ApplicationsKey\DefaultIcon").GetValue('') -ine $iconValue -or
                 [string](Get-Item "$ApplicationsKey\shell\open\command").GetValue('') -ine $commandValue) {
-            throw 'Relecture de la cle Applications differente de l''ecriture.'
+            throw (L 'Relecture de la cle Applications differente de l''ecriture.' "Applications key read back differently from what was written.")
         }
         if ($WithSupportedTypes) {
             $types = Get-Item "$ApplicationsKey\SupportedTypes"
             if (@($types.GetValueNames()).Count -ne
                     $AssociationExts.Count) {
-                throw 'SupportedTypes relu incomplet.'
+                throw (L 'SupportedTypes relu incomplet.' "SupportedTypes read back incomplete.")
             }
         } elseif (-not $snapshot.Children.ContainsKey(
                 'SupportedTypes') -and
                 (Test-Path "$ApplicationsKey\SupportedTypes")) {
-            throw 'SupportedTypes cree sans associations demandees.'
+            throw (L 'SupportedTypes cree sans associations demandees.' "SupportedTypes created without requested associations.")
         }
     } catch {
         $failure = $_.Exception.Message
         try {
             Restore-RegistryTreeSnapshot $ApplicationsKey $snapshot
         } catch {
-            throw "Cle Applications echouee ($failure) ET restauration registre echouee ($($_.Exception.Message))."
+            throw (L "Cle Applications echouee ($failure) ET restauration registre echouee ($($_.Exception.Message))." "Applications key failed ($failure) AND registry restore failed ($($_.Exception.Message)).")
         }
-        throw "Cle Applications echouee, registre restaure : $failure"
+        throw (L "Cle Applications echouee, registre restaure : $failure" "Applications key failed, registry restored: $failure")
     }
     if ($WithSupportedTypes) {
-        Write-Host 'Cle Applications synchronisee avec SupportedTypes complet (associations demandees, aucun defaut force).'
+        Write-Host (L 'Cle Applications synchronisee avec SupportedTypes complet (associations demandees, aucun defaut force).' "Applications key synchronized with complete SupportedTypes (associations requested, no forced default).")
     } elseif ($snapshot.Children.ContainsKey('SupportedTypes')) {
         $priorTypes = @($snapshot.Children['SupportedTypes'].Values).Count
         if ($priorTypes -eq 0) {
-            Write-Host 'Cle Applications synchronisee, SupportedTypes vide preexistant conserve tel quel (aucun type ajoute ni retire, aucun NoOpenWith, aucun defaut force).'
+            Write-Host (L 'Cle Applications synchronisee, SupportedTypes vide preexistant conserve tel quel (aucun type ajoute ni retire, aucun NoOpenWith, aucun defaut force).' "Applications key synchronized, pre-existing empty SupportedTypes kept as is (no type added or removed, no NoOpenWith, no forced default).")
         } else {
-            Write-Host "Cle Applications synchronisee, SupportedTypes complet preexistant conserve tel quel ($priorTypes types, aucun ajoute ni retire, aucun NoOpenWith, aucun defaut force)."
+            Write-Host (L "Cle Applications synchronisee, SupportedTypes complet preexistant conserve tel quel ($priorTypes types, aucun ajoute ni retire, aucun NoOpenWith, aucun defaut force)." "Applications key synchronized, pre-existing complete SupportedTypes kept as is ($priorTypes types, none added or removed, no NoOpenWith, no forced default).")
         }
     } else {
-        Write-Host 'Cle Applications synchronisee sans SupportedTypes ni NoOpenWith (aucun SupportedTypes preexistant : Jump List par enregistrement automatique Microsoft, aucun defaut force).'
+        Write-Host (L 'Cle Applications synchronisee sans SupportedTypes ni NoOpenWith (aucun SupportedTypes preexistant : Jump List par enregistrement automatique Microsoft, aucun defaut force).' "Applications key synchronized without SupportedTypes or NoOpenWith (no pre-existing SupportedTypes: Jump List via Microsoft automatic registration, no forced default).")
     }
 }
 
@@ -1100,14 +1119,14 @@ function Sync-ApplicationsRegistration([string]$Dir) {
 function Read-ManifestVersion([string]$InstallDir) {
     $manifest = Join-Path $InstallDir 'install-manifest.txt'
     if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
-        throw "Manifeste absent ($manifest) : installation introuvable, rien modifie."
+        throw (L "Manifeste absent ($manifest) : installation introuvable, rien modifie." "Manifest missing ($manifest): installation not found, nothing changed.")
     }
     foreach ($line in Get-Content -LiteralPath $manifest) {
         if ($line -match '^version=(.+)$') {
             return $Matches[1].Trim()
         }
     }
-    throw "Version absente du manifeste $manifest : rien modifie."
+    throw (L "Version absente du manifeste $manifest : rien modifie." "Version missing from manifest ${manifest}: nothing changed.")
 }
 
 function Write-Manifest([string]$InstallDir, [string]$Version,
@@ -1127,7 +1146,7 @@ function Write-Manifest([string]$InstallDir, [string]$Version,
 function Test-Backup([string]$BackupDir, [string]$InstallDir) {
     $backupInfo = Join-Path $BackupDir 'BACKUP.txt'
     if (-not (Test-Path -LiteralPath $backupInfo -PathType Leaf)) {
-        throw "Sauvegarde invalide : BACKUP.txt absent de $BackupDir. Rien restaure."
+        throw (L "Sauvegarde invalide : BACKUP.txt absent de $BackupDir. Rien restaure." "Invalid backup: BACKUP.txt missing from $BackupDir. Nothing restored.")
     }
     Assert-NotReparsePoint $backupInfo
     $version = ''
@@ -1141,7 +1160,7 @@ function Test-Backup([string]$BackupDir, [string]$InstallDir) {
     }
     if (-not $version -or
             $version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
-        throw "Sauvegarde illisible : version invalide dans $backupInfo. Rien restaure."
+        throw (L "Sauvegarde illisible : version invalide dans $backupInfo. Rien restaure." "Unreadable backup: invalid version in $backupInfo. Nothing restored.")
     }
     # Pre-verification complete AVANT la moindre copie : une
     # sauvegarde corrompue ne laisse jamais une installation a
@@ -1155,17 +1174,17 @@ function Test-Backup([string]$BackupDir, [string]$InstallDir) {
         }
         Assert-NotReparsePoint $source
         if (-not $hashes.ContainsKey($name)) {
-            throw "Sauvegarde invalide : empreinte de $name absente de BACKUP.txt. Rien restaure."
+            throw (L "Sauvegarde invalide : empreinte de $name absente de BACKUP.txt. Rien restaure." "Invalid backup: fingerprint of $name missing from BACKUP.txt. Nothing restored.")
         }
         if ((Get-Sha256 $source) -ne $hashes[$name]) {
-            throw "Sauvegarde corrompue : $name ne correspond pas a BACKUP.txt. Rien restaure."
+            throw (L "Sauvegarde corrompue : $name ne correspond pas a BACKUP.txt. Rien restaure." "Corrupted backup: $name does not match BACKUP.txt. Nothing restored.")
         }
         Assert-NotReparsePoint (Join-Path $InstallDir $name)
         $toRestore += $name
     }
     if ($toRestore -notcontains $ExeName -or
             $toRestore -notcontains 'libmpv-2.dll') {
-        throw "Sauvegarde incomplete : executable ou libmpv-2.dll absent de $BackupDir. Rien restaure."
+        throw (L "Sauvegarde incomplete : executable ou libmpv-2.dll absent de $BackupDir. Rien restaure." "Incomplete backup: executable or libmpv-2.dll missing from $BackupDir. Nothing restored.")
     }
     Assert-NotReparsePoint (Join-Path $InstallDir 'install-manifest.txt')
     return @{ Version = $version; Hashes = $hashes; Files = $toRestore }
@@ -1182,7 +1201,7 @@ function Restore-Backup([string]$BackupDir, [string]$InstallDir) {
         Copy-Item -LiteralPath (Join-Path $BackupDir $name) `
             -Destination $dest -Force
         if ((Get-Sha256 $dest) -ne $hashes[$name]) {
-            throw "Restauration verifiee echouee : $name."
+            throw (L "Restauration verifiee echouee : $name." "Restore verification failed: $name.")
         }
         $restored += $name
     }
@@ -1199,12 +1218,12 @@ function Restore-Backup([string]$BackupDir, [string]$InstallDir) {
 # --- Cibles exactes, rien d'autre ------------------------------------
 
 if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
-    throw 'LOCALAPPDATA introuvable.'
+    throw (L 'LOCALAPPDATA introuvable.' "LOCALAPPDATA not found.")
 }
 $expected = Join-Path $env:LOCALAPPDATA 'Programs\PandiaNeuf'
 $InstallDir = [System.IO.Path]::GetFullPath($expected)
 if (-not (Test-Path -LiteralPath $InstallDir -PathType Container)) {
-    throw "PandiaNeuf non installe ($InstallDir absent) : lancer install.ps1 d'abord. Rien modifie."
+    throw (L "PandiaNeuf non installe ($InstallDir absent) : lancer install.ps1 d'abord. Rien modifie." "PandiaNeuf not installed ($InstallDir missing): run install.ps1 first. Nothing changed.")
 }
 Assert-NotReparsePoint $InstallDir
 Assert-UninstallEntryOwnership $InstallDir
@@ -1216,14 +1235,14 @@ if ($PSCommandPath) {
     $installPrefix = $InstallDir.TrimEnd('\') + '\'
     if ($scriptFull.StartsWith($installPrefix,
             [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "Refus : lancer update.ps1 depuis le paquet, pas depuis le dossier d'installation (il se remplacerait lui-meme). Rien modifie."
+        throw (L "Refus : lancer update.ps1 depuis le paquet, pas depuis le dossier d'installation (il se remplacerait lui-meme). Rien modifie." "Refused: run update.ps1 from the package, not from the installation folder (it would replace itself). Nothing changed.")
     }
 }
 $installedVersion = ''
 try { $installedVersion = Read-ManifestVersion $InstallDir }
 catch {
     if (-not $Rollback) { throw }
-    Write-Warning "Manifeste illisible ($($_.Exception.Message)) : rollback tente quand meme."
+    Write-Warning (L "Manifeste illisible ($($_.Exception.Message)) : rollback tente quand meme." "Unreadable manifest ($($_.Exception.Message)): rollback attempted anyway.")
 }
 
 $running = Get-Process -Name 'PandiaNeuf', 'pandia-neuf' `
@@ -1235,9 +1254,9 @@ $running = Get-Process -Name 'PandiaNeuf', 'pandia-neuf' `
     }
 if ($running) {
     if ($Apply) {
-        throw 'PandiaNeuf tourne depuis le dossier d''installation : fermez-le puis relancez. Aucun processus arrete par ce script.'
+        throw (L 'PandiaNeuf tourne depuis le dossier d''installation : fermez-le puis relancez. Aucun processus arrete par ce script.' "PandiaNeuf is running from the installation folder: close it, then run again. No process is stopped by this script.")
     }
-    Write-Warning 'PandiaNeuf tourne depuis le dossier vise : a fermer avant un -Apply.'
+    Write-Warning (L 'PandiaNeuf tourne depuis le dossier vise : a fermer avant un -Apply.' "PandiaNeuf is running from the target folder: close it before an -Apply.")
 }
 
 # --- Rollback manuel ---------------------------------------------------
@@ -1248,7 +1267,7 @@ if ($Rollback) {
             (Test-Path -LiteralPath (Join-Path $_.FullName 'BACKUP.txt') -PathType Leaf) } |
         Sort-Object LastWriteTime -Descending)
     if ($backups.Count -eq 0) {
-        throw 'Aucune sauvegarde valide .update-backup-* (BACKUP.txt requis) : rollback impossible, rien modifie.'
+        throw (L 'Aucune sauvegarde valide .update-backup-* (BACKUP.txt requis) : rollback impossible, rien modifie.' "No valid .update-backup-* backup (BACKUP.txt required): rollback impossible, nothing changed.")
     }
     $backupDir = $null
     foreach ($candidate in $backups) {
@@ -1258,23 +1277,23 @@ if ($Rollback) {
             $backupDir = $candidate.FullName
             break
         } catch {
-            Write-Warning "Sauvegarde ignoree ($($candidate.FullName)) : $($_.Exception.Message)"
+            Write-Warning (L "Sauvegarde ignoree ($($candidate.FullName)) : $($_.Exception.Message)" "Backup skipped ($($candidate.FullName)): $($_.Exception.Message)")
         }
     }
     if (-not $backupDir) {
-        throw 'Aucune sauvegarde valide : rollback impossible, rien modifie.'
+        throw (L 'Aucune sauvegarde valide : rollback impossible, rien modifie.' "No valid backup: rollback impossible, nothing changed.")
     }
-    Write-Host "Rollback $AppName (version installee $installedVersion)"
-    Write-Step "Restaurer la sauvegarde $backupDir (conservee apres restauration)"
-    Write-Step "Synchroniser l'entree Applications installees sur la version restauree"
-    Write-Step "Reposer l'AppUserModelID $AppUserModelId sur les raccourcis Bureau/Menu existants appartenant a Pandia (cible verifiee, jamais recrees ; sonde d'ecriture bornee des dossiers raccourcis et preflight COM avant modification si un raccourci est a reparer)"
-    Write-Step "Synchroniser la cle Applications $ApplicationsKey (chemin/icone, sans ajouter de SupportedTypes ni NoOpenWith, aucun defaut force, SupportedTypes vide/complet preexistant conserve tel quel ; cle etrangere/partielle refusee avant modification)"
+    Write-Host (L "Rollback $AppName (version installee $installedVersion)" "Rollback $AppName (installed version $installedVersion)")
+    Write-Step (L "Restaurer la sauvegarde $backupDir (conservee apres restauration)" "Restore backup $backupDir (kept after restore)")
+    Write-Step (L "Synchroniser l'entree Applications installees sur la version restauree" "Synchronize the Installed Apps entry to the restored version")
+    Write-Step (L "Reposer l'AppUserModelID $AppUserModelId sur les raccourcis Bureau/Menu existants appartenant a Pandia (cible verifiee, jamais recrees ; sonde d'ecriture bornee des dossiers raccourcis et preflight COM avant modification si un raccourci est a reparer)" "Reapply AppUserModelID $AppUserModelId again on existing Desktop/Start shortcuts belonging to Pandia (verified target, never recreated; bounded write probe of shortcut folders and COM preflight before any change if a shortcut needs repair)")
+    Write-Step (L "Synchroniser la cle Applications $ApplicationsKey (chemin/icone, sans ajouter de SupportedTypes ni NoOpenWith, aucun defaut force, SupportedTypes vide/complet preexistant conserve tel quel ; cle etrangere/partielle refusee avant modification)" "Synchronize the Applications key $ApplicationsKey (path/icon, without adding SupportedTypes or NoOpenWith, no forced default, pre-existing empty/complete SupportedTypes kept as is; foreign/partial key refused before any change)")
     if ($DryRun) {
-        Write-Host 'Dry-run termine : rien n''a ete modifie. Relancer avec -Apply -Rollback.'
+        Write-Host (L 'Dry-run termine : rien n''a ete modifie. Relancer avec -Apply -Rollback.' "Dry run finished: nothing was changed. Run again with -Apply -Rollback.")
         return
     }
-    if (-not (Confirm-Action "Restaurer la sauvegarde $backupDir ?")) {
-        Write-Host 'Annule : rien n''a ete modifie.'
+    if (-not (Confirm-Action (L "Restaurer la sauvegarde $backupDir ?" "Restore backup $backupDir?"))) {
+        Write-Host (L 'Annule : rien n''a ete modifie.' "Cancelled: nothing was changed.")
         return
     }
     if (Test-AnyShortcutToRepair $InstallDir) {
@@ -1283,11 +1302,11 @@ if ($Rollback) {
     }
     $restoredVersion = Restore-Backup $backupDir $InstallDir
     Repair-ShortcutAppUserModelIds $InstallDir
-    Write-Host "Rollback termine : version $restoredVersion restauree."
+    Write-Host (L "Rollback termine : version $restoredVersion restauree." "Rollback finished: version $restoredVersion restored.")
     if ($Relaunch) {
         Start-Process -FilePath (Join-Path $InstallDir $ExeName) `
             -WorkingDirectory $InstallDir
-        Write-Host 'PandiaNeuf relance.'
+        Write-Host (L 'PandiaNeuf relance.' "PandiaNeuf relaunched.")
     }
     return
 }
@@ -1301,17 +1320,17 @@ $versionPath = Join-Path $SourceDir 'VERSION.txt'
 $sumsPath = Join-Path $SourceDir 'SHA256SUMS.txt'
 foreach ($required in @($versionPath, $sumsPath)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
-        throw "Paquet incomplet : $required absent (paquet package.ps1 attendu). Rien modifie."
+        throw (L "Paquet incomplet : $required absent (paquet package.ps1 attendu). Rien modifie." "Incomplete package: $required missing (package.ps1 package expected). Nothing changed.")
     }
     Assert-NotReparsePoint $required
 }
 $versionRaw = Get-Content -LiteralPath $versionPath -TotalCount 1
 if (-not $versionRaw) {
-    throw 'VERSION.txt vide : paquet illisible. Rien modifie.'
+    throw (L 'VERSION.txt vide : paquet illisible. Rien modifie.' "Empty VERSION.txt: unreadable package. Nothing changed.")
 }
 $versionLine = $versionRaw.Trim()
 if ($versionLine -notmatch '^PandiaNeuf (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
-    throw "VERSION.txt illisible : '$versionLine'. Rien modifie."
+    throw (L "VERSION.txt illisible : '$versionLine'. Rien modifie." "Unreadable VERSION.txt: '$versionLine'. Nothing changed.")
 }
 $newVersion = $Matches[1]
 # Version de verite unique : l'exe du paquet doit porter la
@@ -1322,7 +1341,7 @@ if (Test-Path -LiteralPath $packageExe -PathType Leaf) {
     Assert-ExeVersionMatches $packageExe $newVersion
 }
 if ((Compare-Version $newVersion $installedVersion) -le 0) {
-    throw "Refus : paquet $newVersion pas plus recent que l'installe $installedVersion (aucun downgrade silencieux). Rien modifie."
+    throw (L "Refus : paquet $newVersion pas plus recent que l'installe $installedVersion (aucun downgrade silencieux). Rien modifie." "Refused: package $newVersion is not newer than installed $installedVersion (no silent downgrade). Nothing changed.")
 }
 
 $expectedHashes = @{}
@@ -1330,36 +1349,36 @@ foreach ($rawLine in Get-Content -LiteralPath $sumsPath) {
     $line = $rawLine.Trim()
     if ($line -eq '') { continue }
     if ($line -notmatch '^([0-9a-fA-F]{64})  ([A-Za-z0-9._-]+)$') {
-        throw "SHA256SUMS.txt malforme, ligne refusee : $line"
+        throw (L "SHA256SUMS.txt malforme, ligne refusee : $line" "Malformed SHA256SUMS.txt, line refused: $line")
     }
     $name = $Matches[2]
     if ($PackageNames -notcontains $name) {
-        throw "SHA256SUMS.txt : nom hors liste blanche refuse : $name"
+        throw (L "SHA256SUMS.txt : nom hors liste blanche refuse : $name" "SHA256SUMS.txt: name outside the allowlist refused: $name")
     }
     if ($expectedHashes.ContainsKey($name)) {
-        throw "SHA256SUMS.txt : doublon refuse : $name"
+        throw (L "SHA256SUMS.txt : doublon refuse : $name" "SHA256SUMS.txt: duplicate refused: $name")
     }
     $expectedHashes[$name] = $Matches[1].ToLowerInvariant()
 }
 foreach ($present in @($CopyNames + 'panda.ico.b64.txt' + 'NOTES-VERSION.txt')) {
     if ((Test-Path -LiteralPath (Join-Path $SourceDir $present) -PathType Leaf) -and
             -not $expectedHashes.ContainsKey($present)) {
-        throw "Integrite refusee : $present present dans le paquet mais absent de SHA256SUMS.txt. Rien modifie."
+        throw (L "Integrite refusee : $present present dans le paquet mais absent de SHA256SUMS.txt. Rien modifie." "Integrity refused: $present is present in the package but missing from SHA256SUMS.txt. Nothing changed.")
     }
 }
 foreach ($required in @($ExeName, 'libmpv-2.dll', 'uninstall.ps1', 'update.ps1', 'VERSION.txt')) {
     if (-not $expectedHashes.ContainsKey($required)) {
-        throw "SHA256SUMS.txt incomplet : $required doit y figurer. Rien modifie."
+        throw (L "SHA256SUMS.txt incomplet : $required doit y figurer. Rien modifie." "Incomplete SHA256SUMS.txt: $required must be listed. Nothing changed.")
     }
 }
 foreach ($name in $expectedHashes.Keys) {
     $target = Join-Path $SourceDir $name
     if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
-        throw "Paquet incomplet : $name liste mais absent. Rien modifie."
+        throw (L "Paquet incomplet : $name liste mais absent. Rien modifie." "Incomplete package: $name listed but missing. Nothing changed.")
     }
     Assert-NotReparsePoint $target
     if ((Get-Sha256 $target) -ne $expectedHashes[$name]) {
-        throw "Integrite refusee : $name ne correspond pas a SHA256SUMS.txt (copie corrompue ou modifiee). Rien modifie."
+        throw (L "Integrite refusee : $name ne correspond pas a SHA256SUMS.txt (copie corrompue ou modifiee). Rien modifie." "Integrity refused: $name does not match SHA256SUMS.txt (corrupted or modified copy). Nothing changed.")
     }
 }
 
@@ -1370,10 +1389,10 @@ if (Test-Path -LiteralPath $portableMarker -PathType Leaf) {
     Assert-NotReparsePoint $portableMarker
     $markerLine = Get-Content -LiteralPath $portableMarker -TotalCount 1
     if (-not $markerLine -or $markerLine.Trim() -ine 'Pandia portable') {
-        throw 'portable.txt invalide : premiere ligne Pandia portable attendue. Rien modifie.'
+        throw (L 'portable.txt invalide : premiere ligne Pandia portable attendue. Rien modifie.' "Invalid portable.txt: first line Pandia portable expected. Nothing changed.")
     }
     if (-not $expectedHashes.ContainsKey('portable.txt')) {
-        throw 'Integrite refusee : portable.txt present dans le paquet mais absent de SHA256SUMS.txt. Rien modifie.'
+        throw (L 'Integrite refusee : portable.txt present dans le paquet mais absent de SHA256SUMS.txt. Rien modifie.' "Integrity refused: portable.txt is present in the package but missing from SHA256SUMS.txt. Nothing changed.")
     }
 }
 
@@ -1388,7 +1407,7 @@ function Get-FreeDir([string]$Base) {
             return $candidate
         }
     }
-    throw "Refus : trop de dossiers $Base-* conserves. Rien modifie."
+    throw (L "Refus : trop de dossiers $Base-* conserves. Rien modifie." "Refused: too many kept $Base-* folders. Nothing changed.")
 }
 $backupDir = Get-FreeDir (Join-Path $InstallDir ".update-backup-$installedVersion")
 $stagingDir = Get-FreeDir (Join-Path $InstallDir ".update-staging-$newVersion")
@@ -1397,21 +1416,21 @@ Assert-NotReparsePoint (Join-Path $InstallDir 'install-manifest.txt')
 foreach ($name in @($CopyNames + 'panda.ico')) {
     Assert-NotReparsePoint (Join-Path $InstallDir $name)
 }
-Write-Host "Mise a jour $AppName $installedVersion -> $newVersion"
-Write-Host "  Paquet : $SourceDir (integrite SHA256 verifiee, pas une signature)"
-Write-Step "Sauvegarder l'installe dans $backupDir"
-Write-Step "Copier le paquet en staging $stagingDir et reverifier les empreintes"
-Write-Step "Remplacer les fichiers connus dans $InstallDir, verifier, mettre a jour le manifeste"
-Write-Step "Synchroniser l'entree Applications installees sur $newVersion (version, taille, icone, desinstallation)"
-Write-Step "Reposer l'AppUserModelID $AppUserModelId sur les raccourcis Bureau/Menu existants appartenant a Pandia (cible verifiee, jamais recrees ; sonde d'ecriture bornee des dossiers raccourcis et preflight COM avant modification si un raccourci est a reparer)"
-Write-Step "Synchroniser la cle Applications $ApplicationsKey (chemin/icone, sans ajouter de SupportedTypes ni NoOpenWith, aucun defaut force, SupportedTypes vide/complet preexistant conserve tel quel ; cle etrangere/partielle refusee avant modification)"
-Write-Host '  Tout echec apres la sauvegarde declenche un rollback automatique.'
+Write-Host (L "Mise a jour $AppName $installedVersion -> $newVersion" "Updating $AppName $installedVersion -> $newVersion")
+Write-Host (L "  Paquet : $SourceDir (integrite SHA256 verifiee, pas une signature)" "  Package: $SourceDir (SHA256 integrity verified, not a signature)")
+Write-Step (L "Sauvegarder l'installe dans $backupDir" "Back up the installed version to $backupDir")
+Write-Step (L "Copier le paquet en staging $stagingDir et reverifier les empreintes" "Copy the package to staging $stagingDir and re-verify fingerprints")
+Write-Step (L "Remplacer les fichiers connus dans $InstallDir, verifier, mettre a jour le manifeste" "Replace the known files in $InstallDir, verify, update the manifest")
+Write-Step (L "Synchroniser l'entree Applications installees sur $newVersion (version, taille, icone, desinstallation)" "Synchronize the Installed Apps entry to $newVersion (version, size, icon, uninstall)")
+Write-Step (L "Reposer l'AppUserModelID $AppUserModelId sur les raccourcis Bureau/Menu existants appartenant a Pandia (cible verifiee, jamais recrees ; sonde d'ecriture bornee des dossiers raccourcis et preflight COM avant modification si un raccourci est a reparer)" "Reapply AppUserModelID $AppUserModelId again on existing Desktop/Start shortcuts belonging to Pandia (verified target, never recreated; bounded write probe of shortcut folders and COM preflight before any change if a shortcut needs repair)")
+Write-Step (L "Synchroniser la cle Applications $ApplicationsKey (chemin/icone, sans ajouter de SupportedTypes ni NoOpenWith, aucun defaut force, SupportedTypes vide/complet preexistant conserve tel quel ; cle etrangere/partielle refusee avant modification)" "Synchronize the Applications key $ApplicationsKey (path/icon, without adding SupportedTypes or NoOpenWith, no forced default, pre-existing empty/complete SupportedTypes kept as is; foreign/partial key refused before any change)")
+Write-Host (L '  Tout echec apres la sauvegarde declenche un rollback automatique.' "  Any failure after the backup triggers an automatic rollback.")
 if ($DryRun) {
-    Write-Host 'Dry-run termine : rien n''a ete modifie. Relancer avec -Apply.'
+    Write-Host (L 'Dry-run termine : rien n''a ete modifie. Relancer avec -Apply.' "Dry run finished: nothing was changed. Run again with -Apply.")
     return
 }
-if (-not (Confirm-Action "Mettre a jour $AppName $installedVersion -> $newVersion ?")) {
-    Write-Host 'Annule : rien n''a ete modifie.'
+if (-not (Confirm-Action (L "Mettre a jour $AppName $installedVersion -> $newVersion ?" "Update $AppName $installedVersion -> $newVersion?"))) {
+    Write-Host (L 'Annule : rien n''a ete modifie.' "Cancelled: nothing was changed.")
     return
 }
 
@@ -1443,13 +1462,13 @@ try {
     }
     foreach ($required in @($ExeName, 'libmpv-2.dll')) {
         if (-not (Test-Path -LiteralPath (Join-Path $backupDir $required))) {
-            throw "Sauvegarde incomplete : $required introuvable dans l'installation. Mise a jour refusee avant remplacement."
+            throw (L "Sauvegarde incomplete : $required introuvable dans l'installation. Mise a jour refusee avant remplacement." "Incomplete backup: $required not found in the installation. Update refused before replacement.")
         }
     }
     Set-Content -LiteralPath (Join-Path $backupDir 'BACKUP.txt') `
         -Value $backupLines -Encoding ASCII
     $backupDone = $true
-    Write-Host "Sauvegarde faite : $backupDir"
+    Write-Host (L "Sauvegarde faite : $backupDir" "Backup done: $backupDir")
 
     New-Item -ItemType Directory -Path $stagingDir | Out-Null
     Assert-NotReparsePoint $stagingDir
@@ -1457,7 +1476,7 @@ try {
         $source = Join-Path $SourceDir $name
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
             if ($name -in @($ExeName, 'libmpv-2.dll')) {
-                throw "Paquet incomplet : $name absent."
+                throw (L "Paquet incomplet : $name absent." "Incomplete package: $name missing.")
             }
             continue
         }
@@ -1466,7 +1485,7 @@ try {
         if ($expectedHashes.ContainsKey($name) -and
                 (Get-Sha256 (Join-Path $stagingDir $name)) -ne
                     $expectedHashes[$name]) {
-            throw "Staging corrompu : $name ne correspond plus a SHA256SUMS.txt."
+            throw (L "Staging corrompu : $name ne correspond plus a SHA256SUMS.txt." "Corrupted staging: $name no longer matches SHA256SUMS.txt.")
         }
     }
     # Icone panda : decodee depuis le paquet si presente.
@@ -1479,7 +1498,7 @@ try {
         if ($iconBytes.Length -le 6 -or $iconBytes[0] -ne 0 -or
                 $iconBytes[1] -ne 0 -or $iconBytes[2] -ne 1 -or
                 $iconBytes[3] -ne 0) {
-            throw 'panda.ico.b64.txt ne decode pas en ICO valide.'
+            throw (L 'panda.ico.b64.txt ne decode pas en ICO valide.' "panda.ico.b64.txt does not decode to a valid ICO.")
         }
         [System.IO.File]::WriteAllBytes(
             (Join-Path $stagingDir 'panda.ico'), $iconBytes)
@@ -1499,7 +1518,7 @@ try {
         if ($expectedHashes.ContainsKey($name) -and
                 (Get-Sha256 (Join-Path $InstallDir $name)) -ne
                     $expectedHashes[$name]) {
-            throw "Verification installee echouee : $name."
+            throw (L "Verification installee echouee : $name." "Installed verification failed: $name.")
         }
     }
     if (Test-Path -LiteralPath (Join-Path $InstallDir 'panda.png')) {
@@ -1530,7 +1549,7 @@ try {
             Remove-Item -LiteralPath $stagingDir -Force
         }
     } catch {
-        Write-Warning "Staging conserve ($stagingDir) : $($_.Exception.Message)"
+        Write-Warning (L "Staging conserve ($stagingDir) : $($_.Exception.Message)" "Staging kept ($stagingDir): $($_.Exception.Message)")
     }
 } catch {
     $failure = $_.Exception.Message
@@ -1550,23 +1569,25 @@ try {
             }
         }
     } catch {
-        Write-Warning "Staging conserve ($stagingDir) : $($_.Exception.Message)"
+        Write-Warning (L "Staging conserve ($stagingDir) : $($_.Exception.Message)" "Staging kept ($stagingDir): $($_.Exception.Message)")
     }
     if ($backupDone) {
+        $rollbackDone = $false
         try {
             $restored = Restore-Backup $backupDir $InstallDir
-            throw "Mise a jour echouee ($failure) Rollback automatique fait : version $restored restauree, sauvegarde conservee dans $backupDir."
+            $rollbackDone = $true
+            throw (L "Mise a jour echouee ($failure). Rollback automatique fait : version $restored restauree, sauvegarde conservee dans $backupDir." "Update failed ($failure). Automatic rollback done: version $restored restored, backup kept in $backupDir.")
         } catch {
-            if ($_.Exception.Message -like 'Mise a jour echouee*') { throw }
-            throw "Mise a jour echouee ($failure) ET rollback echoue ($($_.Exception.Message)) Sauvegarde conservee dans $backupDir : restaurer avec -Apply -Rollback."
+            if ($rollbackDone) { throw }
+            throw (L "Mise a jour echouee ($failure) ET rollback echoue ($($_.Exception.Message)). Sauvegarde conservee dans $backupDir : restaurer avec -Apply -Rollback." "Update failed ($failure) AND rollback failed ($($_.Exception.Message)). Backup kept in ${backupDir}: restore with -Apply -Rollback.")
         }
     }
-    throw
+    throw (L "Mise a jour echouee avant sauvegarde : $failure" "Update failed before backup: $failure")
 }
 
-Write-Host "Mise a jour terminee : $AppName $newVersion (sauvegarde $installedVersion dans $backupDir)."
+Write-Host (L "Mise a jour terminee : $AppName $newVersion (sauvegarde $installedVersion dans $backupDir)." "Update finished: $AppName $newVersion (backup of $installedVersion in $backupDir).")
 if ($Relaunch) {
     Start-Process -FilePath (Join-Path $InstallDir $ExeName) `
         -WorkingDirectory $InstallDir
-    Write-Host 'PandiaNeuf relance.'
+    Write-Host (L 'PandiaNeuf relance.' "PandiaNeuf relaunched.")
 }

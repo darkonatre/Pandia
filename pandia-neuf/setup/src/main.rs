@@ -377,6 +377,7 @@ fn run_script(
         .arg("-File")
         .arg(&script_path)
         .args(&plan.arguments)
+        .env("PANDIA_UPDATE_LANG", "fr")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());

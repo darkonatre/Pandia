@@ -1281,7 +1281,7 @@ pub fn smooth_percent(current: f32, target: f32, dt_ms: u64) -> f32 {
     (current + (target - current) * factor.clamp(0.0, 1.0)).min(target)
 }
 
-/// Écran de progression décrit en données : fond bleu Pandia,
+/// Écran de progression décrit en données : fond accent monochrome,
 /// panda détouré centré, barre blanche + pourcentage, texte
 /// court en français. L'appelant le dessine (Slint), ce
 /// module ne fait que le décrire.

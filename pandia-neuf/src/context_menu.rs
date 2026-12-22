@@ -21,7 +21,7 @@ use crate::menus::{find_item, Menu, MenuContext, MenuItem};
 /// familles Pandia, Fichier, Lecture…).
 pub const CONTEXT_MENU_ID: &str = "contexte";
 
-/// Titre affiché en tête du panneau (bleu Pandia côté
+/// Titre affiché en tête du panneau (accent monochrome côté
 /// interface, panda détouré à côté).
 pub const CONTEXT_MENU_TITLE: &str = "Pandia";
 
@@ -2763,7 +2763,7 @@ mod tests {
             // Épingle et vitesse gardées dans la barre.
             "root.tool-clicked(\"pin\")",
             "text: root.speed-shown;",
-            // Panda détouré et bleu Pandia du panneau menu.
+            // Panda détouré et accent monochrome du panneau menu.
             "separator-count: root.menu-separator-count;",
             "color: Palette.accent;",
         ] {

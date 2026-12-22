@@ -884,7 +884,7 @@ mod tests {
     #[test]
     fn app_slint_sidebar_redimensionnable_au_glisser() {
         // Prise 12 px bord gauche, curseur ew-resize, filet
-        // bleu Pandia, delta en coordonnées fenêtre, glisser
+        // accent monochrome, delta en coordonnées fenêtre, glisser
         // sans retard d'animation, double-clic reset.
         let ui = UI.replace("\r\n", "\n");
         for requis in [

@@ -2540,7 +2540,7 @@ mod tests {
             assert!(ui.contains(requis), "garde outils OSC absente : {requis}");
         }
         // Engrenage des réglages rapides : contour net
-        // au repos, silhouette pleine bleue Pandia
+        // au repos, silhouette pleine monochrome
         // panneau ouvert, huit dents trapézoïdales
         // profondes aux coins arrondis, vrai trou
         // central en remplissage pair-impair ; ni
@@ -2569,7 +2569,7 @@ mod tests {
         // avec l'engrenage, mêmes emplacements relevés,
         // playlist en panneau listé, haut-parleur et
         // plein écran/retour aux extrémités rondes,
-        // états actifs bleus Pandia et fond pressé plus
+        // états actifs monochromes et fond pressé plus
         // marqué. Aucun ancien tracé anguleux ne revient,
         // aucune zone ni libellé Narrator ne change.
         for requis in [

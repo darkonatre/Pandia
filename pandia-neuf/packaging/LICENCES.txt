@@ -11,8 +11,7 @@ Pandia lui-même
 Aucune licence n'a encore été choisie pour le code de Pandia.
 Tant qu'elle ne l'est pas, le logiciel n'est pas redistribuable.
 Le design s'inspire d'IINA 1.5.2 (réimplémentation indépendante :
-aucun code ni asset Apple/IINA repris, glyphes redessinés, seuls
-la couleur bleue Pandia et le panda détouré sont gardés).
+aucun code ni asset Apple/IINA repris, glyphes redessinés, coloris IINA monochromes, aucun bleu, seul le panda détouré est gardé).
 
 Composants directs (vérifiés dans le code et Cargo.lock)
 ---------------------------------------------------------

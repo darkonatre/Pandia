@@ -8164,7 +8164,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )>>> = Rc::new(RefCell::new(None));
     // Focus clavier de la confirmation corbeille (état pur
     // trash.rs) : Annuler à chaque ouverture, basculé par
-    // Tab/Maj+Tab/flèches, affiché par l'anneau bleu.
+    // Tab/Maj+Tab/flèches, affiché par l'anneau monochrome.
     let delete_confirm: Rc<std::cell::Cell<pandia_neuf::trash::DeleteConfirm>> =
         Rc::new(std::cell::Cell::new(
             pandia_neuf::trash::DeleteConfirm::new(),
@@ -12799,9 +12799,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         0 => vec![
                             panel_row(
                                 if lang_en {
-                                    format!("Theme: {theme_value} (Pandia blue)")
+                                    format!("Theme: {theme_value} (IINA monochrome, no blue)")
                                 } else {
-                                    format!("Thème : {theme_value} (bleu Pandia)")
+                                    format!("Thème : {theme_value} (monochrome IINA, aucun bleu)")
                                 },
                                 if lang_en { "Theme" } else { "Thème" }.into(),
                                 if lang_en {
@@ -19025,7 +19025,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Clavier de la confirmation (logique pure trash.rs) :
     // l'interface nomme la touche, ici on applique l'état
-    // et on republie le focus pour l'anneau bleu. Rendu :
+    // et on republie le focus pour l'anneau monochrome. Rendu :
     // 0 rester ouvert, 1 annuler, 2 confirmer — la fermeture
     // et les callbacks annulé/confirmé restent côté
     // interface, comme pour le clic (inchangé).
@@ -23357,7 +23357,7 @@ mod tests {
         // Pandia > À propos et Aide > Points forts : même
         // fenêtre séparée non modale façon IINA, plus la
         // carte qui bloquait film, menus, dépôt et collage.
-        // Panda détouré, bleu Pandia, version réelle,
+        // Panda détouré, accent monochrome, version réelle,
         // sélecteur de section, contenu défilant au clavier,
         // Fermer toujours visible, Échap/Ctrl+W ferment.
         let ui = include_str!("../ui/app.slint")

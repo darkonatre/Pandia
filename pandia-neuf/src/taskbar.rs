@@ -9,7 +9,7 @@
 //! `lecture.fichier_suivant`, via la décision pure des
 //! touches média `media_keys::decision`) — aucune
 //! action nouvelle, aucun asset Apple/IINA, glyphes
-//! redessinés en bleu Pandia.
+//! redessinés en accent monochrome.
 //!
 //! Mécanisme : `ITaskbarList3` en COM FFI directe
 //! (`ThumbBarAddButtons`/`ThumbBarUpdateButtons`,
@@ -53,7 +53,7 @@
 //!
 //! Limites honnêtes : la couleur de progression est
 //! celle de Windows (vert/jaune), non teintable en
-//! bleu Pandia ; les drapeaux d'absence de la playlist
+//! accent monochrome ; les drapeaux d'absence de la playlist
 //! sont ceux connus de l'interface (un fichier disparu
 //! depuis l'import sans revérification laisse le
 //! bouton actif, le clic saute alors l'absent et le
@@ -147,7 +147,7 @@ pub struct Snapshot {
     pub position_s: f64,
     pub duration_s: f64,
     pub lang_en: bool,
-    /// Couleur du glyphe, RGB `0xrrggbb` : bleu Pandia
+    /// Couleur du glyphe, RGB `0xrrggbb` : accent monochrome
     /// en temps normal, couleur texte système en
     /// contraste élevé Windows (choisie par
     /// l'utilisateur, jamais devinée).

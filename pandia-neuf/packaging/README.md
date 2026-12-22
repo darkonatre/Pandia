@@ -148,7 +148,7 @@ contre `SHA256SUMS.txt` **avant toute extraction** ; corrompu =
 refus propre, rien modifié. La version de la souche doit être
 exactement celle de la charge utile, préversion comprise
 (`0.1.0-beta.1` ne porte pas `0.1.0`). Écran panda sur bandeau
-bleu Pandia, icône panda aussi dans la barre de titre et la
+monochrome IINA, icône panda aussi dans la barre de titre et la
 barre des tâches, navigation clavier complète (Tab, Entrée,
 Échap, focus initial et rendu après chaque étape), échelle DPI
 par moniteur, couleurs système en contraste élevé Windows,

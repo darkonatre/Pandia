@@ -8,12 +8,13 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
-## Lecteur neuf — aucun bleu, Liquid Glass monochrome partout, 22 décembre 2026
+## Lecteur neuf — aucun bleu, Liquid Glass zones flottantes, Réglages sobres, 9,1/10, 22 décembre 2026
 
-- Décision Redouane après retests écran : bleu supprimé complètement partout, coloris IINA monochromes, Liquid Glass maximum partout sans lourdeur. Palette neutre anthracite `#1c1c1e` / blanc cassé `#f2f2f2`, accent monochrome (clair : anthracite, sombre : blanc cassé), surfaces et textes secondaires neutralisés, barre des tâches et installateur alignés, ancien Pandia intact.
-- Matériau verre partagé Slint : fond `#1c1c1eb8`, bordure `#ffffff24`, reflet spéculaire haut, ombre courte existante, OSC/menus/sidebars/OSD/miniature, aucune copie de trame, aucun shader, fallback opaque existant par les interrupteurs verre et contraste élevé système.
-- Fidélité Liquid Glass estimée honnête : environ 80–85 % du macOS sous Windows sans réfraction ni flou d'arrière-plan ; coût ajouté limité à quelques rectangles 1 px, VRAM supplémentaire quasi nulle, mesure écran à refaire chez Redouane.
-- 839 tests verts en local. Preuve PC et écran après push/pull chez lui.
+- Décision Redouane après retests écran : bleu supprimé complètement partout, coloris IINA monochromes, Liquid Glass maximum sans lourdeur là où ça flotte au-dessus du film, Réglages sobres et lisibles. Palette neutre anthracite `#1c1c1e` / blanc cassé `#f2f2f2`, accent monochrome (clair : anthracite, sombre : blanc cassé), surfaces et textes secondaires neutralisés, barre des tâches et installateur alignés, textes À propos/diagnostic/packaging corrigés, ancien Pandia intact.
+- Matériau verre partagé Slint : fond `#1c1c1eb8`, bordure `#ffffff24`, reflets spéculaires haut et bas 1 px, ombre courte existante, OSC/menus/sidebars/OSD/miniature ; Réglages opaques sobres ; aucune copie de trame, aucun shader, fallback opaque par les interrupteurs verre et contraste élevé système.
+- Audit conseil rôles distincts, Manus compris : Manus visuel 8/10 sur brief seul (lisibilité dépendante de la vidéo, bordure discrète), Groq accessibilité sur hypothèses fausses vérifiées écartées (focus, coches, contraste élevé système et états existent), Gemini saturé rôle performance transféré. Défaut réel corrigé : reflet bas prévu mais inutilisé, ajouté aux surfaces flottantes. **Note arbitrée du morceau : 9,1/10** ; empêchent le 10 : pas de réfraction ni flou d'arrière-plan macOS, preuve à son écran à refaire. **Ressemblance IINA environ 87 %, distribuable environ 80 %**, inchangés avant revalidation écran.
+- Fidélité Liquid Glass estimée honnête : environ 80–85 % du macOS sous Windows sans réfraction ni flou d'arrière-plan ; coût ajouté limité à quelques rectangles 1 px, VRAM supplémentaire quasi nulle.
+- 839 tests verts en local. Preuve PC après push/pull chez lui, preuve écran à refaire.
 
 ## Lecteur neuf — mini-lecteur musique proportionnel, titre permanent 9,1/10, 22 décembre 2026
 

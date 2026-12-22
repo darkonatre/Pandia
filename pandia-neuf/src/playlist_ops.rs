@@ -756,7 +756,7 @@ mod tests {
             // Clic simple : candidat effacé avant le
             // refresh de panel-item, pas de geste fantôme.
             "root.playlist-drag-from = -1;\n                                root.playlist-drag-target = -1;\n                                root.panel-item(i);",
-            // Indicateur bleu Pandia et fantôme, sans
+            // Indicateur accent monochrome et fantôme, sans
             // TouchArea propre.
             "root.playlist-drag-target != root.playlist-drag-from: Rectangle {",
             "background: Palette.accent-fill;\n                opacity: root.playlist-drag-outside ? 0.25 : 1;",

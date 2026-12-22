@@ -12,7 +12,7 @@
 //! Pandia — Rust, Slint, libmpv (mpv) — et ce que la
 //! référence IINA 1.5.2 est : un modèle de design
 //! réimplémenté, aucun code ni asset Apple/IINA repris,
-//! seuls le bleu Pandia et le panda détouré gardés.
+//! coloris IINA monochromes, aucun bleu, seul le panda détouré gardé.
 
 /// Nom affiché partout (accueil, carte, diagnostic).
 pub const APP_NAME: &str = "Pandia";
@@ -68,8 +68,8 @@ pub fn content(lang_en: bool) -> AboutContent {
                 format!("Design reference: {REFERENCE}"),
             ],
             note: "Independent reimplementation: no Apple/IINA code \
-                   or asset reused, glyphs redrawn. Only the Pandia \
-                   blue and the cut-out panda are kept."
+                   or asset reused, glyphs redrawn. IINA monochrome colours, no blue; only the \
+                   cut-out panda is kept."
                 .into(),
             notes_title: format!("Release notes — {} (in progress)", version()),
             notes: vec![
@@ -95,8 +95,8 @@ pub fn content(lang_en: bool) -> AboutContent {
                 format!("Référence de design : {REFERENCE}"),
             ],
             note: "Réimplémentation indépendante : aucun code ni asset \
-                   Apple/IINA repris, glyphes redessinés. Seuls le bleu \
-                   Pandia et le panda détouré sont gardés."
+                   Apple/IINA repris, glyphes redessinés. Coloris IINA monochromes, aucun bleu ; seul \
+                   le panda détouré est gardé."
                 .into(),
             notes_title: format!("Notes de version — {} (en construction)", version()),
             notes: vec![

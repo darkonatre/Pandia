@@ -114,7 +114,7 @@ export struct HomeRecent {
 }
 
 // Une ligne de la fenêtre Inspecteur séparée
-// (inspector.rs, cahier §10) : en-tête de section bleu
+// (inspector.rs, cahier §10) : en-tête de section monochrome
 // Pandia ou paire libellé/valeur composée côté Rust
 // depuis les vraies propriétés libmpv, libellé
 // accessible complet pour Narrator.
@@ -163,11 +163,11 @@ export struct SettingsCategory {
 // Palette par rôles (thème Système/Clair/Sombre façon
 // IINA) : le sombre garde exactement les couleurs
 // historiques, le clair inverse surfaces et voiles,
-// bleu Pandia et panda détouré inchangés. Un seul
+// accent monochrome et panda détouré inchangés. Un seul
 // interrupteur global, toutes les fenêtres suivent.
 // Contraste élevé Windows : les couleurs système
 // choisies par l'utilisateur priment sur le thème et
-// sur les aplats bleus, surfaces opaques (aucune vidéo
+// sur les aplats monochromes, surfaces opaques (aucune vidéo
 // ne transparaît sous un texte), aucun rôle muet.
 export global Palette {
     in-out property <bool> light: false;
@@ -385,6 +385,7 @@ component MenuPanel inherits Rectangle {
     // republie pas les mêmes lignes côté Rust, donc pas de
     // saut quand le pointeur traverse le panneau.
     Rectangle { accessible-role: none; x: 8px; y: 1px; width: parent.width - 16px; height: 1px; background: Palette.glass-specular-top; }
+    Rectangle { accessible-role: none; x: 8px; y: parent.height - 2px; width: parent.width - 16px; height: 1px; background: Palette.glass-specular-bottom; }
     changed open => { if (root.open) { flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } }
     changed items => { flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); }
     // Sélection clavier toujours visible : défilement minimal
@@ -402,6 +403,7 @@ component MenuPanel inherits Rectangle {
         }
     }
     Rectangle { accessible-role: none; x: 8px; y: 1px; width: parent.width - 16px; height: 1px; background: Palette.glass-specular-top; }
+    Rectangle { accessible-role: none; x: 8px; y: parent.height - 2px; width: parent.width - 16px; height: 1px; background: Palette.glass-specular-bottom; }
     // Fond bloquant + réveil : un clic dans le vide du menu
     // ne met pas la vidéo en pause, le survol garde l'OSC.
     // pointer-event vide : un clic droit dans le panneau ne
@@ -532,7 +534,7 @@ component MenuPanel inherits Rectangle {
 
 // Bouton d'action de l'OSD capture façon IINA
 // (RÉVÉLER / ÉDITER / SUPPRIMER, cahier §9) : pilule
-// claire sur fond OSD sombre, bleu Pandia au survol et
+// claire sur fond OSD sombre, accent monochrome au survol et
 // au focus clavier, invocable par Narrator. Fermé, la
 // zone est coupée (enabled) : jamais invisible active.
 component OsdActionButton inherits Rectangle {
@@ -576,7 +578,7 @@ component OsdActionButton inherits Rectangle {
 // Bandeau mise à jour façon Sparkle/IINA, réutilisé à
 // l'accueil (dans la composition) et en lecture (en
 // surimpression) : jamais les deux à la fois, has-media
-// tranche. Panda détouré, bleu Pandia, trois choix
+// tranche. Panda détouré, accent monochrome, trois choix
 // explicites ; rien ne s'installe sans la confirmation
 // du flux existant côté Rust.
 component UpdateBanner inherits Rectangle {
@@ -680,7 +682,7 @@ component UpdateBanner inherits Rectangle {
 }
 
 // Progression de téléchargement de mise à jour réseau
-// façon Sparkle/IINA : carte bleu Pandia, panda détouré,
+// façon Sparkle/IINA : carte accent monochrome, panda détouré,
 // barre blanche + pourcentage lissés côté Rust
 // (install::smooth_percent), annulation explicite. La
 // reprise repart des morceaux déjà reçus, dit sous la
@@ -1325,7 +1327,7 @@ component SidebarPanel inherits Rectangle {
         }
         // Basculeur groupes historique façon IINA :
         // Date | Dossier/site, pilule segmentée sous
-        // la recherche, actif en bleu Pandia. Hauteur
+        // la recherche, actif en accent monochrome. Hauteur
         // 0 et clics gatés hors historique.
         HorizontalLayout {
             visible: root.history-mode;
@@ -1423,7 +1425,7 @@ component SidebarPanel inherits Rectangle {
                     border-radius: root.compact ? 6px : 8px;
                     // Curseur glissant du panneau rapide façon
                     // IINA (cahier §5 : curseurs blancs ovales,
-                    // bleu pour l'actif — bleu Pandia gardé) :
+                    // monochrome pour l'actif) :
                     // libellé court à gauche, piste au centre,
                     // valeur à droite. Pendant le glisser, la
                     // valeur locale du panneau pilote pastille
@@ -1453,7 +1455,7 @@ component SidebarPanel inherits Rectangle {
                     property <length> slider-track-w: max(40px,
                         parent.width - self.slider-track-x
                         - self.slider-value-w - 12px);
-                    // Ligne en cours teintée bleu Pandia,
+                    // Ligne en cours teintée accent monochrome,
                     // comme la sélection des menus. Ligne
                     // en cours de glisser : emplacement
                     // d'origine en creux bleu, le fantôme
@@ -1464,11 +1466,11 @@ component SidebarPanel inherits Rectangle {
                         : root.playlist-mode && item.selected ? Palette.veil-18
                         : pi-touch.has-hover ? Palette.veil-12 : Palette.veil-05;
                     // Bordure blanche = sélectionnée
-                    // playlist, y compris sur le fond bleu
+                    // playlist, y compris sur le fond monochrome
                     // du film en cours : les deux états se
                     // cumulent sans se confondre. Sélection
-                    // historique : bordure bleu Pandia sur
-                    // fond bleu doux, comme les récents de
+                    // historique : bordure accent monochrome sur
+                    // fond monochrome doux, comme les récents de
                     // l'accueil, instantanée.
                     border-width: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? 1px
                         : (root.playlist-mode || root.history-mode) && item.selected ? 1px : 0px;
@@ -1750,7 +1752,7 @@ component SidebarPanel inherits Rectangle {
                             }
                         } }
                     // Curseur glissant visible : piste voilée,
-                    // remplissage bleu Pandia, pastille ovale
+                    // remplissage accent monochrome, pastille ovale
                     // blanche (texte du thème, lisible clair,
                     // sombre et contraste élevé), entaille au
                     // zéro des domaines bipolaires. La valeur
@@ -2326,7 +2328,7 @@ component SidebarPanel inherits Rectangle {
                                     }
                                 }
                                 // Piste verticale : voile,
-                                // remplissage bleu Pandia
+                                // remplissage accent monochrome
                                 // depuis le zéro, pastille
                                 // ovale blanche du thème.
                                 Rectangle {
@@ -2724,7 +2726,7 @@ component SidebarPanel inherits Rectangle {
                 }
             }
             // Indicateur de dépôt du glisser playlist :
-            // filet bleu Pandia dans l'interligne où la
+            // filet accent monochrome dans l'interligne où la
             // ligne atterrira (au-dessus de la cible en
             // remontant, en dessous en descendant) ; en
             // bloc, deux filets aux bords réels du bloc
@@ -3140,7 +3142,7 @@ component SidebarPanel inherits Rectangle {
     // (le contenu commence au padding, 16 px ou 12 en
     // compact, aucun clic playlist/
     // historique/réglages volé), curseur ew-resize, filet
-    // bleu Pandia au survol et pendant le glisser.
+    // accent monochrome au survol et pendant le glisser.
     // Panneau fermé : enabled gaté panel != 0, la sidebar
     // est hors écran de son côté, zone totalement inerte
     // (leçon overlay invisible). Delta mesuré en
@@ -3219,7 +3221,7 @@ component SidebarPanel inherits Rectangle {
     // façon IINA (cahier §8) : bande de 10 px sur le bord
     // bas, dans la marge sous le contenu (aucun clic
     // ligne/barre du bas/pied volé), poignée centrée
-    // visible au repos, curseur ns-resize, bleu Pandia
+    // visible au repos, curseur ns-resize, accent monochrome
     // au survol et pendant le glisser, rouge si relâcher
     // masquerait la liste (tirée sous 200). Hors liste
     // dépliée : enabled gaté, zone totalement inerte.
@@ -3840,7 +3842,7 @@ export component App inherits Window {
     // message nomme le fichier, Annuler ne touche à rien.
     // Focus clavier initial sur Annuler (sûr) : Entrée ou
     // Espace immédiats annulent ; Tab/Maj+Tab et flèches
-    // gauche/droite basculent, anneau bleu Pandia sur le
+    // gauche/droite basculent, anneau accent monochrome sur le
     // bouton focalisé, Échap annule toujours. État et
     // logique dans trash.rs (DeleteConfirm), affichés ici.
     in-out property <bool> delete-open: false;
@@ -4045,7 +4047,7 @@ export component App inherits Window {
     in-out property <float> osc-center-frac: 0.5;
     in-out property <float> osc-bottom-frac: 0.9;
     // Aimants tenus pendant le glisser, publiés par Rust
-    // (layout::osc_drag_position_snapped) : repères bleus
+    // (layout::osc_drag_position_snapped) : repères monochromes
     // Pandia au centre de la zone vidéo et au bord bas par
     // défaut, jamais hors glisser ni en dockée/musique.
     in-out property <bool> osc-snap-center: false;
@@ -5009,7 +5011,7 @@ export component App inherits Window {
                     alignment: start;
                     for row[i] in root.recent-rows: Rectangle {
                         height: 32px; border-radius: 4px;
-                        // Sélection clavier bleu Pandia, survol
+                        // Sélection clavier accent monochrome, survol
                         // instantané comme les listes natives
                         // (aucune animation par ligne).
                         background: row.selected ? Palette.accent-soft-35
@@ -5048,7 +5050,7 @@ export component App inherits Window {
                         HorizontalLayout {
                             x: 8px; width: parent.width - 16px; spacing: 10px;
                             // Icône 20 par nature : vidéo, audio,
-                            // flux (glyphes redessinés, bleu Pandia).
+                            // flux (glyphes redessinés, accent monochrome).
                             DrawnGlyph { kind: row.kind == 1 ? 11 : row.kind == 2 ? 12 : 13;
                                          width: 20px; height: parent.height;
                                          glyph-size: 15px; glyph-color: Palette.accent; }
@@ -5501,7 +5503,7 @@ export component App inherits Window {
         }
         // Épingle premier plan à droite (accessoire 16,
         // glyphe 12 redessiné, jamais un asset Apple) :
-        // bleue Pandia si active, musique/mini comprise.
+        // monochrome si active, musique/mini comprise.
         // Zone de clic 32 × k, fermée = aucun clic avalé
         // (enabled suit exactement title-wanted).
         Rectangle {
@@ -5560,7 +5562,7 @@ export component App inherits Window {
     // dans les deux modes, seule leur géométrie change :
     // aucun doublon, aucune zone cachée en plus.
     // Repères d'aimantation du glisser OSC flottante :
-    // filet bleu Pandia au centre exact de la zone vidéo
+    // filet accent monochrome au centre exact de la zone vidéo
     // et au bord bas par défaut (90 %), visibles seulement
     // pendant le glisser quand l'aimant tient, jamais
     // cliquables (Rectangle sans zone active), retirés au
@@ -5611,6 +5613,7 @@ export component App inherits Window {
         opacity: root.has-media && root.osc-shown ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         Rectangle { accessible-role: none; x: 12px * root.k; y: 1px; width: parent.width - 24px * root.k; height: 1px; background: !root.music-mode && !root.osc-docked ? Palette.glass-specular-top : transparent; }
+        Rectangle { accessible-role: none; x: 12px * root.k; y: parent.height - 2px; width: parent.width - 24px * root.k; height: 1px; background: !root.music-mode && !root.osc-docked ? Palette.glass-specular-bottom : transparent; }
         // Fond de la barre : en flottante, saisissable pour
         // déplacer la barre façon IINA (curseur move,
         // grabbing pendant) ; les contrôles enfants gardent
@@ -5671,7 +5674,7 @@ export component App inherits Window {
         // glyphes redessinés en formes originales arrondies
         // maison, harmonisées avec l'engrenage et les outils :
         // mêmes emplacements, coins doux, fond pressé plus
-        // marqué et états actifs bleus Pandia.
+        // marqué et états actifs monochromes.
         HorizontalLayout {
             // Flottante : position historique exacte (les
             // respirations flexibles centraient sur 108, pas
@@ -5995,7 +5998,7 @@ export component App inherits Window {
                 border-radius: 2px * root.k;
                 background: Palette.veil-20;
                 // Partie écoulée plus claire, niveaux de
-                // gris façon IINA (le bleu Pandia reste
+                // gris façon IINA (le accent monochrome reste
                 // l'accent des sélections, pas de la piste).
                 Rectangle {
                     x: 0;
@@ -6388,7 +6391,7 @@ export component App inherits Window {
                 // central, lisible en petit là où l'ancien
                 // contour fin aux dents molles lisait comme
                 // une fleur. Contour au repos comme les
-                // voisins, silhouette pleine bleue Pandia
+                // voisins, silhouette pleine monochrome
                 // panneau ouvert (état lisible sans la
                 // couleur seule, remplissage pair-impair).
                 // Même emplacement 16 × k ; aucun asset
@@ -6591,6 +6594,7 @@ export component App inherits Window {
         drop-shadow-offset-y: 4px * root.k;
         drop-shadow-color: Palette.shadow;
         Rectangle { accessible-role: none; x: 14px * root.k; y: 1px; width: parent.width - 28px * root.k; height: 1px; background: Palette.glass-specular-top; }
+        Rectangle { accessible-role: none; x: 14px * root.k; y: parent.height - 2px; width: parent.width - 28px * root.k; height: 1px; background: Palette.glass-specular-bottom; }
         // Fond de la pilule actionnable : survol gardé par
         // Rust (la pilule ne disparaît pas sous la main),
         // clics bloqués pour ne pas mettre en pause.
@@ -7263,7 +7267,7 @@ export component App inherits Window {
             HorizontalLayout { alignment: center;
                 Text { accessible-role: none; text: root.delete-message; width: min(520px, parent.width - 48px); font-size: 13px; color: Palette.text-bright; horizontal-alignment: center; wrap: word-wrap; } }
             HorizontalLayout { alignment: center; spacing: 10px;
-                // Anneau de focus extérieur bleu Pandia (3 px
+                // Anneau de focus extérieur accent monochrome (3 px
                 // autour du bouton, visible aussi sur le
                 // bouton bleu) ; clic inchangé sur les deux.
                 Rectangle { width: 130px; height: 32px;
@@ -7937,7 +7941,7 @@ export component App inherits Window {
 }
 
 // Bouton pilule de la fenêtre historique : libellé,
-// état actif bleu Pandia, danger rouge atténué pour
+// état actif accent monochrome, danger rouge atténué pour
 // l'effacement armé. Glyphes texte redessinés, aucun
 // asset Apple/IINA.
 component HistoryPillButton inherits Rectangle {
@@ -8840,7 +8844,7 @@ export component HistoryWindow inherits Window {
 
         // Confirmation corbeille dans la fenêtre émettrice
         // (pas de saut vers la fenêtre principale) : fond
-        // bloquant, Annuler focalisé d'abord, anneau bleu.
+        // bloquant, Annuler focalisé d'abord, anneau monochrome.
         if root.delete-open: Rectangle {
             width: root.width;
             height: root.height;
@@ -8983,7 +8987,7 @@ export component HistoryWindow inherits Window {
 // Fenêtre Réglages séparée façon IINA (cahier §7) :
 // 600×480, navigation gauche environ un tiers avec
 // recherche pilule et catégories à glyphes, sélection
-// en grande pilule bleue Pandia, zone droite avec grand
+// en grande pilule monochrome, zone droite avec grand
 // titre et champs regroupés par section. La recherche
 // couvre toutes les pages côté Rust
 // (settings_window.rs) ; cette fenêtre ne fait
@@ -9939,7 +9943,7 @@ export component LogWindow inherits Window {
                 background: Palette.veil-18;
             }
             // Lignes monospace, niveau coloré : erreur
-            // rouge, avertissement orange, info bleu,
+            // rouge, avertissement orange, info monochrome,
             // débogage violet, autre gris. État vide
             // honnête au centre (absent, vide, illisible,
             // filtre sans résultat).
@@ -10335,7 +10339,7 @@ export component InspectorWindow inherits Window {
 // même fenêtre pour Pandia > À propos et Aide > Points
 // forts de cette version, non modale (le film continue,
 // aucun dépôt ni raccourci de la fenêtre principale n'est
-// bloqué). Panda détouré et bleu Pandia gardés, contenu
+// bloqué). Panda détouré et accent monochrome gardés, contenu
 // publié par Rust depuis about.rs dans la langue courante,
 // fermeture = masquage sans quitter Pandia.
 export component AboutWindow inherits Window {

@@ -109,7 +109,7 @@ pub struct InspectorSnapshot {
 }
 
 /// Une ligne du panneau : en-tête de section (libellé seul,
-/// bleu Pandia côté interface) ou paire libellé/valeur.
+/// accent monochrome côté interface) ou paire libellé/valeur.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InspectorRow {
     pub label: String,

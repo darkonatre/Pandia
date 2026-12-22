@@ -1756,7 +1756,7 @@ mod tests {
         assert!(ui.contains("accessible-item-selected: root.history-group-folder;"));
         assert!(main.contains("app.on_history_grouping"));
         assert!(main.contains("interface.history_grouping"));
-        // Sélection clavier sidebar : ligne bleue Pandia,
+        // Sélection clavier sidebar : ligne monochrome,
         // Narrator sélectionnée (en-têtes jamais), ligne
         // publiée par Rust et défilement instantané ;
         // clavier gaté panneau 3 + mode, Entrée/Suppr par

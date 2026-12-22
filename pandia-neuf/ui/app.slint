@@ -1532,6 +1532,10 @@ component SidebarPanel inherits Rectangle {
                 accessible-role: text;
                 accessible-label:
                     root.playlist-search-results-accessible;
+                // Annonce Narrator en direct (polite) :
+                // le compte change à la frappe, sans
+                // voler le focus du champ de recherche.
+                accessible-live-region: polite;
                 visible: root.playlist-search-results != "";
                 x: parent.width - 40px - self.preferred-width;
                 height: parent.height;
@@ -1661,6 +1665,7 @@ component SidebarPanel inherits Rectangle {
                         height: root.compact ? 24px : 28px;
                         border-radius: self.height / 2;
                         background: playlist-chip-touch.has-hover
+                                || playlist-chip-focus.has-focus
                             ? Palette.accent-fill : Palette.veil-08;
                         animate background { duration: root.controls-dur; easing: ease-in-out; }
                         playlist-chip-text := Text {
@@ -1671,6 +1676,7 @@ component SidebarPanel inherits Rectangle {
                             text: search;
                             font-size: root.panel-footer-font;
                             color: playlist-chip-touch.has-hover
+                                    || playlist-chip-focus.has-focus
                                 ? Palette.on-accent : Palette.text;
                             vertical-alignment: center;
                             overflow: elide;
@@ -1698,6 +1704,26 @@ component SidebarPanel inherits Rectangle {
                                 root.playlist-record-search(search);
                             }
                         }
+                        // Clavier seul : Tab depuis le champ
+                        // atteint la pastille (fond accent
+                        // visible), Entrée/Espace relance
+                        // comme le clic, mêmes gardes.
+                        playlist-chip-focus := FocusScope {
+                            enabled: root.open
+                                && root.playlist-mode
+                                && root.playlist-query == "";
+                            key-pressed(event) => {
+                                if (event.text == Key.Return
+                                        || event.text == " ") {
+                                    root.playlist-query = search;
+                                    root.playlist-query-changed(search);
+                                    root.playlist-record-search(search);
+                                    playlist-search.focus();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                        }
                     }
                 }
             }
@@ -1706,7 +1732,11 @@ component SidebarPanel inherits Rectangle {
                 height: root.compact ? 24px : 28px;
                 border-radius: self.height / 2;
                 background: playlist-clear-recent-touch.has-hover
+                        || playlist-clear-recent-focus.has-focus
                     ? Palette.veil-18 : Palette.veil-08;
+                border-width: playlist-clear-recent-focus.has-focus
+                    ? 1.5px : 0px;
+                border-color: Palette.accent-fill;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
                 DrawnGlyph { kind: 0; glyph-color: Palette.text;
                              glyph-size: 11px;
@@ -1729,6 +1759,19 @@ component SidebarPanel inherits Rectangle {
                         && root.playlist-query == "";
                     clicked => {
                         root.playlist-clear-recent-searches();
+                    }
+                }
+                playlist-clear-recent-focus := FocusScope {
+                    enabled: root.open && root.playlist-mode
+                        && root.playlist-query == "";
+                    key-pressed(event) => {
+                        if (event.text == Key.Return
+                                || event.text == " ") {
+                            root.playlist-clear-recent-searches();
+                            playlist-search.focus();
+                            return accept;
+                        }
+                        return reject;
                     }
                 }
             }
@@ -1756,6 +1799,10 @@ component SidebarPanel inherits Rectangle {
                 accessible-role: text;
                 accessible-label:
                     root.history-search-results-accessible;
+                // Annonce Narrator en direct (polite) :
+                // le compte change à la frappe, sans
+                // voler le focus du champ de recherche.
+                accessible-live-region: polite;
                 visible: root.history-search-results != "";
                 x: parent.width - 40px - self.preferred-width;
                 height: parent.height;
@@ -1873,12 +1920,14 @@ component SidebarPanel inherits Rectangle {
                         height: root.compact ? 24px : 28px;
                         border-radius: self.height / 2;
                         background: history-chip-touch.has-hover
+                                || history-chip-focus.has-focus
                             ? Palette.accent-fill : Palette.veil-08;
                         animate background { duration: root.controls-dur; easing: ease-in-out; }
                         history-chip-text := Text { accessible-role: none;
                             x: 12px; width: parent.width - 24px; height: parent.height;
                             text: search; font-size: root.panel-footer-font;
                             color: history-chip-touch.has-hover
+                                    || history-chip-focus.has-focus
                                 ? Palette.on-accent : Palette.text;
                             vertical-alignment: center; overflow: elide; }
                         history-chip-touch := TouchArea {
@@ -1898,13 +1947,32 @@ component SidebarPanel inherits Rectangle {
                                 root.history-query = search;
                                 root.history-query-changed(search);
                                 root.history-record-search(search);
+                            } }
+                        history-chip-focus := FocusScope {
+                            enabled: root.open && root.panel-id == 3
+                                && root.history-mode
+                                && root.history-query == "";
+                            key-pressed(event) => {
+                                if (event.text == Key.Return
+                                        || event.text == " ") {
+                                    root.history-query = search;
+                                    root.history-query-changed(search);
+                                    root.history-record-search(search);
+                                    history-search.focus();
+                                    return accept;
+                                }
+                                return reject;
                             } } } } }
             Rectangle {
                 width: root.compact ? 24px : 28px;
                 height: root.compact ? 24px : 28px;
                 border-radius: self.height / 2;
                 background: history-clear-recent-touch.has-hover
+                        || history-clear-recent-focus.has-focus
                     ? Palette.veil-18 : Palette.veil-08;
+                border-width: history-clear-recent-focus.has-focus
+                    ? 1.5px : 0px;
+                border-color: Palette.accent-fill;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
                 DrawnGlyph { kind: 0; glyph-color: Palette.text; glyph-size: 11px;
                              width: parent.width; height: parent.height; }
@@ -1921,7 +1989,20 @@ component SidebarPanel inherits Rectangle {
                             && root.history-query == "") { self.clicked(); } }
                     enabled: root.open && root.panel-id == 3
                         && root.history-mode && root.history-query == "";
-                    clicked => { root.history-clear-recent-searches(); } } }
+                    clicked => { root.history-clear-recent-searches(); } }
+                history-clear-recent-focus := FocusScope {
+                    enabled: root.open && root.panel-id == 3
+                        && root.history-mode
+                        && root.history-query == "";
+                    key-pressed(event) => {
+                        if (event.text == Key.Return
+                                || event.text == " ") {
+                            root.history-clear-recent-searches();
+                            history-search.focus();
+                            return accept;
+                        }
+                        return reject;
+                    } } }
         }
         // Basculeur groupes historique façon IINA :
         // Date | Dossier/site, pilule segmentée sous
@@ -9552,6 +9633,9 @@ export component HistoryWindow inherits Window {
                         accessible-role: text;
                         accessible-label:
                             root.search-results-accessible;
+                        // Annonce Narrator en direct
+                        // (polite), comme les sidebars.
+                        accessible-live-region: polite;
                         visible: root.search-results != "";
                         x: parent.width - 40px
                             - self.preferred-width;
@@ -9708,6 +9792,7 @@ export component HistoryWindow inherits Window {
                             height: 28px;
                             border-radius: 14px;
                             background: chip-touch.has-hover
+                                    || chip-focus.has-focus
                                 ? Palette.accent-fill : Palette.veil-08;
                             animate background { duration: root.controls-dur; easing: ease-in-out; }
                             chip-text := Text {
@@ -9716,7 +9801,9 @@ export component HistoryWindow inherits Window {
                                 width: parent.width - 24px;
                                 text: search;
                                 font-size: 12px;
-                                color: chip-touch.has-hover ? Palette.on-accent : Palette.text;
+                                color: chip-touch.has-hover
+                                        || chip-focus.has-focus
+                                    ? Palette.on-accent : Palette.text;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
@@ -9730,6 +9817,19 @@ export component HistoryWindow inherits Window {
                                 }
                                 clicked => {
                                     root.recent-search(search);
+                                }
+                            }
+                            chip-focus := FocusScope {
+                                enabled: !root.context-open
+                                    && !root.delete-open;
+                                key-pressed(event) => {
+                                    if (event.text == Key.Return
+                                            || event.text == " ") {
+                                        root.recent-search(search);
+                                        history-window-search.focus();
+                                        return accept;
+                                    }
+                                    return reject;
                                 }
                             }
                         }

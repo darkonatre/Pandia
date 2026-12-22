@@ -112,13 +112,51 @@ mod tests {
         // Réglages séparée et les pieds compteurs des
         // fenêtres Journal et Inspecteur séparées, plus le
         // bandeau mise à jour (une seule de ses deux
-        // instances accueil/lecture est visible à la fois)
-        // et progression de téléchargement réseau :
-        // huit régions live.
-        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 8,
+        // instances accueil/lecture est visible à la fois),
+        // progression de téléchargement réseau et les
+        // trois compteurs de recherche (playlist,
+        // sidebar Historique, fenêtre Historique : une
+        // seule surface de recherche visible à la fois
+        // dans la fenêtre principale) :
+        // onze régions live dans la source.
+        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 11,
                    "régions live dupliquées ou perdues");
         assert!(ui.contains("accessible-label: root.notice;"),
                 "OSD live doit lire la notice courante, pas le texte de fondu");
+    }
+
+    #[test]
+    fn recherche_compteur_live_et_pastilles_clavier() {
+        let ui = ui();
+        // Compteurs de recherche annoncés en direct sur
+        // les trois surfaces, sans voler le focus.
+        for needle in [
+            "playlist-search-count := Text {",
+            "history-search-count := Text {",
+            "history-window-search-count := Text {",
+        ] {
+            let at = ui.find(needle).expect(needle);
+            assert!(ui[at..at + 700]
+                        .contains("accessible-live-region: polite;"),
+                    "compteur sans annonce live : {needle}");
+        }
+        // Pastilles de recherches récentes et boutons
+        // effacer focalisables au clavier (Tab, Entrée /
+        // Espace), focus visible en fond accent ou bord,
+        // gardes identiques au clic sur chaque surface.
+        for needle in [
+            "playlist-chip-focus := FocusScope {",
+            "playlist-clear-recent-focus := FocusScope {",
+            "history-chip-focus := FocusScope {",
+            "history-clear-recent-focus := FocusScope {",
+            "chip-focus := FocusScope {",
+            "playlist-chip-focus.has-focus",
+            "history-chip-focus.has-focus",
+            "chip-focus.has-focus",
+        ] {
+            assert!(ui.contains(needle),
+                    "pastille clavier absente : {needle}");
+        }
     }
 
     #[test]

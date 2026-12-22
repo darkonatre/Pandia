@@ -75,7 +75,7 @@ mod tests {
             // Menus : état coché/déplié/sélectionné porté.
             "accessible-checkable: item.checkable;",
             "accessible-label: item.accessible-label;",
-            "accessible-item-selectable: root.playlist-mode\n                            || (root.history-mode && !item.header);",
+            "accessible-item-selectable:\n                            (root.playlist-mode && !item.header)\n                            || (root.history-mode && !item.header);",
             "accessible-checked: item.checked;",
             "accessible-expandable: item.has-submenu;",
             "accessible-item-selected: i == root.selected;",
@@ -85,7 +85,7 @@ mod tests {
             "accessible-label: item.accessible-label;",
             "accessible-checkable: item.checkable;",
             "accessible-label: item.accessible-label;",
-            "accessible-item-selectable: root.playlist-mode\n                            || (root.history-mode && !item.header);",
+            "accessible-item-selectable:\n                            (root.playlist-mode && !item.header)\n                            || (root.history-mode && !item.header);",
             "accessible-label: (root.lang-en ? \"Sidebar width: \" : \"Largeur de la sidebar : \") + root.title;",
             "root.sidebar-set-width(root.width-setting + 10)",
             // Prise bas playlist musique : curseur nommé.

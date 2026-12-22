@@ -98,6 +98,18 @@ export struct PanelRow {
     eq-gains: [float],
     eq-values: [string],
     eq-labels: [string],
+    // Groupes IPTV playlist (panels.rs
+    // playlist_display_rows) : ligne dans une carte de
+    // groupe, premier/dernier rang visible de la carte
+    // (en-tête compris), bornes réelles monter/descendre
+    // (l'indice affiché ne les dit plus dès qu'un
+    // en-tête décale les lignes). Faux hors playlist
+    // groupée.
+    grouped: bool,
+    group-first: bool,
+    group-last: bool,
+    can-move-up: bool,
+    can-move-down: bool,
 }
 
 // Une ligne de récents de l'accueil (cahier §3 :
@@ -849,6 +861,10 @@ component SidebarPanel inherits Rectangle {
     in property <int> playlist-sort-mode: 0;
     in property <int> panel-current-index: -1;
     in property <int> playlist-selection-count: 0;
+    // Sélection visible (groupes repliés exclus) : la
+    // géométrie du glisser multi-lignes compte des
+    // lignes affichées, pas des entrées cachées.
+    in property <int> playlist-visible-selection-count: 0;
     // État historique (instance réglages, panneau 3).
     in property <bool> history-mode: false;
     in property <bool> history-clear-armed: false;
@@ -1017,7 +1033,8 @@ component SidebarPanel inherits Rectangle {
     property <int> playlist-drag-insert:
         root.playlist-drag-multi
         ? max(0, min(
-            root.items.length - root.playlist-selection-count,
+            root.items.length
+                - root.playlist-visible-selection-count,
             root.playlist-drag-target - root.playlist-drag-rank))
         : root.playlist-drag-target;
     property <length> playlist-drag-pointer-y: 0px;
@@ -1483,6 +1500,20 @@ component SidebarPanel inherits Rectangle {
                     property <bool> card-last-row:
                         root.card-last(root.tab, i,
                             root.items.length);
+                    // Carte de groupe playlist : mêmes
+                    // coins et filet que les cartes des
+                    // réglages rapides, bords portés par
+                    // la ligne (en-tête = premier rang,
+                    // dernière entrée visible ou en-tête
+                    // replié = dernier rang).
+                    property <bool> group-card:
+                        root.playlist-mode && item.grouped;
+                    property <bool> card-first-effective:
+                        root.card-mode ? self.card-first-row
+                        : item.group-first;
+                    property <bool> card-last-effective:
+                        root.card-mode ? self.card-last-row
+                        : item.group-last;
                     property <bool> slider-value-hover: false;
                     property <length> slider-value-w:
                         root.compact ? 50px : 56px;
@@ -1494,7 +1525,8 @@ component SidebarPanel inherits Rectangle {
                     // en cours de glisser : emplacement
                     // d'origine en creux bleu, le fantôme
                     // qui suit le pointeur porte le titre.
-                    background: root.card-mode ? transparent
+                    background: root.card-mode
+                        || panel-row.group-card ? transparent
                         : root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.accent-soft-15
                         : root.history-mode && item.selected ? Palette.accent-soft-35
                         : root.playlist-mode && i == root.panel-current-index ? Palette.accent-soft-20
@@ -1521,34 +1553,35 @@ component SidebarPanel inherits Rectangle {
                     // seuls bords de la carte, filet inset
                     // entre lignes du groupe. Aucun bleu,
                     // voiles monochromes, survol par ligne.
-                    if root.card-mode: Rectangle {
+                    if root.card-mode
+                            || panel-row.group-card: Rectangle {
                         accessible-role: none;
                         x: 0px;
-                        y: panel-row.card-first-row
+                        y: panel-row.card-first-effective
                             ? 0px : -root.panel-row-spacing;
                         width: parent.width;
                         height: parent.height
-                            + (panel-row.card-first-row
+                            + (panel-row.card-first-effective
                                 ? 0px : root.panel-row-spacing);
                         border-top-left-radius:
-                            panel-row.card-first-row
+                            panel-row.card-first-effective
                             ? (root.compact ? 12px : 14px) : 0px;
                         border-top-right-radius:
-                            panel-row.card-first-row
+                            panel-row.card-first-effective
                             ? (root.compact ? 12px : 14px) : 0px;
                         border-bottom-left-radius:
-                            panel-row.card-last-row
+                            panel-row.card-last-effective
                             ? (root.compact ? 12px : 14px) : 0px;
                         border-bottom-right-radius:
-                            panel-row.card-last-row
+                            panel-row.card-last-effective
                             ? (root.compact ? 12px : 14px) : 0px;
                         background: pi-touch.has-hover
                             && item.enabled
                             ? Palette.veil-12 : Palette.veil-08;
                         animate background { duration: root.controls-dur; easing: ease-in-out; }
                     }
-                    if root.card-mode
-                            && !panel-row.card-first-row: Rectangle {
+                    if (root.card-mode || panel-row.group-card)
+                            && !panel-row.card-first-effective: Rectangle {
                         accessible-role: none;
                         x: root.compact ? 10px : 12px;
                         y: -root.panel-row-spacing / 2;
@@ -1557,14 +1590,75 @@ component SidebarPanel inherits Rectangle {
                         height: 1px;
                         background: Palette.veil-12;
                     }
+                    // Teinte en cours / sélectionnée /
+                    // glissée au-dessus de la carte de
+                    // groupe (le fond de ligne est
+                    // transparent sous la carte, comme
+                    // les cartes des réglages rapides).
+                    if panel-row.group-card
+                            && !item.header: Rectangle {
+                        accessible-role: none;
+                        x: 0px; y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        border-radius: root.compact ? 6px : 8px;
+                        background: root.playlist-dragging
+                            && (i == root.playlist-drag-from
+                                || (root.playlist-drag-multi
+                                    && item.selected))
+                            ? Palette.accent-soft-15
+                            : i == root.panel-current-index
+                            ? Palette.accent-soft-20
+                            : item.selected
+                            ? Palette.veil-18 : transparent;
+                        border-width: item.selected ? 1px : 0px;
+                        border-color: Palette.veil-55;
+                    }
+                    // Chevron redessiné de l'en-tête de
+                    // groupe playlist : droite = replié,
+                    // bas = déplié, décoratif pour
+                    // Narrator (état porté par la zone
+                    // de ligne, une seule zone par ligne).
+                    if root.playlist-mode && item.header: DrawnGlyph {
+                        kind: item.expanded ? 16 : 5;
+                        x: root.compact ? 6px : 8px;
+                        width: 16px;
+                        height: parent.height;
+                        glyph-size: 12px;
+                        glyph-color: Palette.text-secondary;
+                    }
                     if item.header: Text {
                            accessible-role: text;
-                           accessible-label: item.accessible-label;
-                           x: root.compact ? 8px : 10px;
-                           width: parent.width - (root.compact ? 16px : 20px);
+                           // Playlist : la zone de ligne
+                           // porte seule nom, compte et état
+                           // déplié ; le texte visuel ne se
+                           // réannonce pas. Autres panneaux
+                           // inchangés.
+                           accessible-label: root.playlist-mode
+                               ? "" : item.accessible-label;
+                           x: root.playlist-mode
+                               ? (root.compact ? 24px : 28px)
+                               : (root.compact ? 8px : 10px);
+                           width: parent.width
+                               - (root.playlist-mode
+                                   ? (root.compact ? 64px : 72px)
+                                   : (root.compact ? 16px : 20px));
                            text: item.label;
                            font-size: root.panel-row-font;
-                           font-weight: root.card-mode ? 600 : 400; color: Palette.text;
+                           font-weight: root.card-mode
+                               || root.playlist-mode ? 600 : 400;
+                           color: Palette.text;
+                           vertical-alignment: center; overflow: elide; }
+                    // Compte d'entrées du groupe à droite
+                    // de l'en-tête, replié compris.
+                    if root.playlist-mode && item.header: Text {
+                           accessible-role: none;
+                           x: parent.width - 40px;
+                           width: 32px;
+                           text: item.value;
+                           font-size: root.panel-row-font;
+                           color: Palette.text-secondary;
+                           horizontal-alignment: right;
                            vertical-alignment: center; overflow: elide; }
                     if root.playlist-mode && i == root.panel-current-index: DrawnGlyph {
                            kind: 13; x: root.compact ? 6px : 7px; width: 12px;
@@ -1586,12 +1680,33 @@ component SidebarPanel inherits Rectangle {
                     if !item.header && item.kind != 8: Text { accessible-role: none;
                            x: root.playlist-mode ? ((root.compact ? 20px : 22px) + (item.logo-initials != "" ? (root.compact ? 26px : 28px) : 0px)) : root.card-mode ? (root.compact ? 12px : 14px) : (root.compact ? 8px : 10px);
                            width: panel-row.slider-row ? panel-row.slider-label-w
-                               : parent.width - (root.playlist-mode ? ((root.compact ? 102px : 116px) + (item.logo-initials != "" ? (root.compact ? 26px : 28px) : 0px)) : item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : root.card-mode && item.kind == 2 ? (root.compact ? 76px : 80px) : root.card-mode && (item.kind == 3 || item.kind == 4) ? 44px : (root.compact ? 16px : 20px));
+                               : parent.width - (root.playlist-mode ? ((root.compact ? 78px : 88px) + (item.logo-initials != "" ? (root.compact ? 26px : 28px) : 0px)) : item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : root.card-mode && item.kind == 2 ? (root.compact ? 76px : 80px) : root.card-mode && (item.kind == 3 || item.kind == 4) ? 44px : (root.compact ? 16px : 20px));
                            text: item.label;
                            font-size: root.panel-row-font;
                            color: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.veil-40
                                : item.missing ? Palette.veil-35 : item.enabled ? Palette.text : Palette.text-muted;
                            vertical-alignment: center; overflow: elide; }
+                    // Durée playlist alignée à droite,
+                    // façon IINA : portée par item.value,
+                    // jamais tronquée par un titre long
+                    // (le titre s'élide avant elle). Au
+                    // survol, elle s'efface pour les
+                    // actions monter/descendre/retirer.
+                    if root.playlist-mode && !item.header
+                            && item.value != "": Text {
+                        accessible-role: none;
+                        x: parent.width - (root.compact ? 66px : 72px);
+                        width: root.compact ? 58px : 64px;
+                        height: parent.height;
+                        text: item.value;
+                        font-size: root.panel-row-font;
+                        color: Palette.text-secondary;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        opacity: pi-touch.has-hover ? 0 : 1;
+                        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                    }
                     // Interrupteur visible des cartes
                     // rapides, même géométrie que les
                     // Réglages complets : l'état se lit
@@ -1650,21 +1765,25 @@ component SidebarPanel inherits Rectangle {
                                 && item.step-max > item.step-min);
                         accessible-checkable: item.checkable;
                         accessible-checked: item.checked;
-                        accessible-item-selectable: root.playlist-mode
+                        accessible-item-selectable:
+                            (root.playlist-mode && !item.header)
                             || (root.history-mode && !item.header);
                         accessible-item-selected: (root.playlist-mode
                                 || root.history-mode)
-                            && item.selected;
+                            && !item.header && item.selected;
                         accessible-item-index: i;
                         accessible-item-count: root.items.length;
-                        accessible-expandable: root.history-mode
+                        accessible-expandable: (root.history-mode
+                                || root.playlist-mode)
                             && item.header;
-                        accessible-expanded: root.history-mode
+                        accessible-expanded: (root.history-mode
+                                || root.playlist-mode)
                             && item.header && item.expanded;
                         accessible-action-default => {
                             if (root.open && item.enabled
                                     && (!item.header
-                                        || root.history-mode)) {
+                                        || root.history-mode
+                                        || root.playlist-mode)) {
                                 root.panel-item(i);
                             }
                         }
@@ -1693,7 +1812,8 @@ component SidebarPanel inherits Rectangle {
                         // (grab, grabbing pendant le
                         // glisser) ; ailleurs curseur normal.
                         mouse-cursor: root.playlist-dragging ? grabbing
-                            : root.playlist-mode && root.items.length > 1 ? grab : default;
+                            : root.playlist-mode && !item.header
+                                && root.items.length > 1 ? grab : default;
                         // Clic droit playlist/historique :
                         // menu de ligne ancré au clic. Les
                         // autres panneaux (chapitres,
@@ -1720,7 +1840,8 @@ component SidebarPanel inherits Rectangle {
                                 && event.button == PointerEventButton.right
                                 && !root.playlist-dragging
                                 && !self.pressed
-                                && (root.playlist-mode || root.history-mode)) {
+                                && ((root.playlist-mode && !item.header)
+                                    || root.history-mode)) {
                                 root.row-context-menu(i,
                                     (self.mouse-x + self.absolute-position.x) / 1px,
                                     (self.mouse-y + self.absolute-position.y) / 1px);
@@ -1743,6 +1864,7 @@ component SidebarPanel inherits Rectangle {
                                 root.playlist-click-shift =
                                     event.modifiers.shift;
                                 if (root.playlist-mode
+                                        && !item.header
                                         && root.items.length > 1
                                         && !root.playlist-click-ctrl
                                         && !root.playlist-click-shift) {
@@ -1844,6 +1966,7 @@ component SidebarPanel inherits Rectangle {
                             if (root.playlist-drag-suppress-click) {
                                 root.playlist-drag-suppress-click = false;
                             } else if (root.playlist-mode
+                                    && !item.header
                                     && (root.playlist-click-ctrl
                                         || root.playlist-click-shift)) {
                                 // Ctrl/Maj+clic : sélection
@@ -2704,7 +2827,7 @@ component SidebarPanel inherits Rectangle {
                     // disque). Bornes grisées, jamais
                     // mortes : le clic grisé ne fait rien
                     // et la ligne reste lisible.
-                    if root.playlist-mode: HorizontalLayout {
+                    if root.playlist-mode && !item.header: HorizontalLayout {
                         x: parent.width - (root.compact ? 80px : 94px); width: root.compact ? 76px : 90px;
                         height: parent.height; spacing: 2px;
                         alignment: center;
@@ -2712,21 +2835,21 @@ component SidebarPanel inherits Rectangle {
                             y: (parent.height - self.height) / 2;
                             opacity: !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover) ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                            background: up-touch.has-hover && i > 0 ? Palette.veil-18 : transparent;
+                            background: up-touch.has-hover && item.can-move-up ? Palette.veil-18 : transparent;
                             DrawnGlyph { kind: 3; glyph-size: root.compact ? 12px : 14px;
-                                         glyph-color: i > 0 ? Palette.text : Palette.veil-25;
+                                         glyph-color: item.can-move-up ? Palette.text : Palette.veil-25;
                                          width: parent.width; height: parent.height; }
                             up-touch := TouchArea {
                                 accessible-role: button;
                                 accessible-label: (root.lang-en ? "Move up: " : "Monter : ")
                                     + item.accessible-label;
-                                accessible-enabled: root.open && i > 0 && !root.playlist-dragging;
+                                accessible-enabled: root.open && item.can-move-up && !root.playlist-dragging;
                                 accessible-action-default => {
-                                    if (root.open && i > 0 && !root.playlist-dragging) {
+                                    if (root.open && item.can-move-up && !root.playlist-dragging) {
                                         root.playlist-action("up", i);
                                     }
                                 }
-                                enabled: root.open && i > 0 && !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover);
+                                enabled: root.open && item.can-move-up && !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover);
                                 pointer-event(event) => {
                                     if (event.kind == PointerEventKind.down
                                         && event.button == PointerEventButton.right
@@ -2741,25 +2864,25 @@ component SidebarPanel inherits Rectangle {
                             y: (parent.height - self.height) / 2;
                             opacity: !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover) ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                            background: down-touch.has-hover && i + 1 < root.items.length ? Palette.veil-18 : transparent;
+                            background: down-touch.has-hover && item.can-move-down ? Palette.veil-18 : transparent;
                             DrawnGlyph { kind: 4; glyph-size: root.compact ? 12px : 14px;
-                                         glyph-color: i + 1 < root.items.length ? Palette.text : Palette.veil-25;
+                                         glyph-color: item.can-move-down ? Palette.text : Palette.veil-25;
                                          width: parent.width; height: parent.height; }
                             down-touch := TouchArea {
                                 accessible-role: button;
                                 accessible-label: (root.lang-en ? "Move down: " : "Descendre : ")
                                     + item.accessible-label;
                                 accessible-enabled: root.open
-                                    && i + 1 < root.items.length
+                                    && item.can-move-down
                                     && !root.playlist-dragging;
                                 accessible-action-default => {
                                     if (root.open
-                                            && i + 1 < root.items.length
+                                            && item.can-move-down
                                             && !root.playlist-dragging) {
                                         root.playlist-action("down", i);
                                     }
                                 }
-                                enabled: root.open && i + 1 < root.items.length && !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover);
+                                enabled: root.open && item.can-move-down && !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover);
                                 pointer-event(event) => {
                                     if (event.kind == PointerEventKind.down
                                         && event.button == PointerEventButton.right
@@ -2884,7 +3007,8 @@ component SidebarPanel inherits Rectangle {
                 x: 2px; width: parent.width - 4px;
                 height: 3px; border-radius: 1.5px;
                 y: (root.playlist-drag-insert
-                    + root.playlist-selection-count) * root.panel-row-pitch
+                    + root.playlist-visible-selection-count)
+                    * root.panel-row-pitch
                     - root.panel-row-spacing / 2 - 1.5px;
                 background: Palette.accent-fill;
                 opacity: root.playlist-drag-outside ? 0.25 : 1;
@@ -3737,6 +3861,7 @@ export component App inherits Window {
     // avec le nombre), composé côté Rust. Modificateurs
     // capturés à l'appui dans SidebarPanel.
     in-out property <int> playlist-selection-count: 0;
+    in-out property <int> playlist-visible-selection-count: 0;
     // Sidebar historique (panel 3) : retrait d'entrée au
     // survol et pied « Tout effacer » en deux temps, façon
     // IINA. L'état (armé ou non) vient du modèle Rust,
@@ -7038,6 +7163,8 @@ export component App inherits Window {
         playlist-sort-mode: root.playlist-sort-mode;
         panel-current-index: root.panel-current-index;
         playlist-selection-count: root.playlist-selection-count;
+        playlist-visible-selection-count:
+            root.playlist-visible-selection-count;
         music-list-h: root.music-list-h;
         music-list-would-hide <=> root.music-list-would-hide;
         panel-item(i) => {

@@ -1767,10 +1767,10 @@ mod tests {
         assert!(ui.contains(
             "root.history-mode && item.selected ? Palette.accent-soft-35"));
         assert!(ui.contains(
-            "accessible-item-selectable: root.playlist-mode\n                            || (root.history-mode && !item.header);"));
+            "accessible-item-selectable:\n                            (root.playlist-mode && !item.header)\n                            || (root.history-mode && !item.header);"));
         assert!(ui.contains("changed history-selected-row => {"));
         assert!(ui.contains(
-            "accessible-expandable: root.history-mode"));
+            "accessible-expandable: (root.history-mode"));
         assert!(main.contains("item.expanded = !collapsed;"));
         assert!(main.contains("HistorySelection"));
         assert!(main.contains("app.set_history_selected_row"));

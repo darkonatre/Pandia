@@ -769,21 +769,21 @@ mod tests {
             "(root.playlist-drag-multi && item.selected)",
             "border-width: 1px; border-color: Palette.accent;",
             // Curseur de saisie en playlist seulement.
-            "root.playlist-mode && root.items.length > 1 ? grab : default;",
+            "root.playlist-mode && !item.header\n                                && root.items.length > 1 ? grab : default;",
             // Boutons de survol masqués pendant le glisser.
             "opacity: !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover) ? 1 : 0;",
             // Boutons actifs seulement visibles (survol) et
             // hors glisser : invisibles, leur TouchArea ne
             // doit pas avaler l'appui qui démarre le
             // glisser (tactile sans survol compris).
-            "enabled: root.open && i > 0 && !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover);",
-            "enabled: root.open && i + 1 < root.items.length && !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover);",
+            "enabled: root.open && item.can-move-up && !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover);",
+            "enabled: root.open && item.can-move-down && !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover);",
             "enabled: root.open && !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover);",
             // Menu de ligne au clic droit seulement bouton
             // gauche relâché : candidat glisser avant seuil
             // + clic droit ne doit pas ouvrir le menu que
             // le relâchement gauche lirait par-dessus.
-            "&& !root.playlist-dragging\n                                && !self.pressed\n                                && (root.playlist-mode || root.history-mode)) {",
+            "&& !root.playlist-dragging\n                                && !self.pressed\n                                && ((root.playlist-mode && !item.header)\n                                    || root.history-mode)) {",
             // Auto-défilement aux bords pendant le glisser,
             // cible recalculée en coordonnées du contenu.
             "playlist-autoscroll-timer := Timer {",
@@ -803,7 +803,7 @@ mod tests {
         // descendre (sync_playlist_reorder + plan_reorder).
         for requis in [
             "app.on_playlist_move_to(move |from, to| {",
-            "PlaylistAction::parse_move_to(from, to)",
+            "pandia_neuf::panels::playlist_drag_real(",
             "PlaylistAction::MoveTo { from, to } => {",
             "pandia_neuf::playlist_ops::move_to_target(",
             "after_model.move_item(from, to);",
@@ -861,12 +861,12 @@ mod tests {
             "? item.selected-rank : -1;",
             "root.playlist-drag-target - root.playlist-drag-rank",
             "root.playlist-drag-insert * root.panel-row-pitch",
-            "+ root.playlist-selection-count) * root.panel-row-pitch",
+            "+ root.playlist-visible-selection-count)\n                    * root.panel-row-pitch",
         ] {
             assert!(ui.contains(requis), "garde bord bloc absente : {requis}");
         }
         for requis in [
-            "row.selected_rank = selected_indices",
+            "row.selected_rank =",
             "after_model.move_selection(up)",
             "playlist.borrow().can_move_selection(true)",
             "\"move-selected-up\".into()",
@@ -909,7 +909,7 @@ mod tests {
             ": root.playlist-mode && item.selected ? Palette.veil-18",
             "? Palette.veil-55 : Palette.accent-soft-40;",
             // Narrator : item-selected = sélection.
-            "accessible-item-selected: (root.playlist-mode\n                                || root.history-mode)\n                            && item.selected;",
+            "accessible-item-selected: (root.playlist-mode\n                                || root.history-mode)\n                            && !item.header && item.selected;",
             // Ctrl/Maj+clic : sélection seule, pas panel-item.
             "root.playlist-select-click(i,",
             "callback playlist-select-click(int, bool, bool);",

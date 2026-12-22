@@ -962,6 +962,11 @@ fn panel_row(label: String, accessible_label: String,
         eq_gains: Default::default(),
         eq_values: Default::default(),
         eq_labels: Default::default(),
+        grouped: false,
+        group_first: false,
+        group_last: false,
+        can_move_up: false,
+        can_move_down: false,
     }
 }
 
@@ -8051,6 +8056,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let history_row_map: Rc<
         RefCell<Vec<pandia_neuf::history::HistoryRow>>,
     > = Rc::new(RefCell::new(Vec::new()));
+    // Carte lignes affichées → entrées réelles de la
+    // sidebar playlist (en-têtes de groupes IPTV
+    // repliables, panels::playlist_display_rows) : clic,
+    // sélection, glisser, survol et menu de ligne la
+    // relisent, aucun indice affiché ne vise un voisin.
+    let playlist_row_map: Rc<
+        RefCell<Vec<pandia_neuf::panels::PlaylistDisplayRow>>,
+    > = Rc::new(RefCell::new(Vec::new()));
     // Recherches récentes persistées + fenêtre historique
     // séparée façon IINA (cahier §4) : même état partagé
     // que le panneau latéral, ouvert/fermé suivi ici pour
@@ -12204,6 +12217,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_query = history_query.clone();
         let history_collapsed = history_collapsed.clone();
         let history_row_map = history_row_map.clone();
+        let playlist_row_map = playlist_row_map.clone();
         let history_searches = history_searches.clone();
         let history_window_open = history_window_open.clone();
         let history_selected = history_selected.clone();
@@ -12706,6 +12720,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     match panel {
                 1 => {
                     if tab == 1 {
+                        // Onglet Chapitres : aucune ligne
+                        // playlist affichée, carte vidée
+                        // pour qu'aucun callback périmé ne
+                        // remappe sur d'anciennes lignes.
+                        playlist_row_map.borrow_mut().clear();
                         // Chapitres réels libmpv
                         let list = player.borrow().as_ref().map(|m| {
                             // Borne anti-gel, comme les menus.
@@ -12737,9 +12756,104 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         recheck_missing_flags(
                             &mut playlist.borrow_mut());
                         let pl = playlist.borrow();
-                        let selected_indices = pl.selected_indices();
+                        // Groupes IPTV repliables : lignes
+                        // affichées (en-têtes + entrées
+                        // visibles) et carte de remappage
+                        // publiée pour tous les callbacks.
+                        // Sans groupe annoncé, entrées
+                        // seules comme avant.
+                        let display_rows =
+                            pandia_neuf::panels::playlist_display_rows(
+                                pl.items(),
+                                &prefs.borrow()
+                                    .playlist_collapsed_groups,
+                                pl.current_index(),
+                            );
+                        *playlist_row_map.borrow_mut() =
+                            display_rows.clone();
+                        let grouped =
+                            pandia_neuf::panels::playlist_is_grouped(
+                                &display_rows);
+                        let en = app.get_lang_en();
+                        // Rang parmi les sélectionnées
+                        // visibles : la géométrie du glisser
+                        // compte des lignes affichées, les
+                        // sélectionnées cachées dans un
+                        // groupe replié n'y prennent pas de
+                        // place.
+                        let mut visible_ranks =
+                            vec![-1i32; display_rows.len()];
+                        let mut visible_rank = 0i32;
+                        for (display, drow) in
+                            display_rows.iter().enumerate()
+                        {
+                            if let pandia_neuf::panels::PlaylistDisplayRow::Entry { index } = drow {
+                                if pl.is_selected(*index) {
+                                    visible_ranks[display] =
+                                        visible_rank;
+                                    visible_rank += 1;
+                                }
+                            }
+                        }
                         ("Playlist et chapitres", vec!["Playlist".into(), "Chapitres".into()],
-                         pl.items().iter().enumerate().map(|(i,it)| {
+                         display_rows.iter().enumerate().map(|(display, drow)| {
+                         // Dernier rang visible de sa carte :
+                         // ligne suivante = en-tête ou fin.
+                         let group_last = grouped
+                             && matches!(
+                                 display_rows.get(display + 1),
+                                 None
+                                 | Some(pandia_neuf::panels::PlaylistDisplayRow::Header { .. }));
+                         match drow {
+                         pandia_neuf::panels::PlaylistDisplayRow::Header {
+                             label, count, expanded,
+                             contains_current, ..
+                         } => {
+                             let label = label.clone()
+                                 .unwrap_or_else(|| {
+                                     if en { "Ungrouped".into() }
+                                     else { "Sans groupe".into() }
+                                 });
+                             let mut row = panel_row(
+                                 label.clone(),
+                                 format!(
+                                     "{label}, {count} {}",
+                                     if en {
+                                         if *count > 1 { "items" }
+                                         else { "item" }
+                                     } else if *count > 1 {
+                                         "éléments"
+                                     } else {
+                                         "élément"
+                                     }),
+                                 if *contains_current {
+                                     if en {
+                                         "Group of the current item, always expanded to keep it visible"
+                                     } else {
+                                         "Groupe de l’élément en cours, toujours déplié pour le garder visible"
+                                     }
+                                 } else if en {
+                                     if *expanded {
+                                         "Expanded group, activate to collapse"
+                                     } else {
+                                         "Collapsed group, activate to expand"
+                                     }
+                                 } else if *expanded {
+                                     "Groupe déplié, activer pour replier"
+                                 } else {
+                                     "Groupe replié, activer pour déplier"
+                                 }.into(),
+                                 count.to_string(),
+                                 1, false, false, true, true);
+                             row.expanded = *expanded;
+                             row.grouped = true;
+                             row.group_first = true;
+                             row.group_last = group_last;
+                             row
+                         }
+                         pandia_neuf::panels::PlaylistDisplayRow::Entry { index: i } => {
+                             let i = *i;
+                             let it = &pl.items()[i];
                              let current = pl.current_index() == Some(i);
                              let selected = pl.is_selected(i);
                              // Durée annoncée par la liste
@@ -12750,20 +12864,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                  .filter(|d| *d > 0.0)
                                  .map(pandia_neuf::fmt_time);
                              let mut row = panel_action(
-                                 match (&it.group, &duration) {
-                                     (Some(g), Some(d)) => format!(
-                                         "{}. {} · {g} · {d}",
-                                         i+1, it.title),
-                                     (Some(g), None) => format!(
-                                         "{}. {} · {g}",
-                                         i+1, it.title),
-                                     (None, Some(d)) => format!(
-                                         "{}. {} · {d}",
-                                         i+1, it.title),
-                                     (None, None) => format!(
-                                         "{}. {}",
-                                         i+1, it.title),
-                                 },
+                                 // Groupe porté par l'en-tête
+                                 // de carte, jamais répété en
+                                 // ligne ; durée portée par
+                                 // `value`, affichée à droite
+                                 // dans l'interface : un titre
+                                 // long ne la tronque jamais.
+                                 format!("{}. {}", i+1, it.title),
                                  it.title.clone(),
                                  // Absent : Narrator entend
                                  // l'absence et la sortie,
@@ -12802,14 +12909,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             row.missing = it.missing;
                              row.selected = selected;
-                             // Rang dans la sélection : le glisser
-                             // multi-lignes calcule le bord réel du
-                             // bloc déposé (drag_block_insert).
-                             row.selected_rank = selected_indices
-                                 .iter()
-                                 .position(|index| *index == i)
-                                 .map(|rank| rank as i32)
-                                 .unwrap_or(-1);
+                             row.grouped = grouped;
+                             row.group_last = group_last;
+                             row.can_move_up = i > 0;
+                             row.can_move_down =
+                                 i + 1 < pl.len();
+                             // Rang dans la sélection visible :
+                             // le glisser multi-lignes calcule
+                             // le bord affiché du bloc déposé.
+                             row.selected_rank =
+                                 visible_ranks[display];
                              // Narrator entend les deux états
                              // sans confusion : en cours dans
                              // la description ci-dessus,
@@ -12847,6 +12956,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                      "non sélectionné"
                                  }).into();
                              row
+                         }
+                         }
                          }).collect())
                     }
                 }
@@ -13429,13 +13540,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .into());
                 app.set_playlist_selection_count(
                     pl.selected_count() as i32);
+                // Sélection visible seule pour la
+                // géométrie du glisser (repliés exclus).
+                app.set_playlist_visible_selection_count(
+                    playlist_row_map.borrow().iter()
+                        .filter(|row| matches!(
+                            row,
+                            pandia_neuf::panels::PlaylistDisplayRow::Entry { index }
+                            if pl.is_selected(*index)))
+                        .count() as i32);
                 app.set_playlist_sort_mode(match pl.sort_mode() {
                     None => 0,
                     Some(pandia_neuf::panels::SortMode::ByName) => 1,
                     Some(pandia_neuf::panels::SortMode::ByPath) => 2,
                 });
+                // Courant en coordonnée affichée :
+                // en-têtes et replis décalent les lignes,
+                // le glyphe en cours vise la vraie ligne.
                 app.set_panel_current_index(
-                    pl.current_index().map(|i| i as i32).unwrap_or(-1));
+                    pl.current_index()
+                        .and_then(|i| {
+                            pandia_neuf::panels::playlist_display_row_of_entry(
+                                &playlist_row_map.borrow(), i)
+                        })
+                        .map(|row| row as i32)
+                        .unwrap_or(-1));
             } else {
                 app.set_playlist_mode(false);
                 app.set_playlist_shuffled(false);
@@ -13443,6 +13572,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_playlist_total("".into());
                 app.set_playlist_total_accessible("".into());
                 app.set_playlist_selection_count(0);
+                app.set_playlist_visible_selection_count(0);
                 app.set_playlist_sort_mode(0);
                 app.set_panel_current_index(-1);
             }
@@ -15582,6 +15712,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         {
             let handle = handle_playlist_action.clone();
+            let playlist_row_map_action = playlist_row_map.clone();
             let weak_add = app.as_weak();
             let playlist_add = playlist_outer.clone();
             let queue_add = queue_items.clone();
@@ -15639,17 +15770,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     refresh_add();
                     return;
                 }
+                // Lignes affichées → indices réels :
+                // monter/descendre/retirer visent l'entrée
+                // réelle sous l'en-tête de groupe, jamais
+                // le voisin. En-tête ou ligne périmée :
+                // rien. Actions sans indice inchangées.
+                let index = match action.as_str() {
+                    "up" | "down" | "remove" | "play-next" => {
+                        let Ok(display) = usize::try_from(index)
+                        else { return };
+                        match pandia_neuf::panels::playlist_entry_at_display(
+                            &playlist_row_map_action.borrow(), display)
+                        {
+                            Some(real) => real as i32,
+                            None => return,
+                        }
+                    }
+                    _ => index,
+                };
                 if let Some(action) =
                     PlaylistAction::parse(action.as_str(), index) {
                     handle(action);
                 }
             });
         }
-        app.on_playlist_move_to(move |from, to| {
-            if let Some(action) = PlaylistAction::parse_move_to(from, to) {
-                handle_playlist_action(action);
-            }
-        });
+        {
+            let playlist_row_map_drag = playlist_row_map.clone();
+            app.on_playlist_move_to(move |from, to| {
+                // Glisser en coordonnées affichées →
+                // indices réels (en-têtes compris :
+                // déposer sur un en-tête vise le début
+                // de son tronçon, panels::playlist_drag_real).
+                let (Ok(from), Ok(to)) =
+                    (usize::try_from(from), usize::try_from(to))
+                else { return };
+                let Some((from, to)) =
+                    pandia_neuf::panels::playlist_drag_real(
+                        &playlist_row_map_drag.borrow(), from, to)
+                else { return };
+                if let Some(action) = PlaylistAction::parse_move_to(
+                    from as i32, to as i32) {
+                    handle_playlist_action(action);
+                }
+            });
+        }
         {
             // Ctrl+clic / Maj+clic façon IINA : sélection
             // seule, jamais de lecture, jamais libmpv. La
@@ -15659,12 +15823,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let weak = app.as_weak();
             let playlist = playlist_outer.clone();
             let refresh = refresh_panel.clone();
+            let playlist_row_map_select = playlist_row_map.clone();
             app.on_playlist_select_click(move |index, ctrl, shift| {
                 let Some(app) = weak.upgrade() else { return };
                 if !app.get_playlist_open() || app.get_playlist_tab() != 0 {
                     return;
                 }
-                let Ok(index) = usize::try_from(index) else { return };
+                let Ok(display) = usize::try_from(index) else { return };
+                // Ligne affichée → entrée réelle ; un
+                // en-tête ne se sélectionne jamais.
+                let Some(index) =
+                    pandia_neuf::panels::playlist_entry_at_display(
+                        &playlist_row_map_select.borrow(), display)
+                else { return };
                 if playlist.borrow_mut().select_click(index, ctrl, shift) {
                     refresh();
                 }
@@ -16564,6 +16735,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_collapsed = history_collapsed.clone();
         let history_sidebar_selection =
             history_sidebar_selection.clone();
+        let playlist_row_map_panel = playlist_row_map.clone();
+        let prefs_panel = prefs.clone();
         let state_panel = state.clone();
         let music_panel = music_mode.clone();
         let aspect_lock_panel = aspect_lock.clone();
@@ -16579,6 +16752,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let idx = i.max(0) as usize;
             match (panel, tab) {
                 (1, 0) => {
+                    // Ligne affichée → entrée réelle, ou
+                    // en-tête de groupe IPTV : bascule du
+                    // repli persisté, jamais une lecture.
+                    // Groupe du courant : refus dit, le
+                    // courant reste visible.
+                    let idx = match playlist_row_map_panel
+                        .borrow().get(idx).cloned()
+                    {
+                        Some(pandia_neuf::panels::PlaylistDisplayRow::Entry { index }) => index,
+                        Some(pandia_neuf::panels::PlaylistDisplayRow::Header { key, contains_current, .. }) => {
+                            let toggle = pandia_neuf::panels::toggle_playlist_collapsed(
+                                &mut prefs_panel.borrow_mut().playlist_collapsed_groups,
+                                &key, contains_current);
+                            if toggle == pandia_neuf::panels::PlaylistGroupToggle::RefusedCurrent {
+                                app.set_notice(if app.get_lang_en() {
+                                    "Group of the current item stays expanded".into()
+                                } else {
+                                    "Le groupe de l’élément en cours reste déplié".into()
+                                });
+                            } else {
+                                save_prefs(&prefs_panel);
+                            }
+                            refresh();
+                            return;
+                        }
+                        None => return,
+                    };
                     // Entrée absente grisée façon IINA :
                     // existence revérifiée au clic (restauré
                     // = lecture normale), absent = notice
@@ -17236,6 +17436,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_row_map = history_row_map.clone();
         let history_sidebar_selection =
             history_sidebar_selection.clone();
+        let playlist_row_map_context = playlist_row_map.clone();
         let refresh_panel = refresh_panel.clone();
         app.on_row_context_menu(move |index, x, y| {
             let Some(app) = weak.upgrade() else { return };
@@ -17269,7 +17470,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     _ => return,
                 }
             } else {
-                index
+                // Playlist : ligne affichée → entrée
+                // réelle (en-têtes de groupes IPTV) ;
+                // en-tête = aucun menu de ligne.
+                match pandia_neuf::panels::playlist_entry_at_display(
+                    &playlist_row_map_context.borrow(), index)
+                {
+                    Some(real) => real,
+                    None => return,
+                }
             };
             let snapshot = row_snapshot(
                 kind,
@@ -20012,6 +20221,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let row_target = row_target.clone();
         let refresh_row = refresh_panel.clone();
         let history_row_map = history_row_map.clone();
+        let playlist_row_map_dispatch = playlist_row_map.clone();
         let pending_delete = pending_delete.clone();
         let delete_confirm = delete_confirm.clone();
         let player_row = player.clone();
@@ -20087,6 +20297,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 index
             };
+            // Playlist : même conversion réel → affiché
+            // (en-têtes de groupes IPTV) pour panel-item
+            // et playlist-action, qui attendent la ligne
+            // affichée. Entrée cachée dans un groupe
+            // replié menu ouvert : refus dit.
+            let playlist_row = if target.kind == RowKind::Playlist {
+                match pandia_neuf::panels::playlist_display_row_of_entry(
+                    &playlist_row_map_dispatch.borrow(), target.index)
+                {
+                    Some(row) => row as i32,
+                    None => {
+                        app.set_notice(
+                            video_notice(
+                                "La liste a changé : rouvre le menu de la ligne",
+                                "The list has changed: reopen the row menu",
+                                app.get_lang_en()).into());
+                        return true;
+                    }
+                }
+            } else {
+                index
+            };
             // Chemin de la ligne visée, les deux sidebars :
             // nouvelle fenêtre, Explorateur, corbeille et
             // copier l'adresse le partagent (menu playlist
@@ -20112,18 +20344,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 (RowKind::Home, RowAction::Play) => {
                     app.invoke_open_recent(index)
                 }
-                (_, RowAction::Play) => app.invoke_panel_item(1, index),
+                (_, RowAction::Play) => app.invoke_panel_item(1, playlist_row),
                 (RowKind::Playlist, RowAction::PlayNext) => {
-                    app.invoke_playlist_action("play-next".into(), index)
+                    app.invoke_playlist_action("play-next".into(), playlist_row)
                 }
                 (RowKind::Playlist, RowAction::MoveUp) => {
-                    app.invoke_playlist_action("up".into(), index)
+                    app.invoke_playlist_action("up".into(), playlist_row)
                 }
                 (RowKind::Playlist, RowAction::MoveDown) => {
-                    app.invoke_playlist_action("down".into(), index)
+                    app.invoke_playlist_action("down".into(), playlist_row)
                 }
                 (RowKind::Playlist, RowAction::Remove) => {
-                    app.invoke_playlist_action("remove".into(), index)
+                    app.invoke_playlist_action("remove".into(), playlist_row)
                 }
                 (RowKind::History, RowAction::Remove) => {
                     app.invoke_history_remove(history_row)
@@ -23947,7 +24179,7 @@ mod tests {
         let main = include_str!("main.rs").replace("\r\n", "\n");
         for requis in [
             "RowAction::PlayNext",
-            "app.invoke_playlist_action(\"play-next\".into(), index)",
+            "app.invoke_playlist_action(\"play-next\".into(), playlist_row)",
             "PlaylistAction::PlayNext(i)",
             "after_model.play_next(i)",
             "RowAction::CopyAddress",

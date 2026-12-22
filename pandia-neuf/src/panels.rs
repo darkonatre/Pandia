@@ -32,6 +32,9 @@ pub struct PlaylistItem {
     pub duration_secs: Option<f64>,
     /// Groupe IPTV de la source propre à l'utilisateur.
     pub group: Option<String>,
+    /// Logo IPTV annoncé par la liste utilisateur,
+    /// assaini, jamais téléchargé (pastille initiale).
+    pub logo: Option<String>,
     /// En-têtes HTTP propres à cette chaîne (liste de
     /// l'utilisateur), posés par fichier dans libmpv.
     /// Jamais affichés ni journalisés (voir
@@ -67,7 +70,7 @@ impl PlaylistItem {
             title
         };
         let duration_secs = duration_secs.filter(|d| d.is_finite() && *d >= 0.0);
-        Self { path, title, duration_secs, group: None, headers: crate::launch::HttpHeaders::default(), headers_not_in_mpv: false, missing: false }
+        Self { path, title, duration_secs, group: None, logo: None, headers: crate::launch::HttpHeaders::default(), headers_not_in_mpv: false, missing: false }
     }
 }
 
@@ -331,7 +334,9 @@ impl Playlist {
     /// dans libmpv (réinsertion réussie).
     pub fn mark_headers_in_mpv(&mut self, index: usize) {
         if let Some(item) = self.items.get_mut(index) {
-            item.headers_not_in_mpv = false;
+            item.logo = item.logo.as_deref()
+            .and_then(crate::launch::sanitize_logo_url);
+        item.headers_not_in_mpv = false;
         }
     }
 
@@ -657,6 +662,8 @@ impl Playlist {
         }
         item.group = item.group.as_deref()
             .and_then(crate::launch::sanitize_playlist_title);
+        item.logo = item.logo.as_deref()
+            .and_then(crate::launch::sanitize_logo_url);
         item.headers = if crate::launch::is_http_url(
             &item.path.to_string_lossy())
         {
@@ -691,6 +698,9 @@ impl Playlist {
             }
             if existing.group.is_none() {
                 existing.group = item.group;
+            }
+            if existing.logo.is_none() {
+                existing.logo = item.logo;
             }
             // En-têtes complétés champ par champ, première
             // valeur gagnante. L'entrée libmpv miroir, elle,

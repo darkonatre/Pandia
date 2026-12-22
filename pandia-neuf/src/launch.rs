@@ -27,6 +27,11 @@ pub struct LaunchItem {
     /// (`group-title` EXTINF ou `#EXTGRP`), assaini comme
     /// le titre. Aucune source n'est fournie par Pandia.
     pub group: Option<String>,
+    /// Logo IPTV annoncé (`tvg-logo`), adresse http/https
+    /// assainie sans identifiants. Jamais téléchargé par
+    /// Pandia : pastille d'initiales à l'écran, adresse
+    /// conservée pour l'export de la liste utilisateur.
+    pub logo: Option<String>,
     /// En-têtes HTTP propres à cette chaîne, annoncés par
     /// la liste de l'utilisateur (`#EXTVLCOPT`,
     /// `#KODIPROP` ou suffixe d'adresse
@@ -51,6 +56,7 @@ impl LaunchItem {
             title: None,
             duration_secs: None,
             group: None,
+            logo: None,
             headers: HttpHeaders::default(),
             missing: false,
         }
@@ -787,7 +793,7 @@ pub fn parse_playlist_entries(content: &str, is_pls: bool) -> Vec<LaunchItem> {
         return parse_pls_entries(content);
     }
     let mut entries = Vec::new();
-    let mut pending: Option<(Option<String>, Option<f64>, Option<String>)> = None;
+    let mut pending: Option<(Option<String>, Option<f64>, Option<String>, Option<String>)> = None;
     let mut current_group: Option<String> = None;
     // En-têtes HTTP de la prochaine entrée seulement :
     // remis à zéro à chaque adresse consommée, jamais
@@ -826,8 +832,8 @@ pub fn parse_playlist_entries(content: &str, is_pls: bool) -> Vec<LaunchItem> {
         if line.starts_with('#') {
             continue;
         }
-        let (title, duration_secs, group) =
-            pending.take().unwrap_or((None, None, None));
+        let (title, duration_secs, group, logo) =
+            pending.take().unwrap_or((None, None, None, None));
         // Suffixe d'en-têtes éventuel, appliqué après
         // les directives (prioritaire champ par champ)
         // et retiré de l'adresse gardée et jouée.
@@ -836,6 +842,7 @@ pub fn parse_playlist_entries(content: &str, is_pls: bool) -> Vec<LaunchItem> {
         entries.push(LaunchItem {
             path: path.to_string(), title, duration_secs,
             group: group.or_else(|| current_group.clone()),
+            logo,
             headers,
             missing: false,
         });
@@ -1034,7 +1041,7 @@ fn strip_extgrp(line: &str) -> Option<&str> {
     (head.eq_ignore_ascii_case("#EXTGRP:")).then_some(rest)
 }
 
-fn parse_extinf(rest: &str) -> (Option<String>, Option<f64>, Option<String>) {
+fn parse_extinf(rest: &str) -> (Option<String>, Option<f64>, Option<String>, Option<String>) {
     let rest = rest.trim_start();
     let duration_token = rest.split(|c: char| c == ',' || c.is_whitespace())
         .next().unwrap_or("");
@@ -1060,7 +1067,7 @@ fn parse_extinf(rest: &str) -> (Option<String>, Option<f64>, Option<String>) {
             _ => {}
         }
     }
-    (title, duration, extinf_group(rest))
+    (title, duration, extinf_group(rest), extinf_logo(rest))
 }
 
 /// Attribut IPTV `group-title="..."` (guillemets ou valeur
@@ -1068,6 +1075,52 @@ fn parse_extinf(rest: &str) -> (Option<String>, Option<f64>, Option<String>) {
 /// assainie comme un titre : aucun contrôle, aucun
 /// identifiant d'adresse, longueur bornée.
 fn extinf_group(rest: &str) -> Option<String> {
+    extinf_attribute(rest, "group-title")
+        .and_then(|v| sanitize_playlist_title(&v))
+}
+
+/// Logo IPTV `tvg-logo="..."`, cherché seulement avant
+/// le titre et assaini comme une adresse d'image
+/// http/https sans identifiants. Pandia ne le télécharge
+/// jamais (aucune requête surprise vers la source) : il
+/// sert de marqueur pour la pastille d'initiales et il
+/// est réexporté dans la liste de l'utilisateur.
+fn extinf_logo(rest: &str) -> Option<String> {
+    extinf_attribute(rest, "tvg-logo")
+        .and_then(|v| sanitize_logo_url(&v))
+}
+
+/// Adresse de logo assainie : http/https seulement,
+/// bornée, aucun blanc/contrôle/guillemet, aucun
+/// identifiant dans l'autorité, fragment retiré.
+pub fn sanitize_logo_url(raw: &str) -> Option<String> {
+    let value = raw.trim();
+    if value.chars().count() > MAX_REFERRER_CHARS
+        || value.contains('"')
+        || !is_browser_url(value)
+    {
+        return None;
+    }
+    let (_, rest) = value.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return None;
+    }
+    Some(value.split('#').next().unwrap_or(value).to_string())
+}
+
+/// Initiales de pastille logo : deux premières lettres
+/// ou chiffres du titre, majuscules, jamais inventées
+/// au-delà du titre réel.
+pub fn logo_initials(title: &str) -> String {
+    title.chars()
+        .filter(|c| c.is_alphanumeric())
+        .take(2)
+        .flat_map(|c| c.to_uppercase())
+        .collect()
+}
+
+fn extinf_attribute(rest: &str, name: &str) -> Option<String> {
     // Attributs seulement, avant la virgule du titre hors
     // guillemets : un titre contenant group-title= ne crée
     // pas un faux groupe.
@@ -1082,8 +1135,8 @@ fn extinf_group(rest: &str) -> Option<String> {
         }
     }
     let lower=attrs.to_ascii_lowercase();
-    let pos=lower.find("group-title")?;
-    let after=attrs[pos+"group-title".len()..].trim_start();
+    let pos=lower.find(name)?;
+    let after=attrs[pos+name.len()..].trim_start();
     let after=after.strip_prefix('=')?.trim_start();
     let value=if let Some(quoted)=after.strip_prefix('"') {
         let mut out=String::new(); let mut esc=false;
@@ -1094,7 +1147,7 @@ fn extinf_group(rest: &str) -> Option<String> {
             else { out.push(c); }
         } out
     } else { after.split([',',' ','\t']).next().unwrap_or("").to_string() };
-    sanitize_playlist_title(&value)
+    Some(value)
 }
 
 fn parse_pls_entries(content: &str) -> Vec<LaunchItem> {
@@ -1130,6 +1183,7 @@ fn parse_pls_entries(content: &str) -> Vec<LaunchItem> {
         title: titles.get(&number).cloned(),
         duration_secs: lengths.get(&number).copied(),
         group: None,
+        logo: None,
         headers: HttpHeaders::default(),
         missing: false,
         path,
@@ -3275,6 +3329,24 @@ mod tests {
         let fake = parse_playlist_entries(
             "#EXTINF:-1,group-title=\"Faux\"\nhttps://exemple.test/d.m3u8\n", false);
         assert_eq!(fake[0].group, None);
+    }
+
+    #[test]
+    fn iptv_tvg_logo_assaini_et_initiales() {
+        let entries = parse_playlist_entries(concat!(
+            "#EXTM3U\n",
+            "#EXTINF:-1 tvg-logo=\"https://exemple.test/a,b.png\" group-title=\"Sport\",Chaîne A\n",
+            "https://exemple.test/a.m3u8\n",
+            "#EXTINF:-1,Chaîne B tvg-logo=\"https://exemple.test/faux.png\"\n",
+            "https://exemple.test/b.m3u8\n",
+            "#EXTINF:-1 tvg-logo=\"file:///secret.png\",Chaîne C\n",
+            "https://exemple.test/c.m3u8\n"), false);
+        assert_eq!(entries[0].logo.as_deref(),
+            Some("https://exemple.test/a,b.png"));
+        assert_eq!(entries[1].logo, None);
+        assert_eq!(entries[2].logo, None);
+        assert_eq!(logo_initials("Chaîne A"), "CH");
+        assert_eq!(logo_initials("  7 sur 7"), "7S");
     }
 
     #[test]

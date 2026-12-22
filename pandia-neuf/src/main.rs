@@ -4889,8 +4889,56 @@ fn publish_log_window_state(
     }
 }
 
+/// Entrée playlist libmpv : chemin ou adresse, plus les
+/// en-têtes HTTP propres à cette chaîne (vides pour un
+/// fichier local ou un flux sans directive). Chaque
+/// `loadfile` les pose en options par fichier : posées
+/// pendant la lecture de cet élément seul, restaurées
+/// par libmpv ensuite, jamais héritées par le suivant.
+type MpvEntry = (String, pandia_neuf::launch::HttpHeaders);
+
+/// `loadfile` avec les en-têtes par fichier de
+/// l'élément (forme historique sans en-tête). Aucune
+/// valeur n'est journalisée ici ni ailleurs.
+fn loadfile_command(
+    m: &Mpv,
+    path: &str,
+    flags: &str,
+    headers: &pandia_neuf::launch::HttpHeaders,
+) -> i32 {
+    let args = pandia_neuf::launch::mpv_loadfile_args(path, flags, headers);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    m.command(&refs)
+}
+
+/// Entrées libmpv d'une playlist modèle, dans l'ordre.
+fn playlist_entries(pl: &Playlist) -> Vec<MpvEntry> {
+    pl.items()
+        .iter()
+        .map(|it| (
+            it.path.to_string_lossy().into_owned(),
+            it.headers.clone(),
+        ))
+        .collect()
+}
+
+/// Entrées libmpv pour des chemins déjà calculés
+/// (corbeille : restants, reprise), en-têtes retrouvés
+/// dans le modèle par chemin exact ; chemin inconnu du
+/// modèle = aucun en-tête, jamais ceux d'un autre.
+fn entries_for_paths(pl: &Playlist, paths: &[String]) -> Vec<MpvEntry> {
+    paths.iter().map(|path| {
+        let headers = pl.items().iter()
+            .find(|it| it.path.to_string_lossy() == path.as_str())
+            .map(|it| it.headers.clone())
+            .unwrap_or_default();
+        (path.clone(), headers)
+    }).collect()
+}
+
 /// Reconstruit la playlist libmpv en miroir exact de
-/// `paths`, puis joue `play_index` si demandé (sinon rien
+/// `entries` (en-têtes par fichier compris), puis joue
+/// `play_index` si demandé (sinon rien
 /// ne joue : accueil avec liste conservée). Sert après une
 /// mise à la corbeille (élément suivant) et pour la reprise
 /// après échec (même film, même place). Si l'ajout de
@@ -4899,7 +4947,7 @@ fn publish_log_window_state(
 /// `Err` = message affichable, jamais un silence.
 fn rebuild_mpv_playlist(
     player: &Rc<RefCell<Option<Mpv>>>,
-    paths: &[String],
+    entries: &[MpvEntry],
     play_index: Option<usize>,
     paused: bool,
 ) -> Result<(), String> {
@@ -4909,14 +4957,14 @@ fn rebuild_mpv_playlist(
     };
     m.command(&["stop"]);
     m.command(&["playlist-clear"]);
-    let mut appended: Vec<bool> = Vec::with_capacity(paths.len());
-    for path in paths {
-        appended.push(m.command(&["loadfile", path, "append"]) >= 0);
+    let mut appended: Vec<bool> = Vec::with_capacity(entries.len());
+    for (path, headers) in entries {
+        appended.push(loadfile_command(m, path, "append", headers) >= 0);
     }
     let Some(index) = play_index else {
         return Ok(());
     };
-    let Some(target) = paths.get(index) else {
+    let Some((target, target_headers)) = entries.get(index) else {
         return Err("Élément suivant introuvable dans la liste".into());
     };
     if appended.get(index).copied().unwrap_or(false) {
@@ -4925,7 +4973,7 @@ fn rebuild_mpv_playlist(
         if m.command(&["playlist-play-index", &format!("{mpv_index}")]) < 0 {
             return Err("Lecture de l'élément suivant impossible".into());
         }
-    } else if m.command(&["loadfile", target, "replace"]) < 0 {
+    } else if loadfile_command(m, target, "replace", target_headers) < 0 {
         return Err("Lecture de l'élément suivant impossible".into());
     }
     m.set_flag("pause", paused);
@@ -5196,25 +5244,43 @@ fn play_playlist_step(
     };
     match target {
         Some(index) => {
-            let rc = match player.borrow().as_ref() {
-                Some(m) => {
-                    // Seul lisible en boucle liste : relire
-                    // le courant depuis le début plutôt que
-                    // dépendre d'un play-index sur lui-même.
-                    let rc = if current == Some(index) {
-                        m.command(&["seek", "0", "absolute"])
-                    } else {
-                        m.command(&[
-                            "playlist-play-index",
-                            &format!("{index}"),
-                        ])
-                    };
-                    if rc >= 0 {
-                        m.set_flag("pause", false);
+            // En-têtes complétés après l'entrée libmpv :
+            // reconstruire (chaque élément repart avec ses
+            // options par fichier) plutôt que jouer
+            // l'ancienne entrée sans en-têtes.
+            let stale = playlist.borrow().headers_not_in_mpv(index);
+            let rc = if stale && current != Some(index) {
+                let entries = playlist_entries(&playlist.borrow());
+                match rebuild_mpv_playlist(
+                    player, &entries, Some(index), false)
+                {
+                    Ok(()) => {
+                        playlist.borrow_mut().mark_all_headers_in_mpv();
+                        0
                     }
-                    rc
+                    Err(_) => -1,
                 }
-                None => -1,
+            } else {
+                match player.borrow().as_ref() {
+                    Some(m) => {
+                        // Seul lisible en boucle liste : relire
+                        // le courant depuis le début plutôt que
+                        // dépendre d'un play-index sur lui-même.
+                        let rc = if current == Some(index) {
+                            m.command(&["seek", "0", "absolute"])
+                        } else {
+                            m.command(&[
+                                "playlist-play-index",
+                                &format!("{index}"),
+                            ])
+                        };
+                        if rc >= 0 {
+                            m.set_flag("pause", false);
+                        }
+                        rc
+                    }
+                    None => -1,
+                }
             };
             if rc < 0 {
                 app.set_notice(video_notice(
@@ -5564,13 +5630,18 @@ fn apply_loop_mode(
 fn sync_playlist_removal(
     player: &Rc<RefCell<Option<Mpv>>>,
     before: &[String],
-    target: &[String],
+    target_entries: &[MpvEntry],
     remove_index: usize,
     current: Option<usize>,
     has_media: bool,
     paused: bool,
     play_after: Option<usize>,
 ) -> PlaylistSync {
+    // Chemins cibles pour les vérifications miroir ;
+    // les en-têtes ne servent qu'à la reconstruction.
+    let target: Vec<String> = target_entries.iter()
+        .map(|(path, _)| path.clone()).collect();
+    let target = target.as_slice();
     {
         let player_ref = player.borrow();
         let Some(m) = player_ref.as_ref() else {
@@ -5637,7 +5708,7 @@ fn sync_playlist_removal(
     // (ou rien), pause respectée, miroir reconstruit
     // par le chemin déjà prouvé de la corbeille. Les
     // absents restent dans le miroir, grisés.
-    match rebuild_mpv_playlist(player, target, play_after, paused) {
+    match rebuild_mpv_playlist(player, target_entries, play_after, paused) {
         Ok(()) => {
             let player_ref = player.borrow();
             match player_ref.as_ref() {
@@ -10060,7 +10131,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // sur l'élément déjà courant en fin.
                 let restart = playlist_timer.borrow()
                     .current_index() == Some(index);
-                if let Some(m) = player_timer.borrow().as_ref() {
+                // En-têtes pas encore dans l'entrée libmpv
+                // (réimport) : reconstruction, sinon
+                // l'enchaînement partirait sans eux.
+                let stale = !restart
+                    && playlist_timer.borrow().headers_not_in_mpv(index);
+                if stale {
+                    let entries =
+                        playlist_entries(&playlist_timer.borrow());
+                    if rebuild_mpv_playlist(
+                        &player_timer, &entries, Some(index), false)
+                        .is_ok()
+                    {
+                        playlist_timer.borrow_mut()
+                            .mark_all_headers_in_mpv();
+                    }
+                } else if let Some(m) = player_timer.borrow().as_ref() {
                     if restart {
                         m.command(&["seek", "0", "absolute"]);
                     } else {
@@ -11054,14 +11140,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let _ = snapshot.save_to(&history_path);
             }
-            let (idx, is_new, total) = {
+            let (idx, is_new, total, model_headers, stale, entries) = {
                 let mut pl = playlist_open.borrow_mut();
                 let mut entry = PlaylistItem::new(
                     path.clone(), title.clone(), item.duration_secs);
                 entry.group = item.group.clone();
+                entry.headers = item.headers.clone();
                 let (i, added) = pl.add_or_enrich(entry);
                 pl.set_current(i);
-                (i, added, pl.len())
+                // En-têtes effectifs du modèle : ceux de la
+                // liste, ou ceux déjà connus si l'ouverture
+                // vient de la sidebar/historique sans eux.
+                let headers = pl.items().get(i)
+                    .map(|it| it.headers.clone())
+                    .unwrap_or_default();
+                let stale = pl.headers_not_in_mpv(i);
+                let entries = if stale {
+                    playlist_entries(&pl)
+                } else {
+                    Vec::new()
+                };
+                (i, added, pl.len(), headers, stale, entries)
             };
             // Présentation selon le fichier : MP3 = carré
             // musique automatique, film après MP3 automatique
@@ -11076,14 +11175,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 music_open.borrow_mut().on_media(audio, had_media, &ctx)
             });
             let mut rc = 0;
-            if let Some(m) = player.borrow().as_ref() {
+            if stale && total > 1 && !is_new {
+                // Entrée libmpv posée sans les en-têtes
+                // complétés depuis : reconstruction complète
+                // (options par fichier pour chaque élément),
+                // sinon cette chaîne partirait sans eux.
+                rc = match rebuild_mpv_playlist(
+                    &player, &entries, Some(idx), false)
+                {
+                    Ok(()) => {
+                        playlist_open.borrow_mut()
+                            .mark_all_headers_in_mpv();
+                        0
+                    }
+                    Err(_) => -1,
+                };
+            } else if let Some(m) = player.borrow().as_ref() {
                 // Playlist mpv synchronisée : append si nouveau,
                 // puis playlist-play-index (chaînage natif mpv).
+                // En-têtes en options par fichier du loadfile.
                 let mpv_len = m.get_i64("playlist-count").unwrap_or(0);
                 if total==1 || mpv_len==0 {
-                    rc = m.command(&["loadfile", &path.to_string_lossy(), "replace"]);
+                    rc = loadfile_command(
+                        m, &path.to_string_lossy(), "replace",
+                        &model_headers);
+                    if rc >= 0 {
+                        playlist_open.borrow_mut()
+                            .mark_headers_in_mpv(idx);
+                    }
                 } else {
-                    if is_new { rc = m.command(&["loadfile", &path.to_string_lossy(), "append"]); }
+                    if is_new { rc = loadfile_command(m, &path.to_string_lossy(), "append", &model_headers); }
                     if rc>=0 { rc = m.command(&["playlist-play-index", &format!("{idx}")]); }
                 }
                 m.set_flag("pause", false);
@@ -11162,7 +11283,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         path, item.display_title(), item.duration_secs);
                     entry.missing = item.missing;
                     entry.group = item.group.clone();
-                    playlist_q.borrow_mut().add_or_enrich(entry);
+                    entry.headers = item.headers.clone();
+                    let (index, _) =
+                        playlist_q.borrow_mut().add_or_enrich(entry);
+                    // En-têtes complétés sur une entrée libmpv
+                    // déjà posée sans eux, et pas l'élément en
+                    // cours : réinsertion à la même place avec
+                    // options par fichier, lecture en cours
+                    // intacte, enchaînement suivant correct.
+                    // Élément en cours ou miroir incertain :
+                    // drapeau gardé, la prochaine lecture de
+                    // cet élément reconstruira (voir open_item).
+                    let (stale, is_current, model_paths, headers) = {
+                        let pl = playlist_q.borrow();
+                        (
+                            pl.headers_not_in_mpv(index),
+                            pl.current_index() == Some(index),
+                            playlist_paths(&pl),
+                            pl.items().get(index)
+                                .map(|it| it.headers.clone())
+                                .unwrap_or_default(),
+                        )
+                    };
+                    if stale && !is_current {
+                        let reinserted = match player.borrow().as_ref() {
+                            // Miroir exact vérifié avant de
+                            // toucher un indice : sinon drapeau
+                            // gardé, reconstruction à la lecture.
+                            Some(m)
+                                if mpv_playlist_state(m)
+                                    .is_some_and(|(paths, _)| {
+                                        pandia_neuf::playlist_ops::
+                                            same_order(&paths, &model_paths)
+                                    }) =>
+                            {
+                                m.command(&[
+                                    "playlist-remove",
+                                    &index.to_string()]) >= 0
+                                && {
+                                    let args = pandia_neuf::launch::
+                                        mpv_loadfile_insert_at_args(
+                                            &item.path, index, &headers);
+                                    let refs: Vec<&str> = args.iter()
+                                        .map(String::as_str).collect();
+                                    m.command(&refs) >= 0
+                                }
+                            }
+                            _ => false,
+                        };
+                        if reinserted {
+                            playlist_q.borrow_mut()
+                                .mark_headers_in_mpv(index);
+                        }
+                    }
                     continue;
                 }
                 // Sans lecteur, rien n'est mis en file ni compté.
@@ -11171,7 +11344,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // le premier loadfile n'est pas encore compté
                 // par mpv. Append ne vole pas la lecture.
                 let rc = match player.borrow().as_ref() {
-                    Some(m) => m.command(&["loadfile", &item.path, "append"]),
+                    Some(m) => loadfile_command(
+                        m, &item.path, "append", &item.headers),
                     None => continue,
                 };
                 if rc < 0 {
@@ -11184,6 +11358,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
                 entry.missing = item.missing;
                 entry.group = item.group.clone();
+                entry.headers = item.headers.clone();
                 if playlist_q.borrow_mut().add(entry) {
                     queued += 1;
                     if item.missing {
@@ -11380,18 +11555,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let ctx = window_context(&app);
                 music_url.borrow_mut().on_media(audio, had_media, &ctx)
             });
-            let (idx,is_new,total)={let mut pl=playlist_url.borrow_mut();
-                let (i,added)=pl.add_or_enrich(PlaylistItem::new(
+            let (idx,is_new,total,model_headers,stale,entries)={
+                let mut pl=playlist_url.borrow_mut();
+                let mut entry=PlaylistItem::new(
                     std::path::PathBuf::from(url.clone()), title,
-                    item.duration_secs));
-                pl.set_current(i); (i,added,pl.len())};
+                    item.duration_secs);
+                entry.group=item.group.clone();
+                entry.headers=item.headers.clone();
+                let (i,added)=pl.add_or_enrich(entry);
+                pl.set_current(i);
+                let headers=pl.items().get(i)
+                    .map(|it| it.headers.clone())
+                    .unwrap_or_default();
+                let stale=pl.headers_not_in_mpv(i);
+                let entries=if stale {
+                    playlist_entries(&pl)
+                } else { Vec::new() };
+                (i,added,pl.len(),headers,stale,entries)};
             let mut rc = 0;
-            if let Some(m) = player.borrow().as_ref() {
-                if total==1 { rc=m.command(&["loadfile",&url,"replace"]); }
+            if stale && total>1 && !is_new {
+                // Comme open_item : entrée libmpv sans les
+                // en-têtes complétés, reconstruction.
+                rc=match rebuild_mpv_playlist(
+                    &player,&entries,Some(idx),false)
+                {
+                    Ok(())=>{
+                        playlist_url.borrow_mut()
+                            .mark_all_headers_in_mpv();
+                        0
+                    }
+                    Err(_)=>-1,
+                };
+            } else if let Some(m) = player.borrow().as_ref() {
+                if total==1 {
+                    rc=loadfile_command(m,&url,"replace",&model_headers);
+                    if rc>=0 {
+                        playlist_url.borrow_mut()
+                            .mark_headers_in_mpv(idx);
+                    }
+                }
                 else {
                     // Déjà en liste : aucun append mpv en
                     // double, on saute à son index.
-                    if is_new { rc=m.command(&["loadfile",&url,"append"]); }
+                    if is_new { rc=loadfile_command(m,&url,"append",&model_headers); }
                     if rc>=0 { rc=m.command(&["playlist-play-index",&format!("{idx}")]); }
                 }
                 m.set_flag("pause", false);
@@ -14893,7 +15099,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             item.title)
                     });
                     sync_playlist_removal(
-                        &player, &before, &playlist_paths(&after_model),
+                        &player, &before, &playlist_entries(&after_model),
                         i, current, has_media, paused, play_after)
                 }
                 PlaylistAction::RemoveSelected => {
@@ -17801,9 +18007,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     Some(_) => {
                                         playlist.borrow_mut()
                                             .set_current(n - 1);
-                                        let rc = cmd(&[
-                                            "playlist-play-index",
-                                            &format!("{}", n - 1)]);
+                                        // En-têtes pas encore dans
+                                        // l'entrée libmpv : reconstruire
+                                        // avec options par fichier.
+                                        let rc = if playlist.borrow()
+                                            .headers_not_in_mpv(n - 1)
+                                        {
+                                            let entries = playlist_entries(
+                                                &playlist.borrow());
+                                            match rebuild_mpv_playlist(
+                                                &player, &entries,
+                                                Some(n - 1), false)
+                                            {
+                                                Ok(()) => {
+                                                    playlist.borrow_mut()
+                                                        .mark_all_headers_in_mpv();
+                                                    0
+                                                }
+                                                Err(_) => -1,
+                                            }
+                                        } else {
+                                            cmd(&[
+                                                "playlist-play-index",
+                                                &format!("{}", n - 1)])
+                                        };
                                         if rc < 0 {
                                             app.set_notice(video_notice("Lecture de cet élément impossible", "Cannot play this item", app.get_lang_en()).into());
                                         } else if let Some(m) =
@@ -18034,7 +18261,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // titres. Pour le média en cours, la
                         // durée réelle libmpv complète celle
                         // annoncée à l'import si elle manquait.
-                        let entries: Vec<(String, String, Option<f64>, Option<String>)> = {
+                        let entries: Vec<(
+                            String, String, Option<f64>, Option<String>,
+                            pandia_neuf::launch::HttpHeaders,
+                        )> = {
                             let pl = playlist.borrow();
                             let current = pl.current_index();
                             let live_duration = state.borrow().duration_s;
@@ -18046,7 +18276,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 });
                                 (it.path.to_string_lossy().into_owned(),
                                  it.title.clone(), duration,
-                                 it.group.clone())
+                                 it.group.clone(), it.headers.clone())
                             }).collect()
                         };
                         if let Some(dest) = rfd::FileDialog::new()
@@ -18055,9 +18285,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .save_file()
                         {
                             let content = pandia_neuf::actions::playlist_m3u(
-                                entries.iter().map(|(path, title, duration, group)| {
+                                entries.iter().map(|(path, title, duration, group, headers)| {
                                     (path.as_str(), title.as_str(), *duration,
-                                     group.as_deref())
+                                     group.as_deref(), headers)
                                 }));
                             // Atomique : un crash pendant la
                             // sauvegarde ne tronque pas la
@@ -19473,8 +19703,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Some(format!("{} {}", e.message(), video_notice(
                         "Lecture reprise.", "Playback resumed.",
                         lang_en)));
+                // En-têtes retrouvés dans le modèle : la
+                // reprise d'une chaîne ne perd pas les siens.
+                let entries = entries_for_paths(&playlist.borrow(), &paths);
                 if let Err(recovery) = rebuild_mpv_playlist(
-                    &player, &paths, Some(play_index), was_paused,
+                    &player, &entries, Some(play_index), was_paused,
                 ) {
                     *pending_resume.borrow_mut() = None;
                     *pending_notice.borrow_mut() = None;
@@ -19507,8 +19740,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             *pending_resume.borrow_mut() = None;
             *pending_drop_subtitles.borrow_mut() = (Vec::new(), None);
+            let remaining_entries =
+                entries_for_paths(&playlist.borrow(), &plan.remaining);
             let rebuild = rebuild_mpv_playlist(
-                &player, &plan.remaining, plan.next_index, was_paused);
+                &player, &remaining_entries, plan.next_index, was_paused);
             {
                 let key = pandia_neuf::launch::dedup_key(&candidate.path);
                 let mut pl = playlist.borrow_mut();

@@ -32,6 +32,18 @@ pub struct PlaylistItem {
     pub duration_secs: Option<f64>,
     /// Groupe IPTV de la source propre à l'utilisateur.
     pub group: Option<String>,
+    /// En-têtes HTTP propres à cette chaîne (liste de
+    /// l'utilisateur), posés par fichier dans libmpv.
+    /// Jamais affichés ni journalisés (voir
+    /// `launch::HttpHeaders`, `Debug` redacté).
+    pub headers: crate::launch::HttpHeaders,
+    /// Les en-têtes du modèle ne sont pas encore dans
+    /// l'entrée libmpv miroir (complétés après coup par
+    /// un réimport) : la prochaine lecture de cet
+    /// élément doit reconstruire la playlist libmpv au
+    /// lieu d'un simple `playlist-play-index`, sinon la
+    /// chaîne partirait sans ses en-têtes.
+    pub headers_not_in_mpv: bool,
     /// Fichier local absent (import de liste, disparition
     /// depuis l'ajout) : entrée gardée visible grisée
     /// façon IINA, non lisible, retirable. Une adresse
@@ -55,7 +67,7 @@ impl PlaylistItem {
             title
         };
         let duration_secs = duration_secs.filter(|d| d.is_finite() && *d >= 0.0);
-        Self { path, title, duration_secs, group: None, missing: false }
+        Self { path, title, duration_secs, group: None, headers: crate::launch::HttpHeaders::default(), headers_not_in_mpv: false, missing: false }
     }
 }
 
@@ -305,6 +317,30 @@ impl Playlist {
                 true
             }
             None => false,
+        }
+    }
+
+    /// Les en-têtes de cet élément attendent-ils une
+    /// resynchronisation libmpv ? (voir le champ)
+    pub fn headers_not_in_mpv(&self, index: usize) -> bool {
+        self.items.get(index)
+            .is_some_and(|item| item.headers_not_in_mpv)
+    }
+
+    /// Marque les en-têtes d'un élément comme présents
+    /// dans libmpv (réinsertion réussie).
+    pub fn mark_headers_in_mpv(&mut self, index: usize) {
+        if let Some(item) = self.items.get_mut(index) {
+            item.headers_not_in_mpv = false;
+        }
+    }
+
+    /// Marque tous les en-têtes comme présents dans
+    /// libmpv (playlist reconstruite avec options par
+    /// fichier pour chaque élément).
+    pub fn mark_all_headers_in_mpv(&mut self) {
+        for item in &mut self.items {
+            item.headers_not_in_mpv = false;
         }
     }
 
@@ -571,10 +607,23 @@ impl Playlist {
 
     /// Ajoute un élément en fin de liste. Renvoie `false` (sans rien
     /// changer) si le chemin est déjà présent.
-    pub fn add(&mut self, item: PlaylistItem) -> bool {
+    pub fn add(&mut self, mut item: PlaylistItem) -> bool {
         if self.items.iter().any(|i| i.path == item.path) {
             return false;
         }
+        // Même assainissement qu'à l'import, en défense
+        // en profondeur : en-têtes seulement pour un flux
+        // http/https. L'appelant a déjà posé l'entrée
+        // libmpv avec ses en-têtes (append) : rien en
+        // attente de synchronisation.
+        item.headers = if crate::launch::is_http_url(
+            &item.path.to_string_lossy())
+        {
+            item.headers.sanitized()
+        } else {
+            crate::launch::HttpHeaders::default()
+        };
+        item.headers_not_in_mpv = false;
         if let Some(original) = &mut self.original_order {
             original.push(item.path.clone());
         }
@@ -608,6 +657,13 @@ impl Playlist {
         }
         item.group = item.group.as_deref()
             .and_then(crate::launch::sanitize_playlist_title);
+        item.headers = if crate::launch::is_http_url(
+            &item.path.to_string_lossy())
+        {
+            item.headers.sanitized()
+        } else {
+            crate::launch::HttpHeaders::default()
+        };
         let key = crate::launch::dedup_key(&item.path.to_string_lossy());
         if let Some(index) = self.items.iter().position(|existing| {
             crate::launch::dedup_key(&existing.path.to_string_lossy()) == key
@@ -635,6 +691,13 @@ impl Playlist {
             }
             if existing.group.is_none() {
                 existing.group = item.group;
+            }
+            // En-têtes complétés champ par champ, première
+            // valeur gagnante. L'entrée libmpv miroir, elle,
+            // a été posée sans eux : marquée à resynchroniser
+            // avant sa prochaine lecture (voir le champ).
+            if existing.headers.fill_missing_from(&item.headers) {
+                existing.headers_not_in_mpv = true;
             }
             // L'état d'absence le plus frais gagne :
             // réimport après restauration dégrise,
@@ -5559,6 +5622,45 @@ mod tests {
         assert_eq!(pl.items()[0].title, "Titre Injecté");
     }
 }
+    #[test]
+    fn playlist_entetes_enrichis_sans_ecraser() {
+        let mut pl = Playlist::new();
+        pl.add_or_enrich(PlaylistItem::new(
+            "https://exemple.test/a.m3u8", "Chaîne A", None));
+        assert!(!pl.headers_not_in_mpv(0));
+        // Réimport avec en-têtes : complétés, entrée
+        // libmpv marquée à resynchroniser.
+        let mut entry = PlaylistItem::new(
+            "https://exemple.test/a.m3u8", "Chaîne A", None);
+        entry.headers.user_agent = Some("Agent A".into());
+        let (index, added) = pl.add_or_enrich(entry);
+        assert_eq!((index, added), (0, false));
+        assert_eq!(pl.items()[0].headers.user_agent.as_deref(),
+            Some("Agent A"));
+        assert!(pl.headers_not_in_mpv(0));
+        pl.mark_headers_in_mpv(0);
+        assert!(!pl.headers_not_in_mpv(0));
+        // Seconde valeur différente : la première gagne,
+        // pas de resynchronisation demandée pour rien ;
+        // le référent absent, lui, se complète.
+        let mut entry = PlaylistItem::new(
+            "https://exemple.test/a.m3u8", "Chaîne A", None);
+        entry.headers.user_agent = Some("Autre agent".into());
+        entry.headers.referrer =
+            Some("https://exemple.test/page".into());
+        pl.add_or_enrich(entry);
+        assert_eq!(pl.items()[0].headers.user_agent.as_deref(),
+            Some("Agent A"));
+        assert_eq!(pl.items()[0].headers.referrer.as_deref(),
+            Some("https://exemple.test/page"));
+        assert!(pl.headers_not_in_mpv(0));
+        // Fichier local : en-têtes jamais stockés.
+        let mut local = PlaylistItem::new("/films/a.mkv", "A", None);
+        local.headers.user_agent = Some("Agent".into());
+        pl.add_or_enrich(local);
+        assert!(pl.items()[1].headers.is_empty());
+    }
+
     #[test]
     fn playlist_absente_grisee_et_reimport() {
         let mut pl = Playlist::new();

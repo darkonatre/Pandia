@@ -664,12 +664,17 @@ pub fn parse_goto_time(text: &str) -> Option<f64> {
 /// seul le titre affiché est nettoyé). Un chemin relatif
 /// commençant
 /// par `#` est préfixé `./` pour ne pas être relu comme
-/// une directive.
+/// une directive. Les en-têtes HTTP d'une chaîne
+/// (agent, référent) sont réécrits en `#EXTVLCOPT`
+/// réassainis, flux http/https seulement.
 pub fn playlist_m3u<'a>(
-    entries: impl IntoIterator<Item = (&'a str, &'a str, Option<f64>, Option<&'a str>)>,
+    entries: impl IntoIterator<Item = (
+        &'a str, &'a str, Option<f64>, Option<&'a str>,
+        &'a crate::launch::HttpHeaders,
+    )>,
 ) -> String {
     let mut out = String::from("#EXTM3U\n");
-    for (path, title, duration_secs, group) in entries {
+    for (path, title, duration_secs, group, headers) in entries {
         let clean: String = path.chars()
             .filter(|c| *c != '\n' && *c != '\r').collect();
         if clean.trim().is_empty() {
@@ -691,6 +696,22 @@ pub fn playlist_m3u<'a>(
                     " group-title=\"{g}\"")).unwrap_or_default(),
                 title.as_deref().unwrap_or(""),
             ));
+        }
+        // En-têtes de la chaîne réécrits en directives
+        // `#EXTVLCOPT` (forme relue par Pandia et VLC),
+        // réassainis, seulement pour un flux http/https :
+        // la boucle sauvegarde → réouverture garde l'agent
+        // et le référent annoncés par la liste d'origine.
+        // C'est le fichier de l'utilisateur, comme
+        // l'adresse elle-même ci-dessous.
+        if crate::launch::is_http_url(&clean) {
+            let headers = headers.sanitized();
+            if let Some(ua) = &headers.user_agent {
+                out.push_str(&format!("#EXTVLCOPT:http-user-agent={ua}\n"));
+            }
+            if let Some(referrer) = &headers.referrer {
+                out.push_str(&format!("#EXTVLCOPT:http-referrer={referrer}\n"));
+            }
         }
         if clean.starts_with('#') {
             out.push_str("./");
@@ -1201,11 +1222,11 @@ mod menu_registry_tests {
         }
         assert_eq!(
             playlist_m3u([
-                ("/films/a.mkv", "", None, None),
-                ("https://exemple.test/v", "", None, None),
-                ("", "Sans chemin", None, None),
+                ("/films/a.mkv", "", None, None, &crate::launch::HttpHeaders::EMPTY),
+                ("https://exemple.test/v", "", None, None, &crate::launch::HttpHeaders::EMPTY),
+                ("", "Sans chemin", None, None, &crate::launch::HttpHeaders::EMPTY),
                 ("/films/b
-.mkv", "", None, None),
+.mkv", "", None, None, &crate::launch::HttpHeaders::EMPTY),
             ]),
             "#EXTM3U
 /films/a.mkv
@@ -1220,11 +1241,11 @@ https://exemple.test/v
         // comprises) et durées survivent, durée inconnue
         // écrite -1 et relue inconnue.
         let content = playlist_m3u([
-            ("/films/ep1.mkv", "Épisode 1, le début", Some(3723.4), None),
-            ("https://exemple.test/flux", "Flux direct", None, None),
-            ("/films/ep2.mkv", "Sans durée", Some(-5.0), None),
-            ("/films/ep3.mkv", "", Some(60.0), None),
-            ("/films/ep4.mkv", "Durée absurde", Some(10_000_001.0), None),
+            ("/films/ep1.mkv", "Épisode 1, le début", Some(3723.4), None, &crate::launch::HttpHeaders::EMPTY),
+            ("https://exemple.test/flux", "Flux direct", None, None, &crate::launch::HttpHeaders::EMPTY),
+            ("/films/ep2.mkv", "Sans durée", Some(-5.0), None, &crate::launch::HttpHeaders::EMPTY),
+            ("/films/ep3.mkv", "", Some(60.0), None, &crate::launch::HttpHeaders::EMPTY),
+            ("/films/ep4.mkv", "Durée absurde", Some(10_000_001.0), None, &crate::launch::HttpHeaders::EMPTY),
         ]);
         assert_eq!(content, concat!(
             "#EXTM3U\n",
@@ -1257,10 +1278,12 @@ https://exemple.test/v
         // commençant par # reste relisible comme chemin.
         let content = playlist_m3u([
             ("/films/a.mkv",
-             "Titre\n#EXTINF:1,Injecté\n/films/evil.mkv", None, None),
+             "Titre\n#EXTINF:1,Injecté\n/films/evil.mkv", None, None,
+             &crate::launch::HttpHeaders::EMPTY),
             ("https://user:secret@exemple.test/v",
-             "https://user:secret@exemple.test/v", None, None),
-            ("#film.mkv", "Dièse", None, None),
+             "https://user:secret@exemple.test/v", None, None,
+             &crate::launch::HttpHeaders::EMPTY),
+            ("#film.mkv", "Dièse", None, None, &crate::launch::HttpHeaders::EMPTY),
         ]);
         let entries = crate::launch::parse_playlist_entries(&content, false);
         assert_eq!(entries.len(), 3, "{content}");
@@ -1275,10 +1298,54 @@ https://exemple.test/v
     }
 
     #[test]
+    fn m3u_iptv_entetes_aller_retour() {
+        let headers = crate::launch::HttpHeaders {
+            user_agent: Some("Agent A/1.0 (Test, FR)".into()),
+            referrer: Some("https://exemple.test/page".into()),
+        };
+        let content = playlist_m3u([
+            ("https://exemple.test/a.m3u8", "Chaîne A", None,
+             Some("Sport"), &headers),
+            ("https://exemple.test/b.m3u8", "Chaîne B", None, None,
+             &crate::launch::HttpHeaders::EMPTY),
+            // Local : en-têtes jamais exportés.
+            ("/films/a.mkv", "Film", None, None, &headers),
+        ]);
+        assert!(content.contains(
+            "#EXTVLCOPT:http-user-agent=Agent A/1.0 (Test, FR)\n"),
+            "{content}");
+        assert!(content.contains(
+            "#EXTVLCOPT:http-referrer=https://exemple.test/page\n"),
+            "{content}");
+        assert_eq!(content.matches("#EXTVLCOPT").count(), 2,
+            "une seule chaîne porte des directives : {content}");
+        let entries = crate::launch::parse_playlist_entries(&content, false);
+        assert_eq!(entries[0].headers, headers);
+        assert!(entries[1].headers.is_empty());
+        assert!(entries[2].headers.is_empty());
+        // Valeur piégée : réassainie à l'export, aucune
+        // fausse entrée injectée.
+        let piege = crate::launch::HttpHeaders {
+            user_agent: Some("Agent\n#EXTINF:1,Injecté".into()),
+            referrer: Some("https://user:secret@exemple.test/".into()),
+        };
+        let content = playlist_m3u([
+            ("https://exemple.test/a.m3u8", "Chaîne A", None, None,
+             &piege),
+        ]);
+        assert!(!content.contains("Injecté"), "{content}");
+        assert!(!content.contains("secret"), "{content}");
+        assert_eq!(
+            crate::launch::parse_playlist_entries(&content, false).len(),
+            1);
+    }
+
+    #[test]
     fn m3u_iptv_groupe_aller_retour() {
         let content = playlist_m3u([
             ("https://exemple.test/chaine.m3u8", "Chaîne, une", None,
-             Some("Sport, direct")),
+             Some("Sport, direct"),
+             &crate::launch::HttpHeaders::EMPTY),
         ]);
         assert!(content.contains(
             "#EXTINF:-1 group-title=\"Sport, direct\",Chaîne, une\n"),

@@ -2048,3 +2048,7 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   preuve écran du correctif reste) : recalcul
   ≈ 88,5, annoncé prudemment **≈ 87 %**, non vu
   écran compté moitié. Distribuable ≈ 80 %.
+- 22 déc. 2026, sidebars sous chrome haut, onglets
+  réglages rapides/playlist visibles (tests écran
+  8,5/8,3) : ressemblance prudente **≈ 87 %**,
+  distribuable ≈ 80 %, preuve écran à refaire.

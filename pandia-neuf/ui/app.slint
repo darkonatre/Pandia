@@ -3714,6 +3714,12 @@ export component App inherits Window {
     property <length> osc-dock-h: (root.compact-interface ? 38px : 44px) * root.k;
     property <length> menu-bar-h: (root.compact-interface ? 24px : 28px) * root.k;
     property <length> osc-top-y: 40px * root.k + root.menu-bar-h;
+    // Sidebars sous le chrome du haut (tests écran 22 déc. :
+    // onglets coupés par la barre de menus). Avec média,
+    // titre 40k + menus ; sans média, menus seuls en haut.
+    // Le bloc en-tête + onglets reste unitaire façon IINA.
+    property <length> sidebar-top-y: root.has-media
+        ? root.osc-top-y : root.menu-bar-h;
     property <length> osc-row-y: (root.compact-interface ? 10px : 14px) * root.k;
     // Rangée transport flottante 24 (boutons relevés),
     // dockée 30 et musique 28 inchangées.
@@ -6704,13 +6710,14 @@ export component App inherits Window {
         panel-y: root.music-expanded
             ? 300px * root.k + (1 - root.music-list-slide)
                 * max(0px, root.height - 300px * root.k)
-            : 0px;
+            : root.sidebar-top-y;
         panel-w: root.music-expanded
             ? root.width - (root.settings-panel != 0
                 ? root.settings-display-w : 0px)
             : root.playlist-display-w;
         panel-h: root.music-expanded
-            ? max(0px, root.height - 300px * root.k) : root.height;
+            ? max(0px, root.height - 300px * root.k)
+            : max(0px, root.height - root.sidebar-top-y);
         width-setting: root.sidebar-playlist-w;
         width-max: root.playlist-width-max;
         music-expanded: root.music-expanded;
@@ -6803,9 +6810,9 @@ export component App inherits Window {
         left: root.sidebar-settings-left;
         panel-x: root.settings-panel != 0 ? root.settings-panel-x
             : root.sidebar-settings-left ? -self.panel-w : root.width;
-        panel-y: 0px;
+        panel-y: root.sidebar-top-y;
         panel-w: root.settings-display-w;
-        panel-h: root.height;
+        panel-h: max(0px, root.height - root.sidebar-top-y);
         width-setting: root.sidebar-w;
         width-max: root.settings-width-max;
         music-expanded: false;

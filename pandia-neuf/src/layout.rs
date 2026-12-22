@@ -2162,6 +2162,13 @@ mod tests {
             "property <length> panel-row-font: root.compact-interface ? 11px : 12px;",
             "property <length> panel-tab-h: root.compact-interface ? 26px : 32px;",
             "property <length> panel-tab-font: root.compact-interface ? 10px : 11px;",
+            // Sidebars sous le chrome du haut, onglets jamais
+            // coupés par titre + menus (tests écran 22 déc.).
+            "property <length> sidebar-top-y: root.has-media",
+            "? root.osc-top-y : root.menu-bar-h;",
+            ": root.sidebar-top-y;",
+            "panel-y: root.sidebar-top-y;",
+            "max(0px, root.height - root.sidebar-top-y)",
             // Pas dynamique partout : contenu, glisser,
             // indicateurs, auto-défilement. Aucun 36 en dur
             // dans la géométrie des lignes.

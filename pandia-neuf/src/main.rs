@@ -12482,20 +12482,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         row,
                         pandia_neuf::history::HistoryRow::Entry { .. }))
                     .count();
-                app.set_history_search_results(
+                let history_results_label =
                     pandia_neuf::panels::history_search_results_label(
                         history_results,
                         count.max(0) as usize,
                         &query,
                         en,
-                    ).unwrap_or_default().into());
-                app.set_history_search_results_accessible(
+                    ).unwrap_or_default();
+                let history_results_accessible =
                     pandia_neuf::panels::history_search_results_label_full(
                         history_results,
                         count.max(0) as usize,
                         &query,
                         en,
-                    ).unwrap_or_default().into());
+                    ).unwrap_or_default();
+                app.set_history_search_results(
+                    history_results_label.clone().into());
+                app.set_history_search_results_accessible(
+                    history_results_accessible.clone().into());
                 *history_row_map.borrow_mut() = rows;
                 app.set_history_count(count);
                 app.set_history_selected_row(sidebar_selected_row);
@@ -12512,6 +12516,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     window.set_rows(slint::ModelRc::new(
                         slint::VecModel::from(window_rows)));
                     window.set_count(count);
+                    // Même compteur que la sidebar, même
+                    // compte : la fenêtre séparée ne filtre
+                    // plus sans dire combien il reste.
+                    window.set_search_results(
+                        history_results_label.into());
+                    window.set_search_results_accessible(
+                        history_results_accessible.into());
                     // Ordonnée avant la ligne : le
                     // défilement minimal lit les deux.
                     window.set_selected_top(selected_top);

@@ -2606,6 +2606,8 @@ mod tests {
             "on_history_record_search",
             "on_history_clear_recent_searches",
             "set_history_recent_searches",
+            "set_search_results(",
+            "set_search_results_accessible(",
             "display_row(",
             "arm_delete_confirmation(",
             "history_trash_enabled(",

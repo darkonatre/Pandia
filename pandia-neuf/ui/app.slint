@@ -9271,6 +9271,12 @@ export component HistoryWindow inherits Window {
     in-out property <[HistoryWindowRow]> rows: [];
     in-out property <string> query: "";
     in-out property <[string]> recent-searches: [];
+    // Compteur résultats/total de la recherche, même
+    // modèle générique que playlist et sidebar
+    // Historique (panels::history_search_results_label),
+    // vide sans requête réelle ; version Narrator.
+    in property <string> search-results: "";
+    in property <string> search-results-accessible: "";
     in-out property <bool> group-folder: false;
     in-out property <bool> clear-armed: false;
     in-out property <int> count: 0;
@@ -9542,6 +9548,19 @@ export component HistoryWindow inherits Window {
                     border-color: history-window-search.has-focus
                         ? Palette.accent-fill : Palette.veil-18;
                     animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+                    history-window-search-count := Text {
+                        accessible-role: text;
+                        accessible-label:
+                            root.search-results-accessible;
+                        visible: root.search-results != "";
+                        x: parent.width - 40px
+                            - self.preferred-width;
+                        height: parent.height;
+                        text: root.search-results;
+                        font-size: 11px;
+                        color: Palette.text-secondary;
+                        vertical-alignment: center;
+                    }
                     Text {
                         accessible-role: none;
                         visible: root.query == "";
@@ -9561,7 +9580,11 @@ export component HistoryWindow inherits Window {
                             : "Rechercher dans l’historique";
                         accessible-value: self.text;
                         x: 14px;
-                        width: parent.width - 52px;
+                        width: parent.width - 52px
+                            - (root.search-results != ""
+                                ? history-window-search-count
+                                    .preferred-width + 10px
+                                : 0px);
                         height: parent.height;
                         text <=> root.query;
                         font-size: 13px;

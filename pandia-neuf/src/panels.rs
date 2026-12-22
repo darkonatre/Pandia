@@ -4897,6 +4897,11 @@ mod tests {
             "history-search-results",
             "history-search-count",
             "root.history-search-results != \"\"",
+            // Fenêtre Historique séparée : même compteur,
+            // même pilule, champ rétréci avant le badge.
+            "history-window-search-count",
+            "root.search-results != \"\"",
+            "search-results-accessible",
         ] {
             assert!(ui.contains(needle), "manque {needle}");
         }

@@ -890,6 +890,34 @@ component SidebarPanel inherits Rectangle {
     in property <length> panel-row-h: 34px;
     in property <length> panel-row-spacing: 2px;
     in property <length> panel-row-pitch: 36px;
+    // Densité adaptative des cartes réglages rapides,
+    // miroir de layout::quick_adaptive_density : quand le
+    // contenu tient dans le viewport, une fraction bornée
+    // du surplus est répartie moitié hauteur, moitié
+    // écart, réserve basse de 28 gardée, plafonds 52/20
+    // (compact 42/16). Ligne égaliseur fixe incluse dans
+    // le budget. Hors cartes, densité de base exacte.
+    // Formule continue : aucun seuil, aucune oscillation.
+    property <length> quick-base-content:
+        root.items.length * root.panel-row-h
+        + max(0, root.items.length - 1)
+            * root.panel-row-spacing
+        + (root.eq-block
+            ? root.eq-row-h - root.panel-row-h : 0px);
+    property <length> quick-surplus: root.card-mode
+        ? panel-flick.height - 28px - root.quick-base-content
+        : 0px;
+    property <length> quick-extra: root.quick-surplus > 0px
+        ? min(root.compact ? 6px : 8px,
+            root.quick-surplus * 0.10
+                / max(1, root.items.length))
+        : 0px;
+    property <length> effective-row-h:
+        root.panel-row-h + root.quick-extra;
+    property <length> effective-row-spacing:
+        root.panel-row-spacing + root.quick-extra;
+    property <length> effective-row-pitch:
+        root.effective-row-h + root.effective-row-spacing;
     in property <length> panel-row-font: 12px;
     in property <length> panel-tab-h: 32px;
     in property <length> panel-tab-font: 11px;
@@ -1069,7 +1097,7 @@ component SidebarPanel inherits Rectangle {
     property <bool> playlist-click-ctrl: false;
     property <bool> playlist-click-shift: false;
     // Glisser vertical d'une ligne playlist (playlist_ops.rs :
-    // seuil 6 px, pas panel-row-pitch). from/target -1 hors
+    // seuil 6 px, pas root.effective-row-pitch). from/target -1 hors
     // geste, dragging au seuil franchi seulement, cancelled
     // par Échap/clic droit, suppress-click consommé par
     // clicked, outside = dépôt annulé si relâché là.
@@ -1155,7 +1183,7 @@ component SidebarPanel inherits Rectangle {
                 panel-flick.scroll-to(
                     { x: 0px,
                       y: root.history-selected-row
-                          * root.panel-row-pitch },
+                          * root.effective-row-pitch },
                     ScrollBehavior.instant);
             } else {
                 panel-flick.scroll-to(
@@ -1191,15 +1219,15 @@ component SidebarPanel inherits Rectangle {
         if (root.open && root.panel-id == 3 && root.history-mode
                 && root.history-selected-row >= 0) {
             let top = root.history-selected-row
-                * root.panel-row-pitch;
+                * root.effective-row-pitch;
             if (top < -panel-flick.content-y) {
                 panel-flick.scroll-to(
                     { x: 0px, y: top }, ScrollBehavior.instant);
-            } else if (top + root.panel-row-pitch
+            } else if (top + root.effective-row-pitch
                     > -panel-flick.content-y + panel-flick.height) {
                 panel-flick.scroll-to(
                     { x: 0px,
-                      y: top + root.panel-row-pitch
+                      y: top + root.effective-row-pitch
                           - panel-flick.height },
                     ScrollBehavior.instant);
             }
@@ -1222,13 +1250,13 @@ component SidebarPanel inherits Rectangle {
             && playlist-mode;
         triggered => {
             if (playlist-drag-pointer-y
-                    < panel-flick.absolute-position.y + panel-row-pitch
+                    < panel-flick.absolute-position.y + root.effective-row-pitch
                     && panel-flick.content-y < 0px) {
                 panel-flick.content-y =
                     min(0px, panel-flick.content-y + 10px);
             } else if (playlist-drag-pointer-y
                     > panel-flick.absolute-position.y
-                        + panel-flick.height - panel-row-pitch
+                        + panel-flick.height - root.effective-row-pitch
                     && panel-flick.content-y
                         > panel-flick.height
                             - panel-flick.content-height) {
@@ -1243,9 +1271,9 @@ component SidebarPanel inherits Rectangle {
                         (playlist-drag-pointer-y
                             - panel-flick.absolute-position.y
                             - panel-flick.content-y
-                            - (playlist-drag-from * panel-row-pitch
+                            - (playlist-drag-from * root.effective-row-pitch
                                 + playlist-drag-press-offset-y))
-                        / panel-row-pitch)));
+                        / root.effective-row-pitch)));
         }
     }
     visible: root.shown;
@@ -1509,14 +1537,14 @@ component SidebarPanel inherits Rectangle {
                 && !root.slider-drag-active
                 && !root.eq-block;
             content-height: root.open
-                ? root.items.length * root.panel-row-pitch
+                ? root.items.length * root.effective-row-pitch
                     + (root.eq-block
-                        ? root.eq-row-h - root.panel-row-h : 0px)
+                        ? root.eq-row-h - root.effective-row-h : 0px)
                 : 0px;
-            VerticalLayout { alignment: start; spacing: root.panel-row-spacing;
+            VerticalLayout { alignment: start; spacing: root.effective-row-spacing;
                 for item[i] in root.items: panel-row := Rectangle {
                     height: item.kind == 8
-                        ? root.eq-row-h : root.panel-row-h;
+                        ? root.eq-row-h : root.effective-row-h;
                     border-radius: root.compact ? 6px : 8px;
                     // Curseur glissant du panneau rapide façon
                     // IINA (cahier §5 : curseurs blancs ovales,
@@ -1609,11 +1637,11 @@ component SidebarPanel inherits Rectangle {
                         accessible-role: none;
                         x: 0px;
                         y: panel-row.card-first-effective
-                            ? 0px : -root.panel-row-spacing;
+                            ? 0px : -root.effective-row-spacing;
                         width: parent.width;
                         height: parent.height
                             + (panel-row.card-first-effective
-                                ? 0px : root.panel-row-spacing);
+                                ? 0px : root.effective-row-spacing);
                         border-top-left-radius:
                             panel-row.card-first-effective
                             ? (root.compact ? 12px : 14px) : 0px;
@@ -1635,7 +1663,7 @@ component SidebarPanel inherits Rectangle {
                             && !panel-row.card-first-effective: Rectangle {
                         accessible-role: none;
                         x: root.compact ? 10px : 12px;
-                        y: -root.panel-row-spacing / 2;
+                        y: -root.effective-row-spacing / 2;
                         width: parent.width
                             - (root.compact ? 20px : 24px);
                         height: 1px;
@@ -2002,14 +2030,14 @@ component SidebarPanel inherits Rectangle {
                                 if (root.playlist-dragging) {
                                     // Cible : un rang par pas
                                     // de ligne affiché
-                                    // (panel-row-pitch, 36 ou
+                                    // (root.effective-row-pitch, 36 ou
                                     // 29 compact), arrondi,
                                     // borné à la liste. Miroir
                                     // de playlist_ops
                                     // drag_target_index_pitch.
                                     root.playlist-drag-target = max(0,
                                         min(root.items.length - 1,
-                                            i + round((self.mouse-y - self.pressed-y) / root.panel-row-pitch)));
+                                            i + round((self.mouse-y - self.pressed-y) / root.effective-row-pitch)));
                                 }
                             }
                         }
@@ -3039,11 +3067,11 @@ component SidebarPanel inherits Rectangle {
                 // marque le bord bas. Ligne seule :
                 // interligne de la cible comme avant.
                 y: (root.playlist-drag-multi
-                    ? root.playlist-drag-insert * root.panel-row-pitch
+                    ? root.playlist-drag-insert * root.effective-row-pitch
                     : root.playlist-drag-target > root.playlist-drag-from
-                    ? (root.playlist-drag-target + 1) * root.panel-row-pitch
-                    : root.playlist-drag-target * root.panel-row-pitch)
-                    - root.panel-row-spacing / 2 - 1.5px;
+                    ? (root.playlist-drag-target + 1) * root.effective-row-pitch
+                    : root.playlist-drag-target * root.effective-row-pitch)
+                    - root.effective-row-spacing / 2 - 1.5px;
                 background: Palette.accent-fill;
                 opacity: root.playlist-drag-outside ? 0.25 : 1;
             }
@@ -3059,8 +3087,8 @@ component SidebarPanel inherits Rectangle {
                 height: 3px; border-radius: 1.5px;
                 y: (root.playlist-drag-insert
                     + root.playlist-visible-selection-count)
-                    * root.panel-row-pitch
-                    - root.panel-row-spacing / 2 - 1.5px;
+                    * root.effective-row-pitch
+                    - root.effective-row-spacing / 2 - 1.5px;
                 background: Palette.accent-fill;
                 opacity: root.playlist-drag-outside ? 0.25 : 1;
             }
@@ -3403,8 +3431,8 @@ component SidebarPanel inherits Rectangle {
             && root.playlist-drag-from >= 0
             && root.playlist-drag-from < root.items.length: Rectangle {
         accessible-role: none;
-        x: root.panel-pad-x; width: parent.width - root.panel-pad-x * 2; height: root.panel-row-h;
-        y: max(0px, min(parent.height - root.panel-row-h,
+        x: root.panel-pad-x; width: parent.width - root.panel-pad-x * 2; height: root.effective-row-h;
+        y: max(0px, min(parent.height - root.effective-row-h,
             root.playlist-drag-pointer-y
                 - parent.absolute-position.y
                 - root.playlist-drag-press-offset-y));

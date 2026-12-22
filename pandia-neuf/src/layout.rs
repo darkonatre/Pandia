@@ -81,6 +81,67 @@ pub const QUICK_COMPACT_ROW_PITCH: f32 =
 pub const QUICK_COMPACT_ROW_FONT: f32 = 12.0;
 pub const QUICK_CARD_RADIUS: f32 = 14.0;
 pub const QUICK_COMPACT_CARD_RADIUS: f32 = 12.0;
+/// Densité adaptative des cartes quand la sidebar est
+/// haute : une fraction seulement du surplus est répartie,
+/// moitié en hauteur de ligne et moitié en écart, avec
+/// plafonds stricts et réserve basse toujours gardée.
+/// Le contenu ne remplit donc jamais tout le viewport et
+/// ne paraît pas étiré ; quand il ne tient pas, la
+/// densité de base et le défilement restent inchangés.
+pub const QUICK_ADAPTIVE_RESERVE: f32 = 28.0;
+pub const QUICK_ADAPTIVE_FACTOR: f32 = 0.10;
+pub const QUICK_ADAPTIVE_MAX_EXTRA: f32 = 8.0;
+pub const QUICK_COMPACT_ADAPTIVE_MAX_EXTRA: f32 = 6.0;
+pub const QUICK_EQ_ROW_H: f32 = 186.0;
+pub const QUICK_COMPACT_EQ_ROW_H: f32 = 158.0;
+
+/// Densité effective des réglages rapides pour une hauteur
+/// de viewport donnée : `(hauteur ligne, écart, pas)`.
+/// La ligne égaliseur, plus haute et fixe, est incluse
+/// dans le budget avant tout calcul ; l'extra de hauteur
+/// ne s'applique qu'aux lignes ordinaires. Formule
+/// continue et monotone : aucun seuil, donc aucune
+/// oscillation au redimensionnement. Valeurs invalides
+/// ou contenu trop grand : densité de base exacte.
+pub fn quick_adaptive_density(
+    viewport_h: f32,
+    rows: usize,
+    compact: bool,
+    eq_block: bool,
+) -> (f32, f32, f32) {
+    let (base_h, base_spacing, max_extra, eq_h) = if compact {
+        (
+            QUICK_COMPACT_ROW_H,
+            QUICK_COMPACT_ROW_SPACING,
+            QUICK_COMPACT_ADAPTIVE_MAX_EXTRA,
+            QUICK_COMPACT_EQ_ROW_H,
+        )
+    } else {
+        (
+            QUICK_ROW_H,
+            QUICK_ROW_SPACING,
+            QUICK_ADAPTIVE_MAX_EXTRA,
+            QUICK_EQ_ROW_H,
+        )
+    };
+    let base = (base_h, base_spacing, base_h + base_spacing);
+    if rows == 0 || !viewport_h.is_finite() || viewport_h <= 0.0 {
+        return base;
+    }
+    let fixed_extra = if eq_block { eq_h - base_h } else { 0.0 };
+    let base_content = rows as f32 * base_h
+        + (rows - 1) as f32 * base_spacing
+        + fixed_extra;
+    let surplus = viewport_h - QUICK_ADAPTIVE_RESERVE - base_content;
+    if surplus <= 0.0 {
+        return base;
+    }
+    let extra = (surplus * QUICK_ADAPTIVE_FACTOR / rows as f32)
+        .min(max_extra);
+    let row_h = base_h + extra;
+    let spacing = base_spacing + extra;
+    (row_h, spacing, row_h + spacing)
+}
 
 /// Bornes de carte d'une ligne des réglages rapides :
 /// (première, dernière) de son groupe, par onglet, sans
@@ -2450,13 +2511,13 @@ mod tests {
             // Pas dynamique partout : contenu, glisser,
             // indicateurs, auto-défilement. Aucun 36 en dur
             // dans la géométrie des lignes.
-            "content-height: root.open\n                ? root.items.length * root.panel-row-pitch",
-            "spacing: root.panel-row-spacing;",
-            "height: item.kind == 8\n                        ? root.eq-row-h : root.panel-row-h;",
-            "/ root.panel-row-pitch))",
-            "root.playlist-drag-insert * root.panel-row-pitch",
-            "+ panel-flick.height - panel-row-pitch",
-            "playlist-drag-from * panel-row-pitch",
+            "content-height: root.open\n                ? root.items.length * root.effective-row-pitch",
+            "spacing: root.effective-row-spacing;",
+            "height: item.kind == 8\n                        ? root.eq-row-h : root.effective-row-h;",
+            "/ root.effective-row-pitch))",
+            "root.playlist-drag-insert * root.effective-row-pitch",
+            "+ panel-flick.height - root.effective-row-pitch",
+            "playlist-drag-from * root.effective-row-pitch",
         ] {
             assert!(ui.contains(requis), "garde UI layout absente : {requis}");
         }
@@ -2970,6 +3031,80 @@ mod tests {
             "root.compact-interface ? 12px : 13px",
             "function card-first(tab: int, index: int, count: int) -> bool",
             "function card-last(tab: int, index: int, count: int) -> bool",
+        ] {
+            assert!(ui.contains(needle), "garde source absente : {needle}");
+        }
+    }
+
+    #[test]
+    fn densite_adaptative_reglages_rapides_bornee() {
+        // Vidéo 9 lignes en fenêtre haute : autour de
+        // 48/16, jamais le plafond 52/20 d'emblée, réserve
+        // basse gardée, contenu toujours dans le viewport.
+        let (row_h, spacing, pitch) =
+            quick_adaptive_density(934.0, 9, false, false);
+        assert!((47.0..49.0).contains(&row_h), "{row_h}");
+        assert!((15.0..17.0).contains(&spacing), "{spacing}");
+        assert_eq!(pitch, row_h + spacing);
+        let content = 9.0 * row_h + 8.0 * spacing;
+        assert!(content + QUICK_ADAPTIVE_RESERVE <= 934.0);
+        // Plafonds stricts même en très grande hauteur.
+        assert_eq!(
+            quick_adaptive_density(4000.0, 9, false, false),
+            (52.0, 20.0, 72.0)
+        );
+        assert_eq!(
+            quick_adaptive_density(4000.0, 9, true, false),
+            (42.0, 16.0, 58.0)
+        );
+        // Trop petit, invalide ou vide : base exacte,
+        // défilement inchangé.
+        for viewport in [0.0, -10.0, 400.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                quick_adaptive_density(viewport, 9, false, false),
+                (QUICK_ROW_H, QUICK_ROW_SPACING, QUICK_ROW_PITCH)
+            );
+        }
+        assert_eq!(
+            quick_adaptive_density(934.0, 0, false, false),
+            (QUICK_ROW_H, QUICK_ROW_SPACING, QUICK_ROW_PITCH)
+        );
+        // Égaliseur inclus dans le budget : à viewport
+        // égal, l'extra est plus faible qu'sans lui, et le
+        // contenu réel reste dans le viewport.
+        let (eq_row_h, eq_spacing, _) =
+            quick_adaptive_density(934.0, 10, false, true);
+        let (plain_row_h, _, _) =
+            quick_adaptive_density(934.0, 10, false, false);
+        assert!(eq_row_h < plain_row_h);
+        let eq_content = 9.0 * eq_row_h + QUICK_EQ_ROW_H
+            + 9.0 * eq_spacing;
+        assert!(eq_content + QUICK_ADAPTIVE_RESERVE <= 934.0);
+        // Monotone et sans dépassement sur tout le balayage :
+        // dès que la base tient, l'adaptatif tient aussi.
+        let mut previous = 0.0;
+        for viewport in (520..=1600).step_by(20) {
+            let viewport = viewport as f32;
+            let (row_h, spacing, _) =
+                quick_adaptive_density(viewport, 9, false, false);
+            assert!(row_h >= previous, "{viewport}");
+            previous = row_h;
+            let content = 9.0 * row_h + 8.0 * spacing;
+            assert!(
+                content + QUICK_ADAPTIVE_RESERVE <= viewport,
+                "{viewport} {content}"
+            );
+        }
+        // Gardes source : Slint porte la même formule.
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        for needle in [
+            "property <length> effective-row-h:",
+            "property <length> effective-row-spacing:",
+            "property <length> effective-row-pitch:",
+            "root.quick-surplus * 0.10",
+            "root.compact ? 6px : 8px",
+            "panel-flick.height - 28px",
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");
         }

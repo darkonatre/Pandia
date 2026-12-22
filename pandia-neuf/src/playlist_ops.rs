@@ -717,9 +717,9 @@ mod tests {
         assert!(ui.contains(&format!("<= -{}px", DRAG_THRESHOLD_PX as i32)));
         // Pas dynamique selon la densité (36 normal, 29
         // compact) : aucune formule de ligne en dur.
-        assert!(ui.contains("/ root.panel-row-pitch"));
-        assert!(ui.contains("height: root.panel-row-h;"));
-        assert!(ui.contains("content-height: root.open\n                ? root.items.length * root.panel-row-pitch"));
+        assert!(ui.contains("/ root.effective-row-pitch"));
+        assert!(ui.contains("height: root.effective-row-h;"));
+        assert!(ui.contains("content-height: root.open\n                ? root.items.length * root.effective-row-pitch"));
         assert!(!ui.contains("* 36px"), "pas en dur dans le contenu");
         assert!(!ui.contains("/ 36px"), "pas en dur dans le glisser");
         for requis in [
@@ -860,8 +860,8 @@ mod tests {
             "root.playlist-drag-rank =",
             "? item.selected-rank : -1;",
             "root.playlist-drag-target - root.playlist-drag-rank",
-            "root.playlist-drag-insert * root.panel-row-pitch",
-            "+ root.playlist-visible-selection-count)\n                    * root.panel-row-pitch",
+            "root.playlist-drag-insert * root.effective-row-pitch",
+            "+ root.playlist-visible-selection-count)\n                    * root.effective-row-pitch",
         ] {
             assert!(ui.contains(requis), "garde bord bloc absente : {requis}");
         }

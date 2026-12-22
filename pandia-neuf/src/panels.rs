@@ -30,6 +30,8 @@ pub struct PlaylistItem {
     pub title: String,
     /// Durée en secondes, `None` si inconnue (pas encore sondée).
     pub duration_secs: Option<f64>,
+    /// Groupe IPTV de la source propre à l'utilisateur.
+    pub group: Option<String>,
     /// Fichier local absent (import de liste, disparition
     /// depuis l'ajout) : entrée gardée visible grisée
     /// façon IINA, non lisible, retirable. Une adresse
@@ -53,7 +55,7 @@ impl PlaylistItem {
             title
         };
         let duration_secs = duration_secs.filter(|d| d.is_finite() && *d >= 0.0);
-        Self { path, title, duration_secs, missing: false }
+        Self { path, title, duration_secs, group: None, missing: false }
     }
 }
 
@@ -604,6 +606,8 @@ impl Playlist {
         {
             item.title = title;
         }
+        item.group = item.group.as_deref()
+            .and_then(crate::launch::sanitize_playlist_title);
         let key = crate::launch::dedup_key(&item.path.to_string_lossy());
         if let Some(index) = self.items.iter().position(|existing| {
             crate::launch::dedup_key(&existing.path.to_string_lossy()) == key
@@ -628,6 +632,9 @@ impl Playlist {
             }
             if existing.duration_secs.is_none() {
                 existing.duration_secs = item.duration_secs;
+            }
+            if existing.group.is_none() {
+                existing.group = item.group;
             }
             // L'état d'absence le plus frais gagne :
             // réimport après restauration dégrise,

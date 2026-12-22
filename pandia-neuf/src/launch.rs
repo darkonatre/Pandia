@@ -23,6 +23,10 @@ pub struct LaunchItem {
     pub path: String,
     pub title: Option<String>,
     pub duration_secs: Option<f64>,
+    /// Groupe IPTV annoncé par la source de l'utilisateur
+    /// (`group-title` EXTINF ou `#EXTGRP`), assaini comme
+    /// le titre. Aucune source n'est fournie par Pandia.
+    pub group: Option<String>,
     /// Entrée de liste dont le fichier local est absent
     /// au moment de l'import, façon IINA : elle reste
     /// visible grisée dans la playlist, non lisible,
@@ -39,6 +43,7 @@ impl LaunchItem {
             path: path.into(),
             title: None,
             duration_secs: None,
+            group: None,
             missing: false,
         }
     }
@@ -570,7 +575,8 @@ pub fn parse_playlist_entries(content: &str, is_pls: bool) -> Vec<LaunchItem> {
         return parse_pls_entries(content);
     }
     let mut entries = Vec::new();
-    let mut pending: Option<(Option<String>, Option<f64>)> = None;
+    let mut pending: Option<(Option<String>, Option<f64>, Option<String>)> = None;
+    let mut current_group: Option<String> = None;
     for line in content.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -582,13 +588,19 @@ pub fn parse_playlist_entries(content: &str, is_pls: bool) -> Vec<LaunchItem> {
             pending = Some(parse_extinf(extinf));
             continue;
         }
+        if let Some(group) = strip_extgrp(line) {
+            current_group = sanitize_playlist_title(group);
+            continue;
+        }
         let line = line.trim_matches('"').trim();
         if line.starts_with('#') {
             continue;
         }
-        let (title, duration_secs) = pending.take().unwrap_or((None, None));
+        let (title, duration_secs, group) =
+            pending.take().unwrap_or((None, None, None));
         entries.push(LaunchItem {
             path: line.to_string(), title, duration_secs,
+            group: group.or_else(|| current_group.clone()),
             missing: false,
         });
     }
@@ -607,7 +619,12 @@ fn strip_extinf(line: &str) -> Option<&str> {
 /// mot, le titre commence à la première virgule hors
 /// guillemets (les attributs `tvg-id="…"` peuvent en
 /// contenir) et garde ses propres virgules.
-fn parse_extinf(rest: &str) -> (Option<String>, Option<f64>) {
+fn strip_extgrp(line: &str) -> Option<&str> {
+    let (head, rest) = line.split_at_checked(8)?;
+    (head.eq_ignore_ascii_case("#EXTGRP:")).then_some(rest)
+}
+
+fn parse_extinf(rest: &str) -> (Option<String>, Option<f64>, Option<String>) {
     let rest = rest.trim_start();
     let duration_token = rest.split(|c: char| c == ',' || c.is_whitespace())
         .next().unwrap_or("");
@@ -633,7 +650,41 @@ fn parse_extinf(rest: &str) -> (Option<String>, Option<f64>) {
             _ => {}
         }
     }
-    (title, duration)
+    (title, duration, extinf_group(rest))
+}
+
+/// Attribut IPTV `group-title="..."` (guillemets ou valeur
+/// nue), cherché seulement avant le titre. La valeur est
+/// assainie comme un titre : aucun contrôle, aucun
+/// identifiant d'adresse, longueur bornée.
+fn extinf_group(rest: &str) -> Option<String> {
+    // Attributs seulement, avant la virgule du titre hors
+    // guillemets : un titre contenant group-title= ne crée
+    // pas un faux groupe.
+    let mut in_quotes=false; let mut escaped=false; let mut attrs=rest;
+    for (i,c) in rest.char_indices() {
+        if escaped { escaped=false; continue; }
+        match c {
+            '\\' if in_quotes => escaped=true,
+            '"' => in_quotes=!in_quotes,
+            ',' if !in_quotes => { attrs=&rest[..i]; break; }
+            _ => {}
+        }
+    }
+    let lower=attrs.to_ascii_lowercase();
+    let pos=lower.find("group-title")?;
+    let after=attrs[pos+"group-title".len()..].trim_start();
+    let after=after.strip_prefix('=')?.trim_start();
+    let value=if let Some(quoted)=after.strip_prefix('"') {
+        let mut out=String::new(); let mut esc=false;
+        for c in quoted.chars() {
+            if esc { out.push(c); esc=false; }
+            else if c=='\\' { esc=true; }
+            else if c=='"' { break; }
+            else { out.push(c); }
+        } out
+    } else { after.split([',',' ','\t']).next().unwrap_or("").to_string() };
+    sanitize_playlist_title(&value)
 }
 
 fn parse_pls_entries(content: &str) -> Vec<LaunchItem> {
@@ -668,6 +719,7 @@ fn parse_pls_entries(content: &str) -> Vec<LaunchItem> {
     files.into_iter().map(|(number, _, path)| LaunchItem {
         title: titles.get(&number).cloned(),
         duration_secs: lengths.get(&number).copied(),
+        group: None,
         missing: false,
         path,
     }).collect()
@@ -2764,4 +2816,23 @@ mod tests {
         assert!(!drive_type_is_network(6)); // RAM
     }
 
+
+    #[test]
+    fn iptv_group_title_et_extgrp() {
+        let entries = parse_playlist_entries(concat!(
+            "#EXTM3U\n",
+            "#EXTINF:-1 tvg-id=\"a\" group-title=\"Sport, direct\",Chaîne A\n",
+            "https://exemple.test/a.m3u8\n",
+            "#EXTGRP:Infos\n",
+            "#EXTINF:-1,Chaîne B\nhttps://exemple.test/b.m3u8\n",
+            "#EXTINF:-1 group-title=\"https://user:secret@exemple.test\",Chaîne C\n",
+            "https://exemple.test/c.m3u8\n"), false);
+        assert_eq!(entries[0].group.as_deref(), Some("Sport, direct"));
+        assert_eq!(entries[1].group.as_deref(), Some("Infos"));
+        assert_eq!(entries[2].group.as_deref(),
+            Some("https://exemple.test"));
+        let fake = parse_playlist_entries(
+            "#EXTINF:-1,group-title=\"Faux\"\nhttps://exemple.test/d.m3u8\n", false);
+        assert_eq!(fake[0].group, None);
+    }
 }

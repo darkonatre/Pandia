@@ -1668,6 +1668,7 @@ mod tests {
                 path: r"D:\Films\ep1.mkv".into(),
                 title: Some("Épisode un".into()),
                 duration_secs: Some(3723.0),
+                group: None,
                 missing: false,
             },
             launch::LaunchItem::new(r"D:\Films\ep9.mkv"),

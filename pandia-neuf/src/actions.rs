@@ -666,10 +666,10 @@ pub fn parse_goto_time(text: &str) -> Option<f64> {
 /// par `#` est préfixé `./` pour ne pas être relu comme
 /// une directive.
 pub fn playlist_m3u<'a>(
-    entries: impl IntoIterator<Item = (&'a str, &'a str, Option<f64>)>,
+    entries: impl IntoIterator<Item = (&'a str, &'a str, Option<f64>, Option<&'a str>)>,
 ) -> String {
     let mut out = String::from("#EXTM3U\n");
-    for (path, title, duration_secs) in entries {
+    for (path, title, duration_secs, group) in entries {
         let clean: String = path.chars()
             .filter(|c| *c != '\n' && *c != '\r').collect();
         if clean.trim().is_empty() {
@@ -680,10 +680,15 @@ pub fn playlist_m3u<'a>(
             .filter(|d| d.is_finite() && *d > 0.0
                 && *d <= crate::launch::MAX_PLAYLIST_DURATION_SECS)
             .map(|d| (d.round() as i64).max(1));
-        if title.is_some() || duration.is_some() {
+        let group = group
+            .and_then(crate::launch::sanitize_playlist_title)
+            .map(|g| g.replace('"', "'"));
+        if title.is_some() || duration.is_some() || group.is_some() {
             out.push_str(&format!(
-                "#EXTINF:{},{}\n",
+                "#EXTINF:{}{},{}\n",
                 duration.unwrap_or(-1),
+                group.as_deref().map(|g| format!(
+                    " group-title=\"{g}\"")).unwrap_or_default(),
                 title.as_deref().unwrap_or(""),
             ));
         }
@@ -1196,11 +1201,11 @@ mod menu_registry_tests {
         }
         assert_eq!(
             playlist_m3u([
-                ("/films/a.mkv", "", None),
-                ("https://exemple.test/v", "", None),
-                ("", "Sans chemin", None),
+                ("/films/a.mkv", "", None, None),
+                ("https://exemple.test/v", "", None, None),
+                ("", "Sans chemin", None, None),
                 ("/films/b
-.mkv", "", None),
+.mkv", "", None, None),
             ]),
             "#EXTM3U
 /films/a.mkv
@@ -1215,11 +1220,11 @@ https://exemple.test/v
         // comprises) et durées survivent, durée inconnue
         // écrite -1 et relue inconnue.
         let content = playlist_m3u([
-            ("/films/ep1.mkv", "Épisode 1, le début", Some(3723.4)),
-            ("https://exemple.test/flux", "Flux direct", None),
-            ("/films/ep2.mkv", "Sans durée", Some(-5.0)),
-            ("/films/ep3.mkv", "", Some(60.0)),
-            ("/films/ep4.mkv", "Durée absurde", Some(10_000_001.0)),
+            ("/films/ep1.mkv", "Épisode 1, le début", Some(3723.4), None),
+            ("https://exemple.test/flux", "Flux direct", None, None),
+            ("/films/ep2.mkv", "Sans durée", Some(-5.0), None),
+            ("/films/ep3.mkv", "", Some(60.0), None),
+            ("/films/ep4.mkv", "Durée absurde", Some(10_000_001.0), None),
         ]);
         assert_eq!(content, concat!(
             "#EXTM3U\n",
@@ -1252,10 +1257,10 @@ https://exemple.test/v
         // commençant par # reste relisible comme chemin.
         let content = playlist_m3u([
             ("/films/a.mkv",
-             "Titre\n#EXTINF:1,Injecté\n/films/evil.mkv", None),
+             "Titre\n#EXTINF:1,Injecté\n/films/evil.mkv", None, None),
             ("https://user:secret@exemple.test/v",
-             "https://user:secret@exemple.test/v", None),
-            ("#film.mkv", "Dièse", None),
+             "https://user:secret@exemple.test/v", None, None),
+            ("#film.mkv", "Dièse", None, None),
         ]);
         let entries = crate::launch::parse_playlist_entries(&content, false);
         assert_eq!(entries.len(), 3, "{content}");
@@ -1267,5 +1272,19 @@ https://exemple.test/v
             "#EXTINF:-1,https://exemple.test/v\n"), "{content}");
         assert_eq!(entries[2].path, "./#film.mkv");
         assert_eq!(entries[2].title.as_deref(), Some("Dièse"));
+    }
+
+    #[test]
+    fn m3u_iptv_groupe_aller_retour() {
+        let content = playlist_m3u([
+            ("https://exemple.test/chaine.m3u8", "Chaîne, une", None,
+             Some("Sport, direct")),
+        ]);
+        assert!(content.contains(
+            "#EXTINF:-1 group-title=\"Sport, direct\",Chaîne, une\n"),
+            "{content}");
+        let entries = crate::launch::parse_playlist_entries(&content, false);
+        assert_eq!(entries[0].group.as_deref(), Some("Sport, direct"));
+        assert_eq!(entries[0].title.as_deref(), Some("Chaîne, une"));
     }
 }

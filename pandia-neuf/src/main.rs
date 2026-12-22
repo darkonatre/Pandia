@@ -11056,8 +11056,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             let (idx, is_new, total) = {
                 let mut pl = playlist_open.borrow_mut();
-                let (i, added) = pl.add_or_enrich(PlaylistItem::new(
-                    path.clone(), title.clone(), item.duration_secs));
+                let mut entry = PlaylistItem::new(
+                    path.clone(), title.clone(), item.duration_secs);
+                entry.group = item.group.clone();
+                let (i, added) = pl.add_or_enrich(entry);
                 pl.set_current(i);
                 (i, added, pl.len())
             };
@@ -11159,6 +11161,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let mut entry = PlaylistItem::new(
                         path, item.display_title(), item.duration_secs);
                     entry.missing = item.missing;
+                    entry.group = item.group.clone();
                     playlist_q.borrow_mut().add_or_enrich(entry);
                     continue;
                 }
@@ -11180,6 +11183,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     item.duration_secs,
                 );
                 entry.missing = item.missing;
+                entry.group = item.group.clone();
                 if playlist_q.borrow_mut().add(entry) {
                     queued += 1;
                     if item.missing {
@@ -12459,11 +12463,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                  .filter(|d| *d > 0.0)
                                  .map(pandia_neuf::fmt_time);
                              let mut row = panel_action(
-                                 match &duration {
-                                     Some(d) => format!(
+                                 match (&it.group, &duration) {
+                                     (Some(g), Some(d)) => format!(
+                                         "{}. {} · {g} · {d}",
+                                         i+1, it.title),
+                                     (Some(g), None) => format!(
+                                         "{}. {} · {g}",
+                                         i+1, it.title),
+                                     (None, Some(d)) => format!(
                                          "{}. {} · {d}",
                                          i+1, it.title),
-                                     None => format!(
+                                     (None, None) => format!(
                                          "{}. {}",
                                          i+1, it.title),
                                  },
@@ -12513,6 +12523,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                              // la description ci-dessus,
                              // sélection dite ici, toujours
                              // (sélectionné ou non).
+                             if let Some(group) = &it.group {
+                                 row.description = format!(
+                                     "{}groupe {group}{}",
+                                     if row.description.is_empty() {
+                                         String::new()
+                                     } else {
+                                         format!("{}, ", row.description)
+                                     },
+                                     ", ").into();
+                             }
                              row.description = format!(
                                  "{}{}",
                                  if row.description.is_empty() {
@@ -18014,7 +18034,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // titres. Pour le média en cours, la
                         // durée réelle libmpv complète celle
                         // annoncée à l'import si elle manquait.
-                        let entries: Vec<(String, String, Option<f64>)> = {
+                        let entries: Vec<(String, String, Option<f64>, Option<String>)> = {
                             let pl = playlist.borrow();
                             let current = pl.current_index();
                             let live_duration = state.borrow().duration_s;
@@ -18025,7 +18045,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         .then_some(live_duration)
                                 });
                                 (it.path.to_string_lossy().into_owned(),
-                                 it.title.clone(), duration)
+                                 it.title.clone(), duration,
+                                 it.group.clone())
                             }).collect()
                         };
                         if let Some(dest) = rfd::FileDialog::new()
@@ -18034,8 +18055,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .save_file()
                         {
                             let content = pandia_neuf::actions::playlist_m3u(
-                                entries.iter().map(|(path, title, duration)| {
-                                    (path.as_str(), title.as_str(), *duration)
+                                entries.iter().map(|(path, title, duration, group)| {
+                                    (path.as_str(), title.as_str(), *duration,
+                                     group.as_deref())
                                 }));
                             // Atomique : un crash pendant la
                             // sauvegarde ne tronque pas la

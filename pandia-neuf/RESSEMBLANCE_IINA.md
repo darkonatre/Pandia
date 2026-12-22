@@ -2023,3 +2023,18 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   inspectée ; preuve écran/DPI restent) : recalcul
   ≈ 88,4, annoncé prudemment **≈ 87 %**, non vu
   écran compté moitié. Distribuable ≈ 80 %.
+- 22 déc. 2026, dernières fuites françaises en mode
+  anglais fermées (aide de update.ps1 bilingue FR/EN :
+  synopsis, description miroir complète, 5 paramètres
+  et 3 exemples bilingues, ASCII, relue par l'AST
+  PowerShell sur le PC ; message futur inconnu des
+  cinq traductions bornées encadré en anglais
+  contextuel avec détail d'origine conservé au lieu du
+  français tel quel, français inchangé ; limites
+  nommées « aide update.ps1 FR » et « erreur inconnue
+  EN affichée telle quelle » fermées ; Get-Help cmdlet
+  en session SSH et preuve écran restent) : recalcul
+  ≈ 88,5, annoncé prudemment **≈ 87 %**, non vu écran
+  compté moitié. Distribuable ≈ 80 % inchangé
+  (signature, licence produit, hébergeur/clé réels,
+  compte Redouane et autre PC restent).

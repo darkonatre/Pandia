@@ -2848,6 +2848,45 @@ mod tests {
             assert!(update.contains(attendu),
                     "update.ps1 sans {attendu}");
         }
+        // Aide Get-Help bilingue : le bloc de commentaire
+        // ne peut pas suivre PANDIA_UPDATE_LANG, donc
+        // synopsis, description, parametres et exemples
+        // portent les deux langues, ASCII seulement.
+        for attendu in ["Updates PandiaNeuf from a verified local package",
+                        "English:",
+                        "WITHOUT -Apply: dry run",
+                        "automatic rollback",
+                        ".PARAMETER Apply",
+                        ".PARAMETER Yes",
+                        ".PARAMETER SourceDir",
+                        ".PARAMETER Rollback",
+                        ".PARAMETER Relaunch",
+                        "Shows the plan (dry run), changes nothing.",
+                        "Restores the most recent backup."] {
+            assert!(update.contains(attendu),
+                    "aide update.ps1 sans {attendu}");
+        }
+        assert_eq!(update.matches(".PARAMETER ").count(), 5,
+                   "cinq parametres documentes attendus");
+        assert!(update.is_ascii(),
+                "update.ps1 doit rester ASCII (PowerShell 5.1)");
+        // Prudence aide : une ligne commencant par un
+        // point hors mot-cle connu (.update-backup-...)
+        // peut etre lue comme un mot-cle d'aide ; on
+        // l'evite, l'aide relue par l'AST PowerShell sur
+        // le PC (synopsis, 5 parametres, 3 exemples).
+        let aide = update.split("#>").next().unwrap_or("");
+        for ligne in aide.lines() {
+            let t = ligne.trim_start();
+            if t.starts_with('.') {
+                assert!(t.starts_with(".SYNOPSIS")
+                        || t.starts_with(".DESCRIPTION")
+                        || t.starts_with(".PARAMETER ")
+                        || t.starts_with(".EXAMPLE")
+                        || t.starts_with(".\\update.ps1"),
+                        "ligne d'aide a point inconnu : {ligne}");
+            }
+        }
         // Le relais pose la variable depuis la langue UI.
         let main = include_str!("main.rs");
         assert!(main.contains("\"PANDIA_UPDATE_LANG\""));

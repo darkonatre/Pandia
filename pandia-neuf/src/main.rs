@@ -1130,28 +1130,42 @@ fn quick_fit_success_notice(w: i32, h: i32,
     }
 }
 
+/// Message futur inconnu des traductions bornées : en
+/// interface anglaise, il n'est plus servi tel quel sans
+/// contexte ; un cadre anglais contextuel dit ce qui
+/// n'a pas abouti et conserve le détail d'origine mot pour
+/// mot (diagnostic, rien d'inventé ni de perdu). Le
+/// français ne passe jamais par ici.
+fn unknown_message_en(context: &str, original: &str)
+    -> String {
+    format!("{context} Details: {original}")
+}
+
 /// Traduction bornée des refus connus de
 /// `fit_window_to_video` (ceux de `layout::fit_refusal`,
 /// mêmes textes anglais que `quick_fit_refusal`, plus
 /// les dimensions inconnues) : le menu Vidéo garde le
-/// français d'origine, un refus inconnu passe tel quel.
-fn quick_fit_refusal_notice<'a>(refusal: &'a str,
-                                lang_en: bool) -> &'a str {
+/// français d'origine, un refus inconnu est encadré en
+/// anglais avec son détail conservé.
+fn quick_fit_refusal_notice(refusal: &str,
+                            lang_en: bool) -> String {
     if !lang_en {
-        return refusal;
+        return refusal.to_string();
     }
     match refusal {
         "Ajuster la fenêtre à la vidéo : taille verrouillée en mode musique" =>
-            "Fit window to video: size locked in music mode",
+            "Fit window to video: size locked in music mode".into(),
         "Ajuster la fenêtre à la vidéo : taille verrouillée en mini-lecteur" =>
-            "Fit window to video: size locked in mini player",
+            "Fit window to video: size locked in mini player".into(),
         "Ajuster la fenêtre à la vidéo : sortir du plein écran d'abord" =>
-            "Fit window to video: exit full screen first",
+            "Fit window to video: exit full screen first".into(),
         "Ajuster la fenêtre à la vidéo : seulement avec une vidéo en cours" =>
-            "Fit window to video: only with a video playing",
+            "Fit window to video: only with a video playing".into(),
         "Ajuster la fenêtre à la vidéo : dimensions de la vidéo inconnues pour le moment" =>
-            "Fit window to video: video dimensions unknown for now",
-        _ => refusal,
+            "Fit window to video: video dimensions unknown for now".into(),
+        _ => unknown_message_en(
+            "Fit window to video could not be completed.",
+            refusal),
     }
 }
 
@@ -1241,8 +1255,8 @@ fn delogo_info_notice(w: u32, h: u32, lang_en: bool)
 
 /// Traduction bornée des erreurs connues des éditeurs
 /// rognage/delogo (modèles exacts de custom_crop.rs et
-/// delogo.rs) : une erreur inconnue passe telle quelle,
-/// rien d'inventé, valeurs et bornes conservées.
+/// delogo.rs) : une erreur inconnue est encadrée en
+/// anglais, détail conservé, valeurs et bornes gardées.
 fn video_editor_error(error: &str, lang_en: bool)
     -> String {
     if !lang_en {
@@ -1317,7 +1331,8 @@ fn video_editor_error(error: &str, lang_en: bool)
             "Area too close to the edge: leave at least 1 px all around (libmpv requires it)".into(),
         "Zone trop petite : delogo refusé" =>
             "Area too small: delogo rejected".into(),
-        _ => error.to_string(),
+        _ => unknown_message_en(
+            "This value could not be applied.", error),
     }
 }
 
@@ -1362,7 +1377,8 @@ fn saved_filter_too_many_notice(lang_en: bool) -> &'static str {
 
 /// Traduction bornée des erreurs connues des filtres
 /// enregistrés (modèles exacts de saved_filters.rs) :
-/// une erreur inconnue passe telle quelle, rien d'inventé.
+/// une erreur inconnue est encadrée en anglais, détail
+/// conservé, rien d'inventé.
 fn saved_filter_error(error: &str, lang_en: bool) -> String {
     if !lang_en {
         return error.to_string();
@@ -1386,7 +1402,9 @@ fn saved_filter_error(error: &str, lang_en: bool) -> String {
             "A filter already has this name: delete the old one or choose another name".into(),
         "Trop de filtres enregistrés : supprimes-en un d'abord" =>
             "Too many saved filters: delete one first".into(),
-        _ => error.to_string(),
+        _ => unknown_message_en(
+            "Saved filter action could not be completed.",
+            error),
     }
 }
 
@@ -1410,7 +1428,9 @@ fn saved_filter_load_notice(notice: &str, lang_en: bool) -> String {
             "Saved filters: unknown file format, ignored — no filter loaded.".into(),
         "Filtres enregistrés : fichier illisible, ignoré — aucun filtre chargé." =>
             "Saved filters: unreadable file, ignored — no filter loaded.".into(),
-        _ => notice.to_string(),
+        _ => unknown_message_en(
+            "Saved filters could not be fully loaded.",
+            notice),
     }
 }
 
@@ -5210,40 +5230,41 @@ impl ExpectedCurrent {
 
 /// Raisons de synchronisation playlist/boucle produites
 /// en français par les helpers internes : traduction
-/// exacte par message connu, inconnu affiché tel quel,
-/// français inchangé.
-fn playlist_reason_lang(message: &str, lang_en: bool) -> &str {
-    if !lang_en { return message; }
+/// exacte par message connu, inconnu encadré en anglais
+/// avec détail conservé, français inchangé.
+fn playlist_reason_lang(message: &str, lang_en: bool) -> String {
+    if !lang_en { return message.to_string(); }
     match message {
         "Playlist du lecteur illisible : rien n'a été changé." =>
-            "Player playlist unreadable: nothing was changed.",
+            "Player playlist unreadable: nothing was changed.".into(),
         "La liste du lecteur diffère de celle affichée : rien n'a été changé, rouvre les fichiers pour repartir proprement." =>
-            "The player list differs from the one shown: nothing was changed, reopen the files to start clean.",
+            "The player list differs from the one shown: nothing was changed, reopen the files to start clean.".into(),
         "Playlist du lecteur illisible après l'action : vérifie la liste avant de continuer." =>
-            "Player playlist unreadable after the action: check the list before continuing.",
+            "Player playlist unreadable after the action: check the list before continuing.".into(),
         "Ordre appliqué, élément en cours resynchronisé sur le lecteur." =>
-            "Order applied, current item resynced to the player.",
+            "Order applied, current item resynced to the player.".into(),
         "Le lecteur a refusé l'action : liste inchangée." =>
-            "The player refused the action: list unchanged.",
+            "The player refused the action: list unchanged.".into(),
         "Le lecteur a refusé l'action : ordre d'origine restauré." =>
-            "The player refused the action: original order restored.",
+            "The player refused the action: original order restored.".into(),
         "Le lecteur n'a pas suivi l'ordre demandé : liste resynchronisée sur son ordre réel." =>
-            "The player did not follow the requested order: list resynced to its actual order.",
+            "The player did not follow the requested order: list resynced to its actual order.".into(),
         "Ordre impossible à appliquer sans ambiguïté : liste inchangée." =>
-            "Order cannot be applied unambiguously: list unchanged.",
+            "Order cannot be applied unambiguously: list unchanged.".into(),
         "Élément suivant introuvable dans la liste : rien retiré." =>
-            "Next item not found in the list: nothing removed.",
+            "Next item not found in the list: nothing removed.".into(),
         "Lecture de l'élément suivant impossible : rien retiré." =>
-            "Could not play the next item: nothing removed.",
+            "Could not play the next item: nothing removed.".into(),
         "Élément suivant introuvable dans la liste" =>
-            "Next item not found in the list",
+            "Next item not found in the list".into(),
         "Lecture de l'élément suivant impossible" =>
-            "Could not play the next item",
+            "Could not play the next item".into(),
         "Boucle refusée par le lecteur : mode précédent conservé." =>
-            "Loop refused by the player: previous mode kept.",
+            "Loop refused by the player: previous mode kept.".into(),
         "Boucle incertaine : vérifie les coches du menu Lecture." =>
-            "Loop uncertain: check the marks in the Playback menu.",
-        other => other,
+            "Loop uncertain: check the marks in the Playback menu.".into(),
+        other => unknown_message_en(
+            "Player playlist message.", other),
     }
 }
 
@@ -21702,10 +21723,10 @@ mod tests {
             assert_eq!(quick_fit_refusal_notice(fr, true), en);
             assert_eq!(quick_fit_refusal_notice(fr, false), fr);
         }
-        // Traduction bornée : un refus inconnu passe tel
-        // quel dans les deux langues, rien d'inventé.
+        // Traduction bornée : un refus inconnu est encadré
+        // en anglais, détail conservé ; français inchangé.
         assert_eq!(quick_fit_refusal_notice("Refus futur", true),
-                   "Refus futur");
+                   "Fit window to video could not be completed. Details: Refus futur");
         assert_eq!(quick_fit_refusal_notice("Refus futur", false),
                    "Refus futur");
         assert_eq!(quick_controls_notice(0, true),
@@ -21912,6 +21933,8 @@ mod tests {
             assert_eq!(video_editor_error(fr, false), fr);
         }
         assert_eq!(video_editor_error("Erreur future", true),
+                   "This value could not be applied. Details: Erreur future");
+        assert_eq!(video_editor_error("Erreur future", false),
                    "Erreur future");
         // Garde source : branchements réels menu/éditeurs
         // et libellés Slint bilingues, aucun retour des
@@ -21978,7 +22001,15 @@ mod tests {
             assert_eq!(saved_filter_error(fr, false), fr);
         }
         assert_eq!(saved_filter_error("Erreur future", true),
+                   "Saved filter action could not be completed. Details: Erreur future");
+        assert_eq!(saved_filter_error("Erreur future", false),
                    "Erreur future");
+        assert_eq!(
+            saved_filter_load_notice("Notice future", true),
+            "Saved filters could not be fully loaded. Details: Notice future");
+        assert_eq!(
+            saved_filter_load_notice("Notice future", false),
+            "Notice future");
         assert_eq!(
             saved_filter_load_notice(
                 "Filtres enregistrés : 2 ligne(s) rejetée(s) à la relecture (corrompue, doublon ou filtre dangereux) — les filtres valides sont gardés.",
@@ -22010,6 +22041,39 @@ mod tests {
             assert!(main.contains(requis),
                     "branchement filtre anglais absent : {requis}");
         }
+    }
+    #[test]
+    fn message_inconnu_encadre_en_anglais() {
+        // Dernier repli des traductions bornées : en
+        // anglais, un message futur inconnu n'est plus
+        // servi tel quel sans contexte ; cadre honnête,
+        // détail d'origine conservé mot pour mot, français
+        // strictement inchangé. Connu traduit comme avant.
+        assert_eq!(
+            unknown_message_en("Context.", "Détail 42 : « x »"),
+            "Context. Details: Détail 42 : « x »");
+        assert_eq!(
+            playlist_reason_lang(
+                "Boucle incertaine : vérifie les coches du menu Lecture.",
+                true),
+            "Loop uncertain: check the marks in the Playback menu.");
+        assert_eq!(
+            playlist_reason_lang("Raison future 42", true),
+            "Player playlist message. Details: Raison future 42");
+        assert_eq!(
+            playlist_reason_lang("Raison future 42", false),
+            "Raison future 42");
+        // Garde source : plus aucun repli « tel quel » dans
+        // les cinq traductions bornées ciblées.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {").next().unwrap_or("");
+        for interdit in ["_ => refusal,", "_ => error.to_string(),",
+                         "_ => notice.to_string(),"] {
+            assert!(!prod.contains(interdit),
+                    "repli inconnu tel quel revenu : {interdit}");
+        }
+        assert_eq!(prod.matches("unknown_message_en(").count(), 6,
+                   "helper + cinq replis encadrés attendus");
     }
     #[test]
     fn notices_profondes_et_mise_a_jour_anglais() {

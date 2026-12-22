@@ -2,6 +2,8 @@
 .SYNOPSIS
     Met a jour PandiaNeuf depuis un paquet local verifie, avec
     sauvegarde et rollback. Aucun acces reseau.
+    Updates PandiaNeuf from a verified local package, with
+    backup and rollback. No network access.
 
 .DESCRIPTION
     Script prudent, en ASCII volontairement (encodage PowerShell 5.1) :
@@ -11,8 +13,9 @@
       modification, dry-run compris). Version du paquet
       strictement superieure a la version installee, sinon refus
       (jamais de downgrade silencieux).
-    - AVEC -Apply : sauvegarde des fichiers connus installes dans
-      .update-backup-<ancienne version> (jamais ecrasee), copie du
+    - AVEC -Apply : sauvegarde des fichiers connus installes
+      dans le dossier .update-backup-<ancienne version>
+      (jamais ecrasee), copie du
       paquet en .update-staging-<nouvelle version> reverifiee par
       empreintes, remplacement, verification des empreintes
       installees, manifeste mis a jour. Tout echec apres la
@@ -53,17 +56,96 @@
       n'est pas branche (aucune URL inventee) : ce script applique
       un paquet deja present sur le disque.
 
+    English:
+    Careful script, deliberately ASCII (PowerShell 5.1 encoding):
+    - WITHOUT -Apply: dry run, shows the plan, touches nothing.
+    - Source: a package assembled by package.ps1 (VERSION.txt +
+      SHA256SUMS.txt required, verified before any change,
+      dry run included). Package version strictly newer than
+      the installed version, otherwise refused (never a silent
+      downgrade).
+    - WITH -Apply: backs up the known installed files into
+      the folder .update-backup-<old version> (never
+      overwritten), copies
+      the package into .update-staging-<new version> and
+      re-verifies fingerprints, replaces, verifies the
+      installed fingerprints, updates the manifest. Any failure
+      after the backup triggers an automatic rollback from the
+      backup, then the error is rethrown plainly.
+    - -Rollback: restores the most recent backup
+      (.update-backup-*) and puts the manifest back to its old
+      version. The backup is kept.
+    - Shell identity migration: existing Desktop/Start Menu
+      PandiaNeuf.lnk shortcuts whose verified target is the
+      installed executable receive (or regain) the stable
+      AppUserModelID Pandia.PandiaNeuf, applied and read back,
+      without being recreated. Missing shortcut, link, or
+      foreign target: untouched, reported. No profile scan, no
+      unknown pin touched: a taskbar pin from before this
+      identity is unpinned/repinned by hand after the first
+      update that applies it.
+    - Applications key (Jump List) synchronized on update and
+      rollback: path/icon up to date, never adding
+      SupportedTypes (an existing empty or complete
+      SupportedTypes is kept as is, no type added or removed,
+      exact message for the state read back) nor NoOpenWith,
+      no UserChoice. Foreign/partial key = refused before any
+      change, snapshot/restore on failure.
+    - -Relaunch: relaunches PandiaNeuf after a successful
+      update.
+    - Deletes nothing outside this update's staging (known
+      files verified one by one). Stops no process: if
+      PandiaNeuf is running from the installation folder, it
+      refuses and asks to close it.
+    - Message language: French by default, English when
+      PANDIA_UPDATE_LANG is exactly en (set by the relay from
+      the interface language). This help is bilingual because
+      Get-Help cannot switch language from the environment.
+    - Honest: SHA256SUMS detects a corrupted copy, it is not a
+      signature. The automatic download channel is not wired
+      (no invented URL): this script applies a package already
+      present on disk.
+
+.PARAMETER Apply
+    Applique reellement la mise a jour (ou le rollback).
+    Sans -Apply : dry-run, rien n'est modifie.
+    Actually applies the update (or the rollback).
+    Without -Apply: dry run, nothing is changed.
+
+.PARAMETER Yes
+    Saute la confirmation interactive (avec -Apply).
+    Skips the interactive confirmation (with -Apply).
+
+.PARAMETER SourceDir
+    Dossier du paquet (VERSION.txt + SHA256SUMS.txt).
+    Defaut : le dossier du script s'il est lui-meme un paquet.
+    Package folder (VERSION.txt + SHA256SUMS.txt).
+    Default: the script folder if it is itself a package.
+
+.PARAMETER Rollback
+    Restaure la sauvegarde la plus recente au lieu de mettre
+    a jour. La sauvegarde est conservee.
+    Restores the most recent backup instead of updating.
+    The backup is kept.
+
+.PARAMETER Relaunch
+    Relance PandiaNeuf apres une mise a jour reussie.
+    Relaunches PandiaNeuf after a successful update.
+
 .EXAMPLE
     .\update.ps1 -SourceDir D:\chemin\vers\PandiaNeuf-0.2.0
     Affiche le plan (dry-run), ne modifie rien.
+    Shows the plan (dry run), changes nothing.
 
 .EXAMPLE
     .\update.ps1 -Apply -Relaunch -SourceDir D:\chemin\vers\PandiaNeuf-0.2.0
     Met a jour apres confirmation, puis relance PandiaNeuf.
+    Updates after confirmation, then relaunches PandiaNeuf.
 
 .EXAMPLE
     .\update.ps1 -Apply -Rollback
     Restaure la sauvegarde la plus recente.
+    Restores the most recent backup.
 #>
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
 param(

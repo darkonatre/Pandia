@@ -8,6 +8,12 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — progression OSC lisible façon IINA, 9,0/10, 22 décembre 2026
+
+- Retests écran : progression segmentée peu lisible (ouverture film 8,9, plein écran 9,1). Cause : écoulé voile 55 % trop proche du reste 20 %, encoches chapitres 8 px dépassant la piste 3 px découpant la barre en segments. Correctif : écoulé voile 90 % quasi blanc (anthracite en clair, texte système en contraste élevé), aucun bleu, repères chapitres fins 1,5 px contenus dans la piste (bornés et dédoublonnés côté Rust, jamais à 0/100 %), piste 3 px s'épaississant à 5 px au survol en douceur selon le réglage d'animations, curseur, temps, miniature et zone de clic inchangés.
+- Audit conseil rôles distincts, Manus compris : Groq cas limites 6,5/10 sur brief seul, craintes vérifiées contre le code écartées (fond OSC sombre derrière la piste, échelle k DPI, slider accessible et annonce existants, repères bornés/dédoublonnés). **Note arbitrée du morceau : 9,0/10** ; empêchent le 10 : preuve à son écran à refaire, pas de zone buffer distincte. **Ressemblance IINA environ 87 %, distribuable environ 80 %**, inchangés avant revalidation écran.
+- 847 tests verts en local. Preuve PC après push/pull chez lui, preuve écran à refaire. Ancien intact, aucune suppression.
+
 ## Lecteur neuf — barre haute fusionnée une ligne sans bordure Windows, 9,0/10, 22 décembre 2026
 
 - Demande Redouane (prompt refonte barre) : supprimer l'empilement barre Windows + titre/épingle + menus. Fenêtre principale `no-frame` (winit garde menu système, snap, boutons système), ligne unique existante 36 × k portant menus, panda/titre, vitesse, épingle puis —, □/❐, × de 46 × k (32 en musique/mini, menus abrégés resserrés avant la réserve droite, ancrage déroulant même formule Rust/Slint). Épingle visible dès la ligne visible, accueil compris. Glyphes redessinés, aucun bleu, rouge Windows au survol de la croix seulement, Liquid Glass et Réglages sobres inchangés, fenêtres secondaires au cadre natif.

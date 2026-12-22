@@ -230,6 +230,7 @@ export global Palette {
     out property <color> veil-55: high-contrast ? hc-window-text.with-alpha(0.55) : light ? #1c1c1e8c : #ffffff8c;
     out property <color> veil-60: high-contrast ? hc-window-text.with-alpha(0.60) : light ? #1c1c1e99 : #ffffff99;
     out property <color> veil-67: high-contrast ? hc-window-text.with-alpha(0.67) : light ? #1c1c1eaa : #ffffffaa;
+    out property <color> veil-90: high-contrast ? hc-window-text.with-alpha(0.90) : light ? #1c1c1ee6 : #ffffffe6;
     out property <color> surface-a60: high-contrast ? hc-window : light ? #f2f2f299 : #1c1c1e99;
     out property <color> surface-a65: high-contrast ? hc-window : light ? #f2f2f2a6 : #1c1c1ea6;
     out property <color> surface-a78: high-contrast ? hc-window : light ? #f2f2f2b8 : #1c1c1eb8;
@@ -6068,31 +6069,34 @@ export component App inherits Window {
             width: root.music-mode ? max(0px, parent.width - 88px * root.k) : root.osc-docked-video ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - 116px * root.k;
             height: root.osc-docked-video ? 16px * root.k : 13px * root.k;
             Rectangle {
-                y: (parent.height - 3px * root.k) / 2;
+                // Piste façon IINA : fine au repos, elle
+                // s'épaissit en douceur au survol pour être
+                // facile à viser, sans déplacer les temps.
+                y: (parent.height - self.height) / 2;
                 width: parent.width;
-                height: 3px * root.k;
-                border-radius: 2px * root.k;
+                height: (root.seek-hover-visible ? 5px : 3px) * root.k;
+                animate height { duration: root.controls-dur; easing: ease-in-out; }
+                border-radius: self.height / 2;
                 background: Palette.veil-20;
-                // Partie écoulée plus claire, niveaux de
-                // gris façon IINA (le accent monochrome reste
-                // l'accent des sélections, pas de la piste).
+                // Partie écoulée quasi blanche, lisible d'un
+                // coup d'œil sur le reste voilé, aucun bleu.
                 Rectangle {
                     x: 0;
                     width: parent.width * root.progress;
                     height: parent.height;
                     border-radius: parent.border-radius;
-                    background: Palette.veil-55;
+                    background: Palette.veil-90;
                 }
-            }
-            // Repères chapitres en encoche couleur surface :
-            // visibles sur l'écoulé clair comme sur le reste.
-            for frac in root.chapter-fractions: Rectangle {
-                x: parent.width * frac - 1px * root.k;
-                y: (parent.height - 8px * root.k) / 2;
-                width: 2px * root.k;
-                height: 8px * root.k;
-                border-radius: 1px;
-                background: Palette.surface;
+                // Repères chapitres contenus dans la piste :
+                // fins traits couleur surface, ils ne
+                // découpent plus la barre en segments.
+                for frac in root.chapter-fractions: Rectangle {
+                    x: parent.width * frac - 0.75px * root.k;
+                    y: 0;
+                    width: 1.5px * root.k;
+                    height: parent.height;
+                    background: Palette.surface;
+                }
             }
             Rectangle {
                 opacity: root.seek-hover-visible ? 1 : 0;

@@ -1669,6 +1669,7 @@ mod tests {
                 title: Some("Épisode un".into()),
                 duration_secs: Some(3723.0),
                 group: None,
+                source: None,
                 logo: None,
                 headers: launch::HttpHeaders::default(),
                 missing: false,

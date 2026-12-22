@@ -32,6 +32,9 @@ pub struct PlaylistItem {
     pub duration_secs: Option<f64>,
     /// Groupe IPTV de la source propre à l'utilisateur.
     pub group: Option<String>,
+    /// Source nommée de l'utilisateur (nom de sa liste
+    /// importée), affichée dans l'en-tête de tronçon.
+    pub source: Option<String>,
     /// Logo IPTV annoncé par la liste utilisateur,
     /// assaini, jamais téléchargé (pastille initiale).
     pub logo: Option<String>,
@@ -70,7 +73,7 @@ impl PlaylistItem {
             title
         };
         let duration_secs = duration_secs.filter(|d| d.is_finite() && *d >= 0.0);
-        Self { path, title, duration_secs, group: None, logo: None, headers: crate::launch::HttpHeaders::default(), headers_not_in_mpv: false, missing: false }
+        Self { path, title, duration_secs, group: None, source: None, logo: None, headers: crate::launch::HttpHeaders::default(), headers_not_in_mpv: false, missing: false }
     }
 }
 
@@ -662,6 +665,8 @@ impl Playlist {
         }
         item.group = item.group.as_deref()
             .and_then(crate::launch::sanitize_playlist_title);
+        item.source = item.source.as_deref()
+            .and_then(crate::launch::sanitize_playlist_title);
         item.logo = item.logo.as_deref()
             .and_then(crate::launch::sanitize_logo_url);
         item.headers = if crate::launch::is_http_url(
@@ -698,6 +703,9 @@ impl Playlist {
             }
             if existing.group.is_none() {
                 existing.group = item.group;
+            }
+            if existing.source.is_none() {
+                existing.source = item.source;
             }
             if existing.logo.is_none() {
                 existing.logo = item.logo;
@@ -1413,9 +1421,31 @@ pub enum PlaylistDisplayRow {
 /// même nom affiché. Nom rogné, casse gardée : « Sport »
 /// et « sport » restent deux groupes annoncés distincts.
 pub fn playlist_group_key(group: Option<&str>) -> String {
-    match group.map(str::trim).filter(|g| !g.is_empty()) {
-        Some(name) => format!("group:{name}"),
-        None => "group:".to_string(),
+    playlist_section_key(None, group)
+}
+
+/// Clé d'état replié d'un tronçon source + groupe :
+/// deux listes de l'utilisateur portant le même groupe
+/// restent deux tronçons distincts, repliables
+/// séparément. Sans source, la clé historique
+/// `group:…` est gardée telle quelle.
+pub fn playlist_section_key(
+    source: Option<&str>,
+    group: Option<&str>,
+) -> String {
+    let group = group.map(str::trim).filter(|g| !g.is_empty());
+    match source.map(str::trim).filter(|s| !s.is_empty()) {
+        // Longueur préfixée : un groupe contenant
+        // « |group: » ne peut pas forger la clé d'un
+        // autre tronçon.
+        Some(source) => format!(
+            "source:{}:{source}|group:{}",
+            source.chars().count(),
+            group.unwrap_or_default()),
+        None => match group {
+            Some(name) => format!("group:{name}"),
+            None => "group:".to_string(),
+        },
     }
 }
 
@@ -1427,6 +1457,49 @@ fn playlist_group_of(item: &PlaylistItem) -> Option<String> {
         .map(str::trim)
         .filter(|g| !g.is_empty())
         .map(str::to_string)
+}
+
+/// Source nommée normalisée d'un élément.
+fn playlist_source_of(item: &PlaylistItem) -> Option<String> {
+    item.source
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Identité d'un tronçon affiché : source nommée et
+/// groupe. Deux sources au même groupe ne fusionnent
+/// jamais ; l'ordre réel n'est jamais réécrit.
+fn playlist_section_of(
+    item: &PlaylistItem,
+) -> (Option<String>, Option<String>) {
+    (playlist_source_of(item), playlist_group_of(item))
+}
+
+/// Libellé d'en-tête d'un tronçon : « Source · Groupe »,
+/// source seule, groupe seul, ou `None` sans les deux
+/// (libellé « Sans groupe » composé par l'appelant).
+fn playlist_section_label(
+    section: &(Option<String>, Option<String>),
+) -> Option<String> {
+    match section {
+        (Some(source), Some(group)) => {
+            Some(format!("{source} · {group}"))
+        }
+        (Some(source), None) => Some(source.clone()),
+        (None, Some(group)) => Some(group.clone()),
+        (None, None) => None,
+    }
+}
+
+/// Un tronçon mérite un en-tête dès qu'une source ou
+/// un groupe est annoncé ; sinon affichage historique.
+fn playlist_has_sections(items: &[PlaylistItem]) -> bool {
+    items.iter().any(|item| {
+        playlist_source_of(item).is_some()
+            || playlist_group_of(item).is_some()
+    })
 }
 
 /// Lignes affichées de la playlist, groupes IPTV en
@@ -1453,7 +1526,7 @@ pub fn playlist_display_rows(
     collapsed: &[String],
     current: Option<usize>,
 ) -> Vec<PlaylistDisplayRow> {
-    if !items.iter().any(|item| playlist_group_of(item).is_some()) {
+    if !playlist_has_sections(items) {
         return (0..items.len())
             .map(|index| PlaylistDisplayRow::Entry { index })
             .collect();
@@ -1462,14 +1535,16 @@ pub fn playlist_display_rows(
     let mut rows = Vec::with_capacity(items.len() + 1);
     let mut start = 0;
     while start < items.len() {
-        let label = playlist_group_of(&items[start]);
+        let section = playlist_section_of(&items[start]);
+        let label = playlist_section_label(&section);
         let mut end = start + 1;
         while end < items.len()
-            && playlist_group_of(&items[end]) == label
+            && playlist_section_of(&items[end]) == section
         {
             end += 1;
         }
-        let key = playlist_group_key(label.as_deref());
+        let key = playlist_section_key(
+            section.0.as_deref(), section.1.as_deref());
         let contains_current = current
             .is_some_and(|cur| (start..end).contains(&cur));
         let expanded =
@@ -1523,13 +1598,14 @@ pub fn playlist_display_rows_filtered(
     }
     let matches = |item: &PlaylistItem| {
         let haystack = fold_text(&format!(
-            "{} {}",
+            "{} {} {}",
             item.title,
-            item.group.as_deref().unwrap_or_default()
+            item.group.as_deref().unwrap_or_default(),
+            item.source.as_deref().unwrap_or_default()
         ));
         tokens.iter().all(|token| haystack.contains(token))
     };
-    if !items.iter().any(|item| playlist_group_of(item).is_some()) {
+    if !playlist_has_sections(items) {
         return items
             .iter()
             .enumerate()
@@ -1541,10 +1617,11 @@ pub fn playlist_display_rows_filtered(
     let mut rows = Vec::new();
     let mut start = 0;
     while start < items.len() {
-        let label = playlist_group_of(&items[start]);
+        let section = playlist_section_of(&items[start]);
+        let label = playlist_section_label(&section);
         let mut end = start + 1;
         while end < items.len()
-            && playlist_group_of(&items[end]) == label
+            && playlist_section_of(&items[end]) == section
         {
             end += 1;
         }
@@ -1553,7 +1630,9 @@ pub fn playlist_display_rows_filtered(
             .collect();
         if !hits.is_empty() {
             rows.push(PlaylistDisplayRow::Header {
-                key: playlist_group_key(label.as_deref()),
+                key: playlist_section_key(
+                    section.0.as_deref(),
+                    section.1.as_deref()),
                 label,
                 count: hits.len(),
                 expanded: true,
@@ -4675,6 +4754,49 @@ mod tests {
         let mut it = item(name);
         it.group = group.map(str::to_string);
         it
+    }
+
+    #[test]
+    fn playlist_sources_nommees_troncons_distincts() {
+        // Deux listes de l'utilisateur, même groupe :
+        // deux tronçons distincts, libellé source · groupe,
+        // repli séparé, recherche par nom de source.
+        let mut a = grouped_item("a1", Some("Sport"));
+        a.source = Some("Mes chaînes".into());
+        let mut b = grouped_item("b1", Some("Sport"));
+        b.source = Some("Autre liste".into());
+        let mut c = grouped_item("c1", None);
+        c.source = Some("Mes chaînes".into());
+        let items = vec![a, b, c];
+        let rows = playlist_display_rows(
+            &items,
+            &[playlist_section_key(
+                Some("Mes chaînes"), Some("Sport"))],
+            None,
+        );
+        let headers: Vec<(Option<&str>, usize, bool)> = rows
+            .iter()
+            .filter_map(|row| match row {
+                PlaylistDisplayRow::Header {
+                    label, count, expanded, ..
+                } => Some((label.as_deref(), *count, *expanded)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(headers, [
+            (Some("Mes chaînes · Sport"), 1, false),
+            (Some("Autre liste · Sport"), 1, true),
+            (Some("Mes chaînes"), 1, true),
+        ]);
+        // Recherche par source, accents pliés.
+        let hits = playlist_display_rows_filtered(
+            &items, &[], None, "chaines");
+        assert_eq!(
+            hits.iter().filter(|r| matches!(
+                r, PlaylistDisplayRow::Entry { .. })).count(),
+            2);
+        // Sans source, clé historique inchangée.
+        assert_eq!(playlist_group_key(Some("Sport")), "group:Sport");
     }
 
     #[test]

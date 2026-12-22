@@ -11236,6 +11236,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mut entry = PlaylistItem::new(
                     path.clone(), title.clone(), item.duration_secs);
                 entry.group = item.group.clone();
+                entry.source = item.source.clone();
                 entry.logo = item.logo.clone();
                 entry.headers = item.headers.clone();
                 let (i, added) = pl.add_or_enrich(entry);
@@ -11375,6 +11376,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         path, item.display_title(), item.duration_secs);
                     entry.missing = item.missing;
                     entry.group = item.group.clone();
+                    entry.source = item.source.clone();
                 entry.logo = item.logo.clone();
                     entry.headers = item.headers.clone();
                     let (index, _) =
@@ -11451,6 +11453,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
                 entry.missing = item.missing;
                 entry.group = item.group.clone();
+                entry.source = item.source.clone();
                 entry.logo = item.logo.clone();
                 entry.headers = item.headers.clone();
                 if playlist_q.borrow_mut().add(entry) {
@@ -13023,6 +13026,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                          format!("{}, ", row.description)
                                      },
                                      ", ").into();
+                             }
+                             if let Some(source) = &it.source {
+                                 row.description = format!(
+                                     "{}source {source}, ",
+                                     if row.description.is_empty() {
+                                         String::new()
+                                     } else {
+                                         format!("{}, ", row.description)
+                                     }).into();
                              }
                              row.description = format!(
                                  "{}{}",

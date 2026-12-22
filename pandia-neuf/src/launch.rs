@@ -27,6 +27,11 @@ pub struct LaunchItem {
     /// (`group-title` EXTINF ou `#EXTGRP`), assaini comme
     /// le titre. Aucune source n'est fournie par Pandia.
     pub group: Option<String>,
+    /// Source nommée de l'utilisateur : nom assaini du
+    /// fichier de liste importé (sans extension), posé
+    /// au dépliage pour les entrées flux/IPTV seulement.
+    /// Aucune source n'est fournie par Pandia.
+    pub source: Option<String>,
     /// Logo IPTV annoncé (`tvg-logo`), adresse http/https
     /// assainie sans identifiants. Jamais téléchargé par
     /// Pandia : pastille d'initiales à l'écran, adresse
@@ -56,6 +61,7 @@ impl LaunchItem {
             title: None,
             duration_secs: None,
             group: None,
+            source: None,
             logo: None,
             headers: HttpHeaders::default(),
             missing: false,
@@ -854,6 +860,7 @@ pub fn parse_playlist_entries(content: &str, is_pls: bool) -> Vec<LaunchItem> {
         entries.push(LaunchItem {
             path: path.to_string(), title, duration_secs,
             group: group.or_else(|| current_group.clone()),
+            source: None,
             logo,
             headers,
             missing: false,
@@ -1195,6 +1202,7 @@ fn parse_pls_entries(content: &str) -> Vec<LaunchItem> {
         title: titles.get(&number).cloned(),
         duration_secs: lengths.get(&number).copied(),
         group: None,
+        source: None,
         logo: None,
         headers: HttpHeaders::default(),
         missing: false,
@@ -1481,6 +1489,13 @@ fn expand_playlist_file(
     let is_pls = file.extension().and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("pls"));
     let base_dir = file.parent().unwrap_or_else(|| std::path::Path::new(""));
+    // Source nommée : le nom du fichier de liste de
+    // l'utilisateur, assaini comme un titre. Posée sur
+    // les flux seulement (IPTV) : une liste de films
+    // locaux garde l'affichage historique sans en-tête.
+    let source_name = file.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .and_then(|s| sanitize_playlist_title(&s));
     for entry in parse_playlist_entries(&decode_playlist_bytes(&content), is_pls) {
         let Some(resolved) = resolve_playlist_entry(&entry.path, base_dir) else {
             *ignored += 1;
@@ -1495,7 +1510,11 @@ fn expand_playlist_file(
                 HttpHeaders::default()
             };
             push_collected(
-                LaunchItem { path: resolved, headers, ..entry },
+                LaunchItem {
+                    path: resolved, headers,
+                    source: source_name.clone(),
+                    ..entry
+                },
                 out, ignored);
         } else if is_playlist_path(std::path::Path::new(&resolved)) {
             // Les en-têtes annoncés pour une liste imbriquée
@@ -2784,6 +2803,13 @@ mod tests {
         assert_eq!(
             items.iter().map(|i| i.missing).collect::<Vec<_>>(),
             vec![false, true, false, false, false]);
+        // Source nommée : seul le flux porte le nom de
+        // la liste de l'utilisateur, les films locaux
+        // gardent l'affichage historique sans source.
+        assert_eq!(
+            items.iter().map(|i| i.source.as_deref())
+                .collect::<Vec<_>>(),
+            vec![None, None, None, Some("liste"), None]);
         // notes.txt + cycle vers liste.m3u.
         assert_eq!(ignored, 2);
         // Dépôt direct de la même liste : même dépliage.

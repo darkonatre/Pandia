@@ -13557,6 +13557,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_playlist_query(
                         playlist_query.borrow().clone().into());
                 }
+                // Compteur de recherche : entrées visibles
+                // des lignes affichées sur total réel,
+                // aucun second filtrage. Sans requête,
+                // aucun compteur.
+                let search_results = playlist_row_map.borrow()
+                    .iter()
+                    .filter(|row| matches!(
+                        row,
+                        pandia_neuf::panels::PlaylistDisplayRow::Entry { .. }))
+                    .count();
+                app.set_playlist_search_results(
+                    pandia_neuf::panels::playlist_search_results_label(
+                        search_results,
+                        pl.items().len(),
+                        &playlist_query.borrow(),
+                        app.get_lang_en(),
+                    ).unwrap_or_default().into());
+                app.set_playlist_search_results_accessible(
+                    pandia_neuf::panels::playlist_search_results_label_full(
+                        search_results,
+                        pl.items().len(),
+                        &playlist_query.borrow(),
+                        app.get_lang_en(),
+                    ).unwrap_or_default().into());
                 app.set_playlist_shuffled(pl.is_shuffled());
                 app.set_playlist_loop_mode(match pl.loop_mode() {
                     pandia_neuf::panels::LoopMode::Off => 0,
@@ -13605,6 +13629,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .unwrap_or(-1));
             } else {
                 app.set_playlist_mode(false);
+                app.set_playlist_search_results("".into());
+                app.set_playlist_search_results_accessible("".into());
                 app.set_playlist_shuffled(false);
                 app.set_playlist_loop_mode(0);
                 app.set_playlist_total("".into());

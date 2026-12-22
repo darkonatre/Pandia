@@ -987,6 +987,11 @@ component SidebarPanel inherits Rectangle {
     // (panels::playlist_display_rows_filtered), aucun
     // bleu, groupes dépliés pendant la recherche.
     in-out property <string> playlist-query: "";
+    // Compteur résultats/total dans la pilule, composé
+    // côté Rust (panels::playlist_search_results_label),
+    // vide sans requête ; version complète Narrator.
+    in property <string> playlist-search-results: "";
+    in property <string> playlist-search-results-accessible: "";
     // Sélection visible (groupes repliés exclus) : la
     // géométrie du glisser multi-lignes compte des
     // lignes affichées, pas des entrées cachées.
@@ -1454,6 +1459,22 @@ component SidebarPanel inherits Rectangle {
             border-color: playlist-search.has-focus
                 ? Palette.accent-fill : Palette.veil-18;
             animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+            // Compteur résultats/total, à gauche du bouton
+            // effacer : dit d'un coup d'œil si la grande
+            // liste est vraiment filtrée. Monochrome,
+            // aucun clic, libellé complet pour Narrator.
+            playlist-search-count := Text {
+                accessible-role: text;
+                accessible-label:
+                    root.playlist-search-results-accessible;
+                visible: root.playlist-search-results != "";
+                x: parent.width - 40px - self.preferred-width;
+                height: parent.height;
+                text: root.playlist-search-results;
+                font-size: root.compact ? 10px : 11px;
+                color: Palette.text-secondary;
+                vertical-alignment: center;
+            }
             Text {
                 accessible-role: none;
                 visible: root.playlist-query == "";
@@ -1472,7 +1493,13 @@ component SidebarPanel inherits Rectangle {
                 accessible-enabled: root.open && root.playlist-mode;
                 enabled: root.open && root.playlist-mode;
                 x: 14px;
-                width: parent.width - 52px;
+                // Le champ s'arrête avant le compteur :
+                // jamais de texte sous le badge.
+                width: parent.width - 52px
+                    - (root.playlist-search-results != ""
+                        ? playlist-search-count.preferred-width
+                            + 10px
+                        : 0px);
                 height: parent.height;
                 text <=> root.playlist-query;
                 font-size: root.panel-row-font;
@@ -4155,6 +4182,8 @@ export component App inherits Window {
     // Recherche playlist : texte gardé ici, filtrage
     // et groupes dépliés côté Rust (panels.rs).
     in-out property <string> playlist-query: "";
+    in-out property <string> playlist-search-results: "";
+    in-out property <string> playlist-search-results-accessible: "";
     // Sidebar historique (panel 3) : retrait d'entrée au
     // survol et pied « Tout effacer » en deux temps, façon
     // IINA. L'état (armé ou non) vient du modèle Rust,
@@ -7410,6 +7439,9 @@ export component App inherits Window {
         panel-current-index: root.panel-current-index;
         playlist-selection-count: root.playlist-selection-count;
         playlist-query <=> root.playlist-query;
+        playlist-search-results: root.playlist-search-results;
+        playlist-search-results-accessible:
+            root.playlist-search-results-accessible;
         playlist-visible-selection-count:
             root.playlist-visible-selection-count;
         music-list-h: root.music-list-h;

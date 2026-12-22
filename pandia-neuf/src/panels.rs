@@ -1571,6 +1571,76 @@ pub fn playlist_display_rows_filtered(
     rows
 }
 
+/// Compteur compact de la recherche playlist, affiché
+/// dans la pilule de recherche : résultats visibles sur
+/// total réel, pour savoir d'un coup d'œil si une grande
+/// liste IPTV est vraiment filtrée. Requête vide ou
+/// blanche = aucun compteur (la liste entière parle
+/// d'elle-même, pied de panneau inchangé). Le compte
+/// vient des lignes affichées, jamais d'un second
+/// filtrage qui pourrait diverger ; borné au total en
+/// défense si l'appelant passe un compte périmé.
+pub fn playlist_search_results_label(
+    results: usize,
+    total: usize,
+    query: &str,
+    en: bool,
+) -> Option<String> {
+    if fold_text(query).split_whitespace().next().is_none() {
+        return None;
+    }
+    Some(format!(
+        "{}/{}",
+        group_thousands(results.min(total), en),
+        group_thousands(total, en)))
+}
+
+/// Nombre groupé par milliers pour le compteur :
+/// espace fine insécable en français, virgule en
+/// anglais, jamais de badge illisible sur une très
+/// grande liste IPTV.
+fn group_thousands(n: usize, en: bool) -> String {
+    let digits = n.to_string();
+    let sep = if en { "," } else { "\u{202f}" };
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push_str(sep);
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Version complète du compteur pour Narrator : le
+/// compact « 12/500 » lu en toutes lettres, singulier
+/// et pluriel FR/EN, même borne et même silence sans
+/// requête que la version compacte.
+pub fn playlist_search_results_label_full(
+    results: usize,
+    total: usize,
+    query: &str,
+    en: bool,
+) -> Option<String> {
+    if fold_text(query).split_whitespace().next().is_none() {
+        return None;
+    }
+    let results = results.min(total);
+    let results_label = group_thousands(results, en);
+    let total_label = group_thousands(total, en);
+    Some(if en {
+        if results == 1 {
+            format!("1 result out of {total_label}")
+        } else {
+            format!("{results_label} results out of {total_label}")
+        }
+    } else if results <= 1 {
+        format!("{results_label} résultat sur {total_label}")
+    } else {
+        format!("{results_label} résultats sur {total_label}")
+    })
+}
+
 /// La playlist s'affiche-t-elle avec des en-têtes de
 /// groupes ? (au moins un groupe annoncé)
 pub fn playlist_is_grouped(rows: &[PlaylistDisplayRow]) -> bool {
@@ -4713,6 +4783,62 @@ mod tests {
                 PlaylistDisplayRow::Entry { index: 2 },
             ]
         );
+    }
+
+    #[test]
+    fn playlist_recherche_compteur_resultats() {
+        // Sans requête réelle : aucun compteur, la liste
+        // entière et le pied parlent d'eux-mêmes.
+        assert_eq!(playlist_search_results_label(4, 4, "", false), None);
+        assert_eq!(playlist_search_results_label(4, 4, "  ", false), None);
+        assert_eq!(
+            playlist_search_results_label_full(4, 4, " ", false),
+            None);
+        // Compact dans la pilule, complet pour Narrator,
+        // singulier et pluriel FR/EN, zéro dit honnêtement.
+        assert_eq!(
+            playlist_search_results_label(12, 500, "cinema", false)
+                .as_deref(),
+            Some("12/500"));
+        assert_eq!(
+            playlist_search_results_label(0, 500, "zzz", false).as_deref(),
+            Some("0/500"));
+        assert_eq!(
+            playlist_search_results_label_full(1, 500, "cinema", false)
+                .as_deref(),
+            Some("1 résultat sur 500"));
+        assert_eq!(
+            playlist_search_results_label_full(12, 500, "cinema", false)
+                .as_deref(),
+            Some("12 résultats sur 500"));
+        assert_eq!(
+            playlist_search_results_label_full(1, 500, "cinema", true)
+                .as_deref(),
+            Some("1 result out of 500"));
+        assert_eq!(
+            playlist_search_results_label_full(0, 500, "zzz", true)
+                .as_deref(),
+            Some("0 results out of 500"));
+        // Compte périmé borné au total, jamais de
+        // « 600/500 » affiché.
+        assert_eq!(
+            playlist_search_results_label(600, 500, "cinema", false)
+                .as_deref(),
+            Some("500/500"));
+        // Très grande liste : milliers groupés, badge
+        // lisible, Narrator dit le nombre complet.
+        assert_eq!(
+            playlist_search_results_label(12345, 100000, "cinema", false)
+                .as_deref(),
+            Some("12\u{202f}345/100\u{202f}000"));
+        assert_eq!(
+            playlist_search_results_label(12345, 100000, "cinema", true)
+                .as_deref(),
+            Some("12,345/100,000"));
+        assert_eq!(
+            playlist_search_results_label_full(
+                12345, 100000, "cinema", false).as_deref(),
+            Some("12\u{202f}345 résultats sur 100\u{202f}000"));
     }
 
     #[test]

@@ -12473,6 +12473,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                          .map(|row| row as i32)
                          .unwrap_or(-1))
                 };
+                // Compteur recherche historique : entrées
+                // des lignes affichées (recherche = groupes
+                // dépliés) sur total réel, aucun second
+                // filtrage ; vide sans requête réelle.
+                let history_results = rows.iter()
+                    .filter(|row| matches!(
+                        row,
+                        pandia_neuf::history::HistoryRow::Entry { .. }))
+                    .count();
+                app.set_history_search_results(
+                    pandia_neuf::panels::history_search_results_label(
+                        history_results,
+                        count.max(0) as usize,
+                        &query,
+                        en,
+                    ).unwrap_or_default().into());
+                app.set_history_search_results_accessible(
+                    pandia_neuf::panels::history_search_results_label_full(
+                        history_results,
+                        count.max(0) as usize,
+                        &query,
+                        en,
+                    ).unwrap_or_default().into());
                 *history_row_map.borrow_mut() = rows;
                 app.set_history_count(count);
                 app.set_history_selected_row(sidebar_selected_row);

@@ -1580,7 +1580,7 @@ pub fn playlist_display_rows_filtered(
 /// vient des lignes affichées, jamais d'un second
 /// filtrage qui pourrait diverger ; borné au total en
 /// défense si l'appelant passe un compte périmé.
-pub fn playlist_search_results_label(
+pub fn search_results_label(
     results: usize,
     total: usize,
     query: &str,
@@ -1616,7 +1616,7 @@ fn group_thousands(n: usize, en: bool) -> String {
 /// compact « 12/500 » lu en toutes lettres, singulier
 /// et pluriel FR/EN, même borne et même silence sans
 /// requête que la version compacte.
-pub fn playlist_search_results_label_full(
+pub fn search_results_label_full(
     results: usize,
     total: usize,
     query: &str,
@@ -1639,6 +1639,36 @@ pub fn playlist_search_results_label_full(
     } else {
         format!("{results_label} résultats sur {total_label}")
     })
+}
+
+/// Alias playlist du compteur générique : même
+/// libellé, nom gardé pour les appels playlist.
+pub fn playlist_search_results_label(
+    results: usize, total: usize, query: &str, en: bool,
+) -> Option<String> {
+    search_results_label(results, total, query, en)
+}
+
+pub fn playlist_search_results_label_full(
+    results: usize, total: usize, query: &str, en: bool,
+) -> Option<String> {
+    search_results_label_full(results, total, query, en)
+}
+
+/// Alias historique du compteur générique : la sidebar
+/// Historique dit aussi résultats/total pendant une
+/// recherche, comme la playlist (règle n°3, dépasser
+/// IINA sans empiler un second modèle).
+pub fn history_search_results_label(
+    results: usize, total: usize, query: &str, en: bool,
+) -> Option<String> {
+    search_results_label(results, total, query, en)
+}
+
+pub fn history_search_results_label_full(
+    results: usize, total: usize, query: &str, en: bool,
+) -> Option<String> {
+    search_results_label_full(results, total, query, en)
 }
 
 /// La playlist s'affiche-t-elle avec des en-têtes de
@@ -4839,6 +4869,37 @@ mod tests {
             playlist_search_results_label_full(
                 12345, 100000, "cinema", false).as_deref(),
             Some("12\u{202f}345 résultats sur 100\u{202f}000"));
+    }
+
+    #[test]
+    fn historique_recherche_compteur_resultats() {
+        // Même compteur que la playlist, sidebar
+        // Historique : silence sans requête réelle,
+        // zéro honnête, borné au total.
+        assert_eq!(history_search_results_label(3, 40, "  ", false), None);
+        assert_eq!(
+            history_search_results_label(3, 40, "zelda", false).as_deref(),
+            Some("3/40"));
+        assert_eq!(
+            history_search_results_label(0, 40, "zzz", true).as_deref(),
+            Some("0/40"));
+        assert_eq!(
+            history_search_results_label_full(1, 40, "zelda", false)
+                .as_deref(),
+            Some("1 résultat sur 40"));
+        assert_eq!(
+            history_search_results_label(99, 40, "zelda", false).as_deref(),
+            Some("40/40"));
+        // Garde source : compteur câblé dans la pilule
+        // historique et état vide sur requête réelle.
+        let ui = include_str!("../ui/app.slint");
+        for needle in [
+            "history-search-results",
+            "history-search-count",
+            "root.history-search-results != \"\"",
+        ] {
+            assert!(ui.contains(needle), "manque {needle}");
+        }
     }
 
     #[test]

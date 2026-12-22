@@ -1008,13 +1008,18 @@ component SidebarPanel inherits Rectangle {
     in property <bool> history-group-folder: false;
     in property <int> history-selected-row: -1;
     in property <[string]> history-recent-searches: [];
+    // Compteur résultats/total historique, miroir du
+    // compteur playlist, composé côté Rust, vide sans
+    // requête réelle ; version complète Narrator.
+    in property <string> history-search-results: "";
+    in property <string> history-search-results-accessible: "";
     // État vide centré dans la zone de liste, miroir de
     // layout::panel_empty_state : titre et aide selon
     // playlist, historique, chapitres ou recherche sans
     // résultat, FR/EN, aucun bleu, aucune TouchArea.
     property <string> empty-title:
         root.history-mode && root.history-count > 0
-            && root.history-query != ""
+            && root.history-search-results != ""
         ? (root.lang-en
             ? "No history matches this search."
             : "Aucun historique ne correspond à cette recherche.")
@@ -1040,7 +1045,7 @@ component SidebarPanel inherits Rectangle {
             : "Rien ici pour l’instant.");
     property <string> empty-hint:
         (root.history-mode && root.history-count > 0
-            && root.history-query != "")
+            && root.history-search-results != "")
             || (root.playlist-mode
                 && root.playlist-search-results != "")
         ? (root.lang-en
@@ -1747,6 +1752,18 @@ component SidebarPanel inherits Rectangle {
             border-color: history-search.has-focus
                 ? Palette.accent-fill : Palette.veil-18;
             animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+            history-search-count := Text {
+                accessible-role: text;
+                accessible-label:
+                    root.history-search-results-accessible;
+                visible: root.history-search-results != "";
+                x: parent.width - 40px - self.preferred-width;
+                height: parent.height;
+                text: root.history-search-results;
+                font-size: root.compact ? 10px : 11px;
+                color: Palette.text-secondary;
+                vertical-alignment: center;
+            }
             Text {
                 accessible-role: none;
                 visible: root.history-query == "";
@@ -1766,7 +1783,11 @@ component SidebarPanel inherits Rectangle {
                     && root.history-mode;
                 enabled: root.open && root.panel-id == 3 && root.history-mode;
                 x: 14px;
-                width: parent.width - 52px;
+                width: parent.width - 52px
+                    - (root.history-search-results != ""
+                        ? history-search-count.preferred-width
+                            + 10px
+                        : 0px);
                 height: parent.height;
                 text <=> root.history-query;
                 font-size: root.panel-row-font;
@@ -4487,6 +4508,8 @@ export component App inherits Window {
     // animation de sélection à couper).
     in-out property <int> history-selected-row: -1;
     in-out property <[string]> history-recent-searches: [];
+    in-out property <string> history-search-results: "";
+    in-out property <string> history-search-results-accessible: "";
     // Hauteur réelle de la zone défilante de la sidebar
     // historique, lue par Rust au moment de PageHaut/
     // PageBas (history::page_step).
@@ -7838,6 +7861,9 @@ export component App inherits Window {
         history-group-folder: root.history-group-folder;
         history-selected-row: root.history-selected-row;
         history-recent-searches: root.history-recent-searches;
+        history-search-results: root.history-search-results;
+        history-search-results-accessible:
+            root.history-search-results-accessible;
         panel-item(i) => {
             root.panel-focus = root.settings-panel;
             root.panel-item(root.settings-panel, i);

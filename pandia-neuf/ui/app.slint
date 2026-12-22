@@ -3459,6 +3459,26 @@ export component App inherits Window {
     property <bool> chrome-wanted: (!root.music-mode && !root.mini-mode)
         || root.music-chrome-revealed
         || (root.menu-open && !root.menu-context);
+    // Plein écran film façon IINA/macOS (tests écran
+    // 22 déc. : titre + menus + horloge visibles dès que
+    // l'OSC l'était, 8,7/10) : le chrome du haut ne suit
+    // plus l'OSC. Masqué au repos même barre de lecture
+    // visible, révélé seulement au bord haut (8 × k,
+    // hystérésis 76 × k, mêmes seuils que la musique),
+    // gardé par un menu de famille ouvert. Exception
+    // OSC dockée haut : chrome permanent, sinon trou de
+    // 68 × k au-dessus de la barre dockée. Modèle pur
+    // layout::top_chrome_visible, même formule ici.
+    property <bool> fs-chrome-revealed: false;
+    changed fullscreen => { root.fs-chrome-revealed = false; }
+    property <bool> top-chrome-visible: root.chrome-wanted
+        && (root.fullscreen && root.has-media
+                && !root.music-mode && !root.mini-mode
+            ? (root.fs-chrome-revealed
+                || (root.menu-open && !root.menu-context)
+                || root.osc-position == 2)
+            : (root.osc-visible || !root.has-media
+                || root.osc-position == 2));
     // Titre défilant façon IINA (cahier §8) : 0..1 en aller-
     // retour lent, seulement si le titre dépasse la zone
     // (voir le clip ci-dessous) et si les animations sont
@@ -3718,8 +3738,13 @@ export component App inherits Window {
     // onglets coupés par la barre de menus). Avec média,
     // titre 40k + menus ; sans média, menus seuls en haut.
     // Le bloc en-tête + onglets reste unitaire façon IINA.
+    // Plein écran chrome masqué : sidebar pleine hauteur,
+    // aucun trou noir au-dessus des onglets ; chrome
+    // révélé, elle redescend sous lui, onglets visibles.
     property <length> sidebar-top-y: root.has-media
-        ? root.osc-top-y : root.menu-bar-h;
+        ? (root.fullscreen && !root.top-chrome-visible
+            ? 0px : root.osc-top-y)
+        : root.menu-bar-h;
     property <length> osc-row-y: (root.compact-interface ? 10px : 14px) * root.k;
     // Rangée transport flottante 24 (boutons relevés),
     // dockée 30 et musique 28 inchangées.
@@ -3872,8 +3897,7 @@ export component App inherits Window {
     property <bool> music-wanted: root.has-media && root.audio-only;
     property <bool> music-shown: false;
     property <bool> title-wanted: root.has-media && root.show-title
-        && root.chrome-wanted
-        && (root.osc-visible || root.osc-position == 2);
+        && root.top-chrome-visible;
     property <bool> title-shown: false;
     property <bool> osc-wanted: root.has-media && root.osc-shown;
     property <bool> osc-a11y-shown: false;
@@ -3882,16 +3906,17 @@ export component App inherits Window {
     property <bool> seek-bubble-shown: false;
     property <bool> notice-wanted: root.notice != "";
     property <bool> notice-a11y-shown: false;
+    // Horloge plein écran adoucie : elle ne surgit qu'avec
+    // le chrome du haut révélé au bord haut (ou dockée
+    // haut), plus à chaque apparition de l'OSC.
     property <bool> fs-status-wanted: root.fullscreen && root.has-media
         && !root.music-mode && !root.mini-mode
-        && (root.osc-visible || root.osc-position == 2)
+        && root.top-chrome-visible
         && root.fullscreen-status != "";
     property <bool> fs-status-shown: false;
     property <bool> playlist-shown: false;
     property <bool> settings-shown: false;
-    property <bool> menu-bar-wanted: root.chrome-wanted
-        && (root.osc-visible || !root.has-media
-            || root.osc-position == 2);
+    property <bool> menu-bar-wanted: root.top-chrome-visible;
     property <bool> menu-bar-shown: true;
     // OSD : 8 sous le titre (cahier §9) ; en musique sans
     // chrome révélé, 8 du haut de la pochette, chrome
@@ -3900,7 +3925,9 @@ export component App inherits Window {
         ? (root.chrome-wanted ? 76px : 8px) * root.k
         : root.osc-position == 2
             ? root.osc-top-y + root.osc-dock-h + 10px * root.k
-            : 48px * root.k)
+            : root.fullscreen && !root.top-chrome-visible
+                ? 8px * root.k
+                : 48px * root.k)
         + (root.update-banner-wanted && root.has-media
             ? 104px * root.k : 0px);
     property <bool> url-shown: false;
@@ -3925,7 +3952,9 @@ export component App inherits Window {
         y: root.music-mode || root.mini-mode ? 8px * root.k
             : root.osc-position == 2
                 ? root.osc-top-y + root.osc-dock-h + 10px * root.k
-                : 76px * root.k;
+                : root.fullscreen && !root.top-chrome-visible
+                    ? 8px * root.k
+                    : 76px * root.k;
         version: root.update-banner-version-shown;
         notes: root.update-banner-notes-shown;
         lang-en: root.lang-en;
@@ -4145,6 +4174,7 @@ export component App inherits Window {
         if (root.playlist-open) {
             root.playlist-shown = true;
             root.music-chrome-revealed = false;
+            root.fs-chrome-revealed = false;
             if (root.music-mode) {
                 root.music-list-shown = true;
                 root.music-list-slide = 1;
@@ -4158,6 +4188,7 @@ export component App inherits Window {
         if (root.settings-panel != 0) {
             root.settings-shown = true;
             root.music-chrome-revealed = false;
+            root.fs-chrome-revealed = false;
         } else {
             settings-hide-timer.running = true;
         }
@@ -5259,16 +5290,20 @@ export component App inherits Window {
     // = menu contextuel au point du clic (jamais une pause :
     // clicked ne part qu'au bouton gauche).
     if root.has-media: TouchArea {
-        mouse-cursor: root.hide-cursor && !root.osc-visible ? none : default;
+        mouse-cursor: root.hide-cursor && !root.osc-visible
+            && !root.top-chrome-visible ? none : default;
         x: 0;
-        // Musique : pleine hauteur, c'est elle qui reçoit le
-        // bord haut quand titre/menus masqués sont sortis de
-        // l'arbre (visible retardé) — sinon révélation morte
-        // et bande haute sans clic. Chrome révélé, titre et
-        // menus (au-dessus) reprennent leurs bandes.
-        y: root.music-mode || root.mini-mode ? 0px : 40px * root.k;
+        // Musique et plein écran : pleine hauteur, c'est elle
+        // qui reçoit le bord haut quand titre/menus masqués
+        // sont sortis de l'arbre (visible retardé) — sinon
+        // révélation morte et bande haute sans clic. Chrome
+        // révélé, titre et menus (au-dessus) reprennent
+        // leurs bandes.
+        y: root.music-mode || root.mini-mode || root.fullscreen
+            ? 0px : 40px * root.k;
         width: parent.width;
-        height: root.music-mode || root.mini-mode ? parent.height
+        height: root.music-mode || root.mini-mode || root.fullscreen
+            ? parent.height
             : parent.height - 40px * root.k;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down
@@ -5296,6 +5331,17 @@ export component App inherits Window {
                     && self.mouse-y > 76px * root.k) {
                 root.music-chrome-revealed = false;
             }
+            // Plein écran film : mêmes seuils, état séparé
+            // (layout::top_chrome_reveal_update).
+            if (root.fullscreen && !root.music-mode
+                    && !root.mini-mode
+                    && self.mouse-y <= 8px * root.k) {
+                root.fs-chrome-revealed = true;
+            } else if (root.fullscreen && !root.music-mode
+                    && !root.mini-mode
+                    && self.mouse-y > 76px * root.k) {
+                root.fs-chrome-revealed = false;
+            }
             root.pointer-activity();
         }
     }
@@ -5313,13 +5359,15 @@ export component App inherits Window {
         width: parent.width;
         height: 40px * root.k;
         background: Palette.surface;
-        opacity: root.has-media && root.show-title && root.chrome-wanted && (root.osc-visible || root.osc-position == 2) ? 1 : 0;
+        opacity: root.title-wanted ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         // Zone titre active : mouvement = réveil OSC (le bord
         // haut ne doit pas être une zone morte), clic/double-clic/
-        // molette/clic droit comme la vidéo.
+        // molette/clic droit comme la vidéo. Titre masqué
+        // (plein écran au repos) : zone coupée, la vidéo
+        // dessous reçoit le bord haut et les clics.
         TouchArea {
-            enabled: root.has-media;
+            enabled: root.title-wanted;
             pointer-event(event) => {
                 if (event.kind == PointerEventKind.down
                     && event.button == PointerEventButton.right) {
@@ -6635,9 +6683,9 @@ export component App inherits Window {
     // haut-droite sous le titre fin et les menus (76 × k),
     // sous la barre en dockée haute (122 × k, comme l'OSD,
     // aucun recouvrement), décalée quand la sidebar est
-    // ouverte. Liée à la visibilité des contrôles : elle
-    // suit l'auto-masquage OSC, sauf dockée haute
-    // permanente comme titre/menus/barre. Musique et mini
+    // ouverte. Liée au chrome du haut révélé au bord
+    // haut, plus à l'OSC : au repos plein écran, ni titre,
+    // ni menus, ni horloge sur le film. Musique et mini
     // exclus. Libellé vide seulement si heure ET batterie
     // sont illisibles (status_label testé) : la pilule se
     // retire plutôt que montrer un fond vide ; sur PC fixe
@@ -6649,9 +6697,7 @@ export component App inherits Window {
         visible: root.fs-status-shown;
         accessible-role: text;
         accessible-label: root.fullscreen-status;
-        opacity: root.fullscreen && root.has-media && !root.music-mode && !root.mini-mode
-            && (root.osc-visible || root.osc-position == 2)
-            && root.fullscreen-status != "" ? 1 : 0;
+        opacity: root.fs-status-wanted ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         // Largeur au texte : heure seule = petite pilule,
         // batterie + charge = pilule plus large, jamais un
@@ -6920,7 +6966,18 @@ export component App inherits Window {
         }
         clicked => { root.menu-close(); }
         changed mouse-x => { root.pointer-activity(); }
-        changed mouse-y => { root.pointer-activity(); }
+        changed mouse-y => {
+            // Menu ouvert, pointeur déjà descendu sous le
+            // chrome : révélation retirée dès maintenant,
+            // la fermeture du menu masque aussitôt le haut
+            // plein écran sans attendre un autre mouvement.
+            if (root.fullscreen && !root.music-mode
+                    && !root.mini-mode
+                    && self.mouse-y > 76px * root.k) {
+                root.fs-chrome-revealed = false;
+            }
+            root.pointer-activity();
+        }
     }
 
     // Barre de menus dans la fenêtre, masquée en musique
@@ -6934,7 +6991,7 @@ export component App inherits Window {
         visible: root.menu-bar-shown;
         accessible-role: groupbox;
         accessible-label: "Menu";
-        opacity: root.chrome-wanted && (root.osc-visible || !root.has-media || root.osc-position == 2) ? 1 : 0;
+        opacity: root.top-chrome-visible ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         x: 0; y: root.has-media ? 40px * root.k : 0px; width: parent.width; height: root.menu-bar-h;
         // Même fond opaque que le titre fin : titre +
@@ -6977,17 +7034,13 @@ export component App inherits Window {
                     accessible-label: fam;
                     accessible-expandable: true;
                     accessible-expanded: root.menu-open && i == root.menu-family-index;
-                    accessible-enabled: root.chrome-wanted
-                        && (root.osc-visible || !root.has-media
-                            || root.osc-position == 2);
+                    accessible-enabled: root.top-chrome-visible;
                     accessible-action-default => {
-                        if (root.chrome-wanted
-                                && (root.osc-visible || !root.has-media
-                                    || root.osc-position == 2)) {
+                        if (root.top-chrome-visible) {
                             self.clicked();
                         }
                     }
-                    enabled: root.chrome-wanted && (root.osc-visible || !root.has-media || root.osc-position == 2);
+                    enabled: root.top-chrome-visible;
                     // Clic droit sur la barre : bloqué, le menu
                     // contextuel ne se rouvre pas sur la barre.
                     pointer-event(event) => { }

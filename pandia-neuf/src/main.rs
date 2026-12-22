@@ -18459,8 +18459,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "fenetre.premier_plan" => focus_window(&app),
                     // Aide
                     "aide.aide" => app.set_notice(video_notice(
-                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · playlist : Ctrl+clic sélection, Alt+Haut/Bas déplacer la sélection · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
-                        "Space play/pause · F full screen · Shift+Right/Left next/previous episode · playlist: Ctrl+click select, Alt+Up/Down move selection · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · F10 menus (music: top edge of the window) · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
+                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · playlist : Ctrl+clic sélection, Alt+Haut/Bas déplacer la sélection · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique et plein écran : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
+                        "Space play/pause · F full screen · Shift+Right/Left next/previous episode · playlist: Ctrl+click select, Alt+Up/Down move selection · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · F10 menus (music and full screen: top edge of the window) · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
                         app.get_lang_en()).into()),
                     "aide.diagnostic" => {
                         // Diagnostic support complet, sans chemin
@@ -20804,8 +20804,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "inspector" => toggle_inspector_window(),
                 "logs" => open_log_window(),
                 "help" => app.set_notice(video_notice(
-                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
-                    "Space play/pause · F full screen · O current time · Shift+Right/Left next/previous episode · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · F10 menus (music: top edge of the window) · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
+                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique et plein écran : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
+                    "Space play/pause · F full screen · O current time · Shift+Right/Left next/previous episode · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · F10 menus (music and full screen: top edge of the window) · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
                     app.get_lang_en()).into()),
                 "show-time" => show_time_notice(&app, &state),
                 // Clic sur l'étiquette de durée : bascule

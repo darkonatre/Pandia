@@ -2052,3 +2052,8 @@ Note du morceau **9,1/10** (conseil rôles distincts Manus compris, notes basses
   réglages rapides/playlist visibles (tests écran
   8,5/8,3) : ressemblance prudente **≈ 87 %**,
   distribuable ≈ 80 %, preuve écran à refaire.
+- 22 déc. 2026, chrome haut plein écran masqué au
+  repos, révélé au bord haut, horloge avec lui
+  (tests écran 8,7) : ressemblance prudente
+  **≈ 87 %**, distribuable ≈ 80 %, preuve écran
+  à refaire.

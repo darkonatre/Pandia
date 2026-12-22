@@ -268,12 +268,12 @@ mod tests {
         let pilule = &reste[..fin];
         assert!(!pilule.contains("TouchArea {"), "pilule bloquant les clics");
         assert!(
-            pilule.contains("root.fullscreen && root.has-media && !root.music-mode && !root.mini-mode"),
-            "condition plein écran/musique/mini absente"
+            pilule.contains("opacity: root.fs-status-wanted ? 1 : 0;"),
+            "horloge liée au chrome révélé absente"
         );
         assert!(
-            pilule.contains("(root.osc-visible || root.osc-position == 2)"),
-            "lien visibilité OSC absent"
+            ui.contains("&& root.top-chrome-visible\n        && root.fullscreen-status"),
+            "horloge encore liée à l'OSC"
         );
         assert!(
             pilule.contains("animate opacity { duration: root.fade-dur;"),

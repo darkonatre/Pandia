@@ -618,7 +618,7 @@ mod tests {
         for requis in [
             "enabled: root.has-media && root.osc-shown",
             "enabled: !root.has-media",
-            "enabled: root.chrome-wanted && (root.osc-visible || !root.has-media",
+            "enabled: root.top-chrome-visible;",
             // Panneaux de menu (composant MenuPanel, menu et
             // cascade) : zones et liste coupées quand fermés.
             "enabled: root.open",
@@ -727,14 +727,13 @@ mod tests {
             // docké les vraies zones répondent (aucune zone
             // invisible active, leçon overlay).
             "if root.has-media && !root.osc-visible && !root.osc-docked && !root.music-mode: TouchArea {",
-            // Titre fin et barre de menus auto-masqués en
-            // flottante/dockée bas ; permanents en dockée
-            // haute (sinon trou de 68 × k au-dessus d'elle) ;
-            // en musique, chrome-wanted les masque sauf
-            // bord haut / menu famille (cahier §8).
-            "opacity: root.has-media && root.show-title && root.chrome-wanted && (root.osc-visible || root.osc-position == 2) ? 1 : 0;",
-            "opacity: root.chrome-wanted && (root.osc-visible || !root.has-media || root.osc-position == 2) ? 1 : 0;",
-            "enabled: root.chrome-wanted && (root.osc-visible || !root.has-media || root.osc-position == 2);",
+            // Titre fin et barre de menus auto-masqués ;
+            // plein écran, masqués au repos même OSC
+            // visible, révélés au bord haut (tests écran
+            // 22 déc.) ; permanents en dockée haute.
+            "opacity: root.title-wanted ? 1 : 0;",
+            "opacity: root.top-chrome-visible ? 1 : 0;",
+            "enabled: root.top-chrome-visible;",
             // OSD : position dérivée unique (dockée haute,
             // musique sans/avec chrome, sinon 48).
             "y: root.osd-y;",

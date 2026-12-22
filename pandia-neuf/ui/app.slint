@@ -269,6 +269,40 @@ export global Palette {
     out property <color> glass-specular-bottom: high-contrast ? transparent : light ? #ffffff26 : #ffffff0f;
 }
 
+// Compteur de recherche : affichage visuel immédiat,
+// annonce Narrator débouncée. Frapper vite ne fait pas
+// annoncer chaque compte intermédiaire : seule la valeur
+// stable 600 ms est publiée dans la région live polite.
+// Effacer la requête vide l'annonce tout de suite, sans
+// attendre, pour ne jamais annoncer un compte périmé.
+component DebouncedLiveCount inherits Text {
+    in property <string> pending-label: "";
+    property <string> announced-label: "";
+    accessible-role: text;
+    accessible-label: root.announced-label;
+    accessible-live-region: polite;
+    changed pending-label => {
+        if (root.pending-label == "") {
+            root.announced-label = "";
+        } else if (root.pending-label
+                != root.announced-label) {
+            // Chaque frappe repart pour 600 ms de
+            // calme : sans restart, le minuteur déjà
+            // en marche annoncerait un compte
+            // intermédiaire pendant une frappe longue.
+            debounce-timer.restart();
+        }
+    }
+    debounce-timer := Timer {
+        interval: 600ms;
+        running: root.pending-label != ""
+            && root.pending-label != root.announced-label;
+        triggered => {
+            root.announced-label = root.pending-label;
+        }
+    }
+}
+
 // Biseau Liquid Glass borné aux zones flottantes :
 // adaptation Slint des maths de ybouane/liquidglass
 // (MIT) — profil demi-cercle, Fresnel au bord,
@@ -1528,14 +1562,11 @@ component SidebarPanel inherits Rectangle {
             // effacer : dit d'un coup d'œil si la grande
             // liste est vraiment filtrée. Monochrome,
             // aucun clic, libellé complet pour Narrator.
-            playlist-search-count := Text {
-                accessible-role: text;
-                accessible-label:
-                    root.playlist-search-results-accessible;
-                // Annonce Narrator en direct (polite) :
-                // le compte change à la frappe, sans
-                // voler le focus du champ de recherche.
-                accessible-live-region: polite;
+            playlist-search-count := DebouncedLiveCount {
+                pending-label: root.playlist-search-results-accessible;
+                // Annonce Narrator débouncée 600 ms
+                // (DebouncedLiveCount), sans voler le
+                // focus du champ de recherche.
                 visible: root.playlist-search-results != "";
                 x: parent.width - 40px - self.preferred-width;
                 height: parent.height;
@@ -1795,14 +1826,11 @@ component SidebarPanel inherits Rectangle {
             border-color: history-search.has-focus
                 ? Palette.accent-fill : Palette.veil-18;
             animate border-color { duration: root.controls-dur; easing: ease-in-out; }
-            history-search-count := Text {
-                accessible-role: text;
-                accessible-label:
-                    root.history-search-results-accessible;
-                // Annonce Narrator en direct (polite) :
-                // le compte change à la frappe, sans
-                // voler le focus du champ de recherche.
-                accessible-live-region: polite;
+            history-search-count := DebouncedLiveCount {
+                pending-label: root.history-search-results-accessible;
+                // Annonce Narrator débouncée 600 ms
+                // (DebouncedLiveCount), sans voler le
+                // focus du champ de recherche.
                 visible: root.history-search-results != "";
                 x: parent.width - 40px - self.preferred-width;
                 height: parent.height;
@@ -9629,13 +9657,10 @@ export component HistoryWindow inherits Window {
                     border-color: history-window-search.has-focus
                         ? Palette.accent-fill : Palette.veil-18;
                     animate border-color { duration: root.controls-dur; easing: ease-in-out; }
-                    history-window-search-count := Text {
-                        accessible-role: text;
-                        accessible-label:
-                            root.search-results-accessible;
-                        // Annonce Narrator en direct
-                        // (polite), comme les sidebars.
-                        accessible-live-region: polite;
+                    history-window-search-count := DebouncedLiveCount {
+                        pending-label: root.search-results-accessible;
+                        // Annonce débouncée, comme les
+                        // sidebars (DebouncedLiveCount).
                         visible: root.search-results != "";
                         x: parent.width - 40px
                             - self.preferred-width;

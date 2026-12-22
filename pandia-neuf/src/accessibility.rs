@@ -118,8 +118,10 @@ mod tests {
         // sidebar Historique, fenêtre Historique : une
         // seule surface de recherche visible à la fois
         // dans la fenêtre principale) :
-        // onze régions live dans la source.
-        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 11,
+        // neuf régions live dans la source : les trois
+        // compteurs de recherche partagent le composant
+        // DebouncedLiveCount (une seule déclaration).
+        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 9,
                    "régions live dupliquées ou perdues");
         assert!(ui.contains("accessible-label: root.notice;"),
                 "OSD live doit lire la notice courante, pas le texte de fondu");
@@ -131,14 +133,26 @@ mod tests {
         // Compteurs de recherche annoncés en direct sur
         // les trois surfaces, sans voler le focus.
         for needle in [
-            "playlist-search-count := Text {",
-            "history-search-count := Text {",
-            "history-window-search-count := Text {",
+            "playlist-search-count := DebouncedLiveCount {",
+            "history-search-count := DebouncedLiveCount {",
+            "history-window-search-count := DebouncedLiveCount {",
         ] {
             let at = ui.find(needle).expect(needle);
-            assert!(ui[at..at + 700]
-                        .contains("accessible-live-region: polite;"),
-                    "compteur sans annonce live : {needle}");
+            assert!(ui[at..at + 300].contains("pending-label:"),
+                    "compteur sans libellé en attente : {needle}");
+        }
+        // Débounce : annonce seulement après 600 ms de
+        // stabilité, effacement immédiat sans compte
+        // périmé annoncé.
+        for needle in [
+            "component DebouncedLiveCount inherits Text {",
+            "interval: 600ms;",
+            "debounce-timer.restart();",
+            "root.announced-label = root.pending-label;",
+            "root.announced-label = \"\";",
+        ] {
+            assert!(ui.contains(needle),
+                    "débouce compteur absent : {needle}");
         }
         // Pastilles de recherches récentes et boutons
         // effacer focalisables au clavier (Tab, Entrée /

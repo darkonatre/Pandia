@@ -6413,7 +6413,7 @@ export component App inherits Window {
         animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             width: root.seek-hover-width;
         height: (root.seek-hover-chapter == "" ? 34px : 50px) * root.k
-            + (root.seek-hover-thumb-h > 0px ? root.seek-hover-thumb-h + 4px * root.k : 0px);
+            + (root.seek-hover-thumb-h > 0px ? root.seek-hover-thumb-h + 2px * root.k : 0px);
         x: root.seek-hover-x;
         y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - root.music-bottom-h - self.height - 10px * root.k
             : root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k
@@ -6427,10 +6427,13 @@ export component App inherits Window {
         drop-shadow-color: Palette.shadow;
         animate background { duration: root.controls-dur; easing: ease-in-out; }
         VerticalLayout {
-            padding-top: 6px * root.k;
+            // Miniature présente : rebords fins de 4 pt
+            // autour de l'image (test écran 22 déc.),
+            // bulle texte seule inchangée à 10 pt.
+            padding-top: root.seek-hover-thumb-h > 0px ? 4px * root.k : 6px * root.k;
             padding-bottom: 6px * root.k;
-            padding-left: 10px * root.k;
-            padding-right: 10px * root.k;
+            padding-left: root.seek-hover-thumb-h > 0px ? 4px * root.k : 10px * root.k;
+            padding-right: root.seek-hover-thumb-h > 0px ? 4px * root.k : 10px * root.k;
             spacing: 1px * root.k;
             // Miniature centrée, coins arrondis, image
             // entière (rapport déjà exact côté Rust).

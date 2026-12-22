@@ -11,6 +11,23 @@ pub const MAX_CHAPTER_LABEL_CHARS: usize = 48;
 pub const BUBBLE_WIDTH_PT: f32 = 240.0;
 /// Marge minimale de la bulle aux bords de la fenêtre.
 pub const BUBBLE_EDGE_MARGIN: f32 = 8.0;
+/// Rebords de la bulle miniature, en points logiques :
+/// 4 pt de chaque côté de l'image (test écran Redouane
+/// 22 déc. : rebords trop gros à 20 pt). Le rayon
+/// intérieur de l'image vaut rayon bulle − rebord.
+pub const THUMB_BUBBLE_INSET_PT: f32 = 4.0;
+
+/// Largeur de bulle quand une miniature est affichée :
+/// l'image plus ses deux rebords fins, sans plancher
+/// historique 240 qui gonflait les côtés. Largeur
+/// d'image invalide = bulle historique.
+pub fn thumb_bubble_width_pt(thumb_w_pt: f32) -> f32 {
+    if thumb_w_pt.is_finite() && thumb_w_pt > 0.0 {
+        thumb_w_pt + 2.0 * THUMB_BUBBLE_INSET_PT
+    } else {
+        BUBBLE_WIDTH_PT
+    }
+}
 /// Géométrie OSC partagée avec `ui/app.slint` : barre
 /// flottante 460 × k, piste décalée de 58 × k (8 marge
 /// basse relevée + 46 temps + 4 écart), piste = barre
@@ -448,6 +465,18 @@ mod tests {
             Chapter::new("C", 2000.0),
         ]);
         assert_eq!(chapter_fractions(&dense, 3600.0).len(), 2);
+    }
+
+    #[test]
+    fn bulle_miniature_rebords_fins() {
+        // Défaut écran 22 déc. : miniature 200 pt dans
+        // bulle 240 = 20 pt de rebord par côté, trop gros.
+        assert_eq!(thumb_bubble_width_pt(200.0), 208.0);
+        assert_eq!(thumb_bubble_width_pt(320.0), 328.0);
+        assert_eq!(thumb_bubble_width_pt(100.0), 108.0);
+        for invalide in [0.0, -5.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(thumb_bubble_width_pt(invalide), BUBBLE_WIDTH_PT);
+        }
     }
 
     #[test]

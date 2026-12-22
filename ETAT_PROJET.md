@@ -8,6 +8,12 @@ Aucun secret, aucun mot de passe et aucun jeton ne doivent être écrits dans ce
 
 ---
 
+## Lecteur neuf — miniature seek rebords fins 9,1/10, 22 décembre 2026
+
+- Test écran Redouane : rebords de la miniature seek trop gros (bulle 240 pt, image 200 pt, 20 pt par côté), note écran révisée 8,9/10. Correctif : bulle = image + 8 pt (4 pt par côté, rayon image 6 = rayon bulle 10 − rebord), padding Slint conditionnel 4 pt côtés/haut avec miniature, bulle texte seule inchangée, fonction pure `thumb_bubble_width_pt` testée.
+- **Note du morceau : 9,1/10** après audit conseil rôles distincts Manus compris, défauts réels vérifiés (hauteur chapitre et borne fenêtre déjà gérés par la géométrie existante). **Ressemblance IINA environ 87 %, distribuable environ 80 %**, inchangés avant revalidation à son écran.
+- 822 tests verts en local. Preuve PC après push/pull chez lui, preuve écran à refaire. Ancien intact, aucune suppression.
+
 ## Lecteur neuf — menus natifs compacts 9,1/10, 22 décembre 2026
 
 - Tests écran Redouane : menu Aide 8,8/10 et clic droit 8,4/10, panneaux trop grands, titre répété. Correctif : lignes 24 px logiques (22 compact) non gonflées par k, largeur continue plafonnée 320, aucun en-tête répété, séparateurs fins 9 px comptés Rust/Slint, cascade alignée séparateurs compris et instantanée, hauteur instantanée, code mort retiré.

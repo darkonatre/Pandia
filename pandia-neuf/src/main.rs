@@ -5977,8 +5977,8 @@ fn update_seek_thumbnail(
     }
     let (display_w_pt, display_h_pt) =
         thumbs::display_size_pt(settings.width_pt, ui.aspect);
-    let bubble_width_pt = pandia_neuf::seek_preview::BUBBLE_WIDTH_PT
-        .max(display_w_pt + 20.0);
+    let bubble_width_pt =
+        pandia_neuf::seek_preview::thumb_bubble_width_pt(display_w_pt);
     if ui.hover_key.as_ref() == Some(&key)
         && (ui.shown_key.as_ref() == Some(&key)
             || ui.pending_key.as_ref() == Some(&key))
@@ -22908,6 +22908,10 @@ mod tests {
             "image miniature absente de la bulle");
         assert!(zone.contains("accessible-role: none;"),
             "bulle miniature redevenue bruyante pour Narrator");
+        // Rebords fins (test écran 22 déc.) : 4 pt autour
+        // de l'image, pas les 20 pt de l'ancienne bulle.
+        assert!(zone.contains("root.seek-hover-thumb-h > 0px ? 4px * root.k : 10px * root.k"),
+            "rebords miniature redevenus épais");
     }
 
     #[test]

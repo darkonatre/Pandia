@@ -191,7 +191,7 @@ pub fn chrome_density(compact: bool) -> ChromeDensity {
             osc_seek_h: 13.0,
             osc_pad_bottom: 5.0,
             osc_dock_seek_y: 11.0,
-            menu_bar_h: 24.0,
+            menu_bar_h: 32.0,
             menu_bar_font: 11.0,
             menu_row_h: 22.0,
             menu_row_font: 12.0,
@@ -212,7 +212,7 @@ pub fn chrome_density(compact: bool) -> ChromeDensity {
             osc_seek_h: 13.0,
             osc_pad_bottom: 8.0,
             osc_dock_seek_y: 14.0,
-            menu_bar_h: 28.0,
+            menu_bar_h: 36.0,
             menu_bar_font: 12.0,
             menu_row_h: 24.0,
             menu_row_font: 13.0,
@@ -231,7 +231,7 @@ impl ChromeDensity {
     /// barre de menus, jamais un 68 recopié qui survivrait
     /// au resserrement de la barre.
     pub fn osc_top_y(&self) -> f32 {
-        TITLE_H + self.menu_bar_h
+        self.menu_bar_h
     }
 
     /// X du panneau déroulant d'une famille de menus :
@@ -247,9 +247,11 @@ impl ChromeDensity {
                          panel_w: f32, k: f32, music_mode: bool) -> f32 {
         let index = family.clamp(0, 9) as f32;
         let anchor = if music_mode {
-            4.0 + index * ((win_w - 8.0).max(0.0) / 10.0)
+            4.0 + index * ((win_w - 56.0).max(0.0) / 10.0)
         } else {
-            (12.0 + index * 80.0) * k
+            const W: [f32; 10] = [56.0,52.0,54.0,58.0,48.0,48.0,76.0,50.0,60.0,44.0];
+            let scale = (win_w / k.max(0.1) / 680.0).min(1.0);
+            (12.0 + (W.iter().take(index as usize).sum::<f32>() + index * 4.0) * scale) * k
         };
         anchor.min((win_w - panel_w - 8.0).max(8.0)).max(8.0)
     }
@@ -1811,9 +1813,9 @@ mod tests {
         assert_eq!(normal.osc_dock_h, 44.0);
         assert_eq!(normal.osc_row_y, 14.0);
         assert_eq!(normal.osc_dock_row_y, 7.0);
-        assert_eq!(normal.menu_bar_h, 28.0);
+        assert_eq!(normal.menu_bar_h, 36.0);
         assert_eq!(normal.menu_row_h, 24.0);
-        assert_eq!(normal.osc_top_y(), 68.0);
+        assert_eq!(normal.osc_top_y(), 36.0);
         assert_eq!(normal.menu_panel_h(5, 0), 12.0 + 5.0 * 24.0);
         assert_eq!(normal.menu_panel_h(7, 2), 12.0 + 5.0 * 24.0 + 18.0);
         // Largeur continue, aucune rupture de seuil :
@@ -1843,7 +1845,7 @@ mod tests {
         assert!(compact.menu_bar_font < normal.menu_bar_font);
         assert!(compact.menu_row_h < normal.menu_row_h);
         assert!(compact.menu_row_font < normal.menu_row_font);
-        assert_eq!(compact.osc_top_y(), 64.0);
+        assert_eq!(compact.osc_top_y(), 32.0);
         assert_eq!(compact.menu_panel_h(5, 0), 12.0 + 5.0 * 22.0);
         assert_eq!(compact.osc_seek_y(), 42.0);
         // Zone basse musique permanente 96 → 88 en
@@ -1883,14 +1885,14 @@ mod tests {
         // son titre (12 + i × 80), Aide (9) à 732, plus
         // jamais figé à gauche.
         assert_eq!(d.menu_family_x(0, 1920.0, 340.0, 1.0, false), 12.0);
-        assert_eq!(d.menu_family_x(1, 1920.0, 340.0, 1.0, false), 92.0);
-        assert_eq!(d.menu_family_x(9, 1920.0, 340.0, 1.0, false), 732.0);
+        assert_eq!(d.menu_family_x(1, 1920.0, 340.0, 1.0, false), 72.0);
+        assert_eq!(d.menu_family_x(9, 1920.0, 340.0, 1.0, false), 550.0);
         // k suit la barre, fenêtre étroite bornée à
         // droite, index aberrant ramené dans la barre.
-        assert_eq!(d.menu_family_x(9, 1920.0, 340.0, 1.25, false), 915.0);
+        assert_eq!(d.menu_family_x(9, 1920.0, 340.0, 1.25, false), 687.5);
         assert_eq!(d.menu_family_x(9, 800.0, 340.0, 1.0, false), 452.0);
         assert_eq!(d.menu_family_x(-3, 1920.0, 340.0, 1.0, false), 12.0);
-        assert_eq!(d.menu_family_x(99, 1920.0, 340.0, 1.0, false), 732.0);
+        assert_eq!(d.menu_family_x(99, 1920.0, 340.0, 1.0, false), 550.0);
         // Carré musique 300 : dix familles égales, panneau
         // presque pleine largeur borné dans la fenêtre.
         assert_eq!(d.menu_family_x(0, 300.0, 276.0, 1.0, true), 8.0);
@@ -1920,8 +1922,8 @@ mod tests {
         for requis in [
             "property <length> osc-float-h: (root.compact-interface ? 60px : 67px) * root.k;",
             "property <length> osc-dock-h: (root.compact-interface ? 38px : 44px) * root.k;",
-            "property <length> menu-bar-h: (root.compact-interface ? 24px : 28px) * root.k;",
-            "property <length> osc-top-y: 40px * root.k + root.menu-bar-h;",
+            "property <length> menu-bar-h: (root.compact-interface ? 32px : 36px) * root.k;",
+            "property <length> osc-top-y: root.menu-bar-h;",
             "property <length> music-bottom-h: (root.compact-interface ? 88px : 96px) * root.k;",
             "height: root.music-mode ? root.music-bottom-h : root.osc-docked-video ? root.osc-dock-h : root.osc-float-h;",
             "property <length> osc-row-y: (root.compact-interface ? 10px : 14px) * root.k;",
@@ -2157,7 +2159,7 @@ mod tests {
             "opacity: root.mini-mode && !root.osc-visible ? 1 : 0;",
             "root.music-chrome-revealed = true;",
             "property <length> osd-y: (root.music-mode",
-            "? (root.chrome-wanted ? 76px : 8px) * root.k",
+            "? (root.chrome-wanted ? 44px : 8px) * root.k",
         ] {
             assert!(ui.contains(requis),
                 "garde UI chrome musique absente : {requis}");
@@ -2330,9 +2332,8 @@ mod tests {
             "property <length> panel-tab-font: root.compact-interface ? 10px : 11px;",
             // Sidebars sous le chrome du haut, onglets jamais
             // coupés par titre + menus (tests écran 22 déc.).
-            "property <length> sidebar-top-y: root.has-media",
-            "? (root.fullscreen && !root.top-chrome-visible",
-            "? 0px : root.osc-top-y)",
+            "property <length> sidebar-top-y: root.fullscreen && !root.top-chrome-visible",
+            "? 0px : root.menu-bar-h;",
             ": root.sidebar-top-y;",
             "panel-y: root.sidebar-top-y;",
             "max(0px, root.height - root.sidebar-top-y)",
@@ -2384,7 +2385,7 @@ mod tests {
             "enabled: root.title-wanted;",
             "root.tool-clicked(\"pin\");",
             "background: Palette.surface;",
-            "(root.speed != 1.0 ? 164px : 96px)",
+            "626px * root.k",
             "Imposé en mode musique/mini",
         ] {
             assert!(ui.contains(requis), "garde titre absente : {requis}");

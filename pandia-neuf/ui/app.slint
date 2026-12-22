@@ -3743,8 +3743,8 @@ export component App inherits Window {
     // une constante recopiée. Normal = historique inchangé.
     property <length> osc-float-h: (root.compact-interface ? 60px : 67px) * root.k;
     property <length> osc-dock-h: (root.compact-interface ? 38px : 44px) * root.k;
-    property <length> menu-bar-h: (root.compact-interface ? 24px : 28px) * root.k;
-    property <length> osc-top-y: 40px * root.k + root.menu-bar-h;
+    property <length> menu-bar-h: (root.compact-interface ? 32px : 36px) * root.k;
+    property <length> osc-top-y: root.menu-bar-h;
     // Sidebars sous le chrome du haut (tests écran 22 déc. :
     // onglets coupés par la barre de menus). Avec média,
     // titre 40k + menus ; sans média, menus seuls en haut.
@@ -3752,10 +3752,8 @@ export component App inherits Window {
     // Plein écran chrome masqué : sidebar pleine hauteur,
     // aucun trou noir au-dessus des onglets ; chrome
     // révélé, elle redescend sous lui, onglets visibles.
-    property <length> sidebar-top-y: root.has-media
-        ? (root.fullscreen && !root.top-chrome-visible
-            ? 0px : root.osc-top-y)
-        : root.menu-bar-h;
+    property <length> sidebar-top-y: root.fullscreen && !root.top-chrome-visible
+        ? 0px : root.menu-bar-h;
     property <length> osc-row-y: (root.compact-interface ? 10px : 14px) * root.k;
     // Rangée transport flottante 24 (boutons relevés),
     // dockée 30 et musique 28 inchangées.
@@ -3933,12 +3931,12 @@ export component App inherits Window {
     // chrome révélé, 8 du haut de la pochette, chrome
     // révélé ou menu famille ouvert = sous titre+menus.
     property <length> osd-y: (root.music-mode
-        ? (root.chrome-wanted ? 76px : 8px) * root.k
+        ? (root.chrome-wanted ? 44px : 8px) * root.k
         : root.osc-position == 2
             ? root.osc-top-y + root.osc-dock-h + 10px * root.k
             : root.fullscreen && !root.top-chrome-visible
                 ? 8px * root.k
-                : 48px * root.k)
+                : root.osc-top-y + 8px * root.k)
         + (root.update-banner-wanted && root.has-media
             ? 104px * root.k : 0px);
     property <bool> url-shown: false;
@@ -3965,7 +3963,7 @@ export component App inherits Window {
                 ? root.osc-top-y + root.osc-dock-h + 10px * root.k
                 : root.fullscreen && !root.top-chrome-visible
                     ? 8px * root.k
-                    : 76px * root.k;
+                    : root.osc-top-y + 8px * root.k;
         version: root.update-banner-version-shown;
         notes: root.update-banner-notes-shown;
         lang-en: root.lang-en;
@@ -5374,7 +5372,7 @@ export component App inherits Window {
         x: 0;
         y: 0;
         width: parent.width;
-        height: 40px * root.k;
+        height: root.menu-bar-h;
         background: Palette.surface;
         opacity: root.title-wanted ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
@@ -5409,9 +5407,9 @@ export component App inherits Window {
         // de la barre garde pause/double-clic plein écran.
         Rectangle {
             accessible-role: none;
-            x: 4px * root.k;
+            x: 598px * root.k;
             y: (parent.height - 32px * root.k) / 2;
-            width: max(0px, parent.width
+            width: max(0px, parent.width - 598px * root.k
                 - (root.speed != 1.0 ? 136px : 68px) * root.k);
             height: 32px * root.k;
             border-radius: 6px * root.k;
@@ -5420,8 +5418,8 @@ export component App inherits Window {
             animate background { duration: root.controls-dur; easing: ease-in-out; }
         }
         title-touch := TouchArea {
-            x: 0;
-            width: max(0px, parent.width
+            x: 594px * root.k;
+            width: max(0px, parent.width - 594px * root.k
                 - (root.speed != 1.0 ? 128px : 60px) * root.k);
             height: parent.height;
             accessible-role: button;
@@ -5472,15 +5470,17 @@ export component App inherits Window {
         Image {
             accessible-role: none;
             source: @image-url("../../rust/assets/panda_transparent.png");
-            x: 12px * root.k;
+            visible: !root.music-mode && root.width > 760px * root.k;
+            x: 602px * root.k;
             y: (parent.height - 16px * root.k) / 2;
             width: 16px * root.k; height: 16px * root.k;
             image-fit: contain;
         }
         Text {
             accessible-role: none;
-            x: 36px * root.k;
-            width: max(0px, parent.width - (root.speed != 1.0 ? 164px : 96px) * root.k);
+            visible: !root.music-mode && root.width > 760px * root.k;
+            x: 626px * root.k;
+            width: max(0px, parent.width - 626px * root.k - (root.speed != 1.0 ? 128px : 60px) * root.k);
             text: root.media-title;
             font-size: 13px * root.k;
             font-weight: 700;
@@ -7020,7 +7020,7 @@ export component App inherits Window {
         accessible-label: "Menu";
         opacity: root.top-chrome-visible ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
-        x: 0; y: root.has-media ? 40px * root.k : 0px; width: parent.width; height: root.menu-bar-h;
+        x: 0; y: 0px; width: parent.width; height: root.menu-bar-h;
         // Même fond opaque que le titre fin : titre +
         // menus forment un seul bloc du haut, la vidéo ne
         // transparaît plus sous les menus (superposition
@@ -7040,7 +7040,7 @@ export component App inherits Window {
                 // Carré 300 : les 10 familles tiennent en
                 // se resserrant (libellés élidés, clic et
                 // clavier inchangés) plutôt que déborder.
-                width: root.music-mode ? (root.width - 8px) / 10 : 76px * root.k;
+                width: root.music-mode ? (root.width - 56px) / 10 : [56px,52px,54px,58px,48px,48px,76px,50px,60px,44px][i] * root.k * min(1, root.width / (680px * root.k));
                 height: parent.height; border-radius: 6px;
                 background: root.menu-open && i == root.menu-family-index ? Palette.accent-fill
                     : fam-touch.has-hover ? Palette.veil-15 : transparent;

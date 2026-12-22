@@ -3739,6 +3739,9 @@ export component App inherits Window {
     }
     in-out property <string> metrics-line: "";
     in-out property <float> progress: 0;
+    // Fraction tamponnée (flux réseau, Rust) : segment
+    // voilé entre écoulé quasi blanc et piste voilée.
+    in-out property <float> buffered-progress: 0;
     // Secondes arrondies publiées par Rust pour le curseur
     // accessible : valeur réelle ±10 s, sans reconstruire
     // l'arbre UIA à chaque tick de lecture.
@@ -5444,11 +5447,22 @@ export component App inherits Window {
                             : row-touch.has-hover ? Palette.veil-12 : transparent;
                         border-width: row.selected ? 1px : 0px;
                         border-color: Palette.accent;
+                        // Piste fine bornée (layout::
+                        // home_recent_track_w) : le reste à
+                        // voir se lit sans ligne pleine
+                        // largeur, aucun bleu.
                         if row.progress >= 0: Rectangle {
                             x: 38px; y: parent.height - 3px;
-                            width: (parent.width - 76px) * row.progress;
+                            width: max(0px, min(parent.width - 76px, 320px));
                             height: 2px; border-radius: 1px;
-                            background: Palette.accent-fill;
+                            background: Palette.veil-25;
+                            Rectangle {
+                                x: 0px; y: 0px;
+                                width: parent.width * row.progress;
+                                height: parent.height;
+                                border-radius: 1px;
+                                background: Palette.accent-fill;
+                            }
                         }
                         row-touch := TouchArea {
                             accessible-role: list-item;
@@ -6332,6 +6346,17 @@ export component App inherits Window {
                 animate height { duration: root.controls-dur; easing: ease-in-out; }
                 border-radius: self.height / 2;
                 background: Palette.veil-20;
+                // Zone tamponnée distincte façon dépasser
+                // IINA : voile moyen devant l'écoulé, flux
+                // réseau seulement, aucun bleu. Derrière
+                // l'écoulé quasi blanc dessiné ensuite.
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.buffered-progress;
+                    height: parent.height;
+                    border-radius: parent.border-radius;
+                    background: Palette.veil-40;
+                }
                 // Partie écoulée quasi blanche, lisible d'un
                 // coup d'œil sur le reste voilé, aucun bleu.
                 Rectangle {

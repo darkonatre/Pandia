@@ -22,6 +22,19 @@ pub const SETTINGS_H: f32 = 480.0;
 pub const MINI_W: f32 = 300.0;
 const REF_W: f32 = 1512.0;
 
+/// Piste de progression d'un récent de l'accueil : bornée
+/// à 320 pour ne plus s'étaler sur toute la colonne
+/// (défaut écran 22 déc. : lignes quasi pleine largeur),
+/// jamais négative ni invalide. Slint porte la même
+/// formule `max(0px, min(parent.width - 76px, 320px))`.
+pub const HOME_RECENT_TRACK_MAX: f32 = 320.0;
+pub fn home_recent_track_w(row_w: f32) -> f32 {
+    if !row_w.is_finite() {
+        return 0.0;
+    }
+    (row_w - 76.0).clamp(0.0, HOME_RECENT_TRACK_MAX)
+}
+
 /// Densité des panneaux latéraux (Layout IINA, cahier §5) :
 /// valeurs normales historiques et valeurs resserrées de
 /// l'interface compacte. Source unique côté Rust ; l'interface
@@ -3105,6 +3118,26 @@ mod tests {
             "root.quick-surplus * 0.10",
             "root.compact ? 6px : 8px",
             "panel-flick.height - 28px",
+        ] {
+            assert!(ui.contains(needle), "garde source absente : {needle}");
+        }
+    }
+
+    #[test]
+    fn piste_progression_recent_accueil_bornee() {
+        assert_eq!(home_recent_track_w(760.0), 320.0);
+        assert_eq!(home_recent_track_w(396.0), 320.0);
+        assert_eq!(home_recent_track_w(300.0), 224.0);
+        assert_eq!(home_recent_track_w(76.0), 0.0);
+        assert_eq!(home_recent_track_w(10.0), 0.0);
+        assert_eq!(home_recent_track_w(f32::NAN), 0.0);
+        assert_eq!(home_recent_track_w(f32::INFINITY), 0.0);
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        for needle in [
+            "width: max(0px, min(parent.width - 76px, 320px));",
+            "background: Palette.veil-25;",
+            "width: parent.width * row.progress;",
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");
         }

@@ -10014,6 +10014,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     play_next_selected,
                                     browser_enabled,
                                     &target.subtitles,
+                                    target.kind
+                                        == pandia_neuf::context_menu::RowKind::Playlist
+                                        && playlist.items()
+                                            .get(target.index)
+                                            .is_some_and(|item| {
+                                                pandia_neuf::panels::playlist_is_favorite(
+                                                    &prefs_timer.borrow()
+                                                        .playlist_favorites,
+                                                    item)
+                                            }),
                                     lang_en,
                                 )
                             });
@@ -18456,6 +18466,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         play_next_selected,
                         browser_enabled,
                         &target.subtitles,
+                        target.kind
+                            == pandia_neuf::context_menu::RowKind::Playlist
+                            && playlist.borrow().items()
+                                .get(target.index)
+                                .is_some_and(|item| {
+                                    pandia_neuf::panels::playlist_is_favorite(
+                                        &prefs.borrow()
+                                            .playlist_favorites,
+                                        item)
+                                }),
                         app.get_lang_en(),
                     )
                 });
@@ -20763,6 +20783,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 (RowKind::Playlist, RowAction::Remove) => {
                     app.invoke_playlist_action("remove".into(), playlist_row)
+                }
+                // Favori au menu : même geste que
+                // l'étoile (empreinte, plafond dit,
+                // refresh), ligne affichée revérifiée.
+                (RowKind::Playlist, RowAction::Favorite) => {
+                    app.invoke_playlist_action("favorite".into(), playlist_row)
                 }
                 (RowKind::History, RowAction::Remove) => {
                     app.invoke_history_remove(history_row)

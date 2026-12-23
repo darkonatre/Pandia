@@ -312,6 +312,9 @@ pub enum RowAction {
     /// Mauvais sous-titre : retirer l'association
     /// mémorisée, sans supprimer aucun fichier.
     RemoveSubtitle,
+    /// Ajouter/retirer des favoris playlist (coché =
+    /// déjà favori, même geste que l'étoile au survol).
+    Favorite,
 }
 
 impl RowAction {
@@ -344,6 +347,7 @@ impl RowAction {
             Self::AssociatedSubtitle(_) => "contexte.ligne.sous-titres",
             Self::AddSubtitle => "contexte.ligne.sous-titres.ajouter",
             Self::RemoveSubtitle => "contexte.ligne.sous-titres.retirer",
+            Self::Favorite => "contexte.ligne.favori",
         }
     }
 
@@ -373,6 +377,7 @@ impl RowAction {
             Self::SubtitlesParent,
             Self::AddSubtitle,
             Self::RemoveSubtitle,
+            Self::Favorite,
         ]
         .into_iter()
         .find(|action| action.static_id() == id)
@@ -398,6 +403,7 @@ impl RowAction {
             Self::OpenBrowser => Some(
                 "Ouvrir dans le navigateur : adresse http/https seulement"),
             Self::Remove => None,
+            Self::Favorite => None,
             Self::SelectAll => Some(
                 "Toute la liste est déjà sélectionnée"),
             Self::RemoveSelected => Some(
@@ -450,6 +456,7 @@ impl RowAction {
             Self::AssociatedSubtitle(_) => None,
             Self::AddSubtitle => Some("Cannot add subtitles for this item (stream, missing file or audio only)"),
             Self::RemoveSubtitle => None,
+            Self::Favorite => None,
         }
     }
 }
@@ -513,7 +520,7 @@ pub fn playlist_row_menu(
         index, count, current, missing, selected_count,
         can_move_selected_up, can_move_selected_down,
         trash_enabled, is_stream, play_next_selected,
-        browser_enabled, subtitles, false)
+        browser_enabled, subtitles, false, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -530,6 +537,7 @@ pub fn playlist_row_menu_lang(
     play_next_selected: Option<(usize, bool)>,
     browser_enabled: bool,
     subtitles: &RowSubtitles,
+    favorite: bool,
     lang_en: bool,
 ) -> Option<Menu> {
     if index >= count {
@@ -577,6 +585,21 @@ pub fn playlist_row_menu_lang(
             tr("Ouvrir dans une nouvelle fenêtre", "Open in New Window"),
             !missing,
             None,
+        ),
+        // Favori aussi au menu (clic droit et
+        // Maj+F10) : l'étoile de ligne n'apparaît
+        // qu'au survol, le menu rend le geste
+        // découvrable et utilisable au clavier.
+        // Coché = déjà favori, libellé inverse.
+        row_item(
+            RowAction::Favorite,
+            if favorite {
+                tr("Retirer des favoris", "Remove from Favorites")
+            } else {
+                tr("Ajouter aux favoris", "Add to Favorites")
+            },
+            true,
+            Some(favorite),
         ),
         separator(1),
         // Sélection de plusieurs : Monter/Descendre
@@ -863,7 +886,7 @@ pub fn row_menu(
         kind, index, count, current, missing,
         selected_count, can_move_selected_up,
         can_move_selected_down, trash_enabled, is_stream,
-        play_next_selected, browser_enabled, subtitles, false)
+        play_next_selected, browser_enabled, subtitles, false, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -881,6 +904,7 @@ pub fn row_menu_lang(
     play_next_selected: Option<(usize, bool)>,
     browser_enabled: bool,
     subtitles: &RowSubtitles,
+    favorite: bool,
     lang_en: bool,
 ) -> Option<Menu> {
     match kind {
@@ -890,7 +914,7 @@ pub fn row_menu_lang(
                 can_move_selected_up, can_move_selected_down,
                 trash_enabled, is_stream,
                 play_next_selected, browser_enabled, subtitles,
-                lang_en)
+                favorite, lang_en)
         }
         RowKind::History | RowKind::Home => history_row_menu_lang(
             index, count, trash_enabled, is_stream,
@@ -2014,6 +2038,7 @@ mod tests {
                 ("contexte.ligne.lire", true),
                 ("contexte.ligne.jouer-ensuite", false),
                 ("contexte.ligne.nouvelle-fenetre", true),
+                ("contexte.ligne.favori", true),
                 ("contexte.ligne.monter-selection", true),
                 ("contexte.ligne.descendre-selection", true),
                 ("contexte.ligne.retirer", true),
@@ -2028,9 +2053,9 @@ mod tests {
         assert_eq!(menu.items[0].checked, Some(true));
         assert!(RowAction::PlayNext.disabled_reason().is_some());
         // Sélection de 2 : libellés bloc avec le nombre.
-        assert_eq!(menu.items[4].label,
-            "Monter les 2 éléments sélectionnés");
         assert_eq!(menu.items[5].label,
+            "Monter les 2 éléments sélectionnés");
+        assert_eq!(menu.items[6].label,
             "Descendre les 2 éléments sélectionnés");
         // Bloc groupé au bord : grisé avec raison, l'autre
         // sens reste réel ; Jouer ensuite actif (avant le
@@ -2038,7 +2063,7 @@ mod tests {
         let bord = playlist_row_menu(
             0, 3, Some(2), false, 2, false, true, true, false, None, false, &RowSubtitles::default())
             .unwrap();
-        assert!(!bord.items[4].enabled && bord.items[5].enabled);
+        assert!(!bord.items[5].enabled && bord.items[6].enabled);
         assert!(bord.items[1].enabled, "jouer ensuite actif");
         assert!(RowAction::MoveSelectedUp.disabled_reason()
             .is_some_and(|r| r.contains("peut monter")));
@@ -2067,22 +2092,22 @@ mod tests {
         let tete = playlist_row_menu(
             0, 3, Some(2), false, 1, true, true, true, false, None, false, &RowSubtitles::default()).unwrap();
         assert_eq!(tete.items[0].checked, Some(false));
-        assert!(!tete.items[4].enabled && tete.items[5].enabled);
+        assert!(!tete.items[5].enabled && tete.items[6].enabled);
         // Déjà le suivant : Jouer ensuite grisé.
         let suivant = playlist_row_menu(
             1, 3, Some(0), false, 1, true, true, true, false, None, false, &RowSubtitles::default()).unwrap();
         assert!(!suivant.items[1].enabled);
         let queue = playlist_row_menu(
             2, 3, None, false, 1, true, true, true, false, None, false, &RowSubtitles::default()).unwrap();
-        assert!(queue.items[4].enabled && !queue.items[5].enabled);
+        assert!(queue.items[5].enabled && !queue.items[6].enabled);
         assert!(!queue.items[1].enabled, "rien en cours");
         // Élément unique : bornes et jouer ensuite grisés,
         // Lire et Retirer restent réels.
         let seul = playlist_row_menu(
             0, 1, Some(0), false, 1, true, true, true, false, None, false, &RowSubtitles::default()).unwrap();
-        assert!(seul.items[0].enabled && seul.items[7].enabled);
-        assert!(!seul.items[8].enabled && !seul.items[10].enabled);
-        assert!(!seul.items[4].enabled && !seul.items[5].enabled);
+        assert!(seul.items[0].enabled && seul.items[8].enabled);
+        assert!(!seul.items[9].enabled && !seul.items[11].enabled);
+        assert!(!seul.items[5].enabled && !seul.items[6].enabled);
         assert!(!seul.items[1].enabled);
         // Flux : Copier l'adresse, ni Explorateur ni
         // corbeille ; corbeille non éligible grisée local.
@@ -2161,12 +2186,12 @@ mod tests {
             .is_some_and(|r| r.contains("introuvable")));
         assert!(!menu.items[1].enabled, "jouer ensuite grisé");
         assert!(!menu.items[2].enabled, "nouvelle fenêtre grisée");
-        assert!(menu.items[4].enabled, "monter actif");
-        assert!(menu.items[5].enabled, "descendre actif");
-        assert!(menu.items[7].enabled, "retirer toujours actif");
-        assert!(!menu.items[12].enabled, "associés grisés");
-        assert!(!menu.items[15].enabled, "explorateur grisé");
-        assert!(!menu.items[16].enabled, "corbeille grisée");
+        assert!(menu.items[5].enabled, "monter actif");
+        assert!(menu.items[6].enabled, "descendre actif");
+        assert!(menu.items[8].enabled, "retirer toujours actif");
+        assert!(!menu.items[13].enabled, "associés grisés");
+        assert!(!menu.items[16].enabled, "explorateur grisé");
+        assert!(!menu.items[17].enabled, "corbeille grisée");
         for action in [
             RowAction::PlayNext,
             RowAction::OpenNewWindow,
@@ -2853,7 +2878,7 @@ mod tests {
         };
         let menu = playlist_row_menu_lang(
             1, 3, Some(0), false, 2, true, true, true, false,
-            Some((2, true)), false, &subtitles, true).unwrap();
+            Some((2, true)), false, &subtitles, true, true).unwrap();
         assert_eq!(menu.label, "Playlist");
         let labels: Vec<&str> = menu.items.iter()
             .filter(|i| !i.separator)
@@ -2861,6 +2886,20 @@ mod tests {
         assert!(labels.contains(&"Play"));
         assert!(labels.contains(&"Play the 2 Selected Items Next"));
         assert!(labels.contains(&"Open in New Window"));
+        // Favori déjà coché : libellé inverse au menu.
+        assert!(labels.contains(&"Remove from Favorites"));
+        let fav = menu.items.iter()
+            .find(|i| i.id == "contexte.ligne.favori").unwrap();
+        assert_eq!(fav.checked, Some(true));
+        assert!(fav.enabled);
+        assert_eq!(RowAction::parse("contexte.ligne.favori"),
+            Some(RowAction::Favorite));
+        // Étoile aussi visible sur la ligne
+        // sélectionnée au clavier, pas seulement
+        // au survol souris (audit Manus).
+        let ui = include_str!("../ui/app.slint");
+        assert!(ui.contains(
+            "item.favorite || item.selected || pi-touch.has-hover"));
         assert!(labels.contains(&"Move Up the 2 Selected Items"));
         assert!(labels.contains(&"Remove the 2 Selected Items"));
         assert!(labels.contains(&"Select All"));
@@ -2879,7 +2918,7 @@ mod tests {
 
         let history = row_menu_lang(
             RowKind::History, 0, 1, None, false, 1, true, true,
-            true, true, None, true, &RowSubtitles::default(), true)
+            true, true, None, true, &RowSubtitles::default(), false, true)
             .unwrap();
         assert_eq!(history.label, "History");
         let labels: Vec<&str> = history.items.iter()
@@ -2890,7 +2929,7 @@ mod tests {
             "Remove from History"]);
         let recents = row_menu_lang(
             RowKind::Home, 0, 1, None, false, 1, true, true,
-            true, false, None, false, &RowSubtitles::default(), true)
+            true, false, None, false, &RowSubtitles::default(), false, true)
             .unwrap();
         assert_eq!(recents.label, "Recents");
 

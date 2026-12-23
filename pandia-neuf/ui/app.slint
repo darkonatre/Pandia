@@ -3564,7 +3564,7 @@ component SidebarPanel inherits Rectangle {
                         alignment: center;
                         Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact ? 6px : 7px;
                             y: (parent.height - self.height) / 2;
-                            opacity: !root.playlist-dragging && (item.favorite || pi-touch.has-hover || fav-touch.has-hover) ? 1 : 0;
+                            opacity: !root.playlist-dragging && (item.favorite || item.selected || pi-touch.has-hover || fav-touch.has-hover) ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                             background: fav-touch.has-hover ? Palette.veil-18 : transparent;
                             DrawnGlyph { kind: item.favorite ? 18 : 17; glyph-size: root.compact ? 12px : 14px;
@@ -3584,7 +3584,7 @@ component SidebarPanel inherits Rectangle {
                                         root.playlist-action("favorite", i);
                                     }
                                 }
-                                enabled: root.open && !root.playlist-dragging && (item.favorite || pi-touch.has-hover || fav-touch.has-hover);
+                                enabled: root.open && !root.playlist-dragging && (item.favorite || item.selected || pi-touch.has-hover || fav-touch.has-hover);
                                 pointer-event(event) => {
                                     if (event.kind == PointerEventKind.down
                                         && event.button == PointerEventButton.right

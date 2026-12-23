@@ -182,9 +182,9 @@ pub fn quick_adaptive_density(
 /// glisser, le dépôt et l'auto-défilement, jamais 36 en
 /// dur. Formule continue monotone, aucune oscillation.
 pub const PLAYLIST_ADAPTIVE_RESERVE: f32 = 28.0;
-pub const PLAYLIST_ADAPTIVE_FACTOR: f32 = 0.12;
-pub const PLAYLIST_ADAPTIVE_MAX_EXTRA: f32 = 7.0;
-pub const PLAYLIST_COMPACT_ADAPTIVE_MAX_EXTRA: f32 = 5.0;
+pub const PLAYLIST_ADAPTIVE_FACTOR: f32 = 0.25;
+pub const PLAYLIST_ADAPTIVE_MAX_EXTRA: f32 = 14.0;
+pub const PLAYLIST_COMPACT_ADAPTIVE_MAX_EXTRA: f32 = 10.0;
 pub const PLAYLIST_ADAPTIVE_SPACING_RATIO: f32 = 0.5;
 
 pub fn playlist_adaptive_density(
@@ -599,10 +599,12 @@ impl ChromeDensity {
                 * ((win_w - 4.0 - reserve).max(0.0) / 10.0)
         } else {
             const W: [f32; 10] = [56.0,52.0,54.0,58.0,48.0,48.0,76.0,50.0,60.0,44.0];
-            // Libellés courts : largeurs dédiées, même
-            // somme 546, « Aide »/« Fich » lisibles à 560.
+            // Libellés courts explicites (capture
+            // 23 déc. 15 h : « Pan/Fich/Vid » tronqués) :
+            // abréviations ponctuées, Vidéo/Audio entiers,
+            // largeurs redistribuées somme 532.
             const W_SHORT: [f32; 10] =
-                [54.0,56.0,56.0,56.0,48.0,48.0,52.0,56.0,56.0,64.0];
+                [52.0,54.0,54.0,54.0,54.0,54.0,58.0,52.0,48.0,52.0];
             let scale = ((win_w - reserve - 60.0 * k)
                 / (546.0 * k.max(0.1)))
             .clamp(0.3, 1.0);
@@ -2281,7 +2283,7 @@ mod tests {
         // avant la réserve épingle + boutons (178),
         // Aide ancrée sous son titre resserré.
         let aide700 = d.menu_family_x(9, 700.0, 200.0, 1.0, false);
-        assert!((aide700 - 455.8).abs() < 0.5, "{aide700}");
+        assert!((aide700 - 454.2).abs() < 0.5, "{aide700}");
         assert_eq!(d.menu_family_x(0, 300.0, 276.0, 1.0, true), 8.0);
         assert_eq!(d.menu_family_x(9, 300.0, 276.0, 1.0, true), 16.0);
         // Garde source : accueil sous la barre de menus,
@@ -2317,10 +2319,10 @@ mod tests {
             .replace("\r\n", "\n");
         assert!(ui.contains("property <bool> menu-short:"));
         assert!(ui.contains(
-            "[54px,56px,56px,56px,48px,48px,52px,56px,56px,64px][i]"));
+            "[52px,54px,54px,54px,54px,54px,58px,52px,48px,52px][i]"));
         // À 560, chaque famille courte garde 28 pt.
         let scale = (560.0 - 178.0 - 60.0) / 546.0;
-        for w in [54.0,56.0,56.0,56.0,48.0,48.0,52.0,56.0,56.0,64.0] {
+        for w in [52.0,54.0,54.0,54.0,54.0,54.0,58.0,52.0,48.0,52.0] {
             assert!(w * scale >= 28.0, "{w}");
         }
         assert!(ui.contains("root.title-in-bar"));
@@ -3400,17 +3402,17 @@ mod tests {
     #[test]
     fn densite_adaptative_playlist_bornee() {
         // 3 éléments en plein écran : plafond atteint,
-        // lignes 44 écart 8, réserve gardée, vide réduit
-        // sans look étiré.
+        // lignes 48 écart 9, réserve gardée, vide réduit
+        // sans look étiré (capture 23 déc. 15 h).
         let (row_h, spacing, pitch) =
             playlist_adaptive_density(934.0, 3, false);
-        assert_eq!((row_h, spacing, pitch), (41.0, 5.5, 46.5));
+        assert_eq!((row_h, spacing, pitch), (48.0, 9.0, 57.0));
         assert!(3.0 * row_h + 2.0 * spacing
             + PLAYLIST_ADAPTIVE_RESERVE <= 934.0);
         // Compact borné aussi, jamais au-delà.
         assert_eq!(
             playlist_adaptive_density(4000.0, 3, true),
-            (33.0, 3.5, 36.5)
+            (38.0, 6.0, 44.0)
         );
         // Compact trop plein : repli 28/1, jamais 34/2.
         assert_eq!(
@@ -3459,8 +3461,8 @@ mod tests {
             .replace("\r\n", "\n");
         for needle in [
             "root.playlist-mode && !root.music-expanded",
-            "root.playlist-surplus * 0.12",
-            "root.compact ? 5px : 7px",
+            "root.playlist-surplus * 0.25",
+            "root.compact ? 10px : 14px",
             "root.playlist-extra * 0.5",
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");

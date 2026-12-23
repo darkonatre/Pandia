@@ -795,13 +795,40 @@ pub fn media_menu_label(path: &str, title: Option<&str>) -> Option<String> {
 /// d'un média (différent du nom de fichier) n'est jamais
 /// tronqué : « Multi » dans un vrai titre reste. Année et
 /// épisode SxxExx, avant le marqueur, sont conservés.
+/// Jeton durée collée au nom (« 1h48min », « 108min »,
+/// « 2h05 ») : forme stricte chiffres + h/min pour ne
+/// jamais couper un vrai mot du titre.
+fn is_duration_token(low: &str) -> bool {
+    let core = low.strip_suffix("min").unwrap_or(low);
+    match core.split_once('h') {
+        Some((h, rest)) => !h.is_empty()
+            && h.chars().all(|c| c.is_ascii_digit())
+            && (rest.is_empty()
+                || rest.chars().all(|c| c.is_ascii_digit())),
+        None => low.ends_with("min")
+            && core.len() >= 2
+            && core.chars().all(|c| c.is_ascii_digit()),
+    }
+}
+
 pub fn home_media_label(path: &str, title: Option<&str>) -> Option<String> {
     let label = media_menu_label(path, title)?;
     let from_file = title
         .map(|t| title_is_file_name(path, t))
         .unwrap_or(true);
     if !from_file {
-        return Some(label);
+        // Titre libmpv dérivé du fichier (« Clayface 2026
+        // 1h48min », capture 23 déc. 15 h) : la durée
+        // collée en queue part, le reste du vrai titre
+        // n'est jamais tronqué.
+        let mut tokens: Vec<&str> = label.split(' ').collect();
+        while tokens.len() > 1
+            && is_duration_token(
+                &tokens[tokens.len() - 1].to_ascii_lowercase())
+        {
+            tokens.pop();
+        }
+        return clean_menu_label(&tokens.join(" ")).or(Some(label));
     }
     const MARKERS: &[&str] = &[
         "multi", "vff", "vf", "vostfr", "vo", "truefrench", "french",
@@ -823,18 +850,7 @@ pub fn home_media_label(path: &str, title: Option<&str>) -> Option<String> {
         // haute « Clayface 2026 1h48min » façon pas
         // IINA). Forme stricte chiffres + h/min pour ne
         // jamais couper un vrai mot du titre.
-        let duration_token = {
-            let core = low.strip_suffix("min").unwrap_or(&low);
-            match core.split_once('h') {
-                Some((h, rest)) => !h.is_empty()
-                    && h.chars().all(|c| c.is_ascii_digit())
-                    && (rest.is_empty()
-                        || rest.chars().all(|c| c.is_ascii_digit())),
-                None => low.ends_with("min")
-                    && core.len() >= 2
-                    && core.chars().all(|c| c.is_ascii_digit()),
-            }
-        };
+        let duration_token = is_duration_token(&low);
         let head = low.split('-').next().unwrap_or(&low);
         if !kept.is_empty()
             && (resolution || duration_token || MARKERS.contains(&low.as_str()) || MARKERS.contains(&head))
@@ -3111,6 +3127,13 @@ mod tests {
         assert_eq!(
             home_media_label("/x/Mon Film 108min 1080p.mkv", None).as_deref(),
             Some("Mon Film")
+        );
+        assert_eq!(
+            home_media_label(
+                r"D:\Films\Clayface.2026.MULTi.1080p.WEBRip.mkv",
+                Some("Clayface 2026 1h48min"),
+            ).as_deref(),
+            Some("Clayface 2026")
         );
         // Vrai mot ressemblant : jamais coupé.
         assert_eq!(

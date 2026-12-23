@@ -766,12 +766,15 @@ pub fn description_lines(
     if chars == 0 {
         return 0;
     }
+    // Bornes prudentes à la fenêtre minimale 480 :
+    // l'estimation reste au-dessus de la hauteur
+    // enroulée réelle, le min Slint ne coupe jamais.
     let per_line = if browse {
-        52
+        48
     } else if toggle {
-        40
-    } else {
         36
+    } else {
+        30
     };
     chars.div_ceil(per_line).clamp(1, 8) as i32
 }
@@ -1489,6 +1492,7 @@ mod tests {
             "root.browse-clicked(i);",
             "description-lines: int,",
             "max(1, item.description-lines)",
+            "settings-desc.preferred-height",
             "settings-flick.content-height",
             "Rectangle { height: 24px; }",
         ] {

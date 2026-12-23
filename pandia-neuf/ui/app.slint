@@ -971,8 +971,8 @@ component SidebarPanel inherits Rectangle {
     // Densité adaptative playlist, miroir de
     // layout::playlist_adaptive_density : peu
     // d'éléments en fenêtre haute, lignes aérées bornées
-    // (34→41, écart 2→5,5, pas 46,5 ; compact 28→33, écart 1→3,5),
-    // réserve basse 28, fraction 0,12 du surplus.
+    // (34→48, écart 2→9, pas 57 ; compact 28→38, écart 1→6),
+    // réserve basse 28, fraction 0,25 du surplus.
     // Playlist seulement, jamais musique dépliée,
     // chapitres, historique ni réglages. Le pas effectif
     // ci-dessous pilote glisser, dépôt et auto-défilement.
@@ -988,8 +988,8 @@ component SidebarPanel inherits Rectangle {
         : 0px;
     property <length> playlist-extra:
         root.playlist-surplus > 0px
-        ? min(root.compact ? 5px : 7px,
-            root.playlist-surplus * 0.12
+        ? min(root.compact ? 10px : 14px,
+            root.playlist-surplus * 0.25
                 / max(1, root.items.length))
         : 0px;
     property <length> effective-row-h:
@@ -8359,7 +8359,7 @@ export component App inherits Window {
                 // Carré 300 : les 10 familles tiennent en
                 // se resserrant (libellés élidés, clic et
                 // clavier inchangés) plutôt que déborder.
-                width: root.music-mode || root.mini-mode ? (root.width - 4px - root.caption-reserve-w) / 10 : (root.menu-short ? [54px,56px,56px,56px,48px,48px,52px,56px,56px,64px][i] : [56px,52px,54px,58px,48px,48px,76px,50px,60px,44px][i]) * root.k * root.menu-scale;
+                width: root.music-mode || root.mini-mode ? (root.width - 4px - root.caption-reserve-w) / 10 : (root.menu-short ? [52px,54px,54px,54px,54px,54px,58px,52px,48px,52px][i] : [56px,52px,54px,58px,48px,48px,76px,50px,60px,44px][i]) * root.k * root.menu-scale;
                 height: parent.height; border-radius: 6px;
                 background: root.menu-open && i == root.menu-family-index ? Palette.accent-fill
                     : fam-touch.has-hover ? Palette.veil-15 : transparent;
@@ -8368,11 +8368,11 @@ export component App inherits Window {
                 // plutôt que familles élidées au hasard ; le
                 // clic envoie toujours le nom complet.
                 Text { accessible-role: none; text: root.menu-short
-                           ? ["Pan", "Fich", "Édit", "Lect", "Vid",
-                              "Aud", "S.-t", "Plug", "Fen", "Aide"][i]
+                           ? ["Pan.", "Fich.", "Édit.", "Lect.", "Vidéo",
+                              "Audio", "S.-tit.", "Plug.", "Fen.", "Aide"][i]
                            : fam;
                        width: parent.width;
-                       font-size: root.music-mode || root.mini-mode ? 10px : root.menu-short ? 11px * root.k : (root.compact-interface ? 11px : 12px) * root.k; color: root.menu-open && i == root.menu-family-index ? Palette.on-accent : Palette.text;
+                       font-size: root.music-mode || root.mini-mode ? 10px : root.menu-short ? 10.5px * root.k : (root.compact-interface ? 11px : 12px) * root.k; color: root.menu-open && i == root.menu-family-index ? Palette.on-accent : Palette.text;
                        horizontal-alignment: center; vertical-alignment: center;
                        overflow: elide; }
                 fam-touch := TouchArea {
@@ -10941,15 +10941,24 @@ export component SettingsWindow inherits Window {
                             // courte = carte basse, aide
                             // longue = carte haute, jamais
                             // le texte écrasé en 62 px fixe.
+                            // Hauteur réelle du texte enroulé
+                            // à la largeur courante : l'estimation
+                            // Rust à 40 caractères gonflait les
+                            // cartes en fenêtre large (capture
+                            // 23 déc. 15 h, 2 lignes réelles dans
+                            // une carte de 5). Repli borné par
+                            // l'estimation si la mesure est nulle.
                             height: item.header ? 36px
                                 : item.browse
                                     ? (root.compact ? 60px : 64px)
-                                        + max(1, item.description-lines)
-                                            * 16px
+                                        + max(16px, min(
+                                            max(1, item.description-lines) * 16px,
+                                            settings-desc.preferred-height))
                                     : item.description != ""
                                         ? (root.compact ? 36px : 40px)
-                                            + max(1, item.description-lines)
-                                                * 16px
+                                            + max(16px, min(
+                                                max(1, item.description-lines) * 16px,
+                                                settings-desc.preferred-height))
                                         : (root.compact ? 36px : 40px);
                             border-radius: item.header ? 0px : 10px;
                             background: item.header ? transparent
@@ -10983,15 +10992,16 @@ export component SettingsWindow inherits Window {
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
-                            if !item.header && item.description != "": Text {
+                            settings-desc := Text {
                                 accessible-role: none;
                                 x: 12px;
                                 y: 27px;
                                 width: parent.width
                                     - (item.browse ? 24px
                                         : item.kind == 2 ? 76px : 136px);
-                                height: max(1, item.description-lines)
-                                    * 16px;
+                                height: max(16px, min(
+                                    max(1, item.description-lines) * 16px,
+                                    self.preferred-height));
                                 text: item.description;
                                 font-size: 11px;
                                 color: Palette.text-secondary;

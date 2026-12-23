@@ -10719,7 +10719,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     inspector_cache = None;
                 }
             }
-            app.set_media_title(title.into());
+            // Titre centré façon IINA : nom propre du
+            // média, jamais la queue technique du fichier
+            // (« Clayface 2026 1h48min », capture 23 déc.
+            // 15 h) ; la durée vit dans la barre de
+            // lecture. Un vrai titre différent du nom de
+            // fichier n'est jamais tronqué.
+            let display_title =
+                pandia_neuf::menus::home_media_label(
+                    &current_timer.borrow(), Some(&title))
+                .unwrap_or_else(|| title.clone());
+            app.set_media_title(display_title.into());
             app.set_progress(progress);
             // Zone tampon distincte, flux réseau à durée
             // connue seulement (state::buffered_progress).

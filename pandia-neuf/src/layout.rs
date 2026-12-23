@@ -2447,7 +2447,7 @@ mod tests {
         let main = include_str!("main.rs").replace("\r\n", "\n");
         for requis in [
             "property <length> osc-row-h: (root.music-mode ? 28px : root.osc-docked-video ? 30px : 24px) * root.k;",
-            "drop-shadow-blur: root.music-mode || root.osc-docked ? 0px : 18px * root.k;",
+            "drop-shadow-blur: root.music-mode || root.osc-docked ? 0px : 24px * root.k;",
             "out property <color> shadow: high-contrast ? transparent",
             "background: Palette.veil-55;",
             "width: 3px * root.k;",

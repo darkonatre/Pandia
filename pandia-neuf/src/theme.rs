@@ -152,9 +152,14 @@ pub enum AnimElement {
     /// (relevé). Aussi : bulle seek, glyphes lecture/pause,
     /// reprise accueil.
     Controls,
-    /// Menu/popover et survols : natif macOS, durée inconnue,
+    /// Menu/popover : natif macOS, durée inconnue,
     /// adaptation 200 ms (= Controls).
     Popover,
+    /// Survols (fond/bordure) : natifs macOS quasi
+    /// instantanés, aucune durée écrite au cahier ;
+    /// adaptation 110 ms ease-out pour répondre au doigt
+    /// sans claquer, jamais présentée comme relevée.
+    Hover,
     /// OSD : apparition immédiate, sortie en fondu 500 ms
     /// (relevé). L'entrée vaut donc 0 ms, voir `ui/app.slint`.
     OsdExit,
@@ -169,12 +174,13 @@ pub enum AnimElement {
 }
 
 impl AnimElement {
-    pub const ALL: [AnimElement; 9] = [
+    pub const ALL: [AnimElement; 10] = [
         AnimElement::OscTitle,
         AnimElement::Sidebar,
         AnimElement::SidebarTabs,
         AnimElement::Controls,
         AnimElement::Popover,
+        AnimElement::Hover,
         AnimElement::OsdExit,
         AnimElement::SettingsIndicator,
         AnimElement::SettingsDetail,
@@ -191,6 +197,7 @@ impl AnimElement {
             AnimElement::Controls | AnimElement::Popover | AnimElement::Crop => {
                 Animations::CONTROLS_MS
             }
+            AnimElement::Hover => Animations::HOVER_MS,
             AnimElement::OsdExit => Animations::OSD_OUT_MS,
             AnimElement::SettingsIndicator => Animations::SETTINGS_INDICATOR_MS,
             AnimElement::SettingsDetail => Animations::SETTINGS_DETAIL_MS,
@@ -204,6 +211,7 @@ impl AnimElement {
             AnimElement::Sidebar => "ease-in",
             AnimElement::SidebarTabs => "ease-in-out",
             AnimElement::SettingsIndicator => "linear",
+            AnimElement::Hover => "ease-out",
             _ => "ease-in-out",
         }
     }
@@ -221,6 +229,7 @@ impl Animations {
     pub const SIDEBAR_MS: u64 = 240;
     pub const TABS_MS: u64 = 300;
     pub const CONTROLS_MS: u64 = 200;
+    pub const HOVER_MS: u64 = 110;
     pub const OSD_OUT_MS: u64 = 500;
     pub const SETTINGS_INDICATOR_MS: u64 = 100;
     pub const SETTINGS_DETAIL_MS: u64 = 250;
@@ -477,7 +486,7 @@ mod tests {
             "in-out property <bool> glass-osc: true;",
             "in-out property <bool> glass-osd: true;",
             "in-out property <bool> glass-sidebar: true;",
-            ": root.glass-osc ? Palette.surface-a78 : Palette.surface;",
+            ": root.glass-osc ? Palette.surface-a85 : Palette.surface;",
             "background: root.glass-osc ? Palette.surface-a90 : Palette.surface;",
             "background: root.glass-osd ? Palette.surface-a78 : Palette.surface;",
             "background: root.glass ? Palette.panel-a85 : Palette.surface-2;",
@@ -664,13 +673,13 @@ mod tests {
         // 250/240/300/200/500/100 : les valeurs relevées
         // utilisées par l'interface, indicateur Réglages
         // 100 ms et détail Réglages 250 ms compris.
-        for ms in ["250ms", "240ms", "300ms", "200ms", "500ms", "100ms"] {
+        for ms in ["250ms", "240ms", "300ms", "200ms", "500ms", "100ms", "110ms"] {
             assert!(
                 named.iter().any(|l| l.contains(ms)),
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 18, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + titre musique + fenêtres historique, Réglages (contrôles, indicateur, détail), Journal, Inspecteur et À propos
+        assert_eq!(named.len(), 25, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + titre musique + fenêtres historique, Réglages (contrôles, indicateur, détail), Journal, Inspecteur et À propos
         // Réglages façon IINA : une seule pilule glisse sous
         // la catégorie (100 ms linear), le détail fond en
         // 250 ms au changement de page seulement, jamais à
@@ -824,7 +833,7 @@ mod tests {
             "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : root.osc-float-y;",
             "border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;",
             "background: root.music-mode || root.osc-docked ? Palette.surface-a95",
-            ": root.glass-osc ? Palette.surface-a78 : Palette.surface;",
+            ": root.glass-osc ? Palette.surface-a85 : Palette.surface;",
             "opacity: root.has-media && root.osc-shown ? 1 : 0;",
             // Bulle seek : sous la barre dockée haute,
             // au-dessus de la dockée basse/flottante.
@@ -979,13 +988,18 @@ mod tests {
         assert!(!menu_panel.contains("animate height"), "hauteur menu animée");
         // Push du contenu d'onglet 300 ms directionnel, coupé
         // avec le réglage ; courbes non écrites chez IINA =
-        // défaut système macOS ease-in-ease-out, plus aucun
-        // ease-out dans l'interface.
+        // défaut système macOS ease-in-ease-out, sauf les
+        // survols fond/bordure en 110 ms ease-out assumés
+        // (réponse native, adaptation documentée).
         assert!(ui.contains("x: root.tab-slide;"));
         assert!(ui.contains("animate x { duration: root.tabs-dur; easing: ease-in-out; }"));
         assert!(ui.contains("root.open && root.animations-enabled"));
-        assert!(!ui.contains("ease-out"), "ease-out restant");
+        assert_eq!(ui.matches("easing: ease-out").count(),
+            ui.matches("duration: root.hover-dur").count(),
+            "ease-out hors survol");
         assert_eq!(AnimElement::Controls.easing(), "ease-in-out");
+        assert_eq!(AnimElement::Hover.easing(), "ease-out");
+        assert_eq!(AnimElement::Hover.base_ms(), 110);
     }
 
     #[test]

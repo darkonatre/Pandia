@@ -28,13 +28,11 @@ pub fn version() -> &'static str {
 }
 
 /// Ligne de version de l'accueil, composée depuis la
-/// version réelle : « Neuf X.Y.Z — façon IINA 1.5.2 ».
-pub fn home_line(lang_en: bool) -> String {
-    if lang_en {
-        format!("New {} — {} style", version(), REFERENCE)
-    } else {
-        format!("Neuf {} — façon {}", version(), REFERENCE)
-    }
+/// version réelle : « Version X.Y.Z », comme la welcome
+/// IINA (titre + version secondaire, aucune mention de
+/// la référence de copie sur une surface produit).
+pub fn home_line(_lang_en: bool) -> String {
+    format!("Version {}", version())
 }
 
 /// Contenu textuel de la fenêtre, dans la langue courante.
@@ -297,11 +295,11 @@ mod tests {
     fn ligne_accueil_composee_depuis_la_version() {
         assert_eq!(
             home_line(false),
-            format!("Neuf {} — façon IINA 1.5.2", version())
+            format!("Version {}", version())
         );
         assert_eq!(
             home_line(true),
-            format!("New {} — IINA 1.5.2 style", version())
+            format!("Version {}", version())
         );
     }
 

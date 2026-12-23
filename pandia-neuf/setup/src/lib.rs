@@ -502,7 +502,7 @@ impl Default for Choices {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// Fenêtre panda bleu avec les choix (double-clic).
+    /// Fenêtre panda monochrome avec les choix (double-clic).
     Gui,
     /// Sans fenêtre, choix par arguments (preuves, déploiement).
     Silent,
@@ -1027,6 +1027,15 @@ mod tests {
             hex(&sha256(&vec![b'a'; 1_000_000])),
             "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
         );
+    }
+
+    #[test]
+    fn fenetre_setup_police_windows_variable() {
+        // Ancienne directive : Segoe UI Variable partout,
+        // installateur compris, jamais Segoe UI seule.
+        let main = include_str!("main.rs");
+        assert!(main.contains("wide(\"Segoe UI Variable\")"));
+        assert!(!main.contains("wide(\"Segoe UI\")"));
     }
 
     #[test]

@@ -271,8 +271,8 @@ rollback vers l'ancienne version si le remplacement ou la
 relance échoue (sauvegarde `.update-backup` dans le dossier
 d'installation, effaçable seulement après relance prouvée).
 Comparaison de versions semver, canal séparé (stable refuse les
-préversions, bêta les accepte), écran de progression panda bleu
-(`#3b9bff`, panda détouré, barre + pourcentage lissés).
+préversions, bêta les accepte), écran de progression panda monochrome
+(`#f2f2f2`, panda détouré, barre + pourcentage lissés).
 
 **Aucune URL n'est inventée** : `UPDATE_MANIFEST_URL` et
 `UPDATE_PUBLIC_KEY_HEX` sont vides et le canal réseau reste
@@ -286,7 +286,7 @@ canal stable/bêta, émission/expiration anti-rejeu, notes,
 chaque fichier avec taille et SHA-256, liste blanche du
 paquet, chemins relatifs à l'hébergeur configuré seulement),
 téléchargement fichier par fichier borné avec reprise
-`Range`, annulation et progression panda bleu, re-vérification
+`Range`, annulation et progression panda monochrome, re-vérification
 complète en staging, puis le relais `update.ps1` éprouvé
 (sauvegarde, rollback, relance). HTTPS seulement (TLS du
 système, Schannel sous Windows), redirections HTTPS bornées,

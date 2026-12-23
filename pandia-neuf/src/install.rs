@@ -2359,7 +2359,7 @@ mod tests {
     }
 
     #[test]
-    fn ecran_progression_panda_bleu() {
+    fn ecran_progression_panda_monochrome() {
         let s = update_screen(&UpdateState::Downloading {
             version: v("0.9.0"),
             percent: 50,

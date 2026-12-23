@@ -1,6 +1,6 @@
 //! Souche de l'installateur unique Pandia.
 //!
-//! Double-clic : fenêtre panda sur fond bleu Pandia, choix
+//! Double-clic : fenêtre panda sur bandeau monochrome IINA, choix
 //! explicites (associations jamais forcées), installation par
 //! utilisateur sans droit administrateur et sans fenêtre
 //! PowerShell visible. La charge utile annexée est vérifiée
@@ -1103,7 +1103,7 @@ mod gui {
     static STATE: Mutex<Option<GuiState>> = Mutex::new(None);
 
     unsafe fn make_fonts(dpi: u32) -> [Handle; 3] {
-        let face = wide("Segoe UI");
+        let face = wide("Segoe UI Variable");
         let make = |height: i32, weight: i32| {
             CreateFontW(
                 -scale(height, dpi),
@@ -1858,7 +1858,7 @@ mod gui {
                         bottom: scale(CLIENT_H, dpi),
                     };
                     GetClientRect(hwnd, &mut client);
-                    // Bandeau bleu Pandia (ou couleur système
+                    // Bandeau monochrome IINA (ou couleur système
                     // en contraste élevé), panda détouré dessus.
                     let header = Rect {
                         left: 0,

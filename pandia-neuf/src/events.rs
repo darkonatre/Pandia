@@ -44,6 +44,10 @@ pub enum PlayerEvent {
     /// `EndFile(EndFileReason::Error)` (comportement historique
     /// de l'événement `Error` préservé).
     EndFile(EndFileReason),
+    /// Fin du dernier élément de la liste (`eof-reached`) :
+    /// avec `keep-open=yes`, libmpv se met en pause sur la
+    /// dernière image sans jamais émettre `EndFile`.
+    EofReached(bool),
     Error(String),
     FrameDrops(i64),
     /// Secondes déjà tamponnées en avance
@@ -102,6 +106,7 @@ impl PlayerEvent {
                 | PlayerEvent::Path(_)
                 | PlayerEvent::FileLoaded
                 | PlayerEvent::EndFile(_)
+                | PlayerEvent::EofReached(_)
                 | PlayerEvent::Error(_)
                 | PlayerEvent::AudioDeviceChanged(_)
                 | PlayerEvent::AudioDeviceListChanged(_)

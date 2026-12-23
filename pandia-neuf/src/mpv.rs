@@ -82,6 +82,9 @@ const OBSERVED_PROPERTIES: &[(&str, c_int)] = &[
     ("speed", FORMAT_DOUBLE),
     ("audio-device", FORMAT_STRING),
     ("audio-device-list", FORMAT_NODE),
+    // `keep-open=yes` : le dernier élément n'émet jamais
+    // END_FILE, seule cette propriété signale la vraie fin.
+    ("eof-reached", FORMAT_FLAG),
 ];
 
 fn end_file_reason(code: c_int) -> EndFileReason {
@@ -162,6 +165,8 @@ unsafe fn property_change_event(
                 Some(PlayerEvent::Paused(*(data as *const c_int) != 0)),
             ("mute", FORMAT_FLAG) =>
                 Some(PlayerEvent::Muted(*(data as *const c_int) != 0)),
+            ("eof-reached", FORMAT_FLAG) =>
+                Some(PlayerEvent::EofReached(*(data as *const c_int) != 0)),
             ("media-title" | "path" | "audio-device", FORMAT_STRING) => {
                 let p = *(data as *const *const c_char);
                 if p.is_null() {
@@ -571,18 +576,32 @@ extern "C" fn get_proc_address(_ctx: *mut c_void, name: *const c_char) -> *mut c
     std::ptr::null_mut()
 }
 
-/// Options « totale » : qualité maximale, gros cache, aucun
-/// bridage RAM/CPU. Refus journalisé, jamais fatal.
+/// Options de lecture : qualité maximale, cache borné
+/// (défauts libmpv 150/50 Mio, audit 23 déc. 2026 : le
+/// cache 1 Gio/512 Mio mesurait ~1,2 Go de RAM en lecture).
+/// Refus journalisé, jamais fatal.
 pub const OPTIONS: &[(&str, &str)] = &[
     ("vo", "libmpv"),
     ("hwdec", "auto-safe"),
     ("profile", "gpu-hq"),
     ("deband", "yes"),
-    ("video-sync", "display-resample"),
-    ("interpolation", "yes"),
+    // Synchro audio : display-resample restait inactif
+    // (display-sync-active=no, aucune fréquence d'écran
+    // fournie au rendu Slint) et l'interpolation ne
+    // faisait rien. Une vraie option d'interpolation
+    // fournira la fréquence et une boucle vsync.
+    ("video-sync", "audio"),
+    // L'interface et le rendu partagent un seul thread :
+    // par défaut (0,050 s), mpv_render_context_render
+    // attend l'heure d'affichage de l'image et fige ce
+    // thread ~37 ms sur 42 à 24 i/s. À zéro, l'appel rend
+    // la main tout de suite (recommandation render.h,
+    // MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME).
+    ("video-timing-offset", "0"),
+    ("interpolation", "no"),
     ("cache", "yes"),
-    ("demuxer-max-bytes", "1073741824"),
-    ("demuxer-max-back-bytes", "536870912"),
+    ("demuxer-max-bytes", "157286400"),
+    ("demuxer-max-back-bytes", "52428800"),
     ("keep-open", "yes"),
     ("idle", "yes"),
     ("osc", "no"),
@@ -1293,6 +1312,9 @@ mod tests {
     fn proprietes_playlist_observees() {
         assert!(OBSERVED_PROPERTIES.contains(&("playlist-pos", FORMAT_INT64)));
         assert!(OBSERVED_PROPERTIES.contains(&("path", FORMAT_STRING)));
+        // Fin du dernier élément : « Quitter après la fin de
+        // la lecture » en dépend (keep-open=yes).
+        assert!(OBSERVED_PROPERTIES.contains(&("eof-reached", FORMAT_FLAG)));
     }
     #[test]
     fn raisons_end_file() {

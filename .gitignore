@@ -54,3 +54,5 @@ rust/assets/panda_icon.png
 
 # Icône générée par build.rs depuis le base64 texte versionné
 pandia-neuf/packaging/panda.ico
+
+pandia-neuf/ui/assets/panda_transparent.png

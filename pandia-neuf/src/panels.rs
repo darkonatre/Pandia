@@ -3664,7 +3664,7 @@ impl Preferences {
             page("advanced", "Avancé", vec![
                 section("Moteur de lecture", vec![
                     text_field("advanced.mpv_options", "Options mpv supplémentaires", ""),
-                    number_field("advanced.memory_cache", "Cache mémoire", 1024.0, 0.0, 4096.0, 32.0, "Mio"),
+                    number_field("advanced.memory_cache", "Cache mémoire", 150.0, 0.0, 4096.0, 32.0, "Mio"),
                 ]),
                 section("Journaux", vec![
                     bool_field("advanced.logging", "Activer les journaux", false),
@@ -3734,7 +3734,7 @@ impl Preferences {
     }
 
     pub fn serialize(&self) -> String {
-        let mut out = String::from("schema=1\n");
+        let mut out = String::from("schema=2\n");
         for page in &self.pages { for f in page.fields() {
             let v = if let Some(b)=f.as_bool() { (b as u8).to_string() }
                 else if let Some(n)=f.as_number() { n.to_string() }
@@ -3822,9 +3822,27 @@ impl Preferences {
         // avant. L'ancien identifiant n'est jamais réécrit.
         let mut legacy_equalizer = false;
         let mut explicit_gains = false;
+        // Migration cache (audit 23 déc. 2026) : avant le
+        // schéma 2, le défaut valait 1024 Mio et la
+        // sérialisation écrivait tous les champs, donc un
+        // fichier ancien portant 1024 est l'ancien défaut,
+        // pas un choix. Il devient 150. Un 1024 choisi
+        // après migration (schéma 2) est respecté.
+        let mut schema = 1u32;
+        let mut legacy_cache_default = false;
         for line in text.lines() {
             let Some((id, v)) = line.split_once('=') else { continue };
-            if id == "schema" { continue; }
+            if id == "schema" {
+                schema = v.trim().parse().unwrap_or(1);
+                continue;
+            }
+            if id.trim() == "advanced.memory_cache"
+                && schema < 2
+                && v.trim().parse::<f64>() == Ok(1024.0)
+            {
+                legacy_cache_default = true;
+                continue;
+            }
             match id.trim() {
                 "interface.sidebar_position" => {
                     if let Ok(c) = v.trim().parse::<usize>() {
@@ -4005,6 +4023,11 @@ impl Preferences {
                 self.field_mut("interface.sidebar_width_playlist"),
             ) {
                 f.set_number(width);
+            }
+        }
+        if legacy_cache_default {
+            if let Some(f) = self.field_mut("advanced.memory_cache") {
+                f.set_number(150.0);
             }
         }
         if legacy_equalizer && !explicit_gains {
@@ -4247,9 +4270,11 @@ impl Preferences {
         push(&mut props, "secondary-sub-pos", fmt_number(sanitize_secondary_sub_pos(self.pref_number("subtitles.secondary_position", SECONDARY_SUB_POS_DEFAULT))));
 
         // Avancé : cache mémoire, journaux.
-        let (cache, cache_bytes) = cache_values(self.pref_number("advanced.memory_cache", 128.0));
+        let (cache, cache_bytes, cache_back_bytes) =
+            cache_values(self.pref_number("advanced.memory_cache", 150.0));
         push(&mut props, "cache", cache.to_string());
         push(&mut props, "demuxer-max-bytes", cache_bytes);
+        push(&mut props, "demuxer-max-back-bytes", cache_back_bytes);
         push(
             &mut props,
             "msg-level",
@@ -4352,20 +4377,27 @@ fn sanitize_single_line(text: &str, fallback: &str) -> String {
     }
 }
 
-/// `advanced.memory_cache` (Mio) → (`cache`, `demuxer-max-bytes`).
-/// 0 désactive le cache ; sinon le cache est forcé (mpv ne l'active par
-/// défaut que pour le réseau) avec le plafond demandé, converti en
-/// octets. `demuxer-max-back-bytes` n'est pas touché.
-fn cache_values(memory_cache_mib: f64) -> (&'static str, String) {
+/// `advanced.memory_cache` (Mio) → (`cache`, avant, arrière).
+/// 0 désactive le cache ; sinon le cache est forcé (mpv ne
+/// l'active par défaut que pour le réseau) avec le plafond
+/// demandé. L'arrière vaut un tiers de l'avant, borné à
+/// 50 Mio (défaut libmpv) : le seek arrière local relit le
+/// disque, garder 512 Mio en RAM ne servait à rien.
+fn cache_values(memory_cache_mib: f64) -> (&'static str, String, String) {
     let mib = if memory_cache_mib.is_finite() {
         memory_cache_mib.round().clamp(0.0, 4096.0)
     } else {
-        128.0
+        150.0
     };
     if mib <= 0.0 {
-        ("no", "0".to_string())
+        ("no", "0".to_string(), "0".to_string())
     } else {
-        ("yes", format!("{}", (mib as u64) * 1024 * 1024))
+        let back_mib = (mib / 3.0).floor().clamp(1.0, 50.0);
+        (
+            "yes",
+            format!("{}", (mib as u64) * 1024 * 1024),
+            format!("{}", (back_mib as u64) * 1024 * 1024),
+        )
     }
 }
 
@@ -6724,7 +6756,8 @@ mod tests {
             ("sub-pos", "100"),
             ("secondary-sub-pos", "0"),
             ("cache", "yes"),
-            ("demuxer-max-bytes", "1073741824"),
+            ("demuxer-max-bytes", "157286400"),
+            ("demuxer-max-back-bytes", "52428800"),
             ("msg-level", "all=no"),
         ]
         .iter()
@@ -6810,9 +6843,35 @@ mod tests {
         assert_eq!(msg_level_value(true, 1), "all=warn");
         assert_eq!(msg_level_value(true, 2), "all=info");
         assert_eq!(msg_level_value(true, 3), "all=debug");
-        assert_eq!(cache_values(0.0), ("no", "0".to_string()));
-        assert_eq!(cache_values(64.0), ("yes", "67108864".to_string()));
-        assert_eq!(cache_values(f64::NAN), ("yes", "134217728".to_string()));
+        assert_eq!(cache_values(0.0),
+            ("no", "0".to_string(), "0".to_string()));
+        assert_eq!(cache_values(64.0),
+            ("yes", "67108864".to_string(), "22020096".to_string()));
+        assert_eq!(cache_values(150.0),
+            ("yes", "157286400".to_string(), "52428800".to_string()));
+        assert_eq!(cache_values(4096.0).2, "52428800",
+            "arrière borné à 50 Mio même en grand cache");
+        assert_eq!(cache_values(f64::NAN),
+            ("yes", "157286400".to_string(), "52428800".to_string()));
+    }
+
+    #[test]
+    fn cache_migration_ancien_defaut_1024() {
+        // Schéma 1 : 1024 était le défaut écrit partout,
+        // il devient 150. Schéma 2 : 1024 choisi est gardé.
+        // Toute autre valeur ancienne est un choix, gardée.
+        let cache = |p: &Preferences| p.field("advanced.memory_cache")
+            .and_then(|f| f.as_number());
+        let mut a = Preferences::new();
+        a.deserialize("schema=1\nadvanced.memory_cache=1024\n");
+        assert_eq!(cache(&a), Some(150.0));
+        assert!(a.serialize().starts_with("schema=2\n"));
+        let mut b = Preferences::new();
+        b.deserialize("schema=2\nadvanced.memory_cache=1024\n");
+        assert_eq!(cache(&b), Some(1024.0));
+        let mut c = Preferences::new();
+        c.deserialize("schema=1\nadvanced.memory_cache=512\n");
+        assert_eq!(cache(&c), Some(512.0));
     }
 
     #[test]

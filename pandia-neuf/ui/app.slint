@@ -724,7 +724,7 @@ component UpdateBanner inherits Rectangle {
             alignment: center;
             Image {
                 accessible-role: none;
-                source: @image-url("../../rust/assets/panda_transparent.png");
+                source: @image-url("assets/panda_transparent.png");
                 width: 40px * root.k; height: 40px * root.k;
                 image-fit: contain;
             }
@@ -829,7 +829,7 @@ component UpdateProgress inherits Rectangle {
             alignment: center;
             Image {
                 accessible-role: none;
-                source: @image-url("../../rust/assets/panda_transparent.png");
+                source: @image-url("assets/panda_transparent.png");
                 width: 72px * root.k; height: 72px * root.k;
                 image-fit: contain;
             }
@@ -6216,7 +6216,7 @@ export component App inherits Window {
                 spacing: 14px;
                 Image {
                     accessible-role: none;
-                    source: @image-url("../../rust/assets/panda_transparent.png");
+                    source: @image-url("assets/panda_transparent.png");
                     width: 68px; height: 68px;
                     image-fit: contain;
                 }
@@ -6524,7 +6524,7 @@ export component App inherits Window {
             accessible-role: none;
             opacity: root.music-cover && !root.music-cover-hidden ? 0 : 1;
             animate opacity { duration: root.fade-dur; easing: ease-in-out; }
-            source: @image-url("../../rust/assets/panda_transparent.png");
+            source: @image-url("assets/panda_transparent.png");
             width: root.music-mode ? 148px * root.k : min(360px, parent.width * 0.42, parent.height * 0.5);
             height: self.width;
             x: (parent.width - self.width) / 2;
@@ -9857,7 +9857,7 @@ export component HistoryWindow inherits Window {
                 spacing: 10px;
                 Image {
                     accessible-role: none;
-                    source: @image-url("../../rust/assets/panda_transparent.png");
+                    source: @image-url("assets/panda_transparent.png");
                     width: 32px; height: 32px;
                     image-fit: contain;
                     vertical-alignment: center;
@@ -10753,7 +10753,7 @@ export component SettingsWindow inherits Window {
                         spacing: 9px;
                         Image {
                             accessible-role: none;
-                            source: @image-url("../../rust/assets/panda_transparent.png");
+                            source: @image-url("assets/panda_transparent.png");
                             width: 30px; height: 30px;
                             image-fit: contain;
                             vertical-alignment: center;
@@ -11499,7 +11499,7 @@ export component LogWindow inherits Window {
                 spacing: 10px;
                 Image {
                     accessible-role: none;
-                    source: @image-url("../../rust/assets/panda_transparent.png");
+                    source: @image-url("assets/panda_transparent.png");
                     width: 32px; height: 32px;
                     image-fit: contain;
                     vertical-alignment: center;
@@ -11874,7 +11874,7 @@ export component InspectorWindow inherits Window {
                 spacing: 10px;
                 Image {
                     accessible-role: none;
-                    source: @image-url("../../rust/assets/panda_transparent.png");
+                    source: @image-url("assets/panda_transparent.png");
                     width: 32px; height: 32px;
                     image-fit: contain;
                     vertical-alignment: center;
@@ -12182,7 +12182,7 @@ export component AboutWindow inherits Window {
                 alignment: center;
                 Image {
                     accessible-role: none;
-                    source: @image-url("../../rust/assets/panda_transparent.png");
+                    source: @image-url("assets/panda_transparent.png");
                     width: 96px; height: 96px;
                     image-fit: contain;
                 }

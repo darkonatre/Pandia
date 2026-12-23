@@ -622,7 +622,7 @@ mod tests {
     fn panda_detoure_pointe_vers_asset_du_depot() {
         // Régression vécue chez Redouane 18 déc. : ../assets/panda.png
         // existait en local Muse, jamais poussé, compilation cassée
-        // chez lui. Le panda détouré vit dans rust/assets du dépôt.
+        // chez lui. Le panda détouré vit dans ui/assets de ce crate.
         // Neuf usages : accueil, audio/musique, inspecteur,
         // fenêtre À propos, fenêtre historique, fenêtre
         // Réglages, fenêtre Journal, bandeau mise à jour,
@@ -630,7 +630,13 @@ mod tests {
         // image. Plus dans la barre haute : titre centré
         // façon IINA sans panda (test écran 23 déc. 2026).
         assert!(!UI.contains("../assets/panda.png"));
-        assert_eq!(UI.matches("../../rust/assets/panda_transparent.png").count(), 9);
+        assert_eq!(UI.matches("@image-url(\"assets/panda_transparent.png\")").count(), 9);
+        // Autonomie : un clone frais compile sans avoir
+        // construit l'ancien lecteur rust/ (build.rs
+        // matérialise le PNG depuis ce texte versionné).
+        assert!(!UI.contains("rust/assets"));
+        assert!(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"),
+            "/ui/assets/panda_transparent.b64.txt")).is_file());
     }
 
     #[test]

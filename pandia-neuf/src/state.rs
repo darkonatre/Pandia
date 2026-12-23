@@ -50,7 +50,11 @@ pub struct PlayerState {
     /// Génération : tout événement d'une génération inférieure
     /// est obsolète (changement de fichier) et rejeté.
     pub generation: u64,
-    pub interpolation_cut: bool,
+    /// Notice « images perdues » déjà montrée pour ce
+    /// média (une seule fois, jamais de promesse fausse :
+    /// l'interpolation est coupée par défaut, audit
+    /// 23 déc. 2026).
+    pub dropped_frames_notice_shown: bool,
 }
 
 impl PlayerState {
@@ -64,7 +68,7 @@ impl PlayerState {
         self.paused = false;
         self.title = title.into();
         self.position_s = 0.0;
-        self.interpolation_cut = false;
+        self.dropped_frames_notice_shown = false;
         self.duration_s = 0.0;
         self.buffered_ahead_s = 0.0;
         self.mode = if audio_only { MainMode::Music } else { MainMode::Video };

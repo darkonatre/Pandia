@@ -12,6 +12,7 @@
 
 fn main() {
     let ico = materialize_icon();
+    materialize_panda();
     slint_build::compile("ui/app.slint").expect("compilation Slint");
     embed_windows_icon(&ico);
 }
@@ -47,6 +48,35 @@ fn materialize_icon() -> Vec<u8> {
         });
     }
     ico
+}
+
+/// Matérialise le panda détouré utilisé par `ui/app.slint`
+/// (`ui/assets/panda_transparent.png`, ignoré par Git) depuis
+/// son base64 versionné, avant la compilation Slint : un clone
+/// frais compile sans construire d'abord l'ancien lecteur.
+fn materialize_panda() {
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
+        .expect("CARGO_MANIFEST_DIR fourni par Cargo");
+    let assets = std::path::Path::new(&manifest_dir).join("ui").join("assets");
+    let encoded_path = assets.join("panda_transparent.b64.txt");
+    let png_path = assets.join("panda_transparent.png");
+    println!("cargo:rerun-if-changed={}", encoded_path.display());
+    println!("cargo:rerun-if-changed={}", png_path.display());
+    let encoded = std::fs::read_to_string(&encoded_path).unwrap_or_else(|e| {
+        panic!("lecture de {} impossible ({e})", encoded_path.display())
+    });
+    let payload: String = encoded.lines().map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    let png = decode_base64(&payload).unwrap_or_else(|e| {
+        panic!("décodage base64 de {} impossible : {e}", encoded_path.display())
+    });
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "{} ne décode pas en PNG valide", encoded_path.display());
+    if std::fs::read(&png_path).ok().as_deref() != Some(png.as_slice()) {
+        std::fs::write(&png_path, &png).unwrap_or_else(|e| {
+            panic!("écriture de {} impossible ({e})", png_path.display())
+        });
+    }
 }
 
 /// Embarque l'icône dans l'exécutable Windows (explorateur,

@@ -260,12 +260,36 @@ fn startup_log_inner(stage: &str) {
 /// laisse sa raison dans le journal de démarrage, pour
 /// distinguer un quit voulu d'une mort spontanée sans
 /// « app.run termine » (fermeture du 20 déc. 2026).
+///
+/// La fenêtre est masquée AVANT de quitter la boucle : c'est
+/// ce qui déclenche RenderingTeardown, donc la libération du
+/// contexte de rendu libmpv. Quitter sans la masquer (menu,
+/// Ctrl+Q, fin de lecture) détruisait le moteur contexte
+/// vivant, et libmpv interrompt alors le processus
+/// (« mpv_render_context_free() not called », abort).
+/// Différé d'un tour de boucle : aucun emprunt du lecteur ne
+/// peut vivre pendant le teardown.
 fn request_quit(reason: &str) {
     startup_log(&format!("quit demande : {reason}"));
-    match slint::quit_event_loop() {
-        Ok(()) => startup_log("quit accepte"),
-        Err(e) => startup_log(&format!("quit refuse : {e:?}")),
+    let posted = slint::invoke_from_event_loop(|| {
+        let window = MAIN_WINDOW.with(|slot| slot.borrow().upgrade());
+        if let Some(app) = window {
+            let _ = app.hide();
+        }
+        match slint::quit_event_loop() {
+            Ok(()) => startup_log("quit accepte"),
+            Err(e) => startup_log(&format!("quit refuse : {e:?}")),
+        }
+    });
+    if let Err(e) = posted {
+        startup_log(&format!("quit refuse : {e:?}"));
     }
+}
+
+thread_local! {
+    /// Fenêtre principale, pour la masquer avant de quitter.
+    static MAIN_WINDOW: RefCell<slint::Weak<App>> =
+        RefCell::new(slint::Weak::default());
 }
 
 /// Notice pendant le démarrage différé du moteur.
@@ -9345,7 +9369,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             None;
         let mut audio_current_live: Option<Option<String>> = None;
         let mut last_save = Instant::now();
-        let mut interpolation_applied = false;
+        // Dernier couple chemin/position écrit : en pause,
+        // rien n'a bougé, aucune écriture disque.
+        let mut last_saved: Option<(String, i64)> = None;
         let mut notice_seen = String::new(); let mut notice_gen_seen = 0i32; let mut notice_since = Instant::now();
         let mut track_apply_pending = false;
         let mut chapters_pending = false;
@@ -9795,7 +9821,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         &mut pl, true, wrap)
                                 };
                                 if let Some(index) = target {
-                                    playlist_next = Some(index);
+                                    // libmpv enchaîne déjà seul sur
+                                    // l'élément suivant : le relancer
+                                    // ici le rechargeait ou le
+                                    // ramenait à zéro juste après son
+                                    // démarrage. On n'intervient que
+                                    // pour sauter un absent ou pour
+                                    // des en-têtes à compléter.
+                                    if skipped > 0
+                                        || playlist_timer.borrow()
+                                            .headers_not_in_mpv(index)
+                                    {
+                                        playlist_next = Some(index);
+                                    }
                                     if skipped > 0 {
                                         // Notice prioritaire du
                                         // prochain FileLoaded,
@@ -9833,6 +9871,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             _ => { state.borrow_mut().paused = true; }
                         }
                     }
+                    PlayerEvent::EofReached(reached) => {
+                        // Jamais en boucle, jamais s'il reste
+                        // un élément lisible après : eof-reached
+                        // peut passer à vrai avant le
+                        // rebouclage ou l'enchaînement libmpv,
+                        // quitter serait un bug.
+                        let no_next = reached && {
+                            let mut pl = playlist_timer.borrow_mut();
+                            pl.loop_mode()
+                                == pandia_neuf::panels::LoopMode::Off
+                                && find_step_target(&mut pl, true, false)
+                                    .0
+                                    .is_none()
+                        };
+                        if no_next
+                            && state.borrow().has_media
+                            && pref_bool(&prefs_timer.borrow(),
+                                "general.quit_after_playback", false)
+                        {
+                            quit = true;
+                        }
+                    }
                     PlayerEvent::Error(e) => {
                         // Chargement qui n'a pas tenu : aucun
                         // ajout aux récents Windows.
@@ -9855,18 +9915,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     PlayerEvent::FrameDrops(d) => {
                         try_with_mut(&metrics, |m| m.record_frame_drops(d));
-                        // Filet stabilité : qualité totale par
-                        // défaut, mais si les images tombent en
-                        // masse on coupe l'interpolation à chaud
-                        // plutôt que saccader (journalisé).
+                        // Images perdues en masse : notice
+                        // honnête une seule fois par média.
+                        // L'ancien message promettait de
+                        // couper une interpolation déjà
+                        // inactive (audit 23 déc. 2026).
                         let mut s = state.borrow_mut();
-                        if d > 120 && !s.interpolation_cut {
-                            s.interpolation_cut = true;
+                        if d > 120 && !s.dropped_frames_notice_shown {
+                            s.dropped_frames_notice_shown = true;
                             notice = Some(video_notice(
-                                "Images perdues : interpolation coupée pour garder la fluidité",
-                                "Dropped frames: interpolation turned off to keep playback smooth",
+                                "Images perdues : la lecture a du mal à suivre",
+                                "Dropped frames: playback is struggling to keep up",
                                 app.get_lang_en()).into());
-                            eprintln!("[pandia-neuf] frame-drop-count={d} : interpolation coupée");
+                            eprintln!("[pandia-neuf] frame-drop-count={d}");
                         }
                     }
                     PlayerEvent::AudioDeviceChanged(current) => {
@@ -10290,19 +10351,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 playlist_timer.borrow_mut().set_current(index);
             }
-            let interpolation_cut = state.borrow().interpolation_cut;
-            if interpolation_cut && !interpolation_applied {
-                interpolation_applied = true;
-                if let Some(m) = player_timer.borrow().as_ref() {
-                    m.set_string("interpolation", "no");
-                }
-            }
-            if !interpolation_cut && interpolation_applied {
-                interpolation_applied = false;
-                if let Some(m) = player_timer.borrow().as_ref() {
-                    m.set_string("interpolation", "yes");
-                }
-            }
             state.borrow_mut().sanitize();
             // Instantané d'état possédé pour l'interface et la
             // sauvegarde de reprise (toutes les 5 s de lecture).
@@ -10495,7 +10543,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 last_save = Instant::now();
                 let path = current_timer.borrow().clone();
                 let record = pref_bool(&prefs_timer.borrow(), "general.record_history", true);
-                if !path.is_empty() && record {
+                let saved = (path.clone(), pos_s as i64);
+                if !path.is_empty() && record
+                    && last_saved.as_ref() != Some(&saved)
+                {
+                    last_saved = Some(saved);
                     let snapshot = {
                         let mut h = history_timer.borrow_mut();
                         h.update_progress(&path, pos_s, dur_s);
@@ -23024,6 +23076,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         timer
     };
 
+    MAIN_WINDOW.with(|slot| *slot.borrow_mut() = app.as_weak());
     startup_log("avant app.run");
     eprintln!(
         "[pandia-neuf] fenêtre prête en {:?} (données : {})",
@@ -24296,7 +24349,7 @@ mod tests {
             "accessible-label: root.lang-en\n                            ? \"Search the inspector\"",
             "accessible-live-region: polite;",
             "color: Palette.accent;",
-            "../../rust/assets/panda_transparent.png",
+            "@image-url(\"assets/panda_transparent.png\")",
             "wrap: word-wrap;",
         ] {
             assert!(zone.contains(requis),
@@ -24370,7 +24423,7 @@ mod tests {
             "event.text == Key.PageDown",
             "accessible-item-selected: root.selectable && root.active;",
             "color: Palette.accent;",
-            "../../rust/assets/panda_transparent.png",
+            "@image-url(\"assets/panda_transparent.png\")",
             "\"Version \" + root.app-version",
             "text: root.notes-title;",
             "for note[i] in root.notes: HorizontalLayout {",

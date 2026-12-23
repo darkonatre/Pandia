@@ -4729,6 +4729,10 @@ export component App inherits Window {
     // reprise dans le même sens au départ du pointeur.
     // Dépasser IINA sans ajouter de contrôle visible.
     property <bool> music-marquee-hover: false;
+    // Équivalent clavier du gel au survol : Tab atteint
+    // le titre, le focus gèle le défilement exactement
+    // où il est, Tab suivant reprend dans le même sens.
+    property <bool> music-marquee-focus: false;
     // Phase affichée : pause 30 % à chaque extrémité,
     // glissement 40 % adouci aux deux bouts (miroir de
     // music_mode::music_title_marquee_phase).
@@ -4797,6 +4801,7 @@ export component App inherits Window {
         root.music-marquee-direction = 1;
         if (!root.music-mode) {
             root.music-marquee-hover = false;
+            root.music-marquee-focus = false;
             root.music-volume-open = false;
             root.music-cover-hidden = false;
             root.music-list-shown = false;
@@ -5691,11 +5696,13 @@ export component App inherits Window {
     // sens, pas de 16 ms, réflexion aux extrémités sans
     // perdre le dépassement (miroir de
     // music_mode::music_title_marquee_step). Coupé hors
-    // musique, animations coupées et pendant le survol.
+    // musique, animations coupées, pendant le survol
+    // et pendant le focus clavier sur le titre.
     music-marquee-timer := Timer {
         interval: 16ms;
         running: root.animations-enabled && root.music-mode
-            && !root.music-marquee-hover;
+            && !root.music-marquee-hover
+            && !root.music-marquee-focus;
         triggered => {
             root.music-marquee = root.music-marquee
                 + root.music-marquee-direction * (16 / 12000);
@@ -7491,11 +7498,30 @@ export component App inherits Window {
                     ? min(1, (1 - root.music-marquee-display) * 4) : 0;
             }
         }
+        // Anneau de focus clavier autour du titre gelé :
+        // accent orange seulement, jamais un contrôle de
+        // plus au repos.
+        Rectangle {
+            visible: root.music-mode && root.music-marquee-focus;
+            x: 6px * root.k; width: parent.width - 12px * root.k;
+            y: 1px * root.k; height: 20px * root.k;
+            border-radius: 6px * root.k;
+            border-width: 1.5px;
+            border-color: Palette.panda-accent;
+            background: transparent;
+        }
         // Zone de survol élargie au-dessus du titre (22
         // au lieu de 18, audit conseil : cible trop mince)
         // sans voler le sous-titre ni les contrôles.
         music-marquee-touch := TouchArea {
-            accessible-role: none;
+            accessible-role: text;
+            accessible-label: (root.music-title != ""
+                    ? root.music-title : root.media-title)
+                + (root.lang-en
+                    ? ". Title scrolling pauses while focused. Escape returns to the player."
+                    : ". Le défilement du titre se met en pause quand il a le focus. Échap rend le focus au lecteur.");
+            accessible-enabled: root.has-media && root.osc-shown
+                && root.music-mode;
             x: 8px * root.k; width: parent.width - 16px * root.k;
             y: 0; height: 22px * root.k;
             enabled: root.has-media && root.osc-shown
@@ -7506,6 +7532,26 @@ export component App inherits Window {
             }
             changed mouse-x => { root.pointer-activity(); }
             changed mouse-y => { root.pointer-activity(); }
+        }
+        // Focus clavier du titre : Tab gèle, Tab suivant
+        // reprend ; les raccourcis lecteur traversent
+        // (reject), Échap rend le focus au lecteur.
+        music-marquee-focus-scope := FocusScope {
+            x: 8px * root.k; width: parent.width - 16px * root.k;
+            y: 0; height: 22px * root.k;
+            enabled: root.has-media && root.osc-shown
+                && root.music-mode;
+            changed has-focus => {
+                root.music-marquee-focus = self.has-focus;
+                if (self.has-focus) { root.pointer-activity(); }
+            }
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    fs.focus();
+                    return accept;
+                }
+                return reject;
+            }
         }
         Text {
             accessible-role: none;

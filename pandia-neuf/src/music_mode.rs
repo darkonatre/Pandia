@@ -1778,7 +1778,16 @@ mod tests {
             // survol du titre et reprise dans le même sens.
             "interval: 16ms;",
             "root.animations-enabled && root.music-mode",
-            "&& !root.music-marquee-hover;",
+            "&& !root.music-marquee-hover",
+            // Équivalent clavier : Tab atteint le titre,
+            // le focus gèle le défilement, Échap rend le
+            // focus au lecteur, anneau accent visible.
+            "property <bool> music-marquee-focus: false;",
+            "&& !root.music-marquee-focus;",
+            "music-marquee-focus-scope := FocusScope {",
+            "root.music-marquee-focus = self.has-focus;",
+            "border-color: Palette.panda-accent;",
+            "Title scrolling pauses while focused.",
             "root.music-marquee-direction * (16 / 12000)",
             "music-marquee-touch := TouchArea {",
             "y: 0; height: 22px * root.k;",

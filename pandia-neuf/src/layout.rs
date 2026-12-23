@@ -2771,8 +2771,9 @@ mod tests {
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         let main = include_str!("main.rs").replace("\r\n", "\n");
         // Barre de titre fine IINA (cahier §1) : filet,
-        // panda 16, titre 13 gras, épingle 12 bleue si
-        // premier plan, zone fermée sans clic avalé.
+        // titre 13 centré sans panda (23 déc. 2026),
+        // épingle 12 monochrome si premier plan, zone
+        // fermée sans clic avalé.
         for requis in [
             "in-out property <bool> pin-on-top: false;",
             "width: 16px * root.k; height: 16px * root.k;",
@@ -2783,7 +2784,7 @@ mod tests {
             "enabled: root.title-wanted;",
             "root.tool-clicked(\"pin\");",
             "background: Palette.surface;",
-            "root.menus-end-w + 4px * root.k",
+            "x: (parent.width - root.title-center-w) / 2;",
             "Imposé en mode musique/mini",
         ] {
             assert!(ui.contains(requis), "garde titre absente : {requis}");
@@ -3093,12 +3094,23 @@ mod tests {
             }
         }
         // Police Windows 11 partout (demande Redouane
-        // 21 déc. 2026) : les six fenêtres portent la
-        // pile Segoe UI Variable avec repli propre, et
-        // plus aucune famille explicite concurrente.
+        // 21 déc. 2026, revérifiée 23 déc. : menus pas
+        // en police Windows à son œil) : nom exact
+        // unique « Segoe UI Variable », jamais une
+        // liste à virgules que Slint ne lit pas comme
+        // une pile de replis. Six fenêtres, et plus
+        // aucune famille explicite concurrente.
         assert_eq!(
-            ui.matches("default-font-family: \"Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif\";").count(),
+            ui.matches("default-font-family: \"Segoe UI Variable\";").count(),
             6, "police Segoe UI Variable sur les six fenêtres");
+        assert!(!ui.contains("Segoe UI Variable Text,"),
+            "liste de polices à virgules revenue");
+        // Titre centré façon IINA, sans panda dans la
+        // barre haute (test écran 23 déc. 2026).
+        assert!(ui.contains("horizontal-alignment: center;\n                vertical-alignment: center;\n                overflow: elide;"),
+            "titre de barre haute non centré");
+        assert!(ui.contains("property <length> title-center-w:"),
+            "titre non centré sur la fenêtre entière");
         assert!(!ui.contains("Consolas"),
             "ancienne police explicite revenue");
         // Menus sans rectangles : coche et chevron de

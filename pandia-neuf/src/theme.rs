@@ -609,13 +609,14 @@ mod tests {
         // Régression vécue chez Redouane 18 déc. : ../assets/panda.png
         // existait en local Muse, jamais poussé, compilation cassée
         // chez lui. Le panda détouré vit dans rust/assets du dépôt.
-        // Dix usages : accueil, audio/musique, inspecteur,
-        // fenêtre À propos, fenêtre
-        // historique, barre de titre fine, fenêtre Réglages,
-        // fenêtre Journal, bandeau mise à jour, progression
-        // de téléchargement réseau — même image.
+        // Neuf usages : accueil, audio/musique, inspecteur,
+        // fenêtre À propos, fenêtre historique, fenêtre
+        // Réglages, fenêtre Journal, bandeau mise à jour,
+        // progression de téléchargement réseau — même
+        // image. Plus dans la barre haute : titre centré
+        // façon IINA sans panda (test écran 23 déc. 2026).
         assert!(!UI.contains("../assets/panda.png"));
-        assert_eq!(UI.matches("../../rust/assets/panda_transparent.png").count(), 10);
+        assert_eq!(UI.matches("../../rust/assets/panda_transparent.png").count(), 9);
     }
 
     #[test]

@@ -2792,7 +2792,7 @@ component SidebarPanel inherits Rectangle {
                                 : item.value;
                             font-size: root.panel-row-font;
                             font-family:
-                                "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
+                                "Segoe UI Variable";
                             color: item.enabled
                                 ? Palette.text : Palette.text-muted;
                             horizontal-alignment: right;
@@ -2844,7 +2844,7 @@ component SidebarPanel inherits Rectangle {
                             text <=> root.slider-edit-text;
                             font-size: root.panel-row-font;
                             font-family:
-                                "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
+                                "Segoe UI Variable";
                             color: Palette.text;
                             horizontal-alignment: right;
                             vertical-alignment: center;
@@ -3187,7 +3187,7 @@ component SidebarPanel inherits Rectangle {
                                             : root.compact
                                                 ? 9px : 10px;
                                         font-family:
-                                            "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
+                                            "Segoe UI Variable";
                                         color: item.enabled
                                             ? Palette.text
                                             : Palette.text-muted;
@@ -3267,7 +3267,7 @@ component SidebarPanel inherits Rectangle {
                                             : root.compact
                                                 ? 9px : 10px;
                                         font-family:
-                                            "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
+                                            "Segoe UI Variable";
                                         color: Palette.text;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
@@ -4426,7 +4426,7 @@ component SidebarPanel inherits Rectangle {
     }}
 
 export component App inherits Window {
-    default-font-family: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
+    default-font-family: "Segoe UI Variable";
     title: "Pandia";
     preferred-width: 1280px;
     preferred-height: 720px;
@@ -4918,6 +4918,15 @@ export component App inherits Window {
             - root.caption-reserve-w
             - (root.speed != 1.0 ? root.speed-zone-w : 0px)
             >= 180px * root.k;
+    // Largeur du titre centré sur la fenêtre entière
+    // façon IINA, bornée symétriquement pour ne
+    // jamais passer sous les menus ni sous la réserve
+    // droite (audit conseil 23 déc. 2026).
+    property <length> title-center-w: max(0px, min(
+        (root.width / 2 - root.menus-end-w - 8px * root.k) * 2,
+        (root.width - root.caption-reserve-w
+            - (root.speed != 1.0 ? root.speed-zone-w : 0px)
+            - root.width / 2 - 8px * root.k) * 2));
     // Glisser de la ligne unique : appui mémorisé,
     // seuil 5 pt (window_chrome::DRAG_THRESHOLD) ;
     // en dessous le clic garde son sens existant
@@ -7133,7 +7142,7 @@ export component App inherits Window {
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             text: root.pos-label;
             font-size: root.music-mode ? 9px * root.k : 11px * root.k;
-            font-family: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
+            font-family: "Segoe UI Variable";
             color: Palette.text-secondary;
             vertical-alignment: center;
             horizontal-alignment: right;
@@ -7316,7 +7325,7 @@ export component App inherits Window {
                 height: parent.height;
                 text: root.dur-label;
                 font-size: root.music-mode ? 9px * root.k : 11px * root.k;
-                font-family: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
+                font-family: "Segoe UI Variable";
                 color: dur-touch.has-hover ? Palette.text : Palette.text-secondary;
                 vertical-alignment: center;
             }
@@ -7483,7 +7492,7 @@ export component App inherits Window {
                 height: parent.height;
                 text: root.volume + " %";
                 font-size: 12px * root.k;
-                font-family: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
+                font-family: "Segoe UI Variable";
                 color: Palette.text;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -7686,7 +7695,7 @@ export component App inherits Window {
                 text: root.seek-hover-time;
                 font-size: 13px * root.k;
                 font-weight: 700;
-                font-family: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
+                font-family: "Segoe UI Variable";
                 color: Palette.text;
                 horizontal-alignment: center;
             }
@@ -8378,7 +8387,7 @@ export component App inherits Window {
                 }
             }
         }
-        // Panda + titre du média dans la ligne unique :
+        // Titre du média centré dans la ligne unique :
         // dessiné ici, dans la barre opaque, jamais
         // recouvert par elle (défaut écran 22 déc. :
         // titre absent en lecture). Clic = menu chemin
@@ -8387,35 +8396,28 @@ export component App inherits Window {
         Rectangle {
             accessible-role: none;
             visible: root.title-in-bar;
-            x: root.menus-end-w + 4px * root.k;
+            x: (parent.width - root.title-center-w) / 2;
             y: (parent.height - 32px * root.k) / 2;
-            width: max(0px, parent.width - root.menus-end-w
-                - root.caption-reserve-w - 8px * root.k
-                - (root.speed != 1.0
-                    ? root.speed-zone-w : 0px));
+            width: root.title-center-w;
             height: 32px * root.k;
             border-radius: 6px * root.k;
             background: bar-title-touch.has-hover
                 ? Palette.veil-08 : transparent;
             animate background { duration: root.controls-dur; easing: ease-in-out; }
-            Image {
-                accessible-role: none;
-                source: @image-url("../../rust/assets/panda_transparent.png");
-                x: 4px * root.k;
-                y: (parent.height - 16px * root.k) / 2;
-                width: 16px * root.k; height: 16px * root.k;
-                image-fit: contain;
-            }
+            // Titre centre facon IINA, sans panda ni
+            // duree collee (test ecran 23 dec. 2026 :
+            // panda + titre apres Aide juges pas beaux).
             Text {
                 accessible-role: text;
                 accessible-label: root.media-title;
-                x: 28px * root.k;
-                width: max(0px, parent.width - 32px * root.k);
+                x: 8px * root.k;
+                width: max(0px, parent.width - 16px * root.k);
                 height: parent.height;
                 text: root.media-title;
                 font-size: 13px * root.k;
-                font-weight: 700;
+                font-weight: 600;
                 color: Palette.text;
+                horizontal-alignment: center;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -9536,7 +9538,7 @@ component HistoryPillButton inherits Rectangle {
 // fenêtre ne fait qu'afficher et renvoyer les gestes,
 // fermeture = masquage, jamais quitter Pandia.
 export component HistoryWindow inherits Window {
-    default-font-family: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
+    default-font-family: "Segoe UI Variable";
     title: root.lang-en ? "Playback History" : "Historique de lecture";
     preferred-width: 800px;
     preferred-height: 600px;
@@ -10572,7 +10574,7 @@ export component HistoryWindow inherits Window {
 // Édition texte dans cette fenêtre, pas de saut vers la
 // fenêtre principale.
 export component SettingsWindow inherits Window {
-    default-font-family: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
+    default-font-family: "Segoe UI Variable";
     title: root.lang-en ? "Settings" : "Réglages";
     preferred-width: 600px;
     preferred-height: 480px;
@@ -11298,7 +11300,7 @@ export component SettingsWindow inherits Window {
 // ne fait qu'afficher et renvoyer les gestes.
 // Fermeture = masquage, jamais quitter Pandia.
 export component LogWindow inherits Window {
-    default-font-family: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
+    default-font-family: "Segoe UI Variable";
     title: root.lang-en ? "Log" : "Journal";
     preferred-width: 760px;
     preferred-height: 520px;
@@ -11612,7 +11614,7 @@ export component LogWindow inherits Window {
                                 x: 10px;
                                 width: parent.width - 16px;
                                 text: item.text;
-                                font-family: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
+                                font-family: "Segoe UI Variable";
                                 font-size: 12px;
                                 color: item.level == 0 ? Palette.log-error
                                     : item.level == 1 ? Palette.log-warning
@@ -11655,7 +11657,7 @@ export component LogWindow inherits Window {
 // Non modale : fermer la masque sans quitter Pandia,
 // le film et la fenêtre principale restent libres.
 export component InspectorWindow inherits Window {
-    default-font-family: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
+    default-font-family: "Segoe UI Variable";
     title: root.lang-en ? "Inspector" : "Inspecteur";
     preferred-width: 560px;
     preferred-height: 640px;
@@ -11956,7 +11958,7 @@ export component InspectorWindow inherits Window {
 // publié par Rust depuis about.rs dans la langue courante,
 // fermeture = masquage sans quitter Pandia.
 export component AboutWindow inherits Window {
-    default-font-family: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, DejaVu Sans, sans-serif";
+    default-font-family: "Segoe UI Variable";
     title: root.section == 1
         ? (root.lang-en ? "What's New in Pandia" : "Points forts de Pandia")
         : (root.lang-en ? "About Pandia" : "À propos de Pandia");

@@ -817,9 +817,27 @@ pub fn home_media_label(path: &str, title: Option<&str>) -> Option<String> {
         let resolution = low.len() >= 4
             && low.ends_with('p')
             && low[..low.len() - 1].chars().all(|c| c.is_ascii_digit());
+        // Durée collée au nom (« 1h48min », « 108min »,
+        // « 2h05 ») : queue technique, jamais dans le
+        // titre (capture Redouane 23 déc. 2026, barre
+        // haute « Clayface 2026 1h48min » façon pas
+        // IINA). Forme stricte chiffres + h/min pour ne
+        // jamais couper un vrai mot du titre.
+        let duration_token = {
+            let core = low.strip_suffix("min").unwrap_or(&low);
+            match core.split_once('h') {
+                Some((h, rest)) => !h.is_empty()
+                    && h.chars().all(|c| c.is_ascii_digit())
+                    && (rest.is_empty()
+                        || rest.chars().all(|c| c.is_ascii_digit())),
+                None => low.ends_with("min")
+                    && core.len() >= 2
+                    && core.chars().all(|c| c.is_ascii_digit()),
+            }
+        };
         let head = low.split('-').next().unwrap_or(&low);
         if !kept.is_empty()
-            && (resolution || MARKERS.contains(&low.as_str()) || MARKERS.contains(&head))
+            && (resolution || duration_token || MARKERS.contains(&low.as_str()) || MARKERS.contains(&head))
         {
             break;
         }
@@ -3080,6 +3098,24 @@ mod tests {
         assert_eq!(
             home_media_label("/x/film.mkv", Some("Multi le film")).as_deref(),
             Some("Multi le film")
+        );
+        // Durée collée au nom : coupée comme la queue
+        // technique, titre propre seul.
+        assert_eq!(
+            home_media_label(
+                r"D:\Films\Clayface.2026.1h48min.MULTi.1080p.WEBRip.mkv",
+                None,
+            ).as_deref(),
+            Some("Clayface 2026")
+        );
+        assert_eq!(
+            home_media_label("/x/Mon Film 108min 1080p.mkv", None).as_deref(),
+            Some("Mon Film")
+        );
+        // Vrai mot ressemblant : jamais coupé.
+        assert_eq!(
+            home_media_label("/x/Min le film.mkv", None).as_deref(),
+            Some("Min le film")
         );
         assert_eq!(
             home_media_label("/x/Gerudo Valley - The Legend of Zelda Ocarina Of Time.mp3", None)

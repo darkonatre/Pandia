@@ -480,6 +480,69 @@ pub fn decide_action_state(
     }
 }
 
+/// Phase visible de la fenêtre d'installation. Le pied de
+/// fenêtre est une fonction pure de cette phase : « Lancer
+/// Pandia » n'existe à l'écran qu'après une installation,
+/// mise à jour ou réinstallation réussie et vérifiée, jamais
+/// avant, pendant, après un échec ou après une désinstallation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupFooterPhase {
+    Ready,
+    Running,
+    Failed,
+    Succeeded,
+}
+
+/// Boutons visibles dans le pied de fenêtre pour une phase.
+/// Avant le succès : Annuler/Fermer + action principale.
+/// Après un succès d'installation : Fermer + Lancer Pandia,
+/// l'action principale occupant le même emplacement de droite.
+/// Après un succès de désinstallation : Fermer seul, à droite.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetupFooter {
+    pub launch_visible: bool,
+    pub action_visible: bool,
+    pub cancel_visible: bool,
+    /// Emplacement (x, largeur) à 96 dpi du bouton
+    /// Annuler/Fermer : secondaire à gauche, sauf quand il est
+    /// seul après une désinstallation, alors principal à droite.
+    pub cancel_geometry: (i32, i32),
+    /// Emplacement (x, largeur) à 96 dpi du bouton principal
+    /// de droite (Installer/Mettre à jour/Réinstaller, puis
+    /// Lancer Pandia après le succès) : jamais de trou ni de
+    /// saut visuel entre les phases.
+    pub primary_geometry: (i32, i32),
+}
+
+pub fn setup_footer(phase: SetupFooterPhase, uninstall: bool) -> SetupFooter {
+    let primary_geometry = (364, 220);
+    match phase {
+        SetupFooterPhase::Succeeded if uninstall => SetupFooter {
+            launch_visible: false,
+            action_visible: false,
+            cancel_visible: true,
+            cancel_geometry: primary_geometry,
+            primary_geometry,
+        },
+        SetupFooterPhase::Succeeded => SetupFooter {
+            launch_visible: true,
+            action_visible: false,
+            cancel_visible: true,
+            cancel_geometry: (224, 128),
+            primary_geometry,
+        },
+        SetupFooterPhase::Ready
+        | SetupFooterPhase::Running
+        | SetupFooterPhase::Failed => SetupFooter {
+            launch_visible: false,
+            action_visible: true,
+            cancel_visible: true,
+            cancel_geometry: (224, 128),
+            primary_geometry,
+        },
+    }
+}
+
 /// Choix explicites de l'utilisateur. Défauts façon IINA :
 /// menu Démarrer oui, Bureau non, associations non (jamais
 /// forcées, opt-in seulement).
@@ -1181,6 +1244,63 @@ mod tests {
         let main = include_str!("main.rs");
         assert!(main.contains("wide(\"Segoe UI Variable\")"));
         assert!(!main.contains("wide(\"Segoe UI\")"));
+    }
+
+    #[test]
+    fn pied_fenetre_lancer_seulement_apres_succes() {
+        // Bug vu à l'écran le 23 décembre 2026 : « Lancer
+        // Pandia » visible, même désactivé, avant
+        // l'installation. Il n'apparaît qu'après un succès
+        // d'installation/mise à jour/réinstallation vérifié.
+        for phase in [
+            SetupFooterPhase::Ready,
+            SetupFooterPhase::Running,
+            SetupFooterPhase::Failed,
+        ] {
+            for uninstall in [false, true] {
+                let footer = setup_footer(phase, uninstall);
+                assert!(!footer.launch_visible, "{phase:?} uninstall={uninstall}");
+                assert!(footer.action_visible);
+                assert!(footer.cancel_visible);
+                // Annuler + action : voisins, bord droit commun.
+                assert_eq!(footer.cancel_geometry, (224, 128));
+                assert_eq!(footer.primary_geometry, (364, 220));
+                assert_eq!(
+                    footer.cancel_geometry.0 + footer.cancel_geometry.1 + 12,
+                    footer.primary_geometry.0
+                );
+                assert_eq!(
+                    footer.primary_geometry.0 + footer.primary_geometry.1,
+                    584
+                );
+            }
+        }
+        // Succès d'installation : Fermer + Lancer, Installer
+        // masqué, principal toujours à droite au même endroit.
+        let footer = setup_footer(SetupFooterPhase::Succeeded, false);
+        assert!(footer.launch_visible);
+        assert!(!footer.action_visible);
+        assert!(footer.cancel_visible);
+        assert_eq!(footer.cancel_geometry, (224, 128));
+        assert_eq!(footer.primary_geometry, (364, 220));
+        // Succès de désinstallation : ni Lancer ni action,
+        // Fermer seul en principal à droite, sans trou.
+        let footer = setup_footer(SetupFooterPhase::Succeeded, true);
+        assert!(!footer.launch_visible);
+        assert!(!footer.action_visible);
+        assert!(footer.cancel_visible);
+        assert_eq!(footer.cancel_geometry, (364, 220));
+        // La fenêtre masque réellement le bouton avant le
+        // succès et garde une entrée Entrée par état.
+        let main = include_str!("main.rs");
+        for attendu in [
+            "ShowWindow(launch, SW_HIDE)",
+            "fn apply_footer",
+            "setup_footer(phase, uninstall)",
+            "(SetupFooterPhase::Succeeded, false) =>",
+        ] {
+            assert!(main.contains(attendu), "setup/src/main.rs sans {attendu}");
+        }
     }
 
     #[test]

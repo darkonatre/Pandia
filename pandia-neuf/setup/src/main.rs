@@ -34,7 +34,8 @@ use pandia_setup::{decode_payload, parse_args, versions_exactly_equal, Args, Mod
 use pandia_setup::{
     cleanup_staging, decide_action_state, extract_staging, normalize_install_dir,
     parse_manifest_version, same_install_dir, script_plan, sha256, validate_choices,
-    Choices, ManifestState, Payload, SetupAction, SETUP_ICON_NAME,
+    setup_footer, Choices, ManifestState, Payload, SetupAction, SetupFooterPhase,
+    SETUP_ICON_NAME,
 };
 use std::io::Write;
 use std::path::PathBuf;
@@ -1072,6 +1073,7 @@ mod gui {
     const BS_OWNERDRAW: u32 = 0x0000_000B;
     const ES_AUTOHSCROLL: u32 = 0x0080;
     const WS_BORDER: u32 = 0x0080_0000;
+    const SW_HIDE: i32 = 0;
     const SW_SHOW: i32 = 5;
     const IMAGE_ICON: u32 = 1;
     const LR_LOADFROMFILE: u32 = 0x0000_0010;
@@ -1131,7 +1133,7 @@ mod gui {
         (ID_STARTMENU, 52, 378, 516, 28, 1),
         (ID_PURGE, 52, 310, 516, 28, 1),
         (ID_STATUS, 36, 428, 548, 40, 2),
-        (ID_LAUNCH, 36, 500, 176, 42, 1),
+        (ID_LAUNCH, 364, 500, 220, 42, 1),
         (ID_CANCEL, 224, 500, 128, 42, 1),
         (ID_ACTION, 364, 500, 220, 42, 1),
     ];
@@ -1741,9 +1743,15 @@ mod gui {
                 return EXIT_SCRIPT;
             }
             resize_to_dpi(hwnd, dpi);
+            apply_footer(hwnd);
             ShowWindow(hwnd, SW_SHOW);
             UpdateWindow(hwnd);
-            set_focus(hwnd, ID_ACTION);
+            // Désinstallation : focus sûr sur Annuler, Entrée
+            // ne détruit rien par réflexe.
+            set_focus(
+                hwnd,
+                if args.uninstall { ID_CANCEL } else { ID_ACTION },
+            );
             let mut msg = Msg {
                 hwnd: std::ptr::null_mut(),
                 message: 0,
@@ -1835,17 +1843,75 @@ mod gui {
         layout_controls(hwnd, dpi);
     }
 
+    fn footer_phase() -> (SetupFooterPhase, bool) {
+        let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.as_ref() {
+            Some(state) if state.running => {
+                (SetupFooterPhase::Running, state.args.uninstall)
+            }
+            Some(state) => match &state.result {
+                Some(Ok(())) => {
+                    (SetupFooterPhase::Succeeded, state.args.uninstall)
+                }
+                Some(Err(_)) => {
+                    (SetupFooterPhase::Failed, state.args.uninstall)
+                }
+                None => (SetupFooterPhase::Ready, state.args.uninstall),
+            },
+            None => (SetupFooterPhase::Ready, false),
+        }
+    }
+
+    /// Applique le contrat du pied de fenêtre : « Lancer
+    /// Pandia » masqué avant, pendant et après un échec ou
+    /// une désinstallation, visible seulement après un succès
+    /// d'installation vérifié. Un contrôle masqué sort du
+    /// parcours Tab et de l'arbre d'accessibilité Windows ;
+    /// le focus est ensuite posé explicitement par l'appelant
+    /// sur un bouton visible, jamais laissé sur un masqué.
+    unsafe fn apply_footer(hwnd: Hwnd) {
+        let (phase, uninstall) = footer_phase();
+        let footer = setup_footer(phase, uninstall);
+        for (id, visible) in [
+            (ID_LAUNCH, footer.launch_visible),
+            (ID_ACTION, footer.action_visible),
+            (ID_CANCEL, footer.cancel_visible),
+        ] {
+            let control = GetDlgItem(hwnd, id as i32);
+            if !control.is_null() {
+                ShowWindow(control, if visible { SW_SHOW } else { SW_HIDE });
+            }
+        }
+        let dpi = {
+            let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+            guard.as_ref().map(|state| state.dpi).unwrap_or(96)
+        };
+        layout_controls(hwnd, dpi);
+        InvalidateRect(hwnd, std::ptr::null(), 1);
+    }
+
     unsafe fn layout_controls(hwnd: Hwnd, dpi: u32) {
         let fonts = {
             let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
             guard.as_ref().map(|state| state.fonts)
         };
         let offset = content_offset();
+        let (phase, uninstall) = footer_phase();
+        let footer = setup_footer(phase, uninstall);
         for (id, x, y, w, h, font_kind) in LAYOUT {
             let y = if matches!(*id, ID_STATUS | ID_LAUNCH | ID_CANCEL | ID_ACTION) {
                 y + offset
             } else {
                 *y
+            };
+            // Pied de fenêtre sans trou ni saut : le principal
+            // de droite garde son emplacement dans toutes les
+            // phases, Annuler/Fermer le sien, sauf Fermer seul
+            // après désinstallation qui prend la place droite.
+            let (x, w) = match *id {
+                ID_CANCEL => footer.cancel_geometry,
+                ID_ACTION | ID_LAUNCH => footer.primary_geometry,
+                _ => (*x, *w),
             };
             let control = GetDlgItem(hwnd, *id as i32);
             if control.is_null() {
@@ -1853,9 +1919,9 @@ mod gui {
             }
             MoveWindow(
                 control,
-                scale(*x, dpi),
+                scale(x, dpi),
                 scale(y, dpi),
-                scale(*w, dpi),
+                scale(w, dpi),
                 scale(*h, dpi),
                 1,
             );
@@ -2086,6 +2152,9 @@ mod gui {
         );
         essential.push(launch);
         if !launch.is_null() {
+            // Jamais visible avant un succès vérifié : masqué
+            // dès la création, avant l'affichage de la fenêtre.
+            ShowWindow(launch, SW_HIDE);
             EnableWindow(launch, 0);
         }
         set_checkbox_label(hwnd, ID_ASSOC, args.choices.associations);
@@ -2280,9 +2349,14 @@ mod gui {
             )
         };
         unsafe {
+            apply_footer(hwnd);
             for id in [ID_DIR_EDIT, ID_BROWSE, ID_ASSOC, ID_DESKTOP, ID_STARTMENU, ID_PURGE, ID_ACTION, ID_CANCEL, ID_LAUNCH] {
                 set_enabled(hwnd, id, false);
             }
+            // Aucun bouton actif pendant l'opération : le
+            // focus atterrit sur la fenêtre, jamais sur un
+            // contrôle désactivé ou masqué.
+            SetFocus(hwnd);
             set_text(
                 hwnd,
                 ID_STATUS,
@@ -2566,6 +2640,12 @@ mod gui {
     }
 
     unsafe fn launch_pandia(hwnd: Hwnd) {
+        // Garde d'état en plus du masquage : aucun chemin,
+        // clavier, accessibilité ou message programmé, ne
+        // lance Pandia hors succès d'installation vérifié.
+        if footer_phase() != (SetupFooterPhase::Succeeded, false) {
+            return;
+        }
         let install = STATE
             .lock()
             .unwrap()
@@ -2862,7 +2942,9 @@ mod gui {
                 0x0000 | 0x0004 | 0x0020 | 0x8000,
             );
         } else {
-            let primary = matches!(id, ID_ACTION | ID_LAUNCH);
+            let primary = matches!(id, ID_ACTION | ID_LAUNCH)
+                || (id == ID_CANCEL
+                    && footer_phase() == (SetupFooterPhase::Succeeded, true));
             let fill = if hc {
                 GetSysColor(COLOR_BTNFACE)
             } else if disabled {
@@ -3161,13 +3243,27 @@ mod gui {
             WM_COMMAND => {
                 let id = w_param & 0xFFFF;
                 match id {
-                    // Entrée via IsDialogMessage.
-                    IDOK => {
-                        let action = GetDlgItem(hwnd, ID_ACTION as i32);
-                        if !action.is_null() && IsWindowEnabled(action) != 0 {
-                            start_work(hwnd);
+                    // Entrée via IsDialogMessage, par état :
+                    // action principale avant le succès, Lancer
+                    // après un succès d'installation, Fermer
+                    // après une désinstallation. Jamais les deux.
+                    IDOK => match footer_phase() {
+                        (SetupFooterPhase::Succeeded, false) => {
+                            launch_pandia(hwnd)
                         }
-                    }
+                        (SetupFooterPhase::Succeeded, true) => {
+                            cancel_or_close(hwnd)
+                        }
+                        (SetupFooterPhase::Ready | SetupFooterPhase::Failed, _) => {
+                            let action = GetDlgItem(hwnd, ID_ACTION as i32);
+                            if !action.is_null()
+                                && IsWindowEnabled(action) != 0
+                            {
+                                start_work(hwnd);
+                            }
+                        }
+                        (SetupFooterPhase::Running, _) => {}
+                    },
                     // Échap via IsDialogMessage, ou Annuler/Fermer.
                     IDCANCEL | ID_CANCEL => cancel_or_close(hwnd),
                     ID_ACTION => start_work(hwnd),
@@ -3281,6 +3377,9 @@ mod gui {
                 };
                 set_text(hwnd, ID_STATUS, &message);
                 set_text(hwnd, ID_CANCEL, "Fermer");
+                // Visibilité d'abord, focus ensuite : le focus
+                // ne reste jamais sur un bouton qui disparaît.
+                apply_footer(hwnd);
                 set_enabled(hwnd, ID_CANCEL, true);
                 if ok {
                     for id in [
@@ -3304,6 +3403,7 @@ mod gui {
                             .map(|state| state.install_locked)
                             .unwrap_or(true)
                     };
+                    set_enabled(hwnd, ID_LAUNCH, false);
                     for id in [ID_ASSOC, ID_DESKTOP, ID_STARTMENU, ID_PURGE, ID_ACTION] {
                         set_enabled(hwnd, id, true);
                     }

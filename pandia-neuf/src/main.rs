@@ -459,233 +459,12 @@ thread_local! {
         const { RefCell::new(pandia_neuf::history::HomeSelection::new_const()) };
 }
 
-thread_local! {
-    /// Affiches de l'accueil (posters.rs) : chemin du
-    /// média -> affiche trouvée ou rien, lignes de base
-    /// pour republier à l'arrivée d'une affiche sans
-    /// relire l'historique, un seul fil de recherche.
-    static POSTER_STATE: RefCell<PosterState> = RefCell::new(PosterState {
-        found: std::collections::HashMap::new(),
-        rows: Vec::new(),
-        fetching: false,
-        cancel: std::sync::Arc::new(
-            std::sync::atomic::AtomicBool::new(false),
-        ),
-    });
-}
-
-struct PosterState {
-    found: std::collections::HashMap<
-        String,
-        Option<pandia_neuf::posters::HomeArtwork>,
-    >,
-    // (chemin, titre, détail, nature, sélectionné,
-    // progression, indice réel d'historique, position,
-    // durée)
-    rows: Vec<(String, String, String, i32, bool, f32, usize, f64, f64)>,
-    fetching: bool,
-    /// Annulation de la série en cours : posée dès
-    /// qu'un média joue (aucun second décodage pendant
-    /// la lecture), jeton neuf à chaque série lancée
-    /// depuis l'accueil.
-    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-}
-
-thread_local! {
-    /// Recherche et filtre nature de l'accueil maquette
-    /// (23 déc. 2026) : requête, filtre (0 tous,
-    /// 1 vidéos, 2 audio) et indices réels visibles,
-    /// pour que le clavier ne vise que les cartes
-    /// affichées. Thread interface seulement.
-    static HOME_FILTER: RefCell<(String, i32, Vec<usize>)> =
-        const { RefCell::new((String::new(), 0, Vec::new())) };
-}
-
-/// Republie lignes et grande carte avec les affiches
-/// connues ; lance la recherche des manquantes hors
-/// fil d'interface, une affiche à la fois, chacune
-/// republiée dès son arrivée.
-fn publish_recents(app: &App) {
-    // Lecture en cours : annuler la série d'affiches,
-    // le second moteur ne décode jamais en parallèle
-    // du film. Le retour à l'accueil relancera.
-    if app.get_has_media() {
-        POSTER_STATE.with(|state| {
-            state
-                .borrow()
-                .cancel
-                .store(true, std::sync::atomic::Ordering::Release);
-        });
-    }
-    let (rows, hero_poster, missing, cancel) = POSTER_STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        let mut missing = Vec::new();
-        let rows: Vec<HomeRecent> = state
-            .rows
-            .iter()
-            .map(|(path, title, detail, kind, selected, progress, real, position, duration)| {
-                let artwork = match state.found.get(path) {
-                    Some(Some(found)) => slint::Image::load_from_path(&found.path)
-                        .ok()
-                        .map(|image| (image, found.frame)),
-                    Some(None) => None,
-                    None => {
-                        missing.push((
-                            path.clone(),
-                            title.clone(),
-                            *kind,
-                            *position,
-                            *duration,
-                        ));
-                        None
-                    }
-                };
-                let (poster, frame) = match artwork {
-                    Some((image, frame)) => (Some(image), frame),
-                    None => (None, false),
-                };
-                HomeRecent {
-                    title: title.clone().into(),
-                    detail: detail.clone().into(),
-                    kind: *kind,
-                    selected: *selected,
-                    progress: *progress,
-                    has_poster: poster.is_some(),
-                    poster: poster.unwrap_or_default(),
-                    frame,
-                    percent_label: if *progress >= 0.0 {
-                        format!("{} %", (*progress * 100.0).round() as i32).into()
-                    } else {
-                        "".into()
-                    },
-                    duration_label: if duration.is_finite() && *duration > 0.0 {
-                        pandia_neuf::fmt_time(*duration).into()
-                    } else {
-                        "".into()
-                    },
-                    accessible_label: {
-                        let mut label = if detail.is_empty() {
-                            title.clone()
-                        } else {
-                            format!("{title}, {detail}")
-                        };
-                        if duration.is_finite() && *duration > 0.0 {
-                            let duration_label =
-                                pandia_neuf::fmt_time(*duration);
-                            if !detail
-                                .split(" \u{b7} ")
-                                .any(|segment| segment == duration_label)
-                            {
-                                label.push_str(", ");
-                                label.push_str(&duration_label);
-                            }
-                        }
-                        label.into()
-                    },
-                    real_index: *real as i32,
-                }
-            })
-            .collect();
-        let hero_poster = state.rows.iter()
-            .find(|row| row.6 == 0)
-            .or_else(|| state.rows.first())
-            .and_then(|(path, ..)| {
-            state
-                .found
-                .get(path)
-                .cloned()
-                .flatten()
-                .and_then(|found| slint::Image::load_from_path(&found.path).ok())
-        });
-        // Série bornée : les 24 premières cartes
-        // manquantes, le reste au prochain passage à
-        // l'accueil. Jamais pendant la lecture.
-        let missing = if state.fetching
-            || missing.is_empty()
-            || app.get_has_media()
-        {
-            Vec::new()
-        } else {
-            state.fetching = true;
-            state.cancel = std::sync::Arc::new(
-                std::sync::atomic::AtomicBool::new(false),
-            );
-            missing.into_iter().take(24).collect()
-        };
-        let cancel = state.cancel.clone();
-        (rows, hero_poster, missing, cancel)
-    });
-    app.set_recent_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
-    app.set_hero_has_poster(hero_poster.is_some());
-    if let Some(image) = hero_poster {
-        app.set_hero_poster(image);
-    }
-    if missing.is_empty() {
-        return;
-    }
-    let weak = app.as_weak();
-    std::thread::spawn(move || {
-        // Un seul second libmpv pour toute la série de
-        // cartes, extractions sérialisées dans ce fil.
-        let mut extractor =
-            pandia_neuf::seek_thumbnails::FrameExtractor::new_cancellable(
-                cancel.clone(),
-            );
-        for (path, title, kind, position, duration) in missing {
-            if cancel.load(std::sync::atomic::Ordering::Acquire) {
-                break;
-            }
-            // Flux : aucune affiche cherchée (adresse
-            // jamais envoyée). Audio : locale/intégrée
-            // seulement. Vidéo : cascade complète,
-            // titre propre + année seulement, puis image
-            // extraite du film local en repli.
-            let found = if kind == 2 {
-                None
-            } else {
-                let query = pandia_neuf::posters::query_from_label(&title);
-                pandia_neuf::posters::fetch_home_artwork_with_extractor(
-                    query.as_ref(),
-                    &path,
-                    kind == 0,
-                    kind == 0,
-                    position,
-                    duration,
-                    &mut extractor,
-                )
-            };
-            let weak = weak.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                POSTER_STATE.with(|state| {
-                    state.borrow_mut().found.insert(path, found);
-                });
-                if let Some(app) = weak.upgrade() {
-                    publish_recents(&app);
-                }
-            });
-        }
-        let _ = slint::invoke_from_event_loop(move || {
-            POSTER_STATE.with(|state| {
-                state.borrow_mut().fetching = false;
-            });
-            if let Some(app) = weak.upgrade() {
-                publish_recents(&app);
-            }
-        });
-    });
-}
-
 fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
     // Instantané possédé, emprunt relâché AVANT les set_* :
     // aucun emprunt ne traverse un appel vers l'interface.
     let en = app.get_lang_en();
     let now = pandia_neuf::history::now_unix();
-    let (home_query, home_filter_code) = HOME_FILTER.with(|state| {
-        state.try_borrow()
-            .map(|state| (state.0.clone(), state.1))
-            .unwrap_or_default()
-    });
-    let (base_rows, resume, selected, hero, visible, total) = {
+    let (rows, resume, selected) = {
         let history = history.borrow();
         let selected = HOME_SELECTION.with(|sel| {
             sel.try_borrow().ok().and_then(|sel| sel.index(&history.recents))
@@ -703,55 +482,22 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
             .collect();
         let details =
             pandia_neuf::history::home_recent_details(&history.recents, &titles, now, en);
-        let visible = pandia_neuf::history::home_visible_indices(
-            &history.recents,
-            &titles,
-            &home_query,
-            pandia_neuf::history::HomeFilter::from_code(home_filter_code),
-        );
-        let total = history.recents.len();
-        let base_rows: Vec<(
-            String, String, String, i32, bool, f32, usize, f64, f64,
-        )> =
-            visible
-                .iter()
-                .map(|&i| {
-                    let r = &history.recents[i];
-                    (
-                        r.path.clone(),
-                        titles[i].clone(),
-                        details[i].clone(),
-                        pandia_neuf::history::HomeRecentKind::of(r).code(),
-                        selected == Some(i),
-                        if r.resume_at().is_some() {
-                            r.progress()
-                        } else {
-                            -1.0
-                        },
-                        i,
-                        r.position_s,
-                        r.duration_s,
-                    )
-                })
-                .collect();
-        let hero = history.recents.first().map(|r| {
-            let detail = match r.resume_at() {
-                Some(at) => {
-                    let pct = (r.progress() * 100.0).round() as i32;
-                    if en {
-                        format!("Resume at {} \u{2022} {pct}% completed",
-                            pandia_neuf::fmt_time(at))
-                    } else {
-                        format!("Reprendre \u{e0} {} \u{2022} {pct} % compl\u{e9}t\u{e9}",
-                            pandia_neuf::fmt_time(at))
-                    }
-                }
-                None => details.first().cloned().unwrap_or_default(),
-            };
-            (titles.first().cloned().unwrap_or_default(), detail,
-             if r.resume_at().is_some() { r.progress() } else { -1.0 },
-             pandia_neuf::history::HomeRecentKind::of(r).code())
-        }).unwrap_or_default();
+        let rows: Vec<HomeRecent> = history
+            .recents
+            .iter()
+            .enumerate()
+            .map(|(i, r)| HomeRecent {
+                title: titles[i].clone().into(),
+                detail: details[i].clone().into(),
+                kind: pandia_neuf::history::HomeRecentKind::of(r).code(),
+                selected: selected == Some(i),
+                progress: if r.resume_at().is_some() {
+                    r.progress()
+                } else {
+                    -1.0
+                },
+            })
+            .collect();
         let resume = history.recents.first()
             .and_then(|r| r.resume_at().map(|at| {
                 let clean = pandia_neuf::menus::home_media_label(&r.path, Some(&r.title))
@@ -763,38 +509,11 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
                 }
             }))
             .unwrap_or_default();
-        (base_rows, resume, selected, hero, visible, total)
+        (rows, resume, selected)
     };
-    HOME_FILTER.with(|state| {
-        if let Ok(mut state) = state.try_borrow_mut() {
-            state.2 = visible.clone();
-        }
-    });
-    POSTER_STATE.with(|state| {
-        state.borrow_mut().rows = base_rows;
-    });
-    publish_recents(app);
-    // Sélection publiée en indice affiché : le
-    // défilement Slint suit la carte visible, jamais
-    // une carte cachée par la recherche ou le filtre.
-    let display_selected = selected
-        .and_then(|real| visible.iter().position(|&i| i == real));
-    app.set_recent_selected(
-        display_selected.map(|i| i as i32).unwrap_or(-1));
-    app.set_home_has_recents(total > 0);
-    let active = home_filter_code != 0
-        || !home_query.trim().is_empty();
-    let labels = pandia_neuf::history::home_results_labels(
-        visible.len(), total, active, en);
-    app.set_home_results(
-        labels.as_ref().map(|l| l.0.clone()).unwrap_or_default().into());
-    app.set_home_results_accessible(
-        labels.map(|l| l.1).unwrap_or_default().into());
+    app.set_recent_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+    app.set_recent_selected(selected.map(|i| i as i32).unwrap_or(-1));
     app.set_resume_label(resume.into());
-    app.set_hero_title(hero.0.into());
-    app.set_hero_detail(hero.1.into());
-    app.set_hero_progress(hero.2);
-    app.set_hero_kind(hero.3);
 }
 
 /// Retire une entrée d'historique par indice réel :
@@ -12173,62 +11892,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
-        // Recherche accueil maquette : frappe = filtre
-        // immédiat des cartes, aucun raccourci lecteur
-        // (le champ consomme la frappe côté Slint).
-        let weak = app.as_weak();
-        let history = history.clone();
-        app.on_home_query_changed(move |query| {
-            HOME_FILTER.with(|state| {
-                if let Ok(mut state) = state.try_borrow_mut() {
-                    state.0 = query.chars().take(200).collect();
-                }
-            });
-            if let Some(app) = weak.upgrade() {
-                if !app.get_has_media() {
-                    refresh_recents(&app, &history);
-                }
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
-        let history = history.clone();
-        app.on_home_filter_changed(move |code| {
-            let code = pandia_neuf::history::HomeFilter::from_code(code).code();
-            HOME_FILTER.with(|state| {
-                if let Ok(mut state) = state.try_borrow_mut() {
-                    state.1 = code;
-                }
-            });
-            if let Some(app) = weak.upgrade() {
-                app.set_home_filter(code);
-                if !app.get_has_media() {
-                    refresh_recents(&app, &history);
-                }
-            }
-        });
-    }
-    {
-        // Entrée dans la recherche accueil : ouvre le
-        // premier résultat visible (indice réel), rien
-        // si la grille filtrée est vide.
-        let open_path = open_path.clone();
-        let history = history.clone();
-        app.on_home_search_submit(move || {
-            let first = HOME_FILTER.with(|state| {
-                state.try_borrow().ok()
-                    .and_then(|state| state.2.first().copied())
-            });
-            let path = first.and_then(|i| {
-                recent_path(&history.borrow(), Some(i))
-            });
-            if let Some(path) = path {
-                open_path(std::path::PathBuf::from(path));
-            }
-        });
-    }
-    {
         let open_path = open_path.clone();
         let history = history.clone();
         app.on_open_recent(move |i| {
@@ -16850,29 +16513,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             save_prefs(&prefs);
             refresh();
-        });
-    }
-    {
-        // Navigation accueil maquette : Bibliothèque et
-        // Récents/Voir tout ouvrent la vraie fenêtre
-        // historique, groupée par dossier ou par date
-        // par le même callback persisté que son bouton
-        // de bascule. Accueil seulement, code inconnu
-        // refusé, jamais un bouton décoratif.
-        let weak = app.as_weak();
-        let open_history_window = open_history_window.clone();
-        app.on_home_nav(move |code| {
-            let Some(folder) =
-                pandia_neuf::history::home_nav_grouping(code)
-            else {
-                return;
-            };
-            let Some(app) = weak.upgrade() else { return };
-            if app.get_has_media() || any_panel_open(&app) {
-                return;
-            }
-            open_history_window();
-            app.invoke_history_grouping(folder);
         });
     }
     {
@@ -22330,15 +21970,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && !app.get_text_edit_open()
             {
                 // Page = page visible réelle des
-                // récents : largeur défilante Slint et
-                // pas des cartes accueil, compact ou
-                // large selon la fenêtre réelle.
+                // récents : hauteur défilante Slint et
+                // hauteur de ligne accueil, même modèle.
                 let page = pandia_neuf::history::page_step(
                     app.get_recent_viewport_h(),
-                    pandia_neuf::layout::home_compact_layout(
-                        window_logical_w(&app),
-                    )
-                    .recent_pitch,
+                    pandia_neuf::history::HOME_RECENT_ROW_H,
                 );
                 let delta = match key.as_str() {
                     "Down" => Some(1),
@@ -22350,19 +21986,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(delta) = delta {
                     let moved = {
                         let history = history_home.borrow();
-                        // Cartes visibles seulement : la
-                        // sélection ne tombe jamais sur un
-                        // récent caché par recherche/filtre.
-                        let visible: Vec<_> = HOME_FILTER.with(|state| {
-                            state.try_borrow()
-                                .map(|state| state.2.clone())
-                                .unwrap_or_default()
-                        }).iter()
-                            .filter_map(|&i| history.recents.get(i).cloned())
-                            .collect();
                         HOME_SELECTION.with(|sel| {
                             sel.try_borrow_mut().is_ok_and(|mut sel| {
-                                sel.move_by(&visible, delta)
+                                sel.move_by(&history.recents, delta)
                             })
                         })
                     };
@@ -22373,15 +21999,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 if matches!(key.as_str(), "Home" | "End") {
                     let history = history_home.borrow();
-                    let visible = HOME_FILTER.with(|state| {
-                        state.try_borrow()
-                            .map(|state| state.2.clone())
-                            .unwrap_or_default()
-                    });
                     let index = if key.as_str() == "Home" {
-                        visible.first().copied()
+                        Some(0)
                     } else {
-                        visible.last().copied()
+                        history.recents.len().checked_sub(1)
                     };
                     if let Some(index) = index {
                         let moved = HOME_SELECTION.with(|sel| {
@@ -25020,7 +24641,7 @@ mod tests {
             "app.set_recent_selected",
             "app.on_remove_recent",
             "remove_history_entry_at(&app, &history, &history_path, index)",
-            "sel.move_by(&visible, delta)",
+            "sel.move_by(&history.recents, delta)",
             "app.invoke_remove_recent(index as i32)",
             "!app.get_has_media() && !any_panel_open(&app)",
             "app.on_recent_context_menu",
@@ -25028,13 +24649,6 @@ mod tests {
             "should_open_home_context(",
             "RowKind::Home",
             "show_path_in_explorer(&app, &path)",
-            "app.on_home_query_changed",
-            "app.on_home_filter_changed",
-            "app.on_home_search_submit",
-            "history::home_visible_indices",
-            "app.on_home_nav",
-            "history::home_nav_grouping",
-            "app.invoke_history_grouping(folder)",
         ] {
             assert!(main.contains(requis), "main.rs : {requis}");
         }
@@ -25043,25 +24657,19 @@ mod tests {
             "callback remove-recent(int);",
             "accessible-item-selected: row.selected;",
             "changed recent-selected => {",
-            "root.remove-recent(row.real-index);",
+            "root.remove-recent(i);",
             "callback recent-context-menu(int, float, float);",
             "callback show-recent(int);",
-            "root.recent-context-menu(row.real-index,",
-            "root.show-recent(row.real-index);",
-            "callback home-query-changed(string);",
-            "callback home-filter-changed(int);",
-            "root.home-search-submit();",
-            "callback home-nav(int);",
-            "root.home-nav(1);",
-            "root.home-nav(2);",
+            "root.recent-context-menu(i,",
+            "root.show-recent(i);",
         ] {
             assert!(ui.contains(requis), "app.slint : {requis}");
         }
         // Le ✕ est déclaré après la zone de ligne :
         // au-dessus, son clic ne traverse pas vers
         // l'ouverture du film.
-        let row = ui.find("root.open-recent(row.real-index)").unwrap();
-        let remove = ui.find("root.remove-recent(row.real-index)").unwrap();
+        let row = ui.find("root.open-recent(i)").unwrap();
+        let remove = ui.find("root.remove-recent(i)").unwrap();
         assert!(row < remove);
         assert!(!ui.contains("recent-titles"));
     }

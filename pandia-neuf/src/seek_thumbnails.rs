@@ -25,7 +25,7 @@
 //! miniature.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -54,7 +54,7 @@ pub const HEIGHT_MAX_PT: f32 = 240.0;
 /// Largeur de rendu maximale en pixels physiques.
 pub const RENDER_WIDTH_MAX_PX: u32 = 480;
 /// Cache : nombre d'images et octets totaux maximaux.
-pub const CACHE_MAX_ENTRIES: usize = 96;
+pub const CACHE_MAX_ENTRIES: usize = 64;
 pub const CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
 /// Échecs consécutifs par source avant abandon pour
 /// cette source (réarmé au changement de média).
@@ -120,17 +120,16 @@ pub fn is_remote_source(source: &str) -> bool {
 /// Pas de quantification du survol, en secondes : la
 /// miniature vise le centre du pas, le cache réutilise
 /// la même image pendant tout le pas. Suivi en direct
-/// demandé par Redouane le 22 déc. 2026, resserré
-/// encore le 23 déc. (0,5 s jusqu'à 1 h, 1 s au-delà)
-/// pour que
+/// demandé par Redouane le 22 déc. 2026 : pas resserré
+/// (1 s jusqu'à 1 h, 2 s au-delà, jamais 5 s) pour que
 /// l'image change au fil du déplacement de la souris,
 /// le cache LRU borné et la dernière demande gagnante
 /// gardant le coût maîtrisé.
 pub fn bucket_step_s(duration_s: f64) -> f64 {
     if !duration_s.is_finite() || duration_s <= 3600.0 {
-        0.5
-    } else {
         1.0
+    } else {
+        2.0
     }
 }
 
@@ -448,12 +447,8 @@ pub struct ThumbRequest {
 /// Ordre des voisins selon le sens du scrub : le pas
 /// vers lequel la souris avance d'abord. Sens inconnu
 /// (premier survol, saut) : avant puis arrière.
-pub fn prefetch_order(direction: i64) -> [i64; 8] {
-    if direction < 0 {
-        [-1, -2, -3, -4, 1, 2, 3, 4]
-    } else {
-        [1, 2, 3, 4, -1, -2, -3, -4]
-    }
+pub fn prefetch_order(direction: i64) -> [i64; 4] {
+    if direction < 0 { [-1, -2, 1, 2] } else { [1, 2, -1, -2] }
 }
 
 /// Sens du scrub déduit de deux demandes successives :
@@ -559,115 +554,6 @@ impl ThumbWorker {
     }
 }
 
-/// Extracteur d'images fixes réutilisable pour une
-/// série de cartes récents : un seul second libmpv
-/// muet, sérialisé par l'appelant, fermé à la chute.
-/// Jamais de source distante, jamais le moteur
-/// principal. Hors fil d'interface seulement.
-#[derive(Default)]
-pub struct FrameExtractor {
-    engine: Option<crate::mpv::Mpv>,
-    loaded_source: String,
-    last_rendered: Option<(String, f64)>,
-    applied_transform: String,
-    /// Annulation coopérative (accueil quitté, lecture
-    /// démarrée) : vérifiée avant l'extraction et dans
-    /// les attentes du rendu, jamais de second décodage
-    /// qui continue pendant que le film joue.
-    cancel: Option<Arc<AtomicBool>>,
-}
-
-impl FrameExtractor {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn new_cancellable(cancel: Arc<AtomicBool>) -> Self {
-        Self {
-            engine: None,
-            loaded_source: String::new(),
-            last_rendered: None,
-            applied_transform: String::new(),
-            cancel: Some(cancel),
-        }
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.cancel
-            .as_ref()
-            .is_some_and(|cancel| cancel.load(Ordering::Acquire))
-    }
-
-    pub fn extract(
-        &mut self,
-        source: &str,
-        seconds: f64,
-        duration_s: f64,
-        width_px: u32,
-    ) -> Option<ThumbImage> {
-        if source.trim().is_empty()
-            || is_remote_source(source)
-            || self.is_cancelled()
-        {
-            return None;
-        }
-        let seconds = if seconds.is_finite() {
-            seconds.max(0.0)
-        } else {
-            0.0
-        };
-        let duration_s = if duration_s.is_finite() && duration_s > seconds {
-            duration_s
-        } else {
-            seconds + 1.0
-        };
-        let request = ThumbRequest {
-            key: ThumbKey {
-                source: source.to_string(),
-                bucket: bucket_of(seconds, duration_s),
-                width_px: width_px.clamp(24, RENDER_WIDTH_MAX_PX),
-                transform: String::new(),
-            },
-            seconds,
-            duration_s,
-            generation: 1,
-            prefetch: false,
-        };
-        let latest = AtomicU64::new(1);
-        match generate(
-            &mut self.engine,
-            &mut self.loaded_source,
-            &mut self.last_rendered,
-            &mut self.applied_transform,
-            &request,
-            &latest,
-            self.cancel.as_deref(),
-        ) {
-            GenerateOutcome::Ready(image) => Some(image),
-            _ => None,
-        }
-    }
-}
-
-impl Drop for FrameExtractor {
-    fn drop(&mut self) {
-        if let Some(mut mpv) = self.engine.take() {
-            mpv.teardown_render_sw();
-            mpv.shutdown();
-        }
-    }
-}
-
-/// Extrait une seule image fixe d'une vidéo locale.
-pub fn extract_frame(
-    source: &str,
-    seconds: f64,
-    duration_s: f64,
-    width_px: u32,
-) -> Option<ThumbImage> {
-    FrameExtractor::new().extract(source, seconds, duration_s, width_px)
-}
-
 /// Options du second moteur : muet, sans fenêtre, sans
 /// sous-titres ni OSD, cache borné, décodage matériel
 /// comme le principal (repli logiciel automatique de
@@ -762,7 +648,7 @@ fn worker_loop(
         }
         let direction = scrub_direction(previous_key.as_ref(), &request.key);
         previous_key = Some(request.key.clone());
-        let result = generate(&mut engine, &mut loaded_source, &mut last_rendered, &mut applied_transform, &request, &latest, None);
+        let result = generate(&mut engine, &mut loaded_source, &mut last_rendered, &mut applied_transform, &request, &latest);
         match result {
             GenerateOutcome::Ready(image) => {
                 generated.record(image.key.clone());
@@ -823,7 +709,6 @@ fn worker_loop(
                         &mut applied_transform,
                         &neighbor,
                         &latest,
-                        None,
                     ) {
                         GenerateOutcome::Ready(image) => {
                             generated.record(image.key.clone());
@@ -874,13 +759,8 @@ enum GenerateOutcome {
     EngineDead,
 }
 
-fn superseded(
-    request: &ThumbRequest,
-    latest: &AtomicU64,
-    cancel: Option<&AtomicBool>,
-) -> bool {
+fn superseded(request: &ThumbRequest, latest: &AtomicU64) -> bool {
     request.generation != latest.load(Ordering::Acquire)
-        || cancel.is_some_and(|c| c.load(Ordering::Acquire))
 }
 
 /// Attend un des événements visés, par tranches courtes
@@ -897,11 +777,10 @@ fn wait_for(
     timeout: Duration,
     request: &ThumbRequest,
     latest: &AtomicU64,
-    cancel: Option<&AtomicBool>,
 ) -> WaitOutcome {
     let deadline = Instant::now() + timeout;
     loop {
-        if superseded(request, latest, cancel) {
+        if superseded(request, latest) {
             return WaitOutcome::Superseded;
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -939,7 +818,6 @@ fn generate(
     applied_transform: &mut String,
     request: &ThumbRequest,
     latest: &AtomicU64,
-    cancel: Option<&AtomicBool>,
 ) -> GenerateOutcome {
     if engine.is_none() {
         match crate::mpv::Mpv::new_with_overrides(WORKER_OPTIONS) {
@@ -966,7 +844,6 @@ fn generate(
             LOAD_TIMEOUT,
             request,
             latest,
-            cancel,
         ) {
             WaitOutcome::Reached => {
                 *loaded_source = request.key.source.clone();
@@ -981,7 +858,7 @@ fn generate(
             }
         }
     }
-    if superseded(request, latest, cancel) {
+    if superseded(request, latest) {
         return GenerateOutcome::Superseded;
     }
     // Transformation du moteur principal (aspect, crop,
@@ -1014,7 +891,7 @@ fn generate(
         if mpv.command(&["seek", &target, "absolute+exact"]) < 0 {
             return GenerateOutcome::Failed;
         }
-        match wait_for(mpv, &[EV_PLAYBACK_RESTART], SEEK_TIMEOUT, request, latest, cancel) {
+        match wait_for(mpv, &[EV_PLAYBACK_RESTART], SEEK_TIMEOUT, request, latest) {
             WaitOutcome::Reached => {}
             WaitOutcome::Failed => return GenerateOutcome::Failed,
             WaitOutcome::Superseded => return GenerateOutcome::Superseded,
@@ -1034,7 +911,7 @@ fn generate(
                 frame_ready = true;
                 break;
             }
-            if superseded(request, latest, cancel) {
+            if superseded(request, latest) {
                 return GenerateOutcome::Superseded;
             }
             std::thread::sleep(Duration::from_millis(2));
@@ -1046,7 +923,7 @@ fn generate(
             return GenerateOutcome::Failed;
         }
     }
-    if superseded(request, latest, cancel) {
+    if superseded(request, latest) {
         return GenerateOutcome::Superseded;
     }
     // L'image doit être celle de l'instant visé : un seek
@@ -1057,7 +934,7 @@ fn generate(
         // un ±5 s aveugle : le seek exact atterrit à
         // l'instant demandé (prouvé), tout écart au-delà
         // d'un demi-pas est une image mensongère.
-        let tolerance = (bucket_step_s(request.duration_s) * 0.75).max(0.4);
+        let tolerance = (bucket_step_s(request.duration_s) * 0.5).max(0.75);
         if (pos - request.seconds).abs() > tolerance {
             return GenerateOutcome::Failed;
         }
@@ -1112,25 +989,6 @@ mod tests {
     }
 
     #[test]
-    fn extracteur_annule_ne_decode_rien() {
-        let cancel = Arc::new(AtomicBool::new(true));
-        let mut extractor =
-            FrameExtractor::new_cancellable(cancel.clone());
-        assert!(extractor.is_cancelled());
-        assert!(extractor
-            .extract("film.mkv", 60.0, 3600.0, 464)
-            .is_none());
-        assert!(extractor.engine.is_none());
-        cancel.store(false, Ordering::Release);
-        assert!(!extractor.is_cancelled());
-        // Source distante refusée même non annulé.
-        assert!(extractor
-            .extract("https://exemple.test/film.mkv", 60.0, 3600.0, 464)
-            .is_none());
-        assert!(extractor.engine.is_none());
-    }
-
-    #[test]
     fn sources_distantes() {
         assert!(is_remote_source("https://exemple.test/film.mp4"));
         assert!(is_remote_source("smb://nas/film.mkv"));
@@ -1142,14 +1000,12 @@ mod tests {
 
     #[test]
     fn pas_et_centre_bornes() {
-        assert_eq!(bucket_step_s(300.0), 0.5);
-        assert_eq!(bucket_step_s(3600.0), 0.5);
-        assert_eq!(bucket_step_s(3600.1), 1.0);
-        assert_eq!(bucket_step_s(7200.0), 1.0);
-        assert_eq!(bucket_of(61.9, 300.0), 123);
-        assert_eq!(bucket_of(61.4, 300.0), 122);
+        assert_eq!(bucket_step_s(300.0), 1.0);
+        assert_eq!(bucket_step_s(1800.0), 1.0);
+        assert_eq!(bucket_step_s(7200.0), 2.0);
+        assert_eq!(bucket_of(61.9, 300.0), 61);
         assert_eq!(bucket_of(-5.0, 300.0), 0);
-        assert_eq!(bucket_seconds(123, 300.0), 61.75);
+        assert_eq!(bucket_seconds(61, 300.0), 61.5);
         // Jamais la toute fin : dernière image avant EOF.
         assert!(bucket_seconds(10_000, 300.0) < 300.0);
         assert_eq!(bucket_seconds(3, 0.0), 0.0);
@@ -1250,9 +1106,9 @@ mod tests {
         // Sens du scrub : voisins vers l'avant d'abord,
         // vers l'arrière si la souris recule, inconnu =
         // avant d'abord sans sens inventé.
-        assert_eq!(prefetch_order(1), [1, 2, 3, 4, -1, -2, -3, -4]);
-        assert_eq!(prefetch_order(-1), [-1, -2, -3, -4, 1, 2, 3, 4]);
-        assert_eq!(prefetch_order(0), [1, 2, 3, 4, -1, -2, -3, -4]);
+        assert_eq!(prefetch_order(1), [1, 2, -1, -2]);
+        assert_eq!(prefetch_order(-1), [-1, -2, 1, 2]);
+        assert_eq!(prefetch_order(0), [1, 2, -1, -2]);
         assert_eq!(scrub_direction(Some(&key(10)), &key(12)), 1);
         assert_eq!(scrub_direction(Some(&key(10)), &key(9)), -1);
         assert_eq!(scrub_direction(Some(&key(10)), &key(10)), 0);

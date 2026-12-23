@@ -35,102 +35,6 @@ pub fn home_recent_track_w(row_w: f32) -> f32 {
     (row_w - 76.0).clamp(0.0, HOME_RECENT_TRACK_MAX)
 }
 
-/// Accueil maquette en petite fenêtre (maquette compacte
-/// de Redouane, 23 déc.) : sous 760 px de fenêtre, la
-/// colonne respire avec 20 px de marge par côté, la
-/// navigation reste accessible sur sa propre rangée,
-/// les deux boutons d'ouverture se partagent la largeur
-/// (la zone de dépôt dite se retire, le glisser-déposer
-/// sur toute la fenêtre reste), et les cartes récents
-/// passent à 188 px pour en montrer davantage sans
-/// tronquer les titres. Au-dessus, géométrie maquette
-/// large strictement inchangée. Source unique côté
-/// Rust ; Slint porte les mêmes seuils et nombres en
-/// formules conditionnelles sur `root.width`, prouvées
-/// par les gardes source des tests.
-pub const HOME_COMPACT_MAX_W: f32 = 760.0;
-pub const HOME_CARD_W: f32 = 232.0;
-pub const HOME_CARD_PITCH: f32 = HOME_CARD_W + 14.0;
-pub const HOME_COMPACT_CARD_W: f32 = 188.0;
-pub const HOME_COMPACT_CARD_PITCH: f32 =
-    HOME_COMPACT_CARD_W + 14.0;
-/// Lignes récents compactes maquette petite fenêtre :
-/// hauteur 56, pas 62 (56 + écart 6), vignette 82 × 46
-/// en 16:9. Le pas pilote PageHaut/PageBas et le
-/// défilement de sélection clavier en compact.
-pub const HOME_COMPACT_ROW_H: f32 = 56.0;
-pub const HOME_COMPACT_ROW_PITCH: f32 = 62.0;
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct HomeCompactLayout {
-    pub compact: bool,
-    pub content_w: f32,
-    pub card_w: f32,
-    pub card_pitch: f32,
-    /// Pas d'un récent affiché : ligne compacte 62
-    /// sous 760, carte large 246 au-dessus.
-    pub recent_pitch: f32,
-    pub open_button_w: f32,
-    pub drop_zone_shown: bool,
-    pub nav_row_shown: bool,
-    pub search_full_row: bool,
-}
-
-pub fn home_compact_layout(window_w: f32) -> HomeCompactLayout {
-    if !window_w.is_finite() || window_w <= 0.0 {
-        return HomeCompactLayout {
-            compact: true,
-            content_w: 0.0,
-            card_w: HOME_COMPACT_CARD_W,
-            card_pitch: HOME_COMPACT_CARD_PITCH,
-            recent_pitch: HOME_COMPACT_ROW_PITCH,
-            open_button_w: 0.0,
-            drop_zone_shown: false,
-            nav_row_shown: true,
-            search_full_row: true,
-        };
-    }
-    let compact = window_w < HOME_COMPACT_MAX_W;
-    let content_w = if compact {
-        (window_w - 40.0).clamp(0.0, 1180.0)
-    } else {
-        (window_w - 64.0).clamp(0.0, 1180.0)
-    };
-    HomeCompactLayout {
-        compact,
-        content_w,
-        card_w: if compact {
-            HOME_COMPACT_CARD_W
-        } else {
-            HOME_CARD_W
-        },
-        card_pitch: if compact {
-            HOME_COMPACT_CARD_PITCH
-        } else {
-            HOME_CARD_PITCH
-        },
-        recent_pitch: if compact {
-            HOME_COMPACT_ROW_PITCH
-        } else {
-            HOME_CARD_PITCH
-        },
-        // Barre d'ouverture : padding 12 + écart 12.
-        // Compact : deux boutons égaux sur le reste.
-        // Large : boutons maquette 190/200 inchangés,
-        // la zone de dépôt prend le reste.
-        open_button_w: if compact {
-            ((content_w - 36.0) / 2.0).max(0.0)
-        } else {
-            190.0
-        },
-        drop_zone_shown: !compact,
-        nav_row_shown: window_w < 900.0,
-        // Très étroit : recherche pleine largeur sous
-        // les filtres, même seuil que le titre retiré.
-        search_full_row: window_w < 560.0,
-    }
-}
-
 /// Densité des panneaux latéraux (Layout IINA, cahier §5) :
 /// valeurs normales historiques et valeurs resserrées de
 /// l'interface compacte. Source unique côté Rust ; l'interface
@@ -206,9 +110,9 @@ pub const QUICK_COMPACT_GROUP_TITLE_H: f32 = 20.0;
 /// ne paraît pas étiré ; quand il ne tient pas, la
 /// densité de base et le défilement restent inchangés.
 pub const QUICK_ADAPTIVE_RESERVE: f32 = 28.0;
-pub const QUICK_ADAPTIVE_FACTOR: f32 = 0.16;
-pub const QUICK_ADAPTIVE_MAX_EXTRA: f32 = 10.0;
-pub const QUICK_COMPACT_ADAPTIVE_MAX_EXTRA: f32 = 8.0;
+pub const QUICK_ADAPTIVE_FACTOR: f32 = 0.10;
+pub const QUICK_ADAPTIVE_MAX_EXTRA: f32 = 8.0;
+pub const QUICK_COMPACT_ADAPTIVE_MAX_EXTRA: f32 = 6.0;
 pub const QUICK_EQ_ROW_H: f32 = 186.0;
 pub const QUICK_COMPACT_EQ_ROW_H: f32 = 158.0;
 
@@ -269,8 +173,8 @@ pub fn quick_adaptive_density(
 /// d'éléments laissent un grand vide central en fenêtre
 /// haute (défaut écran 22 déc.) : même logique bornée
 /// que les réglages rapides, plafonds plus sobres pour
-/// rester une liste IINA (ligne 34→43, écart 2→6,5, pas plafonné 49,5 ;
-/// compact 28→35, écart 1→4,5, pas 39,5), réserve basse gardée,
+/// rester une liste IINA (ligne 34→41, écart 2→5,5, pas plafonné 46,5 ;
+/// compact 28→33, écart 1→3,5, pas 36,5), réserve basse gardée,
 /// fraction du surplus seulement. Chapitres, historique,
 /// musique dépliée et réglages gardent la base exacte :
 /// le miroir Slint ne l'applique qu'en playlist-mode
@@ -278,9 +182,9 @@ pub fn quick_adaptive_density(
 /// glisser, le dépôt et l'auto-défilement, jamais 36 en
 /// dur. Formule continue monotone, aucune oscillation.
 pub const PLAYLIST_ADAPTIVE_RESERVE: f32 = 28.0;
-pub const PLAYLIST_ADAPTIVE_FACTOR: f32 = 0.18;
-pub const PLAYLIST_ADAPTIVE_MAX_EXTRA: f32 = 9.0;
-pub const PLAYLIST_COMPACT_ADAPTIVE_MAX_EXTRA: f32 = 7.0;
+pub const PLAYLIST_ADAPTIVE_FACTOR: f32 = 0.12;
+pub const PLAYLIST_ADAPTIVE_MAX_EXTRA: f32 = 7.0;
+pub const PLAYLIST_COMPACT_ADAPTIVE_MAX_EXTRA: f32 = 5.0;
 pub const PLAYLIST_ADAPTIVE_SPACING_RATIO: f32 = 0.5;
 
 pub fn playlist_adaptive_density(
@@ -2375,14 +2279,13 @@ mod tests {
         // tête du panda jamais coupée par elle.
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         assert!(ui.contains(
-            "(parent.width < 760px ? 40px : 64px), 1180px"));
+            "width: max(0px, min(parent.width - 64px, 760px));"));
         assert!(ui.contains(
             "x: (parent.width - self.width) / 2;"));
-        // Accueil maquette 23 déc. : colonne large
-        // bornée, centrée verticalement, cartes
-        // compactes 188/202 sous 760 px.
+        // Accueil centré verticalement, borné au
+        // contenu (retest plein écran : grand vide bas).
         assert!(ui.contains(
-            "root.recent-rows.length * 62px"));
+            "min(root.recent-rows.length * 32px, 320px)"));
         assert!(ui.contains(
             "(parent.height - root.menu-bar-h - self.height) / 2"));
         let main = include_str!("main.rs").replace("\r\n", "\n");
@@ -2529,7 +2432,7 @@ mod tests {
             "drop-shadow-blur: root.music-mode || root.osc-docked ? 0px : 18px * root.k;",
             "out property <color> shadow: high-contrast ? transparent",
             "background: Palette.veil-55;",
-            "width: 11px * root.k;",
+            "width: 3px * root.k;",
             "if root.volume-max > 100: Rectangle {",
             "x: parent.width * 100 / root.volume-max - 1px * root.k;",
             "width: 16px * root.k;",
@@ -3072,9 +2975,9 @@ mod tests {
         for requis in [
             "commands: \"M 3.8 1 H 8.2 Q 9 1 8.9 1.8",
             "commands: \"M 3 2.5 Q 3 1 4.5 1 Q 6 1 6 2.5",
-            "commands: \"M 1 2 Q 1 0.8 2.1 1.4 L 9.4 5.7",
+            "commands: \"M 1 2.6 Q 1 1 2.5 1.9 L 12.6 7.9",
             "commands: \"M 2 2.8 Q 2 1 3.6 1.8 L 12.4 6.2",
-            "border-radius: 1.5px * root.k; background: Palette.on-panda-accent;",
+            "border-radius: 2px * root.k; background: Palette.text;",
             "commands: \"M 3.5 1 H 12.5 Q 15 1 15 3.5",
             "fill: root.playlist-open ? Palette.accent-soft-20 : transparent;",
             "stroke: root.playlist-open ? Palette.accent : Palette.text;",
@@ -3083,8 +2986,7 @@ mod tests {
             "border-color: root.mini-mode ? Palette.accent : Palette.text;",
             "background: root.mini-mode ? Palette.accent : Palette.text;",
             "background: back-touch.pressed ? Palette.veil-18",
-            "background: play-touch.pressed
-                        ? Palette.panda-accent-pressed",
+            "background: play-touch.pressed ? Palette.veil-18",
             "background: list-touch.pressed ? Palette.veil-18 : list-touch.has-hover || root.playlist-open",
             "background: gear-touch.pressed ? Palette.veil-18 : gear-touch.has-hover || root.settings-panel == 2",
             "background: fs-touch.pressed ? Palette.veil-18 : fs-touch.has-hover || root.fullscreen",
@@ -3405,13 +3307,13 @@ mod tests {
     #[test]
     fn densite_adaptative_reglages_rapides_bornee() {
         // Vidéo 9 lignes en fenêtre haute : autour de
-        // 50,5/18,5, jamais le plafond 54/22 d'emblée, réserve
+        // 48/16, jamais le plafond 52/20 d'emblée, réserve
         // basse gardée, contenu toujours dans le viewport.
         // Vidéo réelle : 2 titres de groupe dans le budget.
         let (row_h, spacing, pitch) =
             quick_adaptive_density(934.0, 9, false, false, 2);
-        assert!((50.0..51.0).contains(&row_h), "{row_h}");
-        assert!((18.0..19.0).contains(&spacing), "{spacing}");
+        assert!((47.5..48.5).contains(&row_h), "{row_h}");
+        assert!((15.5..16.5).contains(&spacing), "{spacing}");
         assert_eq!(pitch, row_h + spacing);
         let content = 9.0 * row_h + 8.0 * spacing
             + 2.0 * QUICK_GROUP_TITLE_H;
@@ -3419,11 +3321,11 @@ mod tests {
         // Plafonds stricts même en très grande hauteur.
         assert_eq!(
             quick_adaptive_density(4000.0, 9, false, false, 0),
-            (54.0, 22.0, 76.0)
+            (52.0, 20.0, 72.0)
         );
         assert_eq!(
             quick_adaptive_density(4000.0, 9, true, false, 0),
-            (44.0, 18.0, 62.0)
+            (42.0, 16.0, 58.0)
         );
         // Trop petit, invalide ou vide : base exacte,
         // défilement inchangé.
@@ -3470,8 +3372,8 @@ mod tests {
             "property <length> effective-row-h:",
             "property <length> effective-row-spacing:",
             "property <length> effective-row-pitch:",
-            "root.quick-surplus * 0.16",
-            "root.compact ? 8px : 10px",
+            "root.quick-surplus * 0.10",
+            "root.compact ? 6px : 8px",
             "panel-flick.height - 28px",
             "root.card-title-count * root.card-title-h",
         ] {
@@ -3486,13 +3388,13 @@ mod tests {
         // sans look étiré.
         let (row_h, spacing, pitch) =
             playlist_adaptive_density(934.0, 3, false);
-        assert_eq!((row_h, spacing, pitch), (43.0, 6.5, 49.5));
+        assert_eq!((row_h, spacing, pitch), (41.0, 5.5, 46.5));
         assert!(3.0 * row_h + 2.0 * spacing
             + PLAYLIST_ADAPTIVE_RESERVE <= 934.0);
         // Compact borné aussi, jamais au-delà.
         assert_eq!(
             playlist_adaptive_density(4000.0, 3, true),
-            (35.0, 4.5, 39.5)
+            (33.0, 3.5, 36.5)
         );
         // Compact trop plein : repli 28/1, jamais 34/2.
         assert_eq!(
@@ -3541,8 +3443,8 @@ mod tests {
             .replace("\r\n", "\n");
         for needle in [
             "root.playlist-mode && !root.music-expanded",
-            "root.playlist-surplus * 0.18",
-            "root.compact ? 7px : 9px",
+            "root.playlist-surplus * 0.12",
+            "root.compact ? 5px : 7px",
             "root.playlist-extra * 0.5",
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");
@@ -3561,77 +3463,11 @@ mod tests {
         let ui = include_str!("../ui/app.slint")
             .replace("\r\n", "\n");
         for needle in [
-            "width: parent.width; height: 4px;",
-            "background: Palette.panda-accent;",
-            "* max(0, min(1, row.progress));",
+            "width: max(0px, min(parent.width - 76px, 320px));",
+            "background: Palette.veil-25;",
+            "width: parent.width * row.progress;",
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");
-        }
-    }
-
-    #[test]
-    fn accueil_compact_petite_fenetre_borne() {
-        // Fenêtre accueil 560 : contenu 520, boutons
-        // égaux 242, cartes 188/202, navigation sur
-        // sa rangée, zone de dépôt dite retirée.
-        let compact = home_compact_layout(560.0);
-        assert!(compact.compact);
-        assert_eq!(compact.content_w, 520.0);
-        assert_eq!(compact.card_w, 188.0);
-        assert_eq!(compact.card_pitch, 202.0);
-        assert_eq!(compact.recent_pitch, 62.0);
-        assert_eq!(compact.open_button_w, 242.0);
-        assert!(!compact.drop_zone_shown);
-        assert!(compact.nav_row_shown);
-        // Seuil exact : large inchangé, dépôt dit,
-        // navigation rangée jusqu'à 900 exclus.
-        let seuil = home_compact_layout(760.0);
-        assert!(!seuil.compact);
-        assert_eq!(seuil.content_w, 696.0);
-        assert_eq!(seuil.card_w, 232.0);
-        assert_eq!(seuil.card_pitch, 246.0);
-        assert_eq!(seuil.recent_pitch, 246.0);
-        assert_eq!(seuil.open_button_w, 190.0);
-        assert!(seuil.drop_zone_shown);
-        assert!(seuil.nav_row_shown);
-        assert!(!home_compact_layout(900.0).nav_row_shown);
-        assert!(home_compact_layout(559.0).search_full_row);
-        assert!(!home_compact_layout(560.0).search_full_row);
-        assert_eq!(home_compact_layout(1920.0).content_w, 1180.0);
-        // Invalides : jamais de largeur négative.
-        for w in [f32::NAN, f32::INFINITY, 0.0, -10.0] {
-            let layout = home_compact_layout(w);
-            assert_eq!(layout.content_w, 0.0);
-            assert_eq!(layout.open_button_w, 0.0);
-        }
-        // Gardes source : Slint porte les mêmes seuils,
-        // navigation compacte réelle, aucun geste perdu.
-        let ui = include_str!("../ui/app.slint")
-            .replace("\r\n", "\n");
-        for needle in [
-            "if root.width < 900px: Rectangle {",
-            "nav-library-compact-touch",
-            "root.home-nav(1);",
-            "root.home-nav(2);",
-            "max(0px, (parent.width - 36px) / 2)",
-            "if root.width >= 760px: Rectangle {",
-            "visible: root.width < 760px;",
-            "let top = root.recent-selected * 62px;",
-            "width: 82px; height: 46px;",
-            "if root.width < 560px: HomeSearchPill {",
-            "if root.width >= 560px: HomeSearchPill {",
-            // Grande carte reprise maquette 23 déc. :
-            // affiche en fond voilé, pastille détail,
-            // curseur de progression, cercle lecture.
-            "opacity: 0.62;",
-            "#101012ec 0%, #101012cc 46%,",
-            "width: min(hero-detail-text.preferred-width + 20px,",
-            "border-width: 2px; border-color: white;",
-            "drop-shadow-color: #ff6a2a59;",
-            "border-width: hero-touch.has-hover ? 2px : 1px;",
-        ] {
-            assert!(ui.contains(needle),
-                "garde accueil compact absente : {needle}");
         }
     }
 

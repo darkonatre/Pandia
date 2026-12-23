@@ -1490,7 +1490,7 @@ mod tests {
             "description-lines: int,",
             "max(1, item.description-lines)",
             "settings-flick.content-height",
-            "Rectangle { height: 32px; }",
+            "Rectangle { height: 24px; }",
         ] {
             assert!(ui.contains(requis), "fenêtre Réglages incomplète : {requis}");
         }

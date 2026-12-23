@@ -650,12 +650,7 @@ mod tests {
                         || line == "property <duration> music-list-dur: root.music-list-dragging ? 0ms : root.sidebar-dur;"
                         || line == "property <duration> music-list-dur: root.sidebar-dur;"
                         || line == "property <duration> music-list-edge-dur: root.music-list-dragging ? 0ms : root.controls-dur;"
-                        || line == "property <duration> eq-anim-dur: self.eq-dragging ? 0ms : root.controls-dur;"
-                        // Horloge du titre musique, pas une
-                        // durée d'animation : dernier tick réel
-                        // pour avancer au temps écoulé, le
-                        // minuteur lui-même reste coupable.
-                        || line == "property <duration> music-marquee-last: 0ms;",
+                        || line == "property <duration> eq-anim-dur: self.eq-dragging ? 0ms : root.controls-dur;",
                     "durée non coupable : {line}"
                 );
                 named.push(line.to_string());
@@ -670,7 +665,7 @@ mod tests {
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 16, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + fenêtres historique, Réglages, Journal, Inspecteur et À propos ; titre musique piloté par phase pausable au survol
+        assert_eq!(named.len(), 16, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + titre musique 6 s + fenêtres historique, Réglages, Journal, Inspecteur et À propos
         // Aucun `animate` en durée littérale : tous passent par
         // une propriété *-dur coupable. Exceptions 0 ms : l'OSD
         // asymétrique relevé (entrée immédiate, sortie 500 ms
@@ -715,7 +710,7 @@ mod tests {
             "interactive: root.open",
             "content-height: root.open ?",
             "content-height: root.open ?",
-            "content-width: root.has-media ? 0px",
+            "content-height: root.has-media ? 0px :",
         ] {
             assert!(UI.contains(requis), "garde clics absente : {requis}");
         }
@@ -807,7 +802,7 @@ mod tests {
             // Haut docké sous titre fin 40 + menus 28 = 68 :
             // à 40 les menus recouvraient le transport.
             "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : root.osc-float-y;",
-            "border-radius: root.music-mode || root.osc-docked ? 0px : 16px * root.k;",
+            "border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;",
             "background: root.music-mode || root.osc-docked ? Palette.surface-a95",
             ": root.glass-osc ? Palette.surface-a78 : Palette.surface;",
             "opacity: root.has-media && root.osc-shown ? 1 : 0;",
@@ -818,7 +813,7 @@ mod tests {
             // blanc, repères chapitres fins centrés et
             // translucides au repos (jamais segmentée),
             // épaississement au survol.
-            "background: Palette.panda-accent;",
+            "background: Palette.veil-90;",
             "height: (root.seek-hover-visible ? 5px : 3px) * root.k;",
             "width: 1px * root.k;",
             "height: parent.height * 0.6;",

@@ -343,10 +343,7 @@ impl ClearConfirm {
 
 impl Recent {
     pub fn progress(&self) -> f32 {
-        if self.duration_s.is_finite()
-            && self.duration_s > 0.0
-            && self.position_s.is_finite()
-        {
+        if self.duration_s > 0.0 && self.position_s.is_finite() {
             (self.position_s / self.duration_s).clamp(0.0, 1.0) as f32
         } else {
             0.0
@@ -355,9 +352,7 @@ impl Recent {
     /// Reprise seulement si on est vraiment au milieu :
     /// ni début, ni générique de fin (règle IINA reprise).
     pub fn resume_at(&self) -> Option<f64> {
-        if self.position_s.is_finite()
-            && self.position_s > 10.0
-            && self.duration_s.is_finite()
+        if self.position_s > 10.0
             && self.duration_s > 0.0
             && self.position_s < self.duration_s - 15.0
         {
@@ -428,117 +423,6 @@ impl HomeRecentKind {
             HomeRecentKind::Audio => 1,
             HomeRecentKind::Stream => 2,
         }
-    }
-}
-
-/// Filtre nature de l'accueil maquette (23 déc. 2026) :
-/// Tous / Vidéos / Audio. Un flux compte comme vidéo
-/// (c'est un média à regarder), jamais comme audio.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HomeFilter {
-    All,
-    Video,
-    Audio,
-}
-
-impl HomeFilter {
-    pub fn from_code(code: i32) -> HomeFilter {
-        match code {
-            1 => HomeFilter::Video,
-            2 => HomeFilter::Audio,
-            _ => HomeFilter::All,
-        }
-    }
-    pub fn code(self) -> i32 {
-        match self {
-            HomeFilter::All => 0,
-            HomeFilter::Video => 1,
-            HomeFilter::Audio => 2,
-        }
-    }
-    fn accepts(self, recent: &Recent) -> bool {
-        // Un flux purement audio (webradio) est de
-        // l'audio, pas une vidéo : l'icône reste flux,
-        // le filtre suit la nature réelle.
-        let audio = recent.audio_only;
-        match self {
-            HomeFilter::All => true,
-            HomeFilter::Video => !audio,
-            HomeFilter::Audio => audio,
-        }
-    }
-}
-
-/// Indices réels des récents visibles à l'accueil :
-/// recherche (chaque mot requis, casse et accents
-/// pliés, titre propre seulement — jamais le chemin)
-/// cumulée au filtre nature. Requête vide et Tous =
-/// tous les indices, ordre d'origine inchangé.
-pub fn home_visible_indices(
-    recents: &[Recent],
-    titles: &[String],
-    query: &str,
-    filter: HomeFilter,
-) -> Vec<usize> {
-    let tokens: Vec<String> = crate::panels::fold_text(query)
-        .split_whitespace()
-        .map(str::to_string)
-        .collect();
-    recents
-        .iter()
-        .enumerate()
-        .filter(|(i, recent)| {
-            if !filter.accepts(recent) {
-                return false;
-            }
-            if tokens.is_empty() {
-                return true;
-            }
-            let haystack = crate::panels::fold_text(
-                titles.get(*i).map(String::as_str).unwrap_or_default());
-            tokens.iter().all(|token| haystack.contains(token))
-        })
-        .map(|(i, _)| i)
-        .collect()
-}
-
-/// Compteur accueil « résultats/total » et sa version
-/// Narrator : seulement quand un filtre ou une
-/// recherche est actif, borné au total en défense.
-pub fn home_results_labels(
-    visible: usize,
-    total: usize,
-    active: bool,
-    en: bool,
-) -> Option<(String, String)> {
-    if !active {
-        return None;
-    }
-    let visible = visible.min(total);
-    let compact = format!("{visible}/{total}");
-    let full = if en {
-        if visible == 1 {
-            format!("1 result out of {total}")
-        } else {
-            format!("{visible} results out of {total}")
-        }
-    } else if visible <= 1 {
-        format!("{visible} résultat sur {total}")
-    } else {
-        format!("{visible} résultats sur {total}")
-    };
-    Some((compact, full))
-}
-
-/// Navigation d'accueil maquette : Bibliothèque (1)
-/// ouvre l'historique groupé par dossier/site, Récents
-/// et « Voir tout » (2) l'ouvrent groupé par date.
-/// Tout autre code est refusé, jamais deviné.
-pub fn home_nav_grouping(code: i32) -> Option<bool> {
-    match code {
-        1 => Some(true),
-        2 => Some(false),
-        _ => None,
     }
 }
 
@@ -766,7 +650,7 @@ pub const PAGE_STEP_MAX: i32 = 100;
 /// (ui/app.slint) : source unique côté Rust pour le pas
 /// de page, l'UI garde la même valeur dans son rendu,
 /// verrouillée par le test garde source.
-pub const HOME_RECENT_CARD_PITCH: f32 = 246.0;
+pub const HOME_RECENT_ROW_H: f32 = 32.0;
 
 /// Pas de PageHaut/PageBas = page visible réelle :
 /// nombre de lignes entières qui tiennent dans la zone
@@ -2055,23 +1939,6 @@ mod tests {
     }
 
     #[test]
-    fn progression_duree_inconnue_jamais_division_par_zero() {
-        let mut r = recent(r"D:\Films\A.mkv", "A", NOW);
-        r.position_s = 42.0;
-        for duration in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            r.duration_s = duration;
-            assert_eq!(r.progress(), 0.0, "durée {duration}");
-            assert_eq!(r.progress_label(), "0 %");
-            assert!(r.resume_at().is_none());
-        }
-        r.duration_s = 100.0;
-        r.position_s = f64::NAN;
-        assert_eq!(r.progress(), 0.0);
-        r.position_s = 250.0;
-        assert_eq!(r.progress(), 1.0);
-    }
-
-    #[test]
     fn accueil_selection_clavier_bornee_et_par_identite() {
         let recents = vec![
             recent(r"D:\Films\A.mkv", "A", NOW),
@@ -2178,7 +2045,7 @@ mod tests {
         assert_eq!(page_step(720.0, 36.0), 20);
         assert_eq!(page_step(720.0, 29.0), 24);
         // Récents accueil : ligne 32.
-        assert_eq!(page_step(1180.0, HOME_RECENT_CARD_PITCH), 4);
+        assert_eq!(page_step(320.0, HOME_RECENT_ROW_H), 10);
         // Zone plus petite qu'une ligne : au moins 1,
         // jamais un Page sans effet.
         assert_eq!(page_step(20.0, HISTORY_WINDOW_ENTRY_H), 1);
@@ -2226,7 +2093,7 @@ mod tests {
         let mut home = HomeSelection::default();
         assert!(home.select(&recents, 0));
         assert!(home.move_by(
-            &recents, page_step(2460.0, HOME_RECENT_CARD_PITCH)));
+            &recents, page_step(320.0, HOME_RECENT_ROW_H)));
         assert_eq!(home.index(&recents), Some(10));
     }
 
@@ -2389,54 +2256,6 @@ mod tests {
         mid.position_s = 420.0;
         mid.duration_s = 1000.0;
         assert_eq!(home_recent_detail(&mid, NOW, false), "42 %");
-    }
-
-    #[test]
-    fn accueil_recherche_et_filtres_nature() {
-        let mut audio = recent(r"D:\Musique\Zelda.mp3", "Zelda", NOW);
-        audio.audio_only = true;
-        let film = recent(r"D:\Films\Clayface.mkv", "Clayface", NOW);
-        let stream = recent("https://exemple.test/chaine.m3u8", "Chaîne", NOW);
-        let recents = vec![film, audio, stream];
-        let titles = vec!["Clayface 2026".into(),
-                          "Gerudo Valley Zelda".into(),
-                          "Chaîne ciné".into()];
-        // Tous sans requête : ordre et indices inchangés.
-        assert_eq!(home_visible_indices(&recents, &titles, "  ", HomeFilter::All),
-                   vec![0, 1, 2]);
-        // Vidéos : film + flux, jamais l'audio.
-        assert_eq!(home_visible_indices(&recents, &titles, "", HomeFilter::Video),
-                   vec![0, 2]);
-        assert_eq!(home_visible_indices(&recents, &titles, "", HomeFilter::Audio),
-                   vec![1]);
-        // Recherche accents/casse pliés, chaque mot requis,
-        // cumulée au filtre.
-        assert_eq!(home_visible_indices(&recents, &titles, "chaine CINE", HomeFilter::All),
-                   vec![2]);
-        assert_eq!(home_visible_indices(&recents, &titles, "zelda", HomeFilter::Video),
-                   Vec::<usize>::new());
-        // Flux purement audio : filtre Audio, pas Vidéos.
-        let mut radio = recent("https://exemple.test/radio.mp3", "Radio", NOW);
-        radio.audio_only = true;
-        let recents2 = vec![radio];
-        let titles2 = vec!["Radio".into()];
-        assert_eq!(home_visible_indices(&recents2, &titles2, "", HomeFilter::Audio),
-                   vec![0]);
-        assert_eq!(home_visible_indices(&recents2, &titles2, "", HomeFilter::Video),
-                   Vec::<usize>::new());
-        assert_eq!(HomeFilter::from_code(9), HomeFilter::All);
-        // Compteur seulement si filtre actif, borné.
-        assert_eq!(home_results_labels(2, 3, false, false), None);
-        assert_eq!(home_results_labels(9, 3, true, false),
-                   Some(("3/3".into(), "3 résultats sur 3".into())));
-        assert_eq!(home_results_labels(1, 3, true, true),
-                   Some(("1/3".into(), "1 result out of 3".into())));
-        // Navigation maquette : Bibliothèque = dossier,
-        // Récents/Voir tout = date, reste refusé.
-        assert_eq!(home_nav_grouping(1), Some(true));
-        assert_eq!(home_nav_grouping(2), Some(false));
-        assert_eq!(home_nav_grouping(0), None);
-        assert_eq!(home_nav_grouping(9), None);
     }
 
     #[test]
@@ -2882,9 +2701,9 @@ mod tests {
             "root.move-selection-page(false);",
             "out property <length> list-viewport-h:\n        history-flickable.height;",
             "out property <length> panel-viewport-h:\n        settings-sidebar.viewport-h;",
-            "root.width < 760px ? recent-flick.height",
-            "content-width: root.has-media ? 0px",
-            "width: 232px;",
+            "out property <length> recent-viewport-h:\n        recent-flick.height;",
+            "content-height: root.has-media ? 0px : root.recent-rows.length * 32px;",
+            "height: 32px; border-radius: 4px;",
         ] {
             assert!(ui.contains(requis),
                     "page visible réelle absente : {requis}");
@@ -2896,7 +2715,7 @@ mod tests {
             "app.get_panel_viewport_h()",
             "pandia_neuf::layout::panel_density(app.get_compact_interface())",
             "app.get_recent_viewport_h()",
-            "pandia_neuf::layout::home_compact_layout(",
+            "pandia_neuf::history::HOME_RECENT_ROW_H",
         ] {
             assert!(main.contains(requis),
                     "branchement page visible absent : {requis}");

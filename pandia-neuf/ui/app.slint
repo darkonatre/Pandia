@@ -511,7 +511,6 @@ component MenuPanel inherits Rectangle {
             }
         }
     }
-    GlassBevel { bevel-radius: 10px; controls-dur: root.controls-dur; }
     // Fond bloquant + réveil : un clic dans le vide du menu
     // ne met pas la vidéo en pause, le survol garde l'OSC.
     // pointer-event vide : un clic droit dans le panneau ne
@@ -1506,6 +1505,11 @@ component SidebarPanel inherits Rectangle {
     border-width: 1px;
     border-color: root.glass ? Palette.glass-border : Palette.veil-18;
     animate background { duration: root.controls-dur; easing: ease-in-out; }
+    // Biseau Liquid Glass de la sidebar flottante
+    // (jamais liste musique dépliée, surface sobre).
+    if root.glass && !root.music-expanded: GlassBevel {
+        bevel-radius: 0px; controls-dur: root.controls-dur;
+    }
     animate x { duration: root.sidebar-x-dur; easing: ease-in; }
     animate width { duration: root.sidebar-x-dur; easing: ease-in; }
     // Fond bloquant + réveil : un clic dans le vide du
@@ -4611,8 +4615,31 @@ export component App inherits Window {
     // (voir le clip ci-dessous) et si les animations sont
     // activées ; sinon titre centré ou élidé au repos.
     property <float> music-marquee: 0;
+    // Redémarrage propre du titre : phase ramenée au
+    // début (titre entier lisible) à l'entrée en
+    // musique et à chaque nouveau morceau, au lieu
+    // d'hériter d'une phase arbitraire qui coupait le
+    // début à gauche (capture Redouane 23 déc.).
+    property <bool> music-marquee-hold: false;
     animate music-marquee { duration: root.music-marquee-dur; iteration-count: -1; direction: alternate; easing: ease-in-out; }
-    init => { root.music-marquee = 1; }
+    function restart-music-marquee() {
+        root.music-marquee-hold = true;
+        root.music-marquee = 0;
+        music-marquee-timer.running = true;
+    }
+    music-marquee-timer := Timer {
+        interval: 60ms; running: false;
+        triggered => {
+            self.running = false;
+            root.music-marquee-hold = false;
+            if (root.music-mode && root.animations-enabled) {
+                root.music-marquee = 1;
+            }
+        }
+    }
+    changed music-title => { root.restart-music-marquee(); }
+    changed media-title => { root.restart-music-marquee(); }
+    changed animations-enabled => { root.restart-music-marquee(); }
     property <bool> music-cover-hidden: false;
     // Playlist musique dépliée façon IINA (cahier §8) :
     // panneau playlist ouvert en musique = liste sous le
@@ -4651,9 +4678,12 @@ export component App inherits Window {
             root.music-list-shown = false;
             root.music-list-slide = 0;
             root.music-list-would-hide = false;
-        } else if (root.playlist-open) {
-            root.music-list-shown = true;
-            root.music-list-slide = 1;
+        } else {
+            root.restart-music-marquee();
+            if (root.playlist-open) {
+                root.music-list-shown = true;
+                root.music-list-slide = 1;
+            }
         }
     }
     in-out property <bool> drop-hover: false;
@@ -5357,7 +5387,7 @@ export component App inherits Window {
     property <duration> osd-out-dur: root.animations-enabled ? 500ms : 0ms;
     // Défilement titre musique : coupé avec les animations,
     // hors musique et dès que les contrôles remplacent le titre.
-    property <duration> music-marquee-dur: root.animations-enabled ? (root.music-mode ? 8000ms : 0ms) : 0ms;
+    property <duration> music-marquee-dur: root.animations-enabled ? (root.music-mode && !root.music-marquee-hold ? 8000ms : 0ms) : 0ms;
     // Texte retenu pendant le fondu de sortie (OSD 500 ms,
     // reprise accueil) : sans lui, le texte disparaîtrait
     // d'un coup dès la fermeture, fondu vide.
@@ -6949,7 +6979,7 @@ export component App inherits Window {
                 width: root.animations-enabled
                     ? self.preferred-width : parent.width;
                 overflow: root.animations-enabled ? clip : elide;
-                horizontal-alignment: center;
+                horizontal-alignment: left;
                 height: parent.height;
                 text: root.music-title != "" ? root.music-title : root.media-title;
                 font-size: 12px * root.k; font-weight: 700; color: Palette.text;
@@ -6959,13 +6989,17 @@ export component App inherits Window {
             // se coupe plus net contre le cadre.
             Rectangle {
                 x: 0; width: 14px * root.k; height: parent.height;
-                background: @linear-gradient(90deg, Palette.surface 0%, transparent 100%);
-                opacity: music-title-text.preferred-width > parent.width && root.animations-enabled ? 1 : 0;
+                background: @linear-gradient(90deg, Palette.surface-a95 0%, transparent 100%);
+                // Fondu seulement du côté réellement
+                // coupé : au repos le début reste net.
+                opacity: music-title-text.preferred-width > parent.width && root.animations-enabled && root.music-marquee > 0.22 ? 1 : 0;
+                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             }
             Rectangle {
                 x: parent.width - 14px * root.k; width: 14px * root.k; height: parent.height;
-                background: @linear-gradient(90deg, transparent 0%, Palette.surface 100%);
-                opacity: music-title-text.preferred-width > parent.width && root.animations-enabled ? 1 : 0;
+                background: @linear-gradient(90deg, transparent 0%, Palette.surface-a95 100%);
+                opacity: music-title-text.preferred-width > parent.width && root.animations-enabled && root.music-marquee < 0.78 ? 1 : 0;
+                animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             }
         }
         Text {
@@ -7642,8 +7676,10 @@ export component App inherits Window {
         opacity: root.has-media && root.osc-shown && root.seek-hover-visible && root.seek-hover-time != "" ? 1 : 0;
         animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             width: root.seek-hover-width;
-        height: (root.seek-hover-chapter == "" ? 34px : 50px) * root.k
-            + (root.seek-hover-thumb-h > 0px ? root.seek-hover-thumb-h + 2px * root.k : 0px);
+        // Hauteur au contenu réel (seek_preview::
+        // bubble_height_pt) : plus de vide sous l'heure.
+        height: (root.seek-hover-chapter == "" ? 30px : 45px) * root.k
+            + (root.seek-hover-thumb-h > 0px ? root.seek-hover-thumb-h - 2px * root.k : 0px);
         x: root.seek-hover-x;
         y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - root.music-bottom-h - self.height - 10px * root.k
             : root.osc-position == 2 ? root.osc-top-y + root.osc-dock-h + 10px * root.k
@@ -7656,6 +7692,10 @@ export component App inherits Window {
         drop-shadow-offset-y: 4px * root.k;
         drop-shadow-color: Palette.shadow;
         animate background { duration: root.controls-dur; easing: ease-in-out; }
+        GlassBevel {
+            bevel-radius: 10px * root.k;
+            controls-dur: root.controls-dur;
+        }
         VerticalLayout {
             // Miniature présente : rebords fins de 4 pt
             // autour de l'image (test écran 22 déc.),
@@ -7693,6 +7733,7 @@ export component App inherits Window {
             Text {
                 accessible-role: none;
                 text: root.seek-hover-time;
+                height: 18px * root.k;
                 font-size: 13px * root.k;
                 font-weight: 700;
                 font-family: "Segoe UI Variable";
@@ -8318,7 +8359,7 @@ export component App inherits Window {
                 // Carré 300 : les 10 familles tiennent en
                 // se resserrant (libellés élidés, clic et
                 // clavier inchangés) plutôt que déborder.
-                width: root.music-mode || root.mini-mode ? (root.width - 4px - root.caption-reserve-w) / 10 : [56px,52px,54px,58px,48px,48px,76px,50px,60px,44px][i] * root.k * root.menu-scale;
+                width: root.music-mode || root.mini-mode ? (root.width - 4px - root.caption-reserve-w) / 10 : (root.menu-short ? [54px,56px,56px,56px,48px,48px,52px,56px,56px,64px][i] : [56px,52px,54px,58px,48px,48px,76px,50px,60px,44px][i]) * root.k * root.menu-scale;
                 height: parent.height; border-radius: 6px;
                 background: root.menu-open && i == root.menu-family-index ? Palette.accent-fill
                     : fam-touch.has-hover ? Palette.veil-15 : transparent;
@@ -10609,6 +10650,10 @@ export component SettingsWindow inherits Window {
     callback text-edit-accepted(string);
     callback text-edit-cancelled();
 
+    // Nouvelle page ou recherche : repartir en haut,
+    // jamais arriver au milieu d'une autre liste.
+    changed selected-page => { settings-flick.content-y = 0px; }
+    changed query => { settings-flick.content-y = 0px; }
     public function focus-search() {
         settings-search.focus();
     }

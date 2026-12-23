@@ -272,7 +272,7 @@ pub struct ThumbImage {
     pub key: ThumbKey,
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
+    pub rgba: Arc<[u8]>,
 }
 
 impl ThumbImage {
@@ -288,7 +288,7 @@ impl ThumbImage {
         for px in rgba.chunks_exact_mut(4) {
             px[3] = 255;
         }
-        Some(Self { key, width, height, rgba })
+        Some(Self { key, width, height, rgba: Arc::from(rgba) })
     }
 
     pub fn aspect_h_over_w(&self) -> f32 {
@@ -363,7 +363,7 @@ impl ThumbCache {
 pub struct FailureTracker {
     source: String,
     consecutive: u32,
-    failed_buckets: Vec<(i64, u32)>,
+    failed_buckets: Vec<(i64, u32, String)>,
     abandoned_until: Option<Instant>,
 }
 
@@ -399,7 +399,7 @@ impl FailureTracker {
         }
         !self
             .failed_buckets
-            .contains(&(key.bucket, key.width_px))
+            .contains(&(key.bucket, key.width_px, key.transform.clone()))
     }
 
     pub fn record_failure(&mut self, key: &ThumbKey) {
@@ -412,7 +412,7 @@ impl FailureTracker {
         if self.consecutive >= MAX_CONSECUTIVE_FAILURES {
             self.abandoned_until = Some(now + FAILURE_COOLDOWN);
         }
-        let entry = (key.bucket, key.width_px);
+        let entry = (key.bucket, key.width_px, key.transform.clone());
         if !self.failed_buckets.contains(&entry) {
             self.failed_buckets.push(entry);
             if self.failed_buckets.len() > 128 {
@@ -481,6 +481,10 @@ pub const GENERATED_MAX: usize = CACHE_MAX_ENTRIES;
 impl GeneratedKeys {
     pub fn contains(&self, key: &ThumbKey) -> bool {
         self.keys.iter().any(|k| k == key)
+    }
+
+    pub fn clear(&mut self) {
+        self.keys.clear();
     }
 
     pub fn record(&mut self, key: ThumbKey) {
@@ -645,6 +649,16 @@ fn worker_loop(
         }
         if request.generation != latest.load(Ordering::Acquire) {
             continue;
+        }
+        // Source changée : les clés générées de
+        // l'ancien film ne doivent pas faire sauter le
+        // préchargement du nouveau (cache interface
+        // évincé entre-temps, aller-retour A→B→A).
+        if previous_key
+            .as_ref()
+            .is_some_and(|prev| prev.source != request.key.source)
+        {
+            generated.clear();
         }
         let direction = scrub_direction(previous_key.as_ref(), &request.key);
         previous_key = Some(request.key.clone());
@@ -1127,5 +1141,24 @@ mod tests {
         }
         assert_eq!(generated.keys.len(), GENERATED_MAX);
         assert!(!generated.contains(&key(0)), "plus ancien évincé");
+        // Changement de source : mémoire vidée, le
+        // préchargement du nouveau film repart.
+        generated.clear();
+        assert!(generated.keys.is_empty());
+    }
+
+    #[test]
+    fn image_partagee_sans_copie_et_echec_par_transformation() {
+        // Clone = compteur Arc, pas copie des pixels.
+        let img = image(1, 8, 8);
+        let copie = img.clone();
+        assert!(Arc::ptr_eq(&img.rgba, &copie.rgba));
+        // Échec sous une transformation : le même pas
+        // reste demandable après crop/rotation.
+        let mut tracker = FailureTracker::new();
+        tracker.record_failure(&key(1));
+        assert!(!tracker.may_request(&key(1)));
+        let crop = ThumbKey { transform: "-1|1:1|0".into(), ..key(1) };
+        assert!(tracker.may_request(&crop));
     }
 }

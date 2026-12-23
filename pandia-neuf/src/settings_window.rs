@@ -751,7 +751,7 @@ pub fn settings_display_rows_lang(
 /// Lignes visuelles réservées à la description d'un
 /// champ Réglages. Estimation prudente à la largeur
 /// minimale utile (44 caractères par ligne en 11 px),
-/// bornée à trois lignes : les aides courtes ne gonflent
+/// bornée à huit lignes : les aides courtes ne gonflent
 /// plus la carte, les aides longues ne sont plus
 /// écrasées dans la hauteur fixe historique. Le texte
 /// complet reste porté par la description Narrator.
@@ -773,7 +773,7 @@ pub fn description_lines(
     } else {
         36
     };
-    chars.div_ceil(per_line).clamp(1, 3) as i32
+    chars.div_ceil(per_line).clamp(1, 8) as i32
 }
 
 /// Nombre de champs correspondant à une recherche, sans
@@ -1458,8 +1458,8 @@ mod tests {
         );
         assert_eq!(
             description_lines(&"a".repeat(500), false, false),
-            3,
-            "plafond trois lignes, jamais une carte géante"
+            8,
+            "plafond huit lignes, aide longue visible"
         );
         assert_eq!(
             description_lines(&"é".repeat(37), false, false),

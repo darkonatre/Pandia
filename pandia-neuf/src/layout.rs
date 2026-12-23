@@ -599,10 +599,19 @@ impl ChromeDensity {
                 * ((win_w - 4.0 - reserve).max(0.0) / 10.0)
         } else {
             const W: [f32; 10] = [56.0,52.0,54.0,58.0,48.0,48.0,76.0,50.0,60.0,44.0];
+            // Libellés courts : largeurs dédiées, même
+            // somme 546, « Aide »/« Fich » lisibles à 560.
+            const W_SHORT: [f32; 10] =
+                [54.0,56.0,56.0,56.0,48.0,48.0,52.0,56.0,56.0,64.0];
             let scale = ((win_w - reserve - 60.0 * k)
                 / (546.0 * k.max(0.1)))
             .clamp(0.3, 1.0);
-            (12.0 + W.iter().take(index as usize).sum::<f32>()
+            let widths = if Self::menu_short_labels(scale, false) {
+                W_SHORT
+            } else {
+                W
+            };
+            (12.0 + widths.iter().take(index as usize).sum::<f32>()
                 * scale + index * 4.0) * k
         };
         anchor.min((win_w - panel_w - 8.0).max(8.0)).max(8.0)
@@ -2272,7 +2281,7 @@ mod tests {
         // avant la réserve épingle + boutons (178),
         // Aide ancrée sous son titre resserré.
         let aide700 = d.menu_family_x(9, 700.0, 200.0, 1.0, false);
-        assert!((aide700 - 472.8).abs() < 0.5, "{aide700}");
+        assert!((aide700 - 455.8).abs() < 0.5, "{aide700}");
         assert_eq!(d.menu_family_x(0, 300.0, 276.0, 1.0, true), 8.0);
         assert_eq!(d.menu_family_x(9, 300.0, 276.0, 1.0, true), 16.0);
         // Garde source : accueil sous la barre de menus,
@@ -2307,6 +2316,13 @@ mod tests {
         let ui = include_str!("../ui/app.slint")
             .replace("\r\n", "\n");
         assert!(ui.contains("property <bool> menu-short:"));
+        assert!(ui.contains(
+            "[54px,56px,56px,56px,48px,48px,52px,56px,56px,64px][i]"));
+        // À 560, chaque famille courte garde 28 pt.
+        let scale = (560.0 - 178.0 - 60.0) / 546.0;
+        for w in [54.0,56.0,56.0,56.0,48.0,48.0,52.0,56.0,56.0,64.0] {
+            assert!(w * scale >= 28.0, "{w}");
+        }
         assert!(ui.contains("root.title-in-bar"));
     }
 

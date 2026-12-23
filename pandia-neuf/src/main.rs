@@ -5998,6 +5998,21 @@ fn publish_seek_thumb(
     app.set_seek_hover_thumb_w(w_pt * k);
     app.set_seek_hover_thumb_h(h_pt * k);
     app.set_seek_hover_thumb_ready(true);
+    // Première image portrait : la bulle réservée au
+    // rapport 16/9 se resserre tout de suite, centrée
+    // sur le curseur, sans attendre un mouvement.
+    let old_w = app.get_seek_hover_width();
+    if old_w > 0.0 {
+        let win_w = app.window().size().width as f32
+            / app.window().scale_factor().max(0.1);
+        let new_w = (pandia_neuf::seek_preview::thumb_bubble_width_pt(w_pt)
+            * k)
+            .min((win_w - 16.0).max(0.0));
+        let center = app.get_seek_hover_x() + old_w / 2.0;
+        let max_x = (win_w - new_w - 8.0).max(8.0);
+        app.set_seek_hover_width(new_w);
+        app.set_seek_hover_x((center - new_w / 2.0).clamp(8.0, max_x));
+    }
 }
 
 /// Met à jour la miniature pour l'instant survolé et
@@ -6076,9 +6091,11 @@ fn update_seek_thumbnail(
             ui.aspect = image.aspect_h_over_w();
             ui.shown_key = Some(key);
             ui.pending_key = None;
+            let (w_pt, _) = thumbs::display_size_pt(
+                settings.width_pt, image.aspect_h_over_w());
             drop(ui);
             publish_seek_thumb(app, &image, settings);
-            return bubble_width_pt;
+            return pandia_neuf::seek_preview::thumb_bubble_width_pt(w_pt);
         }
     }
     if ui.spawn_failed || !ui.failures.may_request(&key) {
@@ -12200,7 +12217,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let weak = app.as_weak();
+        let seek_thumb_ui = seek_thumb_ui.clone();
         app.on_seek_hover_end(move || {
+            // Fin de survol : annuler le travail
+            // invisible (préchargement des voisins)
+            // au lieu de le laisser concurrencer la
+            // lecture ; cache et image affichée gardés
+            // pour un re-survol immédiat.
+            {
+                let mut ui = seek_thumb_ui.borrow_mut();
+                ui.hover_key = None;
+                ui.pending_key = None;
+                if let Some(worker) = ui.worker.as_mut() {
+                    worker.cancel();
+                }
+            }
             if let Some(app) = weak.upgrade() {
                 app.set_seek_hover_visible(false);
             }

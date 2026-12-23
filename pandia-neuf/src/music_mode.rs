@@ -1720,6 +1720,11 @@ mod tests {
             "(root.music-marquee - 0.22) / 0.56",
             "x: 8px * root.k; width: parent.width - 16px * root.k;",
             "font-size: 12px * root.k; font-weight: 700;",
+            "function restart-music-marquee()",
+            "changed music-title => { root.restart-music-marquee(); }",
+            "root.music-marquee > 0.22 ? 1 : 0",
+            "root.music-marquee < 0.78 ? 1 : 0",
+            "horizontal-alignment: left;",
         ] {
             assert!(ui.contains(requis), "titre musique absent : {requis}");
         }

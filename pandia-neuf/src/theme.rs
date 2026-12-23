@@ -434,6 +434,11 @@ mod tests {
             assert!(ui.contains(requis),
                 "biseau verre absent : {requis}");
         }
+        // Cinq zones flottantes, aucune en double :
+        // menu, OSC, OSD, sidebar, bulle miniature.
+        assert_eq!(ui.matches("GlassBevel {").count(), 5);
+        assert!(ui.contains(
+            "if root.glass && !root.music-expanded: GlassBevel {"));
     }
     #[test]
     fn contraste_eleve_localfree_seulement_si_actif() {

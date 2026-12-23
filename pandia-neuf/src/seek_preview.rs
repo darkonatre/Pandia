@@ -28,6 +28,19 @@ pub fn thumb_bubble_width_pt(thumb_w_pt: f32) -> f32 {
         BUBBLE_WIDTH_PT
     }
 }
+/// Hauteur de bulle au contenu réel, en points :
+/// heure 18 + paddings, chapitre 14 + écart, miniature
+/// avec rebord haut 4 au lieu de 6 (miroir exact de
+/// `ui/app.slint`, plus de vide réservé sous l'heure).
+pub fn bubble_height_pt(thumb_h_pt: f32, chapter: bool) -> f32 {
+    let base = if chapter { 45.0 } else { 30.0 };
+    if thumb_h_pt.is_finite() && thumb_h_pt > 0.0 {
+        base + thumb_h_pt - 2.0
+    } else {
+        base
+    }
+}
+
 /// Géométrie OSC partagée avec `ui/app.slint` : barre
 /// flottante 460 × k, piste décalée de 58 × k (8 marge
 /// basse relevée + 46 temps + 4 écart), piste = barre
@@ -535,6 +548,24 @@ mod tests {
         assert_eq!(thumb_bubble_width_pt(100.0), 108.0);
         for invalide in [0.0, -5.0, f32::NAN, f32::INFINITY] {
             assert_eq!(thumb_bubble_width_pt(invalide), BUBBLE_WIDTH_PT);
+        }
+    }
+
+    #[test]
+    fn bulle_hauteur_au_contenu_reel() {
+        assert_eq!(bubble_height_pt(0.0, false), 30.0);
+        assert_eq!(bubble_height_pt(0.0, true), 45.0);
+        assert_eq!(bubble_height_pt(112.5, false), 140.5);
+        assert_eq!(bubble_height_pt(112.5, true), 155.5);
+        assert_eq!(bubble_height_pt(f32::NAN, false), 30.0);
+        // Miroir Slint exact.
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        for requis in [
+            "(root.seek-hover-chapter == \"\" ? 30px : 45px) * root.k",
+            "root.seek-hover-thumb-h - 2px * root.k",
+            "height: 18px * root.k;",
+        ] {
+            assert!(ui.contains(requis), "bulle absente : {requis}");
         }
     }
 

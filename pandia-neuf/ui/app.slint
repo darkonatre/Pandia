@@ -4723,26 +4723,32 @@ export component App inherits Window {
     // (voir le clip ci-dessous) et si les animations sont
     // activées ; sinon titre centré ou élidé au repos.
     property <float> music-marquee: 0;
-    // Réarmement du défilement : à chaque nouveau titre
-    // et à l'entrée en musique, on repart du début
-    // (phase 0, pause lisible) au lieu de prendre le
-    // titre en pleine course depuis le lancement de
-    // l'application (test écran 23 déc. : début coupé).
-    // Désarmé = durée 0, retour instantané à 0, puis le
-    // minuteur réarme et relance l'aller-retour 12 s.
-    property <bool> music-marquee-armed: true;
-    animate music-marquee { duration: root.music-marquee-dur; iteration-count: -1; direction: alternate; easing: ease-in-out; }
-    init => { root.music-marquee = 1; }
+    property <float> music-marquee-direction: 1;
+    // Survol du titre : défilement gelé exactement où il
+    // est, pour relire sans courir après le texte, puis
+    // reprise dans le même sens au départ du pointeur.
+    // Dépasser IINA sans ajouter de contrôle visible.
+    property <bool> music-marquee-hover: false;
+    // Phase affichée : pause 30 % à chaque extrémité,
+    // glissement 40 % adouci aux deux bouts (miroir de
+    // music_mode::music_title_marquee_phase).
+    property <float> music-marquee-s:
+        max(0, min(1, (root.music-marquee - 0.30) / 0.40));
+    property <float> music-marquee-display:
+        root.music-marquee-s * root.music-marquee-s
+            * (3 - 2 * root.music-marquee-s);
+    // À chaque nouveau titre et à l'entrée en musique,
+    // repartir du début (phase 0, pause lisible) au lieu
+    // de prendre le titre en pleine course depuis le
+    // lancement de l'application (test écran 23 déc.).
     changed music-title => {
-        root.music-marquee-armed = false;
         root.music-marquee = 0;
-        music-marquee-timer.running = true;
+        root.music-marquee-direction = 1;
     }
     changed media-title => {
         if (root.music-mode) {
-            root.music-marquee-armed = false;
             root.music-marquee = 0;
-            music-marquee-timer.running = true;
+            root.music-marquee-direction = 1;
         }
     }
     // Animations réactivées en pleine musique : repartir
@@ -4750,9 +4756,8 @@ export component App inherits Window {
     // (audit conseil : aucun événement ne relançait).
     changed animations-enabled => {
         if (root.music-mode) {
-            root.music-marquee-armed = false;
             root.music-marquee = 0;
-            music-marquee-timer.running = true;
+            root.music-marquee-direction = 1;
         }
     }
     property <bool> music-cover-hidden: false;
@@ -4788,10 +4793,10 @@ export component App inherits Window {
     changed music-mode => {
         root.music-chrome-revealed = false;
         // Entrée en musique : titre relu depuis le début.
-        root.music-marquee-armed = false;
         root.music-marquee = 0;
-        music-marquee-timer.running = true;
+        root.music-marquee-direction = 1;
         if (!root.music-mode) {
+            root.music-marquee-hover = false;
             root.music-volume-open = false;
             root.music-cover-hidden = false;
             root.music-list-shown = false;
@@ -5524,9 +5529,6 @@ export component App inherits Window {
     }
     property <duration> controls-dur: root.animations-enabled ? 200ms : 0ms;
     property <duration> osd-out-dur: root.animations-enabled ? 500ms : 0ms;
-    // Défilement titre musique : coupé avec les animations,
-    // hors musique et dès que les contrôles remplacent le titre.
-    property <duration> music-marquee-dur: root.animations-enabled ? (root.music-marquee-armed && root.music-mode ? 12000ms : 0ms) : 0ms;
     // Texte retenu pendant le fondu de sortie (OSD 500 ms,
     // reprise accueil) : sans lui, le texte disparaîtrait
     // d'un coup dès la fermeture, fondu vide.
@@ -5684,16 +5686,26 @@ export component App inherits Window {
             else { delogo-h-input.focus(); }
         }
     }
-    // Réarme le défilement du titre musique une frame
-    // après le retour instantané à la phase 0.
+    // Défilement du titre musique piloté par phase pour
+    // pouvoir le geler au survol : aller-retour 12 s par
+    // sens, pas de 16 ms, réflexion aux extrémités sans
+    // perdre le dépassement (miroir de
+    // music_mode::music_title_marquee_step). Coupé hors
+    // musique, animations coupées et pendant le survol.
     music-marquee-timer := Timer {
-        interval: 1ms; running: false;
+        interval: 16ms;
+        running: root.animations-enabled && root.music-mode
+            && !root.music-marquee-hover;
         triggered => {
-            self.running = false;
-            root.music-marquee-armed = true;
-            // Sortie de musique entre-temps : ne pas
-            // relancer, l'entrée suivante repartira de 0.
-            if (root.music-mode) { root.music-marquee = 1; }
+            root.music-marquee = root.music-marquee
+                + root.music-marquee-direction * (16 / 12000);
+            if (root.music-marquee >= 1) {
+                root.music-marquee = 2 - root.music-marquee;
+                root.music-marquee-direction = -1;
+            } else if (root.music-marquee <= 0) {
+                root.music-marquee = -root.music-marquee;
+                root.music-marquee-direction = 1;
+            }
         }
     }
     playlist-side-timer := Timer {
@@ -7427,8 +7439,9 @@ export component App inherits Window {
         // Zone basse musique permanente : titre gras 13 et
         // artiste-album 11 secondaire au-dessus des contrôles
         // et de la progression, jamais remplacés au survol.
-        // Aucune TouchArea : le survol traverse vers le fond
-        // de la barre.
+        // Survoler le titre gèle son défilement pour le
+        // relire ; le geste ne clique rien et réveille la
+        // barre comme le fond libre.
         Rectangle {
             visible: root.music-mode;
             clip: true;
@@ -7450,8 +7463,7 @@ export component App inherits Window {
                     ? (parent.width - self.preferred-width) / 2
                     : root.animations-enabled
                         ? -(self.preferred-width - parent.width)
-                            * max(0, min(1,
-                                (root.music-marquee - 0.30) / 0.40))
+                            * root.music-marquee-display
                         : 0px;
                 width: root.animations-enabled
                     ? self.preferred-width : parent.width;
@@ -7470,14 +7482,30 @@ export component App inherits Window {
                 x: 0; width: 14px * root.k; height: parent.height;
                 background: @linear-gradient(90deg, Palette.surface 0%, transparent 100%);
                 opacity: music-title-text.preferred-width > parent.width && root.animations-enabled
-                    ? min(1, max(0, (root.music-marquee - 0.30) / 0.40) * 4) : 0;
+                    ? min(1, root.music-marquee-display * 4) : 0;
             }
             Rectangle {
                 x: parent.width - 14px * root.k; width: 14px * root.k; height: parent.height;
                 background: @linear-gradient(90deg, transparent 0%, Palette.surface 100%);
                 opacity: music-title-text.preferred-width > parent.width && root.animations-enabled
-                    ? min(1, (1 - max(0, min(1, (root.music-marquee - 0.30) / 0.40))) * 4) : 0;
+                    ? min(1, (1 - root.music-marquee-display) * 4) : 0;
             }
+        }
+        // Zone de survol élargie au-dessus du titre (22
+        // au lieu de 18, audit conseil : cible trop mince)
+        // sans voler le sous-titre ni les contrôles.
+        music-marquee-touch := TouchArea {
+            accessible-role: none;
+            x: 8px * root.k; width: parent.width - 16px * root.k;
+            y: 0; height: 22px * root.k;
+            enabled: root.has-media && root.osc-shown
+                && root.music-mode;
+            changed has-hover => {
+                root.music-marquee-hover = self.has-hover;
+                root.pointer-activity();
+            }
+            changed mouse-x => { root.pointer-activity(); }
+            changed mouse-y => { root.pointer-activity(); }
         }
         Text {
             accessible-role: none;

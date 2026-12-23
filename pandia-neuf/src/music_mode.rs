@@ -1628,20 +1628,52 @@ impl MusicMode {
 /// nettoyés comme les menus (contrôles et marques de
 /// direction retirés, 80 caractères) : un tag hostile ne
 /// casse ni l'affichage ni la fenêtre.
-/// Phase du défilement du titre musique (0..1 en
-/// aller-retour) remappée avec une pause lisible à
-/// chaque extrémité : le début du titre reste affiché
-/// entier un moment avant de glisser, puis la fin reste
-/// affichée avant le retour (tests écran 22-23 déc. :
-/// début encore coupé en pleine course à 8 s ; cycle
-/// porté à 12 s, pauses 30 % soit 3,6 s par bout). Miroir exact
-/// de l'expression Slint du titre ; entrée aberrante
-/// bornée, jamais de saut.
+/// Phase affichée du défilement du titre musique :
+/// pause lisible de 30 % à chaque extrémité, puis
+/// glissement de 40 % adouci aux deux bouts. Sur un
+/// aller de 12 s, le début reste entier 3,6 s, le titre
+/// glisse 4,8 s et la fin reste entière 3,6 s (tests
+/// écran 22-23 déc. : début coupé en pleine course).
+/// Miroir exact de l'expression Slint du titre ; entrée
+/// aberrante bornée, jamais de saut.
 pub fn music_title_marquee_phase(phase: f32) -> f32 {
     if !phase.is_finite() {
         return 0.0;
     }
-    ((phase.clamp(0.0, 1.0) - 0.30) / 0.40).clamp(0.0, 1.0)
+    let s = ((phase.clamp(0.0, 1.0) - 0.30) / 0.40).clamp(0.0, 1.0);
+    s * s * (3.0 - 2.0 * s)
+}
+
+/// Avance la phase du titre musique d'un pas de
+/// minuteur, avec réflexion aux extrémités sans perdre
+/// le dépassement. Le survol ne touche ni la phase ni
+/// le sens : le minuteur Slint s'arrête, puis reprend
+/// exactement où le titre était gelé. Entrées
+/// aberrantes bornées, sens toujours ±1.
+pub fn music_title_marquee_step(
+    phase: f32,
+    direction: f32,
+    elapsed_ms: f32,
+) -> (f32, f32) {
+    let phase = if phase.is_finite() {
+        phase.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let direction = if direction < 0.0 { -1.0 } else { 1.0 };
+    let elapsed_ms = if elapsed_ms.is_finite() {
+        elapsed_ms.clamp(0.0, 12_000.0)
+    } else {
+        0.0
+    };
+    let next = phase + direction * (elapsed_ms / 12_000.0);
+    if next >= 1.0 {
+        ((2.0 - next).clamp(0.0, 1.0), -1.0)
+    } else if next <= 0.0 {
+        ((-next).clamp(0.0, 1.0), 1.0)
+    } else {
+        (next, direction)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1713,34 +1745,53 @@ mod tests {
         assert_eq!(music_title_marquee_phase(f32::NAN), 0.0);
         assert_eq!(music_title_marquee_phase(-1.0), 0.0);
         assert_eq!(music_title_marquee_phase(2.0), 1.0);
+        // Pas du minuteur et réflexion sans perte, base
+        // de la pause au survol : phase et sens gelés
+        // pendant le survol, reprise exacte ensuite.
+        let (phase, sens) = music_title_marquee_step(0.5, 1.0, 16.0);
+        assert!((phase - (0.5 + 16.0 / 12_000.0)).abs() < 0.000_01);
+        assert_eq!(sens, 1.0);
+        let (phase, sens) = music_title_marquee_step(0.999, 1.0, 32.0);
+        assert!((phase - (2.0 - (0.999 + 32.0 / 12_000.0))).abs() < 0.000_01);
+        assert_eq!(sens, -1.0);
+        let (phase, sens) = music_title_marquee_step(0.001, -1.0, 32.0);
+        assert!((phase - (32.0 / 12_000.0 - 0.001)).abs() < 0.000_01);
+        assert_eq!(sens, 1.0);
+        assert_eq!(music_title_marquee_step(f32::NAN, 0.0, f32::NAN), (0.0, 1.0));
         // Miroir Slint : mêmes bornes, titre élargi et
         // police réduite pour tenir sans défilement quand
         // le dépassement est faible.
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         for requis in [
             "(root.music-marquee - 0.30) / 0.40",
+            "root.music-marquee-s * root.music-marquee-s",
             "x: 8px * root.k; width: parent.width - 16px * root.k;",
             "font-size: 12px * root.k; font-weight: 700;",
             // Redémarrage au début à chaque nouveau titre
             // et à l'entrée en musique, jamais pris en
             // pleine course (test écran 23 déc.).
             "changed music-title => {",
-            // Cycle 12 s : pause 3,6 s à chaque bout,
-            // glissement 4,8 s, début lisible plus
-            // longtemps (test écran 23 déc. 8,9/10).
-            "root.music-marquee-armed && root.music-mode ? 12000ms",
             "changed animations-enabled => {",
-            "if (root.music-mode) { root.music-marquee = 1; }",
-            "root.music-marquee-armed = false;",
-            "music-marquee-timer.running = true;",
-            "root.music-marquee-armed = true;",
+            "root.music-marquee-direction = 1;",
+            // Cycle 12 s piloté par phase : pause 3,6 s à
+            // chaque bout, glissement 4,8 s, gel exact au
+            // survol du titre et reprise dans le même sens.
+            "interval: 16ms;",
+            "root.animations-enabled && root.music-mode",
+            "&& !root.music-marquee-hover;",
+            "root.music-marquee-direction * (16 / 12000)",
+            "music-marquee-touch := TouchArea {",
+            "y: 0; height: 22px * root.k;",
+            "root.music-marquee-hover = self.has-hover;",
             // Fondus seulement du côté coupé : rien à
             // gauche en phase 0, rien à droite en phase 1.
-            "? min(1, max(0, (root.music-marquee - 0.30) / 0.40) * 4) : 0;",
-            "? min(1, (1 - max(0, min(1, (root.music-marquee - 0.30) / 0.40))) * 4) : 0;",
+            "? min(1, root.music-marquee-display * 4) : 0;",
+            "? min(1, (1 - root.music-marquee-display) * 4) : 0;",
         ] {
             assert!(ui.contains(requis), "titre musique absent : {requis}");
         }
+        assert!(!ui.contains("music-marquee-armed"));
+        assert!(!ui.contains("animate music-marquee"));
     }
 
     #[test]

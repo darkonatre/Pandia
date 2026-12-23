@@ -665,7 +665,7 @@ mod tests {
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 16, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + titre musique 6 s + fenêtres historique, Réglages, Journal, Inspecteur et À propos
+        assert_eq!(named.len(), 15, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + fenêtres historique, Réglages, Journal, Inspecteur et À propos ; titre musique piloté par phase pausable au survol
         // Aucun `animate` en durée littérale : tous passent par
         // une propriété *-dur coupable. Exceptions 0 ms : l'OSD
         // asymétrique relevé (entrée immédiate, sortie 500 ms

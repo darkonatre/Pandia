@@ -64,6 +64,7 @@ pub struct HomeCompactLayout {
     pub open_button_w: f32,
     pub drop_zone_shown: bool,
     pub nav_row_shown: bool,
+    pub search_full_row: bool,
 }
 
 pub fn home_compact_layout(window_w: f32) -> HomeCompactLayout {
@@ -76,6 +77,7 @@ pub fn home_compact_layout(window_w: f32) -> HomeCompactLayout {
             open_button_w: 0.0,
             drop_zone_shown: false,
             nav_row_shown: true,
+            search_full_row: true,
         };
     }
     let compact = window_w < HOME_COMPACT_MAX_W;
@@ -108,6 +110,9 @@ pub fn home_compact_layout(window_w: f32) -> HomeCompactLayout {
         },
         drop_zone_shown: !compact,
         nav_row_shown: window_w < 900.0,
+        // Très étroit : recherche pleine largeur sous
+        // les filtres, même seuil que le titre retiré.
+        search_full_row: window_w < 560.0,
     }
 }
 
@@ -3572,6 +3577,8 @@ mod tests {
         assert!(seuil.drop_zone_shown);
         assert!(seuil.nav_row_shown);
         assert!(!home_compact_layout(900.0).nav_row_shown);
+        assert!(home_compact_layout(559.0).search_full_row);
+        assert!(!home_compact_layout(560.0).search_full_row);
         assert_eq!(home_compact_layout(1920.0).content_w, 1180.0);
         // Invalides : jamais de largeur négative.
         for w in [f32::NAN, f32::INFINITY, 0.0, -10.0] {
@@ -3592,6 +3599,8 @@ mod tests {
             "if root.width >= 760px: Rectangle {",
             "width: root.width < 760px ? 188px : 232px;",
             "let pitch = root.width < 760px ? 202px : 246px;",
+            "if root.width < 560px: HomeSearchPill {",
+            "if root.width >= 560px: HomeSearchPill {",
         ] {
             assert!(ui.contains(needle),
                 "garde accueil compact absente : {needle}");

@@ -4440,6 +4440,103 @@ component SidebarPanel inherits Rectangle {
         }
     }}
 
+// Recherche accueil maquette : pilule unique réutilisée
+// dans la rangée filtres en large et pleine largeur sous
+// les filtres en très étroit (< 560, modèle
+// layout::home_compact_layout). Même champ, mêmes gestes :
+// compteur résultats, effacer, Échap vide puis rend le
+// focus au lecteur, Entrée ouvre le premier résultat.
+component HomeSearchPill inherits Rectangle {
+    in property <bool> lang-en;
+    in-out property <string> query;
+    in property <string> results;
+    in property <bool> has-media;
+    in property <duration> controls-dur;
+    callback query-changed(string);
+    callback submit();
+    callback escape-empty();
+    height: 34px; border-radius: 17px;
+    background: Palette.veil-08;
+    border-width: 1px;
+    border-color: home-search.has-focus
+        ? Palette.panda-accent : Palette.veil-18;
+    animate border-color { duration: root.controls-dur; easing: ease-in-out; }
+    Text {
+        accessible-role: none;
+        visible: root.query == "";
+        x: 14px; width: parent.width - 28px;
+        text: root.lang-en
+            ? "Search media…" : "Rechercher un média…";
+        font-size: 12px; color: Palette.text-secondary;
+        vertical-alignment: center; overflow: elide;
+    }
+    home-search := TextInput {
+        accessible-role: text-input;
+        accessible-label: root.lang-en
+            ? "Search media" : "Rechercher un média";
+        accessible-value: self.text;
+        accessible-enabled: !root.has-media;
+        enabled: !root.has-media;
+        x: 14px;
+        width: parent.width - 44px
+            - (root.results != "" ? 52px : 0px);
+        height: parent.height;
+        text <=> root.query;
+        font-size: 12px; color: Palette.text;
+        vertical-alignment: center; single-line: true;
+        edited => { root.query-changed(self.text); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.query != "") {
+                    root.query = "";
+                    root.query-changed("");
+                } else {
+                    root.escape-empty();
+                }
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                root.submit();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    if root.results != "": Text {
+        accessible-role: none;
+        x: parent.width - 84px; width: 44px;
+        text: root.results;
+        font-size: 11px; color: Palette.text-secondary;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    if root.query != "": Rectangle {
+        x: parent.width - 34px;
+        width: 26px; height: 26px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 13px;
+        background: home-clear-touch.has-hover
+            ? Palette.veil-18 : transparent;
+        DrawnGlyph { kind: 0; glyph-color: Palette.text;
+                     glyph-size: 12px;
+                     width: parent.width; height: parent.height; }
+        home-clear-touch := TouchArea {
+            accessible-role: button;
+            accessible-label: root.lang-en
+                ? "Clear search" : "Effacer la recherche";
+            accessible-enabled: !root.has-media;
+            accessible-action-default => {
+                if (!root.has-media) { self.clicked(); }
+            }
+            enabled: !root.has-media;
+            clicked => {
+                root.query = "";
+                root.query-changed("");
+                home-search.focus();
+            } }
+    }
+}
+
 export component App inherits Window {
     default-font-family: "Segoe UI Variable";
     title: "Pandia";
@@ -6580,95 +6677,35 @@ export component App inherits Window {
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                // Recherche accueil maquette : pilule,
-                // compteur résultats, effacer, Échap vide
-                // puis rend le focus au lecteur.
-                Rectangle {
+                // Recherche dans la rangée dès 560 px ;
+                // en très étroit elle passe pleine largeur
+                // sous les filtres (voir plus bas).
+                if root.width >= 560px: HomeSearchPill {
                     width: min(280px, max(150px, parent.width * 0.32));
-                    height: 34px; y: 1px; border-radius: 17px;
-                    background: Palette.veil-08;
-                    border-width: 1px;
-                    border-color: home-search.has-focus
-                        ? Palette.panda-accent : Palette.veil-18;
-                    animate border-color { duration: root.controls-dur; easing: ease-in-out; }
-                    Text {
-                        accessible-role: none;
-                        visible: root.home-query == "";
-                        x: 14px; width: parent.width - 28px;
-                        text: root.lang-en
-                            ? "Search media…" : "Rechercher un média…";
-                        font-size: 12px; color: Palette.text-secondary;
-                        vertical-alignment: center; overflow: elide;
-                    }
-                    home-search := TextInput {
-                        accessible-role: text-input;
-                        accessible-label: root.lang-en
-                            ? "Search media" : "Rechercher un média";
-                        accessible-value: self.text;
-                        accessible-enabled: !root.has-media;
-                        enabled: !root.has-media;
-                        x: 14px;
-                        width: parent.width - 44px
-                            - (root.home-results != "" ? 52px : 0px);
-                        height: parent.height;
-                        text <=> root.home-query;
-                        font-size: 12px; color: Palette.text;
-                        vertical-alignment: center; single-line: true;
-                        edited => { root.home-query-changed(self.text); }
-                        key-pressed(event) => {
-                            if (event.text == Key.Escape) {
-                                if (root.home-query != "") {
-                                    root.home-query = "";
-                                    root.home-query-changed("");
-                                } else {
-                                    fs.focus();
-                                }
-                                return accept;
-                            }
-                            if (event.text == Key.Return) {
-                                // Entrée ouvre le premier
-                                // résultat visible, comme un
-                                // champ de recherche natif.
-                                root.home-search-submit();
-                                return accept;
-                            }
-                            return reject;
-                        }
-                    }
-                    if root.home-results != "": Text {
-                        accessible-role: none;
-                        x: parent.width - 84px; width: 44px;
-                        text: root.home-results;
-                        font-size: 11px; color: Palette.text-secondary;
-                        horizontal-alignment: right;
-                        vertical-alignment: center;
-                    }
-                    if root.home-query != "": Rectangle {
-                        x: parent.width - 34px;
-                        width: 26px; height: 26px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 13px;
-                        background: home-clear-touch.has-hover
-                            ? Palette.veil-18 : transparent;
-                        DrawnGlyph { kind: 0; glyph-color: Palette.text;
-                                     glyph-size: 12px;
-                                     width: parent.width; height: parent.height; }
-                        home-clear-touch := TouchArea {
-                            accessible-role: button;
-                            accessible-label: root.lang-en
-                                ? "Clear search" : "Effacer la recherche";
-                            accessible-enabled: !root.has-media;
-                            accessible-action-default => {
-                                if (!root.has-media) { self.clicked(); }
-                            }
-                            enabled: !root.has-media;
-                            clicked => {
-                                root.home-query = "";
-                                root.home-query-changed("");
-                                home-search.focus();
-                            } }
-                    }
+                    y: 1px;
+                    lang-en: root.lang-en;
+                    query <=> root.home-query;
+                    results: root.home-results;
+                    has-media: root.has-media;
+                    controls-dur: root.controls-dur;
+                    query-changed(q) => { root.home-query-changed(q); }
+                    submit => { root.home-search-submit(); }
+                    escape-empty => { fs.focus(); }
                 }
+            }
+            // Très étroit (< 560) : recherche pleine
+            // largeur sous les filtres, modèle
+            // layout::home_compact_layout. Les cartes
+            // gardent le reste de la hauteur.
+            if root.width < 560px: HomeSearchPill {
+                lang-en: root.lang-en;
+                query <=> root.home-query;
+                results: root.home-results;
+                has-media: root.has-media;
+                controls-dur: root.controls-dur;
+                query-changed(q) => { root.home-query-changed(q); }
+                submit => { root.home-search-submit(); }
+                escape-empty => { fs.focus(); }
             }
             // Récents en cartes affiches horizontales.
             recent-flick := Flickable {

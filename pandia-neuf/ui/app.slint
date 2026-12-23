@@ -4723,8 +4723,38 @@ export component App inherits Window {
     // (voir le clip ci-dessous) et si les animations sont
     // activées ; sinon titre centré ou élidé au repos.
     property <float> music-marquee: 0;
+    // Réarmement du défilement : à chaque nouveau titre
+    // et à l'entrée en musique, on repart du début
+    // (phase 0, pause lisible) au lieu de prendre le
+    // titre en pleine course depuis le lancement de
+    // l'application (test écran 23 déc. : début coupé).
+    // Désarmé = durée 0, retour instantané à 0, puis le
+    // minuteur réarme et relance l'aller-retour 12 s.
+    property <bool> music-marquee-armed: true;
     animate music-marquee { duration: root.music-marquee-dur; iteration-count: -1; direction: alternate; easing: ease-in-out; }
     init => { root.music-marquee = 1; }
+    changed music-title => {
+        root.music-marquee-armed = false;
+        root.music-marquee = 0;
+        music-marquee-timer.running = true;
+    }
+    changed media-title => {
+        if (root.music-mode) {
+            root.music-marquee-armed = false;
+            root.music-marquee = 0;
+            music-marquee-timer.running = true;
+        }
+    }
+    // Animations réactivées en pleine musique : repartir
+    // du début, sinon le titre resterait figé en phase 1
+    // (audit conseil : aucun événement ne relançait).
+    changed animations-enabled => {
+        if (root.music-mode) {
+            root.music-marquee-armed = false;
+            root.music-marquee = 0;
+            music-marquee-timer.running = true;
+        }
+    }
     property <bool> music-cover-hidden: false;
     // Playlist musique dépliée façon IINA (cahier §8) :
     // panneau playlist ouvert en musique = liste sous le
@@ -4757,6 +4787,10 @@ export component App inherits Window {
     property <bool> music-controls-shown: true;
     changed music-mode => {
         root.music-chrome-revealed = false;
+        // Entrée en musique : titre relu depuis le début.
+        root.music-marquee-armed = false;
+        root.music-marquee = 0;
+        music-marquee-timer.running = true;
         if (!root.music-mode) {
             root.music-volume-open = false;
             root.music-cover-hidden = false;
@@ -5492,7 +5526,7 @@ export component App inherits Window {
     property <duration> osd-out-dur: root.animations-enabled ? 500ms : 0ms;
     // Défilement titre musique : coupé avec les animations,
     // hors musique et dès que les contrôles remplacent le titre.
-    property <duration> music-marquee-dur: root.animations-enabled ? (root.music-mode ? 8000ms : 0ms) : 0ms;
+    property <duration> music-marquee-dur: root.animations-enabled ? (root.music-marquee-armed && root.music-mode ? 12000ms : 0ms) : 0ms;
     // Texte retenu pendant le fondu de sortie (OSD 500 ms,
     // reprise accueil) : sans lui, le texte disparaîtrait
     // d'un coup dès la fermeture, fondu vide.
@@ -5648,6 +5682,18 @@ export component App inherits Window {
             else if (root.delogo-focus == 1) { delogo-y-input.focus(); }
             else if (root.delogo-focus == 2) { delogo-w-input.focus(); }
             else { delogo-h-input.focus(); }
+        }
+    }
+    // Réarme le défilement du titre musique une frame
+    // après le retour instantané à la phase 0.
+    music-marquee-timer := Timer {
+        interval: 1ms; running: false;
+        triggered => {
+            self.running = false;
+            root.music-marquee-armed = true;
+            // Sortie de musique entre-temps : ne pas
+            // relancer, l'entrée suivante repartira de 0.
+            if (root.music-mode) { root.music-marquee = 1; }
         }
     }
     playlist-side-timer := Timer {
@@ -7396,7 +7442,7 @@ export component App inherits Window {
                 // Tient dans la zone : centré. Trop long :
                 // pause lisible au début, glissement lent,
                 // pause à la fin, retour (aller-retour
-                // 8 s, phase remappée comme
+                // 12 s, phase remappée comme
                 // music_mode::music_title_marquee_phase) ;
                 // animations coupées, élidé avec ellipse,
                 // jamais coupé net des deux côtés.
@@ -7405,7 +7451,7 @@ export component App inherits Window {
                     : root.animations-enabled
                         ? -(self.preferred-width - parent.width)
                             * max(0, min(1,
-                                (root.music-marquee - 0.22) / 0.56))
+                                (root.music-marquee - 0.30) / 0.40))
                         : 0px;
                 width: root.animations-enabled
                     ? self.preferred-width : parent.width;
@@ -7416,17 +7462,21 @@ export component App inherits Window {
                 font-size: 12px * root.k; font-weight: 700; color: Palette.text;
                 vertical-alignment: center;
             }
-            // Fondus de bord du défilement : le titre ne
-            // se coupe plus net contre le cadre.
+            // Fondus de bord du défilement : seulement du
+            // côté réellement coupé. Au début (phase 0)
+            // aucun fondu à gauche, la première lettre
+            // reste entière ; à la fin, aucun à droite.
             Rectangle {
                 x: 0; width: 14px * root.k; height: parent.height;
                 background: @linear-gradient(90deg, Palette.surface 0%, transparent 100%);
-                opacity: music-title-text.preferred-width > parent.width && root.animations-enabled ? 1 : 0;
+                opacity: music-title-text.preferred-width > parent.width && root.animations-enabled
+                    ? min(1, max(0, (root.music-marquee - 0.30) / 0.40) * 4) : 0;
             }
             Rectangle {
                 x: parent.width - 14px * root.k; width: 14px * root.k; height: parent.height;
                 background: @linear-gradient(90deg, transparent 0%, Palette.surface 100%);
-                opacity: music-title-text.preferred-width > parent.width && root.animations-enabled ? 1 : 0;
+                opacity: music-title-text.preferred-width > parent.width && root.animations-enabled
+                    ? min(1, (1 - max(0, min(1, (root.music-marquee - 0.30) / 0.40))) * 4) : 0;
             }
         }
         Text {

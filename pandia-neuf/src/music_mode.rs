@@ -1632,15 +1632,16 @@ impl MusicMode {
 /// aller-retour) remappée avec une pause lisible à
 /// chaque extrémité : le début du titre reste affiché
 /// entier un moment avant de glisser, puis la fin reste
-/// affichée avant le retour (test écran 22 déc. : titre
-/// coupé des deux côtés, début illisible). Miroir exact
+/// affichée avant le retour (tests écran 22-23 déc. :
+/// début encore coupé en pleine course à 8 s ; cycle
+/// porté à 12 s, pauses 30 % soit 3,6 s par bout). Miroir exact
 /// de l'expression Slint du titre ; entrée aberrante
 /// bornée, jamais de saut.
 pub fn music_title_marquee_phase(phase: f32) -> f32 {
     if !phase.is_finite() {
         return 0.0;
     }
-    ((phase.clamp(0.0, 1.0) - 0.22) / 0.56).clamp(0.0, 1.0)
+    ((phase.clamp(0.0, 1.0) - 0.30) / 0.40).clamp(0.0, 1.0)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1705,9 +1706,9 @@ mod tests {
     fn titre_musique_pause_aux_extremites() {
         // Pause au début et à la fin, glissement au centre.
         assert_eq!(music_title_marquee_phase(0.0), 0.0);
-        assert_eq!(music_title_marquee_phase(0.22), 0.0);
-        assert_eq!(music_title_marquee_phase(0.5), 0.5);
-        assert!((music_title_marquee_phase(0.78) - 1.0).abs() < 0.001);
+        assert_eq!(music_title_marquee_phase(0.30), 0.0);
+        assert!((music_title_marquee_phase(0.5) - 0.5).abs() < 0.001);
+        assert!((music_title_marquee_phase(0.70) - 1.0).abs() < 0.001);
         assert_eq!(music_title_marquee_phase(1.0), 1.0);
         assert_eq!(music_title_marquee_phase(f32::NAN), 0.0);
         assert_eq!(music_title_marquee_phase(-1.0), 0.0);
@@ -1717,9 +1718,26 @@ mod tests {
         // le dépassement est faible.
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         for requis in [
-            "(root.music-marquee - 0.22) / 0.56",
+            "(root.music-marquee - 0.30) / 0.40",
             "x: 8px * root.k; width: parent.width - 16px * root.k;",
             "font-size: 12px * root.k; font-weight: 700;",
+            // Redémarrage au début à chaque nouveau titre
+            // et à l'entrée en musique, jamais pris en
+            // pleine course (test écran 23 déc.).
+            "changed music-title => {",
+            // Cycle 12 s : pause 3,6 s à chaque bout,
+            // glissement 4,8 s, début lisible plus
+            // longtemps (test écran 23 déc. 8,9/10).
+            "root.music-marquee-armed && root.music-mode ? 12000ms",
+            "changed animations-enabled => {",
+            "if (root.music-mode) { root.music-marquee = 1; }",
+            "root.music-marquee-armed = false;",
+            "music-marquee-timer.running = true;",
+            "root.music-marquee-armed = true;",
+            // Fondus seulement du côté coupé : rien à
+            // gauche en phase 0, rien à droite en phase 1.
+            "? min(1, max(0, (root.music-marquee - 0.30) / 0.40) * 4) : 0;",
+            "? min(1, (1 - max(0, min(1, (root.music-marquee - 0.30) / 0.40))) * 4) : 0;",
         ] {
             assert!(ui.contains(requis), "titre musique absent : {requis}");
         }

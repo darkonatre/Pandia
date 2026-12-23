@@ -1332,6 +1332,15 @@ pub fn build_menus(ctx: &MenuContext) -> Vec<Menu> {
     menus
 }
 
+/// Regroupe les dix familles sous un seul bouton (décision
+/// Redouane 23 déc. 2026) : une racine « Menu », chaque famille
+/// devient un parent de cascade, ids de feuilles inchangés.
+pub fn grouped_menus(menus: Vec<Menu>) -> Vec<Menu> {
+    vec![Menu::new("menu", "Menu", menus.into_iter().map(|m| {
+        MenuItem::new(&format!("menu.{}", m.id), m.label).submenu(m.items)
+    }).collect())]
+}
+
 fn menu_pandia() -> Menu {
     Menu::new(
         "pandia",
@@ -1785,7 +1794,7 @@ fn menu_video(ctx: &MenuContext, media: bool) -> Menu {
             // Géométrie verrouillée en musique (carré 300)
             // et en mini : tailles, ajustement et zoom sont
             // grisés plutôt que morts, le dispatch revérifie.
-            MenuItem::new("video.taille_moitie", "Taille moitiée")
+            MenuItem::new("video.taille_moitie", "Taille moitié")
                 .enabled(media && !ctx.music_mode && !ctx.mini),
             MenuItem::new("video.taille_normale", "Taille normale")
                 .enabled(media && !ctx.music_mode && !ctx.mini),

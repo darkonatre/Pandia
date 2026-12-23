@@ -554,6 +554,9 @@ pub const MENU_GRISEES: &[(&str, &str, Option<&str>)] = &[
 
 /// Parents qui ouvrent un sous-menu (cascade, jamais dispatchés).
 pub const MENU_PARENTS_CASCADE: &[&str] = &[
+    "menu.pandia", "menu.fichier", "menu.edition", "menu.lecture",
+    "menu.video", "menu.audio", "menu.sous_titres", "menu.plugin",
+    "menu.fenetre", "menu.aide",
     "audio.filtres_enregistres",
     "audio.filtres_enregistres.supprimer",
     "audio.peripherique",
@@ -949,7 +952,7 @@ mod menu_registry_tests {
         let mut activable: HashMap<String, bool> = HashMap::new();
         let mut vus: HashSet<String> = HashSet::new();
         for (nom, ctx) in contextes() {
-            let menus = build_menus(&ctx);
+            let menus = crate::menus::grouped_menus(build_menus(&ctx));
             // Ids uniques hors séparateurs (menus de tête inclus).
             let mut ids: Vec<&str> = menus.iter().map(|m| m.id.as_str()).collect();
             let items = tous_items(&menus);

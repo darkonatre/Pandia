@@ -589,35 +589,11 @@ impl ChromeDensity {
     /// sur la largeur avant cette réserve. Borné à
     /// droite pour que le panneau reste dans la
     /// fenêtre, jamais avant 8.
-    pub fn menu_family_x(&self, family: i32, win_w: f32,
+    pub fn menu_family_x(&self, _family: i32, win_w: f32,
                          panel_w: f32, k: f32,
-                         music_or_mini: bool) -> f32 {
-        let index = family.clamp(0, 9) as f32;
-        let reserve =
-            crate::window_chrome::caption_reserve(music_or_mini, k);
-        let anchor = if music_or_mini {
-            4.0 + index
-                * ((win_w - 4.0 - reserve).max(0.0) / 10.0)
-        } else {
-            const W: [f32; 10] = [56.0,52.0,54.0,58.0,48.0,48.0,76.0,50.0,60.0,44.0];
-            // Libellés courts explicites (capture
-            // 23 déc. 15 h : « Pan/Fich/Vid » tronqués) :
-            // abréviations ponctuées, Vidéo/Audio entiers,
-            // largeurs redistribuées somme 532.
-            const W_SHORT: [f32; 10] =
-                [52.0,54.0,54.0,54.0,54.0,54.0,58.0,52.0,48.0,52.0];
-            let scale = ((win_w - reserve - 60.0 * k)
-                / (546.0 * k.max(0.1)))
-            .clamp(0.3, 1.0);
-            let widths = if Self::menu_short_labels(scale, false) {
-                W_SHORT
-            } else {
-                W
-            };
-            (12.0 + widths.iter().take(index as usize).sum::<f32>()
-                * scale + index * 4.0) * k
-        };
-        anchor.min((win_w - panel_w - 8.0).max(8.0)).max(8.0)
+                         _music_or_mini: bool) -> f32 {
+        // Bouton unique : panneau ancré sous le hamburger.
+        (12.0 * k.max(0.1)).min((win_w - panel_w - 8.0).max(8.0)).max(8.0)
     }
 
     /// Libellés courts des familles quand la ligne est
@@ -2301,34 +2277,34 @@ mod tests {
         // son titre (12 + i × 80), Aide (9) à 732, plus
         // jamais figé à gauche.
         assert_eq!(d.menu_family_x(0, 1920.0, 340.0, 1.0, false), 12.0);
-        assert_eq!(d.menu_family_x(1, 1920.0, 340.0, 1.0, false), 72.0);
-        assert_eq!(d.menu_family_x(9, 1920.0, 340.0, 1.0, false), 550.0);
+        assert_eq!(d.menu_family_x(1, 1920.0, 340.0, 1.0, false), 12.0);
+        assert_eq!(d.menu_family_x(9, 1920.0, 340.0, 1.0, false), 12.0);
         // k suit la barre, fenêtre étroite bornée à
         // droite, index aberrant ramené dans la barre.
-        assert_eq!(d.menu_family_x(9, 1920.0, 340.0, 1.25, false), 687.5);
-        assert_eq!(d.menu_family_x(9, 800.0, 340.0, 1.0, false), 452.0);
+        assert_eq!(d.menu_family_x(9, 1920.0, 340.0, 1.25, false), 15.0);
+        assert_eq!(d.menu_family_x(9, 800.0, 340.0, 1.0, false), 12.0);
         assert_eq!(d.menu_family_x(-3, 1920.0, 340.0, 1.0, false), 12.0);
-        assert_eq!(d.menu_family_x(99, 1920.0, 340.0, 1.0, false), 550.0);
+        assert_eq!(d.menu_family_x(99, 1920.0, 340.0, 1.0, false), 12.0);
         // Carré musique 300 : dix familles égales, panneau
         // presque pleine largeur borné dans la fenêtre.
         // Fenêtre étroite 700 : familles resserrées
         // avant la réserve épingle + boutons (178),
         // Aide ancrée sous son titre resserré.
         let aide700 = d.menu_family_x(9, 700.0, 200.0, 1.0, false);
-        assert!((aide700 - 454.2).abs() < 0.5, "{aide700}");
-        assert_eq!(d.menu_family_x(0, 300.0, 276.0, 1.0, true), 8.0);
-        assert_eq!(d.menu_family_x(9, 300.0, 276.0, 1.0, true), 16.0);
+        assert_eq!(aide700, 12.0);
+        assert_eq!(d.menu_family_x(0, 300.0, 276.0, 1.0, true), 12.0);
+        assert_eq!(d.menu_family_x(9, 300.0, 276.0, 1.0, true), 12.0);
         // Garde source : accueil sous la barre de menus,
         // tête du panda jamais coupée par elle.
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         assert!(ui.contains(
-            "width: max(0px, min(parent.width - 64px, 760px));"));
+            "width: root.home-col-w;"));
         assert!(ui.contains(
             "x: (parent.width - self.width) / 2;"));
         // Accueil centré verticalement, borné au
         // contenu (retest plein écran : grand vide bas).
         assert!(ui.contains(
-            "min(root.recent-rows.length * 32px, 320px)"));
+            "root.home-large ? 416px : 320px"));
         assert!(ui.contains(
             "(parent.height - root.menu-bar-h - self.height) / 2"));
         let main = include_str!("main.rs").replace("\r\n", "\n");
@@ -2349,14 +2325,8 @@ mod tests {
             f32::NAN, 594.0, 178.0, 0.0));
         let ui = include_str!("../ui/app.slint")
             .replace("\r\n", "\n");
-        assert!(ui.contains("property <bool> menu-short:"));
-        assert!(ui.contains(
-            "[52px,54px,54px,54px,54px,54px,58px,52px,48px,52px][i]"));
-        // À 560, chaque famille courte garde 28 pt.
-        let scale = (560.0 - 178.0 - 60.0) / 546.0;
-        for w in [52.0,54.0,54.0,54.0,54.0,54.0,58.0,52.0,48.0,52.0] {
-            assert!(w * scale >= 28.0, "{w}");
-        }
+        assert!(ui.contains("menu-btn-touch := TouchArea"));
+        assert!(ui.contains("root.menu-family(\"Menu\")"));
         assert!(ui.contains("root.title-in-bar"));
     }
 
@@ -2834,7 +2804,7 @@ mod tests {
             "enabled: root.title-wanted;",
             "root.tool-clicked(\"pin\");",
             "background: Palette.surface;",
-            "x: (parent.width - root.title-center-w) / 2;",
+            "x: root.title-bar-x;",
             "Imposé en mode musique/mini",
         ] {
             assert!(ui.contains(requis), "garde titre absente : {requis}");

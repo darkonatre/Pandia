@@ -2702,8 +2702,8 @@ mod tests {
             "out property <length> list-viewport-h:\n        history-flickable.height;",
             "out property <length> panel-viewport-h:\n        settings-sidebar.viewport-h;",
             "out property <length> recent-viewport-h:\n        recent-flick.height;",
-            "content-height: root.has-media ? 0px : root.recent-rows.length * 32px;",
-            "height: 32px; border-radius: 4px;",
+            "recent-card-w",
+            "height: root.home-large ? root.recent-card-h : 32px;",
         ] {
             assert!(ui.contains(requis),
                     "page visible réelle absente : {requis}");

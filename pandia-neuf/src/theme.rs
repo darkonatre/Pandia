@@ -630,7 +630,7 @@ mod tests {
         // image. Plus dans la barre haute : titre centré
         // façon IINA sans panda (test écran 23 déc. 2026).
         assert!(!UI.contains("../assets/panda.png"));
-        assert_eq!(UI.matches("@image-url(\"assets/panda_transparent.png\")").count(), 9);
+        assert_eq!(UI.matches("@image-url(\"assets/panda_transparent.png\")").count(), 10);
         // Autonomie : un clone frais compile sans avoir
         // construit l'ancien lecteur rust/ (build.rs
         // matérialise le PNG depuis ce texte versionné).

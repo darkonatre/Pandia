@@ -488,7 +488,7 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
     // aucun emprunt ne traverse un appel vers l'interface.
     let en = app.get_lang_en();
     let now = pandia_neuf::history::now_unix();
-    let (rows, resume, selected) = {
+    let (rows, resume, selected, resume_title, resume_detail, resume_progress, resume_monogram) = {
         let history = history.borrow();
         let selected = HOME_SELECTION.with(|sel| {
             sel.try_borrow().ok().and_then(|sel| sel.index(&history.recents))
@@ -520,8 +520,20 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
                 } else {
                     -1.0
                 },
+                monogram: pandia_neuf::launch::logo_initials(&titles[i]).into(),
             })
             .collect();
+        let resume_title = history.recents.first()
+            .filter(|r| r.resume_at().is_some())
+            .map(|_| titles[0].clone()).unwrap_or_default();
+        let resume_detail = history.recents.first()
+            .filter(|r| r.resume_at().is_some())
+            .map(|_| details[0].clone()).unwrap_or_default();
+        let resume_progress = history.recents.first()
+            .filter(|r| r.resume_at().is_some())
+            .map(|r| r.progress()).unwrap_or(-1.0);
+        let resume_monogram = if resume_title.is_empty() { String::new() }
+            else { pandia_neuf::launch::logo_initials(&resume_title) };
         let resume = history.recents.first()
             .and_then(|r| r.resume_at().map(|at| {
                 let clean = pandia_neuf::menus::home_media_label(&r.path, Some(&r.title))
@@ -533,11 +545,15 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
                 }
             }))
             .unwrap_or_default();
-        (rows, resume, selected)
+        (rows, resume, selected, resume_title, resume_detail, resume_progress, resume_monogram)
     };
     app.set_recent_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
     app.set_recent_selected(selected.map(|i| i as i32).unwrap_or(-1));
     app.set_resume_label(resume.into());
+    app.set_resume_title(resume_title.into());
+    app.set_resume_detail(resume_detail.into());
+    app.set_resume_progress(resume_progress);
+    app.set_resume_monogram(resume_monogram.into());
 }
 
 /// Retire une entrée d'historique par indice réel :
@@ -9975,6 +9991,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ctx.audio_devices = devices;
                         ctx.audio_device_selection = selection;
                         let mut menus = pandia_neuf::menus::build_menus(&ctx);
+                        let context_menu = pandia_neuf::context_menu::context_menu_from_menus(&menus);
+                        menus = pandia_neuf::menus::grouped_menus(menus);
                         // Le menu contextuel ouvert se
                         // rafraîchit comme une famille : même
                         // instantané, ancre et sélection
@@ -10127,8 +10145,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 menus.push(row);
                             }
                         } else {
-                            menus.push(
-                                pandia_neuf::context_menu::context_menu_from_menus(&menus));
+                            menus.push(context_menu);
                         }
                         drop(ctx);
                         let mut slot = menu_nav_timer.borrow_mut();
@@ -18506,6 +18523,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Bornes des ids dynamiques au moment du dispatch.
             *menu_context.borrow_mut() = ctx.clone();
             let mut menus = pandia_neuf::menus::build_menus(&ctx);
+            let context_menu = if open_context {
+                Some(pandia_neuf::context_menu::context_menu_from_menus(&menus))
+            } else { None };
+            menus = pandia_neuf::menus::grouped_menus(menus);
             if open_row_context {
                 // Menu de ligne composé depuis la cible
                 // capturée au clic droit, revérifiée ici
@@ -18661,8 +18682,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // ancré au point du clic droit consommé ici ;
                 // sans ancre (appel incohérent), centre de la
                 // fenêtre plutôt qu'un panneau perdu.
-                menus.push(
-                    pandia_neuf::context_menu::context_menu_from_menus(&menus));
+                menus.push(context_menu.expect("menu contextuel composé"));
                 let anchor = context_anchor_menu.take().unwrap_or_else(|| {
                     let size = app.window().size();
                     let scale = app.window().scale_factor().max(0.1);
@@ -21905,7 +21925,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // F10 ouvre la barre de menus au clavier
                 // (convention Windows), premier élément actif
                 // sélectionné ; flèches ensuite.
-                app.invoke_menu_family("Pandia".into());
+                app.invoke_menu_family("Menu".into());
                 let view = {
                     let mut slot = menu_nav_key.borrow_mut();
                     slot.as_mut().map(|nav| {
@@ -22003,11 +22023,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     pandia_neuf::layout::panel_density(app.get_compact_interface())
                         .row_pitch,
                 );
+                let cols = app.get_recent_columns().max(1);
                 let delta = match key.as_str() {
-                    "Down" => Some(1),
-                    "Up" => Some(-1),
-                    "PageDown" => Some(page),
-                    "PageUp" => Some(-page),
+                    "Down" => Some(cols),
+                    "Up" => Some(-cols),
+                    "Right" if cols > 1 => Some(1),
+                    "Left" if cols > 1 => Some(-1),
+                    "PageDown" => Some(page * cols),
+                    "PageUp" => Some(-page * cols),
                     _ => None,
                 };
                 if let Some(delta) = delta {
@@ -22087,11 +22110,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.get_recent_viewport_h(),
                     pandia_neuf::history::HOME_RECENT_ROW_H,
                 );
+                let cols = app.get_recent_columns().max(1);
                 let delta = match key.as_str() {
-                    "Down" => Some(1),
-                    "Up" => Some(-1),
-                    "PageDown" => Some(page),
-                    "PageUp" => Some(-page),
+                    "Down" => Some(cols),
+                    "Up" => Some(-cols),
+                    "Right" if cols > 1 => Some(1),
+                    "Left" if cols > 1 => Some(-1),
+                    "PageDown" => Some(page * cols),
+                    "PageUp" => Some(-page * cols),
                     _ => None,
                 };
                 if let Some(delta) = delta {

@@ -4733,6 +4733,18 @@ export component App inherits Window {
     // le titre, le focus gèle le défilement exactement
     // où il est, Tab suivant reprend dans le même sens.
     property <bool> music-marquee-focus: false;
+    // Dernier tick réel du défilement : le pas suit le
+    // temps écoulé (animation-tick monotone), pas un
+    // 16 ms supposé, donc aucune dérive quand un tick
+    // arrive en retard sous charge. Plafond 100 ms :
+    // après un gel ou un blocage, reprise sans saut.
+    property <duration> music-marquee-last: 0ms;
+    changed music-marquee-hover => {
+        root.music-marquee-last = animation-tick();
+    }
+    changed music-marquee-focus => {
+        root.music-marquee-last = animation-tick();
+    }
     // Phase affichée : pause 30 % à chaque extrémité,
     // glissement 40 % adouci aux deux bouts (miroir de
     // music_mode::music_title_marquee_phase).
@@ -4748,11 +4760,13 @@ export component App inherits Window {
     changed music-title => {
         root.music-marquee = 0;
         root.music-marquee-direction = 1;
+        root.music-marquee-last = animation-tick();
     }
     changed media-title => {
         if (root.music-mode) {
             root.music-marquee = 0;
             root.music-marquee-direction = 1;
+            root.music-marquee-last = animation-tick();
         }
     }
     // Animations réactivées en pleine musique : repartir
@@ -4762,6 +4776,7 @@ export component App inherits Window {
         if (root.music-mode) {
             root.music-marquee = 0;
             root.music-marquee-direction = 1;
+            root.music-marquee-last = animation-tick();
         }
     }
     property <bool> music-cover-hidden: false;
@@ -4799,6 +4814,7 @@ export component App inherits Window {
         // Entrée en musique : titre relu depuis le début.
         root.music-marquee = 0;
         root.music-marquee-direction = 1;
+        root.music-marquee-last = animation-tick();
         if (!root.music-mode) {
             root.music-marquee-hover = false;
             root.music-marquee-focus = false;
@@ -5693,7 +5709,9 @@ export component App inherits Window {
     }
     // Défilement du titre musique piloté par phase pour
     // pouvoir le geler au survol : aller-retour 12 s par
-    // sens, pas de 16 ms, réflexion aux extrémités sans
+    // sens, pas au temps réel écoulé plafonné à 100 ms
+    // (aucune dérive si un tick arrive en retard, aucun
+    // saut après un gel), réflexion aux extrémités sans
     // perdre le dépassement (miroir de
     // music_mode::music_title_marquee_step). Coupé hors
     // musique, animations coupées, pendant le survol
@@ -5704,8 +5722,13 @@ export component App inherits Window {
             && !root.music-marquee-hover
             && !root.music-marquee-focus;
         triggered => {
+            let now = animation-tick();
+            let elapsed-ms = min(100, max(0,
+                (now - root.music-marquee-last) / 1ms));
+            root.music-marquee-last = now;
             root.music-marquee = root.music-marquee
-                + root.music-marquee-direction * (16 / 12000);
+                + root.music-marquee-direction
+                * (elapsed-ms / 12000);
             if (root.music-marquee >= 1) {
                 root.music-marquee = 2 - root.music-marquee;
                 root.music-marquee-direction = -1;

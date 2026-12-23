@@ -1644,11 +1644,16 @@ pub fn music_title_marquee_phase(phase: f32) -> f32 {
     s * s * (3.0 - 2.0 * s)
 }
 
-/// Avance la phase du titre musique d'un pas de
-/// minuteur, avec réflexion aux extrémités sans perdre
-/// le dépassement. Le survol ne touche ni la phase ni
-/// le sens : le minuteur Slint s'arrête, puis reprend
-/// exactement où le titre était gelé. Entrées
+/// Avance la phase du titre musique du temps réel
+/// écoulé depuis le tick précédent, plafonné à 100 ms :
+/// un tick en retard sous charge avance d'autant (aucune
+/// dérive du pas fixe supposé), mais un gel ou un
+/// blocage ne fait jamais sauter le titre à la reprise.
+/// Réflexion aux extrémités sans perdre le dépassement.
+/// Le survol et le focus ne touchent ni la phase ni le
+/// sens : le minuteur Slint s'arrête, son horloge est
+/// réarmée au gel comme au dégel, puis le défilement
+/// reprend exactement où le titre était gelé. Entrées
 /// aberrantes bornées, sens toujours ±1.
 pub fn music_title_marquee_step(
     phase: f32,
@@ -1662,7 +1667,7 @@ pub fn music_title_marquee_step(
     };
     let direction = if direction < 0.0 { -1.0 } else { 1.0 };
     let elapsed_ms = if elapsed_ms.is_finite() {
-        elapsed_ms.clamp(0.0, 12_000.0)
+        elapsed_ms.clamp(0.0, 100.0)
     } else {
         0.0
     };
@@ -1758,6 +1763,16 @@ mod tests {
         assert!((phase - (32.0 / 12_000.0 - 0.001)).abs() < 0.000_01);
         assert_eq!(sens, 1.0);
         assert_eq!(music_title_marquee_step(f32::NAN, 0.0, f32::NAN), (0.0, 1.0));
+        // Temps réel : un tick arrivé après 48 ms avance
+        // de 48 ms (pas de dérive), un blocage de 500 ms
+        // est plafonné à 100 ms (pas de saut visible).
+        let (phase, sens) = music_title_marquee_step(0.5, 1.0, 48.0);
+        assert!((phase - (0.5 + 48.0 / 12_000.0)).abs() < 0.000_01);
+        assert_eq!(sens, 1.0);
+        let (phase, _) = music_title_marquee_step(0.5, 1.0, 500.0);
+        assert!((phase - (0.5 + 100.0 / 12_000.0)).abs() < 0.000_01);
+        let (phase, _) = music_title_marquee_step(0.5, -1.0, -20.0);
+        assert_eq!(phase, 0.5);
         // Miroir Slint : mêmes bornes, titre élargi et
         // police réduite pour tenir sans défilement quand
         // le dépassement est faible.
@@ -1788,7 +1803,16 @@ mod tests {
             "root.music-marquee-focus = self.has-focus;",
             "border-color: Palette.panda-accent;",
             "Title scrolling pauses while focused.",
-            "root.music-marquee-direction * (16 / 12000)",
+            // Pas au temps réel écoulé, plafonné : ni
+            // dérive sous charge, ni saut après un gel.
+            "property <duration> music-marquee-last: 0ms;",
+            "let now = animation-tick();",
+            "let elapsed-ms = min(100, max(0,",
+            "(now - root.music-marquee-last) / 1ms));",
+            "root.music-marquee-last = now;",
+            "* (elapsed-ms / 12000);",
+            "changed music-marquee-hover => {",
+            "changed music-marquee-focus => {",
             "music-marquee-touch := TouchArea {",
             "y: 0; height: 22px * root.k;",
             "root.music-marquee-hover = self.has-hover;",
@@ -1801,6 +1825,7 @@ mod tests {
         }
         assert!(!ui.contains("music-marquee-armed"));
         assert!(!ui.contains("animate music-marquee"));
+        assert!(!ui.contains("(16 / 12000)"));
     }
 
     #[test]

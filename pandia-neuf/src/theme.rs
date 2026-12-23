@@ -650,7 +650,12 @@ mod tests {
                         || line == "property <duration> music-list-dur: root.music-list-dragging ? 0ms : root.sidebar-dur;"
                         || line == "property <duration> music-list-dur: root.sidebar-dur;"
                         || line == "property <duration> music-list-edge-dur: root.music-list-dragging ? 0ms : root.controls-dur;"
-                        || line == "property <duration> eq-anim-dur: self.eq-dragging ? 0ms : root.controls-dur;",
+                        || line == "property <duration> eq-anim-dur: self.eq-dragging ? 0ms : root.controls-dur;"
+                        // Horloge du titre musique, pas une
+                        // durée d'animation : dernier tick réel
+                        // pour avancer au temps écoulé, le
+                        // minuteur lui-même reste coupable.
+                        || line == "property <duration> music-marquee-last: 0ms;",
                     "durée non coupable : {line}"
                 );
                 named.push(line.to_string());
@@ -665,7 +670,7 @@ mod tests {
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 15, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + fenêtres historique, Réglages, Journal, Inspecteur et À propos ; titre musique piloté par phase pausable au survol
+        assert_eq!(named.len(), 16, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + fenêtres historique, Réglages, Journal, Inspecteur et À propos ; titre musique piloté par phase pausable au survol
         // Aucun `animate` en durée littérale : tous passent par
         // une propriété *-dur coupable. Exceptions 0 ms : l'OSD
         // asymétrique relevé (entrée immédiate, sortie 500 ms

@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
     Installe PandiaNeuf pour l'utilisateur courant, sans droits
-    administrateur, dans %LOCALAPPDATA%\Programs\PandiaNeuf.
+    administrateur, par defaut dans %LOCALAPPDATA%\Programs\PandiaNeuf,
+    ou dans le dossier local choisi avec -InstallDir (feuille PandiaNeuf).
 
 .DESCRIPTION
     Script prudent, en ASCII volontairement (encodage PowerShell 5.1) :
@@ -78,7 +79,9 @@ param(
     # Enregistre "Ouvrir avec" sous HKCU (jamais force, voir ci-dessus).
     [switch]$RegisterAssociations,
     [switch]$NoDesktopShortcut,
-    [switch]$NoStartMenuShortcut
+    [switch]$NoStartMenuShortcut,
+    # Dossier parent ou dossier exact PandiaNeuf choisi.
+    [string]$InstallDir = ''
 )
 
 Set-StrictMode -Version Latest
@@ -1232,15 +1235,78 @@ function Write-Step([string]$Message) {
     else { Write-Host "[APPLY]   $Message" }
 }
 
-function Assert-ExactInstallDir([string]$Dir, [string]$LocalAppData) {
-    $expected = Join-Path $LocalAppData 'Programs\PandiaNeuf'
-    $full = [System.IO.Path]::GetFullPath($Dir)
-    $expectedFull = [System.IO.Path]::GetFullPath($expected)
-    if ($full -ine $expectedFull) {
-        throw "Refus : dossier d'installation inattendu '$full' (attendu '$expectedFull')."
+
+function Resolve-InstallDir([string]$Requested, [string]$Default,
+        [bool]$UseScriptRoot) {
+    $candidate = $Requested
+    if ([string]::IsNullOrWhiteSpace($candidate) -and $UseScriptRoot -and
+            $PSScriptRoot -and
+            (Split-Path -Leaf $PSScriptRoot) -ieq 'PandiaNeuf' -and
+            (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'install-manifest.txt') -PathType Leaf)) {
+        $candidate = $PSScriptRoot
     }
-    return $full
+    if ([string]::IsNullOrWhiteSpace($candidate)) {
+        $entry = Get-Item -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PandiaNeuf' -ErrorAction SilentlyContinue
+        if ($entry -and $entry.GetValueNames() -contains 'InstallLocation') {
+            $location = [string]$entry.GetValue('InstallLocation')
+            if (-not [string]::IsNullOrWhiteSpace($location)) {
+                $candidate = $location
+            }
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($candidate)) { $candidate = $Default }
+    $candidate = $candidate.Trim().Trim('"').Replace('/', '\')
+    if ($candidate.StartsWith('\\')) {
+        throw 'Refus : dossier reseau interdit, choisir un disque local.'
+    }
+    if ($candidate -notmatch '^[A-Za-z]:\\') {
+        throw "Refus : dossier d'installation absolu attendu, par exemple D:\Applications."
+    }
+    if ($candidate -match '[<>"|?*]') {
+        throw "Refus : dossier d'installation contenant un caractere interdit."
+    }
+    $segments = @($candidate.Substring(3).Split('\') |
+        Where-Object { $_ -ne '' })
+    foreach ($segment in $segments) {
+        if ($segment -in @('.', '..') -or $segment.EndsWith('.') -or
+                $segment.EndsWith(' ')) {
+            throw "Refus : nom de dossier Windows invalide '$segment'."
+        }
+        $stem = ($segment.Split('.')[0]).ToUpperInvariant()
+        if ($stem -in @('CON','PRN','AUX','NUL','COM1','COM2','COM3',
+                'COM4','COM5','COM6','COM7','COM8','COM9','LPT1','LPT2',
+                'LPT3','LPT4','LPT5','LPT6','LPT7','LPT8','LPT9')) {
+            throw "Refus : nom de dossier reserve par Windows '$segment'."
+        }
+    }
+    if ($segments.Count -gt 0 -and $segments[0].ToLowerInvariant() -in @(
+            'windows','program files','program files (x86)','programdata',
+            'system volume information','$recycle.bin','recovery')) {
+        throw "Refus : dossier systeme interdit, Pandia s'installe pour ton compte sans administrateur."
+    }
+    if ($segments.Count -eq 0 -or $segments[-1] -ine 'PandiaNeuf') {
+        $segments += 'PandiaNeuf'
+    } else {
+        $segments[-1] = 'PandiaNeuf'
+    }
+    $full = $candidate.Substring(0,2).ToUpperInvariant() + '\' +
+        ($segments -join '\')
+    if ($full.Length -gt 240) {
+        throw "Refus : dossier d'installation trop long."
+    }
+    $probe = $full
+    while ($probe -and $probe.Length -gt 3) {
+        if (Test-Path -LiteralPath $probe) {
+            $item = Get-Item -LiteralPath $probe -Force
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                throw "Refus : '$probe' est un lien (reparse point)."
+            }
+        }
+        $probe = Split-Path -Parent $probe
+    }
+    return [System.IO.Path]::GetFullPath($full)
 }
+
 
 function Assert-InsideInstallDir([string]$Path, [string]$InstallDir) {
     $full = [System.IO.Path]::GetFullPath($Path)
@@ -1275,8 +1341,8 @@ function Confirm-Action([string]$Question) {
 if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
     throw 'LOCALAPPDATA introuvable : installation par utilisateur impossible.'
 }
-$InstallDir = Assert-ExactInstallDir `
-    (Join-Path $env:LOCALAPPDATA 'Programs\PandiaNeuf') $env:LOCALAPPDATA
+$InstallDir = Resolve-InstallDir $InstallDir `
+    (Join-Path $env:LOCALAPPDATA 'Programs\PandiaNeuf') $false
 
 if ($Version -ne '' -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
     throw "Version invalide '$Version' (semver attendu, ex. 0.9.0)."

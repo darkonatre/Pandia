@@ -521,6 +521,10 @@ pub struct Args {
     /// niveau, désinstallation, vérification), refus propre
     /// plutôt qu'ignoré en silence.
     pub choices_explicit: bool,
+    /// Dossier d'installation demandé (`/DIR=<chemin>`), brut :
+    /// normalisé et validé par `normalize_install_dir` avant
+    /// tout usage. `None` = dossier par défaut ou existant.
+    pub install_dir: Option<String>,
     pub log_path: Option<String>,
 }
 
@@ -532,6 +536,7 @@ impl Default for Args {
             purge_data: false,
             choices: Choices::default(),
             choices_explicit: false,
+            install_dir: None,
             log_path: None,
         }
     }
@@ -555,6 +560,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Args, Strin
             "/VERIFY" | "--VERIFY" => "/VERIFY",
             "/UNINSTALL" | "--UNINSTALL" => "/UNINSTALL",
             "/PURGE" | "--PURGE" => "/PURGE",
+            "/DIR" | "/INSTALLDIR" | "--DIR" => "/DIR",
             other => other,
         };
         if seen.iter().any(|k| k == canonical) {
@@ -598,6 +604,17 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Args, Strin
                 parsed.choices.start_menu_shortcut = flag(&value)?;
                 parsed.choices_explicit = true;
             }
+            "/DIR" | "/INSTALLDIR" | "--DIR" => {
+                let raw = arg
+                    .split_once('=')
+                    .map(|(_, v)| v.to_string())
+                    .filter(|v| !v.trim().is_empty())
+                    .ok_or("usage : /DIR=<dossier>")?;
+                // Validé dès l'analyse : un chemin refusé ne
+                // doit jamais atteindre l'extraction.
+                normalize_install_dir(&raw)?;
+                parsed.install_dir = Some(raw);
+            }
             "/LOG" => {
                 // Le chemin garde sa casse d'origine.
                 let raw = arg
@@ -625,7 +642,125 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Args, Strin
     if parsed.mode == Mode::VerifyOnly && parsed.purge_data {
         return Err("/VERIFY et /PURGE sont incompatibles".into());
     }
+    if parsed.mode == Mode::VerifyOnly && parsed.install_dir.is_some() {
+        return Err("choix du dossier incompatible avec /VERIFY".into());
+    }
     Ok(parsed)
+}
+
+
+/// Normalise le dossier d'installation choisi par
+/// l'utilisateur, façon installateurs Windows sobres
+/// (Inno Setup / NSIS) : le champ montre toujours le dossier
+/// exact, et choisir un dossier parent y ajoute `PandiaNeuf`
+/// pour ne jamais répandre les fichiers dans un dossier
+/// partagé. Installation par utilisateur sans administrateur :
+/// disque local uniquement, jamais réseau, jamais racine,
+/// jamais dossier système. Le script revérifie ensuite
+/// l'écriture réelle et les liens (reparse points) avant de
+/// copier quoi que ce soit.
+pub fn normalize_install_dir(input: &str) -> Result<String, String> {
+    let mut text = input.trim().replace('/', "\\");
+    if text.len() >= 2 && text.starts_with('"') && text.ends_with('"') {
+        text = text[1..text.len() - 1].trim().to_string();
+    }
+    if text.is_empty() {
+        return Err("dossier d'installation vide".into());
+    }
+    if text.starts_with("\\\\") {
+        return Err(
+            "dossier réseau refusé : choisis un disque local de cet ordinateur".into(),
+        );
+    }
+    let bytes = text.as_bytes();
+    if bytes.len() < 3
+        || !bytes[0].is_ascii_alphabetic()
+        || bytes[1] != b':'
+        || bytes[2] != b'\\'
+    {
+        return Err(
+            "dossier d'installation absolu attendu, par exemple D:\\Applications"
+                .into(),
+        );
+    }
+    if text.chars().any(|c| {
+        c.is_control() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*')
+    }) {
+        return Err("dossier d'installation contenant un caractère interdit".into());
+    }
+    let drive = (bytes[0] as char).to_ascii_uppercase();
+    let mut segments: Vec<String> = Vec::new();
+    for segment in text[3..].split('\\') {
+        if segment.is_empty() {
+            continue;
+        }
+        if segment == "." || segment == ".." {
+            return Err("dossier d'installation contenant . ou .. refusé".into());
+        }
+        if segment.ends_with('.') || segment.ends_with(' ') {
+            return Err(format!(
+                "nom de dossier Windows invalide : {segment}"
+            ));
+        }
+        let stem = segment
+            .split('.')
+            .next()
+            .unwrap_or(segment)
+            .to_ascii_uppercase();
+        if matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL"
+                | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6"
+                | "COM7" | "COM8" | "COM9" | "LPT1" | "LPT2" | "LPT3"
+                | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+        ) {
+            return Err(format!("nom de dossier réservé par Windows : {segment}"));
+        }
+        segments.push(segment.to_string());
+    }
+    if let Some(first) = segments.first() {
+        let first_lower = first.to_ascii_lowercase();
+        if matches!(
+            first_lower.as_str(),
+            "windows"
+                | "program files"
+                | "program files (x86)"
+                | "programdata"
+                | "system volume information"
+                | "$recycle.bin"
+                | "recovery"
+        ) {
+            return Err(
+                "dossier système refusé : Pandia s'installe pour ton compte, sans administrateur"
+                    .into(),
+            );
+        }
+    }
+    if segments
+        .last()
+        .is_none_or(|last| !last.eq_ignore_ascii_case("PandiaNeuf"))
+    {
+        segments.push("PandiaNeuf".to_string());
+    } else if let Some(last) = segments.last_mut() {
+        *last = "PandiaNeuf".to_string();
+    }
+    let normalized = format!("{drive}:\\{}", segments.join("\\"));
+    if normalized.chars().count() > 240 {
+        return Err("dossier d'installation trop long".into());
+    }
+    Ok(normalized)
+}
+
+/// Égalité de dossiers Windows : casse et barre finale
+/// indifférentes, jamais de comparaison de préfixe.
+pub fn same_install_dir(a: &str, b: &str) -> bool {
+    let clean = |path: &str| {
+        path.trim()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase()
+    };
+    !clean(a).is_empty() && clean(a) == clean(b)
 }
 
 /// Refuse les choix explicites que l'action ne peut pas
@@ -668,9 +803,15 @@ pub fn script_plan(
     choices: Choices,
     staging_dir: &str,
     version: &str,
+    install_dir: &str,
 ) -> Option<ScriptPlan> {
     if uninstall {
-        let mut arguments = vec!["-Apply".into(), "-Yes".into()];
+        let mut arguments = vec![
+            "-Apply".into(),
+            "-Yes".into(),
+            "-InstallDir".into(),
+            install_dir.to_string(),
+        ];
         if purge_data {
             arguments.push("-PurgeData".into());
         }
@@ -685,6 +826,8 @@ pub fn script_plan(
                 staging_dir.to_string(),
                 "-Version".into(),
                 version.to_string(),
+                "-InstallDir".into(),
+                install_dir.to_string(),
             ];
             if choices.associations {
                 arguments.push("-RegisterAssociations".into());
@@ -704,6 +847,8 @@ pub fn script_plan(
                 "-Yes".into(),
                 "-SourceDir".into(),
                 staging_dir.to_string(),
+                "-InstallDir".into(),
+                install_dir.to_string(),
             ],
         }),
         SetupAction::RefuseDowngrade { .. } | SetupAction::RefuseUnknown => None,
@@ -1129,9 +1274,14 @@ mod tests {
             Choices::default(),
             "C:\\Temp\\staging",
             "0.1.0",
+            "D:\\Applications\\PandiaNeuf",
         )
         .unwrap();
         assert_eq!(plan.script_name, "install.ps1");
+        assert!(plan
+            .arguments
+            .windows(2)
+            .any(|pair| pair == ["-InstallDir", "D:\\Applications\\PandiaNeuf"]));
         // Défauts : ni associations forcées, ni Bureau, menu oui.
         assert!(!plan.arguments.iter().any(|a| a == "-RegisterAssociations"));
         assert!(plan.arguments.iter().any(|a| a == "-NoDesktopShortcut"));
@@ -1144,6 +1294,7 @@ mod tests {
             Choices::default(),
             "C:\\Temp\\staging",
             "0.2.0",
+            "D:\\Applications\\PandiaNeuf",
         )
         .unwrap();
         assert_eq!(plan.script_name, "update.ps1");
@@ -1155,6 +1306,7 @@ mod tests {
             Choices::default(),
             "C:\\Temp\\staging",
             "0.1.0",
+            "D:\\Applications\\PandiaNeuf",
         )
         .unwrap();
         assert_eq!(plan.script_name, "uninstall.ps1");
@@ -1167,6 +1319,7 @@ mod tests {
             Choices::default(),
             "C:\\Temp\\staging",
             "0.1.0",
+            "D:\\Applications\\PandiaNeuf",
         )
         .is_none());
     }
@@ -1270,6 +1423,61 @@ mod tests {
         let uninstall =
             parse_args(["/S".into(), "/UNINSTALL".into(), "/DESKTOP=1".into()]).unwrap();
         assert!(validate_choices(&SetupAction::Install, &uninstall).is_err());
+    }
+
+
+    #[test]
+    fn dossier_installation_choisi_normalise() {
+        assert_eq!(
+            normalize_install_dir(r"D:\Applications").unwrap(),
+            r"D:\Applications\PandiaNeuf"
+        );
+        assert_eq!(
+            normalize_install_dir("d:/Applications/PandiaNeuf/").unwrap(),
+            r"D:\Applications\PandiaNeuf"
+        );
+        assert_eq!(
+            normalize_install_dir(r"C:\Users\Léa\Apps").unwrap(),
+            r"C:\Users\Léa\Apps\PandiaNeuf"
+        );
+        for bad in [
+            "",
+            r"Applications\Pandia",
+            r"C:Applications",
+            r"\\serveur\partage\Apps",
+            r"C:\Windows\PandiaNeuf",
+            r"C:\Program Files\PandiaNeuf",
+            r"D:\Apps\..\PandiaNeuf",
+            r"D:\Apps\CON",
+            r"D:\Apps\Nom?",
+        ] {
+            assert!(normalize_install_dir(bad).is_err(), "{bad} refusé");
+        }
+        assert!(same_install_dir(
+            r"d:\applications\pandianeuf\\",
+            r"D:\Applications\PandiaNeuf"
+        ));
+        assert!(!same_install_dir(
+            r"D:\Applications\PandiaNeuf2",
+            r"D:\Applications\PandiaNeuf"
+        ));
+        let args = parse_args([
+            "/S".into(),
+            r"/DIR=D:\Applications".into(),
+        ])
+        .unwrap();
+        assert_eq!(args.install_dir.as_deref(), Some(r"D:\Applications"));
+        assert!(parse_args([
+            "/S".into(),
+            r"/DIR=D:\Applications".into(),
+            r"/INSTALLDIR=E:\Apps".into(),
+        ])
+        .is_err());
+        assert!(parse_args([
+            "/VERIFY".into(),
+            r"/DIR=D:\Applications".into(),
+        ])
+        .is_err());
     }
 
     #[test]

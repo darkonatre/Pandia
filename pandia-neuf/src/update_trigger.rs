@@ -303,6 +303,88 @@ pub fn is_installed_exe(exe_path: &str, local_app_data: &str) -> bool {
 /// Le paquet ne doit pas être le dossier d'installation :
 /// update.ps1 lancé depuis l'installation se remplacerait
 /// lui-même (il le refuse aussi, défense en profondeur).
+
+fn normalize_windows_path(path: &str) -> String {
+    let mut normalized = path.trim().trim_matches('"')
+        .replace('/', "\\").to_lowercase();
+    if let Some(rest) = normalized.strip_prefix(r"\\?\") {
+        normalized = rest.to_string();
+    }
+    while normalized.len() > 3 && normalized.ends_with('\\') {
+        normalized.pop();
+    }
+    normalized
+}
+
+/// Dossier d'installation reel de l'executable courant.
+/// Le dossier par defaut reste reconnu sans manifeste pour
+/// les anciennes installations. Un dossier choisi n'est
+/// reconnu que si le manifeste voisin nomme exactement ce
+/// dossier et les fichiers de maintenance installes.
+pub fn installed_dir_from_exe(
+    exe_path: &str,
+    local_app_data: &str,
+    manifest: Option<&str>,
+) -> Option<String> {
+    let exe = normalize_windows_path(exe_path);
+    let (parent, file) = exe.rsplit_once('\\')?;
+    if file != "pandianeuf.exe" {
+        return None;
+    }
+    if !local_app_data.trim().is_empty() {
+        let default_dir = format!(
+            "{}\\programs\\pandianeuf",
+            normalize_windows_path(local_app_data));
+        if parent == default_dir {
+            return Some(parent.to_string());
+        }
+    }
+    if !parent.ends_with("\\pandianeuf") {
+        return None;
+    }
+    let manifest = manifest?;
+    let mut app = false;
+    let mut version = false;
+    let mut install_dir = None;
+    let mut files = Vec::new();
+    for line in manifest.lines() {
+        if let Some((key, value)) = line.split_once('=') {
+            match key.trim() {
+                "app" => app = value.trim() == "PandiaNeuf",
+                "version" => {
+                    version = crate::install::Version::parse(value.trim())
+                        .is_some();
+                }
+                "install_dir" => install_dir = Some(value.trim()),
+                "file" => files.push(value.trim().to_lowercase()),
+                _ => {}
+            }
+        }
+    }
+    if app && version
+        && install_dir.map(normalize_windows_path).as_deref()
+            == Some(parent)
+        && ["pandianeuf.exe", "update.ps1", "uninstall.ps1"]
+            .iter().all(|name| files.iter().any(|file| file == name))
+    {
+        Some(parent.to_string())
+    } else {
+        None
+    }
+}
+
+pub fn package_is_current_install_dir(
+    package_dir: &str,
+    local_app_data: &str,
+    current_install_dir: Option<&str>,
+) -> bool {
+    package_is_install_dir(package_dir, local_app_data)
+        || current_install_dir.is_some_and(|dir| {
+            normalize_windows_path(package_dir)
+                == normalize_windows_path(dir)
+        })
+}
+
 pub fn package_is_install_dir(package_dir: &str, local_app_data: &str) -> bool {
     if local_app_data.trim().is_empty() {
         return false;
@@ -351,7 +433,7 @@ try {\n\
     }\n\
   }\n\
   $global:LASTEXITCODE = 0\n\
-  & $env:PANDIA_UPDATE_SCRIPT -Apply -Yes -Relaunch -SourceDir $env:PANDIA_UPDATE_PACKAGE\n\
+  & $env:PANDIA_UPDATE_SCRIPT -Apply -Yes -Relaunch -SourceDir $env:PANDIA_UPDATE_PACKAGE -InstallDir $env:PANDIA_UPDATE_INSTALL_DIR\n\
   if (-not $? -or $LASTEXITCODE -ne 0) {\n\
     if ($pandiaEn) { throw \"update.ps1 failed (code $LASTEXITCODE).\" }\n\
     throw \"update.ps1 a echoue (code $LASTEXITCODE).\"\n\
@@ -524,6 +606,17 @@ assert_eq!(
         assert!(package_is_install_dir(
             r"C:\Users\x\AppData\Local\Programs\PandiaNeuf\", lad));
         assert!(!package_is_install_dir(r"D:\paquets\PandiaNeuf-0.2.0", lad));
+        let manifest = "app=PandiaNeuf\nversion=0.1.0\ninstall_dir=D:\\Applications\\PandiaNeuf\nfile=PandiaNeuf.exe\nfile=update.ps1\nfile=uninstall.ps1\n";
+        assert_eq!(installed_dir_from_exe(
+            r"D:\Applications\PandiaNeuf\PandiaNeuf.exe", lad,
+            Some(manifest)).as_deref(),
+            Some(r"d:\applications\pandianeuf"));
+        assert!(installed_dir_from_exe(
+            r"D:\Applications\PandiaNeuf\PandiaNeuf.exe", lad,
+            None).is_none());
+        assert!(package_is_current_install_dir(
+            r"D:\Applications\PandiaNeuf", lad,
+            Some(r"d:\applications\pandianeuf")));
         // Préfixe canonique Windows \\?\ toléré.
         assert!(is_installed_exe(
             r"\\?\C:\Users\x\AppData\Local\Programs\PandiaNeuf\PandiaNeuf.exe", lad));
@@ -538,6 +631,8 @@ assert_eq!(
             "$env:PANDIA_UPDATE_EXE",
             "$env:PANDIA_UPDATE_SCRIPT",
             "$env:PANDIA_UPDATE_PACKAGE",
+            "$env:PANDIA_UPDATE_INSTALL_DIR",
+            "-InstallDir $env:PANDIA_UPDATE_INSTALL_DIR",
             "AddSeconds(120)",
             "-Apply -Yes -Relaunch",
             // $LASTEXITCODE vaut $null apres un script sans appel

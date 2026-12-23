@@ -2904,7 +2904,7 @@ mod tests {
                         "message non traduit : {ligne}");
             }
         }
-        assert_eq!(update.matches("(L ").count(), 123);
+        assert_eq!(update.matches("(L ").count(), 131);
         // Piege PowerShell : "$Path: ..." est lu comme un
         // prefixe de lecteur et casse l'analyse du script
         // entier ; il faut ${Path}: en anglais.

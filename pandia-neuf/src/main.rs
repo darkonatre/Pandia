@@ -1841,6 +1841,20 @@ enum WatchedUpdate {
     Invalid(String),
 }
 
+
+fn current_install_dir(local_app_data: &str) -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let parent = exe.parent()?;
+    let manifest_path = parent.join("install-manifest.txt");
+    let manifest = std::fs::symlink_metadata(&manifest_path).ok()
+        .filter(|meta| meta.is_file() && !meta.file_type().is_symlink()
+            && meta.len() <= 64 * 1024)
+        .and_then(|_| std::fs::read_to_string(&manifest_path).ok());
+    pandia_neuf::update_trigger::installed_dir_from_exe(
+        &exe.to_string_lossy(), local_app_data, manifest.as_deref())
+        .map(|_| parent.to_path_buf())
+}
+
 fn scan_watched_update(
     folder: &str,
     current: &pandia_neuf::install::Version,
@@ -1848,6 +1862,9 @@ fn scan_watched_update(
     lang_en: bool,
 ) -> WatchedUpdate {
     use pandia_neuf::update_trigger as ut;
+    let current_dir = current_install_dir(local_app_data);
+    let current_dir_text = current_dir.as_ref()
+        .map(|dir| dir.to_string_lossy().into_owned());
     let folder = folder.trim();
     if folder.is_empty() {
         return WatchedUpdate::None;
@@ -1883,7 +1900,7 @@ fn scan_watched_update(
         }
     };
     if pandia_neuf::launch::is_network_path(&root.to_string_lossy(), drive_is_remote)
-        || ut::package_is_install_dir(&root.to_string_lossy(), local_app_data)
+        || ut::package_is_current_install_dir(&root.to_string_lossy(), local_app_data, current_dir_text.as_deref())
     {
         return WatchedUpdate::Invalid(video_notice(
             "le dossier des paquets pointe sur le réseau ou sur l'installation actuelle",
@@ -1912,7 +1929,7 @@ fn scan_watched_update(
     for dir in dirs {
         let Ok(dir) = std::fs::canonicalize(&dir) else { continue };
         if pandia_neuf::launch::is_network_path(&dir.to_string_lossy(), drive_is_remote)
-            || ut::package_is_install_dir(&dir.to_string_lossy(), local_app_data)
+            || ut::package_is_current_install_dir(&dir.to_string_lossy(), local_app_data, current_dir_text.as_deref())
         {
             continue;
         }
@@ -1963,7 +1980,8 @@ fn check_local_update(app: &App, update_folder: &str) {
         }
     };
     let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_default();
-    if !ut::is_installed_exe(&exe.to_string_lossy(), &local_app_data) {
+    let current_dir = current_install_dir(&local_app_data);
+    if current_dir.is_none() {
         app.set_notice(video_notice(
             "Mise à jour seulement depuis le Pandia installé (cette copie n'est pas l'installée). Rien modifié.",
             "Updates only from the installed Pandia (this copy is not the installed one). Nothing changed.",
@@ -2032,7 +2050,9 @@ fn check_local_update(app: &App, update_folder: &str) {
             return;
         }
     };
-    if ut::package_is_install_dir(&package.to_string_lossy(), &local_app_data) {
+    if ut::package_is_current_install_dir(
+        &package.to_string_lossy(), &local_app_data,
+        current_dir.as_ref().map(|dir| dir.to_string_lossy()).as_deref()) {
         app.set_notice(video_notice(
             "Ce dossier est l'installation actuelle, pas un paquet de mise à jour. Rien modifié.",
             "This folder is the current installation, not an update package. Nothing changed.",
@@ -2220,6 +2240,8 @@ fn launch_update_relay(
         .env("PANDIA_UPDATE_EXE", exe)
         .env("PANDIA_UPDATE_SCRIPT", &script)
         .env("PANDIA_UPDATE_PACKAGE", package)
+        .env("PANDIA_UPDATE_INSTALL_DIR",
+            exe.parent().unwrap_or(package))
         // Langue de l'interface pour les messages du
         // relais : 'en' = anglais, sinon français.
         .env(
@@ -2397,10 +2419,7 @@ fn installed_current_version(
 )> {
     let exe = std::env::current_exe().ok()?;
     let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_default();
-    if !pandia_neuf::update_trigger::is_installed_exe(
-        &exe.to_string_lossy(),
-        &local_app_data,
-    ) {
+    if current_install_dir(&local_app_data).is_none() {
         if notify {
             app.set_notice(video_notice(
                 "Mise à jour seulement depuis le Pandia installé (cette copie n'est pas l'installée). Rien modifié.",
@@ -9208,8 +9227,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else if check_updates && !update_folder.trim().is_empty() {
             let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_default();
             let installed = std::env::current_exe()
-                .map(|exe| pandia_neuf::update_trigger::is_installed_exe(
-                    &exe.to_string_lossy(), &local_app_data))
+                .map(|_| current_install_dir(&local_app_data).is_some())
                 .unwrap_or(false);
             if installed {
                 if let Some(current) = pandia_neuf::install::Version::parse(
@@ -19806,14 +19824,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         });
                         let installed_copy = std::env::current_exe().ok()
-                            .and_then(|exe| {
+                            .and_then(|_exe| {
                                 let local = std::env::var("LOCALAPPDATA")
                                     .unwrap_or_default();
                                 if local.trim().is_empty() {
                                     None // indéterminable, pas « non »
                                 } else {
-                                    Some(pandia_neuf::update_trigger::is_installed_exe(
-                                        &exe.to_string_lossy(), &local))
+                                    Some(current_install_dir(&local)
+                                        .is_some())
                                 }
                             });
                         let diagnostic = pandia_neuf::diagnostic::report(

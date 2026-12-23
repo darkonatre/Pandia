@@ -14,8 +14,11 @@ des journaux de démarrage connus de la désinstallation).
 
 ## Principes
 
-- **Sans administrateur** : installation dans
-  `%LOCALAPPDATA%\Programs\PandiaNeuf`, données dans
+- **Sans administrateur** : installation par défaut dans
+  `%LOCALAPPDATA%\Programs\PandiaNeuf`, ou dans le dossier
+  local exact choisi dans le Setup (`PandiaNeuf` ajouté si un
+  dossier parent est choisi ; réseau et dossiers système
+  refusés), données dans
   `%APPDATA%\PandiaNeuf`. Identité séparée de l'ancien Pandia
   (dossier, raccourcis `PandiaNeuf.lnk`, clés `PandiaNeuf.*`) :
   les deux canaux ne se mélangent jamais.
@@ -147,15 +150,24 @@ vérifie l'empreinte de la charge utile puis chaque fichier
 contre `SHA256SUMS.txt` **avant toute extraction** ; corrompu =
 refus propre, rien modifié. La version de la souche doit être
 exactement celle de la charge utile, préversion comprise
-(`0.1.0-beta.1` ne porte pas `0.1.0`). Écran panda sur bandeau
-monochrome IINA, icône panda aussi dans la barre de titre et la
-barre des tâches, navigation clavier complète (Tab, Entrée,
-Échap, focus initial et rendu après chaque étape), échelle DPI
-par moniteur, couleurs système en contraste élevé Windows,
-choix explicites décochés par défaut : associations « Ouvrir
-avec » (jamais forcées, aucun `UserChoice`), raccourci Bureau ;
-menu Démarrer coché. Installation par utilisateur sans droit
-administrateur ; si Pandia est déjà installé, version
+(`0.1.0-beta.1` ne porte pas `0.1.0`). Fenêtre sombre
+monochrome aux couleurs exactes du lecteur (`#1c1c1e`,
+`#242426`, `#2c2c2e`, accent clair `#f2f2f2` réservé au
+bouton principal), Segoe UI Variable, panda détouré, carte
+sobre du dossier et des options, champ montrant toujours le
+dossier exact et bouton « Parcourir… » ouvrant le sélecteur
+de dossier moderne de Windows. Navigation clavier complète
+(Tab, Entrée, Échap, focus visible et rendu après chaque
+étape), échelle DPI par moniteur, barre de titre sombre,
+couleurs système en contraste élevé Windows, choix explicites
+décochés par défaut : associations « Ouvrir avec » (jamais
+forcées, aucun `UserChoice`), raccourci Bureau ; menu
+Démarrer coché. Installation par utilisateur sans droit
+administrateur ; le dossier choisi suit ensuite mise à jour,
+réinstallation et désinstallation, verrouillé dès qu'une
+installation existe pour ne jamais créer une deuxième copie
+ni déplacer en silence (changer d'endroit = désinstaller
+puis réinstaller). Si Pandia est déjà installé, version
 supérieure = mise à niveau par `update.ps1` (sauvegarde +
 rollback, raccourcis et associations existants conservés, tout
 choix explicite contraire refusé plutôt qu'ignoré), même
@@ -183,7 +195,8 @@ explicite, version installée affichée, installation partielle
 nettoyée des seuls fichiers connus puis vérifiée, rien à
 désinstaller = refus distinct) ou l'entrée Applications
 installées Windows existante. Modes `/S` silencieux (choix par
-`/ASSOCIATIONS=0|1`, `/DESKTOP=0|1`, `/STARTMENU=0|1`),
+`/DIR=<dossier>`, `/ASSOCIATIONS=0|1`, `/DESKTOP=0|1`,
+`/STARTMENU=0|1`),
 `/VERIFY` vérification seule, `/LOG=<chemin>` (journal
 impossible à ouvrir ou à écrire = erreur franche) ; `/S` et
 `/VERIFY` ne prennent aucune valeur (`/S=0`, `/VERIFY=0`

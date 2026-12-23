@@ -1,6 +1,7 @@
 //! Souche de l'installateur unique Pandia.
 //!
-//! Double-clic : fenêtre panda sur bandeau monochrome IINA, choix
+//! Double-clic : fenêtre sombre monochrome IINA/macOS, panda
+//! détouré, dossier d'installation choisi et montré en exact, choix
 //! explicites (associations jamais forcées), installation par
 //! utilisateur sans droit administrateur et sans fenêtre
 //! PowerShell visible. La charge utile annexée est vérifiée
@@ -12,7 +13,8 @@
 //!
 //! Modes : `/S` silencieux (choix par arguments), `/VERIFY`
 //! vérification seule, `/UNINSTALL` (+`/PURGE`), `/LOG=<chemin>`,
-//! `/ASSOCIATIONS=0|1`, `/DESKTOP=0|1`, `/STARTMENU=0|1`.
+//! `/ASSOCIATIONS=0|1`, `/DESKTOP=0|1`, `/STARTMENU=0|1`,
+//! `/DIR=<dossier>` (parent ou dossier exact `PandiaNeuf`).
 //! `/S` et `/VERIFY` ne prennent aucune valeur (`/S=0` refusé)
 //! et ne se combinent pas.
 //! Codes de sortie : 0 ok, 1 annulé par l'utilisateur (fenêtre
@@ -30,9 +32,9 @@
 use pandia_setup::{decode_payload, parse_args, versions_exactly_equal, Args, Mode};
 #[cfg(windows)]
 use pandia_setup::{
-    decide_action_state, parse_manifest_version, script_plan, sha256,
-    cleanup_staging, extract_staging, validate_choices, Choices, ManifestState, Payload,
-    SetupAction, SETUP_ICON_NAME,
+    cleanup_staging, decide_action_state, extract_staging, normalize_install_dir,
+    parse_manifest_version, same_install_dir, script_plan, sha256, validate_choices,
+    Choices, ManifestState, Payload, SetupAction, SETUP_ICON_NAME,
 };
 use std::io::Write;
 use std::path::PathBuf;
@@ -203,6 +205,142 @@ fn install_dir() -> Option<PathBuf> {
     Some(PathBuf::from(local).join("Programs").join("PandiaNeuf"))
 }
 
+
+/// Emplacement inscrit par l'installation existante dans les
+/// applications installées Windows. `None` = aucune entrée ;
+/// `Some(Err)` = entrée présente mais illisible, jamais une
+/// devinette qui créerait une deuxième copie ailleurs.
+#[cfg(windows)]
+fn registry_install_location() -> Option<Result<String, String>> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    fn wide(text: &str) -> Vec<u16> {
+        OsStr::new(text).encode_wide().chain([0]).collect()
+    }
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegOpenKeyExW(
+            key: *mut std::ffi::c_void,
+            sub_key: *const u16,
+            options: u32,
+            desired: u32,
+            result: *mut *mut std::ffi::c_void,
+        ) -> i32;
+        fn RegQueryValueExW(
+            key: *mut std::ffi::c_void,
+            value_name: *const u16,
+            reserved: *mut u32,
+            kind: *mut u32,
+            data: *mut u8,
+            size: *mut u32,
+        ) -> i32;
+        fn RegCloseKey(key: *mut std::ffi::c_void) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn ExpandEnvironmentStringsW(
+            source: *const u16,
+            destination: *mut u16,
+            size: u32,
+        ) -> u32;
+    }
+    unsafe {
+        let mut key = std::ptr::null_mut();
+        let status = RegOpenKeyExW(
+            (-2_147_483_647isize) as *mut std::ffi::c_void,
+            wide(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PandiaNeuf")
+                .as_ptr(),
+            0,
+            0x0002_0019,
+            &mut key,
+        );
+        if status == 2 {
+            return None;
+        }
+        if status != 0 {
+            return Some(Err(format!(
+                "entrée Pandia des applications installées illisible (code Windows {status})"
+            )));
+        }
+        let mut kind = 0u32;
+        let mut size = 0u32;
+        let name = wide("InstallLocation");
+        let status = RegQueryValueExW(
+            key,
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            std::ptr::null_mut(),
+            &mut size,
+        );
+        if status != 0 || !(kind == 1 || kind == 2) || size == 0 || size > 64 * 1024 {
+            RegCloseKey(key);
+            return Some(Err(
+                "dossier de l'installation Pandia existante illisible dans Windows"
+                    .to_string(),
+            ));
+        }
+        let mut bytes = vec![0u8; size as usize];
+        let status = RegQueryValueExW(
+            key,
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            bytes.as_mut_ptr(),
+            &mut size,
+        );
+        RegCloseKey(key);
+        if status != 0 || size % 2 != 0 {
+            return Some(Err(
+                "dossier de l'installation Pandia existante illisible dans Windows"
+                    .to_string(),
+            ));
+        }
+        bytes.truncate(size as usize);
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .take_while(|unit| *unit != 0)
+            .collect();
+        let raw = String::from_utf16_lossy(&units);
+        let expanded = if kind == 2 {
+            let source = wide(&raw);
+            let needed = ExpandEnvironmentStringsW(
+                source.as_ptr(),
+                std::ptr::null_mut(),
+                0,
+            );
+            if needed == 0 || needed > 32 * 1024 {
+                return Some(Err(
+                    "dossier de l'installation Pandia existante illisible dans Windows"
+                        .to_string(),
+                ));
+            }
+            let mut buffer = vec![0u16; needed as usize];
+            let written = ExpandEnvironmentStringsW(
+                source.as_ptr(),
+                buffer.as_mut_ptr(),
+                needed,
+            );
+            if written == 0 || written > needed {
+                return Some(Err(
+                    "dossier de l'installation Pandia existante illisible dans Windows"
+                        .to_string(),
+                ));
+            }
+            buffer.truncate((written - 1) as usize);
+            String::from_utf16_lossy(&buffer)
+        } else {
+            raw
+        };
+        Some(
+            normalize_install_dir(&expanded).map_err(|error| {
+                format!("dossier de l'installation existante refusé : {error}")
+            }),
+        )
+    }
+}
+
 /// Délai maximal d'un script d'installation : copier ~140 Mo
 /// sur un disque lent reste très en dessous ; au-delà, l'arbre
 /// de processus est terminé et l'échec est dit, jamais un
@@ -326,6 +464,7 @@ fn run_script(
     args: &Args,
     choices: Choices,
     version: &str,
+    install: &Path,
     logger: &Logger,
 ) -> Result<String, String> {
     // Relecture disque avant execution : ce qui va tourner est
@@ -348,6 +487,7 @@ fn run_script(
         choices,
         &staging.to_string_lossy(),
         version,
+        &install.to_string_lossy(),
     )
     .ok_or("action refusée")?;
     let powershell = std::env::var_os("SystemRoot")
@@ -570,7 +710,9 @@ fn run_and_verify(
     install: &Path,
     logger: &Logger,
 ) -> Result<(), (u8, String)> {
-    let output = run_script(staging, expected, action, args, choices, version, logger)
+    let output = run_script(
+        staging, expected, action, args, choices, version, install, logger,
+    )
         .map_err(|error| (EXIT_SCRIPT, error))?;
     verify_outcome(install, args, version).map_err(|error| (EXIT_PARTIAL, error))?;
     // Désinstallation : tout avertissement du script signifie
@@ -595,28 +737,186 @@ fn run_and_verify(
     Ok(())
 }
 
+
+/// Un seul installateur à la fois pour ce compte : deux
+/// fenêtres ou un silencieux en parallèle ne doivent jamais
+/// copier, mettre à jour ou désinstaller en même temps.
+#[cfg(windows)]
+struct SetupMutex(*mut std::ffi::c_void);
+
+#[cfg(windows)]
+impl Drop for SetupMutex {
+    fn drop(&mut self) {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+        }
+        unsafe {
+            if !self.0.is_null() {
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn acquire_setup_mutex() -> Result<SetupMutex, String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateMutexW(
+            attributes: *mut std::ffi::c_void,
+            initial_owner: i32,
+            name: *const u16,
+        ) -> *mut std::ffi::c_void;
+        fn GetLastError() -> u32;
+    }
+    let name: Vec<u16> = OsStr::new(r"Local\PandiaSetupSingleInstance")
+        .encode_wide()
+        .chain([0])
+        .collect();
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr());
+        if handle.is_null() {
+            return Err(format!(
+                "verrou de l'installateur impossible (code Windows {})",
+                GetLastError()
+            ));
+        }
+        if GetLastError() == 183 {
+            let guard = SetupMutex(handle);
+            drop(guard);
+            return Err(
+                "un autre installateur Pandia est déjà ouvert : termine-le d'abord"
+                    .to_string(),
+            );
+        }
+        Ok(SetupMutex(handle))
+    }
+}
+
+/// Dossier ne contenant que des fichiers connus d'une
+/// installation Pandia interrompue avant le manifeste :
+/// réparable sur place. Un seul fichier inconnu = refus.
+#[cfg(windows)]
+fn only_known_install_files(dir: &Path, payload: &Payload) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let mut seen = false;
+    for entry in entries.take(64) {
+        let Ok(entry) = entry else { return false };
+        seen = true;
+        let name = entry.file_name().to_string_lossy().to_string();
+        let known = name == "panda.ico"
+            || name == "install-manifest.txt"
+            || payload.entries.iter().any(|item| item.name == name);
+        let is_file = entry
+            .file_type()
+            .map(|kind| kind.is_file() && !kind.is_symlink())
+            .unwrap_or(false);
+        if !known || !is_file {
+            return false;
+        }
+    }
+    seen
+}
+
 #[cfg(windows)]
 fn windows_run(args: &Args, logger: &Logger, payload: &Payload) -> u8 {
-    let Some(install) = install_dir() else {
+    let _setup_mutex = match acquire_setup_mutex() {
+        Ok(guard) => guard,
+        Err(error) => {
+            logger.line(&format!("Refus : {error}. Rien n'a été modifié."));
+            show_error(args, &format!("{error}.\n\nRien n'a été modifié."));
+            return EXIT_REFUSED;
+        }
+    };
+    let Some(default_install) = install_dir() else {
         logger.line("LOCALAPPDATA introuvable : installation impossible.");
         show_error(args, "Dossier utilisateur introuvable. Rien n'a été modifié.");
         return EXIT_SCRIPT;
     };
+    let requested = match &args.install_dir {
+        Some(raw) => match normalize_install_dir(raw) {
+            Ok(dir) => Some(PathBuf::from(dir)),
+            Err(error) => {
+                logger.line(&format!("Refus : {error}. Rien n'a été modifié."));
+                show_error(args, &format!("{error}.\n\nRien n'a été modifié."));
+                return EXIT_REFUSED;
+            }
+        },
+        None => None,
+    };
+    let registered = match registry_install_location() {
+        Some(Ok(dir)) => Some(PathBuf::from(dir)),
+        Some(Err(error)) => {
+            logger.line(&format!("Refus : {error}. Rien n'a été modifié."));
+            show_error(args, &format!("{error}.\n\nRien n'a été modifié."));
+            return EXIT_REFUSED;
+        }
+        None => None,
+    };
+    // Une installation existante garde son dossier : mise à
+    // jour, réinstallation et désinstallation ne créent jamais
+    // une deuxième copie et ne déplacent rien en silence.
+    let existing = registered.clone().or_else(|| {
+        if dir_nonempty(&default_install)
+            || matches!(read_manifest(&default_install), ManifestState::Present(_))
+        {
+            Some(default_install.clone())
+        } else {
+            requested.clone().filter(|dir| {
+                dir_nonempty(dir)
+                    || matches!(read_manifest(dir), ManifestState::Present(_))
+            })
+        }
+    });
+    if let (Some(wanted), Some(current)) = (&requested, &existing) {
+        if !same_install_dir(
+            &wanted.to_string_lossy(),
+            &current.to_string_lossy(),
+        ) {
+            let message = format!(
+                "Pandia est déjà installé dans {}. Ce dossier reste verrouillé pour                  la mise à jour ou la désinstallation ; pour changer d'endroit,                  désinstalle d'abord puis réinstalle dans le nouveau dossier.                  Rien n'a été modifié.",
+                current.display()
+            );
+            logger.line(&message);
+            show_error(args, &message);
+            return EXIT_REFUSED;
+        }
+    }
+    let install_locked = existing.is_some();
+    let install = existing
+        .or(requested)
+        .unwrap_or(default_install);
     let manifest = read_manifest(&install);
     let installed_version = match &manifest {
         ManifestState::Present(text) => parse_manifest_version(text),
         _ => None,
     };
-    let action = decide_action_state(
+    let mut action = decide_action_state(
         &payload.version,
         &manifest,
         dir_nonempty(&install),
     );
+    if !args.uninstall
+        && matches!(action, SetupAction::RefuseUnknown)
+        && matches!(manifest, ManifestState::Absent)
+        && only_known_install_files(&install, payload)
+    {
+        // Installation interrompue avant le manifeste, seuls
+        // fichiers connus : réparation sur place plutôt qu'un
+        // refus sans issue.
+        action = SetupAction::Reinstall;
+    }
     if args.uninstall {
         // Rien à désinstaller : ni dossier ni manifeste, et
         // pas de purge de données demandée. Refus distinct
         // plutôt qu'un faux succès.
-        let nothing = matches!(manifest, ManifestState::Absent)
+        let nothing = registered.is_none()
+            && matches!(manifest, ManifestState::Absent)
             && !dir_nonempty(&install)
             && !args.purge_data;
         if nothing {
@@ -706,6 +1006,7 @@ fn windows_run(args: &Args, logger: &Logger, payload: &Payload) -> u8 {
             &install,
             &action,
             installed_version.as_deref(),
+            install_locked,
         )
     };
     match cleanup_staging(&staging, payload) {
@@ -751,6 +1052,9 @@ mod gui {
     const WM_SETICON: u32 = 0x0080;
     const WM_COMMAND: u32 = 0x0111;
     const WM_TIMER: u32 = 0x0113;
+    const WM_ERASEBKGND: u32 = 0x0014;
+    const WM_DRAWITEM: u32 = 0x002B;
+    const WM_CTLCOLOREDIT: u32 = 0x0133;
     const WM_CTLCOLORBTN: u32 = 0x0135;
     const WM_CTLCOLORSTATIC: u32 = 0x0138;
     const WM_DPICHANGED: u32 = 0x02E0;
@@ -765,11 +1069,9 @@ mod gui {
     const WS_TABSTOP: u32 = 0x0001_0000;
     const SS_ICON: u32 = 0x0000_0003;
     const SS_CENTERIMAGE: u32 = 0x0000_0200;
-    const BS_AUTOCHECKBOX: u32 = 0x0000_0003;
-    const BS_DEFPUSHBUTTON: u32 = 0x0000_0001;
-    const BM_GETCHECK: u32 = 0x00F0;
-    const BM_SETCHECK: u32 = 0x00F1;
-    const BST_CHECKED: usize = 1;
+    const BS_OWNERDRAW: u32 = 0x0000_000B;
+    const ES_AUTOHSCROLL: u32 = 0x0080;
+    const WS_BORDER: u32 = 0x0080_0000;
     const SW_SHOW: i32 = 5;
     const IMAGE_ICON: u32 = 1;
     const LR_LOADFROMFILE: u32 = 0x0000_0010;
@@ -783,10 +1085,17 @@ mod gui {
     const SPI_GETHIGHCONTRAST: u32 = 0x0042;
     const HCF_HIGHCONTRASTON: u32 = 0x0000_0001;
     const LOGPIXELSX: i32 = 88;
-    /// Accent monochrome #f2f2f2 en COLORREF (0x00BBGGRR).
-    const ACCENT: u32 = 0x00F2_F2F2;
+    // Palette exacte du lecteur Pandia, en COLORREF
+    // 0x00BBGGRR. L'accent clair sert au bouton principal,
+    // jamais de fond avec du texte blanc dessus.
+    const BG: u32 = 0x001E_1C1C; // #1c1c1e
+    const HEADER: u32 = 0x0026_2424; // #242426
+    const CARD: u32 = 0x002E_2C2E; // #2c2c2e
+    const BORDER: u32 = 0x004A_4848; // #48484a
+    const ACCENT: u32 = 0x00F2_F2F2; // #f2f2f2
     const WHITE: u32 = 0x00FF_FFFF;
-    const DARK: u32 = 0x0022_2222;
+    const SECONDARY: u32 = 0x00B2_AEAE; // #aeaeb2
+    const DISABLED: u32 = 0x0073_6E6E; // #6e6e73
 
     const IDOK: usize = 1;
     const IDCANCEL: usize = 2;
@@ -795,6 +1104,8 @@ mod gui {
     const ID_ICON: usize = 102;
     const ID_INFO: usize = 103;
     const ID_STATUS: usize = 104;
+    const ID_DIR_LABEL: usize = 105;
+    const ID_DIR_EDIT: usize = 106;
     const ID_ASSOC: usize = 201;
     const ID_DESKTOP: usize = 202;
     const ID_STARTMENU: usize = 203;
@@ -802,27 +1113,31 @@ mod gui {
     const ID_ACTION: usize = 301;
     const ID_CANCEL: usize = 302;
     const ID_LAUNCH: usize = 303;
+    const ID_BROWSE: usize = 304;
 
     /// Géométrie de référence à 96 dpi : (id, x, y, largeur,
     /// hauteur, police 0 titre / 1 normale / 2 petite / -1).
     /// Tout est mis à l'échelle du dpi réel de la fenêtre.
     const LAYOUT: &[(usize, i32, i32, i32, i32, i32)] = &[
-        (ID_ICON, 32, 24, 104, 104, -1),
-        (ID_TITLE, 156, 30, 340, 52, 0),
-        (ID_SUBTITLE, 158, 88, 350, 24, 1),
-        (ID_INFO, 32, 164, 476, 62, 2),
-        (ID_ASSOC, 32, 232, 476, 24, 1),
-        (ID_DESKTOP, 32, 264, 300, 24, 1),
-        (ID_STARTMENU, 32, 296, 340, 24, 1),
-        (ID_PURGE, 32, 236, 460, 24, 1),
-        (ID_STATUS, 32, 344, 476, 44, 2),
-        (ID_LAUNCH, 32, 404, 176, 38, 1),
-        (ID_CANCEL, 220, 404, 100, 38, 1),
-        (ID_ACTION, 332, 404, 176, 38, 1),
+        (ID_ICON, 36, 22, 88, 88, -1),
+        (ID_TITLE, 144, 30, 430, 44, 0),
+        (ID_SUBTITLE, 146, 80, 430, 24, 1),
+        (ID_INFO, 36, 146, 548, 48, 2),
+        (ID_DIR_LABEL, 52, 226, 516, 22, 3),
+        (ID_DIR_EDIT, 52, 254, 392, 38, 1),
+        (ID_BROWSE, 456, 254, 112, 38, 1),
+        (ID_ASSOC, 52, 310, 516, 28, 1),
+        (ID_DESKTOP, 52, 344, 516, 28, 1),
+        (ID_STARTMENU, 52, 378, 516, 28, 1),
+        (ID_PURGE, 52, 310, 516, 28, 1),
+        (ID_STATUS, 36, 428, 548, 40, 2),
+        (ID_LAUNCH, 36, 500, 176, 42, 1),
+        (ID_CANCEL, 224, 500, 128, 42, 1),
+        (ID_ACTION, 364, 500, 220, 42, 1),
     ];
-    const CLIENT_W: i32 = 540;
-    const CLIENT_H: i32 = 500;
-    const HEADER_H: i32 = 152;
+    const CLIENT_W: i32 = 620;
+    const CLIENT_H: i32 = 578;
+    const HEADER_H: i32 = 132;
 
     #[repr(C)]
     struct WndClassW {
@@ -943,6 +1258,16 @@ mod gui {
         ) -> i32;
         fn InvalidateRect(hwnd: Hwnd, rect: *const Rect, erase: i32) -> i32;
         fn GetSysColor(index: i32) -> u32;
+        fn GetWindowTextW(hwnd: Hwnd, text: *mut u16, max: i32) -> i32;
+        fn GetWindowTextLengthW(hwnd: Hwnd) -> i32;
+        fn DrawTextW(
+            hdc: *mut std::ffi::c_void,
+            text: *const u16,
+            count: i32,
+            rect: *mut Rect,
+            format: u32,
+        ) -> i32;
+        fn DrawFocusRect(hdc: *mut std::ffi::c_void, rect: *const Rect) -> i32;
         fn SystemParametersInfoW(
             action: u32,
             param: u32,
@@ -976,6 +1301,27 @@ mod gui {
         fn FillRect(hdc: *mut std::ffi::c_void, rect: *const Rect, brush: *mut std::ffi::c_void)
             -> i32;
         fn GetStockObject(index: i32) -> *mut std::ffi::c_void;
+        fn CreatePen(style: i32, width: i32, color: u32) -> *mut std::ffi::c_void;
+        fn SelectObject(
+            hdc: *mut std::ffi::c_void,
+            object: *mut std::ffi::c_void,
+        ) -> *mut std::ffi::c_void;
+        fn RoundRect(
+            hdc: *mut std::ffi::c_void,
+            left: i32,
+            top: i32,
+            right: i32,
+            bottom: i32,
+            width: i32,
+            height: i32,
+        ) -> i32;
+        fn MoveToEx(
+            hdc: *mut std::ffi::c_void,
+            x: i32,
+            y: i32,
+            point: *mut std::ffi::c_void,
+        ) -> i32;
+        fn LineTo(hdc: *mut std::ffi::c_void, x: i32, y: i32) -> i32;
         fn GetDeviceCaps(hdc: *mut std::ffi::c_void, index: i32) -> i32;
     }
 
@@ -996,6 +1342,54 @@ mod gui {
             directory: *const u16,
             show: i32,
         ) -> *mut std::ffi::c_void;
+    }
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: Hwnd,
+            attribute: u32,
+            value: *const std::ffi::c_void,
+            size: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoInitializeEx(
+            reserved: *mut std::ffi::c_void,
+            flags: u32,
+        ) -> i32;
+        fn CoUninitialize();
+        fn CoCreateInstance(
+            class_id: *const Guid,
+            outer: *mut std::ffi::c_void,
+            context: u32,
+            interface_id: *const Guid,
+            object: *mut *mut std::ffi::c_void,
+        ) -> i32;
+        fn CoTaskMemFree(memory: *mut std::ffi::c_void);
+    }
+
+    #[repr(C)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    #[repr(C)]
+    struct DrawItem {
+        control_type: u32,
+        control_id: u32,
+        item_id: u32,
+        item_action: u32,
+        item_state: u32,
+        hwnd_item: Hwnd,
+        hdc: *mut std::ffi::c_void,
+        rect: Rect,
+        item_data: usize,
     }
 
     fn wide(text: &str) -> Vec<u16> {
@@ -1091,9 +1485,14 @@ mod gui {
         expected: Vec<(String, [u8; 32])>,
         dpi: u32,
         high_contrast: bool,
-        fonts: [Handle; 3],
+        fonts: [Handle; 4],
         brush_header: Handle,
         brush_body: Handle,
+        brush_card: Handle,
+        pen_border: Handle,
+        install_locked: bool,
+        choices: Choices,
+        purge_data: bool,
         icon_big: Handle,
         icon_small: Handle,
         icon_static: Handle,
@@ -1102,7 +1501,7 @@ mod gui {
 
     static STATE: Mutex<Option<GuiState>> = Mutex::new(None);
 
-    unsafe fn make_fonts(dpi: u32) -> [Handle; 3] {
+    unsafe fn make_fonts(dpi: u32) -> [Handle; 4] {
         let face = wide("Segoe UI Variable");
         let make = |height: i32, weight: i32| {
             CreateFontW(
@@ -1111,20 +1510,46 @@ mod gui {
                 face.as_ptr(),
             ) as Handle
         };
-        [make(40, 700), make(16, 400), make(14, 400)]
+        [make(34, 600), make(15, 400), make(13, 400), make(15, 600)]
     }
 
-    unsafe fn make_brushes(hc: bool) -> (Handle, Handle) {
-        let header = if hc {
-            GetSysColor(COLOR_BTNFACE)
+    unsafe fn make_brushes(hc: bool) -> (Handle, Handle, Handle, Handle) {
+        let (header, body, card, border) = if hc {
+            (
+                GetSysColor(COLOR_BTNFACE),
+                GetSysColor(COLOR_WINDOW),
+                GetSysColor(COLOR_WINDOW),
+                GetSysColor(COLOR_WINDOWTEXT),
+            )
         } else {
-            ACCENT
+            (HEADER, BG, CARD, BORDER)
         };
-        let body = if hc { GetSysColor(COLOR_WINDOW) } else { WHITE };
         (
             CreateSolidBrush(header) as Handle,
             CreateSolidBrush(body) as Handle,
+            CreateSolidBrush(card) as Handle,
+            CreatePen(0, 1, border) as Handle,
         )
+    }
+
+    unsafe fn apply_window_theme(hwnd: Hwnd, hc: bool) {
+        // Barre de titre sombre et coins Windows 11 quand le
+        // système les accepte ; échec silencieux sur les
+        // versions plus anciennes, jamais un blocage.
+        let dark: i32 = if hc { 0 } else { 1 };
+        DwmSetWindowAttribute(
+            hwnd,
+            20,
+            &dark as *const i32 as *const std::ffi::c_void,
+            4,
+        );
+        let corners: i32 = 2;
+        DwmSetWindowAttribute(
+            hwnd,
+            33,
+            &corners as *const i32 as *const std::ffi::c_void,
+            4,
+        );
     }
 
     /// Icônes panda de la fenêtre (grande, petite, bandeau)
@@ -1143,7 +1568,7 @@ mod gui {
                 LR_LOADFROMFILE,
             ) as Handle
         };
-        let (big, small, banner) = (load(32), load(16), load(104));
+        let (big, small, banner) = (load(32), load(16), load(88));
         if big != 0 && small != 0 && banner != 0 {
             return (big, small, banner, true);
         }
@@ -1194,9 +1619,16 @@ mod gui {
         install: &Path,
         action: &SetupAction,
         installed_version: Option<&str>,
+        install_locked: bool,
     ) -> u8 {
         unsafe {
             enable_dpi_awareness();
+            let initial_hc = high_contrast();
+            let class_brush = if initial_hc {
+                GetStockObject(COLOR_WINDOW + 1)
+            } else {
+                CreateSolidBrush(BG)
+            };
             let instance = GetModuleHandleW(std::ptr::null());
             let class_name = wide("PandiaSetupWindow");
             let class = WndClassW {
@@ -1210,13 +1642,16 @@ mod gui {
                 // générique Windows.
                 h_icon: std::ptr::null_mut(),
                 h_cursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
-                hbr_background: GetStockObject(COLOR_WINDOW + 1),
+                hbr_background: class_brush,
                 lpsz_menu_name: std::ptr::null(),
                 lpsz_class_name: class_name.as_ptr(),
             };
             // 1410 = classe déjà enregistrée (relance dans le
             // même processus) : pas une erreur.
             if RegisterClassW(&class) == 0 && GetLastError() != 1410 {
+                if !initial_hc {
+                    DeleteObject(class_brush);
+                }
                 message_box("Pandia", "Fenêtre d'installation impossible à créer.", true);
                 return EXIT_SCRIPT;
             }
@@ -1233,7 +1668,7 @@ mod gui {
             let hwnd = CreateWindowExW(
                 0,
                 class_name.as_ptr(),
-                wide("Pandia").as_ptr(),
+                wide("Installer Pandia").as_ptr(),
                 style,
                 i32::MIN, // CW_USEDEFAULT
                 i32::MIN,
@@ -1245,12 +1680,17 @@ mod gui {
                 std::ptr::null_mut(),
             );
             if hwnd.is_null() {
+                if !initial_hc {
+                    DeleteObject(class_brush);
+                }
                 message_box("Pandia", "Fenêtre d'installation impossible à créer.", true);
                 return EXIT_SCRIPT;
             }
             let dpi = dpi_for(hwnd);
             let hc = high_contrast();
-            let (brush_header, brush_body) = make_brushes(hc);
+            apply_window_theme(hwnd, hc);
+            let (brush_header, brush_body, brush_card, pen_border) =
+                make_brushes(hc);
             let (icon_big, icon_small, icon_static, icons_owned) =
                 load_icons(staging, dpi);
             *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(GuiState {
@@ -1274,12 +1714,20 @@ mod gui {
                 fonts: make_fonts(dpi),
                 brush_header,
                 brush_body,
+                brush_card,
+                pen_border,
+                install_locked,
+                choices: args.choices,
+                purge_data: args.purge_data,
                 icon_big,
                 icon_small,
                 icon_static,
                 icons_owned,
             });
-            let built = build_controls(hwnd, args, payload, install, action, installed_version);
+            let built = build_controls(
+                hwnd, args, payload, install, action, installed_version,
+                install_locked,
+            );
             {
                 let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(state) = guard.as_ref() {
@@ -1332,6 +1780,9 @@ mod gui {
                 }
             };
             cleanup_resources();
+            if !initial_hc {
+                DeleteObject(class_brush);
+            }
             code
         }
     }
@@ -1343,7 +1794,22 @@ mod gui {
             }
             delete_handle(state.brush_header);
             delete_handle(state.brush_body);
+            delete_handle(state.brush_card);
+            delete_handle(state.pen_border);
             destroy_icons(&state);
+        }
+    }
+
+    fn content_offset() -> i32 {
+        let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.as_ref() {
+            Some(state) if state.args.uninstall => -56,
+            Some(state)
+                if matches!(state.action, SetupAction::Update { .. }) =>
+            {
+                -104
+            }
+            _ => 0,
         }
     }
 
@@ -1353,7 +1819,7 @@ mod gui {
             left: 0,
             top: 0,
             right: scale(CLIENT_W, dpi),
-            bottom: scale(CLIENT_H, dpi),
+            bottom: scale(CLIENT_H + content_offset(), dpi),
         };
         AdjustWindowRectEx(&mut rect, style, 0, 0);
         // SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
@@ -1374,7 +1840,13 @@ mod gui {
             let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
             guard.as_ref().map(|state| state.fonts)
         };
+        let offset = content_offset();
         for (id, x, y, w, h, font_kind) in LAYOUT {
+            let y = if matches!(*id, ID_STATUS | ID_LAUNCH | ID_CANCEL | ID_ACTION) {
+                y + offset
+            } else {
+                *y
+            };
             let control = GetDlgItem(hwnd, *id as i32);
             if control.is_null() {
                 continue;
@@ -1382,7 +1854,7 @@ mod gui {
             MoveWindow(
                 control,
                 scale(*x, dpi),
-                scale(*y, dpi),
+                scale(y, dpi),
                 scale(*w, dpi),
                 scale(*h, dpi),
                 1,
@@ -1421,6 +1893,30 @@ mod gui {
         )
     }
 
+    unsafe fn control_ex(
+        parent: Hwnd,
+        class: &str,
+        text: &str,
+        style: u32,
+        ex_style: u32,
+        id: usize,
+    ) -> Hwnd {
+        CreateWindowExW(
+            ex_style,
+            wide(class).as_ptr(),
+            wide(text).as_ptr(),
+            WS_CHILD | WS_VISIBLE | style,
+            0,
+            0,
+            10,
+            10,
+            parent,
+            id as *mut std::ffi::c_void,
+            GetModuleHandleW(std::ptr::null()),
+            std::ptr::null_mut(),
+        )
+    }
+
     unsafe fn build_controls(
         hwnd: Hwnd,
         args: &Args,
@@ -1428,6 +1924,7 @@ mod gui {
         install: &Path,
         action: &SetupAction,
         installed_version: Option<&str>,
+        install_locked: bool,
     ) -> bool {
         let mut essential = Vec::new();
         essential.push(control(
@@ -1454,15 +1951,11 @@ mod gui {
         essential.push(control(hwnd, "STATIC", &subtitle, 0, ID_SUBTITLE));
 
         let info = if matches!(action, SetupAction::Update { .. }) && !args.uninstall {
-            // Mise a niveau : update.ps1 conserve raccourcis et
-            // associations existants, aucun choix a refaire.
-            format!(
-                "Mise à niveau pour ton compte uniquement, sans droit \
-                 administrateur, avec sauvegarde de l'ancienne version \
-                 et retour arrière en cas d'échec. Tes raccourcis et \
-                 associations actuels sont conservés.\n{}",
-                install.display()
-            )
+            "Mise à niveau pour ton compte uniquement, sans droit \
+             administrateur, avec sauvegarde de l'ancienne version \
+             et retour arrière en cas d'échec. Tes raccourcis et \
+             associations actuels sont conservés."
+                .to_string()
         } else if args.uninstall {
             if installed_version.is_none() {
                 "Installation partielle ou illisible détectée : seuls les \
@@ -1476,62 +1969,88 @@ mod gui {
                  historique sont conservés, sauf si tu coches la case ci-dessous."
                     .to_string()
             }
+        } else if install_locked {
+            "Réinstallation pour ton compte uniquement, sans droit \
+             administrateur. Le dossier actuel reste verrouillé pour \
+             ne jamais créer une deuxième copie de Pandia."
+                .to_string()
         } else {
-            format!(
-                "Installation pour ton compte uniquement, sans droit \
-                 administrateur, dans :\n{}",
-                install.display()
-            )
+            "Installation pour ton compte uniquement, sans droit \
+             administrateur. Choisis le dossier exact ci-dessous ; \
+             choisir un dossier parent y ajoute PandiaNeuf."
+                .to_string()
         };
         essential.push(control(hwnd, "STATIC", &info, 0, ID_INFO));
+        essential.push(control(
+            hwnd,
+            "STATIC",
+            if install_locked {
+                "Dossier d'installation actuel"
+            } else {
+                "Dossier d'installation"
+            },
+            0,
+            ID_DIR_LABEL,
+        ));
+        let dir_edit = control_ex(
+            hwnd,
+            "EDIT",
+            &install.to_string_lossy(),
+            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
+            0x0000_0200,
+            ID_DIR_EDIT,
+        );
+        essential.push(dir_edit);
+        let browse = control(
+            hwnd,
+            "BUTTON",
+            "Parcourir…",
+            BS_OWNERDRAW | WS_TABSTOP,
+            ID_BROWSE,
+        );
+        essential.push(browse);
+        if install_locked {
+            if !dir_edit.is_null() {
+                EnableWindow(dir_edit, 0);
+            }
+            if !browse.is_null() {
+                EnableWindow(browse, 0);
+            }
+        }
 
         if matches!(action, SetupAction::Update { .. }) && !args.uninstall {
-            // Aucune case : les choix existants sont conserves
-            // par update.ps1, rien a cocher qui serait ignore.
+            // Aucune case : les choix existants sont conservés
+            // par update.ps1, rien à cocher qui serait ignoré.
         } else if args.uninstall {
-            let purge = control(
+            essential.push(control(
                 hwnd,
                 "BUTTON",
                 "&Supprimer aussi mes réglages et mon historique",
-                BS_AUTOCHECKBOX | WS_TABSTOP,
+                BS_OWNERDRAW | WS_TABSTOP,
                 ID_PURGE,
-            );
-            essential.push(purge);
-            if args.purge_data && !purge.is_null() {
-                SendMessageW(purge, BM_SETCHECK, BST_CHECKED, 0);
-            }
+            ));
         } else {
-            let assoc = control(
+            essential.push(control(
                 hwnd,
                 "BUTTON",
                 "&Proposer Pandia dans « Ouvrir avec » (jamais forcé par défaut)",
-                BS_AUTOCHECKBOX | WS_TABSTOP,
+                BS_OWNERDRAW | WS_TABSTOP,
                 ID_ASSOC,
-            );
-            let desktop = control(
+            ));
+            essential.push(control(
                 hwnd,
                 "BUTTON",
                 "Raccourci sur le &Bureau",
-                BS_AUTOCHECKBOX | WS_TABSTOP,
+                BS_OWNERDRAW | WS_TABSTOP,
                 ID_DESKTOP,
-            );
-            let start = control(
+            ));
+            essential.push(control(
                 hwnd,
                 "BUTTON",
                 "Raccourci dans le menu &Démarrer",
-                BS_AUTOCHECKBOX | WS_TABSTOP,
+                BS_OWNERDRAW | WS_TABSTOP,
                 ID_STARTMENU,
-            );
-            essential.extend([assoc, desktop, start]);
-            for (hwnd_box, checked) in [
-                (assoc, args.choices.associations),
-                (desktop, args.choices.desktop_shortcut),
-                (start, args.choices.start_menu_shortcut),
-            ] {
-                if checked && !hwnd_box.is_null() {
-                    SendMessageW(hwnd_box, BM_SETCHECK, BST_CHECKED, 0);
-                }
-            }
+            ));
         }
 
         essential.push(control(hwnd, "STATIC", "", 0, ID_STATUS));
@@ -1545,24 +2064,57 @@ mod gui {
             }
         };
         essential.push(control(
-            hwnd, "BUTTON", action_label, BS_DEFPUSHBUTTON | WS_TABSTOP, ID_ACTION,
+            hwnd,
+            "BUTTON",
+            "Annuler",
+            BS_OWNERDRAW | WS_TABSTOP,
+            ID_CANCEL,
         ));
         essential.push(control(
-            hwnd, "BUTTON", "Annuler", WS_TABSTOP, ID_CANCEL,
+            hwnd,
+            "BUTTON",
+            action_label,
+            BS_OWNERDRAW | WS_TABSTOP,
+            ID_ACTION,
         ));
         let launch = control(
-            hwnd, "BUTTON", "Lancer Pandia", WS_TABSTOP, ID_LAUNCH,
+            hwnd,
+            "BUTTON",
+            "Lancer Pandia",
+            BS_OWNERDRAW | WS_TABSTOP,
+            ID_LAUNCH,
         );
         essential.push(launch);
         if !launch.is_null() {
             EnableWindow(launch, 0);
         }
+        set_checkbox_label(hwnd, ID_ASSOC, args.choices.associations);
+        set_checkbox_label(hwnd, ID_DESKTOP, args.choices.desktop_shortcut);
+        set_checkbox_label(
+            hwnd,
+            ID_STARTMENU,
+            args.choices.start_menu_shortcut,
+        );
+        set_checkbox_label(hwnd, ID_PURGE, args.purge_data);
         essential.iter().all(|hwnd| !hwnd.is_null())
     }
 
-    unsafe fn checked(parent: Hwnd, id: usize) -> bool {
+    unsafe fn get_text(parent: Hwnd, id: usize) -> String {
         let hwnd = GetDlgItem(parent, id as i32);
-        !hwnd.is_null() && SendMessageW(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED as Lresult
+        if hwnd.is_null() {
+            return String::new();
+        }
+        let length = GetWindowTextLengthW(hwnd);
+        if length <= 0 {
+            return String::new();
+        }
+        let mut buffer = vec![0u16; length as usize + 1];
+        let copied = GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32);
+        if copied <= 0 {
+            return String::new();
+        }
+        buffer.truncate(copied as usize);
+        String::from_utf16_lossy(&buffer)
     }
 
     unsafe fn set_text(parent: Hwnd, id: usize, text: &str) {
@@ -1587,35 +2139,148 @@ mod gui {
     }
 
     fn start_work(hwnd: Hwnd) {
+        // Dossier exact validé dans la fenêtre avant tout
+        // lancement : une erreur reste visible ici, avec le
+        // focus revenu dans le champ, rien n'est modifié.
+        let locked = {
+            let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+            match guard.as_ref() {
+                Some(state) if !state.running && !state.done_ok => {
+                    state.install_locked
+                }
+                _ => return,
+            }
+        };
+        let chosen = if locked {
+            None
+        } else {
+            let raw = unsafe { get_text(hwnd, ID_DIR_EDIT) };
+            match normalize_install_dir(&raw) {
+                Ok(dir) => {
+                    let path = PathBuf::from(&dir);
+                    // Ne jamais fusionner en silence dans un
+                    // dossier déjà occupé : seule une copie
+                    // Pandia de même version, manifeste exact,
+                    // peut être réparée sur place.
+                    if dir_nonempty(&path) {
+                        let payload_version = {
+                            let guard =
+                                STATE.lock().unwrap_or_else(|e| e.into_inner());
+                            guard
+                                .as_ref()
+                                .map(|state| state.version.clone())
+                                .unwrap_or_default()
+                        };
+                        let known_only = {
+                            let guard =
+                                STATE.lock().unwrap_or_else(|e| e.into_inner());
+                            match guard.as_ref() {
+                                Some(state) => {
+                                    std::fs::read_dir(&path)
+                                        .map(|entries| {
+                                            entries.take(64).all(|entry| {
+                                                entry
+                                                    .map(|entry| {
+                                                        let name = entry
+                                                            .file_name()
+                                                            .to_string_lossy()
+                                                            .to_string();
+                                                        (name == "panda.ico"
+                                                            || name
+                                                                == "install-manifest.txt"
+                                                            || state
+                                                                .expected
+                                                                .iter()
+                                                                .any(|(known, _)| {
+                                                                    known == &name
+                                                                }))
+                                                            && entry
+                                                                .file_type()
+                                                                .map(|kind| {
+                                                                    kind.is_file()
+                                                                        && !kind
+                                                                            .is_symlink()
+                                                                })
+                                                                .unwrap_or(false)
+                                                    })
+                                                    .unwrap_or(false)
+                                            })
+                                        })
+                                        .unwrap_or(false)
+                                }
+                                None => false,
+                            }
+                        };
+                        let repair = known_only
+                            && matches!(
+                                read_manifest(&path),
+                                ManifestState::Absent
+                            )
+                            || match read_manifest(&path) {
+                            ManifestState::Present(text) => {
+                                parse_manifest_version(&text).as_deref()
+                                    == Some(payload_version.as_str())
+                                    && text.lines().any(|line| {
+                                        line.strip_prefix("install_dir=")
+                                            .is_some_and(|value| {
+                                                same_install_dir(value, &dir)
+                                            })
+                                    })
+                            }
+                                _ => false,
+                            };
+                        if !repair {
+                            unsafe {
+                                set_text(
+                                    hwnd,
+                                    ID_STATUS,
+                                    "Ce dossier contient déjà des fichiers qui ne sont pas une copie Pandia de cette version. Choisis un dossier vide ou un dossier parent. Rien n'a été modifié.",
+                                );
+                                set_focus(hwnd, ID_DIR_EDIT);
+                            }
+                            return;
+                        }
+                    }
+                    unsafe {
+                        set_text(hwnd, ID_DIR_EDIT, &dir);
+                    }
+                    Some(path)
+                }
+                Err(error) => unsafe {
+                    set_text(
+                        hwnd,
+                        ID_STATUS,
+                        &format!("{error}. Rien n'a été modifié."),
+                    );
+                    set_focus(hwnd, ID_DIR_EDIT);
+                    return;
+                },
+            }
+        };
         let (args, version, staging, install, action, choices, purge, expected) = {
             let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
             let Some(state) = guard.as_mut() else { return };
             if state.running || state.done_ok {
                 return;
             }
+            if let Some(dir) = chosen {
+                state.install = dir;
+            }
             state.running = true;
             state.cancelled = false;
-            let choices = unsafe {
-                Choices {
-                    associations: checked(hwnd, ID_ASSOC),
-                    desktop_shortcut: checked(hwnd, ID_DESKTOP),
-                    start_menu_shortcut: checked(hwnd, ID_STARTMENU),
-                }
-            };
-            let purge = unsafe { checked(hwnd, ID_PURGE) };
             (
                 state.args.clone(),
                 state.version.clone(),
                 state.staging.clone(),
                 state.install.clone(),
                 state.action.clone(),
-                choices,
-                purge,
+                state.choices,
+                state.purge_data,
                 state.expected.clone(),
             )
         };
         unsafe {
-            for id in [ID_ASSOC, ID_DESKTOP, ID_STARTMENU, ID_PURGE, ID_ACTION, ID_CANCEL, ID_LAUNCH] {
+            for id in [ID_DIR_EDIT, ID_BROWSE, ID_ASSOC, ID_DESKTOP, ID_STARTMENU, ID_PURGE, ID_ACTION, ID_CANCEL, ID_LAUNCH] {
                 set_enabled(hwnd, id, false);
             }
             set_text(
@@ -1664,6 +2329,214 @@ mod gui {
                 PostMessageW(hwnd_value as Hwnd, WM_APP_DONE, 0, 0);
             }
         });
+    }
+
+    /// Sélecteur de dossier moderne de Windows
+    /// (`IFileOpenDialog` en mode dossier), jamais l'ancien
+    /// dialogue arborescent. Le dossier parent choisi est
+    /// normalisé en dossier exact `PandiaNeuf` dans le champ.
+    unsafe fn browse_folder(hwnd: Hwnd) {
+        let locked = {
+            let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .as_ref()
+                .map(|state| state.install_locked || state.running)
+                .unwrap_or(true)
+        };
+        if locked {
+            return;
+        }
+        const CLSID_FILE_OPEN_DIALOG: Guid = Guid {
+            data1: 0xDC1C_5A9C,
+            data2: 0xE88A,
+            data3: 0x4DDE,
+            data4: [0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7],
+        };
+        const IID_FILE_OPEN_DIALOG: Guid = Guid {
+            data1: 0x42F8_5136,
+            data2: 0xDB7E,
+            data3: 0x439C,
+            data4: [0x85, 0xF1, 0xE4, 0x07, 0x5D, 0x13, 0x5F, 0xC8],
+        };
+        const IID_SHELL_ITEM: Guid = Guid {
+            data1: 0x4382_6D1E,
+            data2: 0xE718,
+            data3: 0x42EE,
+            data4: [0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3, 0x7B, 0xFE],
+        };
+        type ComFn = unsafe extern "system" fn(
+            *mut std::ffi::c_void,
+        ) -> i32;
+        unsafe fn vtable(
+            object: *mut std::ffi::c_void,
+            index: usize,
+        ) -> *mut std::ffi::c_void {
+            let table = *(object as *const *const *mut std::ffi::c_void);
+            *table.add(index)
+        }
+        unsafe fn release(object: *mut std::ffi::c_void) {
+            if !object.is_null() {
+                let release: ComFn = std::mem::transmute(vtable(object, 2));
+                release(object);
+            }
+        }
+        // COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE.
+        let init = CoInitializeEx(std::ptr::null_mut(), 0x2 | 0x4);
+        if init < 0 {
+            set_text(
+                hwnd,
+                ID_STATUS,
+                "Sélecteur de dossier Windows indisponible : tape le dossier exact dans le champ.",
+            );
+            set_focus(hwnd, ID_DIR_EDIT);
+            return;
+        }
+        let mut dialog = std::ptr::null_mut();
+        let created = CoCreateInstance(
+            &CLSID_FILE_OPEN_DIALOG,
+            std::ptr::null_mut(),
+            1,
+            &IID_FILE_OPEN_DIALOG,
+            &mut dialog,
+        );
+        if created < 0 || dialog.is_null() {
+            CoUninitialize();
+            set_text(
+                hwnd,
+                ID_STATUS,
+                "Sélecteur de dossier Windows indisponible : tape le dossier exact dans le champ.",
+            );
+            set_focus(hwnd, ID_DIR_EDIT);
+            return;
+        }
+        // IFileDialog : GetOptions 10, SetOptions 9,
+        // SetTitle 17, SetOkButtonLabel 18, GetResult 20 ;
+        // IModalWindow::Show 3.
+        type GetOptionsFn = unsafe extern "system" fn(
+            *mut std::ffi::c_void,
+            *mut u32,
+        ) -> i32;
+        type SetOptionsFn = unsafe extern "system" fn(
+            *mut std::ffi::c_void,
+            u32,
+        ) -> i32;
+        type SetTextFn = unsafe extern "system" fn(
+            *mut std::ffi::c_void,
+            *const u16,
+        ) -> i32;
+        type ShowFn = unsafe extern "system" fn(
+            *mut std::ffi::c_void,
+            Hwnd,
+        ) -> i32;
+        type GetResultFn = unsafe extern "system" fn(
+            *mut std::ffi::c_void,
+            *mut *mut std::ffi::c_void,
+        ) -> i32;
+        let get_options: GetOptionsFn =
+            std::mem::transmute(vtable(dialog, 10));
+        let set_options: SetOptionsFn =
+            std::mem::transmute(vtable(dialog, 9));
+        let set_title: SetTextFn =
+            std::mem::transmute(vtable(dialog, 17));
+        let set_ok: SetTextFn =
+            std::mem::transmute(vtable(dialog, 18));
+        let show: ShowFn = std::mem::transmute(vtable(dialog, 3));
+        let get_result: GetResultFn =
+            std::mem::transmute(vtable(dialog, 20));
+        let mut options = 0u32;
+        if get_options(dialog, &mut options) >= 0 {
+            // FOS_NOCHANGEDIR | FOS_PICKFOLDERS |
+            // FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST.
+            set_options(dialog, options | 0x8 | 0x20 | 0x40 | 0x800);
+        }
+        set_title(dialog, wide("Choisir le dossier d'installation de Pandia").as_ptr());
+        set_ok(dialog, wide("Choisir ce dossier").as_ptr());
+        // Dossier de départ : parent du champ actuel s'il
+        // existe, sinon le champ lui-même. Échec ignoré, le
+        // dialogue s'ouvre alors à son emplacement par défaut.
+        let current = get_text(hwnd, ID_DIR_EDIT);
+        let start = Path::new(current.trim())
+            .parent()
+            .filter(|parent| parent.is_dir())
+            .map(|parent| parent.to_path_buf())
+            .or_else(|| {
+                let path = PathBuf::from(current.trim());
+                path.is_dir().then_some(path)
+            });
+        if let Some(start) = start {
+            #[link(name = "shell32")]
+            extern "system" {
+                fn SHCreateItemFromParsingName(
+                    path: *const u16,
+                    bind_context: *mut std::ffi::c_void,
+                    interface_id: *const Guid,
+                    item: *mut *mut std::ffi::c_void,
+                ) -> i32;
+            }
+            let mut item = std::ptr::null_mut();
+            if SHCreateItemFromParsingName(
+                wide(&start.to_string_lossy()).as_ptr(),
+                std::ptr::null_mut(),
+                &IID_SHELL_ITEM,
+                &mut item,
+            ) >= 0
+                && !item.is_null()
+            {
+                type SetFolderFn = unsafe extern "system" fn(
+                    *mut std::ffi::c_void,
+                    *mut std::ffi::c_void,
+                ) -> i32;
+                let set_folder: SetFolderFn =
+                    std::mem::transmute(vtable(dialog, 12));
+                set_folder(dialog, item);
+                release(item);
+            }
+        }
+        let shown = show(dialog, hwnd);
+        if shown >= 0 {
+            let mut item = std::ptr::null_mut();
+            if get_result(dialog, &mut item) >= 0 && !item.is_null() {
+                type GetDisplayNameFn = unsafe extern "system" fn(
+                    *mut std::ffi::c_void,
+                    u32,
+                    *mut *mut u16,
+                ) -> i32;
+                let get_name: GetDisplayNameFn =
+                    std::mem::transmute(vtable(item, 5));
+                let mut name = std::ptr::null_mut();
+                // SIGDN_FILESYSPATH.
+                if get_name(item, 0x8005_8000, &mut name) >= 0
+                    && !name.is_null()
+                {
+                    let mut length = 0usize;
+                    while *name.add(length) != 0 && length < 32 * 1024 {
+                        length += 1;
+                    }
+                    let chosen = String::from_utf16_lossy(
+                        std::slice::from_raw_parts(name, length),
+                    );
+                    CoTaskMemFree(name as *mut std::ffi::c_void);
+                    match normalize_install_dir(&chosen) {
+                        Ok(dir) => {
+                            set_text(hwnd, ID_DIR_EDIT, &dir);
+                            set_text(hwnd, ID_STATUS, "");
+                            set_focus(hwnd, ID_ACTION);
+                        }
+                        Err(error) => {
+                            set_text(
+                                hwnd,
+                                ID_STATUS,
+                                &format!("{error}. Rien n'a été modifié."),
+                            );
+                            set_focus(hwnd, ID_DIR_EDIT);
+                        }
+                    }
+                }
+                release(item);
+            }
+        }
+        release(dialog);
+        CoUninitialize();
     }
 
     unsafe fn cancel_or_close(hwnd: Hwnd) {
@@ -1736,7 +2609,7 @@ mod gui {
 
     unsafe fn refresh_theme(hwnd: Hwnd) {
         let hc = high_contrast();
-        let (old_header, old_body) = {
+        let (old_header, old_body, old_card, old_pen) = {
             let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
             match guard.as_mut() {
                 Some(state) => {
@@ -1744,10 +2617,12 @@ mod gui {
                         return;
                     }
                     state.high_contrast = hc;
-                    let (header, body) = make_brushes(hc);
+                    let (header, body, card, pen) = make_brushes(hc);
                     (
                         std::mem::replace(&mut state.brush_header, header),
                         std::mem::replace(&mut state.brush_body, body),
+                        std::mem::replace(&mut state.brush_card, card),
+                        std::mem::replace(&mut state.pen_border, pen),
                     )
                 }
                 None => return,
@@ -1755,6 +2630,9 @@ mod gui {
         };
         delete_handle(old_header);
         delete_handle(old_body);
+        delete_handle(old_card);
+        delete_handle(old_pen);
+        apply_window_theme(hwnd, hc);
         InvalidateRect(hwnd, std::ptr::null(), 1);
     }
 
@@ -1821,6 +2699,235 @@ mod gui {
         InvalidateRect(hwnd, std::ptr::null(), 1);
     }
 
+    /// Nom accessible d'une case owner-drawn : l'état coché
+    /// est dans le texte Windows lu par Narrator, retiré au
+    /// dessin pour garder le libellé visuel propre.
+    unsafe fn set_checkbox_label(parent: Hwnd, id: usize, checked: bool) {
+        let base = match id {
+            ID_ASSOC => "&Proposer Pandia dans « Ouvrir avec » (jamais forcé par défaut)",
+            ID_DESKTOP => "Raccourci sur le &Bureau",
+            ID_STARTMENU => "Raccourci dans le menu &Démarrer",
+            ID_PURGE => "&Supprimer aussi mes réglages et mon historique",
+            _ => return,
+        };
+        set_text(
+            parent,
+            id,
+            &format!(
+                "{base} — {}",
+                if checked { "coché" } else { "non coché" }
+            ),
+        );
+    }
+
+    /// Boutons et cases dessinés dans la palette Pandia :
+    /// aucun bouton gris système sur fond sombre. Le rôle
+    /// Windows reste celui d'un vrai bouton (clavier, focus,
+    /// Narrator), seul le dessin est maison. Contraste élevé
+    /// = couleurs système.
+    unsafe fn draw_item(hwnd: Hwnd, item: &DrawItem) -> bool {
+        let id = item.control_id as usize;
+        let (hc, dpi, checked, brush_card, pen_border) = {
+            let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+            match guard.as_ref() {
+                Some(state) => {
+                    let checked = match id {
+                        ID_ASSOC => state.choices.associations,
+                        ID_DESKTOP => state.choices.desktop_shortcut,
+                        ID_STARTMENU => state.choices.start_menu_shortcut,
+                        ID_PURGE => state.purge_data,
+                        _ => false,
+                    };
+                    (
+                        state.high_contrast,
+                        state.dpi,
+                        checked,
+                        state.brush_card,
+                        state.pen_border,
+                    )
+                }
+                None => return false,
+            }
+        };
+        let hdc = item.hdc;
+        let rect = item.rect;
+        let disabled = item.item_state & 0x0002 != 0;
+        let focused = item.item_state & 0x0010 != 0;
+        let pressed = item.item_state & 0x0001 != 0;
+        let raw_label = get_text(hwnd, id);
+        let label = raw_label
+            .split(" — coché")
+            .next()
+            .unwrap_or(&raw_label)
+            .split(" — non coché")
+            .next()
+            .unwrap_or(&raw_label)
+            .replace('&', "");
+        SetBkMode(hdc, TRANSPARENT);
+        let is_checkbox = matches!(
+            id,
+            ID_ASSOC | ID_DESKTOP | ID_STARTMENU | ID_PURGE
+        );
+        if is_checkbox {
+            if brush_card != 0 {
+                FillRect(hdc, &rect, brush_card as *mut std::ffi::c_void);
+            }
+            let box_size = scale(20, dpi);
+            let box_rect = Rect {
+                left: rect.left + scale(1, dpi),
+                top: rect.top + (rect.bottom - rect.top - box_size) / 2,
+                right: rect.left + scale(1, dpi) + box_size,
+                bottom: rect.top + (rect.bottom - rect.top + box_size) / 2,
+            };
+            let fill = if hc {
+                if checked {
+                    GetSysColor(COLOR_WINDOWTEXT)
+                } else {
+                    GetSysColor(COLOR_WINDOW)
+                }
+            } else if checked {
+                ACCENT
+            } else {
+                HEADER
+            };
+            let brush = CreateSolidBrush(fill);
+            let old_brush = SelectObject(hdc, brush);
+            let old_pen = if pen_border != 0 {
+                SelectObject(hdc, pen_border as *mut std::ffi::c_void)
+            } else {
+                std::ptr::null_mut()
+            };
+            RoundRect(
+                hdc,
+                box_rect.left,
+                box_rect.top,
+                box_rect.right,
+                box_rect.bottom,
+                scale(6, dpi),
+                scale(6, dpi),
+            );
+            SelectObject(hdc, old_brush);
+            if !old_pen.is_null() {
+                SelectObject(hdc, old_pen);
+            }
+            DeleteObject(brush);
+            if checked {
+                let check_color = if hc {
+                    GetSysColor(COLOR_WINDOW)
+                } else {
+                    BG
+                };
+                let pen = CreatePen(0, scale(2, dpi).max(1), check_color);
+                let old = SelectObject(hdc, pen);
+                MoveToEx(
+                    hdc,
+                    box_rect.left + scale(5, dpi),
+                    box_rect.top + scale(10, dpi),
+                    std::ptr::null_mut(),
+                );
+                LineTo(
+                    hdc,
+                    box_rect.left + scale(9, dpi),
+                    box_rect.top + scale(14, dpi),
+                );
+                LineTo(
+                    hdc,
+                    box_rect.left + scale(15, dpi),
+                    box_rect.top + scale(6, dpi),
+                );
+                SelectObject(hdc, old);
+                DeleteObject(pen);
+            }
+            SetTextColor(
+                hdc,
+                if hc {
+                    GetSysColor(if disabled { 17 } else { COLOR_WINDOWTEXT })
+                } else if disabled {
+                    DISABLED
+                } else {
+                    WHITE
+                },
+            );
+            let mut text_rect = Rect {
+                left: rect.left + scale(32, dpi),
+                top: rect.top,
+                right: rect.right,
+                bottom: rect.bottom,
+            };
+            DrawTextW(
+                hdc,
+                wide(&label).as_ptr(),
+                -1,
+                &mut text_rect,
+                0x0000 | 0x0004 | 0x0020 | 0x8000,
+            );
+        } else {
+            let primary = matches!(id, ID_ACTION | ID_LAUNCH);
+            let fill = if hc {
+                GetSysColor(COLOR_BTNFACE)
+            } else if disabled {
+                HEADER
+            } else if primary {
+                if pressed { SECONDARY } else { ACCENT }
+            } else if pressed {
+                BORDER
+            } else {
+                CARD
+            };
+            let brush = CreateSolidBrush(fill);
+            let old_brush = SelectObject(hdc, brush);
+            let old_pen = if pen_border != 0 {
+                SelectObject(hdc, pen_border as *mut std::ffi::c_void)
+            } else {
+                std::ptr::null_mut()
+            };
+            RoundRect(
+                hdc,
+                rect.left,
+                rect.top,
+                rect.right,
+                rect.bottom,
+                scale(10, dpi),
+                scale(10, dpi),
+            );
+            SelectObject(hdc, old_brush);
+            if !old_pen.is_null() {
+                SelectObject(hdc, old_pen);
+            }
+            DeleteObject(brush);
+            SetTextColor(
+                hdc,
+                if hc {
+                    GetSysColor(if disabled { 17 } else { COLOR_BTNTEXT })
+                } else if disabled {
+                    DISABLED
+                } else if primary {
+                    BG
+                } else {
+                    WHITE
+                },
+            );
+            let mut text_rect = rect;
+            DrawTextW(
+                hdc,
+                wide(&label).as_ptr(),
+                -1,
+                &mut text_rect,
+                0x0001 | 0x0004 | 0x0020 | 0x8000,
+            );
+        }
+        if focused && !disabled {
+            let focus_rect = Rect {
+                left: rect.left + scale(3, dpi),
+                top: rect.top + scale(3, dpi),
+                right: rect.right - scale(3, dpi),
+                bottom: rect.bottom - scale(3, dpi),
+            };
+            DrawFocusRect(hdc, &focus_rect);
+        }
+        true
+    }
+
     unsafe extern "system" fn wnd_proc(
         hwnd: Hwnd,
         msg: u32,
@@ -1828,6 +2935,7 @@ mod gui {
         l_param: Lparam,
     ) -> Lresult {
         match msg {
+            WM_ERASEBKGND => 1,
             WM_PAINT => {
                 let mut paint = PaintStruct {
                     hdc: std::ptr::null_mut(),
@@ -1844,12 +2952,21 @@ mod gui {
                 };
                 let hdc = BeginPaint(hwnd, &mut paint);
                 if !hdc.is_null() {
-                    let (dpi, brush) = {
+                    let (dpi, brush_header, brush_body, brush_card, pen, hc) = {
                         let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
                         guard
                             .as_ref()
-                            .map(|s| (s.dpi, s.brush_header))
-                            .unwrap_or((96, 0))
+                            .map(|state| {
+                                (
+                                    state.dpi,
+                                    state.brush_header,
+                                    state.brush_body,
+                                    state.brush_card,
+                                    state.pen_border,
+                                    state.high_contrast,
+                                )
+                            })
+                            .unwrap_or((96, 0, 0, 0, 0, false))
                     };
                     let mut client = Rect {
                         left: 0,
@@ -1858,49 +2975,187 @@ mod gui {
                         bottom: scale(CLIENT_H, dpi),
                     };
                     GetClientRect(hwnd, &mut client);
-                    // Bandeau monochrome IINA (ou couleur système
-                    // en contraste élevé), panda détouré dessus.
+                    if brush_body != 0 {
+                        FillRect(hdc, &client, brush_body as *mut std::ffi::c_void);
+                    }
                     let header = Rect {
                         left: 0,
                         top: 0,
                         right: client.right,
                         bottom: scale(HEADER_H, dpi),
                     };
-                    if brush != 0 {
-                        FillRect(hdc, &header, brush as *mut std::ffi::c_void);
+                    if brush_header != 0 {
+                        FillRect(hdc, &header, brush_header as *mut std::ffi::c_void);
+                    }
+                    // Carte sobre du dossier et des options,
+                    // même surface tertiaire que le lecteur.
+                    let card_bottom = 422 + content_offset();
+                    if brush_card != 0 {
+                        let old_brush = SelectObject(
+                            hdc,
+                            brush_card as *mut std::ffi::c_void,
+                        );
+                        let old_pen = if pen != 0 {
+                            SelectObject(hdc, pen as *mut std::ffi::c_void)
+                        } else {
+                            std::ptr::null_mut()
+                        };
+                        RoundRect(
+                            hdc,
+                            scale(36, dpi),
+                            scale(210, dpi),
+                            scale(584, dpi),
+                            scale(card_bottom, dpi),
+                            scale(16, dpi),
+                            scale(16, dpi),
+                        );
+                        SelectObject(hdc, old_brush);
+                        if !old_pen.is_null() {
+                            SelectObject(hdc, old_pen);
+                        }
+                    }
+                    // Barre fine indéterminée pendant le
+                    // script : aucun pourcentage inventé, le
+                    // script ne rapporte pas sa progression.
+                    let (running, dots) = {
+                        let guard =
+                            STATE.lock().unwrap_or_else(|e| e.into_inner());
+                        guard
+                            .as_ref()
+                            .map(|state| (state.running, state.dots))
+                            .unwrap_or((false, 0))
+                    };
+                    if running {
+                        let y = scale(476 + content_offset(), dpi);
+                        let track = Rect {
+                            left: scale(36, dpi),
+                            top: y,
+                            right: scale(584, dpi),
+                            bottom: y + scale(4, dpi).max(2),
+                        };
+                        if brush_card != 0 {
+                            FillRect(
+                                hdc,
+                                &track,
+                                brush_card as *mut std::ffi::c_void,
+                            );
+                        }
+                        let segment_w = scale(120, dpi);
+                        let travel = scale(548, dpi) - segment_w;
+                        let segment_x = scale(36, dpi)
+                            + travel * dots as i32 / 3;
+                        let segment = Rect {
+                            left: segment_x,
+                            top: y,
+                            right: segment_x + segment_w,
+                            bottom: track.bottom,
+                        };
+                        let brush = CreateSolidBrush(if hc {
+                            GetSysColor(COLOR_WINDOWTEXT)
+                        } else {
+                            ACCENT
+                        });
+                        FillRect(hdc, &segment, brush);
+                        DeleteObject(brush);
                     }
                 }
                 EndPaint(hwnd, &paint);
                 0
             }
-            WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
-                let mut header_control = false;
-                for id in [ID_TITLE, ID_SUBTITLE, ID_ICON] {
-                    if GetDlgItem(hwnd, id as i32) == l_param as Hwnd {
-                        header_control = true;
+            WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLOREDIT => {
+                let control = l_param as Hwnd;
+                let mut kind = 0usize;
+                for (id, value) in [
+                    (ID_TITLE, 1),
+                    (ID_SUBTITLE, 2),
+                    (ID_ICON, 1),
+                    (ID_INFO, 3),
+                    (ID_DIR_LABEL, 4),
+                    (ID_DIR_EDIT, 5),
+                    (ID_STATUS, 3),
+                ] {
+                    if GetDlgItem(hwnd, id as i32) == control {
+                        kind = value;
                     }
                 }
-                let (hc, brush_header, brush_body) = {
+                let (hc, brush_header, brush_body, brush_card) = {
                     let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
                     guard
                         .as_ref()
-                        .map(|s| (s.high_contrast, s.brush_header, s.brush_body))
-                        .unwrap_or((false, 0, 0))
+                        .map(|state| {
+                            (
+                                state.high_contrast,
+                                state.brush_header,
+                                state.brush_body,
+                                state.brush_card,
+                            )
+                        })
+                        .unwrap_or((false, 0, 0, 0))
                 };
                 let hdc = w_param as *mut std::ffi::c_void;
                 SetBkMode(hdc, TRANSPARENT);
-                if header_control {
-                    SetTextColor(
-                        hdc,
-                        if hc { GetSysColor(COLOR_BTNTEXT) } else { WHITE },
-                    );
-                    brush_header as Lresult
+                let enabled = IsWindowEnabled(control) != 0;
+                match kind {
+                    1 => {
+                        SetTextColor(
+                            hdc,
+                            if hc { GetSysColor(COLOR_BTNTEXT) } else { WHITE },
+                        );
+                        brush_header as Lresult
+                    }
+                    2 => {
+                        SetTextColor(
+                            hdc,
+                            if hc {
+                                GetSysColor(COLOR_BTNTEXT)
+                            } else {
+                                SECONDARY
+                            },
+                        );
+                        brush_header as Lresult
+                    }
+                    4 => {
+                        SetTextColor(
+                            hdc,
+                            if hc {
+                                GetSysColor(COLOR_WINDOWTEXT)
+                            } else {
+                                WHITE
+                            },
+                        );
+                        brush_card as Lresult
+                    }
+                    5 => {
+                        SetTextColor(
+                            hdc,
+                            if hc {
+                                GetSysColor(COLOR_WINDOWTEXT)
+                            } else if enabled {
+                                WHITE
+                            } else {
+                                SECONDARY
+                            },
+                        );
+                        brush_card as Lresult
+                    }
+                    _ => {
+                        SetTextColor(
+                            hdc,
+                            if hc {
+                                GetSysColor(COLOR_WINDOWTEXT)
+                            } else {
+                                SECONDARY
+                            },
+                        );
+                        brush_body as Lresult
+                    }
+                }
+            }
+            WM_DRAWITEM => {
+                if l_param != 0 && draw_item(hwnd, &*(l_param as *const DrawItem)) {
+                    1
                 } else {
-                    SetTextColor(
-                        hdc,
-                        if hc { GetSysColor(COLOR_WINDOWTEXT) } else { DARK },
-                    );
-                    brush_body as Lresult
+                    DefWindowProcW(hwnd, msg, w_param, l_param)
                 }
             }
             WM_COMMAND => {
@@ -1917,6 +3172,54 @@ mod gui {
                     IDCANCEL | ID_CANCEL => cancel_or_close(hwnd),
                     ID_ACTION => start_work(hwnd),
                     ID_LAUNCH => launch_pandia(hwnd),
+                    ID_BROWSE => browse_folder(hwnd),
+                    ID_ASSOC | ID_DESKTOP | ID_STARTMENU | ID_PURGE => {
+                        let control = GetDlgItem(hwnd, id as i32);
+                        if !control.is_null() && IsWindowEnabled(control) != 0 {
+                            {
+                                let mut guard =
+                                    STATE.lock().unwrap_or_else(|e| e.into_inner());
+                                if let Some(state) = guard.as_mut() {
+                                    match id {
+                                        ID_ASSOC => {
+                                            state.choices.associations =
+                                                !state.choices.associations;
+                                        }
+                                        ID_DESKTOP => {
+                                            state.choices.desktop_shortcut =
+                                                !state.choices.desktop_shortcut;
+                                        }
+                                        ID_STARTMENU => {
+                                            state.choices.start_menu_shortcut =
+                                                !state.choices.start_menu_shortcut;
+                                        }
+                                        _ => {
+                                            state.purge_data = !state.purge_data;
+                                        }
+                                    }
+                                }
+                            }
+                            let checked = {
+                                let guard =
+                                    STATE.lock().unwrap_or_else(|e| e.into_inner());
+                                guard
+                                    .as_ref()
+                                    .map(|state| match id {
+                                        ID_ASSOC => state.choices.associations,
+                                        ID_DESKTOP => {
+                                            state.choices.desktop_shortcut
+                                        }
+                                        ID_STARTMENU => {
+                                            state.choices.start_menu_shortcut
+                                        }
+                                        _ => state.purge_data,
+                                    })
+                                    .unwrap_or(false)
+                            };
+                            set_checkbox_label(hwnd, id, checked);
+                            InvalidateRect(control, std::ptr::null(), 1);
+                        }
+                    }
                     _ => {}
                 }
                 0
@@ -1939,6 +3242,7 @@ mod gui {
                         "Installation en cours"
                     };
                     set_text(hwnd, ID_STATUS, &format!("{base}{}", ".".repeat(dots)));
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
                 }
                 0
             }
@@ -1979,7 +3283,10 @@ mod gui {
                 set_text(hwnd, ID_CANCEL, "Fermer");
                 set_enabled(hwnd, ID_CANCEL, true);
                 if ok {
-                    for id in [ID_ASSOC, ID_DESKTOP, ID_STARTMENU, ID_PURGE, ID_ACTION] {
+                    for id in [
+                        ID_DIR_EDIT, ID_BROWSE, ID_ASSOC, ID_DESKTOP,
+                        ID_STARTMENU, ID_PURGE, ID_ACTION,
+                    ] {
                         set_enabled(hwnd, id, false);
                     }
                     if !uninstall {
@@ -1989,9 +3296,19 @@ mod gui {
                         set_focus(hwnd, ID_CANCEL);
                     }
                 } else {
+                    let locked = {
+                        let guard =
+                            STATE.lock().unwrap_or_else(|e| e.into_inner());
+                        guard
+                            .as_ref()
+                            .map(|state| state.install_locked)
+                            .unwrap_or(true)
+                    };
                     for id in [ID_ASSOC, ID_DESKTOP, ID_STARTMENU, ID_PURGE, ID_ACTION] {
                         set_enabled(hwnd, id, true);
                     }
+                    set_enabled(hwnd, ID_DIR_EDIT, !locked);
+                    set_enabled(hwnd, ID_BROWSE, !locked);
                     set_focus(hwnd, ID_ACTION);
                 }
                 0

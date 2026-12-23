@@ -129,6 +129,11 @@ export struct HomeRecent {
     // Progression de reprise 0..1, -1 sans reprise :
     // mini-barre sous le titre, jamais inventée.
     progress: float,
+    // Affiche automatique (posters.rs) : image réelle
+    // quand la cascade en a trouvé une, monogramme
+    // sinon. Jamais d'image devinée.
+    poster: image,
+    has-poster: bool,
 }
 
 // Une ligne de la fenêtre Inspecteur séparée
@@ -4694,6 +4699,8 @@ export component App inherits Window {
     in-out property <string> hero-detail: "";
     in-out property <float> hero-progress: -1;
     in-out property <int> hero-kind: 0;
+    in-out property <image> hero-poster;
+    in-out property <bool> hero-has-poster: false;
     in-out property <bool> url-open: false;
     // Deux sidebars simultanées façon IINA : emplacement
     // Playlist/Chapitres (1) et emplacement famille
@@ -6248,9 +6255,16 @@ export component App inherits Window {
                     border-radius: 12px; background: Palette.veil-10;
                     border-width: 1px; border-color: Palette.veil-14;
                     DrawnGlyph {
+                        visible: !root.hero-has-poster;
                         kind: root.hero-kind == 1 ? 11 : root.hero-kind == 2 ? 12 : 13;
                         width: parent.width; height: parent.height;
                         glyph-size: 54px; glyph-color: Palette.panda-accent;
+                    }
+                    Image {
+                        visible: root.hero-has-poster;
+                        source: root.hero-poster;
+                        width: parent.width; height: parent.height;
+                        image-fit: cover;
                     }
                 }
                 VerticalLayout {
@@ -6384,10 +6398,17 @@ export component App inherits Window {
                             x: 0px; y: 0px; width: parent.width; height: root.height < 640px ? 88px : 128px;
                             background: Palette.veil-08;
                             DrawnGlyph {
+                                visible: !row.has-poster;
                                 kind: row.kind == 1 ? 11 : row.kind == 2 ? 12 : 13;
                                 width: parent.width; height: parent.height;
                                 glyph-size: 44px;
                                 glyph-color: row.selected ? Palette.panda-accent : Palette.text-secondary;
+                            }
+                            Image {
+                                visible: row.has-poster;
+                                source: row.poster;
+                                width: parent.width; height: parent.height;
+                                image-fit: cover;
                             }
                             if row.progress >= 0: Rectangle {
                                 x: 0px; y: parent.height - 4px;

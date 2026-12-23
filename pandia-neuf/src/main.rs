@@ -459,12 +459,128 @@ thread_local! {
         const { RefCell::new(pandia_neuf::history::HomeSelection::new_const()) };
 }
 
+thread_local! {
+    /// Affiches de l'accueil (posters.rs) : chemin du
+    /// média -> affiche trouvée ou rien, lignes de base
+    /// pour republier à l'arrivée d'une affiche sans
+    /// relire l'historique, un seul fil de recherche.
+    static POSTER_STATE: RefCell<PosterState> = RefCell::new(PosterState {
+        found: std::collections::HashMap::new(),
+        rows: Vec::new(),
+        fetching: false,
+    });
+}
+
+struct PosterState {
+    found: std::collections::HashMap<String, Option<std::path::PathBuf>>,
+    rows: Vec<(String, String, String, i32, bool, f32)>,
+    fetching: bool,
+}
+
+/// Republie lignes et grande carte avec les affiches
+/// connues ; lance la recherche des manquantes hors
+/// fil d'interface, une affiche à la fois, chacune
+/// republiée dès son arrivée.
+fn publish_recents(app: &App) {
+    let (rows, hero_poster, missing) = POSTER_STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let mut missing = Vec::new();
+        let rows: Vec<HomeRecent> = state
+            .rows
+            .iter()
+            .map(|(path, title, detail, kind, selected, progress)| {
+                let poster = match state.found.get(path) {
+                    Some(Some(found)) => {
+                        slint::Image::load_from_path(found).ok()
+                    }
+                    Some(None) => None,
+                    None => {
+                        missing.push((path.clone(), title.clone(), *kind));
+                        None
+                    }
+                };
+                HomeRecent {
+                    title: title.clone().into(),
+                    detail: detail.clone().into(),
+                    kind: *kind,
+                    selected: *selected,
+                    progress: *progress,
+                    has_poster: poster.is_some(),
+                    poster: poster.unwrap_or_default(),
+                }
+            })
+            .collect();
+        let hero_poster = state.rows.first().and_then(|(path, ..)| {
+            state
+                .found
+                .get(path)
+                .cloned()
+                .flatten()
+                .and_then(|found| slint::Image::load_from_path(&found).ok())
+        });
+        let missing = if state.fetching || missing.is_empty() {
+            Vec::new()
+        } else {
+            state.fetching = true;
+            missing
+        };
+        (rows, hero_poster, missing)
+    });
+    app.set_recent_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+    app.set_hero_has_poster(hero_poster.is_some());
+    if let Some(image) = hero_poster {
+        app.set_hero_poster(image);
+    }
+    if missing.is_empty() {
+        return;
+    }
+    let weak = app.as_weak();
+    std::thread::spawn(move || {
+        for (path, title, kind) in missing {
+            // Flux : aucune affiche cherchée (adresse
+            // jamais envoyée). Audio : locale/intégrée
+            // seulement. Vidéo : cascade complète,
+            // titre propre + année seulement.
+            let found = if kind == 2 {
+                None
+            } else {
+                pandia_neuf::posters::query_from_label(&title).and_then(
+                    |query| {
+                        pandia_neuf::posters::fetch_poster(
+                            &query,
+                            &path,
+                            kind == 0,
+                        )
+                    },
+                )
+            };
+            let weak = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                POSTER_STATE.with(|state| {
+                    state.borrow_mut().found.insert(path, found);
+                });
+                if let Some(app) = weak.upgrade() {
+                    publish_recents(&app);
+                }
+            });
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            POSTER_STATE.with(|state| {
+                state.borrow_mut().fetching = false;
+            });
+            if let Some(app) = weak.upgrade() {
+                publish_recents(&app);
+            }
+        });
+    });
+}
+
 fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
     // Instantané possédé, emprunt relâché AVANT les set_* :
     // aucun emprunt ne traverse un appel vers l'interface.
     let en = app.get_lang_en();
     let now = pandia_neuf::history::now_unix();
-    let (rows, resume, selected, hero) = {
+    let (base_rows, resume, selected, hero) = {
         let history = history.borrow();
         let selected = HOME_SELECTION.with(|sel| {
             sel.try_borrow().ok().and_then(|sel| sel.index(&history.recents))
@@ -482,20 +598,23 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
             .collect();
         let details =
             pandia_neuf::history::home_recent_details(&history.recents, &titles, now, en);
-        let rows: Vec<HomeRecent> = history
+        let base_rows: Vec<(String, String, String, i32, bool, f32)> = history
             .recents
             .iter()
             .enumerate()
-            .map(|(i, r)| HomeRecent {
-                title: titles[i].clone().into(),
-                detail: details[i].clone().into(),
-                kind: pandia_neuf::history::HomeRecentKind::of(r).code(),
-                selected: selected == Some(i),
-                progress: if r.resume_at().is_some() {
-                    r.progress()
-                } else {
-                    -1.0
-                },
+            .map(|(i, r)| {
+                (
+                    r.path.clone(),
+                    titles[i].clone(),
+                    details[i].clone(),
+                    pandia_neuf::history::HomeRecentKind::of(r).code(),
+                    selected == Some(i),
+                    if r.resume_at().is_some() {
+                        r.progress()
+                    } else {
+                        -1.0
+                    },
+                )
             })
             .collect();
         let hero = history.recents.first().map(|r| {
@@ -527,9 +646,12 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
                 }
             }))
             .unwrap_or_default();
-        (rows, resume, selected, hero)
+        (base_rows, resume, selected, hero)
     };
-    app.set_recent_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+    POSTER_STATE.with(|state| {
+        state.borrow_mut().rows = base_rows;
+    });
+    publish_recents(app);
     app.set_recent_selected(selected.map(|i| i as i32).unwrap_or(-1));
     app.set_resume_label(resume.into());
     app.set_hero_title(hero.0.into());

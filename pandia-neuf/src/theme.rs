@@ -710,7 +710,7 @@ mod tests {
             "interactive: root.open",
             "content-height: root.open ?",
             "content-height: root.open ?",
-            "content-height: root.has-media ? 0px :",
+            "content-width: root.has-media ? 0px",
         ] {
             assert!(UI.contains(requis), "garde clics absente : {requis}");
         }

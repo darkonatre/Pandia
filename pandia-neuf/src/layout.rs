@@ -2279,13 +2279,12 @@ mod tests {
         // tête du panda jamais coupée par elle.
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         assert!(ui.contains(
-            "width: max(0px, min(parent.width - 64px, 760px));"));
+            "width: max(0px, min(parent.width - 64px, 1180px));"));
         assert!(ui.contains(
             "x: (parent.width - self.width) / 2;"));
-        // Accueil centré verticalement, borné au
-        // contenu (retest plein écran : grand vide bas).
-        assert!(ui.contains(
-            "min(root.recent-rows.length * 32px, 320px)"));
+        // Accueil maquette 23 déc. : colonne large
+        // bornée, centrée verticalement.
+        assert!(ui.contains("root.recent-rows.length * 246px"));
         assert!(ui.contains(
             "(parent.height - root.menu-bar-h - self.height) / 2"));
         let main = include_str!("main.rs").replace("\r\n", "\n");
@@ -3463,8 +3462,8 @@ mod tests {
         let ui = include_str!("../ui/app.slint")
             .replace("\r\n", "\n");
         for needle in [
-            "width: max(0px, min(parent.width - 76px, 320px));",
-            "background: Palette.veil-25;",
+            "width: parent.width; height: 4px;",
+            "background: #ff6a2a;",
             "width: parent.width * row.progress;",
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");

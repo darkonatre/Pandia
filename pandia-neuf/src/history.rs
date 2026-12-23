@@ -650,7 +650,7 @@ pub const PAGE_STEP_MAX: i32 = 100;
 /// (ui/app.slint) : source unique côté Rust pour le pas
 /// de page, l'UI garde la même valeur dans son rendu,
 /// verrouillée par le test garde source.
-pub const HOME_RECENT_ROW_H: f32 = 32.0;
+pub const HOME_RECENT_CARD_PITCH: f32 = 246.0;
 
 /// Pas de PageHaut/PageBas = page visible réelle :
 /// nombre de lignes entières qui tiennent dans la zone
@@ -2045,7 +2045,7 @@ mod tests {
         assert_eq!(page_step(720.0, 36.0), 20);
         assert_eq!(page_step(720.0, 29.0), 24);
         // Récents accueil : ligne 32.
-        assert_eq!(page_step(320.0, HOME_RECENT_ROW_H), 10);
+        assert_eq!(page_step(1180.0, HOME_RECENT_CARD_PITCH), 4);
         // Zone plus petite qu'une ligne : au moins 1,
         // jamais un Page sans effet.
         assert_eq!(page_step(20.0, HISTORY_WINDOW_ENTRY_H), 1);
@@ -2093,7 +2093,7 @@ mod tests {
         let mut home = HomeSelection::default();
         assert!(home.select(&recents, 0));
         assert!(home.move_by(
-            &recents, page_step(320.0, HOME_RECENT_ROW_H)));
+            &recents, page_step(2460.0, HOME_RECENT_CARD_PITCH)));
         assert_eq!(home.index(&recents), Some(10));
     }
 
@@ -2701,9 +2701,9 @@ mod tests {
             "root.move-selection-page(false);",
             "out property <length> list-viewport-h:\n        history-flickable.height;",
             "out property <length> panel-viewport-h:\n        settings-sidebar.viewport-h;",
-            "out property <length> recent-viewport-h:\n        recent-flick.height;",
-            "content-height: root.has-media ? 0px : root.recent-rows.length * 32px;",
-            "height: 32px; border-radius: 4px;",
+            "out property <length> recent-viewport-h:\n        recent-flick.width;",
+            "content-width: root.has-media ? 0px",
+            "width: 232px; height: root.height < 640px ? 150px : 196px;",
         ] {
             assert!(ui.contains(requis),
                     "page visible réelle absente : {requis}");
@@ -2715,7 +2715,7 @@ mod tests {
             "app.get_panel_viewport_h()",
             "pandia_neuf::layout::panel_density(app.get_compact_interface())",
             "app.get_recent_viewport_h()",
-            "pandia_neuf::history::HOME_RECENT_ROW_H",
+            "pandia_neuf::history::HOME_RECENT_CARD_PITCH",
         ] {
             assert!(main.contains(requis),
                     "branchement page visible absent : {requis}");

@@ -464,7 +464,7 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
     // aucun emprunt ne traverse un appel vers l'interface.
     let en = app.get_lang_en();
     let now = pandia_neuf::history::now_unix();
-    let (rows, resume, selected) = {
+    let (rows, resume, selected, hero) = {
         let history = history.borrow();
         let selected = HOME_SELECTION.with(|sel| {
             sel.try_borrow().ok().and_then(|sel| sel.index(&history.recents))
@@ -498,6 +498,24 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
                 },
             })
             .collect();
+        let hero = history.recents.first().map(|r| {
+            let detail = match r.resume_at() {
+                Some(at) => {
+                    let pct = (r.progress() * 100.0).round() as i32;
+                    if en {
+                        format!("Resume at {} \u{2022} {pct}% completed",
+                            pandia_neuf::fmt_time(at))
+                    } else {
+                        format!("Reprendre \u{e0} {} \u{2022} {pct} % compl\u{e9}t\u{e9}",
+                            pandia_neuf::fmt_time(at))
+                    }
+                }
+                None => details.first().cloned().unwrap_or_default(),
+            };
+            (titles.first().cloned().unwrap_or_default(), detail,
+             if r.resume_at().is_some() { r.progress() } else { -1.0 },
+             pandia_neuf::history::HomeRecentKind::of(r).code())
+        }).unwrap_or_default();
         let resume = history.recents.first()
             .and_then(|r| r.resume_at().map(|at| {
                 let clean = pandia_neuf::menus::home_media_label(&r.path, Some(&r.title))
@@ -509,11 +527,15 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
                 }
             }))
             .unwrap_or_default();
-        (rows, resume, selected)
+        (rows, resume, selected, hero)
     };
     app.set_recent_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
     app.set_recent_selected(selected.map(|i| i as i32).unwrap_or(-1));
     app.set_resume_label(resume.into());
+    app.set_hero_title(hero.0.into());
+    app.set_hero_detail(hero.1.into());
+    app.set_hero_progress(hero.2);
+    app.set_hero_kind(hero.3);
 }
 
 /// Retire une entrée d'historique par indice réel :
@@ -21974,7 +21996,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // hauteur de ligne accueil, même modèle.
                 let page = pandia_neuf::history::page_step(
                     app.get_recent_viewport_h(),
-                    pandia_neuf::history::HOME_RECENT_ROW_H,
+                    pandia_neuf::history::HOME_RECENT_CARD_PITCH,
                 );
                 let delta = match key.as_str() {
                     "Down" => Some(1),

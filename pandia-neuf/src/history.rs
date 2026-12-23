@@ -426,6 +426,105 @@ impl HomeRecentKind {
     }
 }
 
+/// Filtre nature de l'accueil maquette (23 déc. 2026) :
+/// Tous / Vidéos / Audio. Un flux compte comme vidéo
+/// (c'est un média à regarder), jamais comme audio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HomeFilter {
+    All,
+    Video,
+    Audio,
+}
+
+impl HomeFilter {
+    pub fn from_code(code: i32) -> HomeFilter {
+        match code {
+            1 => HomeFilter::Video,
+            2 => HomeFilter::Audio,
+            _ => HomeFilter::All,
+        }
+    }
+    pub fn code(self) -> i32 {
+        match self {
+            HomeFilter::All => 0,
+            HomeFilter::Video => 1,
+            HomeFilter::Audio => 2,
+        }
+    }
+    fn accepts(self, recent: &Recent) -> bool {
+        // Un flux purement audio (webradio) est de
+        // l'audio, pas une vidéo : l'icône reste flux,
+        // le filtre suit la nature réelle.
+        let audio = recent.audio_only;
+        match self {
+            HomeFilter::All => true,
+            HomeFilter::Video => !audio,
+            HomeFilter::Audio => audio,
+        }
+    }
+}
+
+/// Indices réels des récents visibles à l'accueil :
+/// recherche (chaque mot requis, casse et accents
+/// pliés, titre propre seulement — jamais le chemin)
+/// cumulée au filtre nature. Requête vide et Tous =
+/// tous les indices, ordre d'origine inchangé.
+pub fn home_visible_indices(
+    recents: &[Recent],
+    titles: &[String],
+    query: &str,
+    filter: HomeFilter,
+) -> Vec<usize> {
+    let tokens: Vec<String> = crate::panels::fold_text(query)
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    recents
+        .iter()
+        .enumerate()
+        .filter(|(i, recent)| {
+            if !filter.accepts(recent) {
+                return false;
+            }
+            if tokens.is_empty() {
+                return true;
+            }
+            let haystack = crate::panels::fold_text(
+                titles.get(*i).map(String::as_str).unwrap_or_default());
+            tokens.iter().all(|token| haystack.contains(token))
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Compteur accueil « résultats/total » et sa version
+/// Narrator : seulement quand un filtre ou une
+/// recherche est actif, borné au total en défense.
+pub fn home_results_labels(
+    visible: usize,
+    total: usize,
+    active: bool,
+    en: bool,
+) -> Option<(String, String)> {
+    if !active {
+        return None;
+    }
+    let visible = visible.min(total);
+    let compact = format!("{visible}/{total}");
+    let full = if en {
+        if visible == 1 {
+            format!("1 result out of {total}")
+        } else {
+            format!("{visible} results out of {total}")
+        }
+    } else if visible <= 1 {
+        format!("{visible} résultat sur {total}")
+    } else {
+        format!("{visible} résultats sur {total}")
+    };
+    Some((compact, full))
+}
+
 /// Détail honnête d'une ligne d'accueil, à droite du
 /// titre : progression seulement si une reprise existe
 /// (jamais un « 0 % » inventé), sinon date de lecture
@@ -2256,6 +2355,48 @@ mod tests {
         mid.position_s = 420.0;
         mid.duration_s = 1000.0;
         assert_eq!(home_recent_detail(&mid, NOW, false), "42 %");
+    }
+
+    #[test]
+    fn accueil_recherche_et_filtres_nature() {
+        let mut audio = recent(r"D:\Musique\Zelda.mp3", "Zelda", NOW);
+        audio.audio_only = true;
+        let film = recent(r"D:\Films\Clayface.mkv", "Clayface", NOW);
+        let stream = recent("https://exemple.test/chaine.m3u8", "Chaîne", NOW);
+        let recents = vec![film, audio, stream];
+        let titles = vec!["Clayface 2026".into(),
+                          "Gerudo Valley Zelda".into(),
+                          "Chaîne ciné".into()];
+        // Tous sans requête : ordre et indices inchangés.
+        assert_eq!(home_visible_indices(&recents, &titles, "  ", HomeFilter::All),
+                   vec![0, 1, 2]);
+        // Vidéos : film + flux, jamais l'audio.
+        assert_eq!(home_visible_indices(&recents, &titles, "", HomeFilter::Video),
+                   vec![0, 2]);
+        assert_eq!(home_visible_indices(&recents, &titles, "", HomeFilter::Audio),
+                   vec![1]);
+        // Recherche accents/casse pliés, chaque mot requis,
+        // cumulée au filtre.
+        assert_eq!(home_visible_indices(&recents, &titles, "chaine CINE", HomeFilter::All),
+                   vec![2]);
+        assert_eq!(home_visible_indices(&recents, &titles, "zelda", HomeFilter::Video),
+                   Vec::<usize>::new());
+        // Flux purement audio : filtre Audio, pas Vidéos.
+        let mut radio = recent("https://exemple.test/radio.mp3", "Radio", NOW);
+        radio.audio_only = true;
+        let recents2 = vec![radio];
+        let titles2 = vec!["Radio".into()];
+        assert_eq!(home_visible_indices(&recents2, &titles2, "", HomeFilter::Audio),
+                   vec![0]);
+        assert_eq!(home_visible_indices(&recents2, &titles2, "", HomeFilter::Video),
+                   Vec::<usize>::new());
+        assert_eq!(HomeFilter::from_code(9), HomeFilter::All);
+        // Compteur seulement si filtre actif, borné.
+        assert_eq!(home_results_labels(2, 3, false, false), None);
+        assert_eq!(home_results_labels(9, 3, true, false),
+                   Some(("3/3".into(), "3 résultats sur 3".into())));
+        assert_eq!(home_results_labels(1, 3, true, true),
+                   Some(("1/3".into(), "1 result out of 3".into())));
     }
 
     #[test]

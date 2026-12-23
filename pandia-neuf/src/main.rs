@@ -473,8 +473,20 @@ thread_local! {
 
 struct PosterState {
     found: std::collections::HashMap<String, Option<std::path::PathBuf>>,
-    rows: Vec<(String, String, String, i32, bool, f32)>,
+    // (chemin, titre, détail, nature, sélectionné,
+    // progression, indice réel d'historique)
+    rows: Vec<(String, String, String, i32, bool, f32, usize)>,
     fetching: bool,
+}
+
+thread_local! {
+    /// Recherche et filtre nature de l'accueil maquette
+    /// (23 déc. 2026) : requête, filtre (0 tous,
+    /// 1 vidéos, 2 audio) et indices réels visibles,
+    /// pour que le clavier ne vise que les cartes
+    /// affichées. Thread interface seulement.
+    static HOME_FILTER: RefCell<(String, i32, Vec<usize>)> =
+        const { RefCell::new((String::new(), 0, Vec::new())) };
 }
 
 /// Republie lignes et grande carte avec les affiches
@@ -488,7 +500,7 @@ fn publish_recents(app: &App) {
         let rows: Vec<HomeRecent> = state
             .rows
             .iter()
-            .map(|(path, title, detail, kind, selected, progress)| {
+            .map(|(path, title, detail, kind, selected, progress, real)| {
                 let poster = match state.found.get(path) {
                     Some(Some(found)) => {
                         slint::Image::load_from_path(found).ok()
@@ -507,10 +519,14 @@ fn publish_recents(app: &App) {
                     progress: *progress,
                     has_poster: poster.is_some(),
                     poster: poster.unwrap_or_default(),
+                    real_index: *real as i32,
                 }
             })
             .collect();
-        let hero_poster = state.rows.first().and_then(|(path, ..)| {
+        let hero_poster = state.rows.iter()
+            .find(|row| row.6 == 0)
+            .or_else(|| state.rows.first())
+            .and_then(|(path, ..)| {
             state
                 .found
                 .get(path)
@@ -580,7 +596,12 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
     // aucun emprunt ne traverse un appel vers l'interface.
     let en = app.get_lang_en();
     let now = pandia_neuf::history::now_unix();
-    let (base_rows, resume, selected, hero) = {
+    let (home_query, home_filter_code) = HOME_FILTER.with(|state| {
+        state.try_borrow()
+            .map(|state| (state.0.clone(), state.1))
+            .unwrap_or_default()
+    });
+    let (base_rows, resume, selected, hero, visible, total) = {
         let history = history.borrow();
         let selected = HOME_SELECTION.with(|sel| {
             sel.try_borrow().ok().and_then(|sel| sel.index(&history.recents))
@@ -598,25 +619,33 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
             .collect();
         let details =
             pandia_neuf::history::home_recent_details(&history.recents, &titles, now, en);
-        let base_rows: Vec<(String, String, String, i32, bool, f32)> = history
-            .recents
-            .iter()
-            .enumerate()
-            .map(|(i, r)| {
-                (
-                    r.path.clone(),
-                    titles[i].clone(),
-                    details[i].clone(),
-                    pandia_neuf::history::HomeRecentKind::of(r).code(),
-                    selected == Some(i),
-                    if r.resume_at().is_some() {
-                        r.progress()
-                    } else {
-                        -1.0
-                    },
-                )
-            })
-            .collect();
+        let visible = pandia_neuf::history::home_visible_indices(
+            &history.recents,
+            &titles,
+            &home_query,
+            pandia_neuf::history::HomeFilter::from_code(home_filter_code),
+        );
+        let total = history.recents.len();
+        let base_rows: Vec<(String, String, String, i32, bool, f32, usize)> =
+            visible
+                .iter()
+                .map(|&i| {
+                    let r = &history.recents[i];
+                    (
+                        r.path.clone(),
+                        titles[i].clone(),
+                        details[i].clone(),
+                        pandia_neuf::history::HomeRecentKind::of(r).code(),
+                        selected == Some(i),
+                        if r.resume_at().is_some() {
+                            r.progress()
+                        } else {
+                            -1.0
+                        },
+                        i,
+                    )
+                })
+                .collect();
         let hero = history.recents.first().map(|r| {
             let detail = match r.resume_at() {
                 Some(at) => {
@@ -646,13 +675,33 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
                 }
             }))
             .unwrap_or_default();
-        (base_rows, resume, selected, hero)
+        (base_rows, resume, selected, hero, visible, total)
     };
+    HOME_FILTER.with(|state| {
+        if let Ok(mut state) = state.try_borrow_mut() {
+            state.2 = visible.clone();
+        }
+    });
     POSTER_STATE.with(|state| {
         state.borrow_mut().rows = base_rows;
     });
     publish_recents(app);
-    app.set_recent_selected(selected.map(|i| i as i32).unwrap_or(-1));
+    // Sélection publiée en indice affiché : le
+    // défilement Slint suit la carte visible, jamais
+    // une carte cachée par la recherche ou le filtre.
+    let display_selected = selected
+        .and_then(|real| visible.iter().position(|&i| i == real));
+    app.set_recent_selected(
+        display_selected.map(|i| i as i32).unwrap_or(-1));
+    app.set_home_has_recents(total > 0);
+    let active = home_filter_code != 0
+        || !home_query.trim().is_empty();
+    let labels = pandia_neuf::history::home_results_labels(
+        visible.len(), total, active, en);
+    app.set_home_results(
+        labels.as_ref().map(|l| l.0.clone()).unwrap_or_default().into());
+    app.set_home_results_accessible(
+        labels.map(|l| l.1).unwrap_or_default().into());
     app.set_resume_label(resume.into());
     app.set_hero_title(hero.0.into());
     app.set_hero_detail(hero.1.into());
@@ -12036,6 +12085,62 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
+        // Recherche accueil maquette : frappe = filtre
+        // immédiat des cartes, aucun raccourci lecteur
+        // (le champ consomme la frappe côté Slint).
+        let weak = app.as_weak();
+        let history = history.clone();
+        app.on_home_query_changed(move |query| {
+            HOME_FILTER.with(|state| {
+                if let Ok(mut state) = state.try_borrow_mut() {
+                    state.0 = query.chars().take(200).collect();
+                }
+            });
+            if let Some(app) = weak.upgrade() {
+                if !app.get_has_media() {
+                    refresh_recents(&app, &history);
+                }
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let history = history.clone();
+        app.on_home_filter_changed(move |code| {
+            let code = pandia_neuf::history::HomeFilter::from_code(code).code();
+            HOME_FILTER.with(|state| {
+                if let Ok(mut state) = state.try_borrow_mut() {
+                    state.1 = code;
+                }
+            });
+            if let Some(app) = weak.upgrade() {
+                app.set_home_filter(code);
+                if !app.get_has_media() {
+                    refresh_recents(&app, &history);
+                }
+            }
+        });
+    }
+    {
+        // Entrée dans la recherche accueil : ouvre le
+        // premier résultat visible (indice réel), rien
+        // si la grille filtrée est vide.
+        let open_path = open_path.clone();
+        let history = history.clone();
+        app.on_home_search_submit(move || {
+            let first = HOME_FILTER.with(|state| {
+                state.try_borrow().ok()
+                    .and_then(|state| state.2.first().copied())
+            });
+            let path = first.and_then(|i| {
+                recent_path(&history.borrow(), Some(i))
+            });
+            if let Some(path) = path {
+                open_path(std::path::PathBuf::from(path));
+            }
+        });
+    }
+    {
         let open_path = open_path.clone();
         let history = history.clone();
         app.on_open_recent(move |i| {
@@ -22130,9 +22235,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(delta) = delta {
                     let moved = {
                         let history = history_home.borrow();
+                        // Cartes visibles seulement : la
+                        // sélection ne tombe jamais sur un
+                        // récent caché par recherche/filtre.
+                        let visible: Vec<_> = HOME_FILTER.with(|state| {
+                            state.try_borrow()
+                                .map(|state| state.2.clone())
+                                .unwrap_or_default()
+                        }).iter()
+                            .filter_map(|&i| history.recents.get(i).cloned())
+                            .collect();
                         HOME_SELECTION.with(|sel| {
                             sel.try_borrow_mut().is_ok_and(|mut sel| {
-                                sel.move_by(&history.recents, delta)
+                                sel.move_by(&visible, delta)
                             })
                         })
                     };
@@ -22143,10 +22258,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 if matches!(key.as_str(), "Home" | "End") {
                     let history = history_home.borrow();
+                    let visible = HOME_FILTER.with(|state| {
+                        state.try_borrow()
+                            .map(|state| state.2.clone())
+                            .unwrap_or_default()
+                    });
                     let index = if key.as_str() == "Home" {
-                        Some(0)
+                        visible.first().copied()
                     } else {
-                        history.recents.len().checked_sub(1)
+                        visible.last().copied()
                     };
                     if let Some(index) = index {
                         let moved = HOME_SELECTION.with(|sel| {
@@ -24785,7 +24905,7 @@ mod tests {
             "app.set_recent_selected",
             "app.on_remove_recent",
             "remove_history_entry_at(&app, &history, &history_path, index)",
-            "sel.move_by(&history.recents, delta)",
+            "sel.move_by(&visible, delta)",
             "app.invoke_remove_recent(index as i32)",
             "!app.get_has_media() && !any_panel_open(&app)",
             "app.on_recent_context_menu",
@@ -24793,6 +24913,10 @@ mod tests {
             "should_open_home_context(",
             "RowKind::Home",
             "show_path_in_explorer(&app, &path)",
+            "app.on_home_query_changed",
+            "app.on_home_filter_changed",
+            "app.on_home_search_submit",
+            "history::home_visible_indices",
         ] {
             assert!(main.contains(requis), "main.rs : {requis}");
         }
@@ -24801,19 +24925,22 @@ mod tests {
             "callback remove-recent(int);",
             "accessible-item-selected: row.selected;",
             "changed recent-selected => {",
-            "root.remove-recent(i);",
+            "root.remove-recent(row.real-index);",
             "callback recent-context-menu(int, float, float);",
             "callback show-recent(int);",
-            "root.recent-context-menu(i,",
-            "root.show-recent(i);",
+            "root.recent-context-menu(row.real-index,",
+            "root.show-recent(row.real-index);",
+            "callback home-query-changed(string);",
+            "callback home-filter-changed(int);",
+            "root.home-search-submit();",
         ] {
             assert!(ui.contains(requis), "app.slint : {requis}");
         }
         // Le ✕ est déclaré après la zone de ligne :
         // au-dessus, son clic ne traverse pas vers
         // l'ouverture du film.
-        let row = ui.find("root.open-recent(i)").unwrap();
-        let remove = ui.find("root.remove-recent(i)").unwrap();
+        let row = ui.find("root.open-recent(row.real-index)").unwrap();
+        let remove = ui.find("root.remove-recent(row.real-index)").unwrap();
         assert!(row < remove);
         assert!(!ui.contains("recent-titles"));
     }

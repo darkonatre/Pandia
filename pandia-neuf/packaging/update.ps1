@@ -1140,7 +1140,7 @@ function Write-Manifest([string]$InstallDir, [string]$Version,
         "install_dir=$InstallDir") +
         ($Files | ForEach-Object { "file=$_" }) +
         @('file=install-manifest.txt')
-    Set-Content -LiteralPath $manifest -Value $lines -Encoding ASCII
+    Set-Content -LiteralPath $manifest -Value $lines -Encoding UTF8
 }
 
 # Pre-valide une sauvegarde sans rien copier. Renvoie version,
@@ -1285,6 +1285,10 @@ function Resolve-InstallDir([string]$Requested, [string]$Default,
             }
         }
         $probe = Split-Path -Parent $probe
+    }
+    $drive = [System.IO.DriveInfo]::new($full.Substring(0, 3))
+    if ($drive.DriveType -ne [System.IO.DriveType]::Fixed) {
+        throw (L "Refus : disque fixe local requis, lecteur reseau ou amovible refuse." "Refused: fixed local drive required, network or removable drive refused.")
     }
     return [System.IO.Path]::GetFullPath($full)
 }

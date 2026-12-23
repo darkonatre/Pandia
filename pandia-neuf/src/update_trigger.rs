@@ -342,7 +342,7 @@ pub fn installed_dir_from_exe(
     if !parent.ends_with("\\pandianeuf") {
         return None;
     }
-    let manifest = manifest?;
+    let manifest = manifest?.trim_start_matches('\u{feff}');
     let mut app = false;
     let mut version = false;
     let mut install_dir = None;

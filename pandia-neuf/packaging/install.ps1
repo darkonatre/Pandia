@@ -1304,6 +1304,10 @@ function Resolve-InstallDir([string]$Requested, [string]$Default,
         }
         $probe = Split-Path -Parent $probe
     }
+    $drive = [System.IO.DriveInfo]::new($full.Substring(0, 3))
+    if ($drive.DriveType -ne [System.IO.DriveType]::Fixed) {
+        throw "Refus : disque fixe local requis, lecteur reseau ou amovible refuse."
+    }
     return [System.IO.Path]::GetFullPath($full)
 }
 
@@ -1343,6 +1347,38 @@ if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
 }
 $InstallDir = Resolve-InstallDir $InstallDir `
     (Join-Path $env:LOCALAPPDATA 'Programs\PandiaNeuf') $false
+
+# Dossier deja occupe : seuls une copie Pandia au manifeste
+# concordant ou des fichiers connus d'une installation
+# interrompue peuvent etre repares. Fichier inconnu ou
+# marqueur portable = refus, jamais fusion silencieuse.
+if (Test-Path -LiteralPath $InstallDir -PathType Container) {
+    $existingNames = @(Get-ChildItem -LiteralPath $InstallDir -Force |
+        ForEach-Object { $_.Name })
+    if ($existingNames -contains 'portable.txt') {
+        throw "Refus : $InstallDir contient portable.txt, ce n'est pas un dossier d'installation. Rien modifie."
+    }
+    if ($existingNames.Count -gt 0) {
+        $knownNames = @('PandiaNeuf.exe', 'libmpv-2.dll', 'panda.ico',
+            'panda.png', 'LICENCES.txt', 'NOTICES-TIERS.txt',
+            'uninstall.ps1', 'update.ps1', 'install-manifest.txt')
+        $unknownNames = @($existingNames |
+            Where-Object { $knownNames -notcontains $_ })
+        if ($unknownNames.Count -gt 0) {
+            $manifestOk = $false
+            $manifestFile = Join-Path $InstallDir 'install-manifest.txt'
+            if (Test-Path -LiteralPath $manifestFile -PathType Leaf) {
+                $manifestText = Get-Content -LiteralPath $manifestFile -Raw
+                $manifestOk = $manifestText -match '(?m)^app=PandiaNeuf\r?$' -and
+                    $manifestText -match ('(?m)^install_dir=' +
+                        [regex]::Escape($InstallDir) + '\r?$')
+            }
+            if (-not $manifestOk) {
+                throw "Refus : $InstallDir contient deja des fichiers inconnus ($($unknownNames -join ', ')). Choisis un dossier vide ou un dossier parent. Rien modifie."
+            }
+        }
+    }
+}
 
 if ($Version -ne '' -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
     throw "Version invalide '$Version' (semver attendu, ex. 0.9.0)."
@@ -1397,6 +1433,13 @@ if ($null -eq $exeSource) {
     throw 'pandia-neuf.exe introuvable (utiliser -SourceDir ou -ExePath). Rien modifie.'
 }
 $exeDir = Split-Path -Parent $exeSource
+if ($exeDir -ieq $InstallDir -or
+        $exeDir.StartsWith($InstallDir.TrimEnd('\') + '\',
+            [System.StringComparison]::OrdinalIgnoreCase) -or
+        $InstallDir.StartsWith($exeDir.TrimEnd('\') + '\',
+            [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "Refus : le paquet source et le dossier d'installation se recouvrent ($exeDir / $InstallDir). Rien modifie."
+}
 $libMpvSource = Find-SourceFile @($LibMpvName) (@($exeDir) + $searchDirs)
 if ($null -eq $libMpvSource) {
     throw "$LibMpvName introuvable : libmpv embarquee obligatoire a cote de l'executable. Rien modifie."
@@ -1784,7 +1827,7 @@ $manifestLines = @(
 ) + ($copies | ForEach-Object { "file=$($_.Dest)" }) +
     $(if ($null -eq $iconSource -and $null -ne $iconB64Source) { @("file=$IconName") } else { @() }) +
     @('file=install-manifest.txt')
-Set-Content -LiteralPath $manifestPath -Value $manifestLines -Encoding ASCII
+Set-Content -LiteralPath $manifestPath -Value $manifestLines -Encoding UTF8
 Write-Host "Manifeste ecrit : $manifestPath"
 Register-InstalledAppEntry $Version $iconLocation
 Write-Host "Installation terminee : $exeDest"

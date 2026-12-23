@@ -193,6 +193,10 @@ function Resolve-InstallDir([string]$Requested, [string]$Default,
         }
         $probe = Split-Path -Parent $probe
     }
+    $drive = [System.IO.DriveInfo]::new($full.Substring(0, 3))
+    if ($drive.DriveType -ne [System.IO.DriveType]::Fixed) {
+        throw "Refus : disque fixe local requis, lecteur reseau ou amovible refuse."
+    }
     return [System.IO.Path]::GetFullPath($full)
 }
 

@@ -6545,9 +6545,13 @@ export component App inherits Window {
                 text: root.lang-en ? "Continue watching" : "Reprendre la lecture";
                 font-size: 17px; font-weight: 700; color: Palette.text;
             }
-            // Grande carte reprise : fond voilé, affiche
-            // monogramme par nature, titre, détail,
-            // progression orange, grand bouton lecture.
+            // Grande carte reprise, maquette 23 déc. :
+            // affiche en fond plein cadre sous voile
+            // sombre dégradé, affiche carrée à gauche,
+            // titre, pastille détail, progression orange
+            // à curseur, grand bouton lecture en cercle.
+            // Sans affiche : fond surface et glyphe par
+            // nature, jamais d'image inventée.
             Rectangle {
                 visible: root.home-has-recents;
                 height: root.home-has-recents
@@ -6556,11 +6560,31 @@ export component App inherits Window {
                 background: Palette.surface-2;
                 border-width: 1px; border-color: Palette.veil-12;
                 clip: true;
+                // Fond affiche plein cadre, atténué pour
+                // garder le titre lisible par-dessus.
+                Image {
+                    visible: root.hero-has-poster;
+                    source: root.hero-poster;
+                    width: parent.width; height: parent.height;
+                    image-fit: cover;
+                    opacity: 0.62;
+                }
+                // Voile dégradé gauche sombre vers droite
+                // transparent, façon maquette : le texte
+                // reste lisible, l'image respire à droite.
+                Rectangle {
+                    visible: root.hero-has-poster;
+                    width: parent.width; height: parent.height;
+                    background: @linear-gradient(90deg,
+                        #101012ec 0%, #101012cc 46%,
+                        #1010124d 78%, #10101226 100%);
+                }
                 Rectangle {
                     x: 18px; y: 18px;
                     width: parent.height - 36px; height: parent.height - 36px;
                     border-radius: 12px; background: Palette.veil-10;
-                    border-width: 1px; border-color: Palette.veil-14;
+                    border-width: 1px; border-color: Palette.veil-25;
+                    clip: true;
                     DrawnGlyph {
                         visible: !root.hero-has-poster;
                         kind: root.hero-kind == 1 ? 11 : root.hero-kind == 2 ? 12 : 13;
@@ -6579,42 +6603,84 @@ export component App inherits Window {
                     width: max(0px, parent.width - parent.height
                         - (root.width < 760px ? 104px : 130px));
                     height: parent.height;
-                    alignment: center; spacing: 8px;
+                    alignment: center; spacing: 9px;
                     Text {
                         accessible-role: none; text: root.hero-title;
-                        font-size: root.width < 760px ? 20px : 24px;
-                        font-weight: 700; color: Palette.text;
+                        font-size: root.width < 760px ? 20px : 26px;
+                        font-weight: 700;
+                        color: root.hero-has-poster ? white : Palette.text;
                         overflow: elide;
                     }
-                    Text {
-                        accessible-role: none; text: root.hero-detail;
-                        font-size: 13px; color: Palette.text-secondary;
-                        overflow: elide;
+                    // Pastille détail maquette : nature et
+                    // variante, fond voilé arrondi.
+                    HorizontalLayout {
+                        alignment: start;
+                        Rectangle {
+                            width: min(hero-detail-text.preferred-width + 20px,
+                                root.width < 760px ? 220px : 420px);
+                            height: 22px; border-radius: 11px;
+                            background: root.hero-has-poster
+                                ? #ffffff2e : Palette.veil-12;
+                            hero-detail-text := Text {
+                                accessible-role: none;
+                                text: root.hero-detail;
+                                font-size: 12px; font-weight: 600;
+                                color: root.hero-has-poster
+                                    ? white : Palette.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
                     }
                     if root.hero-progress >= 0: Rectangle {
                         height: 5px; border-radius: 3px;
-                        background: Palette.veil-20;
+                        background: root.hero-has-poster
+                            ? #ffffff40 : Palette.veil-20;
                         Rectangle {
                             x: 0px; y: 0px;
-                            width: parent.width * root.hero-progress;
+                            width: parent.width
+                                * max(0, min(1, root.hero-progress));
                             height: parent.height; border-radius: 3px;
                             background: Palette.panda-accent;
                         }
+                        // Curseur maquette au bout de la
+                        // progression, bord blanc fin.
+                        Rectangle {
+                            x: max(0px, min(parent.width - 13px,
+                                parent.width
+                                * max(0, min(1, root.hero-progress))
+                                - 6px));
+                            y: -4px; width: 13px; height: 13px;
+                            border-radius: 7px;
+                            background: Palette.panda-accent;
+                            border-width: 2px; border-color: white;
+                        }
                     }
                 }
+                // Bouton lecture maquette : cercle orange,
+                // anneau clair au survol, ombre douce,
+                // triangle blanc centré.
                 Rectangle {
                     x: parent.width
-                        - (root.width < 760px ? 76px : 96px);
+                        - (root.width < 760px ? 78px : 100px);
                     y: (parent.height
-                        - (root.width < 760px ? 52px : 64px)) / 2;
-                    width: root.width < 760px ? 52px : 64px;
-                    height: root.width < 760px ? 52px : 64px;
-                    border-radius: root.width < 760px ? 26px : 32px;
-                    background: hero-touch.pressed ? Palette.panda-accent-pressed : Palette.panda-accent;
+                        - (root.width < 760px ? 54px : 68px)) / 2;
+                    width: root.width < 760px ? 54px : 68px;
+                    height: root.width < 760px ? 54px : 68px;
+                    border-radius: root.width < 760px ? 27px : 34px;
+                    background: hero-touch.pressed
+                        ? Palette.panda-accent-pressed
+                        : Palette.panda-accent;
+                    border-width: hero-touch.has-hover ? 3px : 0px;
+                    border-color: #ffffff66;
+                    drop-shadow-blur: 18px;
+                    drop-shadow-color: #ff6a2a59;
+                    drop-shadow-offset-y: 4px;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     DrawnGlyph {
                         kind: 13; width: parent.width; height: parent.height;
-                        glyph-size: root.width < 760px ? 22px : 26px;
+                        glyph-size: root.width < 760px ? 22px : 27px;
                         glyph-color: white;
                     }
                 }

@@ -3601,6 +3601,15 @@ mod tests {
             "let pitch = root.width < 760px ? 202px : 246px;",
             "if root.width < 560px: HomeSearchPill {",
             "if root.width >= 560px: HomeSearchPill {",
+            // Grande carte reprise maquette 23 déc. :
+            // affiche en fond voilé, pastille détail,
+            // curseur de progression, cercle lecture.
+            "opacity: 0.62;",
+            "#101012ec 0%, #101012cc 46%,",
+            "width: min(hero-detail-text.preferred-width + 20px,",
+            "border-width: 2px; border-color: white;",
+            "drop-shadow-color: #ff6a2a59;",
+            "border-width: hero-touch.has-hover ? 3px : 0px;",
         ] {
             assert!(ui.contains(needle),
                 "garde accueil compact absente : {needle}");

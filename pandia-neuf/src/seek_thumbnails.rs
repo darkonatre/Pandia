@@ -940,14 +940,67 @@ fn superseded(request: &ThumbRequest, latest: &AtomicU64) -> bool {
 
 /// Attend un des événements visés, par tranches courtes
 /// pour rester annulable, délai total borné.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WaitOutcome {
     Reached,
     Failed,
     Superseded,
 }
 
+/// Phase d'attente : le même `END_FILE` n'a pas le même
+/// sens selon qu'on charge un nouveau fichier ou qu'on
+/// cherche dans le fichier déjà chargé.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WaitPhase {
+    /// `loadfile replace` en cours : libmpv émet
+    /// `END_FILE` raison STOP pour l'ancien fichier
+    /// AVANT `FILE_LOADED` du nouveau (prouvé sur le PC
+    /// de Redouane le 24 déc. 2026, séquence 7/2 puis
+    /// 6 puis 8). Le traiter en échec ne laissait
+    /// réussir que la première image du batch accueil,
+    /// toutes les suivantes restaient en monogramme.
+    Load,
+    /// Seek dans le fichier chargé : toute fin de
+    /// fichier est un vrai échec de la miniature.
+    Seek,
+}
+
+/// Raison STOP de `mpv_end_file_reason` (client.h) :
+/// fichier arrêté par une commande, ici le
+/// `loadfile replace` du fichier suivant.
+const END_FILE_REASON_STOP: i32 = 2;
+
+/// Décision pure sur un événement pendant une attente :
+/// `None` = continuer d'attendre. Pendant un
+/// chargement, seul l'`END_FILE` STOP de l'ancien
+/// fichier est ignoré ; une raison ERROR/EOF (fichier
+/// illisible) échoue tout de suite, sans brûler le
+/// délai complet par carte du batch.
+fn wait_decision(
+    phase: WaitPhase,
+    wanted: &[i32],
+    id: i32,
+    end_reason: Option<i32>,
+) -> Option<WaitOutcome> {
+    if wanted.contains(&id) {
+        return Some(WaitOutcome::Reached);
+    }
+    match id {
+        EV_SHUTDOWN => Some(WaitOutcome::Failed),
+        EV_END_FILE
+            if phase == WaitPhase::Load
+                && end_reason == Some(END_FILE_REASON_STOP) =>
+        {
+            None
+        }
+        EV_END_FILE => Some(WaitOutcome::Failed),
+        _ => None,
+    }
+}
+
 fn wait_for(
     mpv: &crate::mpv::Mpv,
+    phase: WaitPhase,
     wanted: &[i32],
     timeout: Duration,
     request: &ThumbRequest,
@@ -963,14 +1016,14 @@ fn wait_for(
             return WaitOutcome::Failed;
         }
         let slice = remaining.min(Duration::from_millis(10)).as_secs_f64();
-        match mpv.wait_event_raw(slice) {
-            Some((id, _error)) if wanted.contains(&id) => {
-                return WaitOutcome::Reached;
+        if let Some((id, _error, end_reason)) =
+            mpv.wait_event_raw(slice)
+        {
+            if let Some(outcome) =
+                wait_decision(phase, wanted, id, end_reason)
+            {
+                return outcome;
             }
-            Some((EV_END_FILE, _)) | Some((EV_SHUTDOWN, _)) => {
-                return WaitOutcome::Failed;
-            }
-            _ => {}
         }
     }
 }
@@ -1009,13 +1062,21 @@ fn generate(
     }
     let mpv = engine.as_ref().expect("moteur miniature");
     if *loaded_source != request.key.source {
+        // Événements périmés du fichier précédent vidés
+        // avant la commande : le `FILE_LOADED` compté
+        // ensuite est celui du fichier demandé, jamais
+        // un redémarrage tardif de l'ancien (l'ancien
+        // code acceptait aussi PLAYBACK_RESTART, qui
+        // pouvait valider le mauvais fichier).
+        drain_events(mpv);
         if mpv.command(&["loadfile", &request.key.source, "replace"]) < 0 {
             loaded_source.clear();
             return GenerateOutcome::Failed;
         }
         match wait_for(
             mpv,
-            &[EV_FILE_LOADED, EV_PLAYBACK_RESTART],
+            WaitPhase::Load,
+            &[EV_FILE_LOADED],
             LOAD_TIMEOUT,
             request,
             latest,
@@ -1067,7 +1128,14 @@ fn generate(
         if mpv.command(&["seek", &target, seek_mode]) < 0 {
             return GenerateOutcome::Failed;
         }
-        match wait_for(mpv, &[EV_PLAYBACK_RESTART], SEEK_TIMEOUT, request, latest) {
+        match wait_for(
+            mpv,
+            WaitPhase::Seek,
+            &[EV_PLAYBACK_RESTART],
+            SEEK_TIMEOUT,
+            request,
+            latest,
+        ) {
             WaitOutcome::Reached => {}
             WaitOutcome::Failed => return GenerateOutcome::Failed,
             WaitOutcome::Superseded => return GenerateOutcome::Superseded,
@@ -1172,6 +1240,115 @@ mod tests {
         assert_eq!(ThumbnailSettings::default().render_width_px(f32::NAN), 200);
         assert!(ThumbnailSettings::default().enabled);
         assert!(!ThumbnailSettings::default().remote);
+    }
+
+    #[test]
+    fn chargement_ignore_end_file_stop_ancien_fichier() {
+        // Séquence prouvée sur le PC de Redouane le
+        // 24 déc. 2026 : loadfile replace émet
+        // END_FILE raison STOP (7/2) de l'ancien film
+        // avant FILE_LOADED (8) du nouveau. L'ancien
+        // code échouait là : seule la première image
+        // du batch accueil réussissait, les cartes
+        // suivantes restaient en monogramme.
+        let load = [EV_FILE_LOADED];
+        assert_eq!(
+            wait_decision(WaitPhase::Load, &load, EV_END_FILE, Some(2)),
+            None,
+            "STOP ancien fichier : continuer d'attendre"
+        );
+        assert_eq!(
+            wait_decision(WaitPhase::Load, &load, EV_FILE_LOADED, None),
+            Some(WaitOutcome::Reached)
+        );
+        // Fichier illisible : ERROR (4) ou EOF (0)
+        // échouent tout de suite, pas après le délai
+        // complet par carte.
+        for reason in [0, 3, 4, 5] {
+            assert_eq!(
+                wait_decision(
+                    WaitPhase::Load,
+                    &load,
+                    EV_END_FILE,
+                    Some(reason)
+                ),
+                Some(WaitOutcome::Failed),
+                "raison {reason}"
+            );
+        }
+        // Raison absente (data nul, hors contrat) :
+        // échec prudent, jamais un succès deviné.
+        assert_eq!(
+            wait_decision(WaitPhase::Load, &load, EV_END_FILE, None),
+            Some(WaitOutcome::Failed)
+        );
+        // Un PLAYBACK_RESTART tardif ne valide plus un
+        // chargement : seul FILE_LOADED compte.
+        assert_eq!(
+            wait_decision(
+                WaitPhase::Load,
+                &load,
+                EV_PLAYBACK_RESTART,
+                None
+            ),
+            None
+        );
+        assert_eq!(
+            wait_decision(WaitPhase::Load, &load, EV_SHUTDOWN, None),
+            Some(WaitOutcome::Failed)
+        );
+    }
+
+    #[test]
+    fn sequence_chargement_batch_trois_films() {
+        // Batch accueil : chaque remplacement rejoue
+        // END_FILE STOP puis FILE_LOADED ; aucun film
+        // après le premier ne doit échouer sur l'ancien.
+        let load = [EV_FILE_LOADED];
+        for _film in 0..3 {
+            let decisions: Vec<_> = [
+                (EV_END_FILE, Some(2)),
+                (6, None),
+                (EV_FILE_LOADED, None),
+            ]
+            .into_iter()
+            .map(|(id, reason)| {
+                wait_decision(WaitPhase::Load, &load, id, reason)
+            })
+            .collect();
+            assert_eq!(
+                decisions,
+                [None, None, Some(WaitOutcome::Reached)]
+            );
+        }
+    }
+
+    #[test]
+    fn seek_end_file_toujours_echec() {
+        // Pendant un seek, même un STOP est une vraie
+        // fin : la miniature de timeline ne doit pas
+        // attendre une image qui ne viendra pas.
+        let seek = [EV_PLAYBACK_RESTART];
+        for reason in [None, Some(0), Some(2), Some(4)] {
+            assert_eq!(
+                wait_decision(WaitPhase::Seek, &seek, EV_END_FILE, reason),
+                Some(WaitOutcome::Failed),
+                "raison {reason:?}"
+            );
+        }
+        assert_eq!(
+            wait_decision(
+                WaitPhase::Seek,
+                &seek,
+                EV_PLAYBACK_RESTART,
+                None
+            ),
+            Some(WaitOutcome::Reached)
+        );
+        assert_eq!(
+            wait_decision(WaitPhase::Seek, &seek, EV_FILE_LOADED, None),
+            None
+        );
     }
 
     #[test]

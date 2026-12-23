@@ -776,22 +776,37 @@ impl Mpv {
 
     /// Attente d'événement bornée pour le second moteur
     /// miniatures (pas de thread d'événements dédié) :
-    /// rend (identifiant, erreur) ou `None` au délai.
-    /// Jamais utilisée par le moteur principal, dont le
-    /// thread d'événements possède `mpv_wait_event`.
-    pub fn wait_event_raw(&self, timeout_s: f64) -> Option<(i32, i32)> {
+    /// rend (identifiant, erreur, raison de fin) ou
+    /// `None` au délai. La raison n'est lue que pour
+    /// `MPV_EVENT_END_FILE`, immédiatement, avant tout
+    /// autre `mpv_wait_event` (contrat client.h : `data`
+    /// vit jusqu'au prochain appel) ; elle distingue
+    /// l'ancien fichier arrêté par un `loadfile replace`
+    /// (raison STOP) d'un vrai échec de chargement
+    /// (raison ERROR). Jamais utilisée par le moteur
+    /// principal, dont le thread d'événements possède
+    /// `mpv_wait_event`.
+    pub fn wait_event_raw(
+        &self,
+        timeout_s: f64,
+    ) -> Option<(i32, i32, Option<i32>)> {
         let timeout = if timeout_s.is_finite() { timeout_s.max(0.0) } else { 0.0 };
         let ev = unsafe { (self.api.wait_event)(self.handle, timeout) };
         if ev.is_null() {
             return None;
         }
-        let (id, error) = unsafe { ((*ev).event_id, (*ev).error) };
+        let (id, error, data) =
+            unsafe { ((*ev).event_id, (*ev).error, (*ev).data) };
         // MPV_EVENT_NONE (0) = délai écoulé sans événement.
         if id == 0 {
-            None
-        } else {
-            Some((id, error))
+            return None;
         }
+        let end_reason = if id == EV_END_FILE && !data.is_null() {
+            Some(unsafe { (*(data as *const MpvEventEndFile)).reason })
+        } else {
+            None
+        };
+        Some((id, error, end_reason))
     }
 
     /// À appeler uniquement contexte GL courant (teardown Slint).

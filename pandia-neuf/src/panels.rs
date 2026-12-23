@@ -4236,11 +4236,19 @@ impl Preferences {
         push(&mut props, "sub-scale", fmt_number(self.pref_number("subtitles.font_scale", 100.0) / 100.0));
         push(&mut props, "sub-color", normalize_sub_color(&self.pref_text("subtitles.text_color", "#FFFFFF")));
         if self.pref_bool("subtitles.background", true) {
+            // Cartouche sombre maquette lecture : fond
+            // noir à environ 70 % et marge intérieure
+            // élargie (sub-border-size pilote le
+            // rembourrage du background-box libmpv ; les
+            // coins restent droits, libmpv ne sait pas
+            // arrondir ce cartouche).
             push(&mut props, "sub-border-style", "background-box".to_string());
-            push(&mut props, "sub-back-color", "#A0000000".to_string());
+            push(&mut props, "sub-back-color", "#B3000000".to_string());
+            push(&mut props, "sub-border-size", "6".to_string());
         } else {
             push(&mut props, "sub-border-style", "outline-and-shadow".to_string());
             push(&mut props, "sub-back-color", "#00000000".to_string());
+            push(&mut props, "sub-border-size", "3".to_string());
         }
         push(&mut props, "sub-delay", fmt_number(self.pref_number("subtitles.default_delay", 0.0)));
         push(&mut props, "sub-pos", fmt_number(sanitize_sub_pos(self.pref_number("subtitles.position", SUB_POS_DEFAULT))));
@@ -6719,7 +6727,8 @@ mod tests {
             ("sub-scale", "1"),
             ("sub-color", "#FFFFFFFF"),
             ("sub-border-style", "background-box"),
-            ("sub-back-color", "#A0000000"),
+            ("sub-back-color", "#B3000000"),
+            ("sub-border-size", "6"),
             ("sub-delay", "0"),
             ("sub-pos", "100"),
             ("secondary-sub-pos", "0"),
@@ -6787,7 +6796,7 @@ mod tests {
         assert_eq!(prop(&props, "sub-scale"), Some("1.25"));
         assert_eq!(prop(&props, "sub-color"), Some("#FFFFCC00"), "#RRGGBB rendu opaque");
         assert_eq!(prop(&props, "sub-border-style"), Some("background-box"));
-        assert_eq!(prop(&props, "sub-back-color"), Some("#A0000000"));
+        assert_eq!(prop(&props, "sub-back-color"), Some("#B3000000"));
         assert_eq!(prop(&props, "sub-delay"), Some("0.5"));
         assert_eq!(prop(&props, "sub-pos"), Some("85"));
         assert_eq!(prop(&props, "secondary-sub-pos"), Some("10"));

@@ -604,11 +604,17 @@ pub struct Mpv {
     stopping: std::sync::Arc<AtomicBool>,
     speed_bits: std::sync::Arc<std::sync::atomic::AtomicU64>,
     event_thread: Option<std::thread::JoinHandle<()>>,
+    // Jamais partagé entre fils : chaque moteur (principal,
+    // miniatures, images d'accueil) appartient à un seul fil
+    // à la fois, ses méthodes prennent `&self`. Sans ce
+    // marqueur, les champs rendraient `Mpv` Sync par accident
+    // et un `&Mpv` partagé deviendrait possible. Seul le fil
+    // d'événements touche le handle brut, en wait_event seul,
+    // comme le recommande la documentation libmpv.
+    _not_sync: std::marker::PhantomData<std::cell::Cell<()>>,
 }
 
-// Handle utilisé depuis le thread principal (rendu/commandes)
-// et le thread d'événements (wait_event seul), comme le
-// recommande la documentation libmpv.
+// Déplaçable vers son fil propriétaire, jamais partagé.
 unsafe impl Send for Mpv {}
 
 impl Mpv {
@@ -627,7 +633,7 @@ impl Mpv {
         if handle.is_null() {
             return Err("mpv_create a échoué".into());
         }
-        let mut mpv = Mpv { api, handle, render_ctx: std::ptr::null_mut(), refused_options: Vec::new(), stopping: std::sync::Arc::new(AtomicBool::new(false)), speed_bits: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1.0f64.to_bits())), event_thread: None };
+        let mut mpv = Mpv { api, handle, render_ctx: std::ptr::null_mut(), refused_options: Vec::new(), stopping: std::sync::Arc::new(AtomicBool::new(false)), speed_bits: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1.0f64.to_bits())), event_thread: None, _not_sync: std::marker::PhantomData };
         let options: Vec<(&str, &str)> = OPTIONS
             .iter()
             .map(|(name, value)| {
@@ -1155,6 +1161,17 @@ impl Drop for Mpv {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moteur_deplacable_jamais_partage() {
+        // Send prouvé par le compilateur ; le marqueur
+        // anti-Sync est gardé en source (pas de preuve
+        // négative sans trybuild) : un `&Mpv` ne doit
+        // jamais circuler entre fils.
+        fn assert_send<T: Send>() {}
+        assert_send::<Mpv>();
+        assert!(include_str!("mpv.rs")
+            .contains("PhantomData<std::cell::Cell<()>>"));
+    }
     #[test]
     fn options_totale_sans_bridage() {
         assert!(OPTIONS.contains(&("hwdec", "auto-safe")));

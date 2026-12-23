@@ -468,15 +468,27 @@ thread_local! {
         found: std::collections::HashMap::new(),
         rows: Vec::new(),
         fetching: false,
+        cancel: std::sync::Arc::new(
+            std::sync::atomic::AtomicBool::new(false),
+        ),
     });
 }
 
 struct PosterState {
-    found: std::collections::HashMap<String, Option<std::path::PathBuf>>,
+    found: std::collections::HashMap<
+        String,
+        Option<pandia_neuf::posters::HomeArtwork>,
+    >,
     // (chemin, titre, détail, nature, sélectionné,
-    // progression, indice réel d'historique)
-    rows: Vec<(String, String, String, i32, bool, f32, usize)>,
+    // progression, indice réel d'historique, position,
+    // durée)
+    rows: Vec<(String, String, String, i32, bool, f32, usize, f64, f64)>,
     fetching: bool,
+    /// Annulation de la série en cours : posée dès
+    /// qu'un média joue (aucun second décodage pendant
+    /// la lecture), jeton neuf à chaque série lancée
+    /// depuis l'accueil.
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 thread_local! {
@@ -494,22 +506,43 @@ thread_local! {
 /// fil d'interface, une affiche à la fois, chacune
 /// republiée dès son arrivée.
 fn publish_recents(app: &App) {
-    let (rows, hero_poster, missing) = POSTER_STATE.with(|state| {
+    // Lecture en cours : annuler la série d'affiches,
+    // le second moteur ne décode jamais en parallèle
+    // du film. Le retour à l'accueil relancera.
+    if app.get_has_media() {
+        POSTER_STATE.with(|state| {
+            state
+                .borrow()
+                .cancel
+                .store(true, std::sync::atomic::Ordering::Release);
+        });
+    }
+    let (rows, hero_poster, missing, cancel) = POSTER_STATE.with(|state| {
         let mut state = state.borrow_mut();
         let mut missing = Vec::new();
         let rows: Vec<HomeRecent> = state
             .rows
             .iter()
-            .map(|(path, title, detail, kind, selected, progress, real)| {
-                let poster = match state.found.get(path) {
-                    Some(Some(found)) => {
-                        slint::Image::load_from_path(found).ok()
-                    }
+            .map(|(path, title, detail, kind, selected, progress, real, position, duration)| {
+                let artwork = match state.found.get(path) {
+                    Some(Some(found)) => slint::Image::load_from_path(&found.path)
+                        .ok()
+                        .map(|image| (image, found.frame)),
                     Some(None) => None,
                     None => {
-                        missing.push((path.clone(), title.clone(), *kind));
+                        missing.push((
+                            path.clone(),
+                            title.clone(),
+                            *kind,
+                            *position,
+                            *duration,
+                        ));
                         None
                     }
+                };
+                let (poster, frame) = match artwork {
+                    Some((image, frame)) => (Some(image), frame),
+                    None => (None, false),
                 };
                 HomeRecent {
                     title: title.clone().into(),
@@ -519,6 +552,36 @@ fn publish_recents(app: &App) {
                     progress: *progress,
                     has_poster: poster.is_some(),
                     poster: poster.unwrap_or_default(),
+                    frame,
+                    percent_label: if *progress >= 0.0 {
+                        format!("{} %", (*progress * 100.0).round() as i32).into()
+                    } else {
+                        "".into()
+                    },
+                    duration_label: if duration.is_finite() && *duration > 0.0 {
+                        pandia_neuf::fmt_time(*duration).into()
+                    } else {
+                        "".into()
+                    },
+                    accessible_label: {
+                        let mut label = if detail.is_empty() {
+                            title.clone()
+                        } else {
+                            format!("{title}, {detail}")
+                        };
+                        if duration.is_finite() && *duration > 0.0 {
+                            let duration_label =
+                                pandia_neuf::fmt_time(*duration);
+                            if !detail
+                                .split(" \u{b7} ")
+                                .any(|segment| segment == duration_label)
+                            {
+                                label.push_str(", ");
+                                label.push_str(&duration_label);
+                            }
+                        }
+                        label.into()
+                    },
                     real_index: *real as i32,
                 }
             })
@@ -532,15 +595,25 @@ fn publish_recents(app: &App) {
                 .get(path)
                 .cloned()
                 .flatten()
-                .and_then(|found| slint::Image::load_from_path(&found).ok())
+                .and_then(|found| slint::Image::load_from_path(&found.path).ok())
         });
-        let missing = if state.fetching || missing.is_empty() {
+        // Série bornée : les 24 premières cartes
+        // manquantes, le reste au prochain passage à
+        // l'accueil. Jamais pendant la lecture.
+        let missing = if state.fetching
+            || missing.is_empty()
+            || app.get_has_media()
+        {
             Vec::new()
         } else {
             state.fetching = true;
-            missing
+            state.cancel = std::sync::Arc::new(
+                std::sync::atomic::AtomicBool::new(false),
+            );
+            missing.into_iter().take(24).collect()
         };
-        (rows, hero_poster, missing)
+        let cancel = state.cancel.clone();
+        (rows, hero_poster, missing, cancel)
     });
     app.set_recent_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
     app.set_hero_has_poster(hero_poster.is_some());
@@ -552,22 +625,33 @@ fn publish_recents(app: &App) {
     }
     let weak = app.as_weak();
     std::thread::spawn(move || {
-        for (path, title, kind) in missing {
+        // Un seul second libmpv pour toute la série de
+        // cartes, extractions sérialisées dans ce fil.
+        let mut extractor =
+            pandia_neuf::seek_thumbnails::FrameExtractor::new_cancellable(
+                cancel.clone(),
+            );
+        for (path, title, kind, position, duration) in missing {
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                break;
+            }
             // Flux : aucune affiche cherchée (adresse
             // jamais envoyée). Audio : locale/intégrée
             // seulement. Vidéo : cascade complète,
-            // titre propre + année seulement.
+            // titre propre + année seulement, puis image
+            // extraite du film local en repli.
             let found = if kind == 2 {
                 None
             } else {
-                pandia_neuf::posters::query_from_label(&title).and_then(
-                    |query| {
-                        pandia_neuf::posters::fetch_poster(
-                            &query,
-                            &path,
-                            kind == 0,
-                        )
-                    },
+                let query = pandia_neuf::posters::query_from_label(&title);
+                pandia_neuf::posters::fetch_home_artwork_with_extractor(
+                    query.as_ref(),
+                    &path,
+                    kind == 0,
+                    kind == 0,
+                    position,
+                    duration,
+                    &mut extractor,
                 )
             };
             let weak = weak.clone();
@@ -626,7 +710,9 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
             pandia_neuf::history::HomeFilter::from_code(home_filter_code),
         );
         let total = history.recents.len();
-        let base_rows: Vec<(String, String, String, i32, bool, f32, usize)> =
+        let base_rows: Vec<(
+            String, String, String, i32, bool, f32, usize, f64, f64,
+        )> =
             visible
                 .iter()
                 .map(|&i| {
@@ -643,6 +729,8 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
                             -1.0
                         },
                         i,
+                        r.position_s,
+                        r.duration_s,
                     )
                 })
                 .collect();
@@ -22250,7 +22338,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     pandia_neuf::layout::home_compact_layout(
                         window_logical_w(&app),
                     )
-                    .card_pitch,
+                    .recent_pitch,
                 );
                 let delta = match key.as_str() {
                     "Down" => Some(1),

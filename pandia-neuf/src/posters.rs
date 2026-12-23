@@ -12,7 +12,9 @@
 //! 4. AniList sans clé (anime, Hunter x Hunter) ;
 //! 5. Wikipedia pageimages, appariement titre strict
 //!    et année exigée quand elle est connue ;
-//! 6. rien : l'accueil garde son monogramme, jamais
+//! 6. vidéo locale seulement : image extraite du film
+//!    lui-même (second libmpv muet, cache borné) ;
+//! 7. rien : l'accueil garde son monogramme, jamais
 //!    une mauvaise affiche devinée.
 //!
 //! Aucun scraping IMDb/Allociné, aucune clé TMDB
@@ -236,13 +238,69 @@ fn cache_dir() -> PathBuf {
 }
 
 fn cached(cache: &Path, key: &str) -> Option<PathBuf> {
-    for ext in ["jpg", "png", "webp", "gif"] {
+    for ext in ["jpg", "png", "webp", "gif", "bmp"] {
         let candidate = cache.join(format!("{key}.{ext}"));
         if candidate.is_file() {
             return Some(candidate);
         }
     }
     None
+}
+
+/// BMP non tronqué : en-tête complet, taille déclarée
+/// contenue dans le fichier et données pixels
+/// entières. `cover_art` ne lit que signature et
+/// dimensions : un BMP de cache coupé en pleine image
+/// passerait son contrôle, Slint échouerait au
+/// chargement et la carte resterait sans image sans
+/// jamais réextraire. Compression non nulle ou
+/// profondeur inhabituelle : on ne rejette pas ce
+/// qu'on ne sait pas mesurer (affiche locale).
+pub fn bmp_intact(bytes: &[u8]) -> bool {
+    if bytes.len() < 54 || !bytes.starts_with(b"BM") {
+        return false;
+    }
+    let le16 = |i: usize| u16::from_le_bytes([bytes[i], bytes[i + 1]]);
+    let le32 = |i: usize| {
+        u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]])
+    };
+    let declared = u64::from(le32(2));
+    if declared > 0 && declared > bytes.len() as u64 {
+        return false;
+    }
+    let offset = u64::from(le32(10));
+    let width = le32(18) as i32;
+    let height = le32(22) as i32;
+    let planes = le16(26);
+    let bpp = u32::from(le16(28));
+    let compression = le32(30);
+    if width <= 0 || height == 0 || planes != 1 {
+        return false;
+    }
+    if compression != 0 || !matches!(bpp, 24 | 32) {
+        return true;
+    }
+    let row = (u64::from(width as u32) * u64::from(bpp) + 31) / 32 * 4;
+    let pixels = row.saturating_mul(u64::from(height.unsigned_abs()));
+    offset >= 54 && offset.saturating_add(pixels) <= bytes.len() as u64
+}
+
+/// Fichier image réellement relisible : signature et
+/// dimensions validées, taille bornée, BMP non
+/// tronqué. Une affiche locale ou en cache corrompue
+/// ne bloque jamais le repli image du film.
+fn artwork_file_ok(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() < 12 || meta.len() > MAX_IMAGE_BYTES as u64 * 2 {
+        return false;
+    }
+    std::fs::read(path)
+        .ok()
+        .filter(|bytes| !bytes.starts_with(b"BM") || bmp_intact(bytes))
+        .and_then(crate::cover_art::CoverArt::from_bytes)
+        .is_some()
 }
 
 fn negative_cached(cache: &Path, key: &str) -> bool {
@@ -271,6 +329,7 @@ fn store(cache: &Path, key: &str, bytes: &[u8], portrait_only: bool) -> Option<P
         "image/png" => "png",
         "image/webp" => "webp",
         "image/gif" => "gif",
+        "image/bmp" => "bmp",
         _ => "jpg",
     };
     std::fs::create_dir_all(cache).ok()?;
@@ -281,37 +340,323 @@ fn store(cache: &Path, key: &str, bytes: &[u8], portrait_only: bool) -> Option<P
     Some(dest)
 }
 
-/// Affiche d'un média de l'accueil, cascade complète.
+/// Image d'accueil trouvée : vraie affiche, ou image
+/// extraite du film en repli (`frame`). La
+/// surimpression maquette des cartes récents couvre
+/// les deux cas ; le drapeau garde la provenance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HomeArtwork {
+    pub path: PathBuf,
+    pub frame: bool,
+}
+
+/// Instant de l'image de repli : reprise réelle si
+/// elle est utilisable, sinon environ 12 % du film
+/// pour éviter générique d'ouverture et crédits.
+/// Durée inconnue : reprise, sinon 60 s. Jamais la
+/// toute fin, jamais une valeur non finie.
+pub fn frame_fallback_seconds(position_s: f64, duration_s: f64) -> f64 {
+    let position = if position_s.is_finite() && position_s > 2.0 {
+        Some(position_s)
+    } else {
+        None
+    };
+    if duration_s.is_finite() && duration_s > 4.0 {
+        if let Some(position) = position {
+            if position < duration_s - 2.0 {
+                return position;
+            }
+        }
+        (duration_s * 0.12).clamp(2.0, duration_s - 1.0)
+    } else {
+        position.unwrap_or(60.0)
+    }
+}
+
+fn hash_text(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Clé du cache image de film : chemin, taille et
+/// date du fichier, instant arrondi. Un fichier
+/// remplacé ou une reprise très différente ne sert
+/// jamais l'ancienne image.
+pub fn frame_cache_key(
+    media_path: &str,
+    file_len: u64,
+    modified_unix_nanos: u128,
+    seconds: f64,
+) -> String {
+    let second = if seconds.is_finite() {
+        seconds.max(0.0).round() as u64
+    } else {
+        0
+    };
+    format!(
+        "frame-{}",
+        hash_text(&format!(
+            "{media_path}|{file_len}|{modified_unix_nanos}|{second}"
+        ))
+    )
+}
+
+fn frame_identity(media_path: &str, seconds: f64) -> String {
+    let (len, modified) = std::fs::metadata(media_path)
+        .map(|meta| {
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map(|age| age.as_nanos())
+                .unwrap_or(0);
+            (meta.len(), modified)
+        })
+        .unwrap_or((0, 0));
+    frame_cache_key(media_path, len, modified, seconds)
+}
+
+/// Encode le rendu RGBA en BMP 24 bits, format simple
+/// relu par Slint et validé par `cover_art` avant
+/// écriture cache. Aucune dépendance d'encodage.
+pub fn encode_bmp24(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 || width > 480 || height > 480 {
+        return None;
+    }
+    if rgba.len() != width as usize * height as usize * 4 {
+        return None;
+    }
+    let row_bytes = (width as usize * 3 + 3) & !3;
+    let image_bytes = row_bytes.checked_mul(height as usize)?;
+    let file_bytes = 54usize.checked_add(image_bytes)?;
+    let mut out = Vec::with_capacity(file_bytes);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&(file_bytes as u32).to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&54u32.to_le_bytes());
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(width as i32).to_le_bytes());
+    out.extend_from_slice(&(height as i32).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&24u16.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(image_bytes as u32).to_le_bytes());
+    out.extend_from_slice(&2835i32.to_le_bytes());
+    out.extend_from_slice(&2835i32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    // BMP positif = lignes du bas vers le haut, BGR.
+    for y in (0..height as usize).rev() {
+        let row_start = out.len();
+        for x in 0..width as usize {
+            let i = (y * width as usize + x) * 4;
+            out.extend_from_slice(&[rgba[i + 2], rgba[i + 1], rgba[i]]);
+        }
+        out.resize(row_start + row_bytes, 0);
+    }
+    Some(out)
+}
+
+const FRAME_CACHE_MAX_FILES: usize = 64;
+const FRAME_CACHE_MAX_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Fichiers de cache image de film à évincer, plus
+/// anciens d'abord, jusqu'à tenir nombre et octets.
+/// Le fichier qui vient d'être écrit est toujours
+/// gardé, même si son horloge paraît ancienne.
+pub fn frame_cache_evictions(
+    mut entries: Vec<(PathBuf, u64, SystemTime)>,
+    keep: &Path,
+) -> Vec<PathBuf> {
+    entries.sort_by_key(|entry| entry.2);
+    let mut total: u64 = entries.iter().map(|entry| entry.1).sum();
+    let mut count = entries.len();
+    let mut evictions = Vec::new();
+    for (path, len, _) in entries {
+        if count <= FRAME_CACHE_MAX_FILES && total <= FRAME_CACHE_MAX_BYTES {
+            break;
+        }
+        if path == keep {
+            continue;
+        }
+        total = total.saturating_sub(len);
+        count -= 1;
+        evictions.push(path);
+    }
+    evictions
+}
+
+/// Fichier du cache image de film, marqueurs d'échec
+/// compris : sans eux dans le bornage, les `.none`
+/// s'accumulaient sans limite, un par film en échec.
+pub fn is_frame_cache_file(name: &str) -> bool {
+    name.starts_with("frame-")
+        && (name.ends_with(".bmp") || name.ends_with(".none"))
+}
+
+fn prune_frame_cache(cache: &Path, keep: &Path) {
+    let Ok(entries) = std::fs::read_dir(cache) else {
+        return;
+    };
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_frame = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(is_frame_cache_file);
+        if !is_frame {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            files.push((
+                path,
+                meta.len(),
+                meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            ));
+        }
+    }
+    for path in frame_cache_evictions(files, keep) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn frame_fallback(
+    cache: &Path,
+    media_path: &str,
+    position_s: f64,
+    duration_s: f64,
+    extractor: &mut crate::seek_thumbnails::FrameExtractor,
+) -> Option<PathBuf> {
+    if crate::launch::is_http_url(media_path)
+        || crate::seek_thumbnails::is_remote_source(media_path)
+        || !Path::new(media_path).is_file()
+    {
+        return None;
+    }
+    let seconds = frame_fallback_seconds(position_s, duration_s);
+    let key = frame_identity(media_path, seconds);
+    if let Some(hit) = cached(cache, &key) {
+        if artwork_file_ok(&hit) {
+            return Some(hit);
+        }
+    }
+    if negative_cached(cache, &key) {
+        return None;
+    }
+    let found = extractor
+        .extract(media_path, seconds, duration_s, 464)
+    .and_then(|image| encode_bmp24(image.width, image.height, &image.rgba))
+    .and_then(|bytes| store(cache, &key, &bytes, false));
+    if let Some(found) = &found {
+        prune_frame_cache(cache, found);
+    }
+    // Annulé (lecture démarrée) : aucun échec mémorisé,
+    // la prochaine visite de l'accueil réessaiera.
+    if found.is_none() && !extractor.is_cancelled() {
+        let _ = std::fs::create_dir_all(cache);
+        let marker = cache.join(format!("{key}.none"));
+        let _ = std::fs::write(&marker, b"");
+        // Bornage aussi sur échec : une série de films
+        // illisibles ne doit pas empiler les marqueurs.
+        prune_frame_cache(cache, &marker);
+    }
+    found
+}
+
+/// Image d'un média de l'accueil, cascade complète.
 /// Appelé hors fil d'interface seulement : disque et
 /// réseau bornés, aucun état d'interface touché.
+/// `online` autorise les sources d'affiches sans clé,
+/// `frame` autorise le repli image du film (vidéo
+/// locale seulement, décidé par l'appelant).
 /// `None` = monogramme, jamais d'image devinée.
-pub fn fetch_poster(query: &PosterQuery, media_path: &str, online: bool) -> Option<PathBuf> {
+pub fn fetch_home_artwork(
+    query: Option<&PosterQuery>,
+    media_path: &str,
+    online: bool,
+    frame: bool,
+    position_s: f64,
+    duration_s: f64,
+) -> Option<HomeArtwork> {
+    let mut extractor = crate::seek_thumbnails::FrameExtractor::new();
+    fetch_home_artwork_with_extractor(
+        query,
+        media_path,
+        online,
+        frame,
+        position_s,
+        duration_s,
+        &mut extractor,
+    )
+}
+
+/// Même cascade, extracteur partagé pour une série de
+/// cartes : un seul second libmpv, aucune extraction
+/// simultanée incontrôlée.
+pub fn fetch_home_artwork_with_extractor(
+    query: Option<&PosterQuery>,
+    media_path: &str,
+    online: bool,
+    frame: bool,
+    position_s: f64,
+    duration_s: f64,
+    extractor: &mut crate::seek_thumbnails::FrameExtractor,
+) -> Option<HomeArtwork> {
     let cache = cache_dir();
-    let key = cache_key(query);
-    if let Some(hit) = cached(&cache, &key) {
-        return Some(hit);
+    let key = query.map(cache_key);
+    if let Some(key) = &key {
+        if let Some(hit) = cached(&cache, key) {
+            if artwork_file_ok(&hit) {
+                return Some(HomeArtwork { path: hit, frame: false });
+            }
+        }
     }
     if let Some(local) = local_poster(media_path) {
-        return Some(local);
+        if artwork_file_ok(&local) {
+            return Some(HomeArtwork { path: local, frame: false });
+        }
     }
     if !crate::launch::is_http_url(media_path) {
         if let Some(cover) =
             crate::cover_art::extract_cover(Path::new(media_path))
         {
-            if let Some(stored) = store(&cache, &key, &cover.bytes, online) {
-                return Some(stored);
+            let cover_key = key.clone().unwrap_or_else(|| {
+                format!("embedded-{}", hash_text(media_path))
+            });
+            if let Some(stored) = store(&cache, &cover_key, &cover.bytes, online) {
+                return Some(HomeArtwork { path: stored, frame: false });
             }
         }
     }
-    if !online || negative_cached(&cache, &key) {
-        return None;
+    if online && !extractor.is_cancelled() {
+        if let (Some(query), Some(key)) = (query, &key) {
+            if !negative_cached(&cache, key) {
+                let found = online_poster(query)
+                    .and_then(|bytes| store(&cache, key, &bytes, true));
+                if let Some(found) = found {
+                    return Some(HomeArtwork { path: found, frame: false });
+                }
+                if extractor.is_cancelled() {
+                    return None;
+                }
+                let _ = std::fs::create_dir_all(&cache);
+                let _ = std::fs::write(cache.join(format!("{key}.none")), b"");
+            }
+        }
     }
-    let found = online_poster(query).and_then(|bytes| store(&cache, &key, &bytes, true));
-    if found.is_none() {
-        let _ = std::fs::create_dir_all(&cache);
-        let _ = std::fs::write(cache.join(format!("{key}.none")), b"");
+    if frame && !extractor.is_cancelled() {
+        if let Some(found) =
+            frame_fallback(&cache, media_path, position_s, duration_s, extractor)
+        {
+            return Some(HomeArtwork { path: found, frame: true });
+        }
     }
-    found
+    None
 }
 
 fn agent() -> ureq::Agent {
@@ -732,6 +1077,90 @@ mod tests {
         assert!(image_host_allowed("https://thumb.wikimedia.org/a.jpg"));
         assert!(!image_host_allowed("https://exemple.test/a.jpg"));
         assert!(!image_host_allowed("http://static.tvmaze.com/a.jpg"));
+    }
+
+    #[test]
+    fn image_film_instant_reprise_ou_douze_pourcent() {
+        assert_eq!(frame_fallback_seconds(1800.0, 7200.0), 1800.0);
+        assert_eq!(frame_fallback_seconds(0.0, 7200.0), 864.0);
+        assert_eq!(frame_fallback_seconds(7199.0, 7200.0), 864.0);
+        assert_eq!(frame_fallback_seconds(f64::NAN, 0.0), 60.0);
+        assert_eq!(frame_fallback_seconds(90.0, f64::NAN), 90.0);
+    }
+
+    #[test]
+    fn image_film_cache_et_bmp_valides() {
+        let a = frame_cache_key("D:\\Films\\a.mkv", 100, 200, 60.4);
+        assert_eq!(a, frame_cache_key("D:\\Films\\a.mkv", 100, 200, 60.49));
+        assert_ne!(a, frame_cache_key("D:\\Films\\a.mkv", 101, 200, 60.4));
+        assert_ne!(a, frame_cache_key("D:\\Films\\a.mkv", 100, 201, 60.4));
+        assert_ne!(a, frame_cache_key("D:\\Films\\b.mkv", 100, 200, 60.4));
+        let rgba = [255, 0, 0, 255, 0, 255, 0, 255];
+        let bmp = encode_bmp24(2, 1, &rgba).unwrap();
+        assert_eq!(&bmp[0..2], b"BM");
+        assert_eq!(bmp.len(), 54 + 8);
+        let cover = crate::cover_art::CoverArt::from_bytes(bmp).unwrap();
+        assert_eq!(cover.mime, "image/bmp");
+        assert!(encode_bmp24(2, 1, &[0; 4]).is_none());
+    }
+
+    #[test]
+    fn image_film_cache_borne_evince_les_anciens() {
+        let base = SystemTime::UNIX_EPOCH;
+        let entries: Vec<(PathBuf, u64, SystemTime)> = (0..70)
+            .map(|i| {
+                (
+                    PathBuf::from(format!("frame-{i}.bmp")),
+                    1024,
+                    base + Duration::from_secs(i),
+                )
+            })
+            .collect();
+        let keep = PathBuf::from("frame-69.bmp");
+        let evictions = frame_cache_evictions(entries, &keep);
+        assert_eq!(evictions.len(), 6);
+        assert_eq!(evictions[0], PathBuf::from("frame-0.bmp"));
+        assert!(!evictions.contains(&keep));
+    }
+
+    #[test]
+    fn bmp_tronque_rejete_entier_accepte() {
+        let rgba = vec![200u8; 4 * 3 * 4];
+        let bmp = encode_bmp24(4, 3, &rgba).unwrap();
+        assert!(bmp_intact(&bmp));
+        // Coupé en pleine image : signature et dimensions
+        // restent lisibles, le corps manque.
+        assert!(!bmp_intact(&bmp[..bmp.len() - 5]));
+        assert!(!bmp_intact(&bmp[..40]));
+        assert!(!bmp_intact(b"pas un bmp"));
+        assert!(!bmp_intact(&[]));
+    }
+
+    #[test]
+    fn cache_image_film_borne_marqueurs_compris() {
+        assert!(is_frame_cache_file("frame-abc.bmp"));
+        assert!(is_frame_cache_file("frame-abc.none"));
+        assert!(!is_frame_cache_file("abc.bmp"));
+        assert!(!is_frame_cache_file("frame-abc.jpg"));
+        assert!(!is_frame_cache_file("frame-abc.tmp"));
+        // Les marqueurs comptent dans le plafond de
+        // fichiers : 70 entrées dont des `.none`, le
+        // fichier gardé survit, les plus anciens partent.
+        let base = SystemTime::UNIX_EPOCH;
+        let entries: Vec<(PathBuf, u64, SystemTime)> = (0..70)
+            .map(|i| {
+                let ext = if i % 2 == 0 { "bmp" } else { "none" };
+                (
+                    PathBuf::from(format!("frame-{i}.{ext}")),
+                    if ext == "bmp" { 1024 } else { 0 },
+                    base + Duration::from_secs(i),
+                )
+            })
+            .collect();
+        let keep = PathBuf::from("frame-69.none");
+        let evictions = frame_cache_evictions(entries, &keep);
+        assert_eq!(evictions.len(), 6);
+        assert!(!evictions.contains(&keep));
     }
 
     #[test]

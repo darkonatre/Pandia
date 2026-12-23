@@ -807,7 +807,7 @@ mod tests {
             // Haut docké sous titre fin 40 + menus 28 = 68 :
             // à 40 les menus recouvraient le transport.
             "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : root.osc-float-y;",
-            "border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;",
+            "border-radius: root.music-mode || root.osc-docked ? 0px : 16px * root.k;",
             "background: root.music-mode || root.osc-docked ? Palette.surface-a95",
             ": root.glass-osc ? Palette.surface-a78 : Palette.surface;",
             "opacity: root.has-media && root.osc-shown ? 1 : 0;",

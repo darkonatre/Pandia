@@ -343,7 +343,10 @@ impl ClearConfirm {
 
 impl Recent {
     pub fn progress(&self) -> f32 {
-        if self.duration_s > 0.0 && self.position_s.is_finite() {
+        if self.duration_s.is_finite()
+            && self.duration_s > 0.0
+            && self.position_s.is_finite()
+        {
             (self.position_s / self.duration_s).clamp(0.0, 1.0) as f32
         } else {
             0.0
@@ -352,7 +355,9 @@ impl Recent {
     /// Reprise seulement si on est vraiment au milieu :
     /// ni début, ni générique de fin (règle IINA reprise).
     pub fn resume_at(&self) -> Option<f64> {
-        if self.position_s > 10.0
+        if self.position_s.is_finite()
+            && self.position_s > 10.0
+            && self.duration_s.is_finite()
             && self.duration_s > 0.0
             && self.position_s < self.duration_s - 15.0
         {
@@ -2050,6 +2055,23 @@ mod tests {
     }
 
     #[test]
+    fn progression_duree_inconnue_jamais_division_par_zero() {
+        let mut r = recent(r"D:\Films\A.mkv", "A", NOW);
+        r.position_s = 42.0;
+        for duration in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            r.duration_s = duration;
+            assert_eq!(r.progress(), 0.0, "durée {duration}");
+            assert_eq!(r.progress_label(), "0 %");
+            assert!(r.resume_at().is_none());
+        }
+        r.duration_s = 100.0;
+        r.position_s = f64::NAN;
+        assert_eq!(r.progress(), 0.0);
+        r.position_s = 250.0;
+        assert_eq!(r.progress(), 1.0);
+    }
+
+    #[test]
     fn accueil_selection_clavier_bornee_et_par_identite() {
         let recents = vec![
             recent(r"D:\Films\A.mkv", "A", NOW),
@@ -2860,9 +2882,9 @@ mod tests {
             "root.move-selection-page(false);",
             "out property <length> list-viewport-h:\n        history-flickable.height;",
             "out property <length> panel-viewport-h:\n        settings-sidebar.viewport-h;",
-            "out property <length> recent-viewport-h:\n        recent-flick.width;",
+            "root.width < 760px ? recent-flick.height",
             "content-width: root.has-media ? 0px",
-            "width: root.width < 760px ? 188px : 232px;",
+            "width: 232px;",
         ] {
             assert!(ui.contains(requis),
                     "page visible réelle absente : {requis}");

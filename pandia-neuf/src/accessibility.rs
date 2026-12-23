@@ -224,6 +224,46 @@ mod tests {
         assert!(total >= 5, "images panda introuvables ({total})");
     }
     #[test]
+    fn pilules_haut_distinctes_et_cartes_entieres() {
+        let ui = ui();
+        // Pilules haut droite : mêmes actions que les
+        // outils OSC, libellés Narrator distincts, et
+        // absentes de l'arbre sous 1150 × k (conditionnel
+        // Slint, pas une opacité).
+        for needle in [
+            "\"Picture in picture, top bar\"",
+            "\"Mini / PiP, barre du haut\"",
+            "\"Chapters, top bar\"",
+            "\"Chapitres, barre du haut\"",
+            "\"Quick settings, top bar\"",
+            "\"Réglages rapides, barre du haut\"",
+            "root.width >= 1150px * root.k;",
+            "if root.top-tools-shown: HorizontalLayout {",
+        ] {
+            assert!(ui.contains(needle), "pilule haut : {needle}");
+        }
+        // Carte récents et ligne compacte : la zone
+        // cliquable couvre toute la carte/ligne, le
+        // cercle lecture 36 (24 en compact) n'est qu'un
+        // dessin, jamais la seule cible.
+        for needle in [
+            "row-touch := TouchArea {",
+            "compact-row-touch := TouchArea {",
+            "accessible-label: row.accessible-label;",
+            "width: 36px;",
+            "width: 82px; height: 46px;",
+        ] {
+            assert!(ui.contains(needle), "carte accueil : {needle}");
+        }
+        // Voile bas renforcé (contraste sur affiche
+        // claire, audit conseil 23 déc.).
+        assert!(ui.contains("#10101299 42%"),
+                "voile carte revenu au dégradé faible");
+        assert!(ui.contains("#101012e6 100%"),
+                "voile carte revenu au dégradé faible");
+    }
+
+    #[test]
     fn surfaces_visibles_principales_anglaises() {
         // Modales URL/édition/corbeille, pied playlist,
         // filtre Journal : visible = même langue que

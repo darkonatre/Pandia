@@ -2431,7 +2431,7 @@ mod tests {
             "drop-shadow-blur: root.music-mode || root.osc-docked ? 0px : 18px * root.k;",
             "out property <color> shadow: high-contrast ? transparent",
             "background: Palette.veil-55;",
-            "width: 3px * root.k;",
+            "width: 10px * root.k;",
             "if root.volume-max > 100: Rectangle {",
             "x: parent.width * 100 / root.volume-max - 1px * root.k;",
             "width: 16px * root.k;",
@@ -2976,7 +2976,7 @@ mod tests {
             "commands: \"M 3 2.5 Q 3 1 4.5 1 Q 6 1 6 2.5",
             "commands: \"M 1 2.6 Q 1 1 2.5 1.9 L 12.6 7.9",
             "commands: \"M 2 2.8 Q 2 1 3.6 1.8 L 12.4 6.2",
-            "border-radius: 2px * root.k; background: Palette.text;",
+            "border-radius: 2px * root.k; background: Palette.on-panda-accent;",
             "commands: \"M 3.5 1 H 12.5 Q 15 1 15 3.5",
             "fill: root.playlist-open ? Palette.accent-soft-20 : transparent;",
             "stroke: root.playlist-open ? Palette.accent : Palette.text;",
@@ -2985,7 +2985,7 @@ mod tests {
             "border-color: root.mini-mode ? Palette.accent : Palette.text;",
             "background: root.mini-mode ? Palette.accent : Palette.text;",
             "background: back-touch.pressed ? Palette.veil-18",
-            "background: play-touch.pressed ? Palette.veil-18",
+            "background: play-touch.pressed ? Palette.panda-accent-pressed",
             "background: list-touch.pressed ? Palette.veil-18 : list-touch.has-hover || root.playlist-open",
             "background: gear-touch.pressed ? Palette.veil-18 : gear-touch.has-hover || root.settings-panel == 2",
             "background: fs-touch.pressed ? Palette.veil-18 : fs-touch.has-hover || root.fullscreen",
@@ -3463,7 +3463,7 @@ mod tests {
             .replace("\r\n", "\n");
         for needle in [
             "width: parent.width; height: 4px;",
-            "background: #ff6a2a;",
+            "background: Palette.panda-accent;",
             "width: parent.width * row.progress;",
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");

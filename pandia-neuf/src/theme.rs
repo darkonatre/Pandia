@@ -813,7 +813,7 @@ mod tests {
             // blanc, repères chapitres fins centrés et
             // translucides au repos (jamais segmentée),
             // épaississement au survol.
-            "background: Palette.veil-90;",
+            "background: Palette.panda-accent;",
             "height: (root.seek-hover-visible ? 5px : 3px) * root.k;",
             "width: 1px * root.k;",
             "height: parent.height * 0.6;",

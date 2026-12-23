@@ -211,6 +211,12 @@ export global Palette {
     out property <color> accent-strong: high-contrast ? hc-highlight : light ? #000000 : #ffffff;
     out property <color> focus: high-contrast ? hc-window-text : light ? #1c1c1e : #ffffff;
     out property <color> on-accent: high-contrast ? hc-highlight-text : light ? white : #1c1c1e;
+    // Accent orange panda (direction Redouane 23 déc.
+    // 2026, maquettes accueil + lecture) : accent
+    // seulement, jamais fond général, aucun bleu.
+    out property <color> panda-accent: high-contrast ? hc-highlight : #ff6a2a;
+    out property <color> panda-accent-pressed: high-contrast ? hc-highlight : #e85a20;
+    out property <color> on-panda-accent: high-contrast ? hc-highlight-text : white;
     out property <color> accent-soft-15: high-contrast ? hc-highlight.with-alpha(0.15) : light ? #1c1c1e26 : #ffffff26;
     out property <color> accent-soft-20: high-contrast ? hc-highlight.with-alpha(0.20) : light ? #1c1c1e33 : #ffffff33;
     out property <color> accent-soft-25: high-contrast ? hc-highlight.with-alpha(0.25) : light ? #1c1c1e40 : #ffffff40;
@@ -6151,7 +6157,7 @@ export component App inherits Window {
         animate border-width { duration: root.controls-dur; easing: ease-in-out; }
         background: Palette.surface;
         border-width: root.drop-hover && !root.has-media ? 3px : 0px;
-        border-color: #ff6a2a;
+        border-color: Palette.panda-accent;
         VerticalLayout {
             width: max(0px, min(parent.width - 64px, 1180px));
             x: (parent.width - self.width) / 2;
@@ -6244,7 +6250,7 @@ export component App inherits Window {
                     DrawnGlyph {
                         kind: root.hero-kind == 1 ? 11 : root.hero-kind == 2 ? 12 : 13;
                         width: parent.width; height: parent.height;
-                        glyph-size: 54px; glyph-color: #ff6a2a;
+                        glyph-size: 54px; glyph-color: Palette.panda-accent;
                     }
                 }
                 VerticalLayout {
@@ -6269,7 +6275,7 @@ export component App inherits Window {
                             x: 0px; y: 0px;
                             width: parent.width * root.hero-progress;
                             height: parent.height; border-radius: 3px;
-                            background: #ff6a2a;
+                            background: Palette.panda-accent;
                         }
                     }
                 }
@@ -6277,7 +6283,7 @@ export component App inherits Window {
                     x: parent.width - 96px;
                     y: (parent.height - 64px) / 2;
                     width: 64px; height: 64px; border-radius: 32px;
-                    background: hero-touch.pressed ? #e85a20 : #ff6a2a;
+                    background: hero-touch.pressed ? Palette.panda-accent-pressed : Palette.panda-accent;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     DrawnGlyph {
                         kind: 13; width: parent.width; height: parent.height;
@@ -6310,7 +6316,7 @@ export component App inherits Window {
                     padding: 12px; spacing: 12px;
                     Rectangle {
                         width: 190px; border-radius: 10px;
-                        background: open-touch.pressed ? #e85a20 : #ff6a2a;
+                        background: open-touch.pressed ? Palette.panda-accent-pressed : Palette.panda-accent;
                         animate background { duration: root.controls-dur; easing: ease-in-out; }
                         Text { accessible-role: none; text: root.lang-en ? "Open a file…" : "Ouvrir un fichier…"; color: white; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                         open-touch := TouchArea {
@@ -6370,7 +6376,7 @@ export component App inherits Window {
                         border-radius: 14px;
                         background: Palette.surface-2;
                         border-width: row.selected ? 2px : 1px;
-                        border-color: row.selected ? #ff6a2a : Palette.veil-12;
+                        border-color: row.selected ? Palette.panda-accent : Palette.veil-12;
                         clip: true;
                         // Affiche : monogramme par nature,
                         // progression orange en bas.
@@ -6381,7 +6387,7 @@ export component App inherits Window {
                                 kind: row.kind == 1 ? 11 : row.kind == 2 ? 12 : 13;
                                 width: parent.width; height: parent.height;
                                 glyph-size: 44px;
-                                glyph-color: row.selected ? #ff6a2a : Palette.text-secondary;
+                                glyph-color: row.selected ? Palette.panda-accent : Palette.text-secondary;
                             }
                             if row.progress >= 0: Rectangle {
                                 x: 0px; y: parent.height - 4px;
@@ -6391,7 +6397,7 @@ export component App inherits Window {
                                     x: 0px; y: 0px;
                                     width: parent.width * row.progress;
                                     height: parent.height;
-                                    background: #ff6a2a;
+                                    background: Palette.panda-accent;
                                 }
                             }
                         }
@@ -6949,14 +6955,14 @@ export component App inherits Window {
                 width: 24px * root.k;
                 height: parent.height;
                 border-radius: 12px * root.k;
-                background: play-touch.pressed ? Palette.veil-18 : play-touch.has-hover ? Palette.veil-12 : transparent;
+                background: play-touch.pressed ? Palette.panda-accent-pressed : Palette.panda-accent;
                 animate background { duration: root.controls-dur; easing: ease-in-out; }
                 Path {
                     opacity: root.paused ? 1 : 0;
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                     x: 5px * root.k; y: (parent.height - 18px * root.k) / 2;
                     width: 15px * root.k; height: 18px * root.k;
-                    viewbox-width: 15; viewbox-height: 18; fill: Palette.text;
+                    viewbox-width: 15; viewbox-height: 18; fill: Palette.on-panda-accent;
                     commands: "M 1 2.6 Q 1 1 2.5 1.9 L 12.6 7.9 Q 14 9 12.6 10.1 L 2.5 16.1 Q 1 17 1 15.4 Z";
                 }
                 Rectangle {
@@ -6964,14 +6970,14 @@ export component App inherits Window {
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                     x: 5px * root.k; y: (parent.height - 18px * root.k) / 2;
                     width: 5px * root.k; height: 18px * root.k;
-                    border-radius: 2px * root.k; background: Palette.text;
+                    border-radius: 2px * root.k; background: Palette.on-panda-accent;
                 }
                 Rectangle {
                     opacity: root.paused ? 0 : 1;
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                     x: 14px * root.k; y: (parent.height - 18px * root.k) / 2;
                     width: 5px * root.k; height: 18px * root.k;
-                    border-radius: 2px * root.k; background: Palette.text;
+                    border-radius: 2px * root.k; background: Palette.on-panda-accent;
                 }
                 play-touch := TouchArea {
                     accessible-role: button;
@@ -7266,14 +7272,14 @@ export component App inherits Window {
                     border-radius: parent.border-radius;
                     background: Palette.veil-40;
                 }
-                // Partie écoulée quasi blanche, lisible d'un
-                // coup d'œil sur le reste voilé, aucun bleu.
+                // Partie écoulée orange panda (maquette
+                // lecture 23 déc. 2026), aucun bleu.
                 Rectangle {
                     x: 0;
                     width: parent.width * root.progress;
                     height: parent.height;
                     border-radius: parent.border-radius;
-                    background: Palette.veil-90;
+                    background: Palette.panda-accent;
                 }
                 // Repères chapitres discrets façon IINA :
                 // trait fin centré, translucide au repos
@@ -7302,15 +7308,15 @@ export component App inherits Window {
                 height: 12px * root.k;
                 background: Palette.veil-40;
             }
-            // Curseur : fine barre verticale blanche (texte
-            // du thème, lisible clair/sombre/contraste).
+            // Curseur : pastille orange panda (maquette
+            // lecture 23 déc. 2026).
             Rectangle {
-                x: parent.width * root.progress - 1.5px * root.k;
-                y: (parent.height - 12px * root.k) / 2;
-                width: 3px * root.k;
-                height: 12px * root.k;
-                border-radius: 1.5px * root.k;
-                background: Palette.text;
+                x: parent.width * root.progress - 5px * root.k;
+                y: (parent.height - 10px * root.k) / 2;
+                width: 10px * root.k;
+                height: 10px * root.k;
+                border-radius: 5px * root.k;
+                background: Palette.panda-accent;
             }
             seek-touch := TouchArea {
                 accessible-role: slider;

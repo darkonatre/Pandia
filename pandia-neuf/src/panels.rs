@@ -3607,7 +3607,7 @@ impl Preferences {
                     text_field("subtitles.font", "Police (vide = système)", ""),
                     number_field("subtitles.font_scale", "Taille relative", 100.0, 50.0, 200.0, 5.0, "%"),
                     text_field("subtitles.text_color", "Couleur du texte", "#FFFFFF"),
-                    bool_field("subtitles.background", "Fond derrière le texte", false),
+                    bool_field("subtitles.background", "Fond derrière le texte", true),
                     number_field("subtitles.position", "Position verticale (100 = bas)", SUB_POS_DEFAULT, SUB_POS_MIN, SUB_POS_MAX, SUB_POS_STEP, "%"),
                     number_field("subtitles.secondary_position", "Position du secondaire (0 = haut)", SECONDARY_SUB_POS_DEFAULT, SUB_POS_MIN, SUB_POS_MAX, SUB_POS_STEP, "%"),
                 ]),
@@ -4231,11 +4231,11 @@ impl Preferences {
         // Sous-titres : chargement, langue, apparence, délai.
         push(&mut props, "sub-auto", sub_auto_value(self.pref_choice("subtitles.auto_load", 0)).to_string());
         push(&mut props, "slang", sanitize_language_list(&self.pref_text("subtitles.preferred_languages", "fr,en")));
-        let font = sanitize_single_line(&self.pref_text("subtitles.font", ""), "sans-serif");
-        push(&mut props, "sub-font", if font.is_empty() { "sans-serif".to_string() } else { font });
+        let font = sanitize_single_line(&self.pref_text("subtitles.font", ""), "Segoe UI Variable");
+        push(&mut props, "sub-font", if font.is_empty() { "Segoe UI Variable".to_string() } else { font });
         push(&mut props, "sub-scale", fmt_number(self.pref_number("subtitles.font_scale", 100.0) / 100.0));
         push(&mut props, "sub-color", normalize_sub_color(&self.pref_text("subtitles.text_color", "#FFFFFF")));
-        if self.pref_bool("subtitles.background", false) {
+        if self.pref_bool("subtitles.background", true) {
             push(&mut props, "sub-border-style", "background-box".to_string());
             push(&mut props, "sub-back-color", "#A0000000".to_string());
         } else {
@@ -6715,11 +6715,11 @@ mod tests {
             ("af", ""),
             ("sub-auto", "all"),
             ("slang", "fr,en"),
-            ("sub-font", "sans-serif"),
+            ("sub-font", "Segoe UI Variable"),
             ("sub-scale", "1"),
             ("sub-color", "#FFFFFFFF"),
-            ("sub-border-style", "outline-and-shadow"),
-            ("sub-back-color", "#00000000"),
+            ("sub-border-style", "background-box"),
+            ("sub-back-color", "#A0000000"),
             ("sub-delay", "0"),
             ("sub-pos", "100"),
             ("secondary-sub-pos", "0"),
@@ -6941,7 +6941,7 @@ mod tests {
         let props = prefs.mpv_properties();
         assert_eq!(prop(&props, "hwdec"), Some("auto-safe"));
         assert_eq!(prop(&props, "volume-max"), Some("130"));
-        assert_eq!(prop(&props, "sub-font"), Some("sans-serif"));
+        assert_eq!(prop(&props, "sub-font"), Some("Segoe UI Variable"));
         assert_eq!(prop(&props, "audio-device"), Some("auto"), "vide = auto");
     }
 

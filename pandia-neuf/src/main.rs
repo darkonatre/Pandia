@@ -976,6 +976,7 @@ fn panel_row(label: String, accessible_label: String,
         group_last: false,
         can_move_up: false,
         can_move_down: false,
+        favorite: false,
     }
 }
 
@@ -8086,6 +8087,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // replié persisté jamais touché.
     let playlist_query: Rc<RefCell<String>> =
         Rc::new(RefCell::new(String::new()));
+    // Filtre favoris seulement : état de session, les
+    // favoris eux-mêmes sont persistés en empreintes
+    // dans les préférences (jamais les adresses).
+    let playlist_favorites_only =
+        Rc::new(std::cell::Cell::new(false));
     // Recherches récentes playlist, fichier séparé de
     // l'historique : pastilles requête vide seulement,
     // Entrée ou clic pastille enregistre/remonte.
@@ -12261,6 +12267,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_row_map = history_row_map.clone();
         let playlist_row_map = playlist_row_map.clone();
         let playlist_query = playlist_query.clone();
+        let playlist_favorites_only =
+            playlist_favorites_only.clone();
         let playlist_searches = playlist_searches.clone();
         let history_searches = history_searches.clone();
         let history_window_open = history_window_open.clone();
@@ -12847,12 +12855,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // Sans groupe annoncé, entrées
                         // seules comme avant.
                         let display_rows =
-                            pandia_neuf::panels::playlist_display_rows_filtered(
+                            pandia_neuf::panels::playlist_display_rows_filtered_favorites(
                                 pl.items(),
                                 &prefs.borrow()
                                     .playlist_collapsed_groups,
                                 pl.current_index(),
                                 &playlist_query.borrow(),
+                                playlist_favorites_only.get(),
+                                &prefs.borrow()
+                                    .playlist_favorites,
                             );
                         *playlist_row_map.borrow_mut() =
                             display_rows.clone();
@@ -12998,6 +13009,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     pandia_neuf::launch::is_stream_url(
                                         &it.path.to_string_lossy()))
                                     .into();
+                            row.favorite =
+                                pandia_neuf::panels::playlist_is_favorite(
+                                    &prefs.borrow()
+                                        .playlist_favorites,
+                                    it);
                             row.missing = it.missing;
                              row.selected = selected;
                              row.grouped = grouped;
@@ -13655,6 +13671,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .take(5)
                             .map(slint::SharedString::from)
                             .collect::<Vec<_>>())));
+                app.set_playlist_favorites_only(
+                    playlist_favorites_only.get());
                 app.set_playlist_grouped(
                     pandia_neuf::panels::playlist_is_grouped(
                         &playlist_row_map.borrow()));
@@ -13711,6 +13729,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_playlist_recent_searches(
                     slint::ModelRc::new(slint::VecModel::from(
                         Vec::<slint::SharedString>::new())));
+                app.set_playlist_favorites_only(false);
                 app.set_playlist_grouped(false);
                 app.set_playlist_shuffled(false);
                 app.set_playlist_loop_mode(0);
@@ -15864,6 +15883,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let open_add = open_launch_items.clone();
             let refresh_add = refresh_panel.clone();
             let prefs_groups = prefs.clone();
+            let favorites_only_state =
+                playlist_favorites_only.clone();
             app.on_playlist_action(move |action, index| {
                 // Recherche active : les actions globales
                 // (tri, mélange, vider, retirer la
@@ -15873,13 +15894,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // de ligne visible restent permis.
                 if matches!(action.as_str(),
                     "sort-name" | "sort-path" | "shuffle"
-                    | "clear" | "remove-selected")
+                    | "clear" | "remove-selected"
+                    | "move-selected-up"
+                    | "move-selected-down")
                 {
                     if let Some(app) = weak_add.upgrade() {
-                        if !app.get_playlist_query().is_empty() {
+                        if !app.get_playlist_query().is_empty()
+                            || favorites_only_state.get()
+                        {
                             app.set_notice(video_notice(
-                                "Efface la recherche pour trier, mélanger, vider ou retirer la sélection : ces actions visent toute la liste, entrées cachées comprises.",
-                                "Clear the search to sort, shuffle, clear or remove the selection: those actions affect the whole list, hidden items included.",
+                                "Efface la recherche et le filtre favoris pour trier, mélanger, vider ou retirer la sélection : ces actions visent toute la liste, entrées cachées comprises.",
+                                "Clear the search and the favorites filter to sort, shuffle, clear or remove the selection: those actions affect the whole list, hidden items included.",
                                 app.get_lang_en()).into());
                             return;
                         }
@@ -15900,10 +15925,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     {
                         return;
                     }
-                    if !app.get_playlist_query().is_empty() {
+                    if !app.get_playlist_query().is_empty()
+                        || favorites_only_state.get()
+                    {
                         app.set_notice(video_notice(
-                            "Efface la recherche pour déplier ou replier les groupes : pendant la recherche, ils restent dépliés pour montrer les résultats.",
-                            "Clear the search to expand or collapse groups: during a search they stay expanded to show results.",
+                            "Efface la recherche et le filtre favoris pour déplier ou replier les groupes : pendant un filtre, ils restent dépliés pour montrer les résultats.",
+                            "Clear the search and the favorites filter to expand or collapse groups: while filtering they stay expanded to show results.",
                             app.get_lang_en()).into());
                         return;
                     }
@@ -15919,6 +15946,65 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     };
                     if changed > 0 {
                         save_prefs(&prefs_groups);
+                    }
+                    refresh_add();
+                    return;
+                }
+                // Favoris playlist : étoile par ligne
+                // (empreinte persistée, adresse jamais
+                // écrite) et filtre favoris seulement.
+                // Hors onglet Playlist, callback périmé
+                // ignoré ; plafond dit, jamais d'éviction.
+                if action.as_str() == "favorites-only"
+                    && index == 0
+                {
+                    let Some(app) = weak_add.upgrade()
+                    else { return };
+                    if !app.get_playlist_open()
+                        || app.get_playlist_tab() != 0
+                    {
+                        return;
+                    }
+                    favorites_only_state.set(
+                        !favorites_only_state.get());
+                    refresh_add();
+                    return;
+                }
+                if action.as_str() == "favorite" {
+                    let Some(app) = weak_add.upgrade()
+                    else { return };
+                    if !app.get_playlist_open()
+                        || app.get_playlist_tab() != 0
+                    {
+                        return;
+                    }
+                    let Ok(display) = usize::try_from(index)
+                    else { return };
+                    let Some(real) =
+                        pandia_neuf::panels::playlist_entry_at_display(
+                            &playlist_row_map_action.borrow(),
+                            display)
+                    else { return };
+                    let result = {
+                        let pl = playlist_add.borrow();
+                        pl.items().get(real).map(|item| {
+                            pandia_neuf::panels::toggle_playlist_favorite(
+                                &mut prefs_groups.borrow_mut()
+                                    .playlist_favorites,
+                                item)
+                        })
+                    };
+                    match result {
+                        Some(Some(_)) => {
+                            save_prefs(&prefs_groups);
+                        }
+                        Some(None) => {
+                            app.set_notice(video_notice(
+                                "Favoris pleins : retire un favori avant d'en ajouter un autre.",
+                                "Favorites are full: remove a favorite before adding another.",
+                                app.get_lang_en()).into());
+                        }
+                        None => return,
                     }
                     refresh_add();
                     return;

@@ -58,6 +58,9 @@ export struct PanelRow {
     // toute chaîne flux, logo annoncé ou non, vide pour
     // un fichier local. Aucune image distante téléchargée.
     logo-initials: string,
+    // Favori playlist : étoile pleine visible même hors
+    // survol, étoile creuse au survol pour basculer.
+    favorite: bool,
     browse-label: string,
     // Lignes visuelles de description Réglages (0 hors
     // fenêtre Réglages), calculées côté Rust bornées 0..3.
@@ -383,8 +386,10 @@ component DrawnGlyph inherits Rectangle {
         viewbox-width: 16;
         viewbox-height: 16;
         fill: root.kind == 6 || root.kind == 13
+                || root.kind == 18
             ? root.glyph-color : transparent;
         stroke: root.kind == 6 || root.kind == 13
+                || root.kind == 18
             ? transparent : root.glyph-color;
         stroke-width: root.kind == 8 ? 1.3px : root.glyph-stroke;
         stroke-line-cap: round;
@@ -421,6 +426,8 @@ component DrawnGlyph inherits Rectangle {
             ? "M3.5 4 L7 8 L3.5 12 M8.5 4 L12 8 L8.5 12"
             : root.kind == 16
             ? "M3.5 6 L8 10.5 L12.5 6"
+            : root.kind == 17 || root.kind == 18
+            ? "M8 2.6 L9.9 6.2 L13.8 6.7 L10.9 9.4 L11.7 13.3 L8 11.4 L4.3 13.3 L5.1 9.4 L2.2 6.7 L6.1 6.2 Z"
             : "M4.2 4.2 L11.8 11.8 M11.8 4.2 L4.2 11.8";
     }
     // Têtes de notes pleines : un contour de 1,5 px
@@ -1012,6 +1019,8 @@ component SidebarPanel inherits Rectangle {
     // Groupes IPTV présents : boutons tout déplier/
     // replier du pied, composés côté Rust.
     in property <bool> playlist-grouped: false;
+    // Filtre favoris seulement actif (pied playlist).
+    in property <bool> playlist-favorites-only: false;
     in property <bool> playlist-shuffled: false;
     in property <int> playlist-loop-mode: 0;
     in property <string> playlist-total: "";
@@ -1060,11 +1069,20 @@ component SidebarPanel inherits Rectangle {
         ? (root.lang-en
             ? "No history matches this search."
             : "Aucun historique ne correspond à cette recherche.")
+        : root.playlist-mode && root.playlist-favorites-only
+            && root.playlist-search-results != ""
+        ? (root.lang-en
+            ? "No favorite matches this search."
+            : "Aucun favori ne correspond à cette recherche.")
         : root.playlist-mode
             && root.playlist-search-results != ""
         ? (root.lang-en
             ? "No playlist item matches this search."
             : "Aucun élément ne correspond à cette recherche.")
+        : root.playlist-mode && root.playlist-favorites-only
+        ? (root.lang-en
+            ? "No favorites here yet."
+            : "Aucun favori ici pour l’instant.")
         : root.history-mode
         ? (root.lang-en
             ? "No history yet."
@@ -1081,7 +1099,12 @@ component SidebarPanel inherits Rectangle {
             ? "Nothing here yet."
             : "Rien ici pour l’instant.");
     property <string> empty-hint:
-        (root.history-mode && root.history-count > 0
+        root.playlist-mode && root.playlist-favorites-only
+            && root.playlist-search-results != ""
+        ? (root.lang-en
+            ? "Try another word, or clear the search and the favorites filter."
+            : "Essayez un autre mot, ou effacez la recherche et le filtre favoris.")
+        : (root.history-mode && root.history-count > 0
             && root.history-search-results != "")
             || (root.playlist-mode
                 && root.playlist-search-results != "")
@@ -1092,6 +1115,10 @@ component SidebarPanel inherits Rectangle {
         ? (root.lang-en
             ? "Media you play will appear here."
             : "Les médias lus apparaîtront ici.")
+        : root.playlist-mode && root.playlist-favorites-only
+        ? (root.lang-en
+            ? "Star a playlist item, or turn off the favorites filter below."
+            : "Étoilez un élément de la playlist, ou éteignez le filtre favoris ci-dessous.")
         : root.playlist-mode
         ? (root.lang-en
             ? "Add files or an M3U/M3U8 list with the buttons below."
@@ -2563,6 +2590,7 @@ component SidebarPanel inherits Rectangle {
                                     event.modifiers.shift;
                                 if (root.playlist-mode
                                         && root.playlist-query == ""
+                                        && !root.playlist-favorites-only
                                         && !item.header
                                         && root.items.length > 1
                                         && !root.playlist-click-ctrl
@@ -3527,9 +3555,42 @@ component SidebarPanel inherits Rectangle {
                     // mortes : le clic grisé ne fait rien
                     // et la ligne reste lisible.
                     if root.playlist-mode && !item.header: HorizontalLayout {
-                        x: parent.width - (root.compact ? 80px : 94px); width: root.compact ? 76px : 90px;
+                        x: parent.width - (root.compact ? 106px : 124px); width: root.compact ? 102px : 120px;
                         height: parent.height; spacing: 2px;
                         alignment: center;
+                        Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact ? 6px : 7px;
+                            y: (parent.height - self.height) / 2;
+                            opacity: !root.playlist-dragging && (item.favorite || pi-touch.has-hover || fav-touch.has-hover) ? 1 : 0;
+                            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+                            background: fav-touch.has-hover ? Palette.veil-18 : transparent;
+                            DrawnGlyph { kind: item.favorite ? 18 : 17; glyph-size: root.compact ? 12px : 14px;
+                                         glyph-color: Palette.text;
+                                         width: parent.width; height: parent.height; }
+                            fav-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: (item.favorite
+                                    ? (root.lang-en ? "Remove from favorites: " : "Retirer des favoris : ")
+                                    : (root.lang-en ? "Add to favorites: " : "Ajouter aux favoris : "))
+                                    + item.accessible-label;
+                                accessible-checkable: true;
+                                accessible-checked: item.favorite;
+                                accessible-enabled: root.open && !root.playlist-dragging;
+                                accessible-action-default => {
+                                    if (root.open && !root.playlist-dragging) {
+                                        root.playlist-action("favorite", i);
+                                    }
+                                }
+                                enabled: root.open && !root.playlist-dragging && (item.favorite || pi-touch.has-hover || fav-touch.has-hover);
+                                pointer-event(event) => {
+                                    if (event.kind == PointerEventKind.down
+                                        && event.button == PointerEventButton.right
+                                        && !self.pressed) {
+                                        root.row-context-menu(i,
+                                            (self.mouse-x + self.absolute-position.x) / 1px,
+                                            (self.mouse-y + self.absolute-position.y) / 1px);
+                                    }
+                                }
+                                clicked => { root.playlist-action("favorite", i); } } }
                         Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact ? 6px : 7px;
                             y: (parent.height - self.height) / 2;
                             opacity: !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover) ? 1 : 0;
@@ -3906,6 +3967,27 @@ component SidebarPanel inherits Rectangle {
                     enabled: root.open && root.playlist-mode
                         && root.playlist-query == "";
                     clicked => { root.playlist-action("collapse-all", 0); } } }
+            Rectangle { width: 38px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+                background: root.playlist-favorites-only ? Palette.accent-fill
+                    : fav-only-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
+                animate background { duration: root.controls-dur; easing: ease-in-out; }
+                DrawnGlyph { kind: root.playlist-favorites-only ? 18 : 17;
+                             glyph-size: root.compact ? 14px : 16px;
+                             glyph-color: root.playlist-favorites-only ? Palette.on-accent : Palette.text;
+                             width: parent.width; height: parent.height; }
+                fav-only-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.playlist-favorites-only
+                        ? (root.lang-en ? "Favorites only: on. Activate to show the whole playlist" : "Favoris seulement : actif. Activer pour montrer toute la playlist")
+                        : (root.lang-en ? "Show favorites only" : "Montrer les favoris seulement");
+                    accessible-checkable: true;
+                    accessible-checked: root.playlist-favorites-only;
+                    accessible-enabled: root.open && root.playlist-mode;
+                    accessible-action-default => {
+                        if (root.open && root.playlist-mode) { self.clicked(); }
+                    }
+                    enabled: root.open && root.playlist-mode;
+                    clicked => { root.playlist-action("favorites-only", 0); } } }
             Rectangle { horizontal-stretch: 1; height: root.panel-footer-h;
                 accessible-role: text;
                 accessible-label: root.playlist-total-accessible;
@@ -4616,6 +4698,7 @@ export component App inherits Window {
     // IINA. L'état vient du modèle Rust, jamais deviné ici.
     in-out property <bool> playlist-mode: false;
     in-out property <bool> playlist-grouped: false;
+    in-out property <bool> playlist-favorites-only: false;
     in-out property <bool> playlist-shuffled: false;
     // Barre du bas playlist façon IINA : boucle exclusive
     // 0 éteinte / 1 fichier / 2 liste (mode unique partagé
@@ -7902,6 +7985,7 @@ export component App inherits Window {
             : (root.compact-interface ? 6px : 10px);
         playlist-mode: root.playlist-open && root.playlist-tab == 0;
         playlist-grouped: root.playlist-grouped;
+        playlist-favorites-only: root.playlist-favorites-only;
         playlist-shuffled: root.playlist-shuffled;
         playlist-loop-mode: root.playlist-loop-mode;
         playlist-total: root.playlist-total;
@@ -11229,7 +11313,7 @@ export component LogWindow inherits Window {
     // Un journal s'ouvre sur sa fin (lignes les plus
     // récentes), pas sur son début.
     public function scroll-to-end() {
-        log-flickable.viewport-y = min(0px,
+        log-flickable.content-y = min(0px,
             log-flickable.height - log-flickable.content-height);
     }
 

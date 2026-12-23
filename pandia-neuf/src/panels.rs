@@ -1502,6 +1502,66 @@ fn playlist_has_sections(items: &[PlaylistItem]) -> bool {
     })
 }
 
+/// Plafond de favoris playlist persistés : assez pour
+/// les chaînes et films préférés d'une grande liste,
+/// borné pour que le fichier de préférences reste léger.
+pub const PLAYLIST_FAVORITES_MAX: usize = 512;
+
+/// Clé de favori d'une entrée : empreinte double
+/// (FNV-1a + SplitMix des octets) de la clé de
+/// dédoublonnage du chemin. L'adresse elle-même n'est
+/// jamais persistée : une liste IPTV propre à
+/// l'utilisateur peut porter un jeton dans son adresse,
+/// il ne doit pas finir en clair dans les préférences.
+/// Même entrée rechargée = même empreinte ; deux
+/// adresses différentes = empreintes différentes en
+/// pratique (128 bits affichés).
+pub fn playlist_favorite_key(path: &std::path::Path) -> String {
+    let identity = crate::launch::dedup_key(
+        &path.to_string_lossy());
+    let mut fnv: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix: u64 = 0x9e37_79b9_7f4a_7c15;
+    for byte in identity.bytes() {
+        fnv ^= u64::from(byte);
+        fnv = fnv.wrapping_mul(0x0000_0100_0000_01b3);
+        mix = mix.wrapping_add(u64::from(byte));
+        mix = (mix ^ (mix >> 30))
+            .wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mix = (mix ^ (mix >> 27))
+            .wrapping_mul(0x94d0_49bb_1331_11eb);
+        mix ^= mix >> 31;
+    }
+    format!("fav:{fnv:016x}{mix:016x}")
+}
+
+/// Cette entrée est-elle favorite ?
+pub fn playlist_is_favorite(
+    favorites: &[String], item: &PlaylistItem,
+) -> bool {
+    let key = playlist_favorite_key(&item.path);
+    favorites.iter().any(|fav| *fav == key)
+}
+
+/// Bascule un favori : `Some(true)` ajouté,
+/// `Some(false)` retiré, `None` refusé au plafond
+/// (jamais d'éviction silencieuse d'un ancien favori).
+pub fn toggle_playlist_favorite(
+    favorites: &mut Vec<String>, item: &PlaylistItem,
+) -> Option<bool> {
+    let key = playlist_favorite_key(&item.path);
+    if let Some(pos) =
+        favorites.iter().position(|fav| *fav == key)
+    {
+        favorites.remove(pos);
+        return Some(false);
+    }
+    if favorites.len() >= PLAYLIST_FAVORITES_MAX {
+        return None;
+    }
+    favorites.push(key);
+    Some(true)
+}
+
 /// Lignes affichées de la playlist, groupes IPTV en
 /// en-têtes repliables façon source-list IINA.
 ///
@@ -1589,14 +1649,38 @@ pub fn playlist_display_rows_filtered(
     current: Option<usize>,
     query: &str,
 ) -> Vec<PlaylistDisplayRow> {
+    playlist_display_rows_filtered_favorites(
+        items, collapsed, current, query, false, &[])
+}
+
+/// Même filtrage, plus le filtre favoris seulement :
+/// requête et favoris se cumulent (les deux doivent
+/// passer), groupes dépliés à l'écran dès qu'un filtre
+/// est actif, état replié persisté jamais touché,
+/// indices réels gardés. Favoris seuls sans requête =
+/// seulement les entrées étoilées, en-têtes des
+/// tronçons avec au moins un favori.
+pub fn playlist_display_rows_filtered_favorites(
+    items: &[PlaylistItem],
+    collapsed: &[String],
+    current: Option<usize>,
+    query: &str,
+    favorites_only: bool,
+    favorites: &[String],
+) -> Vec<PlaylistDisplayRow> {
     let tokens: Vec<String> = fold_text(query)
         .split_whitespace()
         .map(str::to_string)
         .collect();
-    if tokens.is_empty() {
+    if tokens.is_empty() && !favorites_only {
         return playlist_display_rows(items, collapsed, current);
     }
     let matches = |item: &PlaylistItem| {
+        if favorites_only
+            && !playlist_is_favorite(favorites, item)
+        {
+            return false;
+        }
         let haystack = fold_text(&format!(
             "{} {} {}",
             item.title,
@@ -2995,6 +3079,14 @@ pub struct Preferences {
     /// seulement : aucun champ des Réglages, le chevron
     /// de l'en-tête est le seul contrôle.
     pub playlist_collapsed_groups: Vec<String>,
+    /// Favoris playlist (empreintes
+    /// `playlist_favorite_key`, jamais les adresses),
+    /// persistés par les lignes
+    /// `interface.playlist_favorite.N`, plafond
+    /// [`PLAYLIST_FAVORITES_MAX`]. État d'affichage
+    /// seulement : l'étoile de ligne et le filtre du
+    /// pied sont les seuls contrôles.
+    pub playlist_favorites: Vec<String>,
 }
 
 const OUT_NETWORK: Scope =
@@ -3543,7 +3635,7 @@ impl Preferences {
                 ]),
             ]),
         ];
-        Self { pages, equalizer_gains: [0.0; 10], equalizer_user_presets: Vec::new(), equalizer_user_preset_next: 1, playlist_collapsed_groups: Vec::new() }
+        Self { pages, equalizer_gains: [0.0; 10], equalizer_user_presets: Vec::new(), equalizer_user_preset_next: 1, playlist_collapsed_groups: Vec::new(), playlist_favorites: Vec::new() }
     }
 
     pub fn page(&self, id: &str) -> Option<&SettingsPage> {
@@ -3632,6 +3724,17 @@ impl Preferences {
                 key.replace('\\', "\\\\")
                     .replace('\n', "\\n")
                     .replace('\r', "\\r")
+            ));
+        }
+        for (index, key) in self
+            .playlist_favorites
+            .iter()
+            .take(PLAYLIST_FAVORITES_MAX)
+            .enumerate()
+        {
+            out.push_str(&format!(
+                "interface.playlist_favorite.{}={key}\n",
+                index + 1
             ));
         }
         out
@@ -3746,6 +3849,31 @@ impl Preferences {
                     continue;
                 }
                 id if id.starts_with(
+                    "interface.playlist_favorite.",
+                ) => {
+                    // Favoris : empreinte hexadécimale
+                    // bornée seulement, aucun doublon,
+                    // plafond. Ligne illisible ignorée,
+                    // jamais un favori deviné.
+                    let key = v.trim();
+                    let valid = key.len() == 36
+                        && key.starts_with("fav:")
+                        && key[4..].bytes().all(|b| {
+                            b.is_ascii_hexdigit()
+                                && !b.is_ascii_uppercase()
+                        });
+                    if valid
+                        && !self.playlist_favorites
+                            .iter().any(|fav| fav == key)
+                        && self.playlist_favorites.len()
+                            < PLAYLIST_FAVORITES_MAX
+                    {
+                        self.playlist_favorites
+                            .push(key.to_string());
+                    }
+                    continue;
+                }
+                id if id.starts_with(
                     "interface.playlist_collapsed_group.",
                 ) => {
                     // Groupes playlist repliés : relecture
@@ -3845,6 +3973,7 @@ impl Preferences {
         self.equalizer_user_presets.clear();
         self.equalizer_user_preset_next = 1;
         self.playlist_collapsed_groups.clear();
+        self.playlist_favorites.clear();
         for field in self
             .pages
             .iter_mut()
@@ -5241,6 +5370,61 @@ mod tests {
                 .as_str()
             )
         );
+    }
+
+    #[test]
+    fn favoris_playlist_empreinte_filtre_et_persistance() {
+        // Empreinte stable, adresse jamais persistée.
+        let mut a = grouped_item("TF1", Some("Général"));
+        a.path = "https://exemple.test/live?token=secret"
+            .into();
+        let mut b = grouped_item("France 2", Some("Général"));
+        b.path = "https://exemple.test/autre".into();
+        let items = vec![a.clone(), b.clone()];
+        let mut favorites: Vec<String> = Vec::new();
+        assert_eq!(
+            toggle_playlist_favorite(&mut favorites, &a),
+            Some(true));
+        assert!(playlist_is_favorite(&favorites, &a));
+        assert!(!playlist_is_favorite(&favorites, &b));
+        assert!(!favorites[0].contains("secret"));
+        assert!(!favorites[0].contains("exemple"));
+        // Filtre favoris seuls : en-tête gardé, indice
+        // réel, requête cumulée.
+        let rows = playlist_display_rows_filtered_favorites(
+            &items, &[], None, "", true, &favorites);
+        assert_eq!(rows.len(), 2);
+        assert!(matches!(
+            rows[1],
+            PlaylistDisplayRow::Entry { index: 0 }));
+        assert!(playlist_display_rows_filtered_favorites(
+            &items, &[], None, "france", true, &favorites)
+            .is_empty());
+        // Bascule retour et plafond sans éviction.
+        assert_eq!(
+            toggle_playlist_favorite(&mut favorites, &a),
+            Some(false));
+        favorites = (0..PLAYLIST_FAVORITES_MAX)
+            .map(|n| format!("fav:{n:032x}")).collect();
+        assert_eq!(
+            toggle_playlist_favorite(&mut favorites, &a),
+            None);
+        assert_eq!(favorites.len(), PLAYLIST_FAVORITES_MAX);
+        // Persistance : aller-retour, lignes illisibles
+        // ignorées, doublon écarté.
+        let mut prefs = Preferences::new();
+        prefs.playlist_favorites = vec![
+            playlist_favorite_key(&a.path)];
+        let text = prefs.serialize();
+        assert!(!text.contains("secret"));
+        let mut reread = Preferences::new();
+        reread.deserialize(&format!(
+            "{text}interface.playlist_favorite.9=pas-une-empreinte\n\
+             interface.playlist_favorite.10={}\n",
+            playlist_favorite_key(&a.path)));
+        assert_eq!(
+            reread.playlist_favorites,
+            prefs.playlist_favorites);
     }
 
     #[test]

@@ -323,6 +323,39 @@ pub fn panel_empty_state(
     searching: bool,
     lang_en: bool,
 ) -> (&'static str, &'static str) {
+    panel_empty_state_favorites(
+        playlist, history, chapters, searching, false, lang_en)
+}
+
+/// Même état vide, filtre favoris seulement compris :
+/// aucun favori visible dit l'étoile à poser ou le
+/// filtre à éteindre, jamais « playlist vide » faux.
+pub fn panel_empty_state_favorites(
+    playlist: bool,
+    history: bool,
+    chapters: bool,
+    searching: bool,
+    favorites_only: bool,
+    lang_en: bool,
+) -> (&'static str, &'static str) {
+    if playlist && favorites_only && searching {
+        return if lang_en {
+            ("No favorite matches this search.",
+             "Try another word, or clear the search and the favorites filter.")
+        } else {
+            ("Aucun favori ne correspond à cette recherche.",
+             "Essayez un autre mot, ou effacez la recherche et le filtre favoris.")
+        };
+    }
+    if playlist && favorites_only && !searching {
+        return if lang_en {
+            ("No favorites here yet.",
+             "Star a playlist item, or turn off the favorites filter below.")
+        } else {
+            ("Aucun favori ici pour l’instant.",
+             "Étoilez un élément de la playlist, ou éteignez le filtre favoris ci-dessous.")
+        };
+    }
     match (history, playlist, chapters, searching, lang_en) {
         (true, _, _, true, false) => (
             "Aucun historique ne correspond à cette recherche.",
@@ -3470,5 +3503,17 @@ mod tests {
             assert!(ui.contains(needle), "garde source absente : {needle}");
         }
         assert_eq!(ui.matches("Rien ici pour l’instant.").count(), 1);
+        assert_eq!(
+            panel_empty_state_favorites(
+                true, false, false, false, true, false).0,
+            "Aucun favori ici pour l’instant."
+        );
+        assert!(ui.contains("Aucun favori ici pour l’instant."));
+        assert_eq!(
+            panel_empty_state_favorites(
+                true, false, false, true, true, true).0,
+            "No favorite matches this search."
+        );
+        assert!(ui.contains("No favorite matches this search."));
     }
 }

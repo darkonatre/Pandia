@@ -1511,7 +1511,7 @@ mod win {
             // non consommé. Déjà posée (réessai) : ne pas
             // nous chaîner à nous-mêmes.
             let current = unsafe { get_wndproc(hwnd) };
-            if current == subclass_proc as isize {
+            if current == subclass_proc as *const () as isize {
                 self.subclassed = true;
                 self.ensure_wts(hwnd);
                 return;
@@ -1607,7 +1607,7 @@ mod win {
             // Sûr : lecture/écriture WndProc de notre
             // fenêtre principale, thread interface.
             unsafe {
-                if get_wndproc(hwnd) == subclass_proc as isize {
+                if get_wndproc(hwnd) == subclass_proc as *const () as isize {
                     let original =
                         ORIGINAL_WNDPROC.load(Ordering::Relaxed);
                     if original != 0 {

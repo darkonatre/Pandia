@@ -22242,11 +22242,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && !app.get_text_edit_open()
             {
                 // Page = page visible réelle des
-                // récents : hauteur défilante Slint et
-                // hauteur de ligne accueil, même modèle.
+                // récents : largeur défilante Slint et
+                // pas des cartes accueil, compact ou
+                // large selon la fenêtre réelle.
                 let page = pandia_neuf::history::page_step(
                     app.get_recent_viewport_h(),
-                    pandia_neuf::history::HOME_RECENT_CARD_PITCH,
+                    pandia_neuf::layout::home_compact_layout(
+                        window_logical_w(&app),
+                    )
+                    .card_pitch,
                 );
                 let delta = match key.as_str() {
                     "Down" => Some(1),

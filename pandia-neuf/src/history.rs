@@ -2862,7 +2862,7 @@ mod tests {
             "out property <length> panel-viewport-h:\n        settings-sidebar.viewport-h;",
             "out property <length> recent-viewport-h:\n        recent-flick.width;",
             "content-width: root.has-media ? 0px",
-            "width: 232px; height: root.height < 640px ? 150px : 196px;",
+            "width: root.width < 760px ? 188px : 232px;",
         ] {
             assert!(ui.contains(requis),
                     "page visible réelle absente : {requis}");
@@ -2874,7 +2874,7 @@ mod tests {
             "app.get_panel_viewport_h()",
             "pandia_neuf::layout::panel_density(app.get_compact_interface())",
             "app.get_recent_viewport_h()",
-            "pandia_neuf::history::HOME_RECENT_CARD_PITCH",
+            "pandia_neuf::layout::home_compact_layout(",
         ] {
             assert!(main.contains(requis),
                     "branchement page visible absent : {requis}");

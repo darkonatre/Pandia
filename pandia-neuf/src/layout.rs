@@ -35,6 +35,82 @@ pub fn home_recent_track_w(row_w: f32) -> f32 {
     (row_w - 76.0).clamp(0.0, HOME_RECENT_TRACK_MAX)
 }
 
+/// Accueil maquette en petite fenêtre (maquette compacte
+/// de Redouane, 23 déc.) : sous 760 px de fenêtre, la
+/// colonne respire avec 20 px de marge par côté, la
+/// navigation reste accessible sur sa propre rangée,
+/// les deux boutons d'ouverture se partagent la largeur
+/// (la zone de dépôt dite se retire, le glisser-déposer
+/// sur toute la fenêtre reste), et les cartes récents
+/// passent à 188 px pour en montrer davantage sans
+/// tronquer les titres. Au-dessus, géométrie maquette
+/// large strictement inchangée. Source unique côté
+/// Rust ; Slint porte les mêmes seuils et nombres en
+/// formules conditionnelles sur `root.width`, prouvées
+/// par les gardes source des tests.
+pub const HOME_COMPACT_MAX_W: f32 = 760.0;
+pub const HOME_CARD_W: f32 = 232.0;
+pub const HOME_CARD_PITCH: f32 = HOME_CARD_W + 14.0;
+pub const HOME_COMPACT_CARD_W: f32 = 188.0;
+pub const HOME_COMPACT_CARD_PITCH: f32 =
+    HOME_COMPACT_CARD_W + 14.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HomeCompactLayout {
+    pub compact: bool,
+    pub content_w: f32,
+    pub card_w: f32,
+    pub card_pitch: f32,
+    pub open_button_w: f32,
+    pub drop_zone_shown: bool,
+    pub nav_row_shown: bool,
+}
+
+pub fn home_compact_layout(window_w: f32) -> HomeCompactLayout {
+    if !window_w.is_finite() || window_w <= 0.0 {
+        return HomeCompactLayout {
+            compact: true,
+            content_w: 0.0,
+            card_w: HOME_COMPACT_CARD_W,
+            card_pitch: HOME_COMPACT_CARD_PITCH,
+            open_button_w: 0.0,
+            drop_zone_shown: false,
+            nav_row_shown: true,
+        };
+    }
+    let compact = window_w < HOME_COMPACT_MAX_W;
+    let content_w = if compact {
+        (window_w - 40.0).clamp(0.0, 1180.0)
+    } else {
+        (window_w - 64.0).clamp(0.0, 1180.0)
+    };
+    HomeCompactLayout {
+        compact,
+        content_w,
+        card_w: if compact {
+            HOME_COMPACT_CARD_W
+        } else {
+            HOME_CARD_W
+        },
+        card_pitch: if compact {
+            HOME_COMPACT_CARD_PITCH
+        } else {
+            HOME_CARD_PITCH
+        },
+        // Barre d'ouverture : padding 12 + écart 12.
+        // Compact : deux boutons égaux sur le reste.
+        // Large : boutons maquette 190/200 inchangés,
+        // la zone de dépôt prend le reste.
+        open_button_w: if compact {
+            ((content_w - 36.0) / 2.0).max(0.0)
+        } else {
+            190.0
+        },
+        drop_zone_shown: !compact,
+        nav_row_shown: window_w < 900.0,
+    }
+}
+
 /// Densité des panneaux latéraux (Layout IINA, cahier §5) :
 /// valeurs normales historiques et valeurs resserrées de
 /// l'interface compacte. Source unique côté Rust ; l'interface
@@ -2279,12 +2355,14 @@ mod tests {
         // tête du panda jamais coupée par elle.
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         assert!(ui.contains(
-            "width: max(0px, min(parent.width - 64px, 1180px));"));
+            "(parent.width < 760px ? 40px : 64px), 1180px"));
         assert!(ui.contains(
             "x: (parent.width - self.width) / 2;"));
         // Accueil maquette 23 déc. : colonne large
-        // bornée, centrée verticalement.
-        assert!(ui.contains("root.recent-rows.length * 246px"));
+        // bornée, centrée verticalement, cartes
+        // compactes 188/202 sous 760 px.
+        assert!(ui.contains(
+            "(root.width < 760px ? 202px : 246px)"));
         assert!(ui.contains(
             "(parent.height - root.menu-bar-h - self.height) / 2"));
         let main = include_str!("main.rs").replace("\r\n", "\n");
@@ -3467,6 +3545,56 @@ mod tests {
             "width: parent.width * row.progress;",
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");
+        }
+    }
+
+    #[test]
+    fn accueil_compact_petite_fenetre_borne() {
+        // Fenêtre accueil 560 : contenu 520, boutons
+        // égaux 242, cartes 188/202, navigation sur
+        // sa rangée, zone de dépôt dite retirée.
+        let compact = home_compact_layout(560.0);
+        assert!(compact.compact);
+        assert_eq!(compact.content_w, 520.0);
+        assert_eq!(compact.card_w, 188.0);
+        assert_eq!(compact.card_pitch, 202.0);
+        assert_eq!(compact.open_button_w, 242.0);
+        assert!(!compact.drop_zone_shown);
+        assert!(compact.nav_row_shown);
+        // Seuil exact : large inchangé, dépôt dit,
+        // navigation rangée jusqu'à 900 exclus.
+        let seuil = home_compact_layout(760.0);
+        assert!(!seuil.compact);
+        assert_eq!(seuil.content_w, 696.0);
+        assert_eq!(seuil.card_w, 232.0);
+        assert_eq!(seuil.card_pitch, 246.0);
+        assert_eq!(seuil.open_button_w, 190.0);
+        assert!(seuil.drop_zone_shown);
+        assert!(seuil.nav_row_shown);
+        assert!(!home_compact_layout(900.0).nav_row_shown);
+        assert_eq!(home_compact_layout(1920.0).content_w, 1180.0);
+        // Invalides : jamais de largeur négative.
+        for w in [f32::NAN, f32::INFINITY, 0.0, -10.0] {
+            let layout = home_compact_layout(w);
+            assert_eq!(layout.content_w, 0.0);
+            assert_eq!(layout.open_button_w, 0.0);
+        }
+        // Gardes source : Slint porte les mêmes seuils,
+        // navigation compacte réelle, aucun geste perdu.
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        for needle in [
+            "if root.width < 900px: Rectangle {",
+            "nav-library-compact-touch",
+            "root.home-nav(1);",
+            "root.home-nav(2);",
+            "max(0px, (parent.width - 36px) / 2)",
+            "if root.width >= 760px: Rectangle {",
+            "width: root.width < 760px ? 188px : 232px;",
+            "let pitch = root.width < 760px ? 202px : 246px;",
+        ] {
+            assert!(ui.contains(needle),
+                "garde accueil compact absente : {needle}");
         }
     }
 

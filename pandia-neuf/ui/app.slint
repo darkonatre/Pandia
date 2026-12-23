@@ -4696,12 +4696,17 @@ export component App inherits Window {
     // minimal instantané, comme les menus natifs.
     changed recent-selected => {
         if (!root.has-media && root.recent-selected >= 0) {
-            let left = root.recent-selected * 246px;
+            // Pas des cartes accueil : 202 compact
+            // (188 + 14), 246 large (232 + 14),
+            // modèle layout::home_compact_layout.
+            let pitch = root.width < 760px ? 202px : 246px;
+            let card-w = root.width < 760px ? 188px : 232px;
+            let left = root.recent-selected * pitch;
             if (left < -recent-flick.content-x) {
                 recent-flick.scroll-to({ x: left, y: 0px }, ScrollBehavior.instant);
-            } else if (left + 232px > -recent-flick.content-x + recent-flick.width) {
+            } else if (left + card-w > -recent-flick.content-x + recent-flick.width) {
                 recent-flick.scroll-to(
-                    { x: left + 232px - recent-flick.width, y: 0px },
+                    { x: left + card-w - recent-flick.width, y: 0px },
                     ScrollBehavior.instant);
             }
         }
@@ -6187,7 +6192,10 @@ export component App inherits Window {
         border-width: root.drop-hover && !root.has-media ? 3px : 0px;
         border-color: Palette.panda-accent;
         VerticalLayout {
-            width: max(0px, min(parent.width - 64px, 1180px));
+            // Compact petite fenêtre : marges 20 par
+            // côté, modèle layout::home_compact_layout.
+            width: max(0px, min(parent.width
+                - (parent.width < 760px ? 40px : 64px), 1180px));
             x: (parent.width - self.width) / 2;
             height: max(0px, min(
                 parent.height - root.menu-bar-h - 32px, 700px));
@@ -6204,11 +6212,13 @@ export component App inherits Window {
                 Image {
                     accessible-role: none;
                     source: @image-url("../../rust/assets/panda_transparent.png");
-                    width: 46px; height: 46px; image-fit: contain;
+                    width: root.width < 760px ? 38px : 46px;
+                    height: root.width < 760px ? 38px : 46px;
+                    image-fit: contain;
                 }
                 VerticalLayout {
                     alignment: center; spacing: 1px;
-                    Text { accessible-role: none; text: "Pandia"; font-size: 19px; font-weight: 700; color: Palette.text; }
+                    Text { accessible-role: none; text: "Pandia"; font-size: root.width < 760px ? 17px : 19px; font-weight: 700; color: Palette.text; }
                     Text { accessible-role: none; text: root.home-line; font-size: 12px; color: Palette.text-secondary; }
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -6269,6 +6279,66 @@ export component App inherits Window {
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
+            // Navigation compacte : même pilule que la
+            // maquette large, sur sa propre rangée quand
+            // la fenêtre ne laisse pas la place à côté
+            // du titre. Mêmes gestes, mêmes libellés
+            // Narrator, jamais les deux pilules ensemble.
+            if root.width < 900px: Rectangle {
+                height: 38px; border-radius: 19px;
+                background: Palette.veil-08;
+                border-width: 1px; border-color: Palette.veil-12;
+                HorizontalLayout {
+                    padding: 4px; spacing: 4px;
+                    Rectangle {
+                        border-radius: 15px; background: Palette.veil-15;
+                        accessible-role: button;
+                        accessible-label: root.lang-en ? "Home, current page" : "Accueil, page actuelle";
+                        accessible-item-selectable: true;
+                        accessible-item-selected: true;
+                        Text { accessible-role: none; text: root.lang-en ? "Home" : "Accueil"; font-size: 12px; font-weight: 600; color: Palette.text; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                    }
+                    Rectangle {
+                        border-radius: 15px;
+                        background: nav-library-compact-touch.has-hover ? Palette.veil-12 : transparent;
+                        Text { accessible-role: none; text: root.lang-en ? "Library" : "Bibliothèque"; font-size: 12px; color: Palette.text-secondary; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                        nav-library-compact-touch := TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en ? "Library, history by folder" : "Bibliothèque, historique par dossier";
+                            accessible-enabled: !root.has-media;
+                            accessible-action-default => { if (!root.has-media) { self.clicked(); } }
+                            enabled: !root.has-media;
+                            clicked => { root.home-nav(1); }
+                        }
+                    }
+                    Rectangle {
+                        border-radius: 15px;
+                        background: nav-recent-compact-touch.has-hover ? Palette.veil-12 : transparent;
+                        Text { accessible-role: none; text: root.lang-en ? "Recent" : "Récents"; font-size: 12px; color: Palette.text-secondary; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                        nav-recent-compact-touch := TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en ? "Recent, history by date" : "Récents, historique par date";
+                            accessible-enabled: !root.has-media;
+                            accessible-action-default => { if (!root.has-media) { self.clicked(); } }
+                            enabled: !root.has-media;
+                            clicked => { root.home-nav(2); }
+                        }
+                    }
+                    Rectangle {
+                        border-radius: 15px;
+                        background: nav-url-compact-touch.has-hover ? Palette.veil-12 : transparent;
+                        Text { accessible-role: none; text: root.lang-en ? "Network stream" : "Flux réseau"; font-size: 12px; color: Palette.text-secondary; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                        nav-url-compact-touch := TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en ? "Network stream" : "Flux réseau";
+                            accessible-enabled: !root.has-media;
+                            accessible-action-default => { if (!root.has-media) { self.clicked(); } }
+                            enabled: !root.has-media;
+                            clicked => { root.url-open = true; }
+                        }
+                    }
+                }
+            }
             UpdateBanner {
                 visible: root.update-banner-shown && !root.has-media;
                 height: root.update-banner-wanted && !root.has-media ? 92px : 0px;
@@ -6321,12 +6391,14 @@ export component App inherits Window {
                 }
                 VerticalLayout {
                     x: parent.height + 8px;
-                    width: max(0px, parent.width - parent.height - 130px);
+                    width: max(0px, parent.width - parent.height
+                        - (root.width < 760px ? 104px : 130px));
                     height: parent.height;
                     alignment: center; spacing: 8px;
                     Text {
                         accessible-role: none; text: root.hero-title;
-                        font-size: 24px; font-weight: 700; color: Palette.text;
+                        font-size: root.width < 760px ? 20px : 24px;
+                        font-weight: 700; color: Palette.text;
                         overflow: elide;
                     }
                     Text {
@@ -6346,14 +6418,19 @@ export component App inherits Window {
                     }
                 }
                 Rectangle {
-                    x: parent.width - 96px;
-                    y: (parent.height - 64px) / 2;
-                    width: 64px; height: 64px; border-radius: 32px;
+                    x: parent.width
+                        - (root.width < 760px ? 76px : 96px);
+                    y: (parent.height
+                        - (root.width < 760px ? 52px : 64px)) / 2;
+                    width: root.width < 760px ? 52px : 64px;
+                    height: root.width < 760px ? 52px : 64px;
+                    border-radius: root.width < 760px ? 26px : 32px;
                     background: hero-touch.pressed ? Palette.panda-accent-pressed : Palette.panda-accent;
                     animate background { duration: root.controls-dur; easing: ease-in-out; }
                     DrawnGlyph {
                         kind: 13; width: parent.width; height: parent.height;
-                        glyph-size: 26px; glyph-color: white;
+                        glyph-size: root.width < 760px ? 22px : 26px;
+                        glyph-color: white;
                     }
                 }
                 hero-touch := TouchArea {
@@ -6381,7 +6458,13 @@ export component App inherits Window {
                 HorizontalLayout {
                     padding: 12px; spacing: 12px;
                     Rectangle {
-                        width: 190px; border-radius: 10px;
+                        // Compact : les deux boutons se
+                        // partagent la largeur, modèle
+                        // layout::home_compact_layout.
+                        width: root.width < 760px
+                            ? max(0px, (parent.width - 36px) / 2)
+                            : 190px;
+                        border-radius: 10px;
                         background: open-touch.pressed ? Palette.panda-accent-pressed : Palette.panda-accent;
                         animate background { duration: root.controls-dur; easing: ease-in-out; }
                         Text { accessible-role: none; text: root.lang-en ? "Open a file…" : "Ouvrir un fichier…"; color: white; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
@@ -6393,7 +6476,10 @@ export component App inherits Window {
                             enabled: !root.has-media; clicked => { root.open-file(); } }
                     }
                     Rectangle {
-                        width: 200px; border-radius: 10px;
+                        width: root.width < 760px
+                            ? max(0px, (parent.width - 36px) / 2)
+                            : 200px;
+                        border-radius: 10px;
                         background: url-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                         border-width: 1px; border-color: Palette.veil-14;
                         animate background { duration: root.controls-dur; easing: ease-in-out; }
@@ -6405,7 +6491,10 @@ export component App inherits Window {
                             accessible-action-default => { if (!root.has-media) { self.clicked(); } }
                             enabled: !root.has-media; clicked => { root.url-open = true; } }
                     }
-                    Rectangle {
+                    // Zone de dépôt dite : large seulement.
+                    // En compact, le glisser-déposer sur
+                    // toute la fenêtre reste, bord orange.
+                    if root.width >= 760px: Rectangle {
                         horizontal-stretch: 1; border-radius: 10px;
                         background: root.drop-hover ? Palette.veil-14 : transparent;
                         border-width: 1px; border-color: Palette.veil-20;
@@ -6422,14 +6511,20 @@ export component App inherits Window {
                 }
             }
             HorizontalLayout {
-                height: 36px; spacing: 10px;
-                Text { accessible-role: none; text: root.lang-en ? "Recent" : "Récents"; font-size: 17px; font-weight: 700; color: Palette.text; vertical-alignment: center; }
+                height: 36px; spacing: root.width < 760px ? 6px : 10px;
+                // Titre rangée retiré en très étroit :
+                // filtres et recherche gardent la place,
+                // la liste garde son libellé Narrator.
+                if root.width >= 560px: Text { accessible-role: none; text: root.lang-en ? "Recent" : "Récents"; font-size: 17px; font-weight: 700; color: Palette.text; vertical-alignment: center; }
                 // Filtres nature maquette : Tous / Vidéos /
                 // Audio, accent orange sur l'actif.
                 for label[fi] in [root.lang-en ? "All" : "Tous",
                                   root.lang-en ? "Videos" : "Vidéos",
                                   "Audio"]: Rectangle {
-                    width: fi == 1 ? 74px : 62px; height: 30px; y: 3px;
+                    width: root.width < 760px
+                        ? (fi == 1 ? 64px : 54px)
+                        : (fi == 1 ? 74px : 62px);
+                    height: 30px; y: 3px;
                     border-radius: 15px;
                     background: root.home-filter == fi
                         ? Palette.panda-accent
@@ -6583,11 +6678,14 @@ export component App inherits Window {
                 vertical-stretch: 1;
                 interactive: !root.has-media;
                 content-width: root.has-media ? 0px
-                    : root.recent-rows.length * 246px;
+                    : root.recent-rows.length
+                        * (root.width < 760px ? 202px : 246px);
                 HorizontalLayout {
                     alignment: start; spacing: 14px;
                     for row[i] in root.recent-rows: Rectangle {
-                        width: 232px; height: root.height < 640px ? 150px : 196px;
+                        width: root.width < 760px ? 188px : 232px;
+                        height: root.width < 760px ? 164px
+                            : root.height < 640px ? 150px : 196px;
                         border-radius: 14px;
                         background: Palette.surface-2;
                         border-width: row.selected ? 2px : 1px;
@@ -6596,7 +6694,9 @@ export component App inherits Window {
                         // Affiche : monogramme par nature,
                         // progression orange en bas.
                         Rectangle {
-                            x: 0px; y: 0px; width: parent.width; height: root.height < 640px ? 88px : 128px;
+                            x: 0px; y: 0px; width: parent.width;
+                            height: root.width < 760px ? 108px
+                                : root.height < 640px ? 88px : 128px;
                             background: Palette.veil-08;
                             DrawnGlyph {
                                 visible: !row.has-poster;
@@ -6625,13 +6725,19 @@ export component App inherits Window {
                         }
                         Text {
                             accessible-role: none; text: row.title;
-                            x: 12px; y: root.height < 640px ? 96px : 138px; width: parent.width - 24px;
+                            x: 12px;
+                            y: root.width < 760px ? 116px
+                                : root.height < 640px ? 96px : 138px;
+                            width: parent.width - 24px;
                             font-size: 13px; font-weight: 600; color: Palette.text;
                             overflow: elide;
                         }
                         Text {
                             accessible-role: none; text: row.detail;
-                            x: 12px; y: root.height < 640px ? 120px : 162px; width: parent.width - 24px;
+                            x: 12px;
+                            y: root.width < 760px ? 140px
+                                : root.height < 640px ? 120px : 162px;
+                            width: parent.width - 24px;
                             font-size: 11px; color: Palette.text-secondary;
                             overflow: elide;
                         }

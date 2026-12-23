@@ -1495,6 +1495,10 @@ mod tests {
             "settings-desc.preferred-height",
             "settings-flick.content-height",
             "Rectangle { height: 24px; }",
+            "settings-indicator-dur",
+            "settings-detail-dur",
+            "root.categories.length - 1",
+            "opacity: root.searching",
         ] {
             assert!(ui.contains(requis), "fenêtre Réglages incomplète : {requis}");
         }

@@ -158,11 +158,11 @@ pub enum AnimElement {
     /// OSD : apparition immédiate, sortie en fondu 500 ms
     /// (relevé). L'entrée vaut donc 0 ms, voir `ui/app.slint`.
     OsdExit,
-    /// Réglages, indicateur : 100 ms linear (relevé, pas
-    /// encore d'élément dédié dans l'interface générique).
+    /// Réglages, indicateur de catégorie : pilule unique
+    /// glissante, 100 ms linear (relevé).
     SettingsIndicator,
-    /// Réglages, détail dépliable : fondu différé 250 ms
-    /// (relevé, pas encore d'élément dédié).
+    /// Réglages, détail de page : fondu 250 ms au
+    /// changement de page (relevé).
     SettingsDetail,
     /// Recadrage : 200 ms (relevé, pas d'éditeur de zone).
     Crop,
@@ -661,16 +661,31 @@ mod tests {
                 named.push(line.to_string());
             }
         }
-        // 250/240/300/200/500 : les valeurs relevées utilisées
-        // par l'interface (100/250 détail/recadrage attendent
-        // leur élément dédié, constantes theme.rs seulement).
-        for ms in ["250ms", "240ms", "300ms", "200ms", "500ms"] {
+        // 250/240/300/200/500/100 : les valeurs relevées
+        // utilisées par l'interface, indicateur Réglages
+        // 100 ms et détail Réglages 250 ms compris.
+        for ms in ["250ms", "240ms", "300ms", "200ms", "500ms", "100ms"] {
             assert!(
                 named.iter().any(|l| l.contains(ms)),
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 16, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + titre musique 6 s + fenêtres historique, Réglages, Journal, Inspecteur et À propos
+        assert_eq!(named.len(), 18, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + titre musique + fenêtres historique, Réglages (contrôles, indicateur, détail), Journal, Inspecteur et À propos
+        // Réglages façon IINA : une seule pilule glisse sous
+        // la catégorie (100 ms linear), le détail fond en
+        // 250 ms au changement de page seulement, jamais à
+        // chaque frappe de recherche ni animations coupées.
+        let ui = UI.replace("\r\n", "\n");
+        for requis in [
+            "property <duration> settings-indicator-dur: root.animations-enabled ? 100ms : 0ms;",
+            "property <duration> settings-detail-dur: root.animations-enabled ? 250ms : 0ms;",
+            "animate y { duration: root.settings-indicator-dur; easing: linear; }",
+            "opacity: root.settings-detail-opacity;",
+            "animate opacity { duration: root.settings-detail-dur; easing: ease-in-out; }",
+            "if (root.animations-enabled) {\n            root.settings-detail-opacity = 0;",
+        ] {
+            assert!(ui.contains(requis), "animation Réglages absente : {requis}");
+        }
         // Aucun `animate` en durée littérale : tous passent par
         // une propriété *-dur coupable. Exceptions 0 ms : l'OSD
         // asymétrique relevé (entrée immédiate, sortie 500 ms

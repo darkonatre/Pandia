@@ -10640,6 +10640,21 @@ export component SettingsWindow inherits Window {
     in-out property <string> text-edit-label: "";
     in-out property <string> text-edit-value: "";
     property <duration> controls-dur: root.animations-enabled ? 200ms : 0ms;
+    // Valeurs IINA relevées pour les Réglages : indicateur
+    // de catégorie 100 ms linear, détail de page fondu
+    // 250 ms. Coupées avec le réglage Animations.
+    property <duration> settings-indicator-dur: root.animations-enabled ? 100ms : 0ms;
+    property <duration> settings-detail-dur: root.animations-enabled ? 250ms : 0ms;
+    // Fondu du détail au seul changement de page : la
+    // recherche ne le relance jamais à chaque frappe.
+    property <float> settings-detail-opacity: 1;
+    settings-detail-timer := Timer {
+        interval: 1ms; running: false;
+        triggered => {
+            self.running = false;
+            root.settings-detail-opacity = 1;
+        }
+    }
 
     callback query-changed(string);
     callback page-clicked(int);
@@ -10652,7 +10667,21 @@ export component SettingsWindow inherits Window {
 
     // Nouvelle page ou recherche : repartir en haut,
     // jamais arriver au milieu d'une autre liste.
-    changed selected-page => { settings-flick.content-y = 0px; }
+    changed selected-page => {
+        settings-flick.content-y = 0px;
+        // Animations coupées : aucun reset, donc aucun
+        // micro-flash d'une image. Changements rapides :
+        // le minuteur repart à chaque page, la dernière
+        // gagne et l'opacité finale vaut toujours 1.
+        if (root.animations-enabled) {
+            root.settings-detail-opacity = 0;
+            settings-detail-timer.running = false;
+            settings-detail-timer.running = true;
+        } else {
+            root.settings-detail-opacity = 1;
+            settings-detail-timer.running = false;
+        }
+    }
     changed query => { settings-flick.content-y = 0px; }
     public function focus-search() {
         settings-search.focus();
@@ -10801,6 +10830,31 @@ export component SettingsWindow inherits Window {
                         accessible-item-count: root.categories.length;
                         content-height: (root.compact ? 34px : 40px)
                             * root.categories.length;
+                        // Indicateur unique façon IINA : une
+                        // seule pilule glisse sous la catégorie
+                        // choisie (100 ms linear relevées),
+                        // dans le contenu défilant et déclarée
+                        // avant les lignes pour rester derrière
+                        // elles. Pas uniforme par densité :
+                        // 36 + 4 en normal, 30 + 4 en compact.
+                        // Recherche : elle s'efface sans voler
+                        // de clic (aucune zone tactile).
+                        Rectangle {
+                            accessible-role: none;
+                            x: 0px;
+                            y: max(0, min(root.selected-page,
+                                max(0, root.categories.length - 1)))
+                                * (root.compact ? 34px : 40px);
+                            width: parent.width;
+                            height: root.compact ? 30px : 36px;
+                            border-radius: self.height / 2;
+                            background: Palette.accent-fill;
+                            opacity: root.searching
+                                || root.categories.length == 0 ? 0 : 1;
+                            animate y { duration: root.settings-indicator-dur; easing: linear; }
+                            animate height { duration: root.settings-indicator-dur; easing: linear; }
+                            animate opacity { duration: root.settings-indicator-dur; easing: linear; }
+                        }
                         VerticalLayout {
                             alignment: start;
                             spacing: 4px;
@@ -10808,7 +10862,7 @@ export component SettingsWindow inherits Window {
                                 height: root.compact ? 30px : 36px;
                                 border-radius: self.height / 2;
                                 background: i == root.selected-page && !root.searching
-                                    ? Palette.accent-fill
+                                    ? transparent
                                     : category-touch.has-hover
                                         ? Palette.veil-12 : transparent;
                                 animate background { duration: root.controls-dur; easing: ease-in-out; }
@@ -10819,6 +10873,7 @@ export component SettingsWindow inherits Window {
                                     border-radius: 7px;
                                     background: i == root.selected-page && !root.searching
                                         ? Palette.veil-20 : Palette.veil-08;
+                                    animate background { duration: root.settings-indicator-dur; easing: linear; }
                                     // Glyphes de catégories dessinés
                                     // maison, arrondis et harmonieux :
                                     // aucun symbole texte susceptible
@@ -10867,6 +10922,7 @@ export component SettingsWindow inherits Window {
                                     font-size: root.compact ? 12px : 13px;
                                     font-weight: i == root.selected-page && !root.searching ? 600 : 400;
                                     color: i == root.selected-page && !root.searching ? Palette.on-accent : Palette.text;
+                                    animate color { duration: root.settings-indicator-dur; easing: linear; }
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }
@@ -10895,11 +10951,15 @@ export component SettingsWindow inherits Window {
                 }
             }
             // Zone droite : grand titre, sections et
-            // champs regroupés en cartes.
+            // champs regroupés en cartes. Détail en fondu
+            // 250 ms au changement de page seulement ;
+            // interactif pendant le fondu, Narrator inchangé.
             VerticalLayout {
                 horizontal-stretch: 1;
                 padding: 18px;
                 spacing: 10px;
+                opacity: root.settings-detail-opacity;
+                animate opacity { duration: root.settings-detail-dur; easing: ease-in-out; }
                 Text {
                     accessible-role: text;
                     accessible-label: root.page-title;

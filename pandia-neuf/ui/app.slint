@@ -6300,20 +6300,19 @@ export component App inherits Window {
                 if root.home-large && root.resume-has-image: Image {
                     accessible-role: none;
                     source: root.resume-image;
-                    width: parent.width; height: parent.height;
+                    x: parent.width * 0.52; width: parent.width * 0.48; height: parent.height;
                     image-fit: cover;
                 }
                 if root.home-large && root.resume-has-image: Rectangle {
                     accessible-role: none;
-                    width: parent.width * 0.62; height: parent.height;
-                    background: Palette.surface;
-                    opacity: 0.88;
+                    x: parent.width * 0.52; width: 180px; height: parent.height;
+                    background: @linear-gradient(90deg, Palette.surface-3 0%, transparent 100%);
                 }
                 if root.home-large && root.resume-has-image: Image {
                     accessible-role: none;
                     source: @image-url("assets/panda_transparent.png");
-                    x: parent.width - 110px; y: parent.height - 110px;
-                    width: 96px; height: 96px;
+                    x: parent.width - 88px; y: parent.height - 88px;
+                    width: 76px; height: 76px;
                     image-fit: contain; opacity: 0.95;
                 }
                 if root.home-large && !root.resume-has-image: Rectangle {
@@ -6336,7 +6335,7 @@ export component App inherits Window {
                     Rectangle { height: 8px; }
                     Rectangle {
                         width: min(parent.width, 340px); height: 36px; border-radius: 8px; background: Palette.accent-fill;
-                        Text { accessible-role: none; visible: !root.home-large; x: 12px; width: parent.width - 24px; text: root.resume-shown; font-size: 13px; font-weight: 600; color: Palette.on-accent; vertical-alignment: center; overflow: elide; }
+                        Text { accessible-role: none; x: 16px; width: parent.width - 32px; height: parent.height; text: root.resume-shown; font-size: 13px; font-weight: 600; color: Palette.on-accent; vertical-alignment: center; overflow: elide; }
                     }
                 }
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -6356,12 +6355,12 @@ export component App inherits Window {
                 accessible-item-count: root.recent-rows.length;
                 vertical-stretch: 1;
                 interactive: !root.has-media;
-                content-height: root.has-media ? 0px : root.home-large ? (((root.recent-rows.length - (root.resume-label != "" ? 1 : 0)) + 3) / 4) * 208px : root.recent-rows.length * 32px;
+                content-height: root.has-media ? 0px : root.home-large ? Math.floor(((root.recent-rows.length - (root.resume-label != "" ? 1 : 0)) + 3) / 4) * 208px : root.recent-rows.length * 32px;
                 Rectangle {
                     height: parent.content-height;
                     for row[i] in root.recent-rows: Rectangle {
                         x: root.home-large ? Math.mod(i - (root.resume-label != "" ? 1 : 0), 4) * (root.recent-card-w + 12px) : 0px;
-                        y: root.home-large ? ((i - (root.resume-label != "" ? 1 : 0)) / 4) * 208px : i * 32px;
+                        y: root.home-large ? Math.floor((i - (root.resume-label != "" ? 1 : 0)) / 4) * 208px : i * 32px;
                         visible: !(root.home-large && root.resume-label != "" && i == 0);
                         width: root.home-large ? root.recent-card-w : parent.width;
                         height: root.home-large ? root.recent-card-h : 32px; border-radius: root.home-large ? 12px : 4px;
@@ -6377,7 +6376,7 @@ export component App inherits Window {
                         // home_recent_track_w) : le reste à
                         // voir se lit sans ligne pleine
                         // largeur, aucun bleu.
-                        if row.progress >= 0: Rectangle {
+                        if !root.home-large && row.progress >= 0: Rectangle {
                             x: 38px; y: parent.height - 3px;
                             width: max(0px, min(parent.width - 76px, 320px));
                             height: 2px; border-radius: 1px;

@@ -442,6 +442,10 @@ pub struct ThumbRequest {
     /// les mettra en cache : cache coupé = aucun travail
     /// invisible qui retarderait le scrub suivant.
     pub prefetch: bool,
+    /// Image d'accueil : seek keyframe rapide, l'instant
+    /// exact ne compte pas pour une carte. Seek exact
+    /// seulement pour la miniature de timeline.
+    pub keyframe_only: bool,
 }
 
 /// Ordre des voisins selon le sens du scrub : le pas
@@ -545,6 +549,7 @@ impl ThumbWorker {
                 duration_s,
                 generation: self.generation,
                 prefetch,
+                keyframe_only: false,
             })
             .is_ok()
     }
@@ -637,6 +642,7 @@ fn home_worker_loop(
             duration_s: job.duration_s,
             generation,
             prefetch: false,
+            keyframe_only: true,
         };
         let outcome = generate(
             &mut engine,
@@ -869,6 +875,7 @@ fn worker_loop(
                         duration_s: request.duration_s,
                         generation: request.generation,
                         prefetch: false,
+                        keyframe_only: false,
                     };
                     match generate(
                         &mut engine,
@@ -1056,7 +1063,8 @@ fn generate(
     for _pass in 0..passes {
         drain_events(mpv);
         let target = format!("{:.3}", request.seconds.max(0.0));
-        if mpv.command(&["seek", &target, "absolute+exact"]) < 0 {
+        let seek_mode = if request.keyframe_only { "absolute+keyframes" } else { "absolute+exact" };
+        if mpv.command(&["seek", &target, seek_mode]) < 0 {
             return GenerateOutcome::Failed;
         }
         match wait_for(mpv, &[EV_PLAYBACK_RESTART], SEEK_TIMEOUT, request, latest) {
@@ -1102,7 +1110,14 @@ fn generate(
         // un ±5 s aveugle : le seek exact atterrit à
         // l'instant demandé (prouvé), tout écart au-delà
         // d'un demi-pas est une image mensongère.
-        let tolerance = (bucket_step_s(request.duration_s) * 0.5).max(0.75);
+        let tolerance = if request.keyframe_only {
+            // Keyframe voisine acceptée pour une carte :
+            // quelques secondes d'écart, jamais un autre
+            // chapitre du film.
+            15.0
+        } else {
+            (bucket_step_s(request.duration_s) * 0.5).max(0.75)
+        };
         if (pos - request.seconds).abs() > tolerance {
             return GenerateOutcome::Failed;
         }

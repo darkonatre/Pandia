@@ -3498,6 +3498,26 @@ mod tests {
     }
 
     #[test]
+    fn accueil_cartes_rangées_bouton_image_cadree() {
+        // Capture Redouane 23 déc. 2026 : cartes en
+        // escalier diagonal (division flottante),
+        // bouton Reprendre blanc sans texte, image
+        // Reprendre plein cadre sous voile dur.
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        for needle in [
+            "Math.floor((i - (root.resume-label",
+            "text: root.resume-shown; font-size: 13px; font-weight: 600; color: Palette.on-accent;",
+            "x: parent.width * 0.52; width: parent.width * 0.48;",
+            "if !root.home-large && row.progress >= 0",
+        ] {
+            assert!(ui.contains(needle), "garde source absente : {needle}");
+        }
+        assert!(!ui.contains(
+            "visible: !root.home-large; x: 12px; width: parent.width - 24px; text: root.resume-shown; font-size: 13px; font-weight: 600"));
+    }
+
+    #[test]
     fn etat_vide_panneau_centre_bilingue() {
         assert_eq!(
             panel_empty_state(true, false, false, false, false).0,

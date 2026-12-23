@@ -5726,6 +5726,10 @@ export component App inherits Window {
     callback home-query-changed(string);
     callback home-filter-changed(int);
     callback home-search-submit();
+    // Navigation accueil maquette : 1 = Bibliothèque
+    // (historique par dossier), 2 = Récents / Voir tout
+    // (historique par date), décodé côté Rust.
+    callback home-nav(int);
     // Retirer le récent i de l'accueil (action au survol
     // et Suppr clavier) : entrée d'historique seulement,
     // jamais le fichier, même chemin que le panneau
@@ -6192,8 +6196,9 @@ export component App inherits Window {
             animate y, height { duration: root.fade-dur; easing: ease-in-out; }
             spacing: 14px;
             // En-tête : panda détouré + nom, pilule nav
-            // réelle (Accueil actif, Historique ouvre la
-            // fenêtre, Flux ouvre l'adresse) en large.
+            // maquette réelle en large : Accueil actif,
+            // Bibliothèque/Récents ouvrent l'historique
+            // groupé, Flux ouvre l'adresse.
             HorizontalLayout {
                 height: root.height < 640px ? 44px : 52px; spacing: 12px;
                 Image {
@@ -6208,14 +6213,44 @@ export component App inherits Window {
                 }
                 Rectangle { horizontal-stretch: 1; }
                 if parent.width >= 900px: Rectangle {
-                    width: 300px; height: 40px; y: 6px;
+                    width: 452px; height: 40px; y: 6px;
                     border-radius: 20px; background: Palette.veil-08;
                     border-width: 1px; border-color: Palette.veil-12;
                     HorizontalLayout {
                         padding: 4px; spacing: 4px;
                         Rectangle {
                             border-radius: 16px; background: Palette.veil-15;
+                            accessible-role: button;
+                            accessible-label: root.lang-en ? "Home, current page" : "Accueil, page actuelle";
+                            accessible-item-selectable: true;
+                            accessible-item-selected: true;
                             Text { accessible-role: none; text: root.lang-en ? "Home" : "Accueil"; font-size: 13px; font-weight: 600; color: Palette.text; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                        Rectangle {
+                            border-radius: 16px;
+                            background: nav-library-touch.has-hover ? Palette.veil-12 : transparent;
+                            Text { accessible-role: none; text: root.lang-en ? "Library" : "Bibliothèque"; font-size: 13px; color: Palette.text-secondary; horizontal-alignment: center; vertical-alignment: center; }
+                            nav-library-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.lang-en ? "Library, history by folder" : "Bibliothèque, historique par dossier";
+                                accessible-enabled: !root.has-media;
+                                accessible-action-default => { if (!root.has-media) { self.clicked(); } }
+                                enabled: !root.has-media;
+                                clicked => { root.home-nav(1); }
+                            }
+                        }
+                        Rectangle {
+                            border-radius: 16px;
+                            background: nav-recent-touch.has-hover ? Palette.veil-12 : transparent;
+                            Text { accessible-role: none; text: root.lang-en ? "Recent" : "Récents"; font-size: 13px; color: Palette.text-secondary; horizontal-alignment: center; vertical-alignment: center; }
+                            nav-recent-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.lang-en ? "Recent, history by date" : "Récents, historique par date";
+                                accessible-enabled: !root.has-media;
+                                accessible-action-default => { if (!root.has-media) { self.clicked(); } }
+                                enabled: !root.has-media;
+                                clicked => { root.home-nav(2); }
+                            }
                         }
                         Rectangle {
                             border-radius: 16px;
@@ -6418,6 +6453,35 @@ export component App inherits Window {
                         }
                         enabled: !root.has-media;
                         clicked => { root.home-filter-changed(fi); }
+                    }
+                }
+                // « Voir tout » maquette, accent orange :
+                // même historique par date que Récents,
+                // seulement quand la rangée a la place.
+                if parent.width >= 760px: Rectangle {
+                    width: 88px; height: 30px; y: 3px;
+                    border-radius: 15px;
+                    background: see-all-touch.has-hover ? Palette.veil-12 : transparent;
+                    animate background { duration: root.controls-dur; easing: ease-in-out; }
+                    Text {
+                        accessible-role: none;
+                        text: root.lang-en ? "See all →" : "Voir tout →";
+                        font-size: 12px; font-weight: 600;
+                        color: Palette.panda-accent;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    see-all-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.lang-en
+                            ? "See all recent media"
+                            : "Voir tous les médias récents";
+                        accessible-enabled: !root.has-media;
+                        accessible-action-default => {
+                            if (!root.has-media) { self.clicked(); }
+                        }
+                        enabled: !root.has-media;
+                        clicked => { root.home-nav(2); }
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }

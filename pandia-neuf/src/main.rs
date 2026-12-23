@@ -16765,6 +16765,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
+        // Navigation accueil maquette : Bibliothèque et
+        // Récents/Voir tout ouvrent la vraie fenêtre
+        // historique, groupée par dossier ou par date
+        // par le même callback persisté que son bouton
+        // de bascule. Accueil seulement, code inconnu
+        // refusé, jamais un bouton décoratif.
+        let weak = app.as_weak();
+        let open_history_window = open_history_window.clone();
+        app.on_home_nav(move |code| {
+            let Some(folder) =
+                pandia_neuf::history::home_nav_grouping(code)
+            else {
+                return;
+            };
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_has_media() || any_panel_open(&app) {
+                return;
+            }
+            open_history_window();
+            app.invoke_history_grouping(folder);
+        });
+    }
+    {
         // Gestes de la fenêtre historique séparée : aucun
         // état nouveau, chaque geste repart vers le
         // callback historique existant (mêmes gardes,
@@ -24917,6 +24940,9 @@ mod tests {
             "app.on_home_filter_changed",
             "app.on_home_search_submit",
             "history::home_visible_indices",
+            "app.on_home_nav",
+            "history::home_nav_grouping",
+            "app.invoke_history_grouping(folder)",
         ] {
             assert!(main.contains(requis), "main.rs : {requis}");
         }
@@ -24933,6 +24959,9 @@ mod tests {
             "callback home-query-changed(string);",
             "callback home-filter-changed(int);",
             "root.home-search-submit();",
+            "callback home-nav(int);",
+            "root.home-nav(1);",
+            "root.home-nav(2);",
         ] {
             assert!(ui.contains(requis), "app.slint : {requis}");
         }

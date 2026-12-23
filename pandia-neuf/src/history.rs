@@ -525,6 +525,18 @@ pub fn home_results_labels(
     Some((compact, full))
 }
 
+/// Navigation d'accueil maquette : Bibliothèque (1)
+/// ouvre l'historique groupé par dossier/site, Récents
+/// et « Voir tout » (2) l'ouvrent groupé par date.
+/// Tout autre code est refusé, jamais deviné.
+pub fn home_nav_grouping(code: i32) -> Option<bool> {
+    match code {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
+}
+
 /// Détail honnête d'une ligne d'accueil, à droite du
 /// titre : progression seulement si une reprise existe
 /// (jamais un « 0 % » inventé), sinon date de lecture
@@ -2397,6 +2409,12 @@ mod tests {
                    Some(("3/3".into(), "3 résultats sur 3".into())));
         assert_eq!(home_results_labels(1, 3, true, true),
                    Some(("1/3".into(), "1 result out of 3".into())));
+        // Navigation maquette : Bibliothèque = dossier,
+        // Récents/Voir tout = date, reste refusé.
+        assert_eq!(home_nav_grouping(1), Some(true));
+        assert_eq!(home_nav_grouping(2), Some(false));
+        assert_eq!(home_nav_grouping(0), None);
+        assert_eq!(home_nav_grouping(9), None);
     }
 
     #[test]

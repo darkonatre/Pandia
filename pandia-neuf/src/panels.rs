@@ -1538,7 +1538,15 @@ pub fn playlist_favorite_key(path: &std::path::Path) -> String {
 pub fn playlist_is_favorite(
     favorites: &[String], item: &PlaylistItem,
 ) -> bool {
-    let key = playlist_favorite_key(&item.path);
+    path_is_favorite(favorites, &item.path)
+}
+
+/// Même verdict pour un chemin seul (média en cours hors
+/// playlist affichée) : même empreinte, même liste.
+pub fn path_is_favorite(
+    favorites: &[String], path: &std::path::Path,
+) -> bool {
+    let key = playlist_favorite_key(path);
     favorites.iter().any(|fav| *fav == key)
 }
 
@@ -1591,7 +1599,16 @@ pub fn playlist_favorites_filter_label(
 pub fn toggle_playlist_favorite(
     favorites: &mut Vec<String>, item: &PlaylistItem,
 ) -> Option<bool> {
-    let key = playlist_favorite_key(&item.path);
+    toggle_path_favorite(favorites, &item.path)
+}
+
+/// Bascule par chemin seul (média en cours) : mêmes
+/// règles que l'étoile playlist, plafond dit sans
+/// éviction, adresse jamais persistée.
+pub fn toggle_path_favorite(
+    favorites: &mut Vec<String>, path: &std::path::Path,
+) -> Option<bool> {
+    let key = playlist_favorite_key(path);
     if let Some(pos) =
         favorites.iter().position(|fav| *fav == key)
     {
@@ -5432,6 +5449,14 @@ mod tests {
         assert!(!playlist_is_favorite(&favorites, &b));
         assert!(!favorites[0].contains("secret"));
         assert!(!favorites[0].contains("exemple"));
+        // Média en cours par chemin seul : même verdict
+        // et même bascule que l'étoile playlist.
+        assert!(path_is_favorite(&favorites, &a.path));
+        let mut by_path = favorites.clone();
+        assert_eq!(
+            toggle_path_favorite(&mut by_path, &a.path),
+            Some(false));
+        assert!(by_path.is_empty());
         // Filtre favoris seuls : en-tête gardé, indice
         // réel, requête cumulée.
         let rows = playlist_display_rows_filtered_favorites(
@@ -5468,6 +5493,12 @@ mod tests {
             toggle_playlist_favorite(&mut favorites, &a),
             None);
         assert_eq!(favorites.len(), PLAYLIST_FAVORITES_MAX);
+        // Au plafond, retirer un favori existant reste
+        // toujours possible (audit conseil).
+        favorites[0] = playlist_favorite_key(&a.path);
+        assert_eq!(
+            toggle_path_favorite(&mut favorites, &a.path),
+            Some(false));
         // Persistance : aller-retour, lignes illisibles
         // ignorées, doublon écarté.
         let mut prefs = Preferences::new();

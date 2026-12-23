@@ -1056,6 +1056,7 @@ pub fn keyboard_context_anchor(
 const GROUPS: &[&[&str]] = &[
     &[
         "lecture.pause",
+        "lecture.favori",
         "lecture.fichier_suivant",
         "lecture.fichier_precedent",
         "lecture.afficher_heure",
@@ -1797,6 +1798,7 @@ mod tests {
             ids,
             [
                 "lecture.pause",
+                "lecture.favori",
                 "lecture.fichier_suivant",
                 "lecture.fichier_precedent",
                 "lecture.afficher_heure",
@@ -1911,6 +1913,7 @@ mod tests {
             ids,
             [
                 "lecture.pause",
+                "lecture.favori",
                 "lecture.fichier_suivant",
                 "lecture.fichier_precedent",
                 "lecture.afficher_heure",

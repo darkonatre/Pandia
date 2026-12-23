@@ -18380,6 +18380,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 current_vf_chain: if s_has_media { current_vf_chain } else { None },
                 current_af_chain: if s_has_media { current_af_chain } else { None },
                 libmpv_available,
+                current_favorite: if s_has_media {
+                    let cur = current_path_menu.borrow().clone();
+                    if cur.trim().is_empty() { None } else {
+                        Some(pandia_neuf::panels::path_is_favorite(
+                            &prefs.borrow().playlist_favorites,
+                            std::path::Path::new(&cur)))
+                    }
+                } else { None },
                 inspector_open: app.get_inspector_open(),
                 lang_en: app.get_lang_en(),
                 ..Default::default()
@@ -19119,6 +19127,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     // Lecture
                     "lecture.pause" => { cmd(&["cycle", "pause"]); }
+                    "lecture.favori" => {
+                        // Média en cours : même empreinte
+                        // que l'étoile playlist, adresse
+                        // IPTV jamais écrite, plafond dit.
+                        let cur = current_path.borrow().clone();
+                        if !app.get_has_media() || cur.trim().is_empty() {
+                            app.set_notice(video_notice(
+                                "Aucun média en cours à mettre en favori.",
+                                "No current media to favorite.",
+                                app.get_lang_en()).into());
+                        } else {
+                            match pandia_neuf::panels::toggle_path_favorite(
+                                &mut prefs.borrow_mut().playlist_favorites,
+                                std::path::Path::new(&cur)) {
+                                Some(added) => {
+                                    save_prefs(&prefs);
+                                    app.set_notice(video_notice(
+                                        if added { "Ajouté aux favoris." } else { "Retiré des favoris." },
+                                        if added { "Added to Favorites." } else { "Removed from Favorites." },
+                                        app.get_lang_en()).into());
+                                    refresh();
+                                }
+                                None => app.set_notice(video_notice(
+                                    "Favoris pleins : retire un favori avant d'en ajouter un autre.",
+                                    "Favorites are full: remove a favorite before adding another.",
+                                    app.get_lang_en()).into()),
+                            }
+                        }
+                    }
                     "lecture.arreter" => {
                         cmd(&["stop"]);
                         cmd(&["playlist-clear"]);

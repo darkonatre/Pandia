@@ -192,6 +192,9 @@ pub struct MenuContext {
     /// confirmation. Faux = entrée grisée, jamais un clic
     /// qui découvre l'impossibilité après coup.
     pub can_delete_current_file: bool,
+    /// Média en cours déjà favori playlist (`None` sans
+    /// média) : coche et libellé Lecture/clic droit.
+    pub current_favorite: Option<bool>,
     /// Filtres enregistrés (saved_filters.rs) et chaînes
     /// `vf`/`af` courantes relues de libmpv (média en cours
     /// seulement, sinon `None` : aucune coche, rien à
@@ -268,6 +271,7 @@ impl Default for MenuContext {
             audio_devices: Vec::new(),
             audio_device_selection: AudioDeviceSelection::default(),
             can_delete_current_file: false,
+            current_favorite: None,
             saved_video_filters: Vec::new(),
             saved_audio_filters: Vec::new(),
             current_vf_chain: None,
@@ -1212,6 +1216,13 @@ fn translate_menu_item_en(item: &mut MenuItem) {
         let id = item.id.as_str();
         let label = item.label.as_str();
         let translated = match id {
+            "lecture.favori" => Some(
+                if label == "Retirer des favoris" {
+                    "Remove from Favorites"
+                } else {
+                    "Add to Favorites"
+                }.to_string(),
+            ),
             "lecture.pause" => Some(
                 if label == "Lire" { "Play" } else { "Pause" }.to_string(),
             ),
@@ -1444,6 +1455,16 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
             )
             .shortcut("Espace")
             .enabled(media),
+            MenuItem::new(
+                "lecture.favori",
+                if ctx.current_favorite == Some(true) {
+                    "Retirer des favoris"
+                } else {
+                    "Ajouter aux favoris"
+                },
+            )
+            .enabled(media && ctx.current_favorite.is_some())
+            .checked(ctx.current_favorite == Some(true)),
             MenuItem::new(
                 "lecture.arreter",
                 "Arrêter et effacer les listes de lecture",
@@ -3373,5 +3394,25 @@ mod tests {
         for menu in &menus {
             assert_separators(&menu.items);
         }
+    }
+
+    #[test]
+    fn favori_media_en_cours_libelle_coche_et_grise() {
+        let mut ctx = media_ctx();
+        ctx.current_favorite = Some(false);
+        let menus = build_menus(&ctx);
+        let fav = item(&menus, "lecture.favori");
+        assert_eq!(fav.label, "Ajouter aux favoris");
+        assert!(fav.enabled);
+        assert_eq!(fav.checked, Some(false));
+        ctx.current_favorite = Some(true);
+        ctx.lang_en = true;
+        let menus = build_menus(&ctx);
+        let fav = item(&menus, "lecture.favori");
+        assert_eq!(fav.label, "Remove from Favorites");
+        assert_eq!(fav.checked, Some(true));
+        // Sans média : grisé, jamais un clic vide.
+        let menus = build_menus(&MenuContext::default());
+        assert!(!item(&menus, "lecture.favori").enabled);
     }
 }

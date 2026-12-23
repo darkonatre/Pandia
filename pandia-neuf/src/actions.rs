@@ -439,6 +439,7 @@ pub const MENU_BRANCHEES: &[(&str, Option<&str>)] = &[
     ("lecture.dossier_captures", None),
     ("lecture.fichier_precedent", Some("Maj+Gauche")),
     ("lecture.fichier_suivant", Some("Maj+Droite")),
+    ("lecture.favori", None),
     ("lecture.image_precedente", None),
     ("lecture.image_suivante", None),
     ("lecture.panneau_chapitres", None),
@@ -799,6 +800,7 @@ mod menu_registry_tests {
             audio_device_selection:
                 crate::audio_devices::AudioDeviceSelection::Device(1),
             can_delete_current_file: true,
+            current_favorite: Some(true),
             saved_video_filters: vec![
                 crate::saved_filters::SavedFilter {
                     name: "Miroir".into(),

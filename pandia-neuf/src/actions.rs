@@ -439,7 +439,7 @@ pub const MENU_BRANCHEES: &[(&str, Option<&str>)] = &[
     ("lecture.dossier_captures", None),
     ("lecture.fichier_precedent", Some("Maj+Gauche")),
     ("lecture.fichier_suivant", Some("Maj+Droite")),
-    ("lecture.favori", None),
+    ("lecture.favori", Some("Ctrl+D")),
     ("lecture.image_precedente", None),
     ("lecture.image_suivante", None),
     ("lecture.panneau_chapitres", None),

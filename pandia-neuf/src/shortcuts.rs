@@ -57,6 +57,8 @@ pub struct KeyEvent<'a> {
     pub shift: bool,
     pub alt: bool,
     pub meta: bool,
+    /// Répétition automatique (touche maintenue).
+    pub repeat: bool,
 }
 
 /// Les 8 raccourcis réglables, déjà analysés. Un champ
@@ -272,6 +274,9 @@ fn is_reserved(binding: &Binding) -> bool {
     // (Ctrl+G seul est libre : seul Maj+Ctrl+G est pris).
     match binding.key {
         Key::Char('g') => binding.shift,
+        // Ctrl+D favori du média en cours ; Ctrl+Maj+D
+        // reste libre pour un raccourci personnalisé.
+        Key::Char('d') => !binding.shift,
         Key::Char(c) => "oqwmilhjsf,v".contains(c),
         _ => false,
     }
@@ -406,6 +411,13 @@ pub fn resolve(event: &KeyEvent, custom: &CustomShortcuts) -> Option<&'static st
             // touche est consommée par le champ avant
             // d'arriver ici (collage texte natif gardé).
             Key::Char('v') if !event.shift => Some("paste"),
+            // Ctrl+D façon navigateur : favori du média
+            // en cours, même dispatch que le menu Lecture.
+            // Répétition ignorée : maintenir Ctrl+D ne
+            // bascule qu'une fois, jamais en rafale.
+            Key::Char('d') if !event.shift && !event.repeat => {
+                Some("favorite-current")
+            }
             _ => None,
         };
         if reserved.is_some() {
@@ -463,7 +475,7 @@ mod tests {
     use super::*;
 
     fn ev(key: &str) -> KeyEvent<'_> {
-        KeyEvent { key, ctrl: false, shift: false, alt: false, meta: false }
+        KeyEvent { key, ctrl: false, shift: false, alt: false, meta: false, repeat: false }
     }
     fn defaults() -> CustomShortcuts {
         CustomShortcuts::from_specs(DEFAULTS.map(|(_, v)| v))
@@ -556,6 +568,24 @@ mod tests {
         assert_eq!(resolve(&e, &c), Some("speed-down"));
         assert_eq!(resolve(&ev("F1"), &c), Some("help"));
         assert_eq!(resolve(&ev("Escape"), &c), Some("escape"));
+        // Ctrl+D favori ; Ctrl+Maj+D reste libre.
+        let mut e = ev("d");
+        e.ctrl = true;
+        assert_eq!(resolve(&e, &c), Some("favorite-current"));
+        e.shift = true;
+        assert_eq!(resolve(&e, &c), None);
+        // CapsLock : « D » sans Maj reste Ctrl+D, et la
+        // répétition maintenue ne rebascule pas.
+        let mut e = ev("D");
+        e.ctrl = true;
+        assert_eq!(resolve(&e, &c), Some("favorite-current"));
+        e.repeat = true;
+        assert_eq!(resolve(&e, &c), None);
+        // AltGr+D : rien, comme tout Ctrl+Alt hors [ ].
+        let mut e = ev("d");
+        e.ctrl = true;
+        e.alt = true;
+        assert_eq!(resolve(&e, &c), None);
         // Ctrl inconnu : rien (pas de repli sur la lettre).
         let mut e = ev("x");
         e.ctrl = true;
@@ -603,8 +633,9 @@ mod tests {
         assert!(validate_spec("Ctrl+N").is_ok());
         assert!(validate_spec("Ctrl+Alt+P").is_err());
         assert!(validate_spec("Ctrl+G").is_ok());
+        assert!(validate_spec("Maj+Ctrl+D").is_ok());
         assert!(validate_spec("Maj+Ctrl+G").is_err());
-        for reserved in ["Ctrl+O", "Ctrl+Q", "Échap", "F1", "F10", "Maj+F10", "Maj+Ctrl+S"] {
+        for reserved in ["Ctrl+O", "Ctrl+Q", "Ctrl+D", "Échap", "F1", "F10", "Maj+F10", "Maj+Ctrl+S"] {
             assert!(validate_spec(reserved).is_err(), "{reserved}");
         }
         assert!(validate_spec("n'importe quoi").is_err());

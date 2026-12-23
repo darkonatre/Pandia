@@ -19712,8 +19712,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "fenetre.premier_plan" => focus_window(&app),
                     // Aide
                     "aide.aide" => app.set_notice(video_notice(
-                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · playlist : Ctrl+clic sélection, Alt+Haut/Bas déplacer la sélection · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique et plein écran : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
-                        "Space play/pause · F full screen · Shift+Right/Left next/previous episode · playlist: Ctrl+click select, Alt+Up/Down move selection · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · F10 menus (music and full screen: top edge of the window) · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
+                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · playlist : Ctrl+clic sélection, Alt+Haut/Bas déplacer la sélection · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · Ctrl+D favori · F10 menus (musique et plein écran : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
+                        "Space play/pause · F full screen · Shift+Right/Left next/previous episode · playlist: Ctrl+click select, Alt+Up/Down move selection · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · Ctrl+D favorite · F10 menus (music and full screen: top edge of the window) · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
                         app.get_lang_en()).into()),
                     "aide.diagnostic" => {
                         // Diagnostic support complet, sans chemin
@@ -21570,6 +21570,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let menu_hover_timer_key = menu_hover_timer.clone();
         let menu_nav_action = menu_nav.clone();
         let dispatch_menu_key = dispatch_menu.clone();
+        let dispatch_menu_action = dispatch_menu.clone();
         let dispatch_row_key = dispatch_row.clone();
         let dispatch_title_key = dispatch_title.clone();
         let music_key = music_mode.clone();
@@ -21593,7 +21594,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_sidebar_selection_key =
             history_sidebar_selection.clone();
         let open_path_home = open_path.clone();
-        app.on_key_event(move |key, ctrl, shift, alt, meta| {
+        app.on_key_event(move |key, ctrl, shift, alt, meta, repeat| {
             let Some(app) = weak_key.upgrade() else { return false };
             if meta {
                 return false;
@@ -22045,7 +22046,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             // Résolution pure (shortcuts.rs) ; l'action part
             // dans le même dispatch que les menus.
-            let event = KeyEvent { key: &key, ctrl, shift, alt, meta };
+            // Ctrl+D maintenu : répétitions consommées
+            // sans rebascule (resolve les refuse aussi).
+            if repeat && ctrl && !shift && !alt
+                && key.eq_ignore_ascii_case("d") {
+                return true;
+            }
+            let event = KeyEvent { key: &key, ctrl, shift, alt, meta, repeat };
             match pandia_neuf::shortcuts::resolve(&event, &shortcuts_key.get()) {
                 Some(action) => {
                     app.invoke_key_action(action.into());
@@ -22056,7 +22063,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
         app.on_key_action(move |name| {
             let Some(app) = weak.upgrade() else { return };
-            if !app.get_has_media() && !matches!(name.as_str(), "fullscreen"|"open"|"open-new-window"|"paste"|"settings"|"history"|"playlist"|"escape"|"quit"|"close"|"help"|"logs"|"minimize"|"video-filters"|"audio-filters"|"inspector") {
+            if !app.get_has_media() && !matches!(name.as_str(), "fullscreen"|"open"|"open-new-window"|"paste"|"settings"|"history"|"playlist"|"escape"|"quit"|"close"|"help"|"logs"|"minimize"|"video-filters"|"audio-filters"|"inspector"|"favorite-current") {
                 return;
             }
             match name.as_str() {
@@ -22091,10 +22098,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "inspector" => toggle_inspector_window(),
                 "logs" => open_log_window(),
                 "help" => app.set_notice(video_notice(
-                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · F10 menus (musique et plein écran : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
-                    "Space play/pause · F full screen · O current time · Shift+Right/Left next/previous episode · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · F10 menus (music and full screen: top edge of the window) · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
+                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · Ctrl+D favori · F10 menus (musique et plein écran : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
+                    "Space play/pause · F full screen · O current time · Shift+Right/Left next/previous episode · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · Ctrl+D favorite · F10 menus (music and full screen: top edge of the window) · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
                     app.get_lang_en()).into()),
                 "show-time" => show_time_notice(&app, &state),
+                // Ctrl+D : même dispatch que le menu
+                // Lecture et le clic droit, notice comprise
+                // même sans média.
+                "favorite-current" => {
+                    dispatch_menu_action("lecture.favori".into());
+                }
                 // Clic sur l'étiquette de durée : bascule
                 // totale/restant dans la préférence unique
                 // (persistée, même réglage que Réglages >

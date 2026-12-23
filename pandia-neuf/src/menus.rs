@@ -1463,6 +1463,7 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
                     "Ajouter aux favoris"
                 },
             )
+            .shortcut("Ctrl+D")
             .enabled(media && ctx.current_favorite.is_some())
             .checked(ctx.current_favorite == Some(true)),
             MenuItem::new(
@@ -3405,6 +3406,7 @@ mod tests {
         assert_eq!(fav.label, "Ajouter aux favoris");
         assert!(fav.enabled);
         assert_eq!(fav.checked, Some(false));
+        assert_eq!(fav.shortcut.as_deref(), Some("Ctrl+D"));
         ctx.current_favorite = Some(true);
         ctx.lang_en = true;
         let menus = build_menus(&ctx);

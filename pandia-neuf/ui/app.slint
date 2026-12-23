@@ -5679,7 +5679,7 @@ export component App inherits Window {
     callback key-action(string);
     // Touche normalisée + modificateurs -> action résolue
     // côté Rust (shortcuts.rs) ; true = touche consommée.
-    callback key-event(string, bool, bool, bool, bool) -> bool;
+    callback key-event(string, bool, bool, bool, bool, bool) -> bool;
     callback open-recent(int);
     // Retirer le récent i de l'accueil (action au survol
     // et Suppr clavier) : entrée d'historique seulement,
@@ -6116,7 +6116,7 @@ export component App inherits Window {
                 : event.text;
             if (root.key-event(name, event.modifiers.control,
                     event.modifiers.shift, event.modifiers.alt,
-                    event.modifiers.meta)) { return accept; }
+                    event.modifiers.meta, event.repeat)) { return accept; }
             return reject;
         }
     }

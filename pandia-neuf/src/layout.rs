@@ -1,9 +1,11 @@
 //! Proportions IINA -> Windows.
 //! 1 pt macOS = 1 px logique Slint ; le DPI Windows (S) est
 //! appliqué par Slint, jamais remultiplié ici (pas de double
-//! scaling). Le facteur `k` ne corrige que la proportion du
-//! viewport : référence Mac 1512, borné [1.00, 1.38].
-//! Chez Redouane (1920) : k = 1.27, barre 460 -> 584 (~30,4 %).
+//! scaling). Hors musique, l'échelle est unique : `k = 1`
+//! à toute largeur, donc OSC, chrome, sidebars, accueil,
+//! panneaux et menus partagent la même densité. Le mode
+//! musique garde son échelle propre, calculée depuis le
+//! carré réel dans `main.rs`, et n'utilise pas ce facteur.
 
 pub const OSC_TARGET_W: f32 = 460.0;
 pub const OSC_H: f32 = 67.0;
@@ -20,7 +22,6 @@ pub const HISTORY_H: f32 = 600.0;
 pub const SETTINGS_W: f32 = 600.0;
 pub const SETTINGS_H: f32 = 480.0;
 pub const MINI_W: f32 = 300.0;
-const REF_W: f32 = 1512.0;
 
 /// Piste de progression d'un récent de l'accueil : bornée
 /// à 320 pour ne plus s'étaler sur toute la colonne
@@ -780,15 +781,22 @@ pub fn top_chrome_reveal_update(revealed: bool, mouse_y: f32, k: f32) -> bool {
     music_chrome_reveal_update(revealed, mouse_y, k)
 }
 
-pub fn proportion_k(window_w: f32) -> f32 {
-    if !window_w.is_finite() || window_w <= 0.0 {
-        return 1.0;
-    }
-    (window_w / REF_W).clamp(1.0, 1.38)
+/// Échelle unique hors musique. L'ancien facteur viewport
+/// (1,27 à 1920) gonflait OSC, chrome et sidebars pendant
+/// que l'accueil, les panneaux et les menus déroulants
+/// restaient en pixels fixes : deux densités dans la même
+/// fenêtre, écart fondamental relevé à l'écran le
+/// 23 décembre 2026. L'API est conservée pour ne toucher
+/// aucune formule Slint ; le retour arrière éventuel est
+/// cette seule fonction. Le mode musique ne passe pas
+/// ici : son `k` vient du carré réel (voir `main.rs`).
+pub fn proportion_k(_window_w: f32) -> f32 {
+    1.0
 }
 
-/// Largeur OSC : cible IINA × k, resserrée seulement si la
-/// fenêtre l'exige (marge 16 px logiques de chaque côté).
+/// Largeur OSC : cible IINA à l'échelle unique, resserrée
+/// seulement si la fenêtre l'exige (marge 16 px logiques
+/// de chaque côté).
 pub fn osc_width(window_w: f32) -> f32 {
     let target = OSC_TARGET_W * proportion_k(window_w);
     target.min((window_w - 32.0).max(OSC_MIN_W.min(window_w.max(0.0))))
@@ -799,8 +807,9 @@ pub fn sidebar_width(requested: f32) -> f32 {
 }
 
 /// Facteur `k` assaini pour les conversions du glisser :
-/// même domaine que `proportion_k`, jamais de division par
-/// zéro ni de facteur aberrant venu de l'interface.
+/// hors musique il vaut 1 ; en musique il peut suivre le
+/// carré réel, borné ici pour ne jamais diviser par zéro
+/// ni accepter un facteur aberrant venu de l'interface.
 fn sidebar_k(k: f32) -> f32 {
     if k.is_finite() { k.clamp(1.0, 1.38) } else { 1.0 }
 }
@@ -1725,17 +1734,40 @@ pub fn clamp_window_position(
 mod tests {
     use super::*;
     #[test]
-    fn k_chez_redouane() {
-        assert!((proportion_k(1920.0) - 1.2698).abs() < 0.001);
-        assert!((osc_width(1920.0) - 584.1).abs() < 1.0);
-        // ~30,4 % de la largeur, proportion IINA, pas 48 % rêve.
-        assert!((osc_width(1920.0) / 1920.0 - 0.304).abs() < 0.005);
+    fn echelle_unique_chez_redouane() {
+        // 1920 : plus de gonflement viewport. OSC à sa
+        // taille IINA de base, alignée sur l'accueil, les
+        // panneaux et les menus déjà en pixels fixes.
+        assert_eq!(proportion_k(1920.0), 1.0);
+        assert_eq!(osc_width(1920.0), OSC_TARGET_W);
+        assert!((osc_width(1920.0) / 1920.0 - 0.2396).abs() < 0.001);
+        assert_eq!(sidebar_display_width(360.0, proportion_k(1920.0), 1920.0), 360.0);
     }
     #[test]
-    fn k_bornes() {
-        assert_eq!(proportion_k(800.0), 1.0);
-        assert_eq!(proportion_k(5120.0), 1.38);
-        assert_eq!(proportion_k(f32::NAN), 1.0);
+    fn echelle_unique_toutes_largeurs() {
+        for w in [300.0, 800.0, 1512.0, 1920.0, 2560.0, 5120.0, 0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(proportion_k(w), 1.0, "largeur {w}");
+        }
+    }
+    #[test]
+    fn echelle_unique_bornes_osc_et_marges() {
+        // OSC fixe 460 dès que la fenêtre le permet, jamais
+        // regonflée en 2560/3840, resserrée seulement par
+        // la fenêtre elle-même en petite largeur.
+        for (w, osc) in [
+            (320.0, 288.0), (800.0, 460.0), (1024.0, 460.0),
+            (1280.0, 460.0), (1920.0, 460.0), (2560.0, 460.0),
+            (3840.0, 460.0),
+        ] {
+            assert_eq!(osc_width(w), osc, "fenêtre {w}");
+        }
+        // Marge libmpv à l'échelle unique : sidebar 360
+        // exacte sur 1920, pas l'ancienne 457,2.
+        let slot = Some(SidebarSlot { left: false, setting: 360.0 });
+        let (l, r) = edge_to_edge_margins(
+            false, false, None, slot, proportion_k(1920.0), 1920.0);
+        assert_eq!(l, 0.0);
+        assert!((r - 360.0 / 1920.0).abs() < 0.0001, "droite {r}");
     }
     #[test]
     fn osc_petite_fenetre() {
@@ -1746,14 +1778,14 @@ mod tests {
     fn dpi_simulation_sans_double_scaling() {
         // Fenêtre logique 1920 à tout DPI : k inchangé, seule
         // la taille physique suit S.
-        for (scale, phys) in [(1.0, 584.1), (1.25, 730.2), (1.5, 876.2), (2.0, 1168.3)] {
+        for (scale, phys) in [(1.0, 460.0), (1.25, 575.0), (1.5, 690.0), (2.0, 920.0)] {
             let (logical, physical) = osc_physical(1920.0, scale);
-            assert!((logical - 584.1).abs() < 1.0, "logique {logical}");
+            assert!((logical - 460.0).abs() < 0.1, "logique {logical}");
             assert!((physical - phys).abs() < 1.5, "physique {physical} vs {phys}");
         }
         // Écran 1920 physique à 150 % : fenêtre logique 1280,
-        // k=1, barre logique 460, physique 690 (jamais 460*k*S
-        // avec k calculé sur le physique).
+        // échelle unique, barre logique 460, physique 690
+        // (jamais de facteur viewport remultiplié par le DPI).
         let (logical, physical) = osc_physical(1280.0, 1.5);
         assert!((logical - 460.0).abs() < 0.1);
         assert!((physical - 690.0).abs() < 0.1);
@@ -2637,8 +2669,8 @@ mod tests {
     #[test]
     fn ajuster_fenetre_sidebar_contenue_point_fixe() {
         // Panneau ouvert bord-à-bord coupé : totale = vidéo
-        // native + sidebar affichée À LA TAILLE FINALE (k
-        // recalculé), donc zone vidéo contenue = native.
+        // native + sidebar affichée à l'échelle unique,
+        // donc zone vidéo contenue = native.
         let (w, h) = fit_window_size(
             1280.0, 720.0, 320.0, 200.0, 1900.0, 1015.0, &[360.0],
         )
@@ -2647,7 +2679,7 @@ mod tests {
         let sidebar = sidebar_display_width(360.0, proportion_k(w), w);
         assert!((w - sidebar - 1280.0).abs() < 1.0,
             "totale {w}, sidebar {sidebar}, zone {}", w - sidebar);
-        assert!(w > 1280.0 + 360.0, "k final pris en compte : {w}");
+        assert_eq!(w, 1280.0 + 360.0, "échelle unique : {w}");
         // Borné écran avec sidebar : totale dans l'écran,
         // zone = totale - sidebar finale, ratio du film.
         let (w, h) = fit_window_size(

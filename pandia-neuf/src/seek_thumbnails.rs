@@ -995,7 +995,10 @@ mod tests {
         assert_eq!(s.width_pt, WIDTH_MAX_PT);
         let s = ThumbnailSettings::sanitized(true, false, true, f64::NAN);
         assert_eq!(s.width_pt, WIDTH_DEFAULT_PT);
-        // Fenêtre de Redouane : k = 1,27, largeur 200 pt.
+        // Échelle unique hors musique : k = 1, largeur
+        // 200 pt rendue à 200 px, sans l'ancien gonflement
+        // viewport. Un k explicite (musique) reste suivi.
+        assert_eq!(ThumbnailSettings::default().render_width_px(1.0), 200);
         assert_eq!(ThumbnailSettings::default().render_width_px(1.27), 254);
         assert_eq!(ThumbnailSettings::default().render_width_px(f32::NAN), 200);
         assert!(ThumbnailSettings::default().enabled);

@@ -2704,6 +2704,12 @@ mod tests {
             "out property <length> recent-viewport-h:\n        recent-flick.height;",
             "recent-card-w",
             "height: root.home-large ? root.recent-card-h : 32px;",
+            // Vraies images locales accueil, monogramme
+            // seulement sans image (home_thumbnails.rs).
+            "source: root.resume-image;",
+            "source: row.image;",
+            "if !row.has-image: Text",
+            "image-fit: cover;",
         ] {
             assert!(ui.contains(requis),
                     "page visible réelle absente : {requis}");
@@ -2716,6 +2722,8 @@ mod tests {
             "pandia_neuf::layout::panel_density(app.get_compact_interface())",
             "app.get_recent_viewport_h()",
             "pandia_neuf::history::HOME_RECENT_ROW_H",
+            "poll_home_thumbnails(&app, &history, &prefs);",
+            "enqueue_home_thumbs(home_jobs);",
         ] {
             assert!(main.contains(requis),
                     "branchement page visible absent : {requis}");

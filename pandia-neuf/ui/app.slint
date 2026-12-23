@@ -130,6 +130,11 @@ export struct HomeRecent {
     // mini-barre sous le titre, jamais inventée.
     progress: float,
     monogram: string,
+    // Vraie image locale extraite du film
+    // (home_thumbnails.rs) ; has-image faux =
+    // monogramme monochrome honnête.
+    image: image,
+    has-image: bool,
 }
 
 // Une ligne de la fenêtre Inspecteur séparée
@@ -4725,6 +4730,8 @@ export component App inherits Window {
     in-out property <string> resume-detail: "";
     in-out property <float> resume-progress: -1;
     in-out property <string> resume-monogram: "";
+    in-out property <image> resume-image;
+    in-out property <bool> resume-has-image: false;
     out property <bool> home-large: root.width >= 1100px && root.height >= 700px;
     out property <int> recent-columns: root.home-large ? 4 : 1;
     property <length> home-col-w: max(0px, min(root.width - (root.home-large ? 96px : 64px), root.home-large ? 1180px : 760px));
@@ -4948,7 +4955,7 @@ export component App inherits Window {
     // Dix familles regroupées sous un seul bouton
     // (décision Redouane 23 déc. 2026) : hamburger 44,
     // titre enfin centré et lisible.
-    property <length> menus-end-w: 64px * root.k;
+    property <length> menus-end-w: 112px * root.k;
     property <bool> title-in-bar: root.title-wanted
         && !root.music-mode && !root.mini-mode
         && root.width - root.menus-end-w
@@ -6290,7 +6297,26 @@ export component App inherits Window {
                 border-width: root.home-large ? 1px : 0px;
                 border-color: root.recent-selected == 0 ? Palette.accent : Palette.veil-18;
                 clip: true;
-                if root.home-large: Rectangle {
+                if root.home-large && root.resume-has-image: Image {
+                    accessible-role: none;
+                    source: root.resume-image;
+                    width: parent.width; height: parent.height;
+                    image-fit: cover;
+                }
+                if root.home-large && root.resume-has-image: Rectangle {
+                    accessible-role: none;
+                    width: parent.width * 0.62; height: parent.height;
+                    background: Palette.surface;
+                    opacity: 0.88;
+                }
+                if root.home-large && root.resume-has-image: Image {
+                    accessible-role: none;
+                    source: @image-url("assets/panda_transparent.png");
+                    x: parent.width - 110px; y: parent.height - 110px;
+                    width: 96px; height: 96px;
+                    image-fit: contain; opacity: 0.95;
+                }
+                if root.home-large && !root.resume-has-image: Rectangle {
                     accessible-role: none;
                     x: parent.width * 0.55; width: parent.width * 0.45; height: parent.height;
                     background: Palette.veil-08;
@@ -6368,7 +6394,13 @@ export component App inherits Window {
                             accessible-role: none;
                             x: 0px; y: 0px; width: parent.width; height: 112px;
                             background: Palette.veil-08;
-                            Text { accessible-role: none; text: row.monogram; font-size: 44px; font-weight: 700; color: Palette.veil-25; horizontal-alignment: center; vertical-alignment: center; }
+                            if row.has-image: Image {
+                                accessible-role: none;
+                                source: row.image;
+                                width: parent.width; height: parent.height;
+                                image-fit: cover;
+                            }
+                            if !row.has-image: Text { accessible-role: none; text: row.monogram; font-size: 44px; font-weight: 700; color: Palette.veil-25; horizontal-alignment: center; vertical-alignment: center; }
                             DrawnGlyph { kind: row.kind == 1 ? 11 : row.kind == 2 ? 12 : 13; x: 12px; y: 12px; width: 22px; height: 22px; glyph-size: 18px; glyph-color: Palette.accent; }
                             if row.progress >= 0: Rectangle {
                                 x: 0px; y: parent.height - 4px; width: parent.width; height: 4px; background: Palette.veil-25;
@@ -8443,7 +8475,7 @@ export component App inherits Window {
         Rectangle {
             x: 12px * root.k;
             y: (parent.height - 32px * root.k) / 2;
-            width: 44px * root.k; height: 32px * root.k;
+            width: 92px * root.k; height: 32px * root.k;
             border-radius: 8px * root.k;
             background: root.menu-open && root.menu-family-index == 0
                 ? Palette.accent-fill
@@ -8451,11 +8483,26 @@ export component App inherits Window {
             animate background { duration: root.hover-dur; easing: ease-out; }
             for line-y in [10px, 15px, 20px]: Rectangle {
                 accessible-role: none;
-                x: 13px * root.k; y: line-y * root.k;
+                x: 12px * root.k; y: line-y * root.k;
                 width: 18px * root.k; height: 2px * root.k;
                 border-radius: 1px * root.k;
                 background: root.menu-open && root.menu-family-index == 0
                     ? Palette.on-accent : Palette.text;
+            }
+            // Libellé visible « Menu » : le hamburger
+            // seul ne disait pas ce qu'il ouvre
+            // (audit conseil 23 déc. 2026).
+            Text {
+                accessible-role: none;
+                x: 38px * root.k;
+                width: 46px * root.k;
+                height: parent.height;
+                text: "Menu";
+                font-size: 13px * root.k;
+                font-weight: 600;
+                color: root.menu-open && root.menu-family-index == 0
+                    ? Palette.on-accent : Palette.text;
+                vertical-alignment: center;
             }
             menu-btn-touch := TouchArea {
                 accessible-role: button;

@@ -2327,6 +2327,12 @@ mod tests {
             .replace("\r\n", "\n");
         assert!(ui.contains("menu-btn-touch := TouchArea"));
         assert!(ui.contains("root.menu-family(\"Menu\")"));
+        // Libellé visible « Menu » à côté du hamburger
+        // (audit 23 déc. 2026) et réserve de barre
+        // alignée sur le bouton élargi.
+        assert!(ui.contains("text: \"Menu\";"));
+        assert!(ui.contains("width: 92px * root.k; height: 32px * root.k;"));
+        assert!(ui.contains("property <length> menus-end-w: 112px * root.k;"));
         assert!(ui.contains("root.title-in-bar"));
     }
 

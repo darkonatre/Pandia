@@ -18,6 +18,7 @@ pub mod equalizer;
 pub mod events;
 pub mod fullscreen_status;
 pub mod history;
+pub mod home_thumbnails;
 pub mod inspector;
 pub mod install;
 pub mod jump_list;

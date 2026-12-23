@@ -558,6 +558,160 @@ impl ThumbWorker {
     }
 }
 
+/// Travail d'image d'accueil (`home_thumbnails.rs`) :
+/// identité du fichier (chemin+taille+date) portée
+/// jusqu'à la réponse, pour ne jamais poser l'image
+/// d'un film remplacé sur le nouveau titre.
+#[derive(Clone, Debug)]
+pub struct HomeThumbJob {
+    pub identity: String,
+    pub key: ThumbKey,
+    pub seconds: f64,
+    pub duration_s: f64,
+}
+
+#[derive(Debug)]
+pub enum HomeThumbResponse {
+    Ready { identity: String, image: ThumbImage },
+    Failed { identity: String },
+}
+
+/// Thread batch des images d'accueil : séquentiel,
+/// basse priorité (pause entre deux films), annulable
+/// en bloc quand un média démarre ou que l'accueil se
+/// ferme. Son propre second moteur muet, jamais celui
+/// du survol de timeline : un batch d'accueil ne doit
+/// pas retarder une miniature de seek, ni l'inverse.
+pub struct HomeThumbWorker {
+    tx: Sender<(HomeThumbJob, u64)>,
+    latest: Arc<AtomicU64>,
+}
+
+impl HomeThumbWorker {
+    pub fn spawn() -> Option<(Self, Receiver<HomeThumbResponse>)> {
+        let (tx, rx) = std::sync::mpsc::channel::<(HomeThumbJob, u64)>();
+        let (resp_tx, resp_rx) =
+            std::sync::mpsc::channel::<HomeThumbResponse>();
+        let latest = Arc::new(AtomicU64::new(1));
+        let latest_worker = latest.clone();
+        std::thread::Builder::new()
+            .name("pandia-accueil-images".into())
+            .spawn(move || home_worker_loop(rx, resp_tx, latest_worker))
+            .ok()?;
+        Some((Self { tx, latest }, resp_rx))
+    }
+
+    /// Enfile un travail dans le batch courant.
+    /// `false` si le thread est mort (l'interface garde
+    /// les monogrammes et n'insiste pas).
+    pub fn request(&mut self, job: HomeThumbJob) -> bool {
+        let generation = self.latest.load(Ordering::Acquire);
+        self.tx.send((job, generation)).is_ok()
+    }
+
+    /// Annule tout le batch en file et le travail en
+    /// cours (média démarré, accueil fermé, réglage
+    /// coupé) sans tuer le thread : les travaux
+    /// suivants partent sur une nouvelle génération.
+    pub fn cancel(&mut self) {
+        self.latest.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+fn home_worker_loop(
+    rx: Receiver<(HomeThumbJob, u64)>,
+    resp_tx: Sender<HomeThumbResponse>,
+    latest: Arc<AtomicU64>,
+) {
+    let mut engine: Option<crate::mpv::Mpv> = None;
+    let mut loaded_source = String::new();
+    let mut last_rendered: Option<(String, f64)> = None;
+    let mut applied_transform = String::new();
+    while let Ok((job, generation)) = rx.recv() {
+        if generation != latest.load(Ordering::Acquire) {
+            continue;
+        }
+        let request = ThumbRequest {
+            key: job.key,
+            seconds: job.seconds,
+            duration_s: job.duration_s,
+            generation,
+            prefetch: false,
+        };
+        let outcome = generate(
+            &mut engine,
+            &mut loaded_source,
+            &mut last_rendered,
+            &mut applied_transform,
+            &request,
+            &latest,
+        );
+        // Fondu au noir ou générique à l'instant visé :
+        // un seul second essai 10 s plus loin, jamais
+        // une carte noire si l'image suivante est
+        // lisible (audit conseil 23 déc. 2026).
+        let outcome = match outcome {
+            GenerateOutcome::Ready(image)
+                if crate::home_thumbnails::is_near_black(&image.rgba)
+                    && request.duration_s > request.seconds + 15.0 =>
+            {
+                let retry = ThumbRequest {
+                    key: ThumbKey {
+                        bucket: request.key.bucket + 10,
+                        ..request.key.clone()
+                    },
+                    seconds: request.seconds + 10.0,
+                    ..request.clone()
+                };
+                match generate(
+                    &mut engine,
+                    &mut loaded_source,
+                    &mut last_rendered,
+                    &mut applied_transform,
+                    &retry,
+                    &latest,
+                ) {
+                    GenerateOutcome::Ready(brighter)
+                        if !crate::home_thumbnails::is_near_black(
+                            &brighter.rgba) =>
+                    {
+                        GenerateOutcome::Ready(brighter)
+                    }
+                    _ => GenerateOutcome::Ready(image),
+                }
+            }
+            other => other,
+        };
+        match outcome {
+            GenerateOutcome::Ready(image) => {
+                let _ = resp_tx.send(HomeThumbResponse::Ready {
+                    identity: job.identity,
+                    image,
+                });
+            }
+            GenerateOutcome::Failed => {
+                let _ = resp_tx.send(HomeThumbResponse::Failed {
+                    identity: job.identity,
+                });
+            }
+            GenerateOutcome::Superseded => {}
+            GenerateOutcome::EngineDead => {
+                let _ = resp_tx.send(HomeThumbResponse::Failed {
+                    identity: job.identity,
+                });
+                break;
+            }
+        }
+        // Basse priorité : l'accueil attend, la lecture
+        // et le survol de timeline passent d'abord.
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    if let Some(mut mpv) = engine {
+        mpv.teardown_render_sw();
+        mpv.shutdown();
+    }
+}
+
 /// Options du second moteur : muet, sans fenêtre, sans
 /// sous-titres ni OSD, cache borné, décodage matériel
 /// comme le principal (repli logiciel automatique de

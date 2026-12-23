@@ -483,12 +483,268 @@ thread_local! {
         const { RefCell::new(pandia_neuf::history::HomeSelection::new_const()) };
 }
 
+/// État interface des vraies images d'accueil
+/// (home_thumbnails.rs) : cache mémoire borné par
+/// identité de fichier, échecs et travaux en cours
+/// bornés, thread batch paresseux. Thread interface
+/// seulement, comme la sélection accueil.
+struct HomeThumbUi {
+    worker: Option<pandia_neuf::seek_thumbnails::HomeThumbWorker>,
+    rx: Option<std::sync::mpsc::Receiver<
+        pandia_neuf::seek_thumbnails::HomeThumbResponse>>,
+    cache: std::collections::VecDeque<(String, slint::Image, usize)>,
+    cache_bytes: usize,
+    failed: std::collections::VecDeque<String>,
+    pending: Vec<String>,
+    enabled: bool,
+    spawn_failed: bool,
+    last_check: Option<std::time::Instant>,
+}
+
+impl HomeThumbUi {
+    const fn new() -> Self {
+        Self {
+            worker: None,
+            rx: None,
+            cache: std::collections::VecDeque::new(),
+            cache_bytes: 0,
+            failed: std::collections::VecDeque::new(),
+            pending: Vec::new(),
+            enabled: true,
+            spawn_failed: false,
+            last_check: None,
+        }
+    }
+    fn cached(&self, identity: &str) -> Option<slint::Image> {
+        self.cache.iter()
+            .find(|(id, _, _)| id == identity)
+            .map(|(_, image, _)| image.clone())
+    }
+}
+
+thread_local! {
+    static HOME_THUMBS: RefCell<HomeThumbUi> =
+        const { RefCell::new(HomeThumbUi::new()) };
+}
+
+/// Identité d'image d'un récent : métadonnées réelles
+/// du fichier, `None` si absent ou illisible (le
+/// monogramme reste, aucun travail enfilé).
+fn home_thumb_identity(path: &str) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mtime = meta.modified().ok()?
+        .duration_since(std::time::UNIX_EPOCH).ok()?
+        .as_nanos();
+    Some(pandia_neuf::home_thumbnails::identity(
+        path, meta.len(), mtime))
+}
+
+/// Enfile les images manquantes du batch accueil :
+/// déjà en cache, déjà échouées ou déjà en cours =
+/// aucun doublon de travail.
+fn enqueue_home_thumbs(
+    jobs: Vec<pandia_neuf::seek_thumbnails::HomeThumbJob>,
+) {
+    if jobs.is_empty() {
+        return;
+    }
+    HOME_THUMBS.with(|cell| {
+        let Ok(mut ui) = cell.try_borrow_mut() else { return };
+        if !ui.enabled || ui.spawn_failed {
+            return;
+        }
+        if ui.worker.is_none() {
+            match pandia_neuf::seek_thumbnails::HomeThumbWorker::spawn() {
+                Some((worker, rx)) => {
+                    ui.worker = Some(worker);
+                    ui.rx = Some(rx);
+                }
+                None => {
+                    ui.spawn_failed = true;
+                    return;
+                }
+            }
+        }
+        for job in jobs {
+            if ui.cached(&job.identity).is_some()
+                || ui.failed.iter().any(|id| id == &job.identity)
+                || ui.pending.iter().any(|id| id == &job.identity)
+            {
+                continue;
+            }
+            let identity = job.identity.clone();
+            let sent = ui.worker.as_mut()
+                .is_some_and(|worker| worker.request(job));
+            if sent {
+                ui.pending.push(identity);
+            } else {
+                ui.spawn_failed = true;
+                ui.worker = None;
+                ui.rx = None;
+                ui.pending.clear();
+                break;
+            }
+        }
+    });
+}
+
+/// Draine les réponses du batch accueil (minuterie
+/// 16 ms partagée avec les miniatures de seek) et
+/// relance un batch quand la grande fenêtre montre
+/// des cartes sans image. Média en lecture : batch
+/// annulé, la lecture passe d'abord.
+fn poll_home_thumbnails(
+    app: &App,
+    history: &Rc<RefCell<History>>,
+    prefs: &Rc<RefCell<Preferences>>,
+) {
+    use pandia_neuf::home_thumbnails as home;
+    use pandia_neuf::seek_thumbnails::HomeThumbResponse;
+    let enabled = thumbnail_settings(&prefs.borrow()).enabled;
+    let mut changed = false;
+    HOME_THUMBS.with(|cell| {
+        let Ok(mut ui) = cell.try_borrow_mut() else { return };
+        if ui.enabled != enabled {
+            ui.enabled = enabled;
+            if !enabled {
+                if let Some(worker) = ui.worker.as_mut() {
+                    worker.cancel();
+                }
+                ui.pending.clear();
+                ui.cache.clear();
+                ui.cache_bytes = 0;
+                ui.failed.clear();
+                changed = true;
+            }
+        }
+        // Retour sur l'accueil après une lecture :
+        // les échecs d'images sont réarmés (disque en
+        // veille réveillé entre-temps), un nouvel
+        // essai par cycle de lecture, jamais en boucle
+        // sur l'accueil même.
+        if app.get_has_media() && !ui.failed.is_empty() {
+            ui.failed.clear();
+        }
+        if app.get_has_media() && !ui.pending.is_empty() {
+            if let Some(worker) = ui.worker.as_mut() {
+                worker.cancel();
+            }
+            ui.pending.clear();
+        }
+        let responses: Vec<HomeThumbResponse> = match ui.rx.as_ref() {
+            Some(rx) => {
+                let mut out = Vec::new();
+                while let Ok(response) = rx.try_recv() {
+                    out.push(response);
+                    if out.len() >= 4 {
+                        break;
+                    }
+                }
+                out
+            }
+            None => Vec::new(),
+        };
+        for response in responses {
+            match response {
+                HomeThumbResponse::Ready { identity, image } => {
+                    ui.pending.retain(|id| id != &identity);
+                    if ui.cached(&identity).is_none() {
+                        let bytes = image.rgba.len();
+                        let mut buffer =
+                            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(
+                                image.width, image.height);
+                        buffer.make_mut_bytes()
+                            .copy_from_slice(&image.rgba);
+                        ui.cache.push_back((
+                            identity,
+                            slint::Image::from_rgba8(buffer),
+                            bytes,
+                        ));
+                        ui.cache_bytes += bytes;
+                        while ui.cache.len() > home::CACHE_MAX_ENTRIES
+                            || ui.cache_bytes > home::CACHE_MAX_BYTES
+                        {
+                            match ui.cache.pop_front() {
+                                Some((_, _, old)) => {
+                                    ui.cache_bytes =
+                                        ui.cache_bytes.saturating_sub(old);
+                                }
+                                None => break,
+                            }
+                        }
+                        changed = true;
+                    }
+                }
+                HomeThumbResponse::Failed { identity } => {
+                    ui.pending.retain(|id| id != &identity);
+                    if !ui.failed.iter().any(|id| id == &identity) {
+                        ui.failed.push_back(identity);
+                        while ui.failed.len() > home::FAILED_MAX {
+                            ui.failed.pop_front();
+                        }
+                    }
+                }
+            }
+        }
+    });
+    if changed && !app.get_has_media() {
+        refresh_recents(app, history);
+        return;
+    }
+    // Grande fenêtre sans média : cartes visibles sans
+    // image ni échec ni travail en cours = nouveau
+    // batch (contrôle throttlé, métadonnées bornées
+    // aux premières cartes).
+    if !enabled || app.get_has_media() || !app.get_home_large() {
+        return;
+    }
+    let due = HOME_THUMBS.with(|cell| {
+        let Ok(mut ui) = cell.try_borrow_mut() else { return false };
+        let now = std::time::Instant::now();
+        if ui.last_check.is_some_and(|at| {
+            now.duration_since(at) < std::time::Duration::from_millis(500)
+        }) {
+            return false;
+        }
+        ui.last_check = Some(now);
+        true
+    });
+    if !due {
+        return;
+    }
+    let missing = {
+        let history = history.borrow();
+        history.recents.iter().take(home::MAX_HOME_THUMBS).any(|r| {
+            let kind = pandia_neuf::history::HomeRecentKind::of(r).code();
+            if !home::eligible(kind, &r.path) {
+                return false;
+            }
+            let Some(identity) = home_thumb_identity(&r.path) else {
+                return false;
+            };
+            HOME_THUMBS.with(|cell| {
+                cell.try_borrow().is_ok_and(|ui| {
+                    ui.cached(&identity).is_none()
+                        && !ui.failed.iter().any(|id| id == &identity)
+                        && !ui.pending.iter().any(|id| id == &identity)
+                })
+            })
+        })
+    };
+    if missing {
+        refresh_recents(app, history);
+    }
+}
+
 fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
     // Instantané possédé, emprunt relâché AVANT les set_* :
     // aucun emprunt ne traverse un appel vers l'interface.
     let en = app.get_lang_en();
     let now = pandia_neuf::history::now_unix();
-    let (rows, resume, selected, resume_title, resume_detail, resume_progress, resume_monogram) = {
+    let (rows, resume, selected, resume_title, resume_detail, resume_progress, resume_monogram, home_jobs, resume_image) = {
         let history = history.borrow();
         let selected = HOME_SELECTION.with(|sel| {
             sel.try_borrow().ok().and_then(|sel| sel.index(&history.recents))
@@ -506,6 +762,58 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
             .collect();
         let details =
             pandia_neuf::history::home_recent_details(&history.recents, &titles, now, en);
+        // Vraies images locales des premières cartes :
+        // identité par fichier, image en cache si elle
+        // existe, travail batch sinon (enfilé après
+        // relâchement des emprunts, grande fenêtre et
+        // accueil seulement).
+        let identities: Vec<Option<String>> = history.recents.iter()
+            .take(pandia_neuf::home_thumbnails::MAX_HOME_THUMBS)
+            .map(|r| {
+                let kind =
+                    pandia_neuf::history::HomeRecentKind::of(r).code();
+                if pandia_neuf::home_thumbnails::eligible(kind, &r.path) {
+                    home_thumb_identity(&r.path)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let images: Vec<Option<slint::Image>> = identities.iter()
+            .map(|identity| {
+                identity.as_ref().and_then(|identity| {
+                    HOME_THUMBS.with(|cell| {
+                        cell.try_borrow().ok()
+                            .and_then(|ui| ui.cached(identity))
+                    })
+                })
+            })
+            .collect();
+        let jobs: Vec<pandia_neuf::seek_thumbnails::HomeThumbJob> =
+            history.recents.iter()
+                .take(pandia_neuf::home_thumbnails::MAX_HOME_THUMBS)
+                .enumerate()
+                .filter_map(|(i, r)| {
+                    let identity = identities.get(i)?.clone()?;
+                    if images.get(i).is_some_and(|image| image.is_some()) {
+                        return None;
+                    }
+                    Some(pandia_neuf::seek_thumbnails::HomeThumbJob {
+                        identity,
+                        key: pandia_neuf::seek_thumbnails::ThumbKey {
+                            source: r.path.clone(),
+                            bucket: pandia_neuf::home_thumbnails::capture_seconds(
+                                r.position_s, r.duration_s) as i64,
+                            width_px:
+                                pandia_neuf::home_thumbnails::RENDER_WIDTH_PX,
+                            transform: String::new(),
+                        },
+                        seconds: pandia_neuf::home_thumbnails::capture_seconds(
+                            r.position_s, r.duration_s),
+                        duration_s: r.duration_s,
+                    })
+                })
+                .collect();
         let rows: Vec<HomeRecent> = history
             .recents
             .iter()
@@ -521,6 +829,10 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
                     -1.0
                 },
                 monogram: pandia_neuf::launch::logo_initials(&titles[i]).into(),
+                image: images.get(i).cloned().flatten()
+                    .unwrap_or_default(),
+                has_image: images.get(i)
+                    .is_some_and(|image| image.is_some()),
             })
             .collect();
         let resume_title = history.recents.first()
@@ -545,7 +857,7 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
                 }
             }))
             .unwrap_or_default();
-        (rows, resume, selected, resume_title, resume_detail, resume_progress, resume_monogram)
+        (rows, resume, selected, resume_title, resume_detail, resume_progress, resume_monogram, jobs, images.into_iter().next().flatten())
     };
     app.set_recent_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
     app.set_recent_selected(selected.map(|i| i as i32).unwrap_or(-1));
@@ -554,6 +866,13 @@ fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
     app.set_resume_detail(resume_detail.into());
     app.set_resume_progress(resume_progress);
     app.set_resume_monogram(resume_monogram.into());
+    app.set_resume_has_image(resume_image.is_some());
+    if let Some(image) = resume_image {
+        app.set_resume_image(image);
+    }
+    if app.get_home_large() && !app.get_has_media() {
+        enqueue_home_thumbs(home_jobs);
+    }
 }
 
 /// Retire une entrée d'historique par indice réel :
@@ -9100,6 +9419,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         let ui = seek_thumb_ui.clone();
         let prefs = prefs.clone();
+        let history = history.clone();
         let timer = Rc::new(slint::Timer::default());
         timer.start(
             slint::TimerMode::Repeated,
@@ -9107,6 +9427,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             move || {
                 if let Some(app) = weak.upgrade() {
                     poll_seek_thumbnails(&app, &ui, &prefs);
+                    poll_home_thumbnails(&app, &history, &prefs);
                 }
             },
         );

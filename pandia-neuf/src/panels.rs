@@ -1542,6 +1542,49 @@ pub fn playlist_is_favorite(
     favorites.iter().any(|fav| *fav == key)
 }
 
+/// Nombre de favoris réellement présents dans la
+/// playlist affichée : les favoris orphelins (liste
+/// retirée, fichier déplacé) ne gonflent pas le
+/// compteur, et une même entrée en double ne compte
+/// qu'une fois. C'est ce nombre que le bouton filtre
+/// annonce, jamais le plafond persisté.
+pub fn playlist_favorites_present_count(
+    items: &[PlaylistItem], favorites: &[String],
+) -> usize {
+    let favs: std::collections::HashSet<&str> =
+        favorites.iter().map(String::as_str).collect();
+    let mut seen = std::collections::HashSet::new();
+    items.iter().filter(|item| {
+        let key = playlist_favorite_key(&item.path);
+        favs.contains(key.as_str()) && seen.insert(key)
+    }).count()
+}
+
+/// Libellé Narrator du bouton filtre favoris, compte
+/// des favoris présents compris, singulier et pluriel
+/// FR/EN, zéro dit honnêtement.
+pub fn playlist_favorites_filter_label(
+    present: usize, only: bool, en: bool,
+) -> String {
+    let count = if en {
+        format!("{present} favorite{} in this playlist",
+            if present == 1 { "" } else { "s" })
+    } else {
+        format!("{present} favori{} dans cette playlist",
+            if present == 1 { "" } else { "s" })
+    };
+    match (only, en) {
+        (true, true) => format!(
+            "Favorites only: on, {count}. Activate to show the whole playlist"),
+        (true, false) => format!(
+            "Favoris seulement : actif, {count}. Activer pour montrer toute la playlist"),
+        (false, true) => format!(
+            "Show favorites only, {count}"),
+        (false, false) => format!(
+            "Montrer les favoris seulement, {count}"),
+    }
+}
+
 /// Bascule un favori : `Some(true)` ajouté,
 /// `Some(false)` retiré, `None` refusé au plafond
 /// (jamais d'éviction silencieuse d'un ancien favori).
@@ -5400,6 +5443,21 @@ mod tests {
         assert!(playlist_display_rows_filtered_favorites(
             &items, &[], None, "france", true, &favorites)
             .is_empty());
+        // Compteur présents : orphelin ignoré, doublon
+        // d'entrée compté une fois, libellés FR/EN.
+        let mut favs2 = favorites.clone();
+        favs2.push("fav:00000000000000000000000000000001".into());
+        assert_eq!(
+            playlist_favorites_present_count(
+                &[a.clone(), a.clone(), b.clone()], &favs2), 1);
+        assert_eq!(
+            playlist_favorites_present_count(&items, &[]), 0);
+        assert_eq!(
+            playlist_favorites_filter_label(1, false, false),
+            "Montrer les favoris seulement, 1 favori dans cette playlist");
+        assert_eq!(
+            playlist_favorites_filter_label(0, true, true),
+            "Favorites only: on, 0 favorites in this playlist. Activate to show the whole playlist");
         // Bascule retour et plafond sans éviction.
         assert_eq!(
             toggle_playlist_favorite(&mut favorites, &a),

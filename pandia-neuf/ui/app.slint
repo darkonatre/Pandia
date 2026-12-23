@@ -1021,6 +1021,10 @@ component SidebarPanel inherits Rectangle {
     in property <bool> playlist-grouped: false;
     // Filtre favoris seulement actif (pied playlist).
     in property <bool> playlist-favorites-only: false;
+    // Favoris présents dans la playlist (badge du
+    // bouton filtre, orphelins exclus côté Rust).
+    in property <int> playlist-favorites-count: 0;
+    in property <string> playlist-favorites-accessible: "";
     in property <bool> playlist-shuffled: false;
     in property <int> playlist-loop-mode: 0;
     in property <string> playlist-total: "";
@@ -3975,11 +3979,25 @@ component SidebarPanel inherits Rectangle {
                              glyph-size: root.compact ? 14px : 16px;
                              glyph-color: root.playlist-favorites-only ? Palette.on-accent : Palette.text;
                              width: parent.width; height: parent.height; }
+                // Badge compteur des favoris présents,
+                // monochrome, jamais un lien ni un bleu.
+                if root.playlist-favorites-count > 0: Rectangle {
+                    x: parent.width - self.width - 2px; y: 2px;
+                    width: max(16px, fav-count-text.preferred-width + 8px);
+                    height: 13px; border-radius: 6.5px;
+                    background: root.playlist-favorites-only
+                        ? Palette.on-accent : Palette.accent-fill;
+                    fav-count-text := Text {
+                        accessible-role: none;
+                        text: root.playlist-favorites-count;
+                        font-size: 9px; font-weight: 700;
+                        color: root.playlist-favorites-only
+                            ? Palette.accent-fill : Palette.on-accent;
+                        horizontal-alignment: center;
+                        vertical-alignment: center; } }
                 fav-only-touch := TouchArea {
                     accessible-role: button;
-                    accessible-label: root.playlist-favorites-only
-                        ? (root.lang-en ? "Favorites only: on. Activate to show the whole playlist" : "Favoris seulement : actif. Activer pour montrer toute la playlist")
-                        : (root.lang-en ? "Show favorites only" : "Montrer les favoris seulement");
+                    accessible-label: root.playlist-favorites-accessible;
                     accessible-checkable: true;
                     accessible-checked: root.playlist-favorites-only;
                     accessible-enabled: root.open && root.playlist-mode;
@@ -4699,6 +4717,8 @@ export component App inherits Window {
     in-out property <bool> playlist-mode: false;
     in-out property <bool> playlist-grouped: false;
     in-out property <bool> playlist-favorites-only: false;
+    in-out property <int> playlist-favorites-count: 0;
+    in-out property <string> playlist-favorites-accessible: "";
     in-out property <bool> playlist-shuffled: false;
     // Barre du bas playlist façon IINA : boucle exclusive
     // 0 éteinte / 1 fichier / 2 liste (mode unique partagé
@@ -7986,6 +8006,8 @@ export component App inherits Window {
         playlist-mode: root.playlist-open && root.playlist-tab == 0;
         playlist-grouped: root.playlist-grouped;
         playlist-favorites-only: root.playlist-favorites-only;
+        playlist-favorites-count: root.playlist-favorites-count;
+        playlist-favorites-accessible: root.playlist-favorites-accessible;
         playlist-shuffled: root.playlist-shuffled;
         playlist-loop-mode: root.playlist-loop-mode;
         playlist-total: root.playlist-total;

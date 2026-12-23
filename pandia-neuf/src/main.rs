@@ -13673,6 +13673,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .collect::<Vec<_>>())));
                 app.set_playlist_favorites_only(
                     playlist_favorites_only.get());
+                let fav_present =
+                    pandia_neuf::panels::playlist_favorites_present_count(
+                        pl.items(),
+                        &prefs.borrow().playlist_favorites);
+                app.set_playlist_favorites_count(
+                    fav_present as i32);
+                app.set_playlist_favorites_accessible(
+                    pandia_neuf::panels::playlist_favorites_filter_label(
+                        fav_present,
+                        playlist_favorites_only.get(),
+                        app.get_lang_en()).into());
                 app.set_playlist_grouped(
                     pandia_neuf::panels::playlist_is_grouped(
                         &playlist_row_map.borrow()));
@@ -13730,6 +13741,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     slint::ModelRc::new(slint::VecModel::from(
                         Vec::<slint::SharedString>::new())));
                 app.set_playlist_favorites_only(false);
+                app.set_playlist_favorites_count(0);
+                app.set_playlist_favorites_accessible("".into());
                 app.set_playlist_grouped(false);
                 app.set_playlist_shuffled(false);
                 app.set_playlist_loop_mode(0);

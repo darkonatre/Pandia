@@ -54,7 +54,7 @@ pub const HEIGHT_MAX_PT: f32 = 240.0;
 /// Largeur de rendu maximale en pixels physiques.
 pub const RENDER_WIDTH_MAX_PX: u32 = 480;
 /// Cache : nombre d'images et octets totaux maximaux.
-pub const CACHE_MAX_ENTRIES: usize = 64;
+pub const CACHE_MAX_ENTRIES: usize = 96;
 pub const CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
 /// Échecs consécutifs par source avant abandon pour
 /// cette source (réarmé au changement de média).
@@ -120,16 +120,17 @@ pub fn is_remote_source(source: &str) -> bool {
 /// Pas de quantification du survol, en secondes : la
 /// miniature vise le centre du pas, le cache réutilise
 /// la même image pendant tout le pas. Suivi en direct
-/// demandé par Redouane le 22 déc. 2026 : pas resserré
-/// (1 s jusqu'à 1 h, 2 s au-delà, jamais 5 s) pour que
+/// demandé par Redouane le 22 déc. 2026, resserré
+/// encore le 23 déc. (0,5 s jusqu'à 1 h, 1 s au-delà)
+/// pour que
 /// l'image change au fil du déplacement de la souris,
 /// le cache LRU borné et la dernière demande gagnante
 /// gardant le coût maîtrisé.
 pub fn bucket_step_s(duration_s: f64) -> f64 {
     if !duration_s.is_finite() || duration_s <= 3600.0 {
-        1.0
+        0.5
     } else {
-        2.0
+        1.0
     }
 }
 
@@ -447,8 +448,12 @@ pub struct ThumbRequest {
 /// Ordre des voisins selon le sens du scrub : le pas
 /// vers lequel la souris avance d'abord. Sens inconnu
 /// (premier survol, saut) : avant puis arrière.
-pub fn prefetch_order(direction: i64) -> [i64; 4] {
-    if direction < 0 { [-1, -2, 1, 2] } else { [1, 2, -1, -2] }
+pub fn prefetch_order(direction: i64) -> [i64; 8] {
+    if direction < 0 {
+        [-1, -2, -3, -4, 1, 2, 3, 4]
+    } else {
+        [1, 2, 3, 4, -1, -2, -3, -4]
+    }
 }
 
 /// Sens du scrub déduit de deux demandes successives :
@@ -934,7 +939,7 @@ fn generate(
         // un ±5 s aveugle : le seek exact atterrit à
         // l'instant demandé (prouvé), tout écart au-delà
         // d'un demi-pas est une image mensongère.
-        let tolerance = (bucket_step_s(request.duration_s) * 0.5).max(0.75);
+        let tolerance = (bucket_step_s(request.duration_s) * 0.75).max(0.4);
         if (pos - request.seconds).abs() > tolerance {
             return GenerateOutcome::Failed;
         }
@@ -1000,12 +1005,14 @@ mod tests {
 
     #[test]
     fn pas_et_centre_bornes() {
-        assert_eq!(bucket_step_s(300.0), 1.0);
-        assert_eq!(bucket_step_s(1800.0), 1.0);
-        assert_eq!(bucket_step_s(7200.0), 2.0);
-        assert_eq!(bucket_of(61.9, 300.0), 61);
+        assert_eq!(bucket_step_s(300.0), 0.5);
+        assert_eq!(bucket_step_s(3600.0), 0.5);
+        assert_eq!(bucket_step_s(3600.1), 1.0);
+        assert_eq!(bucket_step_s(7200.0), 1.0);
+        assert_eq!(bucket_of(61.9, 300.0), 123);
+        assert_eq!(bucket_of(61.4, 300.0), 122);
         assert_eq!(bucket_of(-5.0, 300.0), 0);
-        assert_eq!(bucket_seconds(61, 300.0), 61.5);
+        assert_eq!(bucket_seconds(123, 300.0), 61.75);
         // Jamais la toute fin : dernière image avant EOF.
         assert!(bucket_seconds(10_000, 300.0) < 300.0);
         assert_eq!(bucket_seconds(3, 0.0), 0.0);
@@ -1106,9 +1113,9 @@ mod tests {
         // Sens du scrub : voisins vers l'avant d'abord,
         // vers l'arrière si la souris recule, inconnu =
         // avant d'abord sans sens inventé.
-        assert_eq!(prefetch_order(1), [1, 2, -1, -2]);
-        assert_eq!(prefetch_order(-1), [-1, -2, 1, 2]);
-        assert_eq!(prefetch_order(0), [1, 2, -1, -2]);
+        assert_eq!(prefetch_order(1), [1, 2, 3, 4, -1, -2, -3, -4]);
+        assert_eq!(prefetch_order(-1), [-1, -2, -3, -4, 1, 2, 3, 4]);
+        assert_eq!(prefetch_order(0), [1, 2, 3, 4, -1, -2, -3, -4]);
         assert_eq!(scrub_direction(Some(&key(10)), &key(12)), 1);
         assert_eq!(scrub_direction(Some(&key(10)), &key(9)), -1);
         assert_eq!(scrub_direction(Some(&key(10)), &key(10)), 0);

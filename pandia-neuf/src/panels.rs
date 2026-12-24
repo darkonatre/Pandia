@@ -5418,10 +5418,7 @@ mod tests {
         // historique et état vide sur requête réelle.
         let ui = include_str!("../ui/app.slint");
         for needle in [
-            "history-search-results",
-            "history-search-count",
-            "root.history-search-results != \"\"",
-            // Fenêtre Historique séparée : même compteur,
+            // Fenêtre Historique séparée : compteur,
             // même pilule, champ rétréci avant le badge.
             "history-window-search-count",
             "root.search-results != \"\"",

@@ -948,12 +948,12 @@ component SidebarPanel inherits Rectangle {
     property <length> eq-track-h: root.compact ? 102px : 120px;
     property <length> eq-track-y: root.compact ? 30px : 34px;
     in property <bool> compact: false;
-    // Cartes des réglages rapides façon IINA (cahier §5) :
+    // Réglages rapides en liste continue façon Nami :
     // vrai seulement panneau 2, playlist et historique
     // gardent leurs lignes. Groupes par onglet, miroir de
-    // layout::quick_card_bounds, aucune ligne ajoutée ni
+    // layout::quick_section_bounds, aucune ligne ajoutée ni
     // déplacée (les indices portent les actions).
-    in property <bool> card-mode: false;
+    in property <bool> quick-mode: false;
     in property <bool> lang-en: false;
     in property <bool> glass: true;
     in property <bool> animations-enabled: true;
@@ -963,7 +963,7 @@ component SidebarPanel inherits Rectangle {
     in property <length> panel-row-h: 40px;
     in property <length> panel-row-spacing: 0px;
     in property <length> panel-row-pitch: 40px;
-    // Densité adaptative des cartes réglages rapides,
+    // Densité adaptative des réglages rapides,
     // miroir de layout::quick_adaptive_density : quand le
     // contenu tient dans le viewport, une fraction bornée
     // du surplus est répartie moitié hauteur, moitié
@@ -971,15 +971,15 @@ component SidebarPanel inherits Rectangle {
     // (compact 42/16). Ligne égaliseur fixe incluse dans
     // le budget. Hors cartes, densité de base exacte.
     // Formule continue : aucun seuil, aucune oscillation.
-    // Titres de groupe des cartes rapides : un titre
+    // Titres de section des réglages rapides : un titre
     // 11 px semibold secondaire au-dessus de chaque
-    // carte, aucune ligne ajoutée (indices d'action
+    // section, aucune ligne ajoutée (indices d'action
     // inchangés), hauteur comptée dans la densité et
     // le contenu défilant. Miroir de
     // layout::quick_group_title / QUICK_GROUP_TITLE_H.
-    property <length> card-title-h:
+    property <length> section-title-h:
         root.compact ? 24px : 30px;
-    property <int> card-title-count: root.card-mode
+    property <int> section-title-count: root.quick-mode
             && root.items.length > 0
         ? (root.tab == 0 ? 4
             : root.tab == 1 ? 2
@@ -992,8 +992,8 @@ component SidebarPanel inherits Rectangle {
             * root.panel-row-spacing
         + (root.eq-block
             ? root.eq-row-h - root.panel-row-h : 0px)
-        + root.card-title-count * root.card-title-h;
-    property <length> quick-surplus: root.card-mode
+        + root.section-title-count * root.section-title-h;
+    property <length> quick-surplus: root.quick-mode
         ? panel-flick.height - 28px - root.quick-base-content
         : 0px;
     property <length> quick-extra: root.quick-surplus > 0px
@@ -1015,7 +1015,7 @@ component SidebarPanel inherits Rectangle {
             * root.panel-row-spacing;
     property <length> playlist-surplus:
         root.playlist-mode && !root.music-expanded
-            && !root.card-mode
+            && !root.quick-mode
         ? panel-flick.height - 28px
             - root.playlist-base-content
         : 0px;
@@ -1038,9 +1038,7 @@ component SidebarPanel inherits Rectangle {
     in property <length> panel-tab-font: 14px;
     in property <length> panel-header-h: 32px;
     in property <length> panel-title-font: 18px;
-    in property <length> panel-footer-h: 30px;
-    in property <length> panel-footer2-h: 34px;
-    in property <length> panel-footer-font: 14px;
+    in property <length> panel-small-font: 14px;
     in property <length> panel-hover-btn: 28px;
     in property <length> panel-pad-x: 16px;
     in property <length> panel-pad-y: 14px;
@@ -1153,12 +1151,12 @@ component SidebarPanel inherits Rectangle {
             : "Les médias lus apparaîtront ici.")
         : root.playlist-mode && root.playlist-favorites-only
         ? (root.lang-en
-            ? "Star a playlist item, or turn off the favorites filter below."
-            : "Étoilez un élément de la playlist, ou éteignez le filtre favoris ci-dessous.")
+            ? "Star a playlist item to mark it as a favorite."
+            : "Étoilez un élément de la playlist pour le marquer favori.")
         : root.playlist-mode
         ? (root.lang-en
-            ? "Add files or an M3U/M3U8 list with the buttons below."
-            : "Ajoutez des fichiers ou une liste M3U/M3U8 avec les boutons ci-dessous.")
+            ? "Open a file or an M3U/M3U8 list from the Menu."
+            : "Ouvrez un fichier ou une liste M3U/M3U8 depuis le Menu.")
         : root.panel-id == 1 && root.tab == 1
         ? (root.lang-en
             ? "File chapters will appear here when it has any."
@@ -1258,24 +1256,7 @@ component SidebarPanel inherits Rectangle {
         return (signed && value > 0 ? "+" : "")
             + round(value);
     }
-    function card-first(tab: int, index: int, count: int) -> bool {
-        return count <= 0 || index >= count ? true
-            : tab == 0 ? index == 0 || index == 3
-                || index == 6 || index == 9
-            : tab == 1 ? index == 0 || index == 3
-            : tab == 2 ? index == 0 || index == 2
-            : tab == 3 ? index == 0 || index == 2 || index == 4
-            : true;
-    }
-    function card-last(tab: int, index: int, count: int) -> bool {
-        return count <= 0 || index + 1 >= count ? true
-            : tab == 0 ? index == 2 || index == 5 || index == 8
-            : tab == 1 ? index == 2
-            : tab == 2 ? index == 1
-            : tab == 3 ? index == 1 || index == 3
-            : true;
-    }
-    function card-title(tab: int, index: int, count: int, lang-en: bool) -> string {
+    function section-title(tab: int, index: int, count: int, lang-en: bool) -> string {
         return count <= 0 || index >= count ? ""
             : tab == 0 && index == 0
                 ? (lang-en ? "Appearance" : "Apparence")
@@ -1324,8 +1305,9 @@ component SidebarPanel inherits Rectangle {
     // adaptation documentée, coupable par le réglage.
     property <duration> hover-dur:
         root.animations-enabled ? 110ms : 0ms;
-    property <duration> tabs-dur:
-        root.animations-enabled ? 300ms : 0ms;
+    // Onglets instantanés façon Nami, même animations
+    // activées : indicateur et texte sans transition.
+    property <duration> tabs-dur: 0ms;
     // Pendant le glisser du bord, x suit le pointeur sans
     // retard ; bascule de côté = saut direct sans traversée
     // d'écran ; liste musique = géométrie de fenêtre.
@@ -1373,9 +1355,8 @@ component SidebarPanel inherits Rectangle {
         : root.playlist-drag-target;
     property <length> playlist-drag-pointer-y: 0px;
     property <length> playlist-drag-press-offset-y: 0px;
-    // Transition push du contenu d'onglet (300 ms relevés).
-    property <int> prev-tab: 0;
-    property <length> tab-slide: 0px;
+    // Changement d'onglet instantané, mesure Nami :
+    // aucun glissement de contenu.
     callback panel-item(int);
     // Pas à pas d'une ligne kind 7 : indice + sens
     // (-1/+1), décodé et borné côté Rust.
@@ -1466,12 +1447,6 @@ component SidebarPanel inherits Rectangle {
         root.playlist-drag-rank = -1;
         root.playlist-drag-from = -1;
         root.playlist-drag-target = -1;
-        if (root.open && root.animations-enabled
-                && root.tab != root.prev-tab) {
-            root.tab-slide = root.tab > root.prev-tab ? 24px : -24px;
-            tab-slide-timer.running = true;
-        }
-        root.prev-tab = root.tab;
     }
     // Sélection clavier historique toujours visible :
     // défilement minimal instantané, comme les menus natifs.
@@ -1492,10 +1467,6 @@ component SidebarPanel inherits Rectangle {
                     ScrollBehavior.instant);
             }
         }
-    }
-    tab-slide-timer := Timer {
-        interval: 1ms; running: false;
-        triggered => { self.running = false; tab-slide = 0px; }
     }
     // Auto-défilement du glisser playlist : pointeur dans
     // un pas de ligne du bord haut/bas, la liste défile par
@@ -1653,563 +1624,6 @@ component SidebarPanel inherits Rectangle {
                     enabled: root.open; clicked => { root.panel-tab-clicked(i); } }
             }
         }
-        // Recherche playlist façon IINA, pour les grandes
-        // listes IPTV de l'utilisateur : pilule sous les
-        // onglets, seulement onglet Playlist (hauteur 0
-        // et champ désactivé ailleurs, aucun overlay
-        // invisible). Échap vide puis rend le focus,
-        // Entrée rend le focus sans fermer ; la frappe
-        // ne déclenche aucun raccourci lecteur.
-        Rectangle {
-            visible: root.playlist-mode;
-            height: root.playlist-mode
-                ? (root.compact ? 28px : 32px) : 0px;
-            opacity: root.playlist-mode ? 1 : 0;
-                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            border-radius: 4px;
-            background: Palette.veil-08;
-            border-width: 1px;
-            border-color: playlist-search.has-focus
-                ? Palette.accent-fill : Palette.veil-18;
-            animate border-color { duration: root.hover-dur; easing: ease-out; }
-            // Compteur résultats/total, à gauche du bouton
-            // effacer : dit d'un coup d'œil si la grande
-            // liste est vraiment filtrée. Monochrome,
-            // aucun clic, libellé complet pour Narrator.
-            playlist-search-count := DebouncedLiveCount {
-                pending-label: root.playlist-search-results-accessible;
-                // Annonce Narrator débouncée 600 ms
-                // (DebouncedLiveCount), sans voler le
-                // focus du champ de recherche.
-                visible: root.playlist-search-results != "";
-                x: parent.width - 40px - self.preferred-width;
-                height: parent.height;
-                text: root.playlist-search-results;
-                font-size: 12px;
-                color: Palette.text-secondary;
-                vertical-alignment: center;
-            }
-            Text {
-                accessible-role: none;
-                visible: root.playlist-query == "";
-                x: 14px; width: parent.width - 52px;
-                text: root.lang-en
-                    ? "Search playlist…" : "Rechercher dans la playlist…";
-                font-size: root.panel-row-font;
-                color: Palette.text-secondary;
-                vertical-alignment: center; overflow: elide;
-            }
-            playlist-search := TextInput {
-                accessible-role: text-input;
-                accessible-label: root.lang-en
-                    ? "Search playlist" : "Rechercher dans la playlist";
-                accessible-value: self.text;
-                accessible-enabled: root.open && root.playlist-mode;
-                enabled: root.open && root.playlist-mode;
-                x: 14px;
-                // Le champ s'arrête avant le compteur :
-                // jamais de texte sous le badge.
-                width: parent.width - 52px
-                    - (root.playlist-search-results != ""
-                        ? playlist-search-count.preferred-width
-                            + 10px
-                        : 0px);
-                height: parent.height;
-                text <=> root.playlist-query;
-                font-size: root.panel-row-font;
-                color: Palette.text;
-                vertical-alignment: center;
-                single-line: true;
-                edited => { root.playlist-query-changed(self.text); }
-                key-pressed(event) => {
-                    if (event.text == Key.Escape) {
-                        if (root.playlist-query != "") {
-                            root.playlist-query = "";
-                            root.playlist-query-changed("");
-                        } else {
-                            root.focus-player();
-                        }
-                        return accept;
-                    }
-                    if (event.text == Key.Return) {
-                        root.playlist-record-search(
-                            root.playlist-query);
-                        root.focus-player();
-                        return accept;
-                    }
-                    return reject;
-                }
-            }
-            if root.playlist-query != "": Rectangle {
-                x: parent.width - 34px;
-                width: 26px; height: 26px;
-                y: (parent.height - self.height) / 2;
-                border-radius: 4px;
-                background: playlist-clear-query-touch.has-hover
-                    ? Palette.veil-18 : transparent;
-                DrawnGlyph { kind: 0; glyph-color: Palette.text;
-                             glyph-size: 11px;
-                             width: parent.width; height: parent.height; }
-                playlist-clear-query-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.lang-en
-                        ? "Clear search" : "Effacer la recherche";
-                    accessible-enabled: root.playlist-mode;
-                    accessible-action-default => {
-                        if (root.playlist-mode) {
-                            self.clicked();
-                        }
-                    }
-                    enabled: root.playlist-mode;
-                    clicked => {
-                        root.playlist-query = "";
-                        root.playlist-query-changed("");
-                        playlist-search.focus();
-                    } }
-            }
-        }
-        // Recherches récentes playlist : pastilles
-        // défilantes sous la pilule, seulement onglet
-        // Playlist et requête vide (hauteur 0 et clics
-        // gatés ailleurs, aucun overlay invisible).
-        // Clic = requête remplie, filtre appliqué et
-        // recherche remontée en tête côté Rust.
-        HorizontalLayout {
-            visible: root.playlist-mode
-                && root.playlist-query == ""
-                && root.playlist-recent-searches.length > 0;
-            height: root.playlist-mode
-                && root.playlist-query == ""
-                && root.playlist-recent-searches.length > 0
-                ? (root.compact ? 24px : 28px) : 0px;
-            opacity: root.playlist-mode
-                && root.playlist-query == ""
-                && root.playlist-recent-searches.length > 0
-                ? 1 : 0;
-            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            spacing: 6px;
-            Text {
-                accessible-role: none;
-                text: root.lang-en ? "Recent:" : "Récentes :";
-                font-size: root.panel-footer-font;
-                color: Palette.text-secondary;
-                vertical-alignment: center;
-            }
-            Flickable {
-                horizontal-stretch: 1;
-                content-width: playlist-chips.preferred-width;
-                content-height: parent.height;
-                interactive: root.open && root.playlist-mode
-                    && root.playlist-query == "";
-                playlist-chips := HorizontalLayout {
-                    spacing: 6px;
-                    alignment: start;
-                    for search[i] in root.playlist-recent-searches: Rectangle {
-                        width: min(160px,
-                            playlist-chip-text.preferred-width + 24px);
-                        height: root.compact ? 24px : 28px;
-                        border-radius: 4px;
-                        background: playlist-chip-touch.has-hover
-                                || playlist-chip-focus.has-focus
-                            ? Palette.accent-fill : Palette.veil-08;
-                        animate background { duration: root.hover-dur; easing: ease-out; }
-                        playlist-chip-text := Text {
-                            accessible-role: none;
-                            x: 12px;
-                            width: parent.width - 24px;
-                            height: parent.height;
-                            text: search;
-                            font-size: root.panel-footer-font;
-                            color: playlist-chip-touch.has-hover
-                                    || playlist-chip-focus.has-focus
-                                ? Palette.on-accent : Palette.text;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        playlist-chip-touch := TouchArea {
-                            accessible-role: button;
-                            accessible-label: (root.lang-en
-                                ? "Search playlist again: "
-                                : "Rechercher à nouveau dans la playlist : ")
-                                + search;
-                            accessible-enabled: root.open
-                                && root.playlist-mode
-                                && root.playlist-query == "";
-                            accessible-action-default => {
-                                if (root.open && root.playlist-mode
-                                    && root.playlist-query == "") {
-                                    self.clicked();
-                                }
-                            }
-                            enabled: root.open && root.playlist-mode
-                                && root.playlist-query == "";
-                            clicked => {
-                                root.playlist-query = search;
-                                root.playlist-query-changed(search);
-                                root.playlist-record-search(search);
-                            }
-                        }
-                        // Clavier seul : Tab depuis le champ
-                        // atteint la pastille (fond accent
-                        // visible), Entrée/Espace relance
-                        // comme le clic, mêmes gardes.
-                        playlist-chip-focus := FocusScope {
-                            enabled: root.open
-                                && root.playlist-mode
-                                && root.playlist-query == "";
-                            key-pressed(event) => {
-                                if (event.text == Key.Return
-                                        || event.text == " ") {
-                                    root.playlist-query = search;
-                                    root.playlist-query-changed(search);
-                                    root.playlist-record-search(search);
-                                    playlist-search.focus();
-                                    return accept;
-                                }
-                                return reject;
-                            }
-                        }
-                    }
-                }
-            }
-            Rectangle {
-                width: root.compact ? 24px : 28px;
-                height: root.compact ? 24px : 28px;
-                border-radius: 4px;
-                background: playlist-clear-recent-touch.has-hover
-                        || playlist-clear-recent-focus.has-focus
-                    ? Palette.veil-18 : Palette.veil-08;
-                border-width: playlist-clear-recent-focus.has-focus
-                    ? 1.5px : 0px;
-                border-color: Palette.accent-fill;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                DrawnGlyph { kind: 0; glyph-color: Palette.text;
-                             glyph-size: 11px;
-                             width: parent.width; height: parent.height; }
-                playlist-clear-recent-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.lang-en
-                        ? "Clear recent playlist searches"
-                        : "Effacer les recherches récentes de la playlist";
-                    accessible-enabled: root.open
-                        && root.playlist-mode
-                        && root.playlist-query == "";
-                    accessible-action-default => {
-                        if (root.open && root.playlist-mode
-                            && root.playlist-query == "") {
-                            self.clicked();
-                        }
-                    }
-                    enabled: root.open && root.playlist-mode
-                        && root.playlist-query == "";
-                    clicked => {
-                        root.playlist-clear-recent-searches();
-                    }
-                }
-                playlist-clear-recent-focus := FocusScope {
-                    enabled: root.open && root.playlist-mode
-                        && root.playlist-query == "";
-                    key-pressed(event) => {
-                        if (event.text == Key.Return
-                                || event.text == " ") {
-                            root.playlist-clear-recent-searches();
-                            playlist-search.focus();
-                            return accept;
-                        }
-                        return reject;
-                    }
-                }
-            }
-        }
-        // Recherche historique façon IINA : pilule sous
-        // l'en-tête, seulement panneau Historique
-        // (hauteur 0 et champ désactivé ailleurs, aucun
-        // overlay invisible). Échap vide la recherche
-        // puis rend le focus au lecteur, Entrée rend le
-        // focus sans fermer ; la frappe ne déclenche
-        // aucun raccourci lecteur (champ focalisé).
-        Rectangle {
-            visible: root.history-mode;
-            height: root.history-mode
-                ? (root.compact ? 28px : 32px) : 0px;
-            opacity: root.history-mode ? 1 : 0;
-                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            border-radius: 4px;
-            background: Palette.veil-08;
-            border-width: 1px;
-            border-color: history-search.has-focus
-                ? Palette.accent-fill : Palette.veil-18;
-            animate border-color { duration: root.hover-dur; easing: ease-out; }
-            history-search-count := DebouncedLiveCount {
-                pending-label: root.history-search-results-accessible;
-                // Annonce Narrator débouncée 600 ms
-                // (DebouncedLiveCount), sans voler le
-                // focus du champ de recherche.
-                visible: root.history-search-results != "";
-                x: parent.width - 40px - self.preferred-width;
-                height: parent.height;
-                text: root.history-search-results;
-                font-size: 12px;
-                color: Palette.text-secondary;
-                vertical-alignment: center;
-            }
-            Text {
-                accessible-role: none;
-                visible: root.history-query == "";
-                x: 14px; width: parent.width - 52px;
-                text: root.lang-en
-                    ? "Search history…" : "Rechercher dans l’historique…";
-                font-size: root.panel-row-font;
-                color: Palette.text-secondary;
-                vertical-alignment: center; overflow: elide;
-            }
-            history-search := TextInput {
-                accessible-role: text-input;
-                accessible-label: root.lang-en
-                    ? "Search history" : "Rechercher dans l’historique";
-                accessible-value: self.text;
-                accessible-enabled: root.open && root.panel-id == 3
-                    && root.history-mode;
-                enabled: root.open && root.panel-id == 3 && root.history-mode;
-                x: 14px;
-                width: parent.width - 52px
-                    - (root.history-search-results != ""
-                        ? history-search-count.preferred-width
-                            + 10px
-                        : 0px);
-                height: parent.height;
-                text <=> root.history-query;
-                font-size: root.panel-row-font;
-                color: Palette.text;
-                vertical-alignment: center;
-                single-line: true;
-                edited => { root.history-query-changed(self.text); }
-                key-pressed(event) => {
-                    if (event.text == Key.Escape) {
-                        if (root.history-query != "") {
-                            root.history-query = "";
-                            root.history-query-changed("");
-                        } else {
-                            root.focus-player();
-                        }
-                        return accept;
-                    }
-                    if (event.text == Key.Return) {
-                        root.history-record-search(root.history-query);
-                        root.focus-player();
-                        return accept;
-                    }
-                    return reject;
-                }
-            }
-            if root.history-query != "": Rectangle {
-                x: parent.width - 34px;
-                width: 26px; height: 26px;
-                y: (parent.height - self.height) / 2;
-                border-radius: 4px;
-                background: hist-clear-query-touch.has-hover
-                    ? Palette.veil-18 : transparent;
-                DrawnGlyph { kind: 0; glyph-color: Palette.text;
-                             glyph-size: 11px;
-                             width: parent.width; height: parent.height; }
-                hist-clear-query-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.lang-en
-                        ? "Clear search" : "Effacer la recherche";
-                    accessible-enabled: root.panel-id == 3
-                        && root.history-mode;
-                    accessible-action-default => {
-                        if (root.panel-id == 3
-                                && root.history-mode) {
-                            self.clicked();
-                        }
-                    }
-                    enabled: root.panel-id == 3
-                        && root.history-mode;
-                    clicked => {
-                        root.history-query = "";
-                        root.history-query-changed("");
-                        history-search.focus();
-                    } }
-            }
-        }
-        // Recherches récentes historique : mêmes pastilles
-        // que playlist/fenêtre séparée, requête vide seulement.
-        HorizontalLayout {
-            visible: root.history-mode && root.history-query == ""
-                && root.history-recent-searches.length > 0;
-            height: root.history-mode && root.history-query == ""
-                && root.history-recent-searches.length > 0
-                ? (root.compact ? 24px : 28px) : 0px;
-            opacity: root.history-mode && root.history-query == ""
-                && root.history-recent-searches.length > 0 ? 1 : 0;
-            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            spacing: 6px;
-            Text { accessible-role: none;
-                text: root.lang-en ? "Recent:" : "Récentes :";
-                font-size: root.panel-footer-font;
-                color: Palette.text-secondary; vertical-alignment: center; }
-            Flickable {
-                horizontal-stretch: 1;
-                content-width: history-chips.preferred-width;
-                content-height: parent.height;
-                interactive: root.open && root.panel-id == 3
-                    && root.history-mode && root.history-query == "";
-                history-chips := HorizontalLayout {
-                    spacing: 6px; alignment: start;
-                    for search[i] in root.history-recent-searches: Rectangle {
-                        width: min(160px, history-chip-text.preferred-width + 24px);
-                        height: root.compact ? 24px : 28px;
-                        border-radius: 4px;
-                        background: history-chip-touch.has-hover
-                                || history-chip-focus.has-focus
-                            ? Palette.accent-fill : Palette.veil-08;
-                        animate background { duration: root.hover-dur; easing: ease-out; }
-                        history-chip-text := Text { accessible-role: none;
-                            x: 12px; width: parent.width - 24px; height: parent.height;
-                            text: search; font-size: root.panel-footer-font;
-                            color: history-chip-touch.has-hover
-                                    || history-chip-focus.has-focus
-                                ? Palette.on-accent : Palette.text;
-                            vertical-alignment: center; overflow: elide; }
-                        history-chip-touch := TouchArea {
-                            accessible-role: button;
-                            accessible-label: (root.lang-en
-                                ? "Search history again: "
-                                : "Rechercher à nouveau dans l’historique : ") + search;
-                            accessible-enabled: root.open && root.panel-id == 3
-                                && root.history-mode && root.history-query == "";
-                            accessible-action-default => {
-                                if (root.open && root.panel-id == 3
-                                    && root.history-mode
-                                    && root.history-query == "") { self.clicked(); } }
-                            enabled: root.open && root.panel-id == 3
-                                && root.history-mode && root.history-query == "";
-                            clicked => {
-                                root.history-query = search;
-                                root.history-query-changed(search);
-                                root.history-record-search(search);
-                            } }
-                        history-chip-focus := FocusScope {
-                            enabled: root.open && root.panel-id == 3
-                                && root.history-mode
-                                && root.history-query == "";
-                            key-pressed(event) => {
-                                if (event.text == Key.Return
-                                        || event.text == " ") {
-                                    root.history-query = search;
-                                    root.history-query-changed(search);
-                                    root.history-record-search(search);
-                                    history-search.focus();
-                                    return accept;
-                                }
-                                return reject;
-                            } } } } }
-            Rectangle {
-                width: root.compact ? 24px : 28px;
-                height: root.compact ? 24px : 28px;
-                border-radius: 4px;
-                background: history-clear-recent-touch.has-hover
-                        || history-clear-recent-focus.has-focus
-                    ? Palette.veil-18 : Palette.veil-08;
-                border-width: history-clear-recent-focus.has-focus
-                    ? 1.5px : 0px;
-                border-color: Palette.accent-fill;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                DrawnGlyph { kind: 0; glyph-color: Palette.text; glyph-size: 11px;
-                             width: parent.width; height: parent.height; }
-                history-clear-recent-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.lang-en
-                        ? "Clear recent history searches"
-                        : "Effacer les recherches récentes de l’historique";
-                    accessible-enabled: root.open && root.panel-id == 3
-                        && root.history-mode && root.history-query == "";
-                    accessible-action-default => {
-                        if (root.open && root.panel-id == 3
-                            && root.history-mode
-                            && root.history-query == "") { self.clicked(); } }
-                    enabled: root.open && root.panel-id == 3
-                        && root.history-mode && root.history-query == "";
-                    clicked => { root.history-clear-recent-searches(); } }
-                history-clear-recent-focus := FocusScope {
-                    enabled: root.open && root.panel-id == 3
-                        && root.history-mode
-                        && root.history-query == "";
-                    key-pressed(event) => {
-                        if (event.text == Key.Return
-                                || event.text == " ") {
-                            root.history-clear-recent-searches();
-                            history-search.focus();
-                            return accept;
-                        }
-                        return reject;
-                    } } }
-        }
-        // Basculeur groupes historique façon IINA :
-        // Date | Dossier/site, pilule segmentée sous
-        // la recherche, actif en accent monochrome. Hauteur
-        // 0 et clics gatés hors historique.
-        HorizontalLayout {
-            visible: root.history-mode;
-            height: root.history-mode
-                ? (root.compact ? 24px : 28px) : 0px;
-            opacity: root.history-mode ? 1 : 0;
-                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            spacing: 4px;
-            Rectangle {
-                horizontal-stretch: 1; height: parent.height;
-                border-radius: 4px;
-                background: !root.history-group-folder
-                    ? Palette.accent-fill : Palette.veil-08;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                Text { accessible-role: none;
-                       text: "Date";
-                       font-size: root.panel-footer-font; font-weight: 600;
-                       color: !root.history-group-folder ? Palette.on-accent : Palette.text;
-                       horizontal-alignment: center; vertical-alignment: center; }
-                hist-group-date-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.lang-en
-                        ? "Group history by date"
-                        : "Grouper l’historique par date";
-                    accessible-item-selectable: true;
-                    accessible-item-selected: !root.history-group-folder;
-                    accessible-enabled: root.open && root.panel-id == 3 && root.history-mode;
-                    accessible-action-default => {
-                        if (root.panel-id == 3 && root.history-mode) {
-                            self.clicked();
-                        }
-                    }
-                    enabled: root.open && root.panel-id == 3 && root.history-mode;
-                    clicked => { root.history-grouping(false); } } }
-            Rectangle {
-                horizontal-stretch: 1; height: parent.height;
-                border-radius: 4px;
-                background: root.history-group-folder
-                    ? Palette.accent-fill : Palette.veil-08;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                Text { accessible-role: none;
-                       text: root.lang-en ? "Folder/site" : "Dossier/site";
-                       font-size: root.panel-footer-font; font-weight: 600;
-                       color: root.history-group-folder ? Palette.on-accent : Palette.text;
-                       horizontal-alignment: center; vertical-alignment: center; }
-                hist-group-folder-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.lang-en
-                        ? "Group history by folder or site"
-                        : "Grouper l’historique par dossier ou site";
-                    accessible-item-selectable: true;
-                    accessible-item-selected: root.history-group-folder;
-                    accessible-enabled: root.open && root.panel-id == 3 && root.history-mode;
-                    accessible-action-default => {
-                        if (root.panel-id == 3 && root.history-mode) {
-                            self.clicked();
-                        }
-                    }
-                    enabled: root.open && root.panel-id == 3 && root.history-mode;
-                    clicked => { root.history-grouping(true); } } }
-        }
         Rectangle {
             vertical-stretch: 1; clip: true;
             // Surlignage de ligne jusqu'à 4 px des bords
@@ -2222,8 +1636,7 @@ component SidebarPanel inherits Rectangle {
             panel-flick := Flickable {
             accessible-role: list;
             accessible-item-count: root.items.length;
-            x: root.tab-slide;
-            animate x { duration: root.tabs-dur; easing: ease-in-out; }
+            x: 0px;
             width: parent.width; height: parent.height;
             interactive: root.open;
             // Playlist : le glisser souris appartient au
@@ -2245,7 +1658,7 @@ component SidebarPanel inherits Rectangle {
                 ? root.items.length * root.effective-row-pitch
                     + (root.eq-block
                         ? root.eq-row-h - root.effective-row-h : 0px)
-                    + root.card-title-count * root.card-title-h
+                    + root.section-title-count * root.section-title-h
                     + 24px
                 : 0px;
             VerticalLayout { alignment: start; spacing: root.effective-row-spacing;
@@ -2254,26 +1667,25 @@ component SidebarPanel inherits Rectangle {
                     - (root.panel-pad-x - 4px) * 2;
                 for item[i] in root.items: VerticalLayout {
                     spacing: 0px;
-                    // Titre de groupe au-dessus de la
-                    // carte, cartes rapides seulement :
+                    // Titre de section, réglages rapides seulement :
                     // texte 12/11 px secondaire semibold
                     // aligné sur
                     // le contenu des lignes, annoncé par
                     // Narrator, aucun clic, aucun bleu.
-                    if root.card-mode
-                            && root.card-title(root.tab, i,
+                    if root.quick-mode
+                            && root.section-title(root.tab, i,
                                 root.items.length,
                                 root.lang-en) != "": Rectangle {
-                        height: root.card-title-h;
+                        height: root.section-title-h;
                         Text {
                             accessible-role: text;
-                            accessible-label: root.card-title(
+                            accessible-label: root.section-title(
                                 root.tab, i, root.items.length,
                                 root.lang-en);
                             x: 0px;
                             width: parent.width;
                             height: parent.height;
-                            text: root.card-title(root.tab, i,
+                            text: root.section-title(root.tab, i,
                                 root.items.length, root.lang-en);
                             font-size: 12px;
                             font-weight: 600;
@@ -2311,28 +1723,8 @@ component SidebarPanel inherits Rectangle {
                         root.compact ? 76px : 88px;
                     property <length> slider-track-x:
                         (root.compact ? 8px : 10px)
-                        + (root.card-mode ? 4px : 0px)
+                        + (root.quick-mode ? 4px : 0px)
                         + self.slider-label-w + 6px;
-                    property <bool> card-first-row:
-                        root.card-first(root.tab, i,
-                            root.items.length);
-                    property <bool> card-last-row:
-                        root.card-last(root.tab, i,
-                            root.items.length);
-                    // Carte de groupe playlist : mêmes
-                    // coins et filet que les cartes des
-                    // réglages rapides, bords portés par
-                    // la ligne (en-tête = premier rang,
-                    // dernière entrée visible ou en-tête
-                    // replié = dernier rang).
-                    property <bool> group-card:
-                        root.playlist-mode && item.grouped;
-                    property <bool> card-first-effective:
-                        root.card-mode ? self.card-first-row
-                        : item.group-first;
-                    property <bool> card-last-effective:
-                        root.card-mode ? self.card-last-row
-                        : item.group-last;
                     property <bool> slider-value-hover: false;
                     property <length> slider-value-w:
                         root.compact ? 50px : 56px;
@@ -2360,9 +1752,7 @@ component SidebarPanel inherits Rectangle {
                             + (root.panel-pad-x - 4px) * 2;
                         height: parent.height;
                         border-radius: 4px;
-                        background: root.card-mode
-                            || panel-row.group-card ? transparent
-                            : root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.accent-soft-15
+                        background: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.accent-soft-15
                             : root.history-mode && item.selected ? Palette.accent-soft-35
                             : root.playlist-mode && i == root.panel-current-index ? Palette.accent-soft-20
                             : root.playlist-mode && item.selected ? Palette.veil-18
@@ -2381,66 +1771,6 @@ component SidebarPanel inherits Rectangle {
                             : root.playlist-mode && item.selected
                             && !(root.playlist-dragging && (i == root.playlist-drag-from || root.playlist-drag-multi))
                             ? Palette.veil-55 : Palette.accent-soft-40;
-                    }
-                    // Fond de carte continu : chaque ligne
-                    // peint jusqu'à la précédente dans le
-                    // même groupe, l'écart entre groupes
-                    // reste visible, coins arrondis aux
-                    // seuls bords de la carte, filet inset
-                    // entre lignes du groupe. Aucun bleu,
-                    // voiles monochromes, survol par ligne.
-                    if root.card-mode
-                            || panel-row.group-card: Rectangle {
-                        accessible-role: none;
-                        x: -(root.panel-pad-x - 4px);
-                        y: panel-row.card-first-effective
-                            ? 0px : -root.effective-row-spacing;
-                        width: parent.width
-                            + (root.panel-pad-x - 4px) * 2;
-                        height: parent.height
-                            + (panel-row.card-first-effective
-                                ? 0px : root.effective-row-spacing);
-                        border-top-left-radius:
-                            panel-row.card-first-effective
-                            ? 8px : 0px;
-                        border-top-right-radius:
-                            panel-row.card-first-effective
-                            ? 8px : 0px;
-                        border-bottom-left-radius:
-                            panel-row.card-last-effective
-                            ? 8px : 0px;
-                        border-bottom-right-radius:
-                            panel-row.card-last-effective
-                            ? 8px : 0px;
-                        background: pi-touch.has-hover
-                            && item.enabled
-                            ? Palette.veil-12 : Palette.veil-08;
-                        animate background { duration: root.hover-dur; easing: ease-out; }
-                    }
-                    // Teinte en cours / sélectionnée /
-                    // glissée au-dessus de la carte de
-                    // groupe (le fond de ligne est
-                    // transparent sous la carte, comme
-                    // les cartes des réglages rapides).
-                    if panel-row.group-card
-                            && !item.header: Rectangle {
-                        accessible-role: none;
-                        x: -(root.panel-pad-x - 4px); y: 0px;
-                        width: parent.width
-                            + (root.panel-pad-x - 4px) * 2;
-                        height: parent.height;
-                        border-radius: 4px;
-                        background: root.playlist-dragging
-                            && (i == root.playlist-drag-from
-                                || (root.playlist-drag-multi
-                                    && item.selected))
-                            ? Palette.accent-soft-15
-                            : i == root.panel-current-index
-                            ? Palette.accent-soft-20
-                            : item.selected
-                            ? Palette.veil-18 : transparent;
-                        border-width: item.selected ? 1px : 0px;
-                        border-color: Palette.veil-55;
                     }
                     // Chevron redessiné de l'en-tête de
                     // groupe playlist : droite = replié,
@@ -2505,9 +1835,9 @@ component SidebarPanel inherits Rectangle {
                                   color: Palette.accent; horizontal-alignment: center;
                                   vertical-alignment: center; } }
                     if !item.header && item.kind != 8: Text { accessible-role: none;
-                           x: root.playlist-mode ? ((root.compact ? 20px : 22px) + (item.logo-initials != "" ? (root.compact ? 26px : 28px) : 0px)) : root.card-mode ? (root.compact ? 12px : 14px) : (root.compact ? 8px : 10px);
+                           x: root.playlist-mode ? ((root.compact ? 20px : 22px) + (item.logo-initials != "" ? (root.compact ? 26px : 28px) : 0px)) : root.quick-mode ? (root.compact ? 12px : 14px) : (root.compact ? 8px : 10px);
                            width: panel-row.slider-row ? panel-row.slider-label-w
-                               : parent.width - (root.playlist-mode ? ((root.compact ? 78px : 88px) + (item.logo-initials != "" ? (root.compact ? 26px : 28px) : 0px)) : item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : root.card-mode && item.kind == 2 ? (root.compact ? 76px : 80px) : root.card-mode && (item.kind == 3 || item.kind == 4) ? 44px : (root.compact ? 16px : 20px));
+                               : parent.width - (root.playlist-mode ? ((root.compact ? 78px : 88px) + (item.logo-initials != "" ? (root.compact ? 26px : 28px) : 0px)) : item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : root.quick-mode && item.kind == 2 ? (root.compact ? 76px : 80px) : root.quick-mode && (item.kind == 3 || item.kind == 4) ? 44px : (root.compact ? 16px : 20px));
                            text: item.label;
                            font-size: root.panel-row-font;
                            color: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.veil-40
@@ -2540,7 +1870,7 @@ component SidebarPanel inherits Rectangle {
                     // sans répéter « activé/coupé » dans
                     // le libellé, Narrator garde valeur et
                     // état coché par la zone de ligne.
-                    if root.card-mode && item.kind == 2: Rectangle {
+                    if root.quick-mode && item.kind == 2: Rectangle {
                         accessible-role: none;
                         x: parent.width - 54px;
                         y: (parent.height - self.height) / 2;
@@ -2562,7 +1892,7 @@ component SidebarPanel inherits Rectangle {
                     }
                     // Chevron des choix et valeurs qui
                     // tournent au clic, façon Réglages.
-                    if root.card-mode
+                    if root.quick-mode
                             && (item.kind == 3
                                 || item.kind == 4): DrawnGlyph {
                         kind: 5;
@@ -3911,408 +3241,6 @@ component SidebarPanel inherits Rectangle {
                 }
             }
         }
-        // Barre du bas playlist façon IINA (cahier §6) :
-        // boucle cyclique exclusive, tri par nom, tri par
-        // chemin, ajouter des fichiers en file, durée
-        // totale honnête à droite. Hauteur 0 et clics
-        // gatés hors playlist : aucun overlay invisible.
-        HorizontalLayout {
-            visible: root.playlist-mode;
-            height: root.playlist-mode ? root.panel-footer-h : 0px; spacing: root.compact ? 4px : 6px;
-            opacity: root.playlist-mode ? 1 : 0;
-                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            Rectangle { width: 34px; height: root.panel-footer-h; border-radius: 6px;
-                background: root.playlist-loop-mode != 0 ? Palette.accent-fill
-                    : loop-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                DrawnGlyph { kind: root.playlist-loop-mode == 1 ? 8 : 7;
-                             glyph-size: root.compact ? 14px : 16px;
-                             glyph-color: root.playlist-loop-mode != 0 ? Palette.on-accent : Palette.text;
-                             width: parent.width; height: parent.height; }
-                loop-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.playlist-loop-mode == 1
-                        ? (root.lang-en ? "Loop: current file. Activate for loop playlist" : "Boucle : fichier en cours. Activer pour boucler la playlist")
-                        : root.playlist-loop-mode == 2
-                        ? (root.lang-en ? "Loop: playlist. Activate to turn off" : "Boucle : playlist. Activer pour désactiver")
-                        : (root.lang-en ? "Loop: off. Activate for loop current file" : "Boucle : désactivée. Activer pour boucler le fichier en cours");
-                    accessible-checkable: true;
-                    accessible-checked: root.playlist-loop-mode != 0;
-                    accessible-enabled: root.open && root.playlist-mode;
-                    accessible-action-default => {
-                        if (root.open && root.playlist-mode) { self.clicked(); }
-                    }
-                    enabled: root.open && root.playlist-mode;
-                    clicked => { root.playlist-action("loop", 0); } } }
-            Rectangle { width: root.panel-w < 340px ? 34px : 52px; height: root.panel-footer-h; border-radius: 6px;
-                background: root.playlist-sort-mode == 1 ? Palette.accent-fill
-                    : sort-name-touch.has-hover && root.items.length > 1 ? Palette.veil-15 : Palette.veil-08;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                HorizontalLayout { width: parent.width; height: parent.height;
-                                   alignment: center; spacing: 4px;
-                    DrawnGlyph { kind: 9; width: 16px; height: parent.height;
-                                 glyph-size: 14px;
-                                 glyph-color: root.playlist-sort-mode == 1 ? Palette.on-accent : root.items.length <= 1 ? Palette.text-muted : Palette.text; }
-                    Text { accessible-role: none;
-                           visible: root.panel-w >= 340px;
-                           text: root.lang-en ? "Name" : "Nom";
-                           font-size: root.panel-footer-font; font-weight: 600;
-                           color: root.playlist-sort-mode == 1 ? Palette.on-accent : root.items.length <= 1 ? Palette.text-muted : Palette.text;
-                           vertical-alignment: center; } }
-                sort-name-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.playlist-sort-mode == 1
-                        ? (root.lang-en ? "Playlist sorted by name" : "Playlist triée par nom")
-                        : (root.lang-en ? "Sort playlist by name" : "Trier la playlist par nom");
-                    accessible-checkable: true;
-                    accessible-checked: root.playlist-sort-mode == 1;
-                    accessible-enabled: root.open && root.playlist-mode
-                        && root.items.length > 1;
-                    accessible-action-default => {
-                        if (root.open && root.playlist-mode
-                                && root.items.length > 1) { self.clicked(); }
-                    }
-                    enabled: root.open && root.playlist-mode
-                        && root.items.length > 1;
-                    clicked => { root.playlist-action("sort-name", 0); } } }
-            Rectangle { width: root.panel-w < 340px ? 34px : 66px; height: root.panel-footer-h; border-radius: 6px;
-                background: root.playlist-sort-mode == 2 ? Palette.accent-fill
-                    : sort-path-touch.has-hover && root.items.length > 1 ? Palette.veil-15 : Palette.veil-08;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                HorizontalLayout { width: parent.width; height: parent.height;
-                                   alignment: center; spacing: 4px;
-                    DrawnGlyph { kind: 9; width: 16px; height: parent.height;
-                                 glyph-size: 14px;
-                                 glyph-color: root.playlist-sort-mode == 2 ? Palette.on-accent : root.items.length <= 1 ? Palette.text-muted : Palette.text; }
-                    Text { accessible-role: none;
-                           visible: root.panel-w >= 340px;
-                           text: root.lang-en ? "Path" : "Chemin";
-                           font-size: root.panel-footer-font; font-weight: 600;
-                           color: root.playlist-sort-mode == 2 ? Palette.on-accent : root.items.length <= 1 ? Palette.text-muted : Palette.text;
-                           vertical-alignment: center; } }
-                sort-path-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.playlist-sort-mode == 2
-                        ? (root.lang-en ? "Playlist sorted by path" : "Playlist triée par chemin")
-                        : (root.lang-en ? "Sort playlist by path" : "Trier la playlist par chemin");
-                    accessible-checkable: true;
-                    accessible-checked: root.playlist-sort-mode == 2;
-                    accessible-enabled: root.open && root.playlist-mode
-                        && root.items.length > 1;
-                    accessible-action-default => {
-                        if (root.open && root.playlist-mode
-                                && root.items.length > 1) { self.clicked(); }
-                    }
-                    enabled: root.open && root.playlist-mode
-                        && root.items.length > 1;
-                    clicked => { root.playlist-action("sort-path", 0); } } }
-            Rectangle { width: 34px; height: root.panel-footer-h; border-radius: 6px;
-                background: add-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                DrawnGlyph { kind: 2; glyph-color: Palette.text;
-                             glyph-size: root.compact ? 14px : 16px; glyph-stroke: 1.7px;
-                             width: parent.width; height: parent.height; }
-                add-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.lang-en
-                        ? "Add files to playlist"
-                        : "Ajouter des fichiers à la playlist";
-                    accessible-enabled: root.open && root.playlist-mode;
-                    accessible-action-default => {
-                        if (root.open && root.playlist-mode) { self.clicked(); }
-                    }
-                    enabled: root.open && root.playlist-mode;
-                    clicked => { root.playlist-action("add", 0); } } }
-            // Tout déplier/replier les groupes IPTV :
-            // seulement si des groupes existent, grisé
-            // pendant une recherche (groupes forcés
-            // dépliés à l'écran, état persisté intact).
-            if root.playlist-grouped: Rectangle { width: 34px; height: root.panel-footer-h; border-radius: 6px;
-                background: expand-all-touch.has-hover && root.playlist-query == "" ? Palette.veil-15 : Palette.veil-08;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                DrawnGlyph { kind: 14; glyph-size: root.compact ? 14px : 16px;
-                             glyph-color: root.playlist-query == "" ? Palette.text : Palette.text-muted;
-                             width: parent.width; height: parent.height; }
-                expand-all-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.lang-en
-                        ? "Expand all playlist groups"
-                        : "Déplier tous les groupes de la playlist";
-                    accessible-enabled: root.open && root.playlist-mode
-                        && root.playlist-query == "";
-                    accessible-action-default => {
-                        if (root.open && root.playlist-mode
-                                && root.playlist-query == "") {
-                            self.clicked();
-                        }
-                    }
-                    enabled: root.open && root.playlist-mode
-                        && root.playlist-query == "";
-                    clicked => { root.playlist-action("expand-all", 0); } } }
-            if root.playlist-grouped: Rectangle { width: 34px; height: root.panel-footer-h; border-radius: 6px;
-                background: collapse-all-touch.has-hover && root.playlist-query == "" ? Palette.veil-15 : Palette.veil-08;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                DrawnGlyph { kind: 15; glyph-size: root.compact ? 14px : 16px;
-                             glyph-color: root.playlist-query == "" ? Palette.text : Palette.text-muted;
-                             width: parent.width; height: parent.height; }
-                collapse-all-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.lang-en
-                        ? "Collapse all playlist groups, current group stays expanded"
-                        : "Replier tous les groupes de la playlist, le groupe en cours reste déplié";
-                    accessible-enabled: root.open && root.playlist-mode
-                        && root.playlist-query == "";
-                    accessible-action-default => {
-                        if (root.open && root.playlist-mode
-                                && root.playlist-query == "") {
-                            self.clicked();
-                        }
-                    }
-                    enabled: root.open && root.playlist-mode
-                        && root.playlist-query == "";
-                    clicked => { root.playlist-action("collapse-all", 0); } } }
-            Rectangle { width: 34px; height: root.panel-footer-h; border-radius: 6px;
-                background: root.playlist-favorites-only ? Palette.accent-fill
-                    : fav-only-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                DrawnGlyph { kind: root.playlist-favorites-only ? 18 : 17;
-                             glyph-size: root.compact ? 14px : 16px;
-                             glyph-color: root.playlist-favorites-only ? Palette.on-accent : Palette.text;
-                             width: parent.width; height: parent.height; }
-                // Badge compteur des favoris présents,
-                // monochrome, jamais un lien ni un bleu.
-                if root.playlist-favorites-count > 0: Rectangle {
-                    x: parent.width - self.width - 2px; y: 2px;
-                    width: max(16px, fav-count-text.preferred-width + 8px);
-                    height: 16px; border-radius: 8px;
-                    background: root.playlist-favorites-only
-                        ? Palette.on-accent : Palette.accent-fill;
-                    fav-count-text := Text {
-                        accessible-role: none;
-                        text: root.playlist-favorites-count;
-                        font-size: 12px; font-weight: 700;
-                        color: root.playlist-favorites-only
-                            ? Palette.accent-fill : Palette.on-accent;
-                        horizontal-alignment: center;
-                        vertical-alignment: center; } }
-                fav-only-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.playlist-favorites-accessible;
-                    accessible-checkable: true;
-                    accessible-checked: root.playlist-favorites-only;
-                    accessible-enabled: root.open && root.playlist-mode;
-                    accessible-action-default => {
-                        if (root.open && root.playlist-mode) { self.clicked(); }
-                    }
-                    enabled: root.open && root.playlist-mode;
-                    clicked => { root.playlist-action("favorites-only", 0); } } }
-            // Liste musique dépliée : en-tête masqué, le
-            // compteur revient dans le pied pleine
-            // largeur, où il tient sans être coupé.
-            if root.music-expanded && root.playlist-total != "":
-            Rectangle { horizontal-stretch: 1; height: root.panel-footer-h;
-                accessible-role: text;
-                accessible-label: root.playlist-total-accessible;
-                Text { accessible-role: none; text: root.playlist-total;
-                       font-size: 12px;
-                       color: Palette.text-secondary;
-                       horizontal-alignment: right;
-                       vertical-alignment: center; } }
-        }
-        // Pied de sidebar playlist façon IINA :
-        // mélanger (l'élément en cours reste à sa
-        // place) ou restaurer l'ordre d'origine, et
-        // vider la liste sauf l'élément en cours.
-        HorizontalLayout {
-            visible: root.playlist-mode;
-            height: root.playlist-mode ? root.panel-footer2-h : 0px; spacing: root.compact ? 6px : 8px;
-            opacity: root.playlist-mode ? 1 : 0;
-                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: 6px;
-                background: root.playlist-shuffled ? Palette.accent-fill
-                    : shuffle-touch.has-hover && root.items.length > 2 ? Palette.veil-15 : Palette.veil-08;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                HorizontalLayout { width: parent.width; height: parent.height;
-                                   alignment: center; spacing: 6px;
-                    DrawnGlyph { kind: 10; width: 18px; height: parent.height;
-                                 glyph-size: 16px;
-                                 glyph-color: root.playlist-shuffled ? Palette.on-accent : root.items.length > 2 ? Palette.text : Palette.text-muted; }
-                    Text { accessible-role: none;
-                           text: root.playlist-shuffled
-                               ? (root.lang-en ? "Original order" : "Ordre d’origine")
-                               : (root.lang-en ? "Shuffle" : "Mélanger");
-                           font-size: root.panel-footer-font; font-weight: 600;
-                           color: root.playlist-shuffled ? Palette.on-accent : root.items.length > 2 ? Palette.text : Palette.text-muted;
-                           vertical-alignment: center; } }
-                shuffle-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.playlist-shuffled
-                        ? (root.lang-en ? "Restore original order" : "Ordre d’origine")
-                        : (root.lang-en ? "Shuffle" : "Mélanger");
-                    accessible-checkable: true;
-                    accessible-checked: root.playlist-shuffled;
-                    accessible-enabled: root.open && root.playlist-mode
-                        && (root.items.length > 2 || root.playlist-shuffled);
-                    accessible-action-default => {
-                        if (root.open && root.playlist-mode
-                                && (root.items.length > 2 || root.playlist-shuffled)) {
-                            self.clicked();
-                        }
-                    }
-                    enabled: root.open && root.playlist-mode
-                        && (root.items.length > 2 || root.playlist-shuffled);
-                    clicked => { root.playlist-action("shuffle", 0); } } }
-            Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: 6px;
-                background: clear-touch.has-hover && root.items.length > 1
-                    && root.panel-current-index >= 0 ? Palette.veil-15 : Palette.veil-08;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                Text { accessible-role: none; text: root.lang-en ? "Clear except current" : "Vider sauf en cours"; font-size: root.panel-footer-font;
-                       color: root.items.length > 1 && root.panel-current-index >= 0
-                           ? Palette.text : Palette.veil-25;
-                       horizontal-alignment: center; vertical-alignment: center; }
-                clear-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.lang-en
-                        ? "Clear except current" : "Vider sauf en cours";
-                    accessible-enabled: root.open && root.playlist-mode
-                        && root.items.length > 1
-                        && root.panel-current-index >= 0;
-                    accessible-action-default => {
-                        if (root.open && root.playlist-mode
-                                && root.items.length > 1
-                                && root.panel-current-index >= 0) {
-                            self.clicked();
-                        }
-                    }
-                    enabled: root.open && root.playlist-mode
-                        && root.items.length > 1 && root.panel-current-index >= 0;
-                    clicked => { root.playlist-action("clear", 0); } } }
-            // Retirer la sélection multiple façon IINA :
-            // actif seulement si une sélection existe,
-            // grisé sinon (jamais mort en silence :
-            // Narrator entend l'état). Retire de la
-            // liste, jamais les fichiers du disque —
-            // même action que la touche Suppr.
-            Rectangle { width: 82px; height: root.panel-footer2-h; border-radius: 6px;
-                background: remove-sel-touch.has-hover
-                    && root.playlist-selection-count > 0 ? Palette.veil-15 : Palette.veil-08;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                Text { accessible-role: none;
-                       text: root.playlist-selection-count > 0
-                           ? (root.lang-en ? "Remove (" : "Retirer (")
-                               + root.playlist-selection-count + ")"
-                           : (root.lang-en ? "Remove" : "Retirer");
-                       font-size: root.panel-footer-font; font-weight: 600;
-                       color: root.playlist-selection-count > 0
-                           ? Palette.text : Palette.veil-25;
-                       horizontal-alignment: center; vertical-alignment: center;
-                       overflow: elide; }
-                remove-sel-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.playlist-selection-count > 0
-                        ? (root.lang-en
-                            ? "Remove selection (" + root.playlist-selection-count + " items) from playlist, files kept"
-                            : "Retirer la sélection (" + root.playlist-selection-count + " éléments) de la playlist, fichiers conservés")
-                        : (root.lang-en
-                            ? "Remove selection from playlist, nothing selected"
-                            : "Retirer la sélection de la playlist, rien de sélectionné");
-                    accessible-enabled: root.open && root.playlist-mode
-                        && root.playlist-selection-count > 0;
-                    accessible-action-default => {
-                        if (root.open && root.playlist-mode
-                                && root.playlist-selection-count > 0) {
-                            self.clicked();
-                        }
-                    }
-                    enabled: root.open && root.playlist-mode
-                        && root.playlist-selection-count > 0;
-                    clicked => { root.playlist-action("remove-selected", 0); } } }
-        }
-        // Pied de sidebar historique : « Tout effacer »
-        // en deux temps (premier clic arme, libellé de
-        // confirmation ; second efface). Grisé si
-        // l'historique est vide. Hauteur 0 et clic gaté
-        // panel == 3 + mode hors historique : aucun
-        // overlay invisible ne vole les clics.
-        HorizontalLayout {
-            visible: root.history-mode;
-            height: root.history-mode ? root.panel-footer2-h : 0px; spacing: root.compact ? 6px : 8px;
-            opacity: root.history-mode ? 1 : 0;
-                    animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            Rectangle { width: root.compact ? 74px : 84px; height: root.panel-footer2-h; border-radius: 6px;
-                background: hist-expand-touch.has-hover && root.history-count > 0 ? Palette.veil-15 : Palette.veil-08;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                Text { accessible-role: none;
-                       text: root.lang-en ? "Expand all" : "Tout déplier";
-                       font-size: root.panel-footer-font; font-weight: 600;
-                       color: root.history-count > 0 ? Palette.text : Palette.veil-25;
-                       horizontal-alignment: center; vertical-alignment: center; }
-                hist-expand-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.lang-en
-                        ? "Expand all history groups"
-                        : "Déplier tous les groupes de l’historique";
-                    accessible-enabled: root.open && root.panel-id == 3 && root.history-mode
-                        && root.history-count > 0;
-                    accessible-action-default => {
-                        if (root.panel-id == 3 && root.history-mode
-                                && root.history-count > 0) {
-                            self.clicked();
-                        }
-                    }
-                    enabled: root.open && root.panel-id == 3 && root.history-mode
-                        && root.history-count > 0;
-                    clicked => { root.history-expand-all(true); } } }
-            Rectangle { width: root.compact ? 74px : 84px; height: root.panel-footer2-h; border-radius: 6px;
-                background: hist-collapse-touch.has-hover && root.history-count > 0 ? Palette.veil-15 : Palette.veil-08;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                Text { accessible-role: none;
-                       text: root.lang-en ? "Collapse all" : "Tout replier";
-                       font-size: root.panel-footer-font; font-weight: 600;
-                       color: root.history-count > 0 ? Palette.text : Palette.veil-25;
-                       horizontal-alignment: center; vertical-alignment: center; }
-                hist-collapse-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.lang-en
-                        ? "Collapse all history groups"
-                        : "Replier tous les groupes de l’historique";
-                    accessible-enabled: root.open && root.panel-id == 3 && root.history-mode
-                        && root.history-count > 0;
-                    accessible-action-default => {
-                        if (root.panel-id == 3 && root.history-mode
-                                && root.history-count > 0) {
-                            self.clicked();
-                        }
-                    }
-                    enabled: root.open && root.panel-id == 3 && root.history-mode
-                        && root.history-count > 0;
-                    clicked => { root.history-expand-all(false); } } }
-            Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: 6px;
-                background: root.history-clear-armed ? Palette.danger
-                    : hist-clear-touch.has-hover && root.history-count > 0 ? Palette.veil-15 : Palette.veil-08;
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                Text { accessible-role: none; text: root.history-clear-armed ? "Confirmer l’effacement ?" : "Tout effacer";
-                       font-size: root.panel-footer-font; font-weight: 600;
-                       color: root.history-count > 0 ? Palette.text : Palette.veil-25;
-                       horizontal-alignment: center; vertical-alignment: center; }
-                hist-clear-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.history-clear-armed
-                        ? (root.lang-en ? "Confirm clearing history?"
-                                        : "Confirmer l’effacement de l’historique ?")
-                        : (root.lang-en ? "Clear history" : "Tout effacer l’historique");
-                    accessible-enabled: root.open && root.panel-id == 3 && root.history-mode
-                        && root.history-count > 0;
-                    accessible-action-default => {
-                        if (root.panel-id == 3 && root.history-mode
-                                && root.history-count > 0) {
-                            self.clicked();
-                        }
-                    }
-                    enabled: root.open && root.panel-id == 3 && root.history-mode
-                        && root.history-count > 0;
-                    clicked => { root.history-clear(); } } }
-        }
     }
     // Fantôme de la ligne playlist en cours de glisser :
     // suit le pointeur verticalement en gardant le point
@@ -4348,7 +3276,7 @@ component SidebarPanel inherits Rectangle {
                x: parent.width - (root.compact ? 80px : 86px); width: root.compact ? 72px : 76px;
                text: root.playlist-selection-count
                    + (root.lang-en ? " items" : " éléments");
-               font-size: root.panel-footer-font; font-weight: 600; color: Palette.accent;
+               font-size: root.panel-small-font; font-weight: 600; color: Palette.accent;
                horizontal-alignment: right;
                vertical-alignment: center; }
     }
@@ -5035,9 +3963,7 @@ export component App inherits Window {
     property <length> panel-tab-font: root.compact-interface ? 13px : Palette.font-body;
     property <length> panel-header-h: root.compact-interface ? 30px : 36px;
     property <length> panel-title-font: root.compact-interface ? Palette.font-subtitle : Palette.font-panel-title;
-    property <length> panel-footer-h: root.compact-interface ? 28px : 32px;
-    property <length> panel-footer2-h: root.compact-interface ? 30px : 36px;
-    property <length> panel-footer-font: root.compact-interface ? 13px : Palette.font-body;
+    property <length> panel-small-font: root.compact-interface ? 13px : Palette.font-body;
     property <length> panel-hover-btn: root.compact-interface ? 24px : 28px;
     // Densité OSC + menus (layout::chrome_density, cahier
     // §5/§6) : compact resserre les respirations verticales
@@ -9087,9 +8013,7 @@ export component App inherits Window {
         panel-tab-font: root.panel-tab-font;
         panel-header-h: root.panel-header-h;
         panel-title-font: root.panel-title-font;
-        panel-footer-h: root.panel-footer-h;
-        panel-footer2-h: root.panel-footer2-h;
-        panel-footer-font: root.panel-footer-font;
+        panel-small-font: root.panel-small-font;
         panel-hover-btn: root.panel-hover-btn;
         panel-pad-x: root.music-expanded
             ? (root.compact-interface ? 10px : 12px)
@@ -9201,7 +8125,7 @@ export component App inherits Window {
         // lignes 44 + écart de groupe 12 (compact
         // 36 + 10), libellés 13 (12 compact), miroir
         // de layout::QUICK_* ; historique inchangé.
-        card-mode: root.settings-panel == 2;
+        quick-mode: root.settings-panel == 2;
         panel-row-h: root.settings-panel == 2
             ? (root.compact-interface ? 36px : 44px)
             : root.panel-row-h;
@@ -9218,9 +8142,7 @@ export component App inherits Window {
         panel-tab-font: root.panel-tab-font;
         panel-header-h: root.panel-header-h;
         panel-title-font: root.panel-title-font;
-        panel-footer-h: root.panel-footer-h;
-        panel-footer2-h: root.panel-footer2-h;
-        panel-footer-font: root.panel-footer-font;
+        panel-small-font: root.panel-small-font;
         panel-hover-btn: root.panel-hover-btn;
         panel-pad-x: root.compact-interface ? 12px : 16px;
         panel-pad-y: root.compact-interface ? 10px : 14px;

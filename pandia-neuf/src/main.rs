@@ -24909,7 +24909,7 @@ mod tests {
     }
 
     #[test]
-    fn barre_bas_playlist_boucle_tri_ajout_duree_cables() {
+    fn boucle_playlist_menu_et_pied_retire() {
         // Barre du bas playlist façon IINA : boucle
         // exclusive partagée menus/pied (plus de cycle
         // loop-file/loop-playlist indépendant qui laissait
@@ -24941,14 +24941,24 @@ mod tests {
         for requis in [
             "in-out property <int> playlist-loop-mode: 0;",
             "in-out property <string> playlist-total: \"\";",
-            "root.playlist-action(\"loop\", 0)",
-            "root.playlist-action(\"sort-name\", 0)",
-            "root.playlist-action(\"sort-path\", 0)",
-            "root.playlist-action(\"add\", 0)",
-            "enabled: root.open && root.playlist-mode;",
+            "playlist-total-text := Text {",
         ] {
             assert!(ui.contains(requis),
-                    "interface barre playlist absente : {requis}");
+                    "interface playlist absente : {requis}");
+        }
+        // Pied playlist retiré (règle n°1 stricte) :
+        // boucle et ajout vivent au menu, tri/mélange/
+        // vider ne reviennent pas dans la sidebar.
+        let sidebar = ui.split("component SidebarPanel").nth(1)
+            .and_then(|r| r.split("export component App").next())
+            .unwrap_or("");
+        for absent in ["panel-footer",
+                       "root.playlist-action(\"loop\", 0)",
+                       "root.playlist-action(\"sort-name\", 0)",
+                       "root.playlist-action(\"shuffle\", 0)",
+                       "root.playlist-action(\"clear\", 0)"] {
+            assert!(!sidebar.contains(absent),
+                "pied playlist revenu : {absent}");
         }
     }
 

@@ -1862,18 +1862,18 @@ mod tests {
             "enabled: root.open && root.panel-id == 3 && root.history-mode && (pi-touch.has-hover || hist-rm-touch.has-hover);"
         ));
         assert!(ui.contains("clicked => { root.history-remove(i); }"));
-        assert!(ui.contains("height: root.history-mode ? root.panel-footer2-h : 0px;"));
-        assert!(ui.contains(
-            "enabled: root.open && root.panel-id == 3 && root.history-mode\n                        && root.history-count > 0;"
-        ));
-        // Recherche historique : champ gaté panneau 3,
-        // callback dédié, aucun champ invisible actif.
-        assert!(ui.contains("callback history-query-changed(string);"));
-        assert!(ui.contains(
-            "enabled: root.open && root.panel-id == 3 && root.history-mode;"
-        ));
-        assert!(ui.contains("clicked => { root.history-clear(); }"));
-        assert!(ui.contains("root.history-clear-armed ? \"Confirmer l’effacement ?\" : \"Tout effacer\""));
+        // Règle n°1 stricte : aucun pied ni recherche
+        // dans la sidebar historique (la fenêtre
+        // Historique séparée garde les siens).
+        let sidebar = ui.split("component SidebarPanel").nth(1)
+            .and_then(|r| r.split("export component App").next())
+            .unwrap_or("");
+        for absent in ["panel-footer", "history-search :=",
+                       "clicked => { root.history-clear(); }",
+                       "root.history-grouping(true)"] {
+            assert!(!sidebar.contains(absent),
+                "fonction sidebar sans équivalent revenue : {absent}");
+        }
         // Côté Rust : mode posé depuis le panneau réel,
         // callbacks refusés hors panneau 3, désarmement à
         // la fermeture/changement de panneau.
@@ -1882,11 +1882,10 @@ mod tests {
         assert!(main.contains("!history_window_open.get()"));
         assert!(main.contains("history_clear_confirm.get().disarm()")
             || main.contains("confirm.disarm()"));
-        // Groupes dossier/site : basculeur gaté, callback
-        // dédié, réglage unique persisté des deux côtés.
+        // Groupes dossier/site : réglage persisté gardé
+        // (Réglages + fenêtre Historique), basculeur
+        // retiré de la sidebar.
         assert!(ui.contains("callback history-grouping(bool);"));
-        assert!(ui.contains("clicked => { root.history-grouping(true); }"));
-        assert!(ui.contains("accessible-item-selected: root.history-group-folder;"));
         assert!(main.contains("app.on_history_grouping"));
         assert!(main.contains("interface.history_grouping"));
         // Sélection clavier sidebar : ligne monochrome,
@@ -1914,11 +1913,10 @@ mod tests {
             "app.invoke_history_remove(row as i32)"));
         assert!(main.contains("\"lecture.panneau_historique\""));
         assert!(main.contains("toggle_panel(&app, 3, 0);"));
-        // Recherche focalisée préservée : Entrée/Échap du
-        // champ rendent le focus, aucune interception des
-        // flèches d'édition dans le champ.
+        // Recherche de la fenêtre Historique séparée
+        // préservée ; celle de la sidebar est retirée.
         assert!(ui.contains(
-            "history-search := TextInput {"));
+            "history-window-search-count := DebouncedLiveCount {"));
     }
 
     fn header(key: &str, label: &str, count: usize, collapsed: bool) -> HistoryRow {
@@ -2588,7 +2586,6 @@ mod tests {
             "history-recent-searches",
             "callback history-record-search(string);",
             "callback history-clear-recent-searches();",
-            "Rechercher à nouveau dans l’historique : ",
             "panda_transparent.png",
             // Corbeille du fichier façon IINA §4, grisée
             // si impossible.

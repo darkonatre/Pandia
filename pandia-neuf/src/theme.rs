@@ -722,16 +722,20 @@ mod tests {
                         || line == "property <duration> music-list-dur: root.music-list-dragging ? 0ms : root.sidebar-dur;"
                         || line == "property <duration> music-list-dur: root.sidebar-dur;"
                         || line == "property <duration> music-list-edge-dur: root.music-list-dragging ? 0ms : root.controls-dur;"
-                        || line == "property <duration> eq-anim-dur: self.eq-dragging ? 0ms : root.controls-dur;",
+                        || line == "property <duration> eq-anim-dur: self.eq-dragging ? 0ms : root.controls-dur;"
+                        // Onglets sidebar instantanés façon
+                        // Nami : 0 ms toujours, coupable par
+                        // construction.
+                        || line == "property <duration> tabs-dur: 0ms;",
                     "durée non coupable : {line}"
                 );
                 named.push(line.to_string());
             }
         }
-        // 250/240/300/200/500/100 : les valeurs relevées
+        // 250/240/200/500/100 : les valeurs relevées
         // utilisées par l'interface, indicateur Réglages
         // 100 ms et détail Réglages 250 ms compris.
-        for ms in ["250ms", "220ms", "300ms", "200ms", "500ms", "100ms", "110ms"] {
+        for ms in ["250ms", "220ms", "200ms", "500ms", "100ms", "110ms"] {
             assert!(
                 named.iter().any(|l| l.contains(ms)),
                 "durée {ms} absente des propriétés UI"
@@ -1044,14 +1048,11 @@ mod tests {
         let menu_panel = ui.split("component MenuPanel").nth(1).unwrap()
             .split("component OsdActionButton").next().unwrap();
         assert!(!menu_panel.contains("animate height"), "hauteur menu animée");
-        // Push du contenu d'onglet 300 ms directionnel, coupé
-        // avec le réglage ; courbes non écrites chez IINA =
-        // défaut système macOS ease-in-ease-out, sauf les
-        // survols fond/bordure en 110 ms ease-out assumés
-        // (réponse native, adaptation documentée).
-        assert!(ui.contains("x: root.tab-slide;"));
-        assert!(ui.contains("animate x { duration: root.tabs-dur; easing: ease-in-out; }"));
-        assert!(ui.contains("root.open && root.animations-enabled"));
+        // Changement d'onglet sidebar instantané façon
+        // Nami : aucun glissement de contenu, tabs-dur
+        // figée à 0 ms.
+        assert!(!ui.contains("tab-slide"));
+        assert!(ui.contains("property <duration> tabs-dur: 0ms;"));
         assert_eq!(ui.matches("easing: ease-out").count(),
             ui.matches("duration: root.hover-dur").count(),
             "ease-out hors survol");

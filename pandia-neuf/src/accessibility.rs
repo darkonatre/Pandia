@@ -118,9 +118,10 @@ mod tests {
         // sidebar Historique, fenêtre Historique : une
         // seule surface de recherche visible à la fois
         // dans la fenêtre principale) :
-        // neuf régions live dans la source : les trois
-        // compteurs de recherche partagent le composant
-        // DebouncedLiveCount (une seule déclaration).
+        // sept régions live dans la source : les
+        // compteurs de recherche sidebar sont retirés
+        // (règle n°1 stricte), seul celui de la fenêtre
+        // Historique séparée partage DebouncedLiveCount.
         assert_eq!(ui.matches("accessible-live-region: polite;").count(), 9,
                    "régions live dupliquées ou perdues");
         assert!(ui.contains("accessible-label: root.notice;"),
@@ -133,8 +134,6 @@ mod tests {
         // Compteurs de recherche annoncés en direct sur
         // les trois surfaces, sans voler le focus.
         for needle in [
-            "playlist-search-count := DebouncedLiveCount {",
-            "history-search-count := DebouncedLiveCount {",
             "history-window-search-count := DebouncedLiveCount {",
         ] {
             let at = ui.find(needle).expect(needle);
@@ -159,13 +158,7 @@ mod tests {
         // Espace), focus visible en fond accent ou bord,
         // gardes identiques au clic sur chaque surface.
         for needle in [
-            "playlist-chip-focus := FocusScope {",
-            "playlist-clear-recent-focus := FocusScope {",
-            "history-chip-focus := FocusScope {",
-            "history-clear-recent-focus := FocusScope {",
             "chip-focus := FocusScope {",
-            "playlist-chip-focus.has-focus",
-            "history-chip-focus.has-focus",
             "chip-focus.has-focus",
         ] {
             assert!(ui.contains(needle),
@@ -236,7 +229,6 @@ mod tests {
             "text: root.lang-en ? \"Confirm\" : \"Valider\";",
             "text: root.lang-en ? \"Move this file to the trash?\"",
             "text: root.lang-en ? \"Move to trash\" : \"Mettre à la corbeille\";",
-            "text: root.lang-en ? \"Clear except current\" : \"Vider sauf en cours\";",
             "text: root.lang-en ? \"Info\" : \"Infos\";",
         ] {
             assert!(ui.contains(needle), "surface visible non traduite : {needle}");

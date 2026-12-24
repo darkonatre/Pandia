@@ -30,14 +30,13 @@ pub const SIDEBAR_TAB_INDICATOR_R: f32 = 1.5;
 /// Contenu des sidebars remodelé Nami (24 déc., valeurs
 /// relevées seules, aucun code/asset GPL) : surlignage
 /// de ligne rayon 4 jusqu'à 4 px des bords du panneau,
-/// carte de groupe rayon 8, boutons icône rayon 6,
+/// aucune carte ni pied, boutons icône rayon 6,
 /// en-tête de section 12 semibold secondaire, titre de
 /// ligne 13, durée/temps 12, interrupteur 40x20 pouce
 /// 12, pouce de curseur rond 20, ouverture 220 ms
 /// ease-out et fermeture 200 ms ease-in.
 pub const SIDEBAR_ROW_RADIUS: f32 = 4.0;
 pub const SIDEBAR_LIST_GUTTER: f32 = 4.0;
-pub const SIDEBAR_CARD_RADIUS: f32 = 8.0;
 pub const SIDEBAR_ICON_BTN_RADIUS: f32 = 6.0;
 pub const SIDEBAR_SECTION_FONT: f32 = 12.0;
 pub const SIDEBAR_TOGGLE_W: f32 = 40.0;
@@ -283,7 +282,7 @@ pub fn playlist_adaptive_density(
     (row_h, spacing, row_h + spacing)
 }
 
-/// Bornes de carte d'une ligne des réglages rapides :
+/// Bornes de section d'une ligne des réglages rapides :
 /// (première, dernière) de son groupe, par onglet, sans
 /// jamais ajouter ni déplacer de ligne (les indices
 /// portent les actions). Mise en page : apparence,
@@ -292,9 +291,9 @@ pub fn playlist_adaptive_density(
 /// Audio : délai et volume, puis égaliseur entier
 /// (profils utilisateur variables en fin de liste).
 /// Sous-titres : taille et délai, position, secondaire.
-/// Onglet ou indice inconnu : carte d'une seule ligne,
+/// Onglet ou indice inconnu : section d'une seule ligne,
 /// jamais de groupe inventé.
-pub fn quick_card_bounds(tab: i32, index: usize, count: usize)
+pub fn quick_section_bounds(tab: i32, index: usize, count: usize)
     -> (bool, bool) {
     if index >= count {
         return (true, true);
@@ -316,10 +315,10 @@ pub fn quick_card_bounds(tab: i32, index: usize, count: usize)
 }
 
 /// Titre du groupe dont `index` est la première ligne,
-/// ou `None` pour toute autre ligne : un titre par carte
+/// ou `None` pour toute autre ligne : un titre par section
 /// des réglages rapides, FR/EN, aucun titre inventé hors
 /// des quatre onglets ou hors liste. Miroir exact de
-/// `card-title` dans app.slint, prouvé par gardes source.
+/// `section-title` dans app.slint, prouvé par gardes source.
 pub fn quick_group_title(
     tab: i32,
     index: usize,
@@ -327,7 +326,7 @@ pub fn quick_group_title(
     lang_en: bool,
 ) -> Option<&'static str> {
     if index >= count
-        || !quick_card_bounds(tab, index, count).0
+        || !quick_section_bounds(tab, index, count).0
     {
         return None;
     }
@@ -1941,9 +1940,8 @@ mod tests {
     fn garde_ui_contenu_sidebar_nami() {
         assert_eq!(
             (SIDEBAR_ROW_RADIUS, SIDEBAR_LIST_GUTTER,
-             SIDEBAR_CARD_RADIUS, SIDEBAR_ICON_BTN_RADIUS,
-             SIDEBAR_SECTION_FONT),
-            (4.0, 4.0, 8.0, 6.0, 12.0));
+             SIDEBAR_ICON_BTN_RADIUS, SIDEBAR_SECTION_FONT),
+            (4.0, 4.0, 6.0, 12.0));
         assert_eq!(
             (SIDEBAR_TOGGLE_W, SIDEBAR_TOGGLE_H,
              SIDEBAR_TOGGLE_THUMB, SIDEBAR_SLIDER_THUMB,
@@ -1959,7 +1957,8 @@ mod tests {
         for requis in [
             "x: -(root.panel-pad-x - 4px);",
             "border-radius: 4px;",
-            "? 8px : 0px;",
+            "in property <bool> quick-mode: false;",
+            "property <duration> tabs-dur: 0ms;",
             "font-size: 12px;",
             "width: 40px; height: 20px;",
             "width: 12px; height: 12px;",
@@ -1979,6 +1978,16 @@ mod tests {
             "width: 44px; height: 24px;",
             "width: 16px; height: 10px;",
             "Filet de liste continue",
+            // Règle n°1 stricte : ni carte, ni pied, ni
+            // recherche/pastilles/basculeur dans les
+            // sidebars, ni glissement d'onglet.
+            "card-mode", "group-card", "panel-footer",
+            "playlist-search :=", "history-search :=",
+            "playlist-recent-searches.length",
+            "history-recent-searches.length",
+            "root.history-grouping(true)",
+            "Pied de sidebar", "Barre du bas playlist",
+            "tab-slide", "Fond de carte continu",
         ] {
             assert!(!sidebar.contains(interdit),
                 "ancien contenu sidebar revenu : {interdit}");
@@ -3601,13 +3610,10 @@ mod tests {
             "root.kind == 13",
             "root.kind == 16",
             "if root.playlist-mode && i == root.panel-current-index: DrawnGlyph {",
-            "kind: root.playlist-loop-mode == 1 ? 8 : 7;",
             "kind: row.kind == 1 ? 11 : row.kind == 2 ? 12 : 13;",
             "glyph-kind: root.width >= 620px ? -1 : 14;",
             "glyph-kind: root.width >= 620px ? -1 : 15;",
             "kind: item.collapsed ? 5 : 16;",
-            "(root.lang-en ? \"Original order\" : \"Ordre d’origine\")",
-            "(root.lang-en ? \"Shuffle\" : \"Mélanger\")",
             // Corrections d'audit : pointes du tri
             // écartées, boucle-un allégée, têtes de
             // notes pleines plutôt que contours empâtés.
@@ -3618,7 +3624,7 @@ mod tests {
             assert!(ui.contains(requis),
                 "garde glyphes dessinés absente : {requis}");
         }
-        assert!(ui.matches("DrawnGlyph {").count() >= 25,
+        assert!(ui.matches("DrawnGlyph {").count() >= 24,
             "branchements glyphes dessinés incomplets");
         for symbole in [
             "text: \"✕\"", "text: \"↑\"", "text: \"↓\"",
@@ -3771,29 +3777,29 @@ mod tests {
     }
 
     #[test]
-    fn cartes_reglages_rapides_groupes_et_densite() {
+    fn sections_reglages_rapides_groupes_et_densite() {
         // Pas toujours hauteur + écart de groupe.
         assert_eq!(QUICK_ROW_PITCH, 56.0);
         assert_eq!(QUICK_COMPACT_ROW_PITCH, 46.0);
         assert!(QUICK_ROW_H > PANEL_ROW_H);
         assert!(QUICK_COMPACT_ROW_H > COMPACT_ROW_H);
         assert!(QUICK_COMPACT_ROW_PITCH < QUICK_ROW_PITCH);
-        // Mise en page, 12 lignes : quatre cartes de trois.
+        // Mise en page, 12 lignes : quatre sections de trois.
         for (i, want) in [(0, (true, false)), (1, (false, false)),
                           (2, (false, true)), (3, (true, false)),
                           (5, (false, true)), (6, (true, false)),
                           (8, (false, true)), (9, (true, false)),
                           (11, (false, true))] {
-            assert_eq!(quick_card_bounds(0, i, 12), want, "layout {i}");
+            assert_eq!(quick_section_bounds(0, i, 12), want, "layout {i}");
         }
         // Vidéo, 9 lignes : format et lecture, puis
         // ajustements d'image réinitialisation comprise.
-        assert_eq!(quick_card_bounds(1, 0, 9), (true, false));
-        assert_eq!(quick_card_bounds(1, 2, 9), (false, true));
-        assert_eq!(quick_card_bounds(1, 3, 9), (true, false));
-        assert_eq!(quick_card_bounds(1, 7, 9), (false, false));
-        assert_eq!(quick_card_bounds(1, 8, 9), (false, true));
-        // Un titre par carte, FR/EN, aucun ailleurs.
+        assert_eq!(quick_section_bounds(1, 0, 9), (true, false));
+        assert_eq!(quick_section_bounds(1, 2, 9), (false, true));
+        assert_eq!(quick_section_bounds(1, 3, 9), (true, false));
+        assert_eq!(quick_section_bounds(1, 7, 9), (false, false));
+        assert_eq!(quick_section_bounds(1, 8, 9), (false, true));
+        // Un titre par section, FR/EN, aucun ailleurs.
         for (tab, count, want) in [
             (0, 12, 4), (1, 9, 2), (2, 5, 2), (2, 7, 2),
             (3, 6, 3), (9, 4, 0), (0, 0, 0),
@@ -3815,36 +3821,34 @@ mod tests {
                    Some("Sous-titre secondaire"));
         assert_eq!(quick_group_title(0, 1, 12, false), None);
         assert_eq!(quick_group_title(0, 12, 12, false), None);
-        // Audio : profils variables, la carte égaliseur
+        // Audio : profils variables, la section égaliseur
         // finit toujours à la dernière ligne réelle.
         for count in [5usize, 6, 7] {
-            assert_eq!(quick_card_bounds(2, 1, count), (false, true));
-            assert_eq!(quick_card_bounds(2, 2, count), (true, false));
-            assert_eq!(quick_card_bounds(2, count - 1, count),
+            assert_eq!(quick_section_bounds(2, 1, count), (false, true));
+            assert_eq!(quick_section_bounds(2, 2, count), (true, false));
+            assert_eq!(quick_section_bounds(2, count - 1, count),
                        (false, true));
         }
-        // Sous-titres, 6 lignes : trois cartes de deux.
+        // Sous-titres, 6 lignes : trois sections de deux.
         for i in [0usize, 2, 4] {
-            assert_eq!(quick_card_bounds(3, i, 6), (true, false));
-            assert_eq!(quick_card_bounds(3, i + 1, 6), (false, true));
+            assert_eq!(quick_section_bounds(3, i, 6), (true, false));
+            assert_eq!(quick_section_bounds(3, i + 1, 6), (false, true));
         }
-        // Inconnu ou hors liste : carte seule, rien inventé.
-        assert_eq!(quick_card_bounds(9, 0, 4), (true, true));
-        assert_eq!(quick_card_bounds(0, 12, 12), (true, true));
-        assert_eq!(quick_card_bounds(0, 0, 0), (true, true));
+        // Inconnu ou hors liste : section seule, rien inventé.
+        assert_eq!(quick_section_bounds(9, 0, 4), (true, true));
+        assert_eq!(quick_section_bounds(0, 12, 12), (true, true));
+        assert_eq!(quick_section_bounds(0, 0, 0), (true, true));
         // Gardes source : Slint porte les mêmes nombres et
         // les mêmes groupes, seulement sur le panneau 2.
         let ui = include_str!("../ui/app.slint")
             .replace("\r\n", "\n");
         for needle in [
-            "card-mode: root.settings-panel == 2;",
+            "in property <bool> quick-mode: false;",
             "root.compact-interface ? 36px : 44px",
             "root.compact-interface ? 10px : 12px",
             "root.compact-interface ? 46px : 56px",
             "root.compact-interface ? 12px : 13px",
-            "function card-first(tab: int, index: int, count: int) -> bool",
-            "function card-last(tab: int, index: int, count: int) -> bool",
-            "function card-title(tab: int, index: int, count: int, lang-en: bool) -> string",
+            "function section-title(tab: int, index: int, count: int, lang-en: bool) -> string",
             "\"Apparence\"",
             "\"Liquid Glass\"",
             "\"Ajustements d'image\"",
@@ -3926,7 +3930,7 @@ mod tests {
             "root.quick-surplus * 0.10",
             "root.compact ? 6px : 8px",
             "panel-flick.height - 28px",
-            "root.card-title-count * root.card-title-h",
+            "root.section-title-count * root.section-title-h",
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");
         }

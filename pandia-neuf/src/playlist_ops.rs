@@ -913,11 +913,8 @@ mod tests {
             // Ctrl/Maj+clic : sélection seule, pas panel-item.
             "root.playlist-select-click(i,",
             "callback playlist-select-click(int, bool, bool);",
-            // Bouton Retirer au pied, actif si sélection,
-            // libellé accessible avec le nombre.
-            "root.playlist-action(\"remove-selected\", 0);",
-            "Retirer la sélection (",
-            "root.playlist-selection-count > 0;",
+            // Retrait sélection au clavier (Suppr) et au
+            // contexte, pied retiré règle n°1 stricte.
             // Suppr nommé pour le handler clavier.
             "event.text == Key.Delete ? \"Delete\"",
         ] {

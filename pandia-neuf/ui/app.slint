@@ -115,6 +115,14 @@ export struct PanelRow {
 // Pandia ou paire libellé/valeur composée côté Rust
 // depuis les vraies propriétés libmpv, libellé
 // accessible complet pour Narrator.
+export struct KeyBindingRow {
+    key: string,
+    command: string,
+    source: string,
+    editable: bool,
+    accessible-label: string,
+}
+
 export struct InspectorRow {
     label: string,
     value: string,
@@ -8365,6 +8373,20 @@ export component SettingsWindow inherits Window {
     callback page-clicked(int);
     callback mpv-config-save(string, string);
     callback mpv-config-open-folder();
+    in-out property <bool> keybindings-open: false;
+    in-out property <[KeyBindingRow]> keybinding-rows: [];
+    in-out property <string> keybinding-filter: "";
+    in-out property <bool> keybinding-show-defaults: true;
+    in-out property <int> keybinding-selected: -1;
+    in-out property <string> keybinding-key-field: "";
+    in-out property <string> keybinding-command-field: "";
+    callback keybindings-open-request();
+    callback keybindings-filter-changed(string, bool);
+    callback keybindings-row-clicked(int);
+    callback keybindings-add-update(string, string);
+    callback keybindings-delete();
+    callback keybindings-save();
+    callback keybindings-close();
     callback row-clicked(int);
     callback browse-clicked(int);
     callback open-folder-clicked(int);
@@ -8607,6 +8629,28 @@ export component SettingsWindow inherits Window {
                                                 accessible-label: root.lang-en ? "Save mpv configuration" : "Enregistrer la configuration mpv";
                                                 accessible-action-default => { self.clicked(); }
                                                 clicked => { root.mpv-config-save(root.mpv-conf-text, root.input-conf-text); }
+                                            }
+                                        }
+                                        Rectangle {
+                                            width: 240px; height: 32px;
+                                            border-radius: 4px;
+                                            background: customize-touch.has-hover ? Palette.veil-18 : Palette.veil-08;
+                                            border-width: 1px;
+                                            border-color: Palette.veil-18;
+                                            Text {
+                                                accessible-role: none;
+                                                text: root.lang-en ? "Customize key bindings…" : "Personnaliser les raccourcis…";
+                                                font-size: 14px;
+                                                color: Palette.text;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            customize-touch := TouchArea {
+                                                accessible-role: button;
+                                                accessible-label: root.lang-en ? "Customize key bindings" : "Personnaliser les raccourcis";
+                                                accessible-action-default => { self.clicked(); }
+                                                clicked => { root.keybindings-open-request(); }
                                             }
                                         }
                                         Rectangle {
@@ -9166,6 +9210,284 @@ export component SettingsWindow inherits Window {
                                 accessible-label: root.lang-en ? "Close" : "Fermer";
                                 accessible-action-default => { self.clicked(); }
                                 clicked => { root.close-window(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Éditeur de raccourcis modal façon Nami :
+        // contenu 640, filtre, défauts mpv, liste
+        // 200..360, champs bas, note, Enregistrer/Fermer.
+        Rectangle {
+            visible: root.keybindings-open;
+            width: parent.width;
+            height: parent.height;
+            background: Palette.surface-a90;
+            opacity: root.keybindings-open ? 1 : 0;
+            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            accessible-role: groupbox;
+            accessible-label: root.lang-en ? "Key bindings" : "Raccourcis clavier";
+            TouchArea { enabled: root.keybindings-open; }
+            Rectangle {
+                width: min(640px, parent.width - 32px);
+                height: min(620px, parent.height - 32px);
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 8px;
+                background: Palette.surface-3;
+                border-width: 1px;
+                border-color: Palette.veil-18;
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 8px;
+                    Text {
+                        accessible-role: none;
+                        height: 24px;
+                        text: root.lang-en ? "Key bindings" : "Raccourcis clavier";
+                        font-size: 18px; font-weight: 600;
+                        color: Palette.text;
+                        vertical-alignment: center;
+                    }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 32px;
+                            border-radius: 4px;
+                            background: Palette.veil-08;
+                            border-width: 1px;
+                            border-color: kb-filter.has-focus ? Palette.accent : Palette.veil-18;
+                            kb-filter := TextInput {
+                                accessible-role: text-input;
+                                accessible-label: root.lang-en ? "Filter by key or command" : "Filtrer par touche ou commande";
+                                accessible-value: self.text;
+                                enabled: root.keybindings-open;
+                                x: 10px; width: parent.width - 20px; height: parent.height;
+                                text <=> root.keybinding-filter;
+                                font-size: 14px; color: Palette.text;
+                                vertical-alignment: center;
+                                single-line: true;
+                                edited => { root.keybindings-filter-changed(self.text, root.keybinding-show-defaults); }
+                            }
+                            if root.keybinding-filter == "": Text {
+                                accessible-role: none;
+                                x: 10px; width: parent.width - 20px;
+                                text: root.lang-en ? "Filter by key or command" : "Filtrer par touche ou commande";
+                                font-size: 14px; color: Palette.text-secondary;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Rectangle {
+                            width: 190px; height: 32px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Rectangle {
+                                    width: 20px; height: 20px; y: 6px;
+                                    border-radius: 4px;
+                                    background: root.keybinding-show-defaults ? Palette.accent-fill : Palette.veil-08;
+                                    border-width: 1px;
+                                    border-color: Palette.veil-18;
+                                    if root.keybinding-show-defaults: DrawnGlyph {
+                                        kind: 16; width: parent.width; height: parent.height;
+                                        glyph-size: 14px; glyph-color: Palette.on-accent;
+                                    }
+                                }
+                                Text {
+                                    accessible-role: none;
+                                    text: root.lang-en ? "Show mpv defaults" : "Afficher les défauts mpv";
+                                    font-size: 14px; color: Palette.text;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            TouchArea {
+                                accessible-role: checkbox;
+                                accessible-label: root.lang-en ? "Show mpv defaults" : "Afficher les défauts mpv";
+                                accessible-checkable: true;
+                                accessible-checked: root.keybinding-show-defaults;
+                                enabled: root.keybindings-open;
+                                accessible-action-default => { self.clicked(); }
+                                clicked => {
+                                    root.keybinding-show-defaults = !root.keybinding-show-defaults;
+                                    root.keybindings-filter-changed(root.keybinding-filter, root.keybinding-show-defaults);
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        min-height: 200px;
+                        max-height: 360px;
+                        border-radius: 4px;
+                        background: Palette.veil-08;
+                        border-width: 1px;
+                        border-color: Palette.veil-18;
+                        Flickable {
+                            width: parent.width; height: parent.height;
+                            accessible-role: list;
+                            accessible-label: root.lang-en ? "Key bindings" : "Raccourcis clavier";
+                            accessible-item-count: root.keybinding-rows.length;
+                            content-height: 28px * root.keybinding-rows.length;
+                            VerticalLayout {
+                                alignment: start;
+                                spacing: 0px;
+                                for row[i] in root.keybinding-rows: Rectangle {
+                                    height: 28px;
+                                    background: i == root.keybinding-selected ? Palette.veil-18 : kb-row-touch.has-hover ? Palette.veil-08 : transparent;
+                                    HorizontalLayout {
+                                        padding-left: 8px; padding-right: 8px;
+                                        spacing: 10px;
+                                        Text {
+                                            accessible-role: none;
+                                            width: 130px;
+                                            text: row.key;
+                                            font-family: "Cascadia Mono";
+                                            font-size: 12px; color: Palette.text;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            accessible-role: none;
+                                            horizontal-stretch: 1;
+                                            text: row.command;
+                                            font-family: "Cascadia Mono";
+                                            font-size: 12px; color: Palette.text-soft;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            accessible-role: none;
+                                            text: row.source;
+                                            font-size: 12px; color: Palette.text-secondary;
+                                            opacity: 0.6;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    kb-row-touch := TouchArea {
+                                        accessible-role: list-item;
+                                        accessible-label: row.accessible-label;
+                                        accessible-item-selectable: true;
+                                        accessible-item-selected: i == root.keybinding-selected;
+                                        accessible-item-index: i;
+                                        accessible-item-count: root.keybinding-rows.length;
+                                        enabled: root.keybindings-open;
+                                        accessible-action-default => { self.clicked(); }
+                                        clicked => { root.keybindings-row-clicked(i); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        Rectangle {
+                            width: 150px; height: 32px;
+                            border-radius: 4px; background: Palette.veil-08;
+                            border-width: 1px;
+                            border-color: kb-key.has-focus ? Palette.accent : Palette.veil-18;
+                            kb-key := TextInput {
+                                accessible-role: text-input;
+                                accessible-label: root.lang-en ? "Key" : "Touche";
+                                accessible-value: self.text;
+                                enabled: root.keybindings-open;
+                                x: 10px; width: parent.width - 20px; height: parent.height;
+                                text <=> root.keybinding-key-field;
+                                font-family: "Cascadia Mono"; font-size: 12px; color: Palette.text;
+                                vertical-alignment: center; single-line: true;
+                            }
+                            if root.keybinding-key-field == "": Text {
+                                accessible-role: none; x: 10px;
+                                text: "e.g. Ctrl+r";
+                                font-family: "Cascadia Mono"; font-size: 12px; color: Palette.text-secondary;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1; height: 32px;
+                            border-radius: 4px; background: Palette.veil-08;
+                            border-width: 1px;
+                            border-color: kb-command.has-focus ? Palette.accent : Palette.veil-18;
+                            kb-command := TextInput {
+                                accessible-role: text-input;
+                                accessible-label: root.lang-en ? "mpv command" : "Commande mpv";
+                                accessible-value: self.text;
+                                enabled: root.keybindings-open;
+                                x: 10px; width: parent.width - 20px; height: parent.height;
+                                text <=> root.keybinding-command-field;
+                                font-family: "Cascadia Mono"; font-size: 12px; color: Palette.text;
+                                vertical-alignment: center; single-line: true;
+                            }
+                            if root.keybinding-command-field == "": Text {
+                                accessible-role: none; x: 10px;
+                                text: "e.g. seek 10; show-text Forward";
+                                font-family: "Cascadia Mono"; font-size: 12px; color: Palette.text-secondary;
+                                vertical-alignment: center; overflow: elide;
+                            }
+                        }
+                        Rectangle {
+                            width: 120px; height: 32px; border-radius: 4px;
+                            background: Palette.veil-08; border-width: 1px; border-color: Palette.veil-18;
+                            Text { accessible-role: none; text: root.lang-en ? "Add / update" : "Ajouter / mettre à jour"; font-size: 14px; color: Palette.text; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                            TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.lang-en ? "Add / update" : "Ajouter / mettre à jour";
+                                enabled: root.keybindings-open;
+                                accessible-action-default => { self.clicked(); }
+                                clicked => { root.keybindings-add-update(root.keybinding-key-field, root.keybinding-command-field); }
+                            }
+                        }
+                        Rectangle {
+                            width: 96px; height: 32px; border-radius: 4px;
+                            background: Palette.veil-08; border-width: 1px; border-color: Palette.veil-18;
+                            opacity: root.keybinding-selected >= 0 && root.keybinding-rows[root.keybinding-selected].editable ? 1 : 0.45;
+                            Text { accessible-role: none; text: root.lang-en ? "Delete" : "Supprimer"; font-size: 14px; color: Palette.text; horizontal-alignment: center; vertical-alignment: center; }
+                            TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.lang-en ? "Delete" : "Supprimer";
+                                enabled: root.keybindings-open && root.keybinding-selected >= 0 && root.keybinding-rows[root.keybinding-selected].editable;
+                                accessible-enabled: self.enabled;
+                                accessible-action-default => { if (self.enabled) { self.clicked(); } }
+                                clicked => { root.keybindings-delete(); }
+                            }
+                        }
+                    }
+                    Text {
+                        accessible-role: text;
+                        accessible-label: self.text;
+                        text: root.lang-en
+                            ? "Saving writes input.conf and applies immediately. Reserved Pandia shortcuts and unsafe commands are refused. See the mpv manual, Input Commands."
+                            : "Enregistrer écrit input.conf et applique immédiatement. Les raccourcis réservés de Pandia et les commandes dangereuses sont refusés. Voir le manuel mpv, Input Commands.";
+                        font-size: 12px; color: Palette.text-secondary;
+                        opacity: 0.7; wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        height: 32px; spacing: 8px; alignment: end;
+                        Rectangle {
+                            width: 96px; height: 32px; border-radius: 4px;
+                            background: Palette.veil-08; border-width: 1px; border-color: Palette.veil-18;
+                            Text { accessible-role: none; text: root.lang-en ? "Close" : "Fermer"; font-size: 14px; color: Palette.text; horizontal-alignment: center; vertical-alignment: center; }
+                            TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.lang-en ? "Close key bindings" : "Fermer les raccourcis";
+                                enabled: root.keybindings-open;
+                                accessible-action-default => { self.clicked(); }
+                                clicked => { root.keybindings-close(); }
+                            }
+                        }
+                        Rectangle {
+                            width: 96px; height: 32px; border-radius: 4px;
+                            background: Palette.accent-fill;
+                            Text { accessible-role: none; text: root.lang-en ? "Save" : "Enregistrer"; font-size: 14px; font-weight: 600; color: Palette.on-accent; horizontal-alignment: center; vertical-alignment: center; }
+                            TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.lang-en ? "Save key bindings" : "Enregistrer les raccourcis";
+                                enabled: root.keybindings-open;
+                                accessible-action-default => { self.clicked(); }
+                                clicked => { root.keybindings-save(); }
                             }
                         }
                     }

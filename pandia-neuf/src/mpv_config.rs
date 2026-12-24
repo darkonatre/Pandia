@@ -183,6 +183,30 @@ pub fn command_is_safe(command: &str) -> bool {
         if !SAFE.contains(&head.as_str()) {
             return false;
         }
+        // set/cycle/add/multiply/toggle : la propriété
+        // visée passe le même filtre sûr que mpv.conf
+        // (vo, osc, scripts, chemins refusés).
+        if matches!(head.as_str(), "set" | "cycle" | "add" | "multiply" | "toggle") {
+            let Some(property) = part.split_whitespace().nth(1) else {
+                return false;
+            };
+            if crate::panels::parse_mpv_options(
+                &format!("{property}=yes")).is_empty()
+            {
+                return false;
+            }
+        }
+        // vf/af : bascule de filtres connus seulement,
+        // jamais de graphe lavfi libre.
+        if matches!(head.as_str(), "vf" | "af") {
+            let words: Vec<&str> = part.split_whitespace().collect();
+            if words.len() != 3 || words[1] != "toggle"
+                || !matches!(words[2],
+                    "hflip" | "vflip" | "rotate" | "crop" | "dynaudnorm")
+            {
+                return false;
+            }
+        }
         // Aucun chemin, aucune URL, aucun guillemet
         // d'échappement dans les arguments.
         !part.contains("://")
@@ -263,6 +287,11 @@ mod tests {
         assert!(!command_is_safe("loadfile http://x"));
         assert!(!command_is_safe("seek 10; quit"));
         assert!(!command_is_safe(""));
+        assert!(!command_is_safe("set vo gpu"));
+        assert!(!command_is_safe("set osc yes"));
+        assert!(command_is_safe("set volume 80"));
+        assert!(command_is_safe("vf toggle hflip"));
+        assert!(!command_is_safe("vf set lavfi-complex=x"));
     }
 
     #[test]
@@ -274,9 +303,96 @@ mod tests {
     }
 
     #[test]
+    fn dispatch_input_conf_sur_et_converti() {
+        let model = parse_input_conf(
+            "Ctrl+r seek 10\nSPACE cycle pause\nx run evil\n");
+        assert_eq!(command_for_event(&model, "r", true, false, false),
+                   Some("seek 10".to_string()));
+        assert_eq!(command_for_event(&model, " ", false, false, false),
+                   Some("cycle pause".to_string()));
+        assert_eq!(command_for_event(&model, "x", false, false, false), None);
+        assert_eq!(mpv_key_to_spec("Shift+PGDWN"), "Maj+PageDown");
+    }
+
+    #[test]
     fn chemins_sous_dossier_mpv() {
         assert!(config_dir().ends_with("mpv"));
         assert!(mpv_conf_path().ends_with("mpv.conf"));
         assert!(input_conf_path().ends_with("input.conf"));
     }
+}
+
+/// Convertit une touche mpv (`Ctrl+r`, `SPACE`, `PGDWN`)
+/// en forme Pandia analysable par le résolveur clavier.
+pub fn mpv_key_to_spec(key: &str) -> String {
+    key.split('+')
+        .map(|part| match part.trim().to_ascii_uppercase().as_str() {
+            "SHIFT" => "Maj".to_string(),
+            "SPACE" => "Espace".to_string(),
+            "RIGHT" => "Droite".to_string(),
+            "LEFT" => "Gauche".to_string(),
+            "UP" => "Haut".to_string(),
+            "DOWN" => "Bas".to_string(),
+            "PGUP" => "PageUp".to_string(),
+            "PGDWN" | "PGDN" => "PageDown".to_string(),
+            "ESC" => "Echap".to_string(),
+            _ => part.trim().to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+/// Commande input.conf sûre pour un événement clavier,
+/// ou None. Les raccourcis réservés et personnalisés
+/// Pandia sont résolus avant cet appel dans main.rs.
+pub fn command_for_event(
+    model: &InputConf,
+    key: &str,
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+) -> Option<String> {
+    for entry in &model.entries {
+        if !command_is_safe(&entry.command) {
+            continue;
+        }
+        let Some(binding) =
+            crate::shortcuts::parse_binding(&mpv_key_to_spec(&entry.key))
+        else {
+            continue;
+        };
+        if binding.ctrl != ctrl || binding.alt != alt {
+            continue;
+        }
+        let event_spec = {
+            let mut parts: Vec<&str> = Vec::new();
+            if shift { parts.push("Maj"); }
+            if ctrl { parts.push("Ctrl"); }
+            if alt { parts.push("Alt"); }
+            let key_name = if key == " " { "Espace" } else { key };
+            parts.push(key_name);
+            parts.join("+")
+        };
+        let Some(event_binding) = crate::shortcuts::parse_binding(&event_spec)
+        else {
+            continue;
+        };
+        if binding.key != event_binding.key {
+            continue;
+        }
+        // Caractère sans Maj explicite : Maj ignorée,
+        // comme les raccourcis personnalisés Pandia.
+        let shift_ok = match binding.key {
+            crate::shortcuts::Key::Char(_) | crate::shortcuts::Key::Space
+                if !binding.shift =>
+            {
+                true
+            }
+            _ => binding.shift == shift,
+        };
+        if shift_ok {
+            return Some(entry.command.clone());
+        }
+    }
+    None
 }

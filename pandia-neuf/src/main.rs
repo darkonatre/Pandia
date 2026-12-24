@@ -7618,6 +7618,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     >>> = Rc::new(RefCell::new(Vec::new()));
     let text_edit_from_settings =
         Rc::new(std::cell::Cell::new(false));
+    // Éditeur de raccourcis façon Nami : modèle
+    // input.conf chargé au démarrage pour le dispatch
+    // clavier, rechargé à l'ouverture de l'éditeur.
+    let keybindings_model: Rc<RefCell<pandia_neuf::mpv_config::InputConf>> =
+        Rc::new(RefCell::new(pandia_neuf::mpv_config::parse_input_conf(
+            &pandia_neuf::mpv_config::read_or_empty(
+                &pandia_neuf::mpv_config::input_conf_path())
+                .unwrap_or_default())));
+    let keybindings_rows: Rc<RefCell<Vec<(String, String, bool)>>> =
+        Rc::new(RefCell::new(Vec::new()));
     // Fenêtre Journal séparée façon IINA (cahier §10) :
     // instantané borné relu en arrière-plan à
     // l'ouverture et au bouton Actualiser (thread
@@ -12795,6 +12805,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let text_from_settings = text_edit_from_settings.clone();
         let refresh = refresh_panel.clone();
         let quick = quick.clone();
+        let keybindings_model = keybindings_model.clone();
+        let keybindings_rows = keybindings_rows.clone();
         {
             let open_flag = open_flag.clone();
             let page = page.clone();
@@ -13200,6 +13212,224 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 refresh();
             });
+        }
+        {
+            // Éditeur de raccourcis modal façon Nami :
+            // publication filtrée, entrées utilisateur
+            // éditables, défauts mpv en référence.
+            let weak = weak.clone();
+            let weak_window = weak_window.clone();
+            let open_flag = open_flag.clone();
+            let model = keybindings_model.clone();
+            let rows_map = keybindings_rows.clone();
+            let refresh = refresh.clone();
+            let publish: Rc<dyn Fn()> = {
+                let weak_window = weak_window.clone();
+                let weak = weak.clone();
+                let model = model.clone();
+                let rows_map = rows_map.clone();
+                Rc::new(move || {
+                    let Some(window) = weak_window.upgrade() else { return };
+                    let en = weak.upgrade()
+                        .map(|app| app.get_lang_en()).unwrap_or(false);
+                    let filter = window.get_keybinding_filter().to_string();
+                    let show_defaults = window.get_keybinding_show_defaults();
+                    let mut displayed: Vec<(String, String, bool)> = Vec::new();
+                    for entry in &model.borrow().entries {
+                        if pandia_neuf::mpv_config::binding_matches(
+                            &entry.key, &entry.command, &filter)
+                        {
+                            displayed.push((entry.key.clone(),
+                                            entry.command.clone(), true));
+                        }
+                    }
+                    if show_defaults {
+                        for (key, command) in
+                            pandia_neuf::mpv_config::MPV_DEFAULTS
+                        {
+                            if model.borrow().entries.iter().any(|e| {
+                                e.key.eq_ignore_ascii_case(key)
+                            }) {
+                                continue;
+                            }
+                            if pandia_neuf::mpv_config::binding_matches(
+                                key, command, &filter)
+                            {
+                                displayed.push((key.to_string(),
+                                                command.to_string(), false));
+                            }
+                        }
+                    }
+                    let rows = displayed.iter().map(|(key, command, editable)| {
+                        KeyBindingRow {
+                            key: key.clone().into(),
+                            command: command.clone().into(),
+                            source: if *editable {
+                                "input.conf".into()
+                            } else if en {
+                                "mpv default".into()
+                            } else {
+                                "défaut mpv".into()
+                            },
+                            editable: *editable,
+                            accessible_label: format!("{key}, {command}").into(),
+                        }
+                    }).collect::<Vec<_>>();
+                    *rows_map.borrow_mut() = displayed;
+                    window.set_keybinding_rows(slint::ModelRc::new(
+                        slint::VecModel::from(rows)));
+                })
+            };
+            {
+                let weak_window = weak_window.clone();
+                let model = model.clone();
+                let publish = publish.clone();
+                let open_flag = open_flag.clone();
+                settings_window.on_keybindings_open_request(move || {
+                    if !open_flag.get() { return; }
+                    let Some(window) = weak_window.upgrade() else { return };
+                    *model.borrow_mut() =
+                        pandia_neuf::mpv_config::parse_input_conf(
+                            &pandia_neuf::mpv_config::read_or_empty(
+                                &pandia_neuf::mpv_config::input_conf_path())
+                                .unwrap_or_default());
+                    window.set_keybinding_filter("".into());
+                    window.set_keybinding_show_defaults(true);
+                    window.set_keybinding_selected(-1);
+                    window.set_keybinding_key_field("".into());
+                    window.set_keybinding_command_field("".into());
+                    window.set_keybindings_open(true);
+                    publish();
+                });
+            }
+            {
+                let publish = publish.clone();
+                settings_window.on_keybindings_filter_changed(
+                    move |_filter, _show| { publish(); });
+            }
+            {
+                let weak_window = weak_window.clone();
+                let rows_map = rows_map.clone();
+                settings_window.on_keybindings_row_clicked(move |index| {
+                    let Some(window) = weak_window.upgrade() else { return };
+                    let Ok(index) = usize::try_from(index) else { return };
+                    let Some((key, command, _)) =
+                        rows_map.borrow().get(index).cloned()
+                    else { return };
+                    window.set_keybinding_selected(index as i32);
+                    window.set_keybinding_key_field(key.into());
+                    window.set_keybinding_command_field(command.into());
+                });
+            }
+            {
+                let weak = weak.clone();
+                let weak_window = weak_window.clone();
+                let model = model.clone();
+                let publish = publish.clone();
+                let refresh = refresh.clone();
+                settings_window.on_keybindings_add_update(move |key, command| {
+                    let Some(app) = weak.upgrade() else { return };
+                    let key = key.trim().to_string();
+                    let command = command.trim().to_string();
+                    let en = app.get_lang_en();
+                    let error = if !pandia_neuf::mpv_config::valid_key(&key) {
+                        Some(if en { "Invalid key" } else { "Touche invalide" })
+                    } else if !pandia_neuf::mpv_config::command_is_safe(&command) {
+                        Some(if en {
+                            "Unsafe or unknown mpv command refused"
+                        } else {
+                            "Commande mpv dangereuse ou inconnue refusée"
+                        })
+                    } else if pandia_neuf::shortcuts::validate_spec(
+                        &pandia_neuf::mpv_config::mpv_key_to_spec(&key)).is_err()
+                    {
+                        Some(if en {
+                            "Reserved Pandia shortcut refused"
+                        } else {
+                            "Raccourci réservé de Pandia refusé"
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(error) = error {
+                        app.set_notice(error.into());
+                        refresh();
+                        return;
+                    }
+                    model.borrow_mut().upsert(&key, &command);
+                    if let Some(window) = weak_window.upgrade() {
+                        window.set_keybinding_selected(-1);
+                    }
+                    publish();
+                });
+            }
+            {
+                let weak_window = weak_window.clone();
+                let model = model.clone();
+                let rows_map = rows_map.clone();
+                let publish = publish.clone();
+                settings_window.on_keybindings_delete(move || {
+                    let Some(window) = weak_window.upgrade() else { return };
+                    let selected = window.get_keybinding_selected();
+                    let Ok(index) = usize::try_from(selected) else { return };
+                    let Some((key, _, editable)) =
+                        rows_map.borrow().get(index).cloned()
+                    else { return };
+                    if !editable { return; }
+                    model.borrow_mut().remove(&key);
+                    window.set_keybinding_selected(-1);
+                    window.set_keybinding_key_field("".into());
+                    window.set_keybinding_command_field("".into());
+                    publish();
+                });
+            }
+            {
+                let weak = weak.clone();
+                let weak_window = weak_window.clone();
+                let model = model.clone();
+                let refresh = refresh.clone();
+                settings_window.on_keybindings_save(move || {
+                    let Some(app) = weak.upgrade() else { return };
+                    let text = model.borrow().serialize();
+                    match pandia_neuf::mpv_config::save_input(&text) {
+                        Ok(()) => {
+                            if let Some(window) = weak_window.upgrade() {
+                                window.set_keybindings_open(false);
+                                window.set_input_conf_text(text.into());
+                            }
+                            app.set_notice(video_notice(
+                                "Raccourcis enregistrés et appliqués",
+                                "Key bindings saved and applied",
+                                app.get_lang_en()).into());
+                        }
+                        Err(e) => {
+                            app.set_notice(if app.get_lang_en() {
+                                format!("Key bindings not saved: {e}")
+                            } else {
+                                format!("Raccourcis non enregistrés : {e}")
+                            }.into());
+                        }
+                    }
+                    refresh();
+                });
+            }
+            {
+                let weak_window = weak_window.clone();
+                let model = model.clone();
+                settings_window.on_keybindings_close(move || {
+                    // Fermer sans enregistrer : modèle
+                    // relu du fichier, dispatch inchangé.
+                    *model.borrow_mut() =
+                        pandia_neuf::mpv_config::parse_input_conf(
+                            &pandia_neuf::mpv_config::read_or_empty(
+                                &pandia_neuf::mpv_config::input_conf_path())
+                                .unwrap_or_default());
+                    if let Some(window) = weak_window.upgrade() {
+                        window.set_keybindings_open(false);
+                    }
+                });
+            }
+            let _ = refresh;
         }
         {
             let weak_window = weak_window.clone();
@@ -16105,6 +16335,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let aspect_lock_dispatch = aspect_lock.clone();
         let history_clear_confirm = history_clear_confirm.clone();
         let open_settings_window = open_settings_window.clone();
+        let weak_settings_dispatch = settings_window.as_weak();
         let toggle_inspector_window =
             toggle_inspector_window.clone();
         let screenshot_generation_dispatch =
@@ -16171,6 +16402,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "pandia.raccourcis" => {
                         open_settings_window(
                             pandia_neuf::settings_window::SETTINGS_PAGE_MPV);
+                        if let Some(window) =
+                            weak_settings_dispatch.upgrade()
+                        {
+                            window.invoke_keybindings_open_request();
+                        }
                     }
                     // Réglages rapides façon Nami : même
                     // bascule que l'outil OSC « quick ».
@@ -17524,6 +17760,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let playlist_sel = playlist.clone();
         let refresh_sel = refresh_panel.clone();
         let open_settings_window = open_settings_window.clone();
+        let weak_settings_key = settings_window.as_weak();
+        let keybindings_model_key = keybindings_model.clone();
+        let player_key_event = player.clone();
         let open_log_window = open_log_window.clone();
         let toggle_inspector_window =
             toggle_inspector_window.clone();
@@ -17897,7 +18136,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.invoke_key_action(action.into());
                     true
                 }
-                None => false,
+                None => {
+                    // input.conf façon Nami, après les
+                    // raccourcis réservés et personnalisés
+                    // Pandia : commande sûre seulement,
+                    // dispatch libmpv direct borné.
+                    let command = pandia_neuf::mpv_config::command_for_event(
+                        &keybindings_model_key.borrow(),
+                        &key, ctrl, shift, alt);
+                    match command {
+                        Some(command) => {
+                            if let Some(m) = player_key_event.borrow().as_ref() {
+                                for part in command.split(';') {
+                                    let args: Vec<&str> =
+                                        part.split_whitespace().collect();
+                                    if !args.is_empty() {
+                                        m.command(&args);
+                                    }
+                                }
+                            }
+                            true
+                        }
+                        None => false,
+                    }
+                }
             }
         });
         app.on_key_action(move |name| {
@@ -18049,8 +18311,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Maj+Ctrl+K/S/P façon Nami :
                 // Configuration mpv, bascules réglages
                 // rapides et playlist (mêmes outils).
-                "shortcuts" => open_settings_window(
-                    pandia_neuf::settings_window::SETTINGS_PAGE_MPV),
+                "shortcuts" => {
+                    open_settings_window(
+                        pandia_neuf::settings_window::SETTINGS_PAGE_MPV);
+                    if let Some(window) = weak_settings_key.upgrade() {
+                        window.invoke_keybindings_open_request();
+                    }
+                }
                 "quick-settings" => app.invoke_tool_clicked("quick".into()),
                 "playlist-toggle" => app.invoke_tool_clicked("playlist".into()),
                 "playlist" => { open_panel(&app, 1, 0); refresh(); }

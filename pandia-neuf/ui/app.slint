@@ -4810,7 +4810,7 @@ export component App inherits Window {
     callback delete-key(string, bool, bool) -> int;
     callback video-click();
     callback video-double-click();
-    callback video-scroll(float);
+    callback video-scroll(float, bool);
     // Clic droit sur la vidéo : point du clic en coordonnées
     // fenêtre (px logiques), le menu contextuel s'y ancre
     // côté Rust, borné dans la fenêtre. Jamais une pause.
@@ -5446,7 +5446,7 @@ export component App inherits Window {
         }
         clicked => { fs.focus(); root.video-click(); }
         double-clicked => { root.video-double-click(); }
-        scroll-event(event) => { root.video-scroll(event.delta-y / 1px); return accept; }
+        scroll-event(event) => { root.video-scroll(event.delta-y / 1px, event.modifiers.control); return accept; }
         moved => { root.pointer-activity(); }
         changed mouse-x => { root.pointer-activity(); }
         changed mouse-y => {
@@ -5527,7 +5527,7 @@ export component App inherits Window {
                 root.caption-dragged = false;
             }
             double-clicked => { root.video-double-click(); }
-            scroll-event(event) => { root.video-scroll(event.delta-y / 1px); return accept; }
+            scroll-event(event) => { root.video-scroll(event.delta-y / 1px, event.modifiers.control); return accept; }
             changed mouse-x => { root.pointer-activity(); }
             changed mouse-y => { root.pointer-activity(); }
         }
@@ -7117,7 +7117,7 @@ export component App inherits Window {
         }
         clicked => { fs.focus(); root.toggle-pause(); }
         double-clicked => { root.video-double-click(); }
-        scroll-event(event) => { root.video-scroll(event.delta-y / 1px); return accept; }
+        scroll-event(event) => { root.video-scroll(event.delta-y / 1px, event.modifiers.control); return accept; }
         moved => { root.pointer-activity(); }
         changed mouse-x => { root.pointer-activity(); }
         changed mouse-y => { root.pointer-activity(); }
@@ -7861,7 +7861,7 @@ export component App inherits Window {
                     root.video-double-click();
                 }
             }
-            scroll-event(event) => { root.video-scroll(event.delta-y / 1px); return accept; }
+            scroll-event(event) => { root.video-scroll(event.delta-y / 1px, event.modifiers.control); return accept; }
             changed mouse-x => { root.pointer-activity(); }
             changed mouse-y => { root.pointer-activity(); }
         }

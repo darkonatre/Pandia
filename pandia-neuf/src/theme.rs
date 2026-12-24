@@ -1002,7 +1002,7 @@ mod tests {
         // volume, son double-clic conditionnel ne compte pas
         // dans les trois gestes directs.
         assert_eq!(ui.matches("double-clicked => { root.video-double-click(); }").count(), 3);
-        assert_eq!(ui.matches("root.video-scroll(event.delta-y / 1px)").count(), 4);
+        assert_eq!(ui.matches("root.video-scroll(event.delta-y / 1px, event.modifiers.control)").count(), 4);
         // Modales clavier : focus champ à l'ouverture, Échap
         // ferme et rend le focus (avant : frappe perdue, Échap
         // piégé par le rejet global des touches).

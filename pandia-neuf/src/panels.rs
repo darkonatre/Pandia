@@ -1948,6 +1948,38 @@ pub fn flip_state(vf: &str) -> (bool, bool) {
     (has("hflip"), has("vflip"))
 }
 
+/// Zoom vidéo façon Nami (section Flip/zoom) :
+/// propriété libmpv `video-zoom`, bornée −3..3
+/// (×0,125 à ×8), pincement pavé tactile et
+/// Ctrl+molette au même pas : un cran de molette
+/// (delta Slint 60, ligne winit ×60) vaut +0,1,
+/// comme le delta Windows 120 de la référence.
+/// Valeurs non finies refusées sans changement.
+pub const VIDEO_ZOOM_MIN: f64 = -3.0;
+pub const VIDEO_ZOOM_MAX: f64 = 3.0;
+
+pub fn zoom_after_wheel(current: f64, delta_y: f64) -> f64 {
+    if !current.is_finite() || !delta_y.is_finite() {
+        return if current.is_finite() {
+            current.clamp(VIDEO_ZOOM_MIN, VIDEO_ZOOM_MAX)
+        } else {
+            0.0
+        };
+    }
+    (current + delta_y / 600.0)
+        .clamp(VIDEO_ZOOM_MIN, VIDEO_ZOOM_MAX)
+}
+
+/// Pourcentage affiché du zoom, comme l'OSD de la
+/// référence : 2^zoom × 100, arrondi.
+pub fn zoom_percent(zoom: f64) -> i64 {
+    if !zoom.is_finite() {
+        return 100;
+    }
+    (2f64.powf(zoom.clamp(VIDEO_ZOOM_MIN, VIDEO_ZOOM_MAX)) * 100.0)
+        .round() as i64
+}
+
 /// Bornes des réglages rapides (celles des propriétés mpv correspondantes).
 pub const SPEED_MIN: f64 = 0.25;
 pub const SPEED_MAX: f64 = 4.0;
@@ -5525,6 +5557,24 @@ mod tests {
         assert_eq!(flip_state("crop=100:100, vflip"), (false, true));
         // Un filtre au nom voisin ne compte pas.
         assert_eq!(flip_state("hflip2,my-vflip"), (false, false));
+    }
+
+    #[test]
+    fn zoom_molette_nami_borne() {
+        // Un cran Slint (60) = +0,1 comme Nami.
+        assert!((zoom_after_wheel(0.0, 60.0) - 0.1).abs() < 1e-9);
+        assert!((zoom_after_wheel(0.0, -60.0) + 0.1).abs() < 1e-9);
+        // Pincement fin : delta proportionnel.
+        assert!((zoom_after_wheel(0.0, 6.0) - 0.01).abs() < 1e-9);
+        assert_eq!(zoom_after_wheel(2.95, 600.0), 3.0);
+        assert_eq!(zoom_after_wheel(-2.95, -600.0), -3.0);
+        assert_eq!(zoom_after_wheel(f64::NAN, 60.0), 0.0);
+        assert_eq!(zoom_after_wheel(1.0, f64::INFINITY), 1.0);
+        assert_eq!(zoom_percent(0.0), 100);
+        assert_eq!(zoom_percent(1.0), 200);
+        assert_eq!(zoom_percent(-1.0), 50);
+        assert_eq!(zoom_percent(3.0), 800);
+        assert_eq!(zoom_percent(f64::NAN), 100);
     }
 
     // -- Réglages : 11 pages -----------------------------------------------------

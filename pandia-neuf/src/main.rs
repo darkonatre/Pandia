@@ -3092,7 +3092,7 @@ fn apply_quick_slider(
         return false;
     }
     match tab {
-        1 if (5..=9).contains(&idx) => {
+        1 if (6..=10).contains(&idx) => {
             let value = value.round().clamp(
                 pandia_neuf::panels::ADJUSTMENT_MIN as f64,
                 pandia_neuf::panels::ADJUSTMENT_MAX as f64,
@@ -3100,10 +3100,10 @@ fn apply_quick_slider(
             let props = {
                 let mut q = quick.borrow_mut();
                 match idx {
-                    5 => q.set_brightness(value),
-                    6 => q.set_contrast(value),
-                    7 => q.set_saturation(value),
-                    8 => q.set_gamma(value),
+                    6 => q.set_brightness(value),
+                    7 => q.set_contrast(value),
+                    8 => q.set_saturation(value),
+                    9 => q.set_gamma(value),
                     _ => q.set_hue(value),
                 };
                 q.to_mpv_properties()
@@ -3254,11 +3254,11 @@ fn quick_slider_value(
     let q = quick.borrow();
     match tab {
         1 => match idx {
-            5 => Some((q.brightness() as f64, 10.0)),
-            6 => Some((q.contrast() as f64, 10.0)),
-            7 => Some((q.saturation() as f64, 10.0)),
-            8 => Some((q.gamma() as f64, 10.0)),
-            9 => Some((q.hue() as f64, 10.0)),
+            6 => Some((q.brightness() as f64, 10.0)),
+            7 => Some((q.contrast() as f64, 10.0)),
+            8 => Some((q.saturation() as f64, 10.0)),
+            9 => Some((q.gamma() as f64, 10.0)),
+            10 => Some((q.hue() as f64, 10.0)),
             _ => None,
         },
         2 if idx == 0 => Some((
@@ -12266,6 +12266,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     "Retourne l'image de haut en bas"
                                 },
                                 flip_v, lang_en),
+                            panel_action(
+                                if lang_en { "Reset zoom" } else { "Réinitialiser le zoom" }.into(),
+                                if lang_en { "Reset zoom" } else { "Réinitialiser le zoom" }.into(),
+                                if lang_en {
+                                    "Back to 100%, pan reset; pinch or Ctrl+wheel to zoom".into()
+                                } else {
+                                    "Retour à 100 %, déplacement réinitialisé ; pincer ou Ctrl+molette pour zoomer".into()
+                                },
+                                String::new()),
                             panel_value(
                                 if lang_en {
                                     format!("Rotation: {}°", q.rotation.degrees())
@@ -12288,7 +12297,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 format!("{}×", q.speed()), 4),
                             // Ajustements d'image en curseurs
                             // glissants façon IINA (indices
-                            // 5..9, -100..100, pas Narrator 10,
+                            // 6..10, -100..100, pas Narrator 10,
                             // glisser au point près).
                             panel_stepper(if lang_en { "Brightness" } else { "Luminosité" }.into(),
                                 if lang_en { "Brightness" } else { "Luminosité" }.into(),
@@ -16276,7 +16285,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // rotation) : bascule du filtre
                             // libmpv, état relu dans vf à la
                             // republication, notice dite.
-                            if idx == 1 || idx == 2 {
+                            if idx == 3 {
+                                // Réinitialiser le zoom
+                                // façon Nami : zoom et
+                                // déplacement à zéro.
+                                let lang_en = app.get_lang_en();
+                                match player.borrow().as_ref() {
+                                    Some(m) => {
+                                        m.set_string("video-zoom", "0");
+                                        m.set_string("video-pan-x", "0");
+                                        m.set_string("video-pan-y", "0");
+                                        app.set_notice(video_notice(
+                                            "Zoom : 100 %",
+                                            "Zoom: 100%",
+                                            lang_en).into());
+                                    }
+                                    None => app.set_notice(video_notice(
+                                        "Zoom impossible : libmpv indisponible",
+                                        "Zoom impossible: libmpv unavailable",
+                                        lang_en).into()),
+                                }
+                            } else if idx == 1 || idx == 2 {
                                 let (filter, label_fr, label_en) = if idx == 1 {
                                     ("hflip", "Pivot horizontal", "Flip horizontally")
                                 } else {
@@ -16309,11 +16338,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                             } else {
                             let mut q=quick.borrow_mut();
-                            match idx { 0=>{ let all=pandia_neuf::panels::AspectRatio::ALL; let i=all.iter().position(|a| *a==q.aspect_ratio).unwrap_or(0); q.aspect_ratio=all[(i+1)%all.len()]; } 3=>{ q.rotation=q.rotation.cycle(); }
-                                4=>{ let cur=q.speed(); { let v=if cur>=2.0 {0.5} else {cur*1.25}; q.set_speed(v); } }
-                                5=>{ { let v=q.brightness()+10; q.set_brightness(v); }; } 6=>{ { let v=q.contrast()+10; q.set_contrast(v); }; }
-                                7=>{ { let v=q.saturation()+10; q.set_saturation(v); }; } 8=>{ { let v=q.gamma()+10; q.set_gamma(v); }; }
-                                9=>{ { let v=q.hue()+10; q.set_hue(v); }; } _=>{ q.reset_adjustments(); } }
+                            match idx { 0=>{ let all=pandia_neuf::panels::AspectRatio::ALL; let i=all.iter().position(|a| *a==q.aspect_ratio).unwrap_or(0); q.aspect_ratio=all[(i+1)%all.len()]; } 4=>{ q.rotation=q.rotation.cycle(); }
+                                5=>{ let cur=q.speed(); { let v=if cur>=2.0 {0.5} else {cur*1.25}; q.set_speed(v); } }
+                                6=>{ { let v=q.brightness()+10; q.set_brightness(v); }; } 7=>{ { let v=q.contrast()+10; q.set_contrast(v); }; }
+                                8=>{ { let v=q.saturation()+10; q.set_saturation(v); }; } 9=>{ { let v=q.gamma()+10; q.set_gamma(v); }; }
+                                10=>{ { let v=q.hue()+10; q.set_hue(v); }; } _=>{ q.reset_adjustments(); } }
                             let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } } }
                 (2, 2) => {
                             // Égaliseur (2 préréglage, 3 bloc
@@ -16674,7 +16703,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let player=player.clone(); let prefs=prefs.clone(); let weak=app.as_weak(); let state=state.clone();
-        app.on_video_scroll(move |delta| {
+        app.on_video_scroll(move |delta, ctrl| {
             let (gestures, sens, action) = {
                 let pr=prefs.borrow();
                 (pref_bool(&pr,"controls.gestures",true),
@@ -16682,6 +16711,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                  pref_choice(&pr,"controls.scroll_action"))
             };
             if !gestures { return; }
+            if ctrl {
+                // Zoom façon Nami : pincement pavé
+                // tactile (Ctrl+molette synthétique) et
+                // Ctrl+molette, état relu dans libmpv
+                // `video-zoom`, jamais un second état.
+                let Some(app)=weak.upgrade() else { return };
+                if !app.get_has_media() { return; }
+                let player_ref = player.borrow();
+                let Some(m) = player_ref.as_ref() else { return };
+                let current = m.get_double("video-zoom")
+                    .unwrap_or(0.0);
+                let zoom = pandia_neuf::panels::zoom_after_wheel(
+                    current, delta as f64);
+                m.set_string("video-zoom", &format!("{zoom}"));
+                let percent =
+                    pandia_neuf::panels::zoom_percent(zoom);
+                app.set_notice(if app.get_lang_en() {
+                    format!("Zoom: {percent}%")
+                } else {
+                    format!("Zoom : {percent} %")
+                }.into());
+                return;
+            }
             match action {
                 0=> if let Some(m)=player.borrow().as_ref(){ let d=delta as f64/20.0*sens; m.command(&["add","volume",&format!("{d}")]);
                     if let Some(app)=weak.upgrade(){ let (v,mu)={let mut st=state.borrow_mut();st.volume=(st.volume+d).clamp(0.0,max_volume(&prefs));(st.volume,st.muted)}; show_volume_osd(&app,&prefs,v,mu); } },
@@ -22276,7 +22328,8 @@ mod tests {
     fn pivots_reglages_rapides_nami() {
         // Garde source : pivots horizontal/vertical façon
         // Nami entre format et rotation, état lu dans vf,
-        // bascule unique, curseurs décalés 5..9.
+        // bascule unique, curseurs décalés 6..10
+        // depuis la ligne Réinitialiser le zoom.
         let main = include_str!("main.rs").replace("\r\n", "\n");
         let prod = main.split("\nmod tests {")
             .next().unwrap_or("");
@@ -22285,7 +22338,7 @@ mod tests {
             "\"Flip horizontally\" } else { \"Pivot horizontal\" }",
             "\"Flip vertically\" } else { \"Pivot vertical\" }",
             "m.command(&[\"vf\", \"toggle\", filter])",
-            "1 if (5..=9).contains(&idx)",
+            "1 if (6..=10).contains(&idx)",
         ] {
             assert!(prod.contains(requis),
                     "pivot absent : {requis}");
@@ -22294,6 +22347,32 @@ mod tests {
         let rotation = prod.find("format!(\"Rotation :").unwrap();
         assert!(format < rotation,
                 "pivots avant rotation façon Nami");
+    }
+
+    #[test]
+    fn zoom_pincement_nami() {
+        // Garde source : Ctrl+molette/pincement vers
+        // video-zoom, ligne Réinitialiser le zoom
+        // entre pivots et rotation, indices décalés.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {")
+            .next().unwrap_or("");
+        for requis in [
+            "zoom_after_wheel(",
+            "\"video-zoom\"",
+            "\"video-pan-x\"",
+            "Réinitialiser le zoom",
+            "1 if (6..=10).contains(&idx)",
+        ] {
+            assert!(prod.contains(requis),
+                    "zoom absent : {requis}");
+        }
+        let flip = prod.find("Pivot vertical").unwrap();
+        let reset = prod.find("Réinitialiser le zoom").unwrap();
+        let rotation = prod[reset..].find("\"Rotation\"").unwrap()
+            + reset;
+        assert!(flip < reset && reset < rotation,
+                "reset zoom entre pivots et rotation");
     }
 
     #[test]

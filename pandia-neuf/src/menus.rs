@@ -109,14 +109,6 @@ impl Default for MenuContext {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuItem {
     pub id: String,
-    /// Identité stable à travers les reconstructions du
-    /// menu, quand l'`id` de dispatch est positionnel
-    /// (périphériques audio : `audio.peripherique.N` change
-    /// de cible quand la liste bouge, la clé est le nom
-    /// libmpv du périphérique). Sert à restaurer la
-    /// sélection sur le même élément après un
-    /// rafraîchissement menu ouvert ; jamais affichée.
-    pub stable_key: Option<String>,
     pub label: String,
     pub shortcut: Option<String>,
     pub enabled: bool,
@@ -129,7 +121,6 @@ impl MenuItem {
     fn new(id: &str, label: impl Into<String>) -> Self {
         Self {
             id: id.to_string(),
-            stable_key: None,
             label: label.into(),
             shortcut: None,
             enabled: true,
@@ -142,7 +133,6 @@ impl MenuItem {
     fn separator(id: &str) -> Self {
         Self {
             id: id.to_string(),
-            stable_key: None,
             label: String::new(),
             shortcut: None,
             enabled: false,

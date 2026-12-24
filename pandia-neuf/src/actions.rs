@@ -839,20 +839,67 @@ mod menu_registry_tests {
 
     #[test]
     fn dispatch_main_couvre_le_registre() {
-        // Garde anti-régression : chaque feuille branchée a un bras
-        // de dispatch dans main.rs, chaque famille dynamique y est
-        // traitée, et le fallback « pas encore branché » a disparu.
-        let main = include_str!("main.rs");
+        // Garde anti-régression, égalité exacte dans les
+        // deux sens : les bras statiques du dispatch
+        // Branchee de main.rs sont exactement le registre
+        // (22 feuilles du menu plat + 6 hors menu), sans
+        // doublon ni bras orphelin inatteignable derrière
+        // classify_menu_id. Chaque famille dynamique y
+        // est traitée, et le fallback « pas encore
+        // branché » a disparu.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
         assert!(
             !main.contains("pas encore branché"),
             "fallback mort encore présent dans main.rs"
         );
-        for (id, _) in MENU_BRANCHEES.iter().chain(DISPATCH_HORS_MENU) {
-            assert!(
-                main.contains(&format!("\"{id}\"")),
-                "aucun dispatch dans main.rs pour {id}"
-            );
+        let debut = main
+            .find("Some(MenuActionClass::Branchee) => match id.as_str()")
+            .expect("dispatch Branchee absent");
+        let fin = main[debut..]
+            .find("// Registre et dispatch ont divergé")
+            .map(|i| debut + i)
+            .expect("fallback dispatch absent");
+        // Bras à indentation exacte de 20 espaces, motif
+        // entre guillemets (continuations « | "id" »
+        // comprises) : les chaînes des corps de bras,
+        // plus indentées, ne sont jamais comptées.
+        let mut bras: Vec<&str> = Vec::new();
+        for ligne in main[debut..fin].lines() {
+            let Some(reste) = ligne.strip_prefix("                    ")
+            else {
+                continue;
+            };
+            if reste.starts_with(' ') {
+                continue;
+            }
+            let motif = reste.strip_prefix("| ").unwrap_or(reste);
+            if !motif.starts_with('"') {
+                continue;
+            }
+            for morceau in motif.split('"').skip(1).step_by(2) {
+                if morceau.contains('.') {
+                    bras.push(morceau);
+                }
+            }
         }
+        let mut registre: Vec<&str> = MENU_BRANCHEES
+            .iter()
+            .chain(DISPATCH_HORS_MENU)
+            .map(|(id, _)| *id)
+            .collect();
+        bras.sort_unstable();
+        registre.sort_unstable();
+        let mut sans_doublon = bras.clone();
+        sans_doublon.dedup();
+        assert_eq!(
+            bras.len(),
+            sans_doublon.len(),
+            "bras de dispatch en double : {bras:?}"
+        );
+        assert_eq!(
+            bras, registre,
+            "bras du dispatch != registre (orphelin ou manquant)"
+        );
         for kind in DynamicMenuKind::ALL {
             assert!(
                 main.contains(&format!("DynamicMenuKind::{kind:?}")),
@@ -861,6 +908,17 @@ mod menu_registry_tests {
         }
         assert!(main.contains("classify_menu_id"), "dispatch sans registre");
         assert!(main.contains("validate_dynamic"), "dispatch dynamique sans validation");
+        // Anciens bras purgés : rejetés à la porte, sans
+        // exécution partielle possible.
+        for ancien in [
+            "lecture.arreter",
+            "video.delogo",
+            "aide.aide",
+            "pandia.a_propos",
+            "fichier.sauvegarder_playlist",
+        ] {
+            assert_eq!(classify_menu_id(ancien), None, "{ancien}");
+        }
     }
 
     #[test]

@@ -1167,9 +1167,11 @@ mod tests {
             !main.contains("fn open_log("),
             "ancien open_log Explorateur revenu en doublon"
         );
+        // Bras menu journaux purgé (absent de Nami) :
+        // Ctrl+L ci-dessous reste le chemin vivant.
         assert!(
-            main.contains("\"fenetre.journaux\" => open_log_window()"),
-            "menu Fenêtre doit ouvrir la fenêtre Journal"
+            !main.contains(concat!("\"fenetre.", "journaux\"")),
+            "bras menu journaux revenu"
         );
         assert!(
             main.contains("\"logs\" => open_log_window()"),

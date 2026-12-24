@@ -18225,32 +18225,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let dispatch_menu: Rc<dyn Fn(String)> = {
         let weak = app.as_weak();
-        let wake_dispatch = wake.clone();
-        let metrics_diag = metrics.clone();
         let player = player.clone(); let refresh = refresh_panel.clone();
         let history = history.clone(); let open_path = open_path.clone();
         let playlist = playlist.clone(); let current_path = current_path.clone();
         let prefs = prefs.clone(); let state = state.clone();
-        let editing_field = editing_field.clone(); let menu_context = menu_context.clone();
+        let menu_context = menu_context.clone();
         let track_store = track_store.clone();
         let always_on_top = always_on_top.clone(); let url_new_window = url_new_window.clone();
         let music_dispatch = music_mode.clone();
         let aspect_lock_dispatch = aspect_lock.clone();
-        let pending_delete = pending_delete.clone();
-        let delete_confirm = delete_confirm.clone();
-        let crop_session = crop_session.clone();
-        let delogo_session = delogo_session.clone();
-        let saved_filters_store = saved_filters_store.clone();
-        let pending_saved_filter = pending_saved_filter.clone();
         let history_clear_confirm = history_clear_confirm.clone();
-        let open_history_window = open_history_window.clone();
         let open_settings_window = open_settings_window.clone();
-        let open_log_window = open_log_window.clone();
         let toggle_inspector_window =
             toggle_inspector_window.clone();
-        let open_about_window = open_about_window.clone();
         let history_searches = history_searches.clone();
-        let paste_clipboard = paste_clipboard.clone();
         let screenshot_generation_dispatch =
             screenshot_generation.clone();
         let screenshot_tx_dispatch = screenshot_tx.clone();
@@ -18303,33 +18291,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 Some(MenuActionClass::Branchee) => match id.as_str() {
-                    // Pandia
-                    "pandia.a_propos" => open_about_window(
-                        pandia_neuf::about::AboutSection::About),
-                    "pandia.mises_a_jour" => {
-                        // Canal réseau signé s'il est
-                        // configuré, sinon dossier surveillé
-                        // puis choix manuel local. Valeurs
-                        // extraites, emprunt relâché avant
-                        // dialogues et réseau.
-                        let (update_folder, manifest_url, channel, public_key, ignored) = {
-                            let pr = prefs.borrow();
-                            (
-                                pref_text(&pr, "general.update_folder"),
-                                pref_text(&pr, "general.update_manifest_url"),
-                                pref_choice(&pr, "general.update_channel"),
-                                pref_text(&pr, "general.update_public_key"),
-                                pref_text(&pr, "general.ignored_update_version"),
-                            )
-                        };
-                        let network =
-                            network_config(&manifest_url, channel, &public_key);
-                        if network_configured(&network) {
-                            check_network_update(&app, network, ignored, true);
-                        } else {
-                            check_local_update(&app, &update_folder);
-                        }
-                    }
                     "pandia.preferences" => {
                         open_settings_window(0);
                     }
@@ -18344,20 +18305,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "panneau.reglages_rapides" => {
                         app.invoke_tool_clicked("quick".into());
                     }
-                    "pandia.masquer" => app.window().set_minimized(true),
-                    "pandia.quitter" => { request_quit("menu quitter"); }
-                    // Édition
-                    "edition.coller" => paste_clipboard(),
-                    // Fichier
                     "fichier.ouvrir" => app.invoke_open_file(),
                     "fichier.ouvrir_nouvelle_fenetre" => pick_and_spawn_new_window(&app),
                     "fichier.ouvrir_url" => {
                         url_new_window.set(false); app.set_url_open(true);
                     }
-                    "fichier.ouvrir_url_nouvelle_fenetre" => {
-                        url_new_window.set(true); app.set_url_open(true);
-                    }
-                    "fichier.historique" => open_history_window(),
                     "fichier.recent.vider" => {
                         disarm_history_clear(&app, &history_clear_confirm);
                         let snapshot = {
@@ -18392,81 +18344,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } else {
                             eprintln!("[pandia-neuf] vidage récents : {hist_ok:?} / {tracks_ok:?}");
                             app.set_notice(video_notice("Récents vidés à l'écran, sauvegarde en échec", "Recents cleared on screen, saving failed", app.get_lang_en()).into());
-                        }
-                    }
-                    "fichier.afficher_explorateur" => {
-                        let path = current_path.borrow().clone();
-                        if path.contains("://") {
-                            app.set_notice(video_notice("Flux distant : rien à afficher dans l'Explorateur", "Remote stream: nothing to show in Explorer", app.get_lang_en()).into());
-                        } else if path.is_empty() {
-                            app.set_notice(video_notice("Aucun fichier en cours", "No current file", app.get_lang_en()).into());
-                        } else if let Err(e) =
-                            open_in_explorer(std::path::Path::new(&path), true,
-                                app.get_lang_en())
-                        {
-                            app.set_notice(e.into());
-                        }
-                    }
-                    "fichier.supprimer" => {
-                        // Confirmation partagée d'abord,
-                        // rien n'est supprimé ici.
-                        let cur = current_path.borrow().clone();
-                        let has_media = state.borrow().has_media;
-                        arm_delete_confirmation(
-                            &app, &pending_delete, &delete_confirm,
-                            &cur, false, has_media, None);
-                    }
-                    "fichier.sauvegarder_playlist" => {
-                        // Titres et durées affichés écrits en
-                        // #EXTINF : la réouverture garde les
-                        // titres. Pour le média en cours, la
-                        // durée réelle libmpv complète celle
-                        // annoncée à l'import si elle manquait.
-                        let entries: Vec<(
-                            String, String, Option<f64>,
-                        )> = {
-                            let pl = playlist.borrow();
-                            let current = pl.current_index();
-                            let live_duration = state.borrow().duration_s;
-                            pl.items().iter().enumerate().map(|(i, it)| {
-                                let duration = it.duration_secs.or_else(|| {
-                                    (Some(i) == current
-                                        && live_duration > 0.0)
-                                        .then_some(live_duration)
-                                });
-                                (it.path.to_string_lossy().into_owned(),
-                                 it.title.clone(), duration)
-                            }).collect()
-                        };
-                        if let Some(dest) = rfd::FileDialog::new()
-                            .add_filter(if app.get_lang_en() { "Playlist" } else { "Liste de lecture" }, &["m3u"])
-                            .set_file_name("playlist.m3u")
-                            .save_file()
-                        {
-                            let content = pandia_neuf::actions::playlist_m3u(
-                                entries.iter().map(|(path, title, duration)| {
-                                    (path.as_str(), title.as_str(), *duration)
-                                }));
-                            // Atomique : un crash pendant la
-                            // sauvegarde ne tronque pas la
-                            // playlist déjà présente à cette
-                            // destination.
-                            match pandia_neuf::atomic_write::write_atomic(
-                                &dest, content.as_bytes()) {
-                                Ok(()) => app.set_notice(if app.get_lang_en() {
-                                    format!(
-                                        "List saved: {}", dest.display())
-                                } else {
-                                    format!(
-                                        "Liste sauvegardée : {}", dest.display())
-                                }.into()),
-                                Err(e) => app.set_notice(
-                                    if app.get_lang_en() {
-                                        format!("Saving impossible: {e}")
-                                    } else {
-                                        format!("Sauvegarde impossible : {e}")
-                                    }.into()),
-                            }
                         }
                     }
                     "fichier.fermer" => {
@@ -18512,45 +18389,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                     }
-                    "lecture.arreter" => {
-                        cmd(&["stop"]);
-                        cmd(&["playlist-clear"]);
-                        playlist.borrow_mut().clear();
-                        state.borrow_mut().close_media();
-                        current_path.borrow_mut().clear();
-                        app.set_has_media(false);
-                        app.set_audio_only(false);
-                                close_all_panels(&app);
-                        let transition = music_dispatch.borrow_mut().on_close();
-                        apply_music_transition(
-                            &app, &music_dispatch, transition,
-                            always_on_top.get(), &aspect_lock_dispatch);
-                        app.set_notice(video_notice("Lecture arrêtée, liste effacée", "Playback stopped, list cleared", app.get_lang_en()).into());
-                    }
                     "lecture.avancer_5s" => { cmd(&["seek", "5", "relative"]); }
                     "lecture.reculer_5s" => { cmd(&["seek", "-5", "relative"]); }
                     "lecture.image_suivante" => { cmd(&["frame-step"]); }
                     "lecture.image_precedente" => { cmd(&["frame-back-step"]); }
-                    "lecture.debut" => { cmd(&["seek", "0", "absolute"]); }
-                    "lecture.aller_a" => {
-                        *editing_field.borrow_mut() = "lecture.aller_a".to_string();
-                        app.set_text_edit_label(video_notice("Aller à (secondes ou mm:ss)", "Go to (seconds or mm:ss)", app.get_lang_en()).into());
-                        let pos = state.borrow().position_s;
-                        app.set_text_edit_value(pandia_neuf::fmt_time(pos).into());
-                        app.set_text_edit_open(true);
-                    }
-                    "lecture.afficher_heure" => show_time_notice(&app, &state),
-                    "lecture.vitesse_x2" => { if cmd(&["multiply", "speed", "2"])>=0 { show_speed_osd(&app,&prefs,{let mut st=state.borrow_mut();st.speed=(st.speed*2.0).clamp(0.25,16.0);st.speed}); } }
-                    "lecture.vitesse_x1_1" => { if cmd(&["multiply", "speed", "1.1"])>=0 { show_speed_osd(&app,&prefs,{let mut st=state.borrow_mut();st.speed=(st.speed*1.1).clamp(0.25,16.0);st.speed}); } }
-                    "lecture.vitesse_0_5" => { if cmd(&["multiply", "speed", "0.5"])>=0 { show_speed_osd(&app,&prefs,{let mut st=state.borrow_mut();st.speed=(st.speed*0.5).clamp(0.25,16.0);st.speed}); } }
-                    "lecture.vitesse_x0_9" => { if cmd(&["multiply", "speed", "0.9"])>=0 { show_speed_osd(&app,&prefs,{let mut st=state.borrow_mut();st.speed=(st.speed*0.9).clamp(0.25,16.0);st.speed}); } }
-                    "lecture.vitesse_reinitialiser" => {
-                        if let Some(m) = player.borrow().as_ref() {
-                            m.set_double("speed", 1.0);
-                            state.borrow_mut().speed = 1.0;
-                            show_speed_osd(&app,&prefs,1.0);
-                        }
-                    }
                     "lecture.capture" => {
                         if player.borrow().is_none() {
                             app.set_notice(video_notice("libmpv indisponible : capture impossible", "libmpv unavailable: screenshot impossible", app.get_lang_en()).into());
@@ -18563,182 +18405,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             );
                         }
                     }
-                    "lecture.dossier_captures" => {
-                        let folder = pref_text(&prefs.borrow(), "general.screenshot_folder");
-                        let current_dir = std::env::current_dir()
-                            .unwrap_or_else(|_| Settings::data_dir());
-                        // Même dossier effectif que la capture,
-                        // chemin relatif compris.
-                        let dir = pandia_neuf::screenshot::screenshot_dir(
-                            &folder, &current_dir);
-                        let _ = std::fs::create_dir_all(&dir);
-                        if let Err(e) = open_in_explorer(&dir, false, app.get_lang_en()) {
-                            app.set_notice(e.into());
-                        }
-                    }
                     "lecture.boucle_ab" => { cmd(&["ab-loop"]); }
-                    // Boucle exclusive façon IINA : menus et
-                    // pied de playlist partagent un seul mode
-                    // (jamais loop-file + loop-playlist ensemble,
-                    // l'ancien cycle indépendant laissait le
-                    // modèle croire « éteinte » pendant que
-                    // libmpv bouclait). Mode relu dans libmpv,
-                    // bascule, pose revérifiée, modèle aligné.
-                    "lecture.boucle_fichier" | "lecture.boucle_playlist" => {
-                        let target = if id.as_str() == "lecture.boucle_fichier" {
-                            pandia_neuf::panels::LoopMode::File
-                        } else {
-                            pandia_neuf::panels::LoopMode::Playlist
-                        };
-                        let current = read_loop_mode(&player)
-                            .unwrap_or_else(|| playlist.borrow().loop_mode());
-                        let mode = current.toggled(target);
-                        match apply_loop_mode(&player, mode) {
-                            Ok(()) => {
-                                playlist.borrow_mut().set_loop_mode(mode);
-                                app.set_notice(match (mode, app.get_lang_en()) {
-                                    (pandia_neuf::panels::LoopMode::Off, false) => "Boucle désactivée".into(),
-                                    (pandia_neuf::panels::LoopMode::Off, true) => "Loop off".into(),
-                                    (pandia_neuf::panels::LoopMode::File, false) => "Boucler le fichier en cours".into(),
-                                    (pandia_neuf::panels::LoopMode::File, true) => "Loop current file".into(),
-                                    (pandia_neuf::panels::LoopMode::Playlist, false) => "Boucler la playlist".into(),
-                                    (pandia_neuf::panels::LoopMode::Playlist, true) => "Loop playlist".into(),
-                                });
-                            }
-                            Err(message) => app.set_notice(message.into()),
-                        }
-                        refresh();
-                    }
                     "lecture.panneau_playlist" => {
                         // Playlist façon Nami : bascule,
                         // même geste que l'outil OSC
                         // (synchronisation musique comprise).
                         app.invoke_tool_clicked("playlist".into());
                     }
-                    "lecture.panneau_chapitres" => {
-                        open_panel(&app, 1, 1); refresh();
-                    }
-                    "lecture.panneau_historique" => {
-                        // Bascule : coché = panneau ouvert,
-                        // re-cliquer le referme sans pause,
-                        // comme Échap et la croix du panneau.
-                        toggle_panel(&app, 3, 0);
-                        refresh();
-                    }
-                    // Suivant/précédent sautent les absents
-                    // grisés, jamais playlist-next libmpv
-                    // sur un fichier disparu.
                     "lecture.fichier_suivant" => {
                         play_playlist_step(&app, &player, &playlist, true);
                     }
                     "lecture.fichier_precedent" => {
                         play_playlist_step(&app, &player, &playlist, false);
                     }
-                    "lecture.chapitre_suivant" => { cmd(&["add", "chapter", "1"]); }
-                    "lecture.chapitre_precedent" => { cmd(&["add", "chapter", "-1"]); }
-                    // Vidéo
-                    "video.panneau" => {
-                        open_panel(&app, 2, 1); refresh();
-                    }
-                    "video.boucler_pistes" => { cmd(&["cycle", "video"]); }
-                    "video.taille_moitie" | "video.taille_normale"
-                    | "video.taille_double" => {
-                        if music_dispatch.borrow().is_active()
-                            || music_dispatch.borrow().is_mini() {
-                            app.set_notice(video_size_locked_notice(
-                                app.get_lang_en()).into());
-                        } else {
-                        let width = match id.as_str() {
-                            "video.taille_moitie" => 640.0,
-                            "video.taille_double" => 1920.0,
-                            _ => 1280.0,
-                        };
-                        app.window().set_maximized(false);
-                        // Verrou actif : la taille demandée
-                        // prend la forme du film au lieu de
-                        // la casser (largeur demandée gardée).
-                        let lock = aspect_lock_dispatch.get();
-                        let size = match lock.ratio() {
-                            Some(ratio) if lock.is_enabled() => {
-                                pandia_neuf::aspect_lock::fit_to_ratio(
-                                    width, ratio, window_bounds(&app))
-                            }
-                            _ => None,
-                        }
-                        .unwrap_or_else(|| {
-                            pandia_neuf::aspect_lock::WindowSize::new(
-                                width, width * 9.0 / 16.0)
-                        });
-                        apply_window_size(&app, &aspect_lock_dispatch, size);
-                        }
-                    }
-                    "video.ajuster_ecran" => {
-                        if music_dispatch.borrow().is_active()
-                            || music_dispatch.borrow().is_mini() {
-                            app.set_notice(video_size_locked_notice(
-                                app.get_lang_en()).into());
-                        } else {
-                            app.window().set_maximized(true);
-                        }
-                    }
-                    // Fit Window to Video (Layout IINA) :
-                    // même chemin que le panneau rapide,
-                    // revérifié au clic, refus en notice
-                    // sans toucher la fenêtre (maximisé
-                    // compris).
-                    "video.ajuster_fenetre_video" => {
-                        let (has_media, audio_only) = {
-                            let st = state.borrow();
-                            (st.has_media, st.audio_only)
-                        };
-                        match fit_window_to_video(
-                            &app, &player, &aspect_lock_dispatch,
-                            has_media, audio_only,
-                            music_dispatch.borrow().is_active(),
-                            music_dispatch.borrow().is_mini(),
-                        ) {
-                            Ok((w, h)) => app.set_notice(
-                                quick_fit_success_notice(
-                                    w.round() as i32,
-                                    h.round() as i32,
-                                    app.get_lang_en()).into()),
-                            Err(refusal) => app.set_notice(
-                                quick_fit_refusal_notice(
-                                    refusal,
-                                    app.get_lang_en()).into()),
-                        }
-                    }
-                    "video.taille_augmenter" | "video.taille_diminuer" => {
-                        if music_dispatch.borrow().is_active()
-                            || music_dispatch.borrow().is_mini() {
-                            app.set_notice(video_size_locked_notice(
-                                app.get_lang_en()).into());
-                        } else {
-                        let factor = if id == "video.taille_augmenter" { 1.1 } else { 1.0 / 1.1 };
-                        let size = app.window().size();
-                        let sf = app.window().scale_factor().max(0.1);
-                        app.window().set_maximized(false);
-                        let width =
-                            (size.width as f32 / sf * factor).clamp(320.0, 3840.0);
-                        let lock = aspect_lock_dispatch.get();
-                        let target = match lock.ratio() {
-                            Some(ratio) if lock.is_enabled() => {
-                                pandia_neuf::aspect_lock::fit_to_ratio(
-                                    width, ratio, window_bounds(&app))
-                            }
-                            _ => None,
-                        }
-                        .unwrap_or_else(|| {
-                            pandia_neuf::aspect_lock::WindowSize::new(
-                                width,
-                                (size.height as f32 / sf * factor)
-                                    .clamp(200.0, 2160.0),
-                            )
-                        });
-                        apply_window_size(&app, &aspect_lock_dispatch, target);
-                        }
-                    }
-                    "video.pip" => app.invoke_tool_clicked("pip".into()),
                     "video.plein_ecran" => app.invoke_toggle_fullscreen(),
                     "video.flotter" => {
                         let forced = {
@@ -18747,242 +18426,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         };
                         toggle_user_always_on_top(
                             &app, &always_on_top, forced);
-                    }
-                    "video.verrouiller_aspect" => {
-                        // Même chemin que le panneau Layout
-                        // toggle_aspect_lock ; piste vidéo
-                        // du contexte de menu en repli quand
-                        // libmpv ne donne pas encore la taille.
-                        toggle_aspect_lock(
-                            &app, &player,
-                            &aspect_lock_dispatch,
-                            state.borrow().has_media,
-                            menu_context.borrow()
-                                .video_track_count > 0);
-                    }
-                    "video.mode_musique" => {
-                        // Bascule complète (music_mode.rs) :
-                        // carré 300 premier plan, pochette/
-                        // panda + titre/artiste, barre
-                        // compacte ; retour exact taille et
-                        // position. Pendant un MP3, la sortie
-                        // garde la pochette en grande fenêtre
-                        // et respecte le refus ensuite.
-                        let (has_media, audio) = {
-                            let s = state.borrow();
-                            (s.has_media, s.audio_only)
-                        };
-                        let ctx = window_context(&app);
-                        let transition = music_dispatch.borrow_mut()
-                            .toggle_manual(has_media, audio, &ctx);
-                        apply_music_transition(
-                            &app, &music_dispatch, transition,
-                            always_on_top.get(), &aspect_lock_dispatch);
-                        app.set_audio_only(
-                            audio || music_dispatch.borrow().is_active());
-                    }
-                    "video.pivoter.horizontal" => { cmd(&["vf", "toggle", "hflip"]); }
-                    "video.pivoter.vertical" => { cmd(&["vf", "toggle", "vflip"]); }
-                    "video.rognage.personnalise" => {
-                        // Éditeur modal (custom_crop.rs) :
-                        // revérifié au clic (menu peut être
-                        // périmé) : vidéo en cours seulement,
-                        // dimensions source connues, état
-                        // video-crop exact capturé pour
-                        // Annuler. Aucun aperçu écrit à
-                        // l'ouverture : l'image ne saute pas,
-                        // les champs partent du rognage
-                        // courant (ratio converti en marges).
-                        if app.get_crop_open() || app.get_delogo_open() {
-                            // Déjà un éditeur ouvert : rien à rouvrir.
-                        } else if !state.borrow().has_media || app.get_audio_only() {
-                            app.set_notice(video_notice(
-                                "Rognage personnalisé : seulement avec une vidéo en cours",
-                                "Custom crop: only with a video playing",
-                                app.get_lang_en()).into());
-                        } else if player.borrow().is_none() {
-                            app.set_notice(video_notice("libmpv indisponible", "libmpv unavailable", app.get_lang_en()).into());
-                        } else {
-                            match source_dims(&player) {
-                                None => app.set_notice(video_notice(
-                                    "Rognage personnalisé : dimensions de la vidéo inconnues pour le moment",
-                                    "Custom crop: video dimensions unknown for now",
-                                    app.get_lang_en()).into()),
-                                Some(source) => {
-                                    let previous = player.borrow().as_ref()
-                                        .and_then(|m| m.get_string("video-crop"))
-                                        .unwrap_or_default();
-                                    match pandia_neuf::custom_crop::CropEditorSession::open(
-                                        &previous, source) {
-                                        None => app.set_notice(video_notice(
-                                            "Rognage personnalisé : dimensions de la vidéo inconnues pour le moment",
-                                            "Custom crop: video dimensions unknown for now",
-                                            app.get_lang_en()).into()),
-                                        Some(session) => {
-                                            let fields = pandia_neuf::custom_crop::format_fields(
-                                                session.insets(),
-                                                pandia_neuf::custom_crop::CropUnit::Percent);
-                                            *crop_session.borrow_mut() = Some(session);
-                                            app.set_crop_left(fields[0].clone().into());
-                                            app.set_crop_right(fields[1].clone().into());
-                                            app.set_crop_top(fields[2].clone().into());
-                                            app.set_crop_bottom(fields[3].clone().into());
-                                            app.set_crop_unit_px(false);
-                                            app.set_crop_error("".into());
-                                            app.set_crop_info(crop_info_notice(
-                                                source.0, source.1,
-                                                app.get_lang_en()).into());
-                                            app.set_crop_focus(0);
-                                            app.set_crop_open(true);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    "video.delogo" => {
-                        // Éditeur modal (delogo.rs) :
-                        // revérifié au clic (menu peut être
-                        // périmé) : vidéo en cours seulement,
-                        // dimensions source connues, chaîne
-                        // vf exacte capturée pour Annuler.
-                        // Aucun aperçu écrit à l'ouverture :
-                        // l'image ne saute pas, les champs
-                        // partent du delogo courant ou de la
-                        // zone par défaut haut-droite.
-                        if app.get_delogo_open() || app.get_crop_open() {
-                            // Déjà un éditeur ouvert : rien à rouvrir.
-                        } else if !state.borrow().has_media || app.get_audio_only() {
-                            app.set_notice(video_notice(
-                                "Delogo : seulement avec une vidéo en cours",
-                                "Delogo: only with a video playing",
-                                app.get_lang_en()).into());
-                        } else if player.borrow().is_none() {
-                            app.set_notice(video_notice("libmpv indisponible", "libmpv unavailable", app.get_lang_en()).into());
-                        } else {
-                            match source_dims(&player) {
-                                None => app.set_notice(video_notice(
-                                    "Delogo : dimensions de la vidéo inconnues pour le moment",
-                                    "Delogo: video dimensions unknown for now",
-                                    app.get_lang_en()).into()),
-                                Some(source) => {
-                                    let previous = player.borrow().as_ref()
-                                        .and_then(|m| m.get_string("vf"))
-                                        .unwrap_or_default();
-                                    match pandia_neuf::delogo::DelogoEditorSession::open(
-                                        &previous, source) {
-                                        None => app.set_notice(video_notice(
-                                            "Delogo : dimensions de la vidéo inconnues pour le moment",
-                                            "Delogo: video dimensions unknown for now",
-                                            app.get_lang_en()).into()),
-                                        Some(session) => {
-                                            let fields = pandia_neuf::delogo::format_fields(
-                                                session.zone(),
-                                                pandia_neuf::custom_crop::CropUnit::Percent);
-                                            *delogo_session.borrow_mut() = Some(session);
-                                            app.set_delogo_x(fields[0].clone().into());
-                                            app.set_delogo_y(fields[1].clone().into());
-                                            app.set_delogo_w(fields[2].clone().into());
-                                            app.set_delogo_h(fields[3].clone().into());
-                                            app.set_delogo_unit_px(false);
-                                            app.set_delogo_error("".into());
-                                            app.set_delogo_info(delogo_info_notice(
-                                                source.0, source.1,
-                                                app.get_lang_en()).into());
-                                            app.set_delogo_focus(0);
-                                            app.set_delogo_open(true);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    "video.desentrelacer" => { cmd(&["cycle", "deinterlace"]); }
-                    "video.filtres" => {
-                        open_panel(&app, 2, 1); refresh();
-                    }
-                    "video.filtres_enregistres.enregistrer" => {
-                        open_save_saved_filter(
-                            &app, &player, &saved_filters_store,
-                            &pending_saved_filter, &editing_field,
-                            FilterKind::Video,
-                            "video.filtres_enregistres.enregistrer",
-                            state.borrow().has_media);
-                    }
-                    // Audio
-                    "audio.panneau" => {
-                        open_panel(&app, 2, 2); refresh();
-                    }
-                    "audio.boucler_pistes" => {
-                        if cmd(&["cycle", "audio"]) >= 0 {
-                            if let Some(m) = player.borrow().as_ref() {
-                                capture_selected_track(m, &track_store,
-                                    &current_path.borrow().clone(), TrackKind::Audio);
-                            }
-                        }
-                    }
-                    "audio.piste_externe" => {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Audio", &["mp3", "flac", "ogg", "m4a", "wav", "opus", "aac"])
-                            .pick_file()
-                        {
-                            if player.borrow().is_none() {
-                                app.set_notice(video_notice("libmpv indisponible", "libmpv unavailable", app.get_lang_en()).into());
-                            } else if cmd(&["audio-add",
-                                            &path.to_string_lossy(), "select"]) < 0 {
-                                app.set_notice(video_notice("Piste audio externe refusée", "External audio track rejected", app.get_lang_en()).into());
-                            } else {
-                                if let Some(m) = player.borrow().as_ref() {
-                                    capture_selected_track(m, &track_store,
-                                        &current_path.borrow().clone(), TrackKind::Audio);
-                                }
-                                app.set_notice(video_notice("Piste audio externe ajoutée", "External audio track added", app.get_lang_en()).into());
-                            }
-                        }
-                    }
-                    "audio.volume_plus_5" => { if cmd(&["add", "volume", "5"])>=0 { let (v,mu)={let mut st=state.borrow_mut();st.volume=(st.volume+(5.0)).clamp(0.0,max_volume(&prefs));(st.volume,st.muted)}; show_volume_osd(&app,&prefs,v,mu); } }
-                    "audio.volume_plus_1" => { if cmd(&["add", "volume", "1"])>=0 { let (v,mu)={let mut st=state.borrow_mut();st.volume=(st.volume+(1.0)).clamp(0.0,max_volume(&prefs));(st.volume,st.muted)}; show_volume_osd(&app,&prefs,v,mu); } }
-                    "audio.volume_moins_5" => { if cmd(&["add", "volume", "-5"])>=0 { let (v,mu)={let mut st=state.borrow_mut();st.volume=(st.volume+(-5.0)).clamp(0.0,max_volume(&prefs));(st.volume,st.muted)}; show_volume_osd(&app,&prefs,v,mu); } }
-                    "audio.volume_moins_1" => { if cmd(&["add", "volume", "-1"])>=0 { let (v,mu)={let mut st=state.borrow_mut();st.volume=(st.volume+(-1.0)).clamp(0.0,max_volume(&prefs));(st.volume,st.muted)}; show_volume_osd(&app,&prefs,v,mu); } }
-                    "audio.muet" => { if cmd(&["cycle", "mute"])>=0 { let (v,mu)={let mut st=state.borrow_mut();st.muted=!st.muted;(st.volume,st.muted)}; show_volume_osd(&app,&prefs,v,mu); } }
-                    "audio.delai_plus_0_5" => { cmd(&["add", "audio-delay", "0.5"]); }
-                    "audio.delai_plus_0_1" => { cmd(&["add", "audio-delay", "0.1"]); }
-                    "audio.delai_moins_0_5" => { cmd(&["add", "audio-delay", "-0.5"]); }
-                    "audio.delai_moins_0_1" => { cmd(&["add", "audio-delay", "-0.1"]); }
-                    "audio.delai_reinitialiser" => {
-                        if let Some(m) = player.borrow().as_ref() {
-                            m.set_double("audio-delay", 0.0);
-                        }
-                    }
-                    "audio.peripherique.defaut" => {
-                        apply_audio_device(&app, &player, &prefs,
-                            pandia_neuf::audio_devices::AUTO_DEVICE,
-                            "Par défaut (automatique)");
-                        // Réglages synchronisés si ouverts.
-                        refresh();
-                    }
-                    "audio.filtres" => {
-                        open_panel(&app, 2, 2); refresh();
-                    }
-                    "audio.filtres_enregistres.enregistrer" => {
-                        open_save_saved_filter(
-                            &app, &player, &saved_filters_store,
-                            &pending_saved_filter, &editing_field,
-                            FilterKind::Audio,
-                            "audio.filtres_enregistres.enregistrer",
-                            state.borrow().has_media);
-                    }
-                    // Sous-titres
-                    "sous_titres.panneau" => {
-                        open_panel(&app, 2, 3); refresh();
-                    }
-                    "sous_titres.boucler" => {
-                        if cmd(&["cycle", "sub"]) >= 0 {
-                            if let Some(m) = player.borrow().as_ref() {
-                                capture_selected_track(m, &track_store,
-                                    &current_path.borrow().clone(), TrackKind::Subtitle);
-                            }
-                        }
                     }
                     "sous_titres.piste.aucune" => {
                         if cmd(&["set", "sid", "no"]) >= 0 {
@@ -19020,165 +18463,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                     }
-                    "sous_titres.encodage.auto" => {
-                        cmd(&["set", "sub-codepage", "auto"]);
-                    }
-                    "sous_titres.encodage.utf8" => {
-                        cmd(&["set", "sub-codepage", "+utf-8"]);
-                    }
-                    "sous_titres.encodage.windows1252" => {
-                        cmd(&["set", "sub-codepage", "+cp1252"]);
-                    }
-                    "sous_titres.taille_augmenter" => {
-                        cmd(&["multiply", "sub-scale", "1.1"]);
-                    }
-                    "sous_titres.taille_diminuer" => {
-                        cmd(&["multiply", "sub-scale", "0.9"]);
-                    }
-                    "sous_titres.taille_reinitialiser" => {
-                        if let Some(m) = player.borrow().as_ref() {
-                            m.set_double("sub-scale", 1.0);
-                        }
-                    }
-                    "sous_titres.delai_plus_0_5" => { cmd(&["add", "sub-delay", "0.5"]); }
-                    "sous_titres.delai_plus_0_1" => { cmd(&["add", "sub-delay", "0.1"]); }
-                    "sous_titres.delai_moins_0_5" => { cmd(&["add", "sub-delay", "-0.5"]); }
-                    "sous_titres.delai_moins_0_1" => { cmd(&["add", "sub-delay", "-0.1"]); }
-                    "sous_titres.delai_reinitialiser" => {
-                        if let Some(m) = player.borrow().as_ref() {
-                            m.set_double("sub-delay", 0.0);
-                        }
-                    }
-                    "sous_titres.police" => {
-                        // Page Sous-titres des Réglages (police, taille…).
-                        open_settings_window(4);
-                    }
-                    // Fenêtre
-                    "fenetre.reduire" => app.window().set_minimized(true),
-                    "fenetre.agrandir" => {
-                        if music_dispatch.borrow().is_active()
-                            || music_dispatch.borrow().is_mini() {
-                            app.set_notice(video_size_locked_notice(
-                                app.get_lang_en()).into());
-                        } else {
-                            let maximized = app.window().is_maximized();
-                            app.window().set_maximized(!maximized);
-                        }
-                    }
                     "fenetre.mini" => app.invoke_tool_clicked("pip".into()),
                     "fenetre.inspecteur" => toggle_inspector_window(),
-                    "fenetre.journaux" => open_log_window(),
-                    "fenetre.premier_plan" => focus_window(&app),
-                    // Aide
-                    "aide.aide" => app.set_notice(video_notice(
-                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · playlist : Ctrl+clic sélection, Alt+Haut/Bas déplacer la sélection · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · Ctrl+D favori · F10 menu unique, clic droit même menu · Ctrl+U URL · Maj+Ctrl+S réglages rapides · Maj+Ctrl+P playlist · Maj+Ctrl+M mini · Maj+Ctrl+K raccourcis · F11 plein écran · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
-                        "Space play/pause · F full screen · Shift+Right/Left next/previous episode · playlist: Ctrl+click select, Alt+Up/Down move selection · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · Ctrl+D favorite · F10 single menu, right-click same menu · Ctrl+U URL · Shift+Ctrl+S quick settings · Shift+Ctrl+P playlist · Shift+Ctrl+M mini · Shift+Ctrl+K shortcuts · F11 full screen · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
-                        app.get_lang_en()).into()),
-                    "aide.diagnostic" => {
-                        // Diagnostic support complet, sans chemin
-                        // ni donnée personnelle (module pur).
-                        // Mesures réelles au clic : instantané
-                        // typé + compteurs libmpv relus ici,
-                        // emprunts courts relâchés avant le
-                        // presse-papiers.
-                        let snap = try_with_mut(&metrics_diag, |m| {
-                            m.sample();
-                            m.snapshot()
-                        });
-                        let (engine_loaded, hwdec_current, mpv_perf) =
-                            match player.try_borrow() {
-                                Ok(p) => match p.as_ref() {
-                                    Some(m) => (
-                                        Some(true),
-                                        m.get_string("hwdec-current"),
-                                        Some((
-                                            m.get_i64("frame-drop-count"),
-                                            m.get_i64("decoder-frame-drop-count"),
-                                            m.get_i64("mistimed-frame-count"),
-                                            m.get_double("estimated-vf-fps")
-                                                .or_else(|| m.get_double("container-fps")),
-                                        )),
-                                    ),
-                                    None => (Some(false), None, None),
-                                },
-                                Err(_) => (None, None, None),
-                            };
-                        let performance = snap.map(|s| {
-                            let (drops, decoder, mistimed, video_fps) =
-                                mpv_perf.unwrap_or((None, None, None, None));
-                            pandia_neuf::diagnostic::PerfFacts {
-                                uptime_s: s.uptime_s,
-                                renders: s.renders,
-                                render_fps: s.render_fps,
-                                render_avg_ms: s.render_avg_ms,
-                                render_p95_ms: s.render_p95_ms,
-                                render_max_ms: s.render_max_ms,
-                                frame_interval_p95_ms: s.frame_interval_p95_ms,
-                                frame_interval_max_ms: s.frame_interval_max_ms,
-                                long_frame_percent: s.long_frame_percent,
-                                frame_intervals: s.frame_intervals,
-                                long_frames: s.long_frames,
-                                stall_frames: s.stall_frames,
-                                frame_drops: drops.or(s.frame_drops),
-                                frame_drops_peak: s.frame_drops_peak,
-                                decoder_drops: decoder,
-                                mistimed_frames: mistimed,
-                                video_fps,
-                                ram_mb: s.ram_mb,
-                                ram_peak_mb: s.ram_peak_mb,
-                                cpu_percent: s.cpu_percent,
-                            }
-                        });
-                        let installed_copy = std::env::current_exe().ok()
-                            .and_then(|_exe| {
-                                let local = std::env::var("LOCALAPPDATA")
-                                    .unwrap_or_default();
-                                if local.trim().is_empty() {
-                                    None // indéterminable, pas « non »
-                                } else {
-                                    Some(current_install_dir(&local)
-                                        .is_some())
-                                }
-                            });
-                        let diagnostic = pandia_neuf::diagnostic::report(
-                            &pandia_neuf::diagnostic::Facts {
-                                version: pandia_neuf::about::version().into(),
-                                os: std::env::consts::OS.into(),
-                                arch: std::env::consts::ARCH.into(),
-                                installed_copy,
-                                data_mode: Some(match Settings::data_dir_and_mode().1 {
-                                    pandia_neuf::settings::DataMode::Portable => "portable",
-                                    pandia_neuf::settings::DataMode::Profile => "profile",
-                                    pandia_neuf::settings::DataMode::Override => "override",
-                                }.into()),
-                                engine_loaded,
-                                hwdec_current,
-                                media_open: state.try_borrow().ok().map(|st| st.has_media),
-                                wake_request: wake_dispatch.try_borrow().ok()
-                                    .map(|w| w.current().code().to_string()),
-                                performance,
-                            },
-                            app.get_lang_en());
-                        let lang_en = app.get_lang_en();
-                        let weak = app.as_weak();
-                        copy_to_clipboard_async(diagnostic.clone(), move |ok| {
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(app) = weak.upgrade() {
-                                    if ok {
-                                        app.set_notice(if lang_en {
-                                            "Diagnostic copied".into()
-                                        } else {
-                                            "Diagnostic copié".into()
-                                        });
-                                    } else {
-                                        app.set_notice(diagnostic.into());
-                                    }
-                                }
-                            });
-                        });
-                    }
-                    "aide.points_forts" => open_about_window(
-                        pandia_neuf::about::AboutSection::Highlights),
                     // Registre et dispatch ont divergé : dit, pas simulé.
                     _ => app.set_notice(if app.get_lang_en() {
                         format!("Wired action without dispatch: {id}")
@@ -22586,19 +21872,20 @@ mod tests {
                    "This value could not be applied. Details: Erreur future");
         assert_eq!(video_editor_error("Erreur future", false),
                    "Erreur future");
-        // Garde source : branchements réels menu/éditeurs
+        // Garde source : branchements réels panneau/éditeurs
         // et libellés Slint bilingues, aucun retour des
         // formes françaises inconditionnelles ciblées.
+        // Les appels menu taille verrouillée/rognage/delogo
+        // sont purgés avec leurs bras (absents de Nami) ;
+        // les fonctions restent testées directement
+        // ci-dessus, moteurs gardés pour leur module.
         let main = include_str!("main.rs").replace("\r\n", "\n");
         for requis in [
-            "video_size_locked_notice(\n                                app.get_lang_en())",
-            "quick_fit_success_notice(\n                                    w.round() as i32,",
+            "quick_fit_success_notice(\n                                        w.round() as i32,",
             "video_editor_error(&e, app.get_lang_en())",
-            "crop_info_notice(\n                                                source.0, source.1,",
-            "delogo_info_notice(\n                                                source.0, source.1,",
         ] {
             assert!(main.contains(requis),
-                    "branchement menu Vidéo absent : {requis}");
+                    "branchement panneau/éditeur absent : {requis}");
         }
         let ui = include_str!("../ui/app.slint")
             .replace("\r\n", "\n");
@@ -23092,16 +22379,16 @@ mod tests {
     #[test]
     fn listes_ouvrables_et_sauvegardes_atomiques_cablees() {
         // La boucle playlist doit rester fermée : le dialogue
-        // Ouvrir propose les listes et les déplie, et les
-        // deux dernières écritures directes (export,
-        // sauvegarde .m3u) passent par l'écriture atomique
-        // partagée, jamais un fs::write tronquant.
+        // Ouvrir propose les listes et les déplie, et
+        // l'écriture directe restante (export) passe par
+        // l'écriture atomique partagée, jamais un
+        // fs::write tronquant. La sauvegarde .m3u est
+        // purgée avec son bras menu (absente de Nami).
         let main = include_str!("main.rs");
         for requis in [
             concat!("pandia_neuf::launch::PLAYLIST_", "EXTENSIONS"),
             concat!("pandia_neuf::launch::expand_playlist_", "items"),
             concat!("pandia_neuf::atomic_write::write_", "atomic(\n                    &dir.join(\"pandia-neuf-export.txt\")"),
-            concat!("pandia_neuf::atomic_write::write_", "atomic(\n                                &dest, content.as_bytes())"),
         ] {
             assert!(main.contains(requis), "câblage liste disparu : {requis}");
         }
@@ -23299,8 +22586,12 @@ mod tests {
                 "fermeture annulation delogo absente");
         assert!(zone.contains("session.cancel()"),
                 "restauration exacte delogo absente");
-        // Dispatch menu réel, pas un fallback.
-        assert!(main.contains("\"video.delogo\""), "dispatch delogo absent");
+        // Bras menu delogo purgé (absent de Nami,
+        // inatteignable derrière le registre) : moteur
+        // et modale gardés pour le module de purge des
+        // moteurs, coche encore lue pour le contexte.
+        assert!(!main.contains(concat!("\"video.", "delogo\"")),
+                "bras menu delogo revenu");
         assert!(main.contains("has_active_delogo"), "coche delogo non lue");
     }
     #[test]
@@ -23362,9 +22653,11 @@ mod tests {
     #[test]
     fn filtres_enregistres_moteur_garde_et_modale_nom_inerte() {
         // Filtres enregistrés absents du menu unique
-        // (Nami) : plus aucune famille dynamique de
-        // filtres dans le dispatch, moteur et magasin
-        // gardés pour la purge des modules suivants,
+        // (Nami) : plus aucune famille dynamique ni bras
+        // statique de filtres dans le dispatch (les ids
+        // ci-dessous ne vivent plus que comme champs
+        // d'édition), moteur et magasin gardés pour la
+        // purge des modules suivants,
         // écriture af par commande comme vf, magasin relu
         // au lancement.
         let main = include_str!("main.rs");
@@ -23608,16 +22901,16 @@ mod tests {
             assert!(!ui.contains(absent),
                     "ancienne modale à propos revenue : {absent}");
         }
-        // Dispatch réel des deux entrées vers la même
-        // fenêtre, contenu publié depuis le module pur,
+        // Bras menu À propos/points forts purgés (absents
+        // de Nami) : fenêtre et moteur gardés pour le
+        // module de purge des moteurs, contenu publié
+        // depuis le module pur,
         // géométrie gardée, fermeture = masquage, et plus
         // aucun stub notice ni version recopiée en dur.
         let main = include_str!("main.rs")
             .replace("\r\n", "\n");
         for requis in [
-            "\"pandia.a_propos\" => open_about_window(",
             "pandia_neuf::about::AboutSection::About",
-            "\"aide.points_forts\" => open_about_window(",
             "pandia_neuf::about::AboutSection::Highlights",
             "fn publish_about_window(",
             "AboutWindow::new()",
@@ -23637,6 +22930,8 @@ mod tests {
             "app.on_about_closed(",
             "\"pandia.a_propos\" => app.set_notice",
             "\"aide.points_forts\" => app.set_notice",
+            "\"pandia.a_propos\" => open_about_window(",
+            "\"aide.points_forts\" => open_about_window(",
         ] {
             // Les motifs interdits sont cherchés hors de
             // ce test lui-même, qui les nomme.
@@ -23861,9 +23156,8 @@ mod tests {
             "sidebar_left_for_panel(",
             "app.set_sidebar_settings_left(sidebar_settings_left);",
             "app.set_sidebar_playlist_left(sidebar_playlist_left);",
-            // Même chemin d'ajustement panneau et menu,
-            // id de menu branché au dispatch.
-            "\"video.ajuster_fenetre_video\" => {",
+            // Chemin d'ajustement du panneau rapide seul
+            // (bras menu purgé, absent de Nami).
             "fn fit_window_to_video(",
             "pandia_neuf::layout::fit_window_size(",
             "pandia_neuf::layout::fit_refusal(ctx)",
@@ -23893,13 +23187,14 @@ mod tests {
         let applique = bloc.find("apply_window_size").expect("application");
         assert!(refus < taille && taille < demax && demax < applique,
                 "ordre fit refus/taille/démaximisation/application");
-        // Deux appels du chemin partagé (panneau + menu).
-        assert_eq!(main.matches(concat!("match fit_window", "_to_video(")).count(), 2,
-                   "chemin fit partagé panneau rapide et menu Vidéo");
+        // Un seul appel du chemin (panneau rapide ; bras
+        // menu purgé).
+        assert_eq!(main.matches(concat!("match fit_window", "_to_video(")).count(), 1,
+                   "chemin fit panneau rapide seul");
         // Verrou aspect : un seul chemin, panneau Layout
-        // et menu Vidéo (définition + deux appels).
-        assert_eq!(main.matches(concat!("toggle_aspect", "_lock(")).count(), 3,
-                   "chemin verrou aspect partagé panneau et menu");
+        // (définition + un appel).
+        assert_eq!(main.matches(concat!("toggle_aspect", "_lock(")).count(), 2,
+                   "chemin verrou aspect panneau seul");
     }
 
     #[test]

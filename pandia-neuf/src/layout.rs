@@ -2972,10 +2972,11 @@ mod tests {
         assert_eq!(ui.matches("y: root.osd-y;").count(), 2);
         assert!(!ui.contains("y: 48px * root.k;"),
             "OSD encore calé sous un titre absent en musique");
-        // Aide : le geste bord haut / F10 est dit, deux fois
-        // (menu Aide et touche aide), jamais un geste secret.
+        // Aide : le geste bord haut / F10 est dit par la
+        // touche aide F1 (bras menu Aide purgé, absent de
+        // Nami), jamais un geste secret.
         assert_eq!(main.matches(
-            "Maj+F10/touche Menu menu contextuel").count(), 2);
+            "Maj+F10/touche Menu menu contextuel").count(), 1);
     }
 
     #[test]

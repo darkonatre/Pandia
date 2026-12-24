@@ -1645,8 +1645,8 @@ mod tests {
         // Narrator sélectionnée (en-têtes jamais), ligne
         // publiée par Rust et défilement instantané ;
         // clavier gaté panneau 3 + mode, Entrée/Suppr par
-        // les callbacks du clic, menu Lecture pour ouvrir
-        // le panneau (sinon inatteignable).
+        // les callbacks du clic (panneau inouvrable
+        // depuis la purge du bras menu, moteur gardé).
         assert!(ui.contains(
             "in-out property <int> history-selected-row: -1;"));
         assert!(ui.contains(
@@ -1664,8 +1664,12 @@ mod tests {
         assert!(main.contains("app.invoke_panel_item(3, row as i32)"));
         assert!(main.contains(
             "app.invoke_history_remove(row as i32)"));
-        assert!(main.contains("\"lecture.panneau_historique\""));
-        assert!(main.contains("toggle_panel(&app, 3, 0);"));
+        // Bras menu panneau historique purgé (absent de
+        // Nami) : sidebar historique inouvrable, moteur
+        // gardé pour le module de purge des moteurs ;
+        // fenêtre Historique séparée Ctrl+H vivante.
+        assert!(!main.contains(concat!("\"lecture.", "panneau_historique\"")));
+        assert!(!main.contains("toggle_panel(&app, 3, 0);"));
         // Recherche de la fenêtre Historique séparée
         // préservée ; celle de la sidebar est retirée.
         assert!(ui.contains(

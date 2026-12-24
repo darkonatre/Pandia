@@ -2950,6 +2950,39 @@ mod tests {
     }
 
     #[test]
+    fn garde_ui_infobulles_osc() {
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        // Infobulle unique : un seul Timer 600 ms partagé,
+        // cible remplacée à chaque survol, fenêtre chaude
+        // 400 ms entre boutons voisins, masquée au clic et
+        // quand la barre se masque, aucune TouchArea dessus.
+        for requis in [
+            "property <string> osc-tip-pending: \"\";",
+            "public function osc-tip-hover(text: string, cx: length, top: length, bottom: length) {",
+            "osc-tip-timer := Timer {",
+            "interval: 600ms; running: false;",
+            "osc-tip-warm-timer := Timer {",
+            "interval: 400ms; running: false;",
+            "root.osc-tip-text = root.osc-tip-pending;",
+            "else { osc-hide-timer.running = true; root.osc-tip-hide(); }",
+            "osc-tip-label := Text {",
+            "font-size: 12px * root.k;",
+            "root.osc-position == 2 && !root.music-mode",
+        ] {
+            assert!(ui.contains(requis), "garde infobulle OSC absente : {requis}");
+        }
+        // Treize zones câblées : transport, musique,
+        // durée, volume et quatre outils. La définition
+        // de la fonction compte pour un appel de plus.
+        assert_eq!(ui.matches("root.osc-tip-hover(").count(), 13,
+            "zones infobulle OSC");
+        assert_eq!(ui.matches("root.osc-tip-leave()").count(), 13,
+            "sorties infobulle OSC");
+        assert_eq!(ui.matches("if (self.pressed) { root.osc-tip-hide(); }").count(), 13,
+            "masquage au clic infobulle OSC");
+    }
+
+    #[test]
     fn garde_ui_outils_osc_personnalisables() {
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         let main = include_str!("main.rs").replace("\r\n", "\n");

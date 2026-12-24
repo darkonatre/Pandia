@@ -5410,6 +5410,52 @@ export component App inherits Window {
     in-out property <bool> osc-snap-bottom: false;
     property <bool> osc-dragging: false;
     property <bool> osc-hover: false;
+    // Infobulle unique de la barre de lecture : un seul
+    // Timer partagé, cible remplacée à chaque survol (la
+    // course A vers B ne peut pas afficher A), délai
+    // 600 ms, passage direct d'un bouton à l'autre sans
+    // re-délai pendant la fenêtre chaude de 400 ms,
+    // masquée au clic, au drag, à la sortie et quand la
+    // barre se masque. Aucune TouchArea : elle ne vole
+    // jamais un clic, et rôle none car chaque bouton
+    // porte déjà son libellé Narrator.
+    property <string> osc-tip-text: "";
+    property <string> osc-tip-pending: "";
+    property <length> osc-tip-center-x: 0px;
+    property <length> osc-tip-anchor-top: 0px;
+    property <length> osc-tip-anchor-bottom: 0px;
+    property <bool> osc-tip-shown: false;
+    property <bool> osc-tip-warm: false;
+    public function osc-tip-hover(text: string, cx: length, top: length, bottom: length) {
+        if (text == "") { return; }
+        root.pointer-activity();
+        root.osc-tip-pending = text;
+        root.osc-tip-center-x = cx;
+        root.osc-tip-anchor-top = top;
+        root.osc-tip-anchor-bottom = bottom;
+        if (root.osc-tip-shown || root.osc-tip-warm) {
+            root.osc-tip-text = text;
+            root.osc-tip-shown = true;
+            root.osc-tip-warm = false;
+        } else {
+            osc-tip-timer.running = false;
+            osc-tip-timer.running = true;
+        }
+    }
+    public function osc-tip-leave() {
+        root.osc-tip-pending = "";
+        if (root.osc-tip-shown) {
+            root.osc-tip-shown = false;
+            root.osc-tip-warm = true;
+            osc-tip-warm-timer.running = false;
+            osc-tip-warm-timer.running = true;
+        }
+    }
+    public function osc-tip-hide() {
+        root.osc-tip-pending = "";
+        root.osc-tip-shown = false;
+        root.osc-tip-warm = false;
+    }
     property <length> osc-drag-start-x: 0px;
     property <length> osc-drag-start-y: 0px;
     property <bool> volume-dragging: false;
@@ -5530,7 +5576,29 @@ export component App inherits Window {
     }
     changed osc-wanted => {
         if (root.osc-wanted) { root.osc-a11y-shown = true; }
-        else { osc-hide-timer.running = true; }
+        else { osc-hide-timer.running = true; root.osc-tip-hide(); }
+    }
+    osc-tip-timer := Timer {
+        interval: 600ms; running: false;
+        triggered => {
+            self.running = false;
+            if (root.osc-tip-pending != "" && root.has-media
+                    && root.osc-shown && !root.menu-open) {
+                root.osc-tip-text = root.osc-tip-pending;
+                root.osc-tip-shown = true;
+            }
+        }
+    }
+    osc-tip-warm-timer := Timer {
+        interval: 400ms; running: false;
+        triggered => { self.running = false; root.osc-tip-warm = false; }
+    }
+    // Survol immobile prolongé : la barre reste éveillée
+    // tant que l'infobulle se lit, comme un menu ouvert.
+    osc-tip-keep-timer := Timer {
+        interval: 1000ms;
+        running: root.osc-tip-shown;
+        triggered => { root.pointer-activity(); }
     }
     changed seek-bubble-wanted => {
         if (root.seek-bubble-wanted) { root.seek-bubble-shown = true; }
@@ -7092,6 +7160,17 @@ export component App inherits Window {
                     commands: "M 3 2.5 Q 3 1 4.5 1 Q 6 1 6 2.5 V 11.5 Q 6 13 4.5 13 Q 3 13 3 11.5 Z M 20 2.8 Q 20 1 18.4 1.8 L 9.6 6.2 Q 8 7 9.6 7.8 L 18.4 12.2 Q 20 13 20 11.2 Z";
                 }
                 back-touch := TouchArea {
+                    changed has-hover => {
+                        if (self.has-hover && self.enabled) {
+                            root.osc-tip-hover(root.lang-en ? "Previous" : "Précédent",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        } else { root.osc-tip-leave(); }
+                    }
+                    changed pressed => {
+                        if (self.pressed) { root.osc-tip-hide(); }
+                    }
                     accessible-role: button;
                     accessible-label: root.lang-en ? "Previous" : "Précédent";
                     accessible-enabled: root.has-media && root.osc-shown;
@@ -7127,6 +7206,17 @@ export component App inherits Window {
                     border-radius: 2px * root.k; background: Palette.text;
                 }
                 play-touch := TouchArea {
+                    changed has-hover => {
+                        if (self.has-hover && self.enabled) {
+                            root.osc-tip-hover(root.paused ? (root.lang-en ? "Play" : "Lecture") : "Pause",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        } else { root.osc-tip-leave(); }
+                    }
+                    changed pressed => {
+                        if (self.pressed) { root.osc-tip-hide(); }
+                    }
                     accessible-role: button;
                     accessible-label: root.paused
                         ? (root.lang-en ? "Play" : "Lecture")
@@ -7148,6 +7238,17 @@ export component App inherits Window {
                     commands: "M 2 2.8 Q 2 1 3.6 1.8 L 12.4 6.2 Q 14 7 12.4 7.8 L 3.6 12.2 Q 2 13 2 11.2 Z M 16 2.5 Q 16 1 17.5 1 Q 19 1 19 2.5 V 11.5 Q 19 13 17.5 13 Q 16 13 16 11.5 Z";
                 }
                 fwd-touch := TouchArea {
+                    changed has-hover => {
+                        if (self.has-hover && self.enabled) {
+                            root.osc-tip-hover(root.lang-en ? "Next" : "Suivant",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        } else { root.osc-tip-leave(); }
+                    }
+                    changed pressed => {
+                        if (self.pressed) { root.osc-tip-hide(); }
+                    }
                     accessible-role: button;
                     accessible-label: root.lang-en ? "Next" : "Suivant";
                     accessible-enabled: root.has-media && root.osc-shown;
@@ -7250,6 +7351,17 @@ export component App inherits Window {
                     : "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11 M 14.5 3.5 Q 18 8 14.5 12.5";
             }
             music-speaker-touch := TouchArea {
+                changed has-hover => {
+                    if (self.has-hover && self.enabled) {
+                        root.osc-tip-hover(root.muted ? (root.lang-en ? "Volume (muted)" : "Volume (muet)") : "Volume",
+                            self.absolute-position.x + self.width / 2,
+                            self.absolute-position.y,
+                            self.absolute-position.y + self.height);
+                    } else { root.osc-tip-leave(); }
+                }
+                changed pressed => {
+                    if (self.pressed) { root.osc-tip-hide(); }
+                }
                 accessible-role: button;
                 accessible-label: root.muted
                     ? (root.lang-en ? "Volume (muted)" : "Volume (muet)")
@@ -7292,6 +7404,17 @@ export component App inherits Window {
                     commands: "M 3.5 1 H 12.5 Q 15 1 15 3.5 V 10.5 Q 15 13 12.5 13 H 3.5 Q 1 13 1 10.5 V 3.5 Q 1 1 3.5 1 Z M 4.5 4.5 H 11.5 M 4.5 7 H 11.5 M 4.5 9.5 H 9.5";
                 }
                 music-list-touch := TouchArea {
+                    changed has-hover => {
+                        if (self.has-hover && self.enabled) {
+                            root.osc-tip-hover(root.lang-en ? "Playlist and chapters" : "Playlist et chapitres",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        } else { root.osc-tip-leave(); }
+                    }
+                    changed pressed => {
+                        if (self.pressed) { root.osc-tip-hide(); }
+                    }
                     accessible-role: button;
                     accessible-label: root.lang-en ? "Playlist and chapters" : "Playlist et chapitres";
                     accessible-expandable: true;
@@ -7329,6 +7452,17 @@ export component App inherits Window {
                     }
                 }
                 music-cover-touch := TouchArea {
+                    changed has-hover => {
+                        if (self.has-hover && self.enabled) {
+                            root.osc-tip-hover(root.music-cover-hidden ? (root.lang-en ? "Show artwork" : "Afficher la pochette") : (root.lang-en ? "Hide artwork" : "Masquer la pochette"),
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        } else { root.osc-tip-leave(); }
+                    }
+                    changed pressed => {
+                        if (self.pressed) { root.osc-tip-hide(); }
+                    }
                     accessible-role: button;
                     accessible-label: root.music-cover-hidden
                         ? (root.lang-en ? "Show artwork" : "Afficher la pochette")
@@ -7360,6 +7494,17 @@ export component App inherits Window {
                     commands: "M 1 6 V 2.8 Q 1 1 2.8 1 H 6 M 10 1 H 13.2 Q 15 1 15 2.8 V 6 M 15 10 V 13.2 Q 15 15 13.2 15 H 10 M 6 15 H 2.8 Q 1 15 1 13.2 V 10";
                 }
                 music-return-touch := TouchArea {
+                    changed has-hover => {
+                        if (self.has-hover && self.enabled) {
+                            root.osc-tip-hover(root.lang-en ? "Back to main window" : "Retour à la fenêtre principale",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        } else { root.osc-tip-leave(); }
+                    }
+                    changed pressed => {
+                        if (self.pressed) { root.osc-tip-hide(); }
+                    }
                     accessible-role: button;
                     accessible-label: root.lang-en ? "Back to main window" : "Retour à la fenêtre principale";
                     accessible-enabled: root.has-media && root.music-mode;
@@ -7573,6 +7718,17 @@ export component App inherits Window {
                 vertical-alignment: center;
             }
             dur-touch := TouchArea {
+                changed has-hover => {
+                    if (self.has-hover && self.enabled) {
+                        root.osc-tip-hover(root.lang-en ? "Total duration / remaining time" : "Durée totale / temps restant",
+                            self.absolute-position.x + self.width / 2,
+                            self.absolute-position.y,
+                            self.absolute-position.y + self.height);
+                    } else { root.osc-tip-leave(); }
+                }
+                changed pressed => {
+                    if (self.pressed) { root.osc-tip-hide(); }
+                }
                 accessible-role: button;
                 accessible-label: (root.lang-en ? "Duration " : "Durée ") + root.dur-label;
                 accessible-description: root.lang-en
@@ -7675,6 +7831,14 @@ export component App inherits Window {
                     background: Palette.text;
                 }
                 vol-touch := TouchArea {
+                    changed has-hover => {
+                        if (self.has-hover && self.enabled) {
+                            root.osc-tip-hover("Volume · " + root.volume + " %",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        } else { root.osc-tip-leave(); }
+                    }
                     accessible-role: slider;
                     accessible-label: "Volume";
                     accessible-value: root.volume;
@@ -7723,6 +7887,7 @@ export component App inherits Window {
                         if (self.has-hover) { root.pointer-activity(); }
                     }
                     changed pressed => {
+                        if (self.pressed) { root.osc-tip-hide(); }
                         root.volume-dragging = self.pressed;
                         root.pointer-activity();
                     }
@@ -7775,6 +7940,17 @@ export component App inherits Window {
                     }
                 }
                 pip-touch := TouchArea {
+                    changed has-hover => {
+                        if (self.has-hover && self.enabled) {
+                            root.osc-tip-hover(root.lang-en ? "Picture in picture" : "Mini / PiP",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        } else { root.osc-tip-leave(); }
+                    }
+                    changed pressed => {
+                        if (self.pressed) { root.osc-tip-hide(); }
+                    }
                     accessible-role: button;
                     accessible-label: root.lang-en ? "Picture in picture" : "Mini / PiP";
                     accessible-checkable: true;
@@ -7801,6 +7977,17 @@ export component App inherits Window {
                     commands: "M 3.5 1 H 12.5 Q 15 1 15 3.5 V 10.5 Q 15 13 12.5 13 H 3.5 Q 1 13 1 10.5 V 3.5 Q 1 1 3.5 1 Z M 4.5 4.5 H 11.5 M 4.5 7 H 11.5 M 4.5 9.5 H 9.5";
                 }
                 list-touch := TouchArea {
+                    changed has-hover => {
+                        if (self.has-hover && self.enabled) {
+                            root.osc-tip-hover(root.lang-en ? "Playlist and chapters" : "Playlist et chapitres",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        } else { root.osc-tip-leave(); }
+                    }
+                    changed pressed => {
+                        if (self.pressed) { root.osc-tip-hide(); }
+                    }
                     accessible-role: button;
                     accessible-label: root.lang-en ? "Playlist and chapters" : "Playlist et chapitres";
                     accessible-expandable: true;
@@ -7840,6 +8027,17 @@ export component App inherits Window {
                     commands: "M 6.04 3.26 Q 6.49 3.08 6.57 2.53 L 6.70 1.65 Q 6.78 1.11 7.33 1.11 L 8.67 1.11 Q 9.22 1.11 9.30 1.65 L 9.43 2.53 Q 9.51 3.08 9.96 3.26 L 9.96 3.26 Q 10.42 3.45 10.86 3.12 L 11.57 2.59 Q 12.02 2.27 12.40 2.65 L 13.35 3.60 Q 13.73 3.98 13.41 4.43 L 12.88 5.14 Q 12.55 5.58 12.74 6.04 L 12.74 6.04 Q 12.92 6.49 13.47 6.57 L 14.35 6.70 Q 14.89 6.78 14.89 7.33 L 14.89 8.67 Q 14.89 9.22 14.35 9.30 L 13.47 9.43 Q 12.92 9.51 12.74 9.96 L 12.74 9.96 Q 12.55 10.42 12.88 10.86 L 13.41 11.57 Q 13.73 12.02 13.35 12.40 L 12.40 13.35 Q 12.02 13.73 11.57 13.41 L 10.86 12.88 Q 10.42 12.55 9.96 12.74 L 9.96 12.74 Q 9.51 12.92 9.43 13.47 L 9.30 14.35 Q 9.22 14.89 8.67 14.89 L 7.33 14.89 Q 6.78 14.89 6.70 14.35 L 6.57 13.47 Q 6.49 12.92 6.04 12.74 L 6.04 12.74 Q 5.58 12.55 5.14 12.88 L 4.43 13.41 Q 3.98 13.73 3.60 13.35 L 2.65 12.40 Q 2.27 12.02 2.59 11.57 L 3.12 10.86 Q 3.45 10.42 3.26 9.96 L 3.26 9.96 Q 3.08 9.51 2.53 9.43 L 1.65 9.30 Q 1.11 9.22 1.11 8.67 L 1.11 7.33 Q 1.11 6.78 1.65 6.70 L 2.53 6.57 Q 3.08 6.49 3.26 6.04 L 3.26 6.04 Q 3.45 5.58 3.12 5.14 L 2.59 4.43 Q 2.27 3.98 2.65 3.60 L 3.60 2.65 Q 3.98 2.27 4.43 2.59 L 5.14 3.12 Q 5.58 3.45 6.04 3.26 Z M 5.75 8 a 2.25 2.25 0 1 0 4.5 0 a 2.25 2.25 0 1 0 -4.5 0 Z";
                 }
                 gear-touch := TouchArea {
+                    changed has-hover => {
+                        if (self.has-hover && self.enabled) {
+                            root.osc-tip-hover(root.lang-en ? "Quick settings" : "Réglages rapides",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        } else { root.osc-tip-leave(); }
+                    }
+                    changed pressed => {
+                        if (self.pressed) { root.osc-tip-hide(); }
+                    }
                     accessible-role: button;
                     accessible-label: root.lang-en ? "Quick settings" : "Réglages rapides";
                     accessible-expandable: true;
@@ -7864,6 +8062,17 @@ export component App inherits Window {
                     commands: "M 1 6 V 2.8 Q 1 1 2.8 1 H 6 M 10 1 H 13.2 Q 15 1 15 2.8 V 6 M 15 10 V 13.2 Q 15 15 13.2 15 H 10 M 6 15 H 2.8 Q 1 15 1 13.2 V 10";
                 }
                 fs-touch := TouchArea {
+                    changed has-hover => {
+                        if (self.has-hover && self.enabled) {
+                            root.osc-tip-hover(root.fullscreen ? (root.lang-en ? "Exit full screen" : "Quitter le plein écran") : (root.lang-en ? "Full screen" : "Plein écran"),
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        } else { root.osc-tip-leave(); }
+                    }
+                    changed pressed => {
+                        if (self.pressed) { root.osc-tip-hide(); }
+                    }
                     accessible-role: button;
                     accessible-label: root.lang-en ? "Full screen" : "Plein écran";
                     accessible-checkable: true;
@@ -7961,6 +8170,51 @@ export component App inherits Window {
                 horizontal-alignment: center;
                 overflow: elide;
             }
+        }
+    }
+
+    // Infobulle de la barre de lecture : pilule monochrome
+    // au-dessus du bouton survolé, en dessous seulement en
+    // dockée haut ou barre glissée trop près du haut,
+    // bornée à la fenêtre après mesure du texte. Aucune
+    // TouchArea, rôle none : le libellé Narrator du bouton
+    // reste la seule annonce.
+    Rectangle {
+        accessible-role: none;
+        visible: root.osc-tip-text != "";
+        opacity: root.osc-tip-shown && root.has-media
+            && root.osc-shown && !root.menu-open ? 1 : 0;
+        animate opacity { duration: root.hover-dur; easing: ease-out; }
+        width: min(root.width - 16px * root.k,
+            osc-tip-label.preferred-width + 20px * root.k);
+        height: 26px * root.k;
+        x: max(8px * root.k, min(root.osc-tip-center-x - self.width / 2,
+            root.width - self.width - 8px * root.k));
+        y: max(8px * root.k, min(
+            (root.osc-position == 2 && !root.music-mode)
+                || root.osc-tip-anchor-top < 44px * root.k
+                ? root.osc-tip-anchor-bottom + 8px * root.k
+                : root.osc-tip-anchor-top - self.height - 8px * root.k,
+            root.height - self.height - 8px * root.k));
+        border-radius: 6px * root.k;
+        background: root.glass-osc ? Palette.surface-a90 : Palette.surface;
+        border-width: 1px;
+        border-color: Palette.glass-border;
+        drop-shadow-blur: 18px * root.k;
+        drop-shadow-offset-y: 4px * root.k;
+        drop-shadow-color: Palette.shadow;
+        osc-tip-label := Text {
+            accessible-role: none;
+            width: parent.width;
+            height: parent.height;
+            text: root.osc-tip-text;
+            font-size: 12px * root.k;
+            font-weight: 600;
+            font-family: "Segoe UI Variable";
+            color: Palette.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
         }
     }
 

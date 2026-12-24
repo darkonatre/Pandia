@@ -27,6 +27,25 @@ pub const SIDEBAR_W: f32 = 360.0;
 pub const SIDEBAR_TAB_INDICATOR_W: f32 = 16.0;
 pub const SIDEBAR_TAB_INDICATOR_H: f32 = 3.0;
 pub const SIDEBAR_TAB_INDICATOR_R: f32 = 1.5;
+/// Contenu des sidebars remodelé Nami (24 déc., valeurs
+/// relevées seules, aucun code/asset GPL) : surlignage
+/// de ligne rayon 4 jusqu'à 4 px des bords du panneau,
+/// carte de groupe rayon 8, boutons icône rayon 6,
+/// en-tête de section 12 semibold secondaire, titre de
+/// ligne 13, durée/temps 12, interrupteur 40x20 pouce
+/// 12, pouce de curseur rond 20, ouverture 220 ms
+/// ease-out et fermeture 200 ms ease-in.
+pub const SIDEBAR_ROW_RADIUS: f32 = 4.0;
+pub const SIDEBAR_LIST_GUTTER: f32 = 4.0;
+pub const SIDEBAR_CARD_RADIUS: f32 = 8.0;
+pub const SIDEBAR_ICON_BTN_RADIUS: f32 = 6.0;
+pub const SIDEBAR_SECTION_FONT: f32 = 12.0;
+pub const SIDEBAR_TOGGLE_W: f32 = 40.0;
+pub const SIDEBAR_TOGGLE_H: f32 = 20.0;
+pub const SIDEBAR_TOGGLE_THUMB: f32 = 12.0;
+pub const SIDEBAR_SLIDER_THUMB: f32 = 20.0;
+pub const SIDEBAR_OPEN_MS: f32 = 220.0;
+pub const SIDEBAR_CLOSE_MS: f32 = 200.0;
 /// Menus et Réglages remodelés : valeurs relevées
 /// seules, rendu redessiné maison dans app.slint,
 /// aucun code ni asset copié. Panneau menu 8, ligne
@@ -83,10 +102,10 @@ pub fn home_recent_track_w(row_w: f32) -> f32 {
 /// sur `compact-interface`, prouvées par les gardes source
 /// des tests ci-dessous. Coupé = actuel strictement inchangé
 /// (ligne 34 + espacement 2 = pas 36, onglets 32).
-pub const PANEL_ROW_H: f32 = 36.0;
-pub const PANEL_ROW_SPACING: f32 = 2.0;
+pub const PANEL_ROW_H: f32 = 40.0;
+pub const PANEL_ROW_SPACING: f32 = 0.0;
 pub const PANEL_ROW_PITCH: f32 = PANEL_ROW_H + PANEL_ROW_SPACING;
-pub const PANEL_ROW_FONT: f32 = 14.0;
+pub const PANEL_ROW_FONT: f32 = 13.0;
 pub const PANEL_TAB_H: f32 = 34.0;
 pub const PANEL_TAB_FONT: f32 = 14.0;
 pub const PANEL_HEADER_H: f32 = 36.0;
@@ -99,10 +118,10 @@ pub const PANEL_PAD_X: f32 = 16.0;
 pub const PANEL_PAD_Y: f32 = 14.0;
 pub const PANEL_LAYOUT_SPACING: f32 = 10.0;
 
-pub const COMPACT_ROW_H: f32 = 30.0;
-pub const COMPACT_ROW_SPACING: f32 = 1.0;
+pub const COMPACT_ROW_H: f32 = 34.0;
+pub const COMPACT_ROW_SPACING: f32 = 0.0;
 pub const COMPACT_ROW_PITCH: f32 = COMPACT_ROW_H + COMPACT_ROW_SPACING;
-pub const COMPACT_ROW_FONT: f32 = 13.0;
+pub const COMPACT_ROW_FONT: f32 = 12.0;
 pub const COMPACT_TAB_H: f32 = 28.0;
 pub const COMPACT_TAB_FONT: f32 = 13.0;
 pub const COMPACT_HEADER_H: f32 = 30.0;
@@ -139,8 +158,8 @@ pub const QUICK_COMPACT_ROW_FONT: f32 = 12.0;
 /// Aucune ligne ajoutée : les indices d'action ne bougent
 /// pas, le titre vit hors des lignes, dans le budget de
 /// densité et de hauteur de contenu défilant.
-pub const QUICK_GROUP_TITLE_H: f32 = 24.0;
-pub const QUICK_COMPACT_GROUP_TITLE_H: f32 = 20.0;
+pub const QUICK_GROUP_TITLE_H: f32 = 30.0;
+pub const QUICK_COMPACT_GROUP_TITLE_H: f32 = 24.0;
 /// Densité adaptative des cartes quand la sidebar est
 /// haute : une fraction seulement du surplus est répartie,
 /// moitié en hauteur de ligne et moitié en écart, avec
@@ -222,8 +241,8 @@ pub fn quick_adaptive_density(
 /// dur. Formule continue monotone, aucune oscillation.
 pub const PLAYLIST_ADAPTIVE_RESERVE: f32 = 28.0;
 pub const PLAYLIST_ADAPTIVE_FACTOR: f32 = 0.25;
-pub const PLAYLIST_ADAPTIVE_MAX_EXTRA: f32 = 14.0;
-pub const PLAYLIST_COMPACT_ADAPTIVE_MAX_EXTRA: f32 = 10.0;
+pub const PLAYLIST_ADAPTIVE_MAX_EXTRA: f32 = 10.0;
+pub const PLAYLIST_COMPACT_ADAPTIVE_MAX_EXTRA: f32 = 8.0;
 pub const PLAYLIST_ADAPTIVE_SPACING_RATIO: f32 = 0.5;
 
 pub fn playlist_adaptive_density(
@@ -1919,6 +1938,53 @@ mod tests {
             "ancienne pilule onglet revenue");
     }
     #[test]
+    fn garde_ui_contenu_sidebar_nami() {
+        assert_eq!(
+            (SIDEBAR_ROW_RADIUS, SIDEBAR_LIST_GUTTER,
+             SIDEBAR_CARD_RADIUS, SIDEBAR_ICON_BTN_RADIUS,
+             SIDEBAR_SECTION_FONT),
+            (4.0, 4.0, 8.0, 6.0, 12.0));
+        assert_eq!(
+            (SIDEBAR_TOGGLE_W, SIDEBAR_TOGGLE_H,
+             SIDEBAR_TOGGLE_THUMB, SIDEBAR_SLIDER_THUMB,
+             SIDEBAR_OPEN_MS, SIDEBAR_CLOSE_MS),
+            (40.0, 20.0, 12.0, 20.0, 220.0, 200.0));
+        assert_eq!(
+            (PANEL_ROW_H, PANEL_ROW_SPACING, PANEL_ROW_FONT),
+            (40.0, 0.0, 13.0));
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        let sidebar = section(&ui, "component SidebarPanel",
+            "export component App");
+        for requis in [
+            "x: -(root.panel-pad-x - 4px);",
+            "border-radius: 4px;",
+            "? 8px : 0px;",
+            "font-size: 12px;",
+            "width: 40px; height: 20px;",
+            "width: 12px; height: 12px;",
+            "width: 20px; height: 20px;",
+            "root.open ? 220ms : 200ms",
+            "easing: root.open ? ease-out : ease-in;",
+            "border-radius: 6px;",
+            "+ 24px",
+        ] {
+            assert!(sidebar.contains(requis),
+                "garde contenu sidebar absente : {requis}");
+        }
+        for interdit in [
+            "border-radius: root.compact ? 6px : 8px;",
+            "? (root.compact ? 12px : 14px) : 0px;",
+            "border-radius: self.height / 2;",
+            "width: 44px; height: 24px;",
+            "width: 16px; height: 10px;",
+            "Filet de liste continue",
+        ] {
+            assert!(!sidebar.contains(interdit),
+                "ancien contenu sidebar revenu : {interdit}");
+        }
+    }
+    #[test]
     fn garde_ui_menus_reglages_rayons() {
         // Constantes et concentricité panneau/ligne.
         assert_eq!(
@@ -2441,12 +2507,12 @@ mod tests {
     #[test]
     fn densite_compacte_coherente_et_normale_inchangee() {
         let normal = panel_density(false);
-        assert_eq!(normal.row_h, 36.0);
-        assert_eq!(normal.row_pitch, 38.0, "Body 14 Fluent");
+        assert_eq!(normal.row_h, 40.0);
+        assert_eq!(normal.row_pitch, 40.0, "ligne Nami 40, titre 13");
         assert_eq!(normal.tab_h, 34.0);
         let compact = panel_density(true);
-        assert_eq!(compact.row_h, 30.0);
-        assert_eq!(compact.row_pitch, 31.0);
+        assert_eq!(compact.row_h, 34.0);
+        assert_eq!(compact.row_pitch, 34.0);
         // Pas = hauteur + espacement des deux côtés, et
         // tout est réellement resserré, pas un seul champ.
         for d in [normal, compact] {
@@ -3037,10 +3103,10 @@ mod tests {
         for requis in [
             "in-out property <bool> edge-to-edge: true;",
             "in-out property <bool> compact-interface: false;",
-            "property <length> panel-row-h: root.compact-interface ? 30px : 36px;",
-            "property <length> panel-row-spacing: root.compact-interface ? 1px : 2px;",
+            "property <length> panel-row-h: root.compact-interface ? 34px : 40px;",
+            "property <length> panel-row-spacing: 0px;",
             "property <length> panel-row-pitch: root.panel-row-h + root.panel-row-spacing;",
-            "property <length> panel-row-font: root.compact-interface ? 13px : Palette.font-row;",
+            "property <length> panel-row-font: root.compact-interface ? 12px : Palette.font-row;",
             "property <length> panel-tab-h: root.compact-interface ? 28px : 34px;",
             "property <length> panel-tab-font: root.compact-interface ? 13px : Palette.font-body;",
             // Sidebars sous le chrome du haut, onglets jamais
@@ -3775,7 +3841,7 @@ mod tests {
             "root.compact-interface ? 36px : 44px",
             "root.compact-interface ? 10px : 12px",
             "root.compact-interface ? 46px : 56px",
-            "root.compact-interface ? 13px : 14px",
+            "root.compact-interface ? 12px : 13px",
             "function card-first(tab: int, index: int, count: int) -> bool",
             "function card-last(tab: int, index: int, count: int) -> bool",
             "function card-title(tab: int, index: int, count: int, lang-en: bool) -> string",
@@ -3783,7 +3849,7 @@ mod tests {
             "\"Liquid Glass\"",
             "\"Ajustements d'image\"",
             "\"Sous-titre secondaire\"",
-            "root.compact ? 20px : 24px",
+            "root.compact ? 24px : 30px",
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");
         }
@@ -3869,17 +3935,17 @@ mod tests {
     #[test]
     fn densite_adaptative_playlist_bornee() {
         // 3 éléments en plein écran : plafond atteint,
-        // lignes 50 écart 9, réserve gardée, vide réduit
+        // lignes 50 écart 5, réserve gardée, vide réduit
         // sans look étiré (capture 23 déc. 15 h).
         let (row_h, spacing, pitch) =
             playlist_adaptive_density(934.0, 3, false);
-        assert_eq!((row_h, spacing, pitch), (50.0, 9.0, 59.0));
+        assert_eq!((row_h, spacing, pitch), (50.0, 5.0, 55.0));
         assert!(3.0 * row_h + 2.0 * spacing
             + PLAYLIST_ADAPTIVE_RESERVE <= 934.0);
         // Compact borné aussi, jamais au-delà.
         assert_eq!(
             playlist_adaptive_density(4000.0, 3, true),
-            (40.0, 6.0, 46.0)
+            (42.0, 4.0, 46.0)
         );
         // Compact trop plein : repli 30/1, jamais 36/2.
         assert_eq!(
@@ -3929,7 +3995,7 @@ mod tests {
         for needle in [
             "root.playlist-mode && !root.music-expanded",
             "root.playlist-surplus * 0.25",
-            "root.compact ? 10px : 14px",
+            "root.compact ? 8px : 10px",
             "root.playlist-extra * 0.5",
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");

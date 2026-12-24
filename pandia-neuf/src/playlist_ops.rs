@@ -604,35 +604,35 @@ mod tests {
         assert!(drag_threshold_crossed(-DRAG_THRESHOLD_PX));
         assert!(!drag_threshold_crossed(f32::NAN));
         assert!(!drag_threshold_crossed(f32::INFINITY));
-        // Cible : un rang par pas de 38 px, demi-pas
+        // Cible : un rang par pas de 40 px, demi-pas
         // franchi = rang suivant, bornée aux extrémités.
         assert_eq!(drag_target_index(2, 0.0, 5), Some(2));
-        assert_eq!(drag_target_index(2, 18.0, 5), Some(2));
-        assert_eq!(drag_target_index(2, 19.0, 5), Some(3));
-        assert_eq!(drag_target_index(2, -19.0, 5), Some(1));
-        assert_eq!(drag_target_index(2, 38.0, 5), Some(3));
-        assert_eq!(drag_target_index(2, 57.0, 5), Some(4));
+        assert_eq!(drag_target_index(2, 19.0, 5), Some(2));
+        assert_eq!(drag_target_index(2, 20.0, 5), Some(3));
+        assert_eq!(drag_target_index(2, -20.0, 5), Some(1));
+        assert_eq!(drag_target_index(2, 40.0, 5), Some(3));
+        assert_eq!(drag_target_index(2, 60.0, 5), Some(4));
         assert_eq!(drag_target_index(2, 10_000.0, 5), Some(4), "borné en bas");
         assert_eq!(drag_target_index(2, -10_000.0, 5), Some(0), "borné en haut");
-        assert_eq!(drag_target_index(0, 38.0, 1), Some(0), "un seul élément");
+        assert_eq!(drag_target_index(0, 40.0, 1), Some(0), "un seul élément");
         // Gestes illisibles : aucune cible devinée.
         assert_eq!(drag_target_index(0, 36.0, 0), None);
         assert_eq!(drag_target_index(5, 36.0, 5), None);
         assert_eq!(drag_target_index(2, f32::NAN, 5), None);
         assert_eq!(drag_target_index(2, f32::INFINITY, 5), None);
         // Le pas est bien hauteur + espacement des lignes.
-        assert_eq!(ROW_PITCH_PX, 38.0);
-        // Interface compacte : même glisser au pas 31,
-        // demi-pas à 15,5 px, bornes identiques.
+        assert_eq!(ROW_PITCH_PX, 40.0);
+        // Interface compacte : même glisser au pas 34,
+        // demi-pas à 17 px, bornes identiques.
         let compact = crate::layout::panel_density(true).row_pitch;
-        assert_eq!(compact, 31.0);
-        assert_eq!(drag_target_index_pitch(2, 15.0, 5, compact), Some(2));
-        assert_eq!(drag_target_index_pitch(2, 16.0, 5, compact), Some(3));
-        assert_eq!(drag_target_index_pitch(2, 31.0, 5, compact), Some(3));
-        assert_eq!(drag_target_index_pitch(2, -31.0, 5, compact), Some(1));
+        assert_eq!(compact, 34.0);
+        assert_eq!(drag_target_index_pitch(2, 16.0, 5, compact), Some(2));
+        assert_eq!(drag_target_index_pitch(2, 17.0, 5, compact), Some(3));
+        assert_eq!(drag_target_index_pitch(2, 34.0, 5, compact), Some(3));
+        assert_eq!(drag_target_index_pitch(2, -34.0, 5, compact), Some(1));
         assert_eq!(drag_target_index_pitch(2, 10_000.0, 5, compact), Some(4));
-        for pitch in [0.0, -31.0, f32::NAN, f32::INFINITY] {
-            assert_eq!(drag_target_index_pitch(2, 31.0, 5, pitch), None);
+        for pitch in [0.0, -34.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(drag_target_index_pitch(2, 34.0, 5, pitch), None);
         }
     }
 

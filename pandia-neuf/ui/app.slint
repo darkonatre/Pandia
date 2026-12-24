@@ -291,7 +291,7 @@ export global Palette {
     out property <length> font-subtitle: 14px;
     out property <length> font-panel-title: 18px;
     out property <length> font-body: 14px;
-    out property <length> font-row: 14px;
+    out property <length> font-row: 13px;
     out property <length> font-small: 12px;
     out property <length> font-micro: 9px;
 }
@@ -945,7 +945,7 @@ component SidebarPanel inherits Rectangle {
     // la hauteur de contenu défilant en tient compte.
     in property <bool> eq-block: false;
     property <length> eq-row-h: root.compact ? 158px : 186px;
-    property <length> eq-track-h: root.compact ? 92px : 118px;
+    property <length> eq-track-h: root.compact ? 102px : 120px;
     property <length> eq-track-y: root.compact ? 30px : 34px;
     in property <bool> compact: false;
     // Cartes des réglages rapides façon IINA (cahier §5) :
@@ -960,9 +960,9 @@ component SidebarPanel inherits Rectangle {
     in property <bool> side-switch: false;
     // Densité (compact ou non, liste musique) calculée par
     // la fenêtre, une seule source pour les deux instances.
-    in property <length> panel-row-h: 36px;
-    in property <length> panel-row-spacing: 2px;
-    in property <length> panel-row-pitch: 36px;
+    in property <length> panel-row-h: 40px;
+    in property <length> panel-row-spacing: 0px;
+    in property <length> panel-row-pitch: 40px;
     // Densité adaptative des cartes réglages rapides,
     // miroir de layout::quick_adaptive_density : quand le
     // contenu tient dans le viewport, une fraction bornée
@@ -978,7 +978,7 @@ component SidebarPanel inherits Rectangle {
     // le contenu défilant. Miroir de
     // layout::quick_group_title / QUICK_GROUP_TITLE_H.
     property <length> card-title-h:
-        root.compact ? 20px : 24px;
+        root.compact ? 24px : 30px;
     property <int> card-title-count: root.card-mode
             && root.items.length > 0
         ? (root.tab == 0 ? 4
@@ -1021,7 +1021,7 @@ component SidebarPanel inherits Rectangle {
         : 0px;
     property <length> playlist-extra:
         root.playlist-surplus > 0px
-        ? min(root.compact ? 10px : 14px,
+        ? min(root.compact ? 8px : 10px,
             root.playlist-surplus * 0.25
                 / max(1, root.items.length))
         : 0px;
@@ -1033,7 +1033,7 @@ component SidebarPanel inherits Rectangle {
         + root.playlist-extra * 0.5;
     property <length> effective-row-pitch:
         root.effective-row-h + root.effective-row-spacing;
-    in property <length> panel-row-font: 14px;
+    in property <length> panel-row-font: 13px;
     in property <length> panel-tab-h: 32px;
     in property <length> panel-tab-font: 14px;
     in property <length> panel-header-h: 32px;
@@ -1331,11 +1331,15 @@ component SidebarPanel inherits Rectangle {
     // d'écran ; liste musique = géométrie de fenêtre.
     property <bool> sidebar-dragging: false;
     property <length> sidebar-drag-start-x: 0px;
+    // Ouverture 220 ms ease-out, fermeture 200 ms
+    // ease-in (mesures Nami) ; glisser/bascule/musique
+    // restent instantanés, réglage Animations coupe tout.
     property <duration> sidebar-x-dur:
         root.sidebar-dragging || root.music-expanded
             || root.side-switch
             ? 0ms
-            : root.animations-enabled ? 240ms : 0ms;
+            : root.animations-enabled
+                ? (root.open ? 220ms : 200ms) : 0ms;
     property <bool> music-list-dragging: false;
     property <length> music-list-drag-start-y: 0px;
     property <float> music-list-drag-delta: 0;
@@ -1548,8 +1552,8 @@ component SidebarPanel inherits Rectangle {
     if root.glass && !root.music-expanded: GlassBevel {
         bevel-radius: 0px; controls-dur: root.controls-dur;
     }
-    animate x { duration: root.sidebar-x-dur; easing: ease-in; }
-    animate width { duration: root.sidebar-x-dur; easing: ease-in; }
+    animate x { duration: root.sidebar-x-dur; easing: root.open ? ease-out : ease-in; }
+    animate width { duration: root.sidebar-x-dur; easing: root.open ? ease-out : ease-in; }
     // Fond bloquant + réveil : un clic dans le vide du
     // panneau ne met pas la vidéo en pause, le survol
     // repousse l'auto-masquage de l'OSC.
@@ -1589,11 +1593,11 @@ component SidebarPanel inherits Rectangle {
                 playlist-total-text := Text {
                     accessible-role: none;
                     text: root.playlist-total;
-                    font-size: 12px;
-                    font-weight: 600;
+                    font-size: 13px;
+                    font-weight: 400;
                     color: Palette.text-secondary;
                     vertical-alignment: center; } }
-            Rectangle { width: root.panel-header-h; height: root.panel-header-h; border-radius: 8px;
+            Rectangle { width: root.panel-header-h; height: root.panel-header-h; border-radius: 6px;
                 background: close-touch.has-hover ? Palette.veil-15 : transparent;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 DrawnGlyph { kind: 0; glyph-color: Palette.text;
@@ -1662,7 +1666,7 @@ component SidebarPanel inherits Rectangle {
                 ? (root.compact ? 28px : 32px) : 0px;
             opacity: root.playlist-mode ? 1 : 0;
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            border-radius: self.height / 2;
+            border-radius: 4px;
             background: Palette.veil-08;
             border-width: 1px;
             border-color: playlist-search.has-focus
@@ -1740,7 +1744,7 @@ component SidebarPanel inherits Rectangle {
                 x: parent.width - 34px;
                 width: 26px; height: 26px;
                 y: (parent.height - self.height) / 2;
-                border-radius: 13px;
+                border-radius: 4px;
                 background: playlist-clear-query-touch.has-hover
                     ? Palette.veil-18 : transparent;
                 DrawnGlyph { kind: 0; glyph-color: Palette.text;
@@ -1804,7 +1808,7 @@ component SidebarPanel inherits Rectangle {
                         width: min(160px,
                             playlist-chip-text.preferred-width + 24px);
                         height: root.compact ? 24px : 28px;
-                        border-radius: self.height / 2;
+                        border-radius: 4px;
                         background: playlist-chip-touch.has-hover
                                 || playlist-chip-focus.has-focus
                             ? Palette.accent-fill : Palette.veil-08;
@@ -1871,7 +1875,7 @@ component SidebarPanel inherits Rectangle {
             Rectangle {
                 width: root.compact ? 24px : 28px;
                 height: root.compact ? 24px : 28px;
-                border-radius: self.height / 2;
+                border-radius: 4px;
                 background: playlist-clear-recent-touch.has-hover
                         || playlist-clear-recent-focus.has-focus
                     ? Palette.veil-18 : Palette.veil-08;
@@ -1930,7 +1934,7 @@ component SidebarPanel inherits Rectangle {
                 ? (root.compact ? 28px : 32px) : 0px;
             opacity: root.history-mode ? 1 : 0;
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            border-radius: self.height / 2;
+            border-radius: 4px;
             background: Palette.veil-08;
             border-width: 1px;
             border-color: history-search.has-focus
@@ -2002,7 +2006,7 @@ component SidebarPanel inherits Rectangle {
                 x: parent.width - 34px;
                 width: 26px; height: 26px;
                 y: (parent.height - self.height) / 2;
-                border-radius: 13px;
+                border-radius: 4px;
                 background: hist-clear-query-touch.has-hover
                     ? Palette.veil-18 : transparent;
                 DrawnGlyph { kind: 0; glyph-color: Palette.text;
@@ -2056,7 +2060,7 @@ component SidebarPanel inherits Rectangle {
                     for search[i] in root.history-recent-searches: Rectangle {
                         width: min(160px, history-chip-text.preferred-width + 24px);
                         height: root.compact ? 24px : 28px;
-                        border-radius: self.height / 2;
+                        border-radius: 4px;
                         background: history-chip-touch.has-hover
                                 || history-chip-focus.has-focus
                             ? Palette.accent-fill : Palette.veil-08;
@@ -2104,7 +2108,7 @@ component SidebarPanel inherits Rectangle {
             Rectangle {
                 width: root.compact ? 24px : 28px;
                 height: root.compact ? 24px : 28px;
-                border-radius: self.height / 2;
+                border-radius: 4px;
                 background: history-clear-recent-touch.has-hover
                         || history-clear-recent-focus.has-focus
                     ? Palette.veil-18 : Palette.veil-08;
@@ -2155,7 +2159,7 @@ component SidebarPanel inherits Rectangle {
             spacing: 4px;
             Rectangle {
                 horizontal-stretch: 1; height: parent.height;
-                border-radius: self.height / 2;
+                border-radius: 4px;
                 background: !root.history-group-folder
                     ? Palette.accent-fill : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -2181,7 +2185,7 @@ component SidebarPanel inherits Rectangle {
                     clicked => { root.history-grouping(false); } } }
             Rectangle {
                 horizontal-stretch: 1; height: parent.height;
-                border-radius: self.height / 2;
+                border-radius: 4px;
                 background: root.history-group-folder
                     ? Palette.accent-fill : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -2208,6 +2212,13 @@ component SidebarPanel inherits Rectangle {
         }
         Rectangle {
             vertical-stretch: 1; clip: true;
+            // Surlignage de ligne jusqu'à 4 px des bords
+            // du panneau (mesure Nami) : la zone de liste
+            // déborde du padding, le contenu revient à
+            // sa place par le x de la colonne ci-dessous.
+            x: -(root.panel-pad-x - 4px);
+            width: parent.width
+                + (root.panel-pad-x - 4px) * 2;
             panel-flick := Flickable {
             accessible-role: list;
             accessible-item-count: root.items.length;
@@ -2235,8 +2246,12 @@ component SidebarPanel inherits Rectangle {
                     + (root.eq-block
                         ? root.eq-row-h - root.effective-row-h : 0px)
                     + root.card-title-count * root.card-title-h
+                    + 24px
                 : 0px;
             VerticalLayout { alignment: start; spacing: root.effective-row-spacing;
+                x: root.panel-pad-x - 4px;
+                width: parent.width
+                    - (root.panel-pad-x - 4px) * 2;
                 for item[i] in root.items: VerticalLayout {
                     spacing: 0px;
                     // Titre de groupe au-dessus de la
@@ -2255,13 +2270,12 @@ component SidebarPanel inherits Rectangle {
                             accessible-label: root.card-title(
                                 root.tab, i, root.items.length,
                                 root.lang-en);
-                            x: root.compact ? 12px : 14px;
-                            width: parent.width
-                                - (root.compact ? 24px : 28px);
+                            x: 0px;
+                            width: parent.width;
                             height: parent.height;
                             text: root.card-title(root.tab, i,
                                 root.items.length, root.lang-en);
-                            font-size: root.compact ? 13px : 14px;
+                            font-size: 12px;
                             font-weight: 600;
                             color: Palette.text-secondary;
                             vertical-alignment: bottom;
@@ -2271,7 +2285,7 @@ component SidebarPanel inherits Rectangle {
                     panel-row := Rectangle {
                     height: item.kind == 8
                         ? root.eq-row-h : root.effective-row-h;
-                    border-radius: root.compact ? 6px : 8px;
+                    border-radius: 4px;
                     // Curseur glissant du panneau rapide façon
                     // IINA (cahier §5 : curseurs blancs ovales,
                     // monochrome pour l'actif) :
@@ -2335,27 +2349,39 @@ component SidebarPanel inherits Rectangle {
                     // transparent au repos, teinte seulement
                     // survol / en cours / sélectionnée,
                     // filet inset entre lignes ci-dessous.
-                    background: root.card-mode
-                        || panel-row.group-card ? transparent
-                        : root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.accent-soft-15
-                        : root.history-mode && item.selected ? Palette.accent-soft-35
-                        : root.playlist-mode && i == root.panel-current-index ? Palette.accent-soft-20
-                        : root.playlist-mode && item.selected ? Palette.veil-18
-                        : pi-touch.has-hover && item.enabled ? Palette.veil-12 : transparent;
-                    // Bordure blanche = sélectionnée
-                    // playlist, y compris sur le fond monochrome
-                    // du film en cours : les deux états se
-                    // cumulent sans se confondre. Sélection
-                    // historique : bordure accent monochrome sur
-                    // fond monochrome doux, comme les récents de
-                    // l'accueil, instantanée.
-                    border-width: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? 1px
-                        : (root.playlist-mode || root.history-mode) && item.selected ? 1px : 0px;
-                    border-color: root.history-mode && item.selected
-                        ? Palette.accent
-                        : root.playlist-mode && item.selected
-                        && !(root.playlist-dragging && (i == root.playlist-drag-from || root.playlist-drag-multi))
-                        ? Palette.veil-55 : Palette.accent-soft-40;
+                    background: transparent;
+                    // Fond/surlignage jusqu'à 4 px des bords
+                    // du panneau, rayon 4 (mesures Nami) ;
+                    // le contenu de la ligne ne bouge pas.
+                    Rectangle {
+                        accessible-role: none;
+                        x: -(root.panel-pad-x - 4px);
+                        width: parent.width
+                            + (root.panel-pad-x - 4px) * 2;
+                        height: parent.height;
+                        border-radius: 4px;
+                        background: root.card-mode
+                            || panel-row.group-card ? transparent
+                            : root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.accent-soft-15
+                            : root.history-mode && item.selected ? Palette.accent-soft-35
+                            : root.playlist-mode && i == root.panel-current-index ? Palette.accent-soft-20
+                            : root.playlist-mode && item.selected ? Palette.veil-18
+                            : pi-touch.has-hover && item.enabled ? Palette.veil-12 : transparent;
+                        // Bordure blanche = sélectionnée
+                        // playlist, y compris sur le fond monochrome
+                        // du film en cours : les deux états se
+                        // cumulent sans se confondre. Sélection
+                        // historique : bordure accent monochrome sur
+                        // fond monochrome doux, comme les récents de
+                        // l'accueil, instantanée.
+                        border-width: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? 1px
+                            : (root.playlist-mode || root.history-mode) && item.selected ? 1px : 0px;
+                        border-color: root.history-mode && item.selected
+                            ? Palette.accent
+                            : root.playlist-mode && item.selected
+                            && !(root.playlist-dragging && (i == root.playlist-drag-from || root.playlist-drag-multi))
+                            ? Palette.veil-55 : Palette.accent-soft-40;
+                    }
                     // Fond de carte continu : chaque ligne
                     // peint jusqu'à la précédente dans le
                     // même groupe, l'écart entre groupes
@@ -2366,53 +2392,30 @@ component SidebarPanel inherits Rectangle {
                     if root.card-mode
                             || panel-row.group-card: Rectangle {
                         accessible-role: none;
-                        x: 0px;
+                        x: -(root.panel-pad-x - 4px);
                         y: panel-row.card-first-effective
                             ? 0px : -root.effective-row-spacing;
-                        width: parent.width;
+                        width: parent.width
+                            + (root.panel-pad-x - 4px) * 2;
                         height: parent.height
                             + (panel-row.card-first-effective
                                 ? 0px : root.effective-row-spacing);
                         border-top-left-radius:
                             panel-row.card-first-effective
-                            ? (root.compact ? 12px : 14px) : 0px;
+                            ? 8px : 0px;
                         border-top-right-radius:
                             panel-row.card-first-effective
-                            ? (root.compact ? 12px : 14px) : 0px;
+                            ? 8px : 0px;
                         border-bottom-left-radius:
                             panel-row.card-last-effective
-                            ? (root.compact ? 12px : 14px) : 0px;
+                            ? 8px : 0px;
                         border-bottom-right-radius:
                             panel-row.card-last-effective
-                            ? (root.compact ? 12px : 14px) : 0px;
+                            ? 8px : 0px;
                         background: pi-touch.has-hover
                             && item.enabled
                             ? Palette.veil-12 : Palette.veil-08;
                         animate background { duration: root.hover-dur; easing: ease-out; }
-                    }
-                    // Filet de liste continue : entre
-                    // lignes hors cartes aussi, jamais
-                    // avant la première ni après un en-tête
-                    // de groupe déjà porté par sa carte.
-                    if !root.card-mode && !panel-row.group-card
-                            && i > 0: Rectangle {
-                        accessible-role: none;
-                        x: root.compact ? 10px : 12px;
-                        y: -root.effective-row-spacing / 2;
-                        width: parent.width
-                            - (root.compact ? 20px : 24px);
-                        height: 1px;
-                        background: Palette.veil-12;
-                    }
-                    if (root.card-mode || panel-row.group-card)
-                            && !panel-row.card-first-effective: Rectangle {
-                        accessible-role: none;
-                        x: root.compact ? 10px : 12px;
-                        y: -root.effective-row-spacing / 2;
-                        width: parent.width
-                            - (root.compact ? 20px : 24px);
-                        height: 1px;
-                        background: Palette.veil-12;
                     }
                     // Teinte en cours / sélectionnée /
                     // glissée au-dessus de la carte de
@@ -2422,10 +2425,11 @@ component SidebarPanel inherits Rectangle {
                     if panel-row.group-card
                             && !item.header: Rectangle {
                         accessible-role: none;
-                        x: 0px; y: 0px;
-                        width: parent.width;
+                        x: -(root.panel-pad-x - 4px); y: 0px;
+                        width: parent.width
+                            + (root.panel-pad-x - 4px) * 2;
                         height: parent.height;
-                        border-radius: root.compact ? 6px : 8px;
+                        border-radius: 4px;
                         background: root.playlist-dragging
                             && (i == root.playlist-drag-from
                                 || (root.playlist-drag-multi
@@ -2468,10 +2472,9 @@ component SidebarPanel inherits Rectangle {
                                    ? (root.compact ? 64px : 72px)
                                    : (root.compact ? 16px : 20px));
                            text: item.label;
-                           font-size: root.panel-row-font;
-                           font-weight: root.card-mode
-                               || root.playlist-mode ? 600 : 400;
-                           color: Palette.text;
+                           font-size: 12px;
+                           font-weight: 600;
+                           color: Palette.text-secondary;
                            vertical-alignment: center; overflow: elide; }
                     // Compte d'entrées du groupe à droite
                     // de l'en-tête, replié compris.
@@ -2480,7 +2483,7 @@ component SidebarPanel inherits Rectangle {
                            x: parent.width - 40px;
                            width: 32px;
                            text: item.value;
-                           font-size: root.panel-row-font;
+                           font-size: 12px;
                            color: Palette.text-secondary;
                            horizontal-alignment: right;
                            vertical-alignment: center; overflow: elide; }
@@ -2523,7 +2526,7 @@ component SidebarPanel inherits Rectangle {
                         width: root.compact ? 58px : 64px;
                         height: parent.height;
                         text: item.value;
-                        font-size: root.panel-row-font;
+                        font-size: 12px;
                         color: Palette.text-secondary;
                         horizontal-alignment: right;
                         vertical-alignment: center;
@@ -2539,19 +2542,19 @@ component SidebarPanel inherits Rectangle {
                     // état coché par la zone de ligne.
                     if root.card-mode && item.kind == 2: Rectangle {
                         accessible-role: none;
-                        x: parent.width - 58px;
+                        x: parent.width - 54px;
                         y: (parent.height - self.height) / 2;
-                        width: 44px; height: 24px;
-                        border-radius: 12px;
+                        width: 40px; height: 20px;
+                        border-radius: 10px;
                         opacity: item.enabled ? 1 : 0.45;
                         background: item.checked
                             ? Palette.accent-fill : Palette.veil-15;
                         animate background { duration: root.hover-dur; easing: ease-out; }
                         Rectangle {
-                            x: item.checked ? 22px : 2px;
-                            y: 2px;
-                            width: 20px; height: 20px;
-                            border-radius: 10px;
+                            x: item.checked ? 24px : 4px;
+                            y: 4px;
+                            width: 12px; height: 12px;
+                            border-radius: 6px;
                             background: item.checked
                                 ? Palette.on-accent : Palette.text;
                             animate x { duration: root.controls-dur; easing: ease-in-out; }
@@ -2849,10 +2852,10 @@ component SidebarPanel inherits Rectangle {
                         }
                         Rectangle {
                             x: parent.width
-                                * panel-row.slider-frac - 8px;
-                            y: (parent.height - 10px) / 2;
-                            width: 16px; height: 10px;
-                            border-radius: 5px;
+                                * panel-row.slider-frac - 10px;
+                            y: (parent.height - 20px) / 2;
+                            width: 20px; height: 20px;
+                            border-radius: 10px;
                             background: Palette.text;
                             border-width: 1px;
                             border-color: Palette.glass-border;
@@ -2868,8 +2871,8 @@ component SidebarPanel inherits Rectangle {
                             - (root.compact ? 8px : 10px);
                         y: (parent.height - self.height) / 2;
                         width: panel-row.slider-value-w;
-                        height: root.compact ? 22px : 24px;
-                        border-radius: 5px;
+                        height: root.compact ? 28px : 32px;
+                        border-radius: 4px;
                         background: Palette.surface-soft;
                         border-width: 1px;
                         border-color: root.slider-edit-index == i
@@ -3105,7 +3108,7 @@ component SidebarPanel inherits Rectangle {
                         x: 4px; y: 4px;
                         width: parent.width - 8px;
                         height: parent.height - 8px;
-                        border-radius: root.compact ? 6px : 8px;
+                        border-radius: 8px;
                         background: Palette.surface-soft;
                         border-width: 1px;
                         border-color: Palette.veil-18;
@@ -3173,8 +3176,8 @@ component SidebarPanel inherits Rectangle {
                                     (self.eq-value + 12) / 24));
                             property <length> eq-thumb-cy:
                                 (1 - self.eq-frac)
-                                    * (root.eq-track-h - 10px)
-                                + 5px;
+                                    * (root.eq-track-h - 20px)
+                                + 10px;
                             property <bool> eq-hover: false;
                             property <duration> eq-anim-dur:
                                 self.eq-dragging
@@ -3427,11 +3430,11 @@ component SidebarPanel inherits Rectangle {
                                 }
                                 Rectangle {
                                     accessible-role: none;
-                                    x: (parent.width - 16px) / 2;
+                                    x: (parent.width - 20px) / 2;
                                     y: root.eq-track-y
-                                        + eq-col.eq-thumb-cy - 5px;
-                                    width: 16px; height: 10px;
-                                    border-radius: 5px;
+                                        + eq-col.eq-thumb-cy - 10px;
+                                    width: 20px; height: 20px;
+                                    border-radius: 10px;
                                     background: Palette.text;
                                     border-width: 1px;
                                     border-color: eq-col.eq-hover
@@ -3607,7 +3610,7 @@ component SidebarPanel inherits Rectangle {
                         x: parent.width - (root.compact ? 80px : 94px); width: root.compact ? 76px : 90px;
                         height: parent.height; spacing: 2px;
                         alignment: center;
-                        Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact ? 6px : 7px;
+                        Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: 6px;
                             y: (parent.height - self.height) / 2;
                             background: minus-touch.has-hover && item.enabled && !(item.step-max > item.step-min && item.step-value <= item.step-min) ? Palette.veil-18 : Palette.veil-08;
                             DrawnGlyph { kind: 1; glyph-size: root.compact ? 11px : 13px;
@@ -3626,7 +3629,7 @@ component SidebarPanel inherits Rectangle {
                                 enabled: root.open && item.enabled && !(item.step-max > item.step-min && item.step-value <= item.step-min);
                                 clicked => { root.panel-step(i, -1); }
                             } }
-                        Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact ? 6px : 7px;
+                        Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: 6px;
                             y: (parent.height - self.height) / 2;
                             background: plus-touch.has-hover && item.enabled && !(item.step-max > item.step-min && item.step-value >= item.step-max) ? Palette.veil-18 : Palette.veil-08;
                             DrawnGlyph { kind: 2; glyph-size: root.compact ? 11px : 13px;
@@ -3657,7 +3660,7 @@ component SidebarPanel inherits Rectangle {
                         x: parent.width - (root.compact ? 106px : 124px); width: root.compact ? 102px : 120px;
                         height: parent.height; spacing: 2px;
                         alignment: center;
-                        Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact ? 6px : 7px;
+                        Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: 6px;
                             y: (parent.height - self.height) / 2;
                             opacity: !root.playlist-dragging && (item.favorite || item.selected || pi-touch.has-hover || fav-touch.has-hover) ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
@@ -3690,7 +3693,7 @@ component SidebarPanel inherits Rectangle {
                                     }
                                 }
                                 clicked => { root.playlist-action("favorite", i); } } }
-                        Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact ? 6px : 7px;
+                        Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: 6px;
                             y: (parent.height - self.height) / 2;
                             opacity: !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover) ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
@@ -3719,7 +3722,7 @@ component SidebarPanel inherits Rectangle {
                                     }
                                 }
                                 clicked => { root.playlist-action("up", i); } } }
-                        Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact ? 6px : 7px;
+                        Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: 6px;
                             y: (parent.height - self.height) / 2;
                             opacity: !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover) ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
@@ -3752,7 +3755,7 @@ component SidebarPanel inherits Rectangle {
                                     }
                                 }
                                 clicked => { root.playlist-action("down", i); } } }
-                        Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact ? 6px : 7px;
+                        Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: 6px;
                             y: (parent.height - self.height) / 2;
                             opacity: !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover) ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
@@ -3792,7 +3795,7 @@ component SidebarPanel inherits Rectangle {
                     if root.history-mode && !item.header: Rectangle {
                         x: parent.width - (root.compact ? 28px : 34px); width: root.panel-hover-btn; height: root.panel-hover-btn;
                         y: (parent.height - self.height) / 2;
-                        border-radius: 7px;
+                        border-radius: 6px;
                         opacity: pi-touch.has-hover || hist-rm-touch.has-hover ? 1 : 0;
                         animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                         background: hist-rm-touch.has-hover ? Palette.danger-soft-20 : transparent;
@@ -3891,9 +3894,9 @@ component SidebarPanel inherits Rectangle {
                     accessible-role: text;
                     accessible-label: root.empty-title;
                     text: root.empty-title;
-                    font-size: root.panel-title-font;
-                    font-weight: 600;
-                    color: Palette.text;
+                    font-size: 12px;
+                    font-weight: 400;
+                    color: Palette.text-secondary;
                     horizontal-alignment: center;
                     wrap: word-wrap;
                 }
@@ -3901,7 +3904,7 @@ component SidebarPanel inherits Rectangle {
                     accessible-role: text;
                     accessible-label: root.empty-hint;
                     text: root.empty-hint;
-                    font-size: root.panel-footer-font;
+                    font-size: 12px;
                     color: Palette.text-secondary;
                     horizontal-alignment: center;
                     wrap: word-wrap;
@@ -3918,12 +3921,12 @@ component SidebarPanel inherits Rectangle {
             height: root.playlist-mode ? root.panel-footer-h : 0px; spacing: root.compact ? 4px : 6px;
             opacity: root.playlist-mode ? 1 : 0;
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            Rectangle { width: 34px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+            Rectangle { width: 34px; height: root.panel-footer-h; border-radius: 6px;
                 background: root.playlist-loop-mode != 0 ? Palette.accent-fill
                     : loop-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 DrawnGlyph { kind: root.playlist-loop-mode == 1 ? 8 : 7;
-                             glyph-size: root.compact ? 15px : 17px;
+                             glyph-size: root.compact ? 14px : 16px;
                              glyph-color: root.playlist-loop-mode != 0 ? Palette.on-accent : Palette.text;
                              width: parent.width; height: parent.height; }
                 loop-touch := TouchArea {
@@ -3941,7 +3944,7 @@ component SidebarPanel inherits Rectangle {
                     }
                     enabled: root.open && root.playlist-mode;
                     clicked => { root.playlist-action("loop", 0); } } }
-            Rectangle { width: root.panel-w < 340px ? 34px : 52px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+            Rectangle { width: root.panel-w < 340px ? 34px : 52px; height: root.panel-footer-h; border-radius: 6px;
                 background: root.playlist-sort-mode == 1 ? Palette.accent-fill
                     : sort-name-touch.has-hover && root.items.length > 1 ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -3972,7 +3975,7 @@ component SidebarPanel inherits Rectangle {
                     enabled: root.open && root.playlist-mode
                         && root.items.length > 1;
                     clicked => { root.playlist-action("sort-name", 0); } } }
-            Rectangle { width: root.panel-w < 340px ? 34px : 66px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+            Rectangle { width: root.panel-w < 340px ? 34px : 66px; height: root.panel-footer-h; border-radius: 6px;
                 background: root.playlist-sort-mode == 2 ? Palette.accent-fill
                     : sort-path-touch.has-hover && root.items.length > 1 ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -4003,7 +4006,7 @@ component SidebarPanel inherits Rectangle {
                     enabled: root.open && root.playlist-mode
                         && root.items.length > 1;
                     clicked => { root.playlist-action("sort-path", 0); } } }
-            Rectangle { width: 34px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+            Rectangle { width: 34px; height: root.panel-footer-h; border-radius: 6px;
                 background: add-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 DrawnGlyph { kind: 2; glyph-color: Palette.text;
@@ -4024,7 +4027,7 @@ component SidebarPanel inherits Rectangle {
             // seulement si des groupes existent, grisé
             // pendant une recherche (groupes forcés
             // dépliés à l'écran, état persisté intact).
-            if root.playlist-grouped: Rectangle { width: 34px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+            if root.playlist-grouped: Rectangle { width: 34px; height: root.panel-footer-h; border-radius: 6px;
                 background: expand-all-touch.has-hover && root.playlist-query == "" ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 DrawnGlyph { kind: 14; glyph-size: root.compact ? 14px : 16px;
@@ -4046,7 +4049,7 @@ component SidebarPanel inherits Rectangle {
                     enabled: root.open && root.playlist-mode
                         && root.playlist-query == "";
                     clicked => { root.playlist-action("expand-all", 0); } } }
-            if root.playlist-grouped: Rectangle { width: 34px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+            if root.playlist-grouped: Rectangle { width: 34px; height: root.panel-footer-h; border-radius: 6px;
                 background: collapse-all-touch.has-hover && root.playlist-query == "" ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 DrawnGlyph { kind: 15; glyph-size: root.compact ? 14px : 16px;
@@ -4068,7 +4071,7 @@ component SidebarPanel inherits Rectangle {
                     enabled: root.open && root.playlist-mode
                         && root.playlist-query == "";
                     clicked => { root.playlist-action("collapse-all", 0); } } }
-            Rectangle { width: 34px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+            Rectangle { width: 34px; height: root.panel-footer-h; border-radius: 6px;
                 background: root.playlist-favorites-only ? Palette.accent-fill
                     : fav-only-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -4125,7 +4128,7 @@ component SidebarPanel inherits Rectangle {
             height: root.playlist-mode ? root.panel-footer2-h : 0px; spacing: root.compact ? 6px : 8px;
             opacity: root.playlist-mode ? 1 : 0;
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: root.compact ? 7px : 9px;
+            Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: 6px;
                 background: root.playlist-shuffled ? Palette.accent-fill
                     : shuffle-touch.has-hover && root.items.length > 2 ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -4159,7 +4162,7 @@ component SidebarPanel inherits Rectangle {
                     enabled: root.open && root.playlist-mode
                         && (root.items.length > 2 || root.playlist-shuffled);
                     clicked => { root.playlist-action("shuffle", 0); } } }
-            Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: root.compact ? 7px : 9px;
+            Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: 6px;
                 background: clear-touch.has-hover && root.items.length > 1
                     && root.panel-current-index >= 0 ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -4190,7 +4193,7 @@ component SidebarPanel inherits Rectangle {
             // Narrator entend l'état). Retire de la
             // liste, jamais les fichiers du disque —
             // même action que la touche Suppr.
-            Rectangle { width: 82px; height: root.panel-footer2-h; border-radius: root.compact ? 7px : 9px;
+            Rectangle { width: 82px; height: root.panel-footer2-h; border-radius: 6px;
                 background: remove-sel-touch.has-hover
                     && root.playlist-selection-count > 0 ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -4236,7 +4239,7 @@ component SidebarPanel inherits Rectangle {
             height: root.history-mode ? root.panel-footer2-h : 0px; spacing: root.compact ? 6px : 8px;
             opacity: root.history-mode ? 1 : 0;
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            Rectangle { width: root.compact ? 74px : 84px; height: root.panel-footer2-h; border-radius: root.compact ? 7px : 9px;
+            Rectangle { width: root.compact ? 74px : 84px; height: root.panel-footer2-h; border-radius: 6px;
                 background: hist-expand-touch.has-hover && root.history-count > 0 ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Text { accessible-role: none;
@@ -4260,7 +4263,7 @@ component SidebarPanel inherits Rectangle {
                     enabled: root.open && root.panel-id == 3 && root.history-mode
                         && root.history-count > 0;
                     clicked => { root.history-expand-all(true); } } }
-            Rectangle { width: root.compact ? 74px : 84px; height: root.panel-footer2-h; border-radius: root.compact ? 7px : 9px;
+            Rectangle { width: root.compact ? 74px : 84px; height: root.panel-footer2-h; border-radius: 6px;
                 background: hist-collapse-touch.has-hover && root.history-count > 0 ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Text { accessible-role: none;
@@ -4284,7 +4287,7 @@ component SidebarPanel inherits Rectangle {
                     enabled: root.open && root.panel-id == 3 && root.history-mode
                         && root.history-count > 0;
                     clicked => { root.history-expand-all(false); } } }
-            Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: root.compact ? 7px : 9px;
+            Rectangle { horizontal-stretch: 1; height: root.panel-footer2-h; border-radius: 6px;
                 background: root.history-clear-armed ? Palette.danger
                     : hist-clear-touch.has-hover && root.history-count > 0 ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -4323,12 +4326,12 @@ component SidebarPanel inherits Rectangle {
             && root.playlist-drag-from >= 0
             && root.playlist-drag-from < root.items.length: Rectangle {
         accessible-role: none;
-        x: root.panel-pad-x; width: parent.width - root.panel-pad-x * 2; height: root.effective-row-h;
+        x: 4px; width: parent.width - 8px; height: root.effective-row-h;
         y: max(0px, min(parent.height - root.effective-row-h,
             root.playlist-drag-pointer-y
                 - parent.absolute-position.y
                 - root.playlist-drag-press-offset-y));
-        border-radius: root.compact ? 6px : 8px;
+        border-radius: 4px;
         background: Palette.selected-a95;
         border-width: 1px; border-color: Palette.accent;
         opacity: root.playlist-drag-outside ? 0.45 : 0.96;
@@ -5024,10 +5027,10 @@ export component App inherits Window {
     // de dépôt et auto-défilement lisent panel-row-pitch,
     // jamais un 36 en dur. Normal = historique inchangé
     // Fluent : Body 14 en ligne 36, compact Body 13 en 30.
-    property <length> panel-row-h: root.compact-interface ? 30px : 36px;
-    property <length> panel-row-spacing: root.compact-interface ? 1px : 2px;
+    property <length> panel-row-h: root.compact-interface ? 34px : 40px;
+    property <length> panel-row-spacing: 0px;
     property <length> panel-row-pitch: root.panel-row-h + root.panel-row-spacing;
-    property <length> panel-row-font: root.compact-interface ? 13px : Palette.font-row;
+    property <length> panel-row-font: root.compact-interface ? 12px : Palette.font-row;
     property <length> panel-tab-h: root.compact-interface ? 28px : 34px;
     property <length> panel-tab-font: root.compact-interface ? 13px : Palette.font-body;
     property <length> panel-header-h: root.compact-interface ? 30px : 36px;
@@ -5683,7 +5686,7 @@ export component App inherits Window {
     // coupées à 0 ms par le réglage Animations : coupé =
     // instantané partout, aucun animate en durée littérale.
     property <duration> fade-dur: root.animations-enabled ? 250ms : 0ms;
-    property <duration> sidebar-dur: root.animations-enabled ? 240ms : 0ms;
+    property <duration> sidebar-dur: root.animations-enabled ? 220ms : 0ms;
     // Pendant le glisser du bord, x suit le pointeur sans
     // retard : durée 0, sinon glissement IINA 240 ms.
     // Glisser du bord bas playlist musique : glissement de
@@ -9209,7 +9212,7 @@ export component App inherits Window {
             ? (root.compact-interface ? 46px : 56px)
             : root.panel-row-pitch;
         panel-row-font: root.settings-panel == 2
-            ? (root.compact-interface ? 13px : 14px)
+            ? (root.compact-interface ? 12px : 13px)
             : root.panel-row-font;
         panel-tab-h: root.panel-tab-h;
         panel-tab-font: root.panel-tab-font;

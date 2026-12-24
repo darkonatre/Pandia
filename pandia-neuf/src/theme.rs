@@ -205,7 +205,7 @@ impl AnimElement {
     /// système macOS ease-in-ease-out (non écrit chez IINA).
     pub fn easing(self) -> &'static str {
         match self {
-            AnimElement::Sidebar => "ease-in",
+            AnimElement::Sidebar => "ease-out",
             AnimElement::SidebarTabs => "ease-in-out",
             AnimElement::SettingsIndicator => "linear",
             AnimElement::Hover => "ease-out",
@@ -223,7 +223,7 @@ pub struct Animations {
 }
 impl Animations {
     pub const OSC_FADE_MS: u64 = 250;
-    pub const SIDEBAR_MS: u64 = 240;
+    pub const SIDEBAR_MS: u64 = 220;
     pub const TABS_MS: u64 = 300;
     pub const CONTROLS_MS: u64 = 200;
     pub const HOVER_MS: u64 = 110;
@@ -581,8 +581,8 @@ mod tests {
         // 500, réglages 100 linear / 250, recadrage 200.
         let on = Animations::default();
         assert_eq!(on.duration_ms(AnimElement::OscTitle), 250);
-        assert_eq!(on.duration_ms(AnimElement::Sidebar), 240);
-        assert_eq!(AnimElement::Sidebar.easing(), "ease-in");
+        assert_eq!(on.duration_ms(AnimElement::Sidebar), 220);
+        assert_eq!(AnimElement::Sidebar.easing(), "ease-out");
         assert_eq!(on.duration_ms(AnimElement::SidebarTabs), 300);
         assert_eq!(AnimElement::SidebarTabs.easing(), "ease-in-out");
         assert_eq!(on.duration_ms(AnimElement::Controls), 200);
@@ -685,7 +685,7 @@ mod tests {
         assert!(UI.matches("font-size: 12px * root.k;").count() >= 2);
         for token in ["font-display: 28px", "font-title: 20px",
                       "font-subtitle: 14px", "font-panel-title: 18px",
-                      "font-body: 14px", "font-row: 14px",
+                      "font-body: 14px", "font-row: 13px",
                       "font-small: 12px", "font-micro: 9px"] {
             assert!(UI.contains(token), "token typographique absent : {token}");
         }
@@ -731,7 +731,7 @@ mod tests {
         // 250/240/300/200/500/100 : les valeurs relevées
         // utilisées par l'interface, indicateur Réglages
         // 100 ms et détail Réglages 250 ms compris.
-        for ms in ["250ms", "240ms", "300ms", "200ms", "500ms", "100ms", "110ms"] {
+        for ms in ["250ms", "220ms", "300ms", "200ms", "500ms", "100ms", "110ms"] {
             assert!(
                 named.iter().any(|l| l.contains(ms)),
                 "durée {ms} absente des propriétés UI"
@@ -809,7 +809,7 @@ mod tests {
         assert!(UI.contains("x: root.panel-x;"));
         assert!(UI.contains("? root.playlist-panel-x"));
         assert!(UI.contains("? root.settings-panel-x"));
-        assert!(UI.contains("animate x { duration: root.sidebar-x-dur; easing: ease-in; }"));
+        assert!(UI.contains("animate x { duration: root.sidebar-x-dur; easing: root.open ? ease-out : ease-in; }"));
         // Le contenu du panneau survit à la fermeture le temps
         // du glissement de sortie (refresh ne vide pas à 0).
         let main = include_str!("main.rs");
@@ -1081,7 +1081,7 @@ mod tests {
             "property <duration> sidebar-x-dur:",
             "root.sidebar-dragging || root.music-expanded",
             "|| root.side-switch",
-            "animate x { duration: root.sidebar-x-dur; easing: ease-in; }",
+            "animate x { duration: root.sidebar-x-dur; easing: root.open ? ease-out : ease-in; }",
             "x: root.left && !root.music-expanded ? parent.width - 12px : 0;",
             "background: Palette.accent-fill;",
             "opacity: root.open && !root.music-expanded && (sidebar-edge-touch.has-hover || root.sidebar-dragging) ? 1 : 0;",

@@ -505,22 +505,6 @@ mod menu_registry_tests {
                 crate::audio_devices::AudioDeviceSelection::Device(1),
             can_delete_current_file: true,
             current_favorite: Some(true),
-            saved_video_filters: vec![
-                crate::saved_filters::SavedFilter {
-                    name: "Miroir".into(),
-                    chain: "hflip".into(),
-                },
-                crate::saved_filters::SavedFilter {
-                    name: "Double".into(),
-                    chain: "hflip,vflip".into(),
-                },
-            ],
-            saved_audio_filters: vec![crate::saved_filters::SavedFilter {
-                name: "Nuit".into(),
-                chain: "dynaudnorm".into(),
-            }],
-            current_vf_chain: Some("hflip".into()),
-            current_af_chain: Some("dynaudnorm".into()),
             libmpv_available: true,
             inspector_open: true,
             lang_en: false,

@@ -29,7 +29,6 @@
 //! titre est absent ou vide après nettoyage.
 
 use crate::audio_devices::{AudioDevice, AudioDeviceSelection};
-use crate::saved_filters::SavedFilter;
 
 /// Panneau latéral actuellement affiché (un seul à la fois).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -180,17 +179,6 @@ pub struct MenuContext {
     /// Média en cours déjà favori playlist (`None` sans
     /// média) : coche et libellé Lecture/clic droit.
     pub current_favorite: Option<bool>,
-    /// Filtres enregistrés (saved_filters.rs) et chaînes
-    /// `vf`/`af` courantes relues de libmpv (média en cours
-    /// seulement, sinon `None` : aucune coche, rien à
-    /// enregistrer). La coche d'un filtre enregistré exige
-    /// l'égalité exacte des chaînes. `libmpv_available`
-    /// faux = appliquer/enregistrer grisés honnêtement,
-    /// supprimer reste possible (magasin local).
-    pub saved_video_filters: Vec<SavedFilter>,
-    pub saved_audio_filters: Vec<SavedFilter>,
-    pub current_vf_chain: Option<String>,
-    pub current_af_chain: Option<String>,
     pub libmpv_available: bool,
     /// Fenêtre Inspecteur séparée ouverte (coche Fenêtre >
     /// Inspecteur, bascule Ctrl+I, état vide sans média).
@@ -255,10 +243,6 @@ impl Default for MenuContext {
             audio_device_selection: AudioDeviceSelection::default(),
             can_delete_current_file: false,
             current_favorite: None,
-            saved_video_filters: Vec::new(),
-            saved_audio_filters: Vec::new(),
-            current_vf_chain: None,
-            current_af_chain: None,
             libmpv_available: false,
             inspector_open: false,
             lang_en: false,

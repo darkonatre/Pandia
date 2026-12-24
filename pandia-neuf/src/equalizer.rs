@@ -13,9 +13,8 @@
 //! exacts d'IINA. IINA passe par un graphe `lavfi=[…]` ;
 //! Pandia émet les mêmes filtres `equalizer` directement
 //! dans la chaîne `af` de mpv (forme documentée par mpv),
-//! pour que la chaîne reste enregistrable comme filtre
-//! audio enregistré : `saved_filters.rs` refuse `lavfi`
-//! entier, qui peut embarquer un chargement de fichier.
+//! sans graphe `lavfi` entier, qui peut embarquer un
+//! chargement de fichier.
 //!
 //! Aucun préampli anti-écrêtage, comme IINA : les
 //! préréglages positifs peuvent écrêter sur des crêtes
@@ -462,9 +461,8 @@ fn fmt_filter_number(value: f64) -> String {
 }
 
 /// Segment `af` de l'égaliseur seul : 10 filtres peaking
-/// FFmpeg `equalizer`, le premier étiqueté `@pandia-eq`
-/// (reconnu par `saved_filters::contains_managed_audio`
-/// pour annoncer le remplacement). Plat = chaîne vide.
+/// FFmpeg `equalizer`, le premier étiqueté `@pandia-eq`.
+/// Plat = chaîne vide.
 pub fn equalizer_filter_chain(gains: [f64; 10]) -> String {
     let gains = sanitize_gains(gains);
     if gains.iter().all(|g| *g == 0.0) {

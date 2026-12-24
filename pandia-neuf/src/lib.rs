@@ -29,7 +29,6 @@ pub mod pause_conditions;
 pub mod playlist_ops;
 pub mod power;
 pub mod resume;
-pub mod saved_filters;
 pub mod screenshot;
 pub mod seek_preview;
 pub mod seek_thumbnails;

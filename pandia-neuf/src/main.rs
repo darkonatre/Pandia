@@ -1205,104 +1205,6 @@ fn video_aspect_lock_notice(state: u8, lang_en: bool)
     }
 }
 
-/// Notices des filtres enregistrés : même action, même
-/// persistance, seul le texte suit la langue ; français
-/// inchangé quand `lang_en` est faux. Le nom du filtre,
-/// saisi par l'utilisateur, n'est jamais traduit.
-fn saved_filter_kind(kind: pandia_neuf::saved_filters::FilterKind,
-                     lang_en: bool) -> &'static str {
-    use pandia_neuf::saved_filters::FilterKind;
-    match (kind, lang_en) {
-        (FilterKind::Video, true) => "video",
-        (FilterKind::Video, false) => "vidéo",
-        (FilterKind::Audio, _) => "audio",
-    }
-}
-
-fn saved_filter_list_changed_notice(lang_en: bool) -> &'static str {
-    video_notice(
-        "Liste des filtres enregistrés changée : rouvre le menu",
-        "Saved filter list changed: reopen the menu", lang_en)
-}
-
-fn saved_filter_open_media_notice(lang_en: bool, save: bool)
-    -> &'static str {
-    match (save, lang_en) {
-        (true, true) => "Open media first to save its filters",
-        (true, false) =>
-            "Ouvre d'abord un média pour enregistrer ses filtres",
-        (false, true) =>
-            "Open media first to apply a saved filter",
-        (false, false) =>
-            "Ouvre d'abord un média pour appliquer un filtre enregistré",
-    }
-}
-
-fn saved_filter_too_many_notice(lang_en: bool) -> &'static str {
-    video_notice(
-        "Trop de filtres enregistrés : supprimes-en un d'abord",
-        "Too many saved filters: delete one first", lang_en)
-}
-
-/// Traduction bornée des erreurs connues des filtres
-/// enregistrés (modèles exacts de saved_filters.rs) :
-/// une erreur inconnue est encadrée en anglais, détail
-/// conservé, rien d'inventé.
-fn saved_filter_error(error: &str, lang_en: bool) -> String {
-    if !lang_en {
-        return error.to_string();
-    }
-    match error {
-        "Nom de filtre invalide : caractères interdits" =>
-            "Invalid filter name: forbidden characters".into(),
-        "Nom de filtre vide : donne un nom au filtre" =>
-            "Empty filter name: give the filter a name".into(),
-        "Nom de filtre trop long (64 caractères maximum)" =>
-            "Filter name too long (64 characters maximum)".into(),
-        "Aucun filtre actuel à enregistrer" =>
-            "No current filter to save".into(),
-        "Chaîne de filtres trop longue pour être enregistrée" =>
-            "Filter chain too long to save".into(),
-        "Chaîne de filtres invalide : caractères interdits" =>
-            "Invalid filter chain: forbidden characters".into(),
-        "Filtre refusé : il charge un fichier ou un flux externe, Pandia ne l'enregistre ni ne l'applique" =>
-            "Filter rejected: it loads an external file or stream, Pandia neither saves nor applies it".into(),
-        "Un filtre porte déjà ce nom : supprime l'ancien ou choisis un autre nom" =>
-            "A filter already has this name: delete the old one or choose another name".into(),
-        "Trop de filtres enregistrés : supprimes-en un d'abord" =>
-            "Too many saved filters: delete one first".into(),
-        _ => unknown_message_en(
-            "Saved filter action could not be completed.",
-            error),
-    }
-}
-
-/// Notice de relecture au lancement : modèles exacts de
-/// saved_filters.rs, compte de lignes rejetées conservé.
-fn saved_filter_load_notice(notice: &str, lang_en: bool) -> String {
-    if !lang_en {
-        return notice.to_string();
-    }
-    if let Some(n) = notice
-        .strip_prefix("Filtres enregistrés : ")
-        .and_then(|r| r.strip_suffix(
-            " ligne(s) rejetée(s) à la relecture (corrompue, doublon ou filtre dangereux) — les filtres valides sont gardés.")) {
-        return format!(
-            "Saved filters: {n} line(s) rejected on reload (corrupt, duplicate or dangerous filter) — valid filters are kept.");
-    }
-    match notice {
-        "Filtres enregistrés : fichier trop gros, ignoré — aucun filtre chargé." =>
-            "Saved filters: file too large, ignored — no filter loaded.".into(),
-        "Filtres enregistrés : fichier au format inconnu, ignoré — aucun filtre chargé." =>
-            "Saved filters: unknown file format, ignored — no filter loaded.".into(),
-        "Filtres enregistrés : fichier illisible, ignoré — aucun filtre chargé." =>
-            "Saved filters: unreadable file, ignored — no filter loaded.".into(),
-        _ => unknown_message_en(
-            "Saved filters could not be fully loaded.",
-            notice),
-    }
-}
-
 fn panel_action(label: String, accessible_label: String,
                 description: String, value: String) -> PanelRow {
     panel_row(label, accessible_label, description, value,
@@ -2929,32 +2831,11 @@ fn toggle_aspect_lock(
     }
 }
 
-/// Écrit la chaîne de filtres vidéo `vf` entière (filtres
-/// enregistrés : appliquer remplace la chaîne, miroirs
-/// compris, l'appelant le dit). Toujours par
-/// la commande `vf` de mpv, jamais la propriété `set vf` :
-/// la commande vérifie que la chaîne vidéo est recréée et
-/// annule l'opération si le filtre échoue (filtre absent du
-/// build, format hwdec incompatible), au lieu de laisser
-/// une chaîne cassée en silence. Chaîne vide = aucun
-/// filtre : `vf clr ""`, l'argument est requis même pour
-/// `clr` (doc mpv) ; sans lui, revenir à une chaîne vide
-/// échouait systématiquement.
-fn set_vf_chain(player: &Rc<RefCell<Option<Mpv>>>, value: &str) -> bool {
-    match player.borrow().as_ref() {
-        Some(m) if value.trim().is_empty() => m.command(&["vf", "clr", ""]) >= 0,
-        Some(m) => m.command(&["vf", "set", value]) >= 0,
-        None => false,
-    }
-}
-
-/// Même écriture pour la chaîne audio `af` (filtres audio
-/// enregistrés, saved_filters.rs) : commande `af set` /
-/// `af clr ""`, jamais la propriété — la commande vérifie
-/// la recréation de la chaîne audio et annule si le filtre
+/// Écrit la chaîne audio `af` entière (égaliseur +
+/// normalisation gérés) : commande `af set` / `af clr ""`,
+/// jamais la propriété — la commande vérifie la
+/// recréation de la chaîne audio et annule si le filtre
 /// échoue, au lieu de laisser un son cassé en silence.
-/// Remplace la chaîne entière, égaliseur/normalisation
-/// gérés compris : l'appelant le dit dans sa notice.
 fn set_af_chain(player: &Rc<RefCell<Option<Mpv>>>, value: &str) -> bool {
     match player.borrow().as_ref() {
         Some(m) if value.trim().is_empty() => m.command(&["af", "clr", ""]) >= 0,
@@ -2973,8 +2854,8 @@ fn set_af_chain(player: &Rc<RefCell<Option<Mpv>>>, value: &str) -> bool {
 /// média : propriété `af` posée pour le prochain fichier.
 /// Sans libmpv : persistance seule, dite en notice si un
 /// message de succès était prévu. Remplace toute chaîne
-/// audio en cours, filtre enregistré compris, comme
-/// l'ancien interrupteur et la normalisation.
+/// audio en cours, comme l'ancien interrupteur et la
+/// normalisation.
 fn apply_equalizer_gains(
     app: &App,
     prefs: &Rc<RefCell<Preferences>>,
@@ -6476,246 +6357,6 @@ fn apply_audio_device(
     }
 }
 
-// --- Filtres enregistrés (saved_filters.rs) ---
-// Appliquer remplace la chaîne vf/af entière, façon IINA ;
-// supprimer est local et ne touche pas la chaîne en cours ;
-// enregistrer capture la chaîne libmpv au clic, puis demande
-// le nom par la modale d'édition texte existante.
-use pandia_neuf::saved_filters::{
-    apply_chain, contains_managed_audio, validate_chain, ChainApplyOutcome,
-    FilterKind, SavedFilter, SavedFilters,
-};
-
-/// Applique un filtre enregistré affiché dans le menu
-/// (`snapshot` = entrée du contexte de menu, revérifiée
-/// exacte dans le magasin : liste changée entre l'ouverture
-/// et le clic = rien appliqué). Chaîne revalidée avant
-/// envoi (donnée non fiable), précédente relue pour le
-/// retour arrière vérifié, notices honnêtes dans tous les
-/// cas — jamais de faux succès sans média ni libmpv.
-#[allow(dead_code)] // moteur gardé, purge aux modules suivants
-fn apply_saved_filter(
-    app: &App,
-    player: &Rc<RefCell<Option<Mpv>>>,
-    store: &Rc<RefCell<SavedFilters>>,
-    kind: FilterKind,
-    snapshot: &SavedFilter,
-    has_media: bool,
-) {
-    if !store.borrow().contains_exact(kind, snapshot) {
-        app.set_notice(saved_filter_list_changed_notice(app.get_lang_en()).into());
-        return;
-    }
-    if !has_media {
-        app.set_notice(saved_filter_open_media_notice(app.get_lang_en(), false).into());
-        return;
-    }
-    if player.borrow().is_none() {
-        app.set_notice(video_notice("libmpv indisponible", "libmpv unavailable", app.get_lang_en()).into());
-        return;
-    }
-    let chain = match validate_chain(&snapshot.chain) {
-        Ok(chain) => chain,
-        Err(message) => {
-            app.set_notice(saved_filter_error(message, app.get_lang_en()).into());
-            return;
-        }
-    };
-    let previous = player
-        .borrow()
-        .as_ref()
-        .and_then(|m| m.get_string(kind.mpv_chain()));
-    let Some(previous) = previous else {
-        app.set_notice(if app.get_lang_en() {
-            format!("Current {} filters unreadable: nothing was changed",
-                    saved_filter_kind(kind, true))
-        } else {
-            format!("Filtres {} actuels illisibles : rien n'a été changé",
-                    kind.label_fr())
-        }.into());
-        return;
-    };
-    let replaced_managed =
-        kind == FilterKind::Audio && contains_managed_audio(&previous);
-    let player_set = player.clone();
-    let player_get = player.clone();
-    let outcome = apply_chain(
-        &previous,
-        &chain,
-        move |value| {
-            // La cible est déjà validée ; le retour arrière,
-            // lui, ne réenvoie jamais une chaîne précédente
-            // dangereuse (posée par exemple via les options
-            // mpv libres) : la commande mpv a déjà annulé
-            // l'échec, la relecture vérifiera l'état.
-            if !value.trim().is_empty() && validate_chain(value).is_err() {
-                return false;
-            }
-            match kind {
-                FilterKind::Video => set_vf_chain(&player_set, value),
-                FilterKind::Audio => set_af_chain(&player_set, value),
-            }
-        },
-        move || {
-            player_get
-                .borrow()
-                .as_ref()
-                .and_then(|m| m.get_string(kind.mpv_chain()))
-        },
-    );
-    let name = &snapshot.name;
-    let lang_en = app.get_lang_en();
-    app.set_notice(match outcome {
-        ChainApplyOutcome::AlreadyActive if lang_en => format!(
-            "Saved {} filter already active: {name}",
-            saved_filter_kind(kind, true)),
-        ChainApplyOutcome::AlreadyActive => {
-            format!("Filtre {} déjà actif : {name}", kind.label_fr())
-        }
-        ChainApplyOutcome::Applied { .. } if replaced_managed && lang_en => format!(
-            "Audio filter applied: {name} (replaces the current audio filters, equalizer/normalization included)"),
-        ChainApplyOutcome::Applied { .. } if replaced_managed => format!(
-            "Filtre audio appliqué : {name} \
-             (remplace les filtres audio actuels, égaliseur/normalisation compris)"),
-        ChainApplyOutcome::Applied { .. } if lang_en => format!(
-            "{} filter applied: {name} (replaces the current {} filters)",
-            if kind == FilterKind::Video { "Video" } else { "Audio" },
-            saved_filter_kind(kind, true)),
-        ChainApplyOutcome::Applied { .. } => format!(
-            "Filtre {} appliqué : {name} (remplace les filtres {} actuels)",
-            kind.label_fr(),
-            kind.label_fr()),
-        ChainApplyOutcome::RefusedRolledBack if lang_en => format!(
-            "Filter rejected by libmpv: {name}. Previous filters restored, nothing else changed."),
-        ChainApplyOutcome::RefusedRolledBack => format!(
-            "Filtre refusé par libmpv : {name}. \
-             Filtres précédents restaurés, rien d'autre n'a changé."),
-        ChainApplyOutcome::RefusedRollbackFailed { .. } if lang_en => format!(
-            "Filter rejected by libmpv: {name}. Return to previous filters not verified: check the current {} filters.",
-            saved_filter_kind(kind, true)),
-        ChainApplyOutcome::RefusedRollbackFailed { .. } => format!(
-            "Filtre refusé par libmpv : {name}. \
-             Retour aux filtres précédents non vérifié : \
-             vérifie les filtres {} actuels.",
-            kind.label_fr()),
-    }.into());
-}
-
-/// Supprime un filtre enregistré affiché dans le menu
-/// (revérifié exact, comme l'application), persiste en
-/// atomique, et ne touche pas la chaîne en cours. Échec de
-/// sauvegarde = magasin restauré, notice claire.
-#[allow(dead_code)] // moteur gardé, purge aux modules suivants
-fn delete_saved_filter(
-    app: &App,
-    store: &Rc<RefCell<SavedFilters>>,
-    kind: FilterKind,
-    snapshot: &SavedFilter,
-) {
-    let backup = store.borrow().clone();
-    let removed = store.borrow_mut().remove_exact(kind, snapshot);
-    let Some(removed) = removed else {
-        app.set_notice(saved_filter_list_changed_notice(app.get_lang_en()).into());
-        return;
-    };
-    let snapshot_store = store.borrow().clone();
-    match snapshot_store.save_to(&SavedFilters::file()) {
-        Ok(()) => app.set_notice(if app.get_lang_en() {
-            format!("Saved {} filter deleted: {} (current filters unchanged)",
-                    saved_filter_kind(kind, true), removed.name)
-        } else {
-            format!("Filtre {} enregistré supprimé : {} \
-                     (les filtres en cours ne changent pas)",
-                    kind.label_fr(), removed.name)
-        }.into()),
-        Err(e) => {
-            eprintln!("[pandia-neuf] filtres enregistrés non sauvegardés : {e}");
-            *store.borrow_mut() = backup;
-            app.set_notice(video_notice(
-                "Suppression non sauvegardée : le filtre enregistré est gardé",
-                "Deletion not saved: the saved filter is kept",
-                app.get_lang_en()).into());
-        }
-    }
-}
-
-/// Ouvre la saisie du nom pour enregistrer les filtres
-/// actuels : chaîne capturée depuis libmpv au clic (celle
-/// que l'utilisateur voit), validée avant la modale
-/// (vide/dangereuse/trop longue = notice, pas de modale
-/// pour rien), plafond vérifié aussi. La validation du nom
-/// et la persistance vivent dans `on_text_edit_accepted`.
-#[allow(clippy::too_many_arguments)]
-fn open_save_saved_filter(
-    app: &App,
-    player: &Rc<RefCell<Option<Mpv>>>,
-    store: &Rc<RefCell<SavedFilters>>,
-    pending: &Rc<RefCell<Option<(FilterKind, String)>>>,
-    editing_field: &Rc<RefCell<String>>,
-    kind: FilterKind,
-    id: &str,
-    has_media: bool,
-) {
-    if app.get_text_edit_open() || app.get_delete_open() {
-        // Déjà une modale ouverte : rien à rouvrir par-dessus.
-        return;
-    }
-    if !has_media {
-        app.set_notice(saved_filter_open_media_notice(app.get_lang_en(), true).into());
-        return;
-    }
-    if player.borrow().is_none() {
-        app.set_notice(video_notice("libmpv indisponible", "libmpv unavailable", app.get_lang_en()).into());
-        return;
-    }
-    if store.borrow().is_full(kind) {
-        app.set_notice(saved_filter_too_many_notice(app.get_lang_en()).into());
-        return;
-    }
-    let current = player
-        .borrow()
-        .as_ref()
-        .and_then(|m| m.get_string(kind.mpv_chain()));
-    let Some(current) = current else {
-        app.set_notice(if app.get_lang_en() {
-            format!("Current {} filters unreadable: nothing to save",
-                    saved_filter_kind(kind, true))
-        } else {
-            format!("Filtres {} actuels illisibles : rien à enregistrer",
-                    kind.label_fr())
-        }.into());
-        return;
-    };
-    let chain = match validate_chain(&current) {
-        Ok(chain) => chain,
-        Err(message) => {
-            // Chaîne vide : message dédié, plus clair que le
-            // message générique de validation.
-            app.set_notice(if current.trim().is_empty() {
-                if app.get_lang_en() {
-                    format!("No current {} filter to save",
-                            saved_filter_kind(kind, true))
-                } else {
-                    format!("Aucun filtre {} actuel à enregistrer",
-                            kind.label_fr())
-                }
-            } else {
-                saved_filter_error(message, app.get_lang_en())
-            }.into());
-            return;
-        }
-    };
-    *pending.borrow_mut() = Some((kind, chain));
-    *editing_field.borrow_mut() = id.to_string();
-    app.set_text_edit_label(if app.get_lang_en() {
-        format!("Saved {} filter name", saved_filter_kind(kind, true))
-    } else {
-        format!("Nom du filtre {} enregistré", kind.label_fr())
-    }.into());
-    app.set_text_edit_value("".into());
-    app.set_text_edit_open(true);
-}
-
 // --- Choix de pistes par fichier (façon IINA) ---
 // Choix explicite mémorisé dans track-choices.txt, réappliqué
 // après chargement ; il gagne sur alang/slang. Sans choix
@@ -7911,20 +7552,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(AtomicU64::new(0));
     let track_store = Rc::new(RefCell::new(
         TrackChoices::load_from(&TrackChoices::file())));
-    // Filtres enregistrés relus au lancement (saved-filters.txt,
-    // lignes corrompues/dangereuses rejetées à la relecture).
-    // Les rejets ne sont pas silencieux : la notice de
-    // relecture est affichée une fois au lancement (état vide
-    // ou OSD si un média démarre), sans bloquer le démarrage.
-    let saved_filters_load =
-        SavedFilters::load_from_report(&SavedFilters::file());
-    let saved_filters_notice = saved_filters_load.notice;
-    let saved_filters_store = Rc::new(RefCell::new(saved_filters_load.store));
-    // Enregistrement en attente de nom : (type, chaîne capturée
-    // au clic « Enregistrer les filtres actuels… »). Annuler la
-    // modale l'oublie (on_text_edit_cancelled).
-    let pending_saved_filter: Rc<RefCell<Option<(FilterKind, String)>>> =
-        Rc::new(RefCell::new(None));
     let current_path: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     // Reprise attachée à l'identité du média + péremption
     // (resume.rs) : un loadfile échoué ne laisse plus une
@@ -8670,20 +8297,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let pref_h = pref_num(&prefs.borrow(), "interface.music_playlist_height", 300.0) as f32;
         music_mode.borrow_mut().set_playlist_height_pref(pref_h);
         app.set_music_list_h(music_mode.borrow().playlist_height());
-    }
-    // Notice de relecture des filtres enregistrés (lignes
-    // rejetées, en-tête inconnu…) : affichée une fois,
-    // après l'éventuelle notice libmpv qu'elle complète au
-    // lieu de l'écraser. La minuterie l'efface comme les
-    // autres notices.
-    if let Some(notice) = saved_filters_notice {
-        let notice = saved_filter_load_notice(&notice, app.get_lang_en());
-        let existing = app.get_notice().to_string();
-        if existing.is_empty() {
-            app.set_notice(notice.into());
-        } else {
-            app.set_notice(format!("{existing} · {notice}").into());
-        }
     }
     // Notice d'instance unique (repli fenêtre séparée…) :
     // complétée de la même façon, jamais écrasée en silence.
@@ -16635,84 +16248,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak=app.as_weak(); let prefs=prefs.clone(); let editing_field=editing_field.clone();
         let player=player.clone(); let osc_delay_ms=osc_delay_ms.clone(); let refresh=refresh_panel.clone();
         let shortcuts=shortcuts.clone();
-        let saved_filters_store=saved_filters_store.clone();
-        let pending_saved_filter=pending_saved_filter.clone();
         let weak_settings_window=settings_window.as_weak();
         let text_from_settings=text_edit_from_settings.clone();
         app.on_text_edit_accepted(move |text| {
             let id=editing_field.borrow().clone();
             if id.is_empty() { return; }
-            if id=="video.filtres_enregistres.enregistrer"
-                || id=="audio.filtres_enregistres.enregistrer" {
-                // Nom du filtre enregistré : la chaîne a été
-                // capturée au clic (pending), le nom est validé
-                // par le module pur (vide/borné/doublon refusés
-                // sans remplacement silencieux). Nom refusé =
-                // modale rouverte avec la saisie gardée, pour
-                // corriger sans tout retaper ; chaîne/plafond/
-                // sauvegarde refusés = notice, rien enregistré.
-                let Some(app)=weak.upgrade() else { return };
-                let kind=if id.starts_with("video.") {
-                    FilterKind::Video
-                } else {
-                    FilterKind::Audio
-                };
-                let pending=pending_saved_filter.borrow().clone();
-                let Some((pending_kind, chain))=pending else {
-                    app.set_notice(video_notice("Rien à enregistrer : rouvre le menu", "Nothing to save: reopen the menu", app.get_lang_en()).into());
-                    return;
-                };
-                if pending_kind!=kind {
-                    *pending_saved_filter.borrow_mut()=None;
-                    app.set_notice(video_notice("Rien à enregistrer : rouvre le menu", "Nothing to save: reopen the menu", app.get_lang_en()).into());
-                    return;
-                }
-                let backup=saved_filters_store.borrow().clone();
-                let added=saved_filters_store.borrow_mut()
-                    .add(kind, &text, &chain);
-                match added {
-                    Ok(filter)=>{
-                        let snapshot=saved_filters_store.borrow().clone();
-                        match snapshot.save_to(&SavedFilters::file()) {
-                            Ok(())=>{
-                                *pending_saved_filter.borrow_mut()=None;
-                                app.set_notice(if app.get_lang_en() {
-                                    format!("Saved {} filter: {}",
-                                            saved_filter_kind(kind, true), filter.name)
-                                } else {
-                                    format!("Filtre {} enregistré : {}",
-                                            kind.label_fr(), filter.name)
-                                }.into());
-                            }
-                            Err(e)=>{
-                                eprintln!("[pandia-neuf] filtres enregistrés non sauvegardés : {e}");
-                                *saved_filters_store.borrow_mut()=backup;
-                                *pending_saved_filter.borrow_mut()=None;
-                                app.set_notice(video_notice(
-                                    "Filtre non sauvegardé : rien n'a été enregistré",
-                                    "Filter not saved: nothing was saved",
-                                    app.get_lang_en()).into());
-                            }
-                        }
-                    }
-                    Err(message)=>{
-                        // Nom à corriger (vide, trop long, doublon) :
-                        // rouvrir avec la saisie ; sinon (chaîne,
-                        // plafond) le nom n'y est pour rien.
-                        let name_issue=message.starts_with("Nom de filtre")
-                            || message.starts_with("Un filtre porte déjà");
-                        if name_issue {
-                            app.set_text_edit_label(saved_filter_error(message, app.get_lang_en()).into());
-                            app.set_text_edit_value(text.clone());
-                            app.set_text_edit_open(true);
-                        } else {
-                            *pending_saved_filter.borrow_mut()=None;
-                            app.set_notice(saved_filter_error(message, app.get_lang_en()).into());
-                        }
-                    }
-                }
-                return;
-            }
             if id=="lecture.aller_a" {
                 // « Aller à… » : secondes ou mm:ss, validé par le
                 // registre pur avant tout seek.
@@ -16822,19 +16362,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
-        // Annuler/Échap de la modale d'édition : un
-        // enregistrement de filtre en attente de nom est
-        // oublié, rien n'est enregistré en douce plus tard.
-        let editing_field=editing_field.clone();
-        let pending_saved_filter=pending_saved_filter.clone();
+        // Annuler/Échap de la modale d'édition : rien
+        // n'est enregistré en douce plus tard.
         let text_from_settings=text_edit_from_settings.clone();
         app.on_text_edit_cancelled(move || {
             text_from_settings.set(false);
-            let id=editing_field.borrow().clone();
-            if id=="video.filtres_enregistres.enregistrer"
-                || id=="audio.filtres_enregistres.enregistrer" {
-                *pending_saved_filter.borrow_mut()=None;
-            }
         });
     }
     {
@@ -17074,7 +16606,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let aspect_lock_menu = aspect_lock.clone();
         let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
         let current_path_menu = current_path.clone();
-        let saved_filters_menu = saved_filters_store.clone();
         let context_anchor_menu = context_anchor.clone();
         let row_target_menu = row_target.clone();
         let title_target_menu = title_target.clone();
@@ -17135,10 +16666,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut rotation = pandia_neuf::menus::Rotation::Deg0;
             let (mut flip_h, mut flip_v, mut loop_ab, mut hide_secondary) =
                 (false, false, false, false);
-            // Chaînes vf/af courantes (coches + enregistrer des
-            // filtres enregistrés) et présence libmpv.
-            let mut current_vf_chain: Option<String> = None;
-            let mut current_af_chain: Option<String> = None;
             let libmpv_available = player.borrow().is_some();
             let mut secondary_idx = None;
             let mut sub_ids: Vec<i64> = Vec::new();
@@ -17220,9 +16747,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Some(270) => Rotation::Deg270,
                     _ => Rotation::Deg0,
                 };
-                current_af_chain = m.get_string("af");
                 if let Some(vf) = m.get_string("vf") {
-                    current_vf_chain = Some(vf.clone());
                     flip_h = vf.contains("hflip");
                     flip_v = vf.contains("vflip");
                 }
@@ -17338,16 +16863,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             | Err(pandia_neuf::trash::DeleteRefusal::PathTooLong)
                     )
                 },
-                // Filtres enregistrés : listes du magasin,
-                // chaînes courantes seulement avec un média
-                // (sans média, une chaîne de session traînante
-                // ne coche rien et ne s'enregistre pas).
-                saved_video_filters: saved_filters_menu.borrow()
-                    .list(FilterKind::Video).to_vec(),
-                saved_audio_filters: saved_filters_menu.borrow()
-                    .list(FilterKind::Audio).to_vec(),
-                current_vf_chain: if s_has_media { current_vf_chain } else { None },
-                current_af_chain: if s_has_media { current_af_chain } else { None },
                 libmpv_available,
                 current_favorite: if s_has_media {
                     let cur = current_path_menu.borrow().clone();
@@ -20903,85 +20418,6 @@ mod tests {
             "branchement panneau absent");
     }
     #[test]
-    fn filtres_enregistres_anglais() {
-        // Filtres enregistrés : notices appliquer/supprimer/
-        // enregistrer, modale de nom, erreurs de validation
-        // et notice de relecture en anglais ; français
-        // inchangé, nom utilisateur jamais traduit.
-        use pandia_neuf::saved_filters::FilterKind;
-        assert_eq!(saved_filter_kind(FilterKind::Video, true), "video");
-        assert_eq!(saved_filter_kind(FilterKind::Video, false), "vidéo");
-        assert_eq!(saved_filter_kind(FilterKind::Audio, true), "audio");
-        assert_eq!(saved_filter_list_changed_notice(true),
-                   "Saved filter list changed: reopen the menu");
-        assert_eq!(saved_filter_list_changed_notice(false),
-                   "Liste des filtres enregistrés changée : rouvre le menu");
-        assert_eq!(saved_filter_open_media_notice(true, false),
-                   "Open media first to apply a saved filter");
-        assert_eq!(saved_filter_open_media_notice(true, true),
-                   "Open media first to save its filters");
-        assert_eq!(saved_filter_open_media_notice(false, true),
-                   "Ouvre d'abord un média pour enregistrer ses filtres");
-        assert_eq!(saved_filter_too_many_notice(true),
-                   "Too many saved filters: delete one first");
-        for (fr, en) in [
-            ("Nom de filtre vide : donne un nom au filtre",
-             "Empty filter name: give the filter a name"),
-            ("Nom de filtre trop long (64 caractères maximum)",
-             "Filter name too long (64 characters maximum)"),
-            ("Chaîne de filtres invalide : caractères interdits",
-             "Invalid filter chain: forbidden characters"),
-            ("Filtre refusé : il charge un fichier ou un flux externe, Pandia ne l'enregistre ni ne l'applique",
-             "Filter rejected: it loads an external file or stream, Pandia neither saves nor applies it"),
-            ("Un filtre porte déjà ce nom : supprime l'ancien ou choisis un autre nom",
-             "A filter already has this name: delete the old one or choose another name"),
-        ] {
-            assert_eq!(saved_filter_error(fr, true), en);
-            assert_eq!(saved_filter_error(fr, false), fr);
-        }
-        assert_eq!(saved_filter_error("Erreur future", true),
-                   "Saved filter action could not be completed. Details: Erreur future");
-        assert_eq!(saved_filter_error("Erreur future", false),
-                   "Erreur future");
-        assert_eq!(
-            saved_filter_load_notice("Notice future", true),
-            "Saved filters could not be fully loaded. Details: Notice future");
-        assert_eq!(
-            saved_filter_load_notice("Notice future", false),
-            "Notice future");
-        assert_eq!(
-            saved_filter_load_notice(
-                "Filtres enregistrés : 2 ligne(s) rejetée(s) à la relecture (corrompue, doublon ou filtre dangereux) — les filtres valides sont gardés.",
-                true),
-            "Saved filters: 2 line(s) rejected on reload (corrupt, duplicate or dangerous filter) — valid filters are kept.");
-        assert_eq!(
-            saved_filter_load_notice(
-                "Filtres enregistrés : fichier illisible, ignoré — aucun filtre chargé.",
-                true),
-            "Saved filters: unreadable file, ignored — no filter loaded.");
-        assert_eq!(
-            saved_filter_load_notice(
-                "Filtres enregistrés : fichier illisible, ignoré — aucun filtre chargé.",
-                false),
-            "Filtres enregistrés : fichier illisible, ignoré — aucun filtre chargé.");
-        // Garde source : branchements réels, aucune notice
-        // française inconditionnelle ciblée de retour.
-        let main = include_str!("main.rs").replace("\r\n", "\n");
-        for requis in [
-            "saved_filter_list_changed_notice(app.get_lang_en())",
-            "saved_filter_open_media_notice(app.get_lang_en(), false)",
-            "saved_filter_open_media_notice(app.get_lang_en(), true)",
-            "saved_filter_error(message, app.get_lang_en())",
-            "saved_filter_load_notice(&notice, app.get_lang_en())",
-            "Saved {} filter deleted:",
-            "Saved {} filter name",
-            "Nothing to save: reopen the menu",
-        ] {
-            assert!(main.contains(requis),
-                    "branchement filtre anglais absent : {requis}");
-        }
-    }
-    #[test]
     fn message_inconnu_encadre_en_anglais() {
         // Dernier repli des traductions bornées : en
         // anglais, un message futur inconnu n'est plus
@@ -21003,7 +20439,7 @@ mod tests {
             playlist_reason_lang("Raison future 42", false),
             "Raison future 42");
         // Garde source : plus aucun repli « tel quel » dans
-        // les quatre traductions bornées ciblées.
+        // les traductions bornées ciblées.
         let main = include_str!("main.rs").replace("\r\n", "\n");
         let prod = main.split("\nmod tests {").next().unwrap_or("");
         for interdit in ["_ => refusal,", "_ => error.to_string(),",
@@ -21011,8 +20447,8 @@ mod tests {
             assert!(!prod.contains(interdit),
                     "repli inconnu tel quel revenu : {interdit}");
         }
-        assert_eq!(prod.matches("unknown_message_en(").count(), 5,
-                   "helper + quatre replis encadrés attendus");
+        assert_eq!(prod.matches("unknown_message_en(").count(), 3,
+                   "helper + deux replis encadrés attendus");
     }
     #[test]
     fn notices_profondes_et_mise_a_jour_anglais() {
@@ -21522,7 +20958,7 @@ mod tests {
         // Gardés précisément : format/rotation des
         // Réglages, verrou d'aspect des réglages rapides,
         // miniature seek reflétant la transformation
-        // courante, écriture vf des filtres enregistrés.
+        // courante.
         let main = include_str!("main.rs").replace("\r\n", "\n");
         let prod = main.split("\nmod tests {").next().unwrap_or("");
         for absent in [
@@ -21556,15 +20992,11 @@ mod tests {
                     "modale éditeur revenue dans app.slint : {absent}");
         }
         // Voisins vivants toujours câblés : verrou
-        // d'aspect, miniature seek, écriture vf par la
-        // commande mpv (check + undo si le filtre échoue),
-        // jamais la propriété ; `clr` exige son argument
-        // vide, sinon revenir à une chaîne vide échoue.
+        // d'aspect, miniature seek. L'écriture vf des
+        // filtres enregistrés est partie avec leur purge.
         for requis in [
             concat!("toggle_aspect", "_lock("),
             "normalize_transform(",
-            "m.command(&[\"vf\", \"clr\", \"\"])",
-            "m.command(&[\"vf\", \"set\", value])",
         ] {
             assert!(prod.contains(requis),
                     "voisin vivant perdu : {requis}");
@@ -21582,48 +21014,52 @@ mod tests {
     }
 
     #[test]
-    fn filtres_enregistres_moteur_garde_et_modale_nom_inerte() {
-        // Filtres enregistrés absents du menu unique
-        // (Nami) : plus aucune famille dynamique ni bras
-        // statique de filtres dans le dispatch (les ids
-        // ci-dessous ne vivent plus que comme champs
-        // d'édition), moteur et magasin gardés pour la
-        // purge des modules suivants,
-        // écriture af par commande comme vf, magasin relu
-        // au lancement.
+    fn filtres_enregistres_purges_et_modale_edition_inerte() {
+        // Filtres enregistrés absents de Nami, purgés en
+        // profondeur (règle n°1) : module, magasin,
+        // appliquer/supprimer/enregistrer, notices,
+        // chargement au démarrage et champs du contexte
+        // menu partis ; aucun changement visible, les
+        // fonctions étaient déjà inouvrables. Voisins
+        // vivants gardés : écriture `af` par commande
+        // (égaliseur/normalisation), lecture `vf` pour les
+        // miroirs, modale d'édition texte ci-dessous.
         let main = include_str!("main.rs");
+        let prod = main.split("\nmod tests {").next().unwrap_or("");
         for absent in [
+            "saved_filters",
+            "SavedFilter",
+            "apply_saved_filter",
+            "delete_saved_filter",
+            "open_save_saved_filter",
+            "filtres_enregistres",
+            "set_vf_chain",
+            "current_vf_chain",
+            "current_af_chain",
             "DynamicMenuKind::Filtre",
             "DynamicMenuKind::Playlist",
             "DynamicMenuKind::Chapitre",
             "DynamicMenuKind::FormatImage",
         ] {
-            // Hors ce test lui-même : une seule occurrence
-            // (la présente liste) par motif.
-            assert_eq!(main.matches(absent).count(), 1, "famille dynamique orpheline : {absent}");
+            assert!(!prod.contains(absent),
+                    "filtre enregistré orphelin : {absent}");
         }
         for requis in [
-            "\"video.filtres_enregistres.enregistrer\"",
-            "\"audio.filtres_enregistres.enregistrer\"",
-            "SavedFilters::load_from_report(&SavedFilters::file())",
-            "saved_filters_notice",
             "m.command(&[\"af\", \"clr\", \"\"])",
             "m.command(&[\"af\", \"set\", value])",
-            "apply_saved_filter(",
-            "delete_saved_filter(",
-            "open_save_saved_filter(",
             "on_text_edit_cancelled",
         ] {
-            assert!(main.contains(requis), "branchement filtre absent : {requis}");
+            assert!(prod.contains(requis), "voisin vivant absent : {requis}");
         }
-        assert!(!main.contains("m.command(&[\"set\", \"af\""),
+        assert!(!prod.contains("m.command(&[\"set\", \"af\""),
                 "propriété af encore utilisée");
-        // Modale de saisie du nom = modale d'édition texte :
+        assert!(!prod.contains("m.command(&[\"vf\""),
+                "écriture vf revenue");
+        // Modale d'édition texte (Réglages, aller à) :
         // garde clics/Échap du 18 déc. : FocusScope ancêtre
         // capturant Échap/Tab,
         // visible retardé après fondu, enabled gaté, jamais
-        // opacity 0 seule ; Annuler/Échap préviennent Rust
-        // pour oublier l'enregistrement en attente.
+        // opacity 0 seule ; Annuler/Échap préviennent Rust.
         let ui = include_str!("../ui/app.slint");
         let debut = ui.find("text-edit-fs := FocusScope").expect("capture édition");
         let zone = &ui[debut..debut + 1200.min(ui.len() - debut)];

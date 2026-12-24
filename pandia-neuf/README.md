@@ -53,6 +53,10 @@ version technique reste pour les mises à jour.
 Aucun rognage personnalisé ni delogo : absents de Nami,
 leurs éditeurs inouvrables et leurs moteurs sans
 appelant ont été purgés le 24 déc. 2026.
+Aucun filtre vidéo/audio enregistré : absent de Nami,
+son moteur sans appelant a été purgé le 24 déc. 2026 ;
+l'ancien fichier de filtres, s'il existe, est ignoré,
+jamais effacé par le logiciel.
 
 ## Reste à prouver chez Redouane
 

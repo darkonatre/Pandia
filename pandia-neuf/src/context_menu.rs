@@ -469,6 +469,7 @@ fn row_item(
 ) -> MenuItem {
     MenuItem {
         id: action.id(),
+        stable_key: None,
         label: label.to_string(),
         shortcut: None,
         enabled,
@@ -686,12 +687,16 @@ pub fn playlist_row_menu_lang(
                     .rsplit(['/', '\\'])
                     .next()
                     .unwrap_or(path.as_str());
-                row_item(
+                let mut item = row_item(
                     RowAction::AssociatedSubtitle(n),
                     label,
                     true,
                     Some(subtitles.is_memorized(path)),
-                )
+                );
+                // Clé stable = chemin : la sélection du
+                // refresh suit le fichier, pas le rang.
+                item.stable_key = Some(path.clone());
+                item
             })
             .collect();
     }
@@ -1031,6 +1036,7 @@ pub fn keyboard_context_anchor(
 fn separator(index: usize) -> MenuItem {
     MenuItem {
         id: format!("contexte.sep.{index}"),
+        stable_key: None,
         label: String::new(),
         shortcut: None,
         enabled: false,
@@ -1559,9 +1565,11 @@ fn title_item(
     enabled: bool,
     checked: Option<bool>,
     shortcut: Option<&str>,
+    stable_key: Option<String>,
 ) -> MenuItem {
     MenuItem {
         id: action.id(),
+        stable_key,
         label,
         shortcut: shortcut.map(str::to_string),
         enabled,
@@ -1599,12 +1607,14 @@ pub fn title_path_menu_lang(
                     true,
                     Some(true),
                     Some(tr("Explorateur", "Explorer")),
+                    Some(entry.target.clone()),
                 ),
                 TitlePathKind::Stream => title_item(
                     TitlePathAction::Info,
                     entry.label.clone(),
                     false,
                     Some(true),
+                    None,
                     None,
                 ),
             },
@@ -1624,6 +1634,7 @@ pub fn title_path_menu_lang(
                         TitlePathKind::Local => tr("Dossier", "Folder"),
                         TitlePathKind::Stream => tr("Navigateur", "Browser"),
                     }),
+                    Some(entry.target.clone()),
                 )
             }
             TitlePathEntryKind::Ellipsis => title_item(
@@ -1632,12 +1643,14 @@ pub fn title_path_menu_lang(
                 false,
                 None,
                 None,
+                None,
             ),
         };
         items.push(item);
     }
     items.push(MenuItem {
         id: "contexte.titre.sep.1".into(),
+        stable_key: None,
         label: String::new(),
         shortcut: None,
         enabled: false,
@@ -1655,6 +1668,7 @@ pub fn title_path_menu_lang(
         true,
         None,
         None,
+        None,
     ));
     if target.kind == TitlePathKind::Stream {
         items.push(title_item(
@@ -1663,12 +1677,14 @@ pub fn title_path_menu_lang(
             target.browser_enabled,
             None,
             None,
+            None,
         ));
     }
     items.push(title_item(
         TitlePathAction::NewWindow,
         tr("Ouvrir dans une nouvelle fenêtre", "Open in New Window").into(),
         true,
+        None,
         None,
         None,
     ));

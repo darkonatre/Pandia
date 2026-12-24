@@ -16,8 +16,8 @@
 //! - droite ouvre le sous-menu de l'élément sélectionné
 //!   (premier élément actif sélectionné), gauche le referme
 //!   en gardant la sélection du parent ; au premier niveau,
-//!   gauche/droite sur une feuille changent de famille de
-//!   menu (Pandia, Fichier, Lecture…) ;
+//!   gauche/droite sur une feuille ne font rien quand
+//!   il n'y a qu'un menu (menu unique plat façon Nami) ;
 //! - Entrée ouvre un parent ou valide une feuille ;
 //! - Échap referme d'abord le sous-menu, puis le menu ;
 //! - survoler un parent ouvre sa cascade sans y sélectionner
@@ -460,7 +460,9 @@ impl MenuNav {
             })
             .map(|(index, _)| index)
             .collect();
-        if families.is_empty() {
+        if families.len() <= 1 {
+            // Menu unique plat : gauche/droite sur une
+            // feuille ne réinitialisent pas la sélection.
             return;
         }
         let Some(current) = families.iter().position(|&i| i == self.family) else {
@@ -1069,8 +1071,8 @@ mod tests {
     }
 
     #[test]
-    fn menus_reels_toutes_familles_navigables() {
-        // Contexte média complet : chaque famille s'ouvre, la
+    fn menu_reel_unique_navigable() {
+        // Contexte média complet : le menu unique s'ouvre, la
         // flèche bas ne tombe jamais sur un grisé/séparateur,
         // chaque parent actif ouvre une cascade non vide et
         // Échap revient au niveau parent.
@@ -1286,7 +1288,7 @@ mod tests {
             MenuNav::open_context(context_menus(), (640.0, 360.0)).expect("contextuel");
         assert!(nav.is_context());
         assert_eq!(nav.anchor(), Some((640.0, 360.0)));
-        assert_eq!(nav.family_label(), "Pandia");
+        assert_eq!(nav.family_label(), "Menu");
         assert_eq!(selected(&nav), None, "ouverture souris sans sélection");
         // Bas sélectionne la première action (pause), droite
         // et gauche sur une feuille ne changent pas de
@@ -1299,16 +1301,16 @@ mod tests {
         assert_eq!(nav.handle_key(MenuKey::Left), MenuOutcome::None);
         assert!(nav.is_context());
         assert_eq!(selected(&nav), Some(0));
-        // Cascade piste audio : droite l'ouvre, Échap la
+        // Cascade sous-titre : droite l'ouvre, Échap la
         // referme d'abord, Échap ensuite ferme le menu.
-        let audio = nav
+        let piste = nav
             .level(0)
             .unwrap()
             .items
             .iter()
-            .position(|item| item.id == "audio.piste")
-            .expect("piste audio");
-        nav.hover_visible(0, audio);
+            .position(|item| item.id == "sous_titres.piste")
+            .expect("piste sous-titres");
+        nav.hover_visible(0, piste);
         assert_eq!(nav.depth(), 2);
         assert_eq!(nav.handle_key(MenuKey::Escape), MenuOutcome::None);
         assert_eq!(nav.depth(), 1);
@@ -1328,16 +1330,20 @@ mod tests {
         assert!(nav.is_context());
         assert_eq!(nav.anchor(), Some((100.0, 200.0)));
         assert_eq!(selected(&nav), Some(0));
-        // Survol de la barre : bascule famille normale, ancre
-        // oubliée, cycle clavier sans jamais visiter le
-        // contextuel (Aide -> droite -> Pandia).
-        assert!(nav.switch_to_label("Aide", true));
+        // Survol du bouton « Menu » : bascule sur la même
+        // liste ancrée en haut, ancre du clic oubliée ;
+        // gauche/droite sur une feuille ne réinitialisent
+        // pas la sélection (un seul menu, pas de famille).
+        assert!(nav.switch_to_label("Menu", true));
         assert!(!nav.is_context());
         assert_eq!(nav.anchor(), None);
+        assert_eq!(selected(&nav), Some(0));
         nav.handle_key(MenuKey::Right);
-        assert_eq!(nav.family_label(), "Pandia");
+        assert_eq!(nav.family_label(), "Menu");
+        assert_eq!(selected(&nav), Some(0));
         nav.handle_key(MenuKey::Left);
-        assert_eq!(nav.family_label(), "Aide");
+        assert_eq!(nav.family_label(), "Menu");
+        assert_eq!(selected(&nav), Some(0));
     }
 
     #[test]

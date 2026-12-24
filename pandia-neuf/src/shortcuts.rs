@@ -257,7 +257,11 @@ fn is_reserved(binding: &Binding) -> bool {
     if binding.key == Key::Escape || binding.key == Key::F(1) {
         return true;
     }
-    // F10 ouvre la barre de menus, Maj+F10 le menu
+    // F11 plein écran façon Nami, sans modificateur.
+    if binding.key == Key::F(11) && !binding.ctrl && !binding.alt {
+        return true;
+    }
+    // F10 ouvre le menu unique, Maj+F10 le menu
     // contextuel, au clavier
     // dans main.rs, avant la résolution des raccourcis :
     // un raccourci personnalisé F10 serait accepté dans les
@@ -274,6 +278,13 @@ fn is_reserved(binding: &Binding) -> bool {
     // (Ctrl+G seul est libre : seul Maj+Ctrl+G est pris).
     match binding.key {
         Key::Char('g') => binding.shift,
+        // Alignés Nami : Maj+Ctrl+K/S/P/M réservés, les
+        // formes sans Maj restent libres (Ctrl+P, Ctrl+K)
+        // ou gardent leur sens (Ctrl+S capture, Ctrl+M
+        // réduire, déjà dans la liste ci-dessous).
+        Key::Char('k') | Key::Char('p') => binding.shift,
+        // Ctrl+U ouvrir une URL ; Maj+Ctrl+U reste libre.
+        Key::Char('u') => !binding.shift,
         // Ctrl+D favori du média en cours ; Ctrl+Maj+D
         // reste libre pour un raccourci personnalisé.
         Key::Char('d') => !binding.shift,
@@ -383,6 +394,10 @@ pub fn resolve(event: &KeyEvent, custom: &CustomShortcuts) -> Option<&'static st
     if key == Key::F(1) {
         return Some("help");
     }
+    // F11 plein écran façon Nami (F reste aussi valable).
+    if key == Key::F(11) && !event.ctrl && !event.alt && !event.shift {
+        return Some("fullscreen");
+    }
     if event.ctrl {
         if event.alt {
             // AltGr tape des caractères : rien, sauf [ et ]
@@ -395,14 +410,28 @@ pub fn resolve(event: &KeyEvent, custom: &CustomShortcuts) -> Option<&'static st
         }
         let reserved = match key {
             Key::Char('o') => Some(if event.shift { "open-new-window" } else { "open" }),
+            // Ctrl+U ouvrir une URL, façon Nami.
+            Key::Char('u') if !event.shift => Some("open-url"),
             Key::Char('q') => Some("quit"),
             Key::Char('w') => Some("close"),
-            Key::Char('m') => Some("minimize"),
+            // Maj+Ctrl+M mini-lecteur façon Nami ;
+            // Ctrl+M garde « réduire la fenêtre ».
+            Key::Char('m') => Some(if event.shift { "mini" } else { "minimize" }),
             Key::Char('i') => Some("inspector"),
             Key::Char('l') => Some("logs"),
             Key::Char('j') => Some("goto"),
             Key::Char('h') => Some("history"),
-            Key::Char('s') => Some("screenshot"),
+            // Maj+Ctrl+S réglages rapides façon Nami ;
+            // Ctrl+S garde la capture d'écran.
+            Key::Char('s') => Some(if event.shift {
+                "quick-settings"
+            } else {
+                "screenshot"
+            }),
+            // Maj+Ctrl+P playlist, Maj+Ctrl+K raccourcis,
+            // façon Nami.
+            Key::Char('p') if event.shift => Some("playlist-toggle"),
+            Key::Char('k') if event.shift => Some("shortcuts"),
             Key::Char('f') => Some(if event.shift { "video-filters" } else { "fullscreen" }),
             Key::Char('g') if event.shift => Some("audio-filters"),
             Key::Char(',') => Some("settings"),
@@ -593,6 +622,40 @@ mod tests {
     }
 
     #[test]
+    fn raccourcis_nami_alignes_sans_regression() {
+        let c = defaults();
+        let ctrl = |key: &'static str, shift: bool| {
+            let mut e = ev(key);
+            e.ctrl = true;
+            e.shift = shift;
+            resolve(&e, &c)
+        };
+        // Alignés Nami.
+        assert_eq!(ctrl("u", false), Some("open-url"));
+        assert_eq!(ctrl("s", true), Some("quick-settings"));
+        assert_eq!(ctrl("p", true), Some("playlist-toggle"));
+        assert_eq!(ctrl("m", true), Some("mini"));
+        assert_eq!(ctrl("k", true), Some("shortcuts"));
+        assert_eq!(ctrl(",", false), Some("settings"));
+        assert_eq!(ctrl("i", false), Some("inspector"));
+        assert_eq!(resolve(&ev("F11"), &c), Some("fullscreen"));
+        // Sans régression : formes sans Maj inchangées,
+        // espace et flèches de base intactes.
+        assert_eq!(ctrl("s", false), Some("screenshot"));
+        assert_eq!(ctrl("m", false), Some("minimize"));
+        assert_eq!(ctrl("o", false), Some("open"));
+        assert_eq!(resolve(&ev(" "), &c), Some("pause"));
+        assert_eq!(resolve(&ev("Right"), &c), Some("forward"));
+        assert_eq!(resolve(&ev("Left"), &c), Some("back"));
+        assert_eq!(resolve(&ev("Up"), &c), Some("vol-up"));
+        assert_eq!(resolve(&ev("Down"), &c), Some("vol-down"));
+        // Formes libres pour un raccourci personnalisé.
+        assert!(validate_spec("Ctrl+P").is_ok());
+        assert!(validate_spec("Ctrl+K").is_ok());
+        assert!(validate_spec("Maj+Ctrl+U").is_ok());
+    }
+
+    #[test]
     fn integres_historiques() {
         let c = defaults();
         for (key, action) in [
@@ -635,7 +698,7 @@ mod tests {
         assert!(validate_spec("Ctrl+G").is_ok());
         assert!(validate_spec("Maj+Ctrl+D").is_ok());
         assert!(validate_spec("Maj+Ctrl+G").is_err());
-        for reserved in ["Ctrl+O", "Ctrl+Q", "Ctrl+D", "Échap", "F1", "F10", "Maj+F10", "Maj+Ctrl+S"] {
+        for reserved in ["Ctrl+O", "Ctrl+Q", "Ctrl+D", "Ctrl+U", "Échap", "F1", "F10", "Maj+F10", "F11", "Maj+Ctrl+S", "Maj+Ctrl+P", "Maj+Ctrl+M", "Maj+Ctrl+K", "Ctrl+,", "Ctrl+I"] {
             assert!(validate_spec(reserved).is_err(), "{reserved}");
         }
         assert!(validate_spec("n'importe quoi").is_err());
@@ -707,8 +770,11 @@ mod tests {
             let relu = validate_spec_lang(&en, true).unwrap();
             assert_eq!(canonical_spec(&relu), defaut, "{defaut} via {en}");
         }
-        for saisie in ["Ctrl+Shift+K", "Shift+Ctrl+K", "ctrl + shift + k"] {
-            assert_eq!(canonical_spec(&validate_spec_lang(saisie, true).unwrap()), "Maj+Ctrl+K");
+        // Maj+Ctrl+K est réservé (raccourcis façon Nami) :
+        // l'aller-retour d'ordre des modificateurs se
+        // prouve sur une combinaison libre.
+        for saisie in ["Ctrl+Shift+N", "Shift+Ctrl+N", "ctrl + shift + n"] {
+            assert_eq!(canonical_spec(&validate_spec_lang(saisie, true).unwrap()), "Maj+Ctrl+N");
         }
         assert_eq!(display_spec("", true), "");
         assert!(validate_spec_lang("  ", true).is_err());

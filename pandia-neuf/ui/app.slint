@@ -5365,6 +5365,25 @@ export component App inherits Window {
                 horizontal-alignment: center; wrap: word-wrap;
             }
         }
+        // Clic droit à l'état vide : même liste plate que
+        // le bouton « Menu », ancrée au point du clic
+        // (entrées média grisées côté Rust). Sous le
+        // bandeau et la modale adresse ci-dessous, qui
+        // gardent leurs clics ; coupé dès qu'un média ou
+        // l'adresse sont là, jamais un clic gauche volé
+        // (pointer-event droit seulement).
+        TouchArea {
+            enabled: !root.has-media && !root.url-open;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down
+                    && event.button == PointerEventButton.right) {
+                    fs.focus();
+                    root.video-context-menu(
+                        (self.mouse-x + self.absolute-position.x) / 1px,
+                        (self.mouse-y + self.absolute-position.y) / 1px);
+                }
+            }
+        }
         // Bandeau mise à jour sans média, en surimpression
         // sous la barre de menus : même composant qu'en
         // lecture.

@@ -114,8 +114,11 @@ mod tests {
 // ---------------------------------------------------------------------
 // Registre des actions de menu : zéro action morte.
 //
-// Chaque id produit par `menus::build_menus` (hors séparateurs) est
-// classé ici, et nulle part ailleurs :
+// Chaque id produit par `menus::build_menus` (menu unique plat
+// façon Nami, hors séparateurs) est classé ici, et nulle part
+// ailleurs. S'y ajoutent les ids dispatchés hors menu
+// (`DISPATCH_HORS_MENU` : touches média, Ctrl+D), absents du
+// menu mais gardés ce module-ci :
 // - `Branchee`      : feuille statique, dispatch réel dans main.rs ;
 // - `Dynamique`     : feuille à paramètre (piste, chapitre, ratio…),
 //                     paramètre validé avant tout dispatch ;
@@ -142,77 +145,25 @@ pub enum MenuActionClass {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DynamicMenuKind {
     Recent,
-    Playlist,
-    Chapitre,
-    PisteVideo,
-    PisteAudio,
-    PeripheriqueAudio,
     PisteSousTitres,
     PisteSecondaire,
-    FormatImage,
-    Rognage,
-    Rotation,
-    FiltreVideoEnregistre,
-    FiltreAudioEnregistre,
-    FiltreVideoSupprimer,
-    FiltreAudioSupprimer,
 }
 
 impl DynamicMenuKind {
     pub const ALL: &'static [DynamicMenuKind] = &[
         DynamicMenuKind::Recent,
-        DynamicMenuKind::Playlist,
-        DynamicMenuKind::Chapitre,
-        DynamicMenuKind::PisteVideo,
-        DynamicMenuKind::PisteAudio,
-        DynamicMenuKind::PeripheriqueAudio,
         DynamicMenuKind::PisteSousTitres,
         DynamicMenuKind::PisteSecondaire,
-        DynamicMenuKind::FormatImage,
-        DynamicMenuKind::Rognage,
-        DynamicMenuKind::Rotation,
-        // Suppression avant application : son préfixe
-        // prolonge celui d'application
-        // (`…filtres_enregistres.supprimer.N`).
-        DynamicMenuKind::FiltreVideoSupprimer,
-        DynamicMenuKind::FiltreAudioSupprimer,
-        DynamicMenuKind::FiltreVideoEnregistre,
-        DynamicMenuKind::FiltreAudioEnregistre,
     ];
 
-    /// Préfixe d'id, point final compris (`audio.piste.` + `2`).
+    /// Préfixe d'id, point final compris
+    /// (`sous_titres.piste.` + `2`).
     pub fn prefix(self) -> &'static str {
         match self {
             DynamicMenuKind::Recent => "fichier.recent.",
-            DynamicMenuKind::Playlist => "lecture.playlist.",
-            DynamicMenuKind::Chapitre => "lecture.chapitres.",
-            DynamicMenuKind::PisteVideo => "video.piste.",
-            DynamicMenuKind::PisteAudio => "audio.piste.",
-            DynamicMenuKind::PeripheriqueAudio => "audio.peripherique.",
             DynamicMenuKind::PisteSousTitres => "sous_titres.piste.",
             DynamicMenuKind::PisteSecondaire => "sous_titres.secondaire.",
-            DynamicMenuKind::FormatImage => "video.format.",
-            DynamicMenuKind::Rognage => "video.rognage.",
-            DynamicMenuKind::Rotation => "video.rotation.",
-            DynamicMenuKind::FiltreVideoEnregistre => "video.filtres_enregistres.",
-            DynamicMenuKind::FiltreAudioEnregistre => "audio.filtres_enregistres.",
-            DynamicMenuKind::FiltreVideoSupprimer => {
-                "video.filtres_enregistres.supprimer."
-            }
-            DynamicMenuKind::FiltreAudioSupprimer => {
-                "audio.filtres_enregistres.supprimer."
-            }
         }
-    }
-
-    /// Familles à indice 1..=compteur (les autres sont à slug fermé).
-    pub fn is_indexed(self) -> bool {
-        !matches!(
-            self,
-            DynamicMenuKind::FormatImage
-                | DynamicMenuKind::Rognage
-                | DynamicMenuKind::Rotation
-        )
     }
 }
 
@@ -221,53 +172,24 @@ impl DynamicMenuKind {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MenuCounts {
     pub recents: usize,
-    pub playlist: usize,
-    pub chapitres: usize,
-    pub pistes_video: usize,
-    pub pistes_audio: usize,
-    pub peripheriques_audio: usize,
     pub pistes_sous_titres: usize,
-    pub filtres_video_enregistres: usize,
-    pub filtres_audio_enregistres: usize,
 }
 
 impl MenuCounts {
     pub fn from_context(ctx: &crate::menus::MenuContext) -> Self {
         Self {
             recents: ctx.recent_count,
-            playlist: ctx.playlist_count,
-            chapitres: ctx.chapter_count,
-            pistes_video: ctx.video_track_count,
-            pistes_audio: ctx.audio_track_count,
-            peripheriques_audio: ctx.audio_devices.len(),
             pistes_sous_titres: ctx.subtitle_track_count,
-            filtres_video_enregistres: ctx.saved_video_filters.len(),
-            filtres_audio_enregistres: ctx.saved_audio_filters.len(),
         }
     }
 
     fn bound(self, kind: DynamicMenuKind) -> usize {
         match kind {
             DynamicMenuKind::Recent => self.recents,
-            DynamicMenuKind::Playlist => self.playlist,
-            DynamicMenuKind::Chapitre => self.chapitres,
-            DynamicMenuKind::PisteVideo => self.pistes_video,
-            DynamicMenuKind::PisteAudio => self.pistes_audio,
-            DynamicMenuKind::PeripheriqueAudio => self.peripheriques_audio,
-            DynamicMenuKind::PisteSousTitres | DynamicMenuKind::PisteSecondaire => {
+            DynamicMenuKind::PisteSousTitres
+            | DynamicMenuKind::PisteSecondaire => {
                 self.pistes_sous_titres
             }
-            DynamicMenuKind::FiltreVideoEnregistre
-            | DynamicMenuKind::FiltreVideoSupprimer => {
-                self.filtres_video_enregistres
-            }
-            DynamicMenuKind::FiltreAudioEnregistre
-            | DynamicMenuKind::FiltreAudioSupprimer => {
-                self.filtres_audio_enregistres
-            }
-            DynamicMenuKind::FormatImage
-            | DynamicMenuKind::Rognage
-            | DynamicMenuKind::Rotation => usize::MAX,
         }
     }
 }
@@ -277,94 +199,32 @@ impl MenuCounts {
 pub enum DynamicParam {
     /// Indice base 1 tel qu'affiché dans le menu (1..=compteur).
     Index(usize),
-    /// Slug fermé validé (`16_9`, `defaut`, `90`…).
-    Slug(&'static str),
 }
 
-const RATIO_SLUGS: &[&str] = &[
-    "4_3", "5_4", "16_9", "16_10", "1_1", "3_2", "2_21_1", "2_35_1", "2_39_1",
-];
-const ROTATION_SLUGS: &[&str] = &["0", "90", "180", "270"];
-
-/// Slugs fermés admis pour une famille à slug (vide si indexée).
-fn slug_set(kind: DynamicMenuKind) -> &'static [&'static str] {
-    match kind {
-        DynamicMenuKind::FormatImage => &[
-            "defaut", "4_3", "5_4", "16_9", "16_10", "1_1", "3_2", "2_21_1",
-            "2_35_1", "2_39_1",
-        ],
-        DynamicMenuKind::Rognage => &[
-            "aucun", "4_3", "5_4", "16_9", "16_10", "1_1", "3_2", "2_21_1",
-            "2_35_1", "2_39_1",
-        ],
-        DynamicMenuKind::Rotation => ROTATION_SLUGS,
-        _ => &[],
-    }
-}
-
-/// Valeur mpv d'un slug ratio/rotation validé (`16_9` → `16:9`,
-/// format par défaut → `-1`, rognage aucun → `no`).
-pub fn dynamic_mpv_value(kind: DynamicMenuKind, slug: &str) -> Option<&'static str> {
-    let value = match (kind, slug) {
-        (DynamicMenuKind::FormatImage, "defaut") => "-1",
-        (DynamicMenuKind::Rognage, "aucun") => "no",
-        (_, "4_3") => "4:3",
-        (_, "5_4") => "5:4",
-        (_, "16_9") => "16:9",
-        (_, "16_10") => "16:10",
-        (_, "1_1") => "1:1",
-        (_, "3_2") => "3:2",
-        (_, "2_21_1") => "2.21:1",
-        (_, "2_35_1") => "2.35:1",
-        (_, "2_39_1") => "2.39:1",
-        (DynamicMenuKind::Rotation, "0") => "0",
-        (DynamicMenuKind::Rotation, "90") => "90",
-        (DynamicMenuKind::Rotation, "180") => "180",
-        (DynamicMenuKind::Rotation, "270") => "270",
-        _ => return None,
-    };
-    // Un slug ratio n'est valable que pour format/rognage.
-    if RATIO_SLUGS.contains(&slug)
-        && !matches!(kind, DynamicMenuKind::FormatImage | DynamicMenuKind::Rognage)
-    {
-        return None;
-    }
-    Some(value)
-}
-
-/// Reconnaît un id dynamique et valide la forme de son paramètre
-/// (sans les bornes : voir [`validate_dynamic`]). `None` si l'id
-/// n'est pas un id dynamique bien formé : non-numérique, zéro,
-/// zéro initial, flottant, slug inconnu… sont rejetés ici.
+/// Reconnaît un id dynamique et valide la forme de son
+/// paramètre (sans les bornes : voir
+/// [`validate_dynamic`]). `None` si l'id n'est pas un id
+/// dynamique bien formé : non-numérique, zéro, zéro
+/// initial, flottant… sont rejetés ici.
 pub fn parse_dynamic(id: &str) -> Option<(DynamicMenuKind, DynamicParam)> {
     for kind in DynamicMenuKind::ALL {
         let Some(param) = id.strip_prefix(kind.prefix()) else {
             continue;
         };
-        if kind.is_indexed() {
-            // Canonique strict : chiffres seuls, pas de zéro initial.
-            if param.is_empty()
-                || !param.bytes().all(|b| b.is_ascii_digit())
-                || (param.len() > 1 && param.starts_with('0'))
-            {
-                // Pas un indice : peut-être un id statique
-                // (`…filtres_enregistres.enregistrer`) ou un
-                // préfixe plus long (`…supprimer.N`) — on
-                // continue au lieu de conclure inconnu.
-                continue;
-            }
-            let Ok(index) = param.parse::<usize>() else {
-                continue;
-            };
-            if index == 0 {
-                continue;
-            }
-            return Some((*kind, DynamicParam::Index(index)));
+        // Canonique strict : chiffres seuls, pas de zéro initial.
+        if param.is_empty()
+            || !param.bytes().all(|b| b.is_ascii_digit())
+            || (param.len() > 1 && param.starts_with('0'))
+        {
+            continue;
         }
-        let Some(slug) = slug_set(*kind).iter().find(|s| **s == param) else {
+        let Ok(index) = param.parse::<usize>() else {
             continue;
         };
-        return Some((*kind, DynamicParam::Slug(slug)));
+        if index == 0 {
+            continue;
+        }
+        return Some((*kind, DynamicParam::Index(index)));
     }
     None
 }
@@ -377,220 +237,84 @@ pub fn validate_dynamic(
     counts: &MenuCounts,
 ) -> Result<(DynamicMenuKind, DynamicParam), &'static str> {
     let (kind, param) = parse_dynamic(id).ok_or("Entrée de menu inconnue")?;
-    if let DynamicParam::Index(index) = param {
-        if index > counts.bound(kind) {
-            return Err("Entrée hors de la liste actuelle");
-        }
+    let DynamicParam::Index(index) = param;
+    if index > counts.bound(kind) {
+        return Err("Entrée hors de la liste actuelle");
     }
     Ok((kind, param))
 }
 
-/// Feuilles statiques branchées : (id, raccourci affiché attendu).
-/// Le dispatch réel de chacune est dans main.rs (testé par lecture
-/// de sa source : aucun id d'ici sans bras de dispatch).
+/// Feuilles statiques branchées du menu unique plat :
+/// (id, raccourci affiché attendu). Le dispatch réel de
+/// chacune est dans main.rs (testé par lecture de sa
+/// source : aucun id d'ici sans bras de dispatch).
 pub const MENU_BRANCHEES: &[(&str, Option<&str>)] = &[
-    ("aide.aide", Some("F1")),
-    ("aide.diagnostic", None),
-    ("aide.points_forts", None),
-    ("audio.boucler_pistes", None),
-    ("audio.delai_moins_0_1", None),
-    ("audio.delai_moins_0_5", None),
-    ("audio.delai_plus_0_1", None),
-    ("audio.delai_plus_0_5", None),
-    ("audio.delai_reinitialiser", None),
-    ("audio.filtres", Some("Maj+Ctrl+G")),
-    ("audio.filtres_enregistres.enregistrer", None),
-    ("audio.muet", None),
-    ("audio.panneau", None),
-    ("audio.peripherique.defaut", None),
-    ("audio.piste_externe", None),
-    ("audio.volume_moins_1", None),
-    ("audio.volume_moins_5", None),
-    ("audio.volume_plus_1", None),
-    ("audio.volume_plus_5", None),
-    ("edition.coller", Some("Ctrl+V")),
-    ("fenetre.agrandir", None),
-    ("fenetre.inspecteur", Some("Ctrl+I")),
-    ("fenetre.journaux", Some("Ctrl+L")),
-    ("fenetre.mini", None),
-    ("fenetre.premier_plan", None),
-    ("fenetre.reduire", Some("Ctrl+M")),
-    ("fichier.afficher_explorateur", None),
-    ("fichier.fermer", Some("Ctrl+W")),
-    ("fichier.historique", Some("Maj+Ctrl+H")),
     ("fichier.ouvrir", Some("Ctrl+O")),
     ("fichier.ouvrir_nouvelle_fenetre", Some("Maj+Ctrl+O")),
-    ("fichier.ouvrir_url", None),
-    ("fichier.ouvrir_url_nouvelle_fenetre", None),
+    ("fichier.ouvrir_url", Some("Ctrl+U")),
     ("fichier.recent.vider", None),
-    ("fichier.sauvegarder_playlist", None),
-    ("fichier.supprimer", None),
-    ("lecture.afficher_heure", Some("O")),
-    ("lecture.aller_a", Some("Ctrl+J")),
-    ("lecture.arreter", None),
-    ("lecture.avancer_5s", None),
+    ("fenetre.inspecteur", Some("Ctrl+I")),
+    ("fenetre.mini", Some("Maj+Ctrl+M")),
     ("lecture.boucle_ab", None),
-    ("lecture.boucle_fichier", None),
-    ("lecture.boucle_playlist", None),
-    ("lecture.capture", Some("Maj+Ctrl+S")),
-    ("lecture.chapitre_precedent", Some("PageUp")),
-    ("lecture.chapitre_suivant", Some("PageDown")),
-    ("lecture.debut", None),
-    ("lecture.dossier_captures", None),
-    ("lecture.fichier_precedent", Some("Maj+Gauche")),
-    ("lecture.fichier_suivant", Some("Maj+Droite")),
-    ("lecture.favori", Some("Ctrl+D")),
+    ("lecture.capture", None),
     ("lecture.image_precedente", None),
     ("lecture.image_suivante", None),
-    ("lecture.panneau_chapitres", None),
-    ("lecture.panneau_historique", None),
-    ("lecture.panneau_playlist", None),
+    ("lecture.panneau_playlist", Some("Maj+Ctrl+P")),
     ("lecture.pause", Some("Espace")),
-    ("lecture.reculer_5s", None),
-    ("lecture.vitesse_0_5", None),
-    ("lecture.vitesse_reinitialiser", None),
-    ("lecture.vitesse_x0_9", None),
-    ("lecture.vitesse_x1_1", None),
-    ("lecture.vitesse_x2", None),
-    ("pandia.a_propos", None),
-    ("pandia.masquer", None),
-    ("pandia.mises_a_jour", None),
     ("pandia.preferences", Some("Ctrl+,")),
-    ("pandia.quitter", Some("Ctrl+Q")),
+    ("pandia.raccourcis", Some("Maj+Ctrl+K")),
+    ("panneau.reglages_rapides", Some("Maj+Ctrl+S")),
     ("sous_titres.ajouter_fichier", None),
-    ("sous_titres.boucler", None),
-    ("sous_titres.delai_moins_0_1", None),
-    ("sous_titres.delai_moins_0_5", None),
-    ("sous_titres.delai_plus_0_1", None),
-    ("sous_titres.delai_plus_0_5", None),
-    ("sous_titres.delai_reinitialiser", None),
-    ("sous_titres.encodage.auto", None),
-    ("sous_titres.encodage.utf8", None),
-    ("sous_titres.encodage.windows1252", None),
     ("sous_titres.masquer", None),
     ("sous_titres.masquer_secondaire", None),
-    ("sous_titres.panneau", None),
     ("sous_titres.piste.aucune", None),
-    ("sous_titres.police", None),
     ("sous_titres.secondaire.aucune", None),
-    ("sous_titres.taille_augmenter", None),
-    ("sous_titres.taille_diminuer", None),
-    ("sous_titres.taille_reinitialiser", None),
-    ("video.ajuster_ecran", None),
-    ("video.ajuster_fenetre_video", None),
-    ("video.boucler_pistes", None),
-    ("video.delogo", None),
-    ("video.desentrelacer", None),
-    ("video.filtres", Some("Maj+Ctrl+F")),
-    ("video.filtres_enregistres.enregistrer", None),
     ("video.flotter", None),
-    ("video.mode_musique", None),
-    ("video.panneau", None),
-    ("video.pip", None),
-    ("video.pivoter.horizontal", None),
-    ("video.pivoter.vertical", None),
-    ("video.plein_ecran", None),
-    ("video.rognage.personnalise", None),
-    ("video.taille_augmenter", None),
-    ("video.taille_diminuer", None),
-    ("video.taille_double", None),
-    ("video.taille_moitie", None),
-    ("video.taille_normale", None),
-    ("video.verrouiller_aspect", None),
+    ("video.plein_ecran", Some("F11")),
 ];
 
-const RAISON_ENTETE: &str =
-    "En-tête d'information : la valeur affichée se règle par les entrées suivantes";
+/// Ids dispatchés hors menu, conservés tels quels ce
+/// module-ci : touches média et SMTC (suivant,
+/// précédent, stop, avance/retour 5 s) et Ctrl+D favori
+/// passent par le même dispatch que le menu. Ils ne
+/// sont plus dans le menu (absents de Nami) ; leurs
+/// moteurs seront purgés ou gardés aux modules
+/// suivants, pas ici.
+pub const DISPATCH_HORS_MENU: &[(&str, Option<&str>)] = &[
+    ("fichier.fermer", Some("Ctrl+W")),
+    ("lecture.avancer_5s", None),
+    ("lecture.favori", Some("Ctrl+D")),
+    ("lecture.fichier_precedent", Some("Maj+Gauche")),
+    ("lecture.fichier_suivant", Some("Maj+Droite")),
+    ("lecture.reculer_5s", None),
+];
+
 const RAISON_VIDE: &str = "Liste vide pour le moment : rien à choisir";
-const RAISON_EDITION: &str =
-    "Édition de texte hors périmètre du lecteur : aucun champ à éditer ici";
-const RAISON_PLUGIN: &str = "Plugins hors périmètre par défaut du lecteur";
-const RAISON_MACOS: &str = "Fonction propre à macOS, sans équivalent Windows ici";
-const RAISON_EN_LIGNE: &str =
-    "Sous-titres en ligne hors périmètre par défaut : seulement sur demande explicite";
-const RAISON_FILTRES_ENREGISTRES: &str =
-    "Aucun filtre enregistré pour le moment : enregistre les filtres actuels d'abord";
 
 /// Feuilles grisées honnêtement, jamais activables :
 /// (id, raison, raccourci affiché attendu).
 pub const MENU_GRISEES: &[(&str, &str, Option<&str>)] = &[
-    ("aide.github", "Aucun dépôt public pour le moment", None),
-    ("aide.site", "Aucun site internet pour le moment", None),
-    ("audio.delai", RAISON_ENTETE, None),
-    ("audio.filtres_enregistres.aucun", RAISON_FILTRES_ENREGISTRES, None),
-    ("audio.peripherique.aucun", "Aucun périphérique de sortie détecté pour le moment", None),
-    ("audio.piste.aucun", RAISON_VIDE, None),
-    ("audio.volume", RAISON_ENTETE, None),
-    ("edition.annuler", RAISON_EDITION, Some("Ctrl+Z")),
-    ("edition.copier", RAISON_EDITION, Some("Ctrl+C")),
-    ("edition.couper", RAISON_EDITION, Some("Ctrl+X")),
-    ("edition.parole.arreter", RAISON_EDITION, None),
-    ("edition.parole.commencer", RAISON_EDITION, None),
-    ("edition.retablir", RAISON_EDITION, Some("Maj+Ctrl+Z")),
-    ("edition.supprimer", RAISON_EDITION, None),
-    ("edition.tout_selectionner", RAISON_EDITION, Some("Ctrl+A")),
-    ("edition.transformations.capitale", RAISON_EDITION, None),
-    ("edition.transformations.majuscules", RAISON_EDITION, None),
-    ("edition.transformations.minuscules", RAISON_EDITION, None),
     ("fichier.recent.aucun", RAISON_VIDE, None),
-    ("lecture.chapitres.aucun", RAISON_VIDE, None),
-    ("lecture.playlist.aucun", RAISON_VIDE, None),
-    ("lecture.vitesse", RAISON_ENTETE, None),
-    ("pandia.masquer_autres", RAISON_MACOS, None),
-    ("pandia.services.aucun", RAISON_MACOS, None),
-    ("pandia.tout_afficher", RAISON_MACOS, None),
-    ("plugin.gerer", RAISON_PLUGIN, None),
-    ("plugin.outil_developpeur.aucun", RAISON_PLUGIN, None),
-    ("plugin.panneau", RAISON_PLUGIN, None),
-    ("plugin.recharger", RAISON_PLUGIN, None),
-    ("sous_titres.chercher_en_ligne", RAISON_EN_LIGNE, None),
-    ("sous_titres.chercher_en_ligne_sur.aucune", RAISON_EN_LIGNE, None),
-    ("sous_titres.delai", RAISON_ENTETE, None),
-    ("sous_titres.sauvegarder_telecharge", RAISON_EN_LIGNE, None),
-    ("video.filtres_enregistres.aucun", RAISON_FILTRES_ENREGISTRES, None),
-    ("video.piste.aucun", RAISON_VIDE, None),
-    ("video.texte_temps_reel", RAISON_MACOS, None),
 ];
 
 /// Parents qui ouvrent un sous-menu (cascade, jamais dispatchés).
 pub const MENU_PARENTS_CASCADE: &[&str] = &[
-    "menu.pandia", "menu.fichier", "menu.edition", "menu.lecture",
-    "menu.video", "menu.audio", "menu.sous_titres", "menu.plugin",
-    "menu.fenetre", "menu.aide",
-    "audio.filtres_enregistres",
-    "audio.filtres_enregistres.supprimer",
-    "audio.peripherique",
-    "audio.piste",
     "fichier.recent",
-    "lecture.chapitres",
-    "lecture.playlist",
-    "sous_titres.encodage",
     "sous_titres.piste",
     "sous_titres.secondaire",
-    "video.filtres_enregistres",
-    "video.filtres_enregistres.supprimer",
-    "video.format",
-    "video.piste",
-    "video.pivoter",
-    "video.rognage",
-    "video.rotation",
 ];
 
 /// Parents grisés honnêtement : (id, raison). Leur sous-menu ne
 /// contient que des feuilles grisées.
-pub const MENU_PARENTS_GRISES: &[(&str, &str)] = &[
-    ("edition.parole", RAISON_EDITION),
-    ("edition.transformations", RAISON_EDITION),
-    ("pandia.services", RAISON_MACOS),
-    ("plugin.outil_developpeur", RAISON_PLUGIN),
-    ("sous_titres.chercher_en_ligne_sur", RAISON_EN_LIGNE),
-];
+pub const MENU_PARENTS_GRISES: &[(&str, &str)] = &[];
 
 /// Classe un id de menu. `None` = id inconnu du registre (ne doit
 /// jamais arriver pour un id produit par `build_menus` : prouvé par
 /// les tests d'inventaire). Les séparateurs ne sont pas classés.
 pub fn classify_menu_id(id: &str) -> Option<MenuActionClass> {
-    if MENU_BRANCHEES.iter().any(|(known, _)| *known == id) {
+    if MENU_BRANCHEES.iter().any(|(known, _)| *known == id)
+        || DISPATCH_HORS_MENU.iter().any(|(known, _)| *known == id)
+    {
         return Some(MenuActionClass::Branchee);
     }
     if let Some((_, raison, _)) = MENU_GRISEES.iter().find(|(known, _, _)| *known == id) {
@@ -609,7 +333,11 @@ pub fn classify_menu_id(id: &str) -> Option<MenuActionClass> {
 /// `None` = id inconnu ou dynamique/parent (sans raccourci) ;
 /// `Some(None)` = feuille statique sans raccourci affiché.
 pub fn menu_shortcut(id: &str) -> Option<Option<&'static str>> {
-    if let Some((_, shortcut)) = MENU_BRANCHEES.iter().find(|(known, _)| *known == id) {
+    if let Some((_, shortcut)) = MENU_BRANCHEES
+        .iter()
+        .chain(DISPATCH_HORS_MENU)
+        .find(|(known, _)| *known == id)
+    {
         return Some(*shortcut);
     }
     if let Some((_, _, shortcut)) = MENU_GRISEES.iter().find(|(known, _, _)| *known == id) {
@@ -927,7 +655,7 @@ mod menu_registry_tests {
         let mut activable: HashMap<String, bool> = HashMap::new();
         let mut vus: HashSet<String> = HashSet::new();
         for (nom, ctx) in contextes() {
-            let menus = crate::menus::grouped_menus(build_menus(&ctx));
+            let menus = build_menus(&ctx);
             // Ids uniques hors séparateurs (menus de tête inclus).
             let mut ids: Vec<&str> = menus.iter().map(|m| m.id.as_str()).collect();
             let items = tous_items(&menus);
@@ -1023,6 +751,7 @@ mod menu_registry_tests {
     fn registre_sans_doublon_entre_tables() {
         let mut ids: Vec<&str> = Vec::new();
         ids.extend(MENU_BRANCHEES.iter().map(|(id, _)| *id));
+        ids.extend(DISPATCH_HORS_MENU.iter().map(|(id, _)| *id));
         ids.extend(MENU_GRISEES.iter().map(|(id, _, _)| *id));
         ids.extend(MENU_PARENTS_CASCADE.iter().copied());
         ids.extend(MENU_PARENTS_GRISES.iter().map(|(id, _)| *id));
@@ -1038,76 +767,52 @@ mod menu_registry_tests {
     fn parametres_dynamiques_valides_et_bornes() {
         let counts = MenuCounts {
             recents: 3,
-            playlist: 3,
-            chapitres: 4,
-            pistes_video: 2,
-            pistes_audio: 2,
-            peripheriques_audio: 2,
             pistes_sous_titres: 2,
-            filtres_video_enregistres: 2,
-            filtres_audio_enregistres: 1,
         };
         // Bornes incluses acceptées.
         for id in [
             "fichier.recent.1",
             "fichier.recent.3",
-            "lecture.playlist.3",
-            "lecture.chapitres.4",
-            "video.piste.2",
-            "audio.piste.1",
-            "audio.peripherique.2",
             "sous_titres.piste.2",
             "sous_titres.secondaire.2",
-            "video.format.defaut",
-            "video.format.2_39_1",
-            "video.rognage.aucun",
-            "video.rognage.16_9",
-            "video.rotation.270",
-            "video.filtres_enregistres.2",
-            "audio.filtres_enregistres.1",
-            "video.filtres_enregistres.supprimer.2",
-            "audio.filtres_enregistres.supprimer.1",
         ] {
             assert!(validate_dynamic(id, &counts).is_ok(), "devrait valider : {id}");
         }
-        // Hors bornes rejetés.
+        // Hors bornes rejetés, mais classés dynamiques :
+        // jamais dispatchés sans validation.
         for id in [
             "fichier.recent.4",
-            "lecture.playlist.99",
-            "lecture.chapitres.5",
-            "video.piste.3",
-            "audio.piste.3",
-            "audio.peripherique.3",
             "sous_titres.piste.3",
             "sous_titres.secondaire.3",
-            "video.filtres_enregistres.3",
-            "audio.filtres_enregistres.2",
-            "video.filtres_enregistres.supprimer.3",
-            "audio.filtres_enregistres.supprimer.2",
         ] {
             assert!(validate_dynamic(id, &counts).is_err(), "hors bornes accepté : {id}");
-            // Classé dynamique, mais jamais dispatché sans validation.
             assert!(matches!(
                 classify_menu_id(id),
                 Some(MenuActionClass::Dynamique(_))
             ));
         }
-        // Formes invalides rejetées dès le classement.
+        // Formes invalides et familles supprimées du menu
+        // (playlist, chapitres, pistes vidéo/audio,
+        // périphérique, format, rognage, rotation, filtres
+        // enregistrés) rejetées dès le classement.
         for id in [
-            "audio.piste.0",
-            "audio.piste.01",
-            "audio.piste.-1",
-            "audio.piste.+1",
-            "audio.piste.1.5",
-            "audio.piste.abc",
-            "audio.peripherique.0",
-            "audio.peripherique.01",
-            "audio.piste.",
-            "audio.piste. 1",
-            "video.format.21_9",
-            "video.rognage.personnalise2",
-            "video.rotation.45",
-            "video.rotation.-90",
+            "sous_titres.piste.0",
+            "sous_titres.piste.01",
+            "sous_titres.piste.-1",
+            "sous_titres.piste.+1",
+            "sous_titres.piste.1.5",
+            "sous_titres.piste.abc",
+            "sous_titres.piste.",
+            "sous_titres.piste. 1",
+            "lecture.playlist.1",
+            "lecture.chapitres.1",
+            "video.piste.1",
+            "audio.piste.1",
+            "audio.peripherique.1",
+            "video.format.16_9",
+            "video.rognage.16_9",
+            "video.rotation.90",
+            "video.filtres_enregistres.1",
             "inconnu.1",
             "",
         ] {
@@ -1116,56 +821,20 @@ mod menu_registry_tests {
         }
         // Les placeholders et choix statiques ne sont pas dynamiques.
         for id in [
-            "audio.piste.aucun",
-            "audio.peripherique.aucun",
-            "audio.peripherique.defaut",
+            "fichier.recent.aucun",
+            "fichier.recent.vider",
             "sous_titres.piste.aucune",
             "sous_titres.secondaire.aucune",
-            "video.rognage.personnalise",
-            "video.filtres_enregistres.aucun",
-            "video.filtres_enregistres.enregistrer",
-            "audio.filtres_enregistres.aucun",
-            "audio.filtres_enregistres.enregistrer",
-            "video.filtres_enregistres.supprimer",
-            "audio.filtres_enregistres.supprimer",
         ] {
             assert_eq!(parse_dynamic(id), None, "{id}");
         }
-        // Le préfixe long de suppression gagne sur celui
-        // d'application, jamais l'inverse.
         assert_eq!(
-            parse_dynamic("video.filtres_enregistres.supprimer.1"),
+            parse_dynamic("sous_titres.secondaire.1"),
             Some((
-                DynamicMenuKind::FiltreVideoSupprimer,
+                DynamicMenuKind::PisteSecondaire,
                 DynamicParam::Index(1)
             ))
         );
-        assert_eq!(
-            parse_dynamic("audio.filtres_enregistres.1"),
-            Some((
-                DynamicMenuKind::FiltreAudioEnregistre,
-                DynamicParam::Index(1)
-            ))
-        );
-        // Valeurs mpv des slugs.
-        assert_eq!(
-            dynamic_mpv_value(DynamicMenuKind::FormatImage, "16_9"),
-            Some("16:9")
-        );
-        assert_eq!(
-            dynamic_mpv_value(DynamicMenuKind::FormatImage, "defaut"),
-            Some("-1")
-        );
-        assert_eq!(
-            dynamic_mpv_value(DynamicMenuKind::Rognage, "aucun"),
-            Some("no")
-        );
-        assert_eq!(
-            dynamic_mpv_value(DynamicMenuKind::Rotation, "90"),
-            Some("90")
-        );
-        assert_eq!(dynamic_mpv_value(DynamicMenuKind::Rotation, "16_9"), None);
-        assert_eq!(dynamic_mpv_value(DynamicMenuKind::PisteAudio, "16_9"), None);
     }
 
     #[test]
@@ -1178,7 +847,7 @@ mod menu_registry_tests {
             !main.contains("pas encore branché"),
             "fallback mort encore présent dans main.rs"
         );
-        for (id, _) in MENU_BRANCHEES {
+        for (id, _) in MENU_BRANCHEES.iter().chain(DISPATCH_HORS_MENU) {
             assert!(
                 main.contains(&format!("\"{id}\"")),
                 "aucun dispatch dans main.rs pour {id}"

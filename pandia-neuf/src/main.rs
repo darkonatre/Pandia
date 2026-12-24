@@ -6746,6 +6746,7 @@ use pandia_neuf::saved_filters::{
 /// envoi (donnée non fiable), précédente relue pour le
 /// retour arrière vérifié, notices honnêtes dans tous les
 /// cas — jamais de faux succès sans média ni libmpv.
+#[allow(dead_code)] // moteur gardé, purge aux modules suivants
 fn apply_saved_filter(
     app: &App,
     player: &Rc<RefCell<Option<Mpv>>>,
@@ -6857,6 +6858,7 @@ fn apply_saved_filter(
 /// (revérifié exact, comme l'application), persiste en
 /// atomique, et ne touche pas la chaîne en cours. Échec de
 /// sauvegarde = magasin restauré, notice claire.
+#[allow(dead_code)] // moteur gardé, purge aux modules suivants
 fn delete_saved_filter(
     app: &App,
     store: &Rc<RefCell<SavedFilters>>,
@@ -9872,7 +9874,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ctx.audio_device_selection = selection;
                         let mut menus = pandia_neuf::menus::build_menus(&ctx);
                         let context_menu = pandia_neuf::context_menu::context_menu_from_menus(&menus);
-                        menus = pandia_neuf::menus::grouped_menus(menus);
                         // Le menu contextuel ouvert se
                         // rafraîchit comme une famille : même
                         // instantané, ancre et sélection
@@ -17379,15 +17380,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
-        // Clic droit sur la vidéo : menu contextuel façon
-        // IINA, ancré au point du clic. Garde pure
-        // (context_menu::should_open_context) : média en
-        // cours et aucune modale ouverte, sinon rien ne se
-        // passe — jamais une pause, jamais un empilement sur
+        // Clic droit sur la vidéo ou l'état vide : même
+        // liste plate que le bouton « Menu », ancrée au
+        // point du clic. Garde pure
+        // (context_menu::should_open_context) : aucune
+        // modale ouverte, sinon rien ne se passe — jamais
+        // une pause, jamais un empilement sur
         // rognage/delogo/corbeille/édition/adresse.
-        // L'ouverture réutilise le
-        // gestionnaire de familles (même contexte libmpv,
-        // même dispatch) via la sentinelle.
+        // L'ouverture réutilise le gestionnaire de menu
+        // (même contexte libmpv, même dispatch) via la
+        // sentinelle.
         let weak = app.as_weak();
         let context_anchor = context_anchor.clone();
         app.on_video_context_menu(move |x, y| {
@@ -17398,7 +17400,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 || app.get_text_edit_open()
                 || app.get_url_open();
             if !pandia_neuf::context_menu::should_open_context(
-                app.get_has_media(), modal_open)
+                modal_open)
             {
                 return;
             }
@@ -17596,16 +17598,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let title_target_menu = title_target.clone();
         app.on_menu_family(move |fam| {
             let Some(app) = weak.upgrade() else { return };
-            // Menu déjà ouvert : recliquer la famille ouverte
-            // ferme ; survoler/cliquer une autre famille
-            // bascule sur le même instantané de menus (coches
-            // cohérentes, pas de reconstruction libmpv). Deux
-            // exceptions : la sentinelle du clic droit
-            // reconstruit toujours un menu contextuel frais au
-            // nouveau point (déplacement du menu), et depuis
-            // le menu contextuel, survoler une famille bascule
-            // dessus sans jamais fermer (son titre « Pandia »
-            // n'est pas la famille Pandia).
+            // Menu unique déjà ouvert : recliquer le bouton
+            // « Menu » ferme. Exceptions : la sentinelle du
+            // clic droit reconstruit toujours la même liste
+            // fraîche au nouveau point (déplacement du
+            // menu), et depuis le clic droit, survoler le
+            // bouton « Menu » bascule sur la même liste
+            // ancrée en haut sans jamais fermer.
             let open_context =
                 fam.as_str() == pandia_neuf::context_menu::OPEN_CONTEXT_SENTINEL;
             let open_row_context = fam.as_str()
@@ -17909,11 +17908,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             // Bornes des ids dynamiques au moment du dispatch.
             *menu_context.borrow_mut() = ctx.clone();
+            // Menu unique plat façon Nami : le bouton
+            // « Menu » et le clic droit affichent la même
+            // liste, seul l'identifiant interne et l'ancre
+            // distinguent le clic droit.
             let mut menus = pandia_neuf::menus::build_menus(&ctx);
             let context_menu = if open_context {
                 Some(pandia_neuf::context_menu::context_menu_from_menus(&menus))
             } else { None };
-            menus = pandia_neuf::menus::grouped_menus(menus);
             if open_row_context {
                 // Menu de ligne composé depuis la cible
                 // capturée au clic droit, revérifiée ici
@@ -18255,7 +18257,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Rc::new(move |id: String| {
             let Some(app) = weak.upgrade() else { return };
             use pandia_neuf::actions::{
-                classify_menu_id, dynamic_mpv_value, validate_dynamic, DynamicMenuKind,
+                classify_menu_id, validate_dynamic, DynamicMenuKind,
                 DynamicParam, MenuActionClass, MenuCounts,
             };
             let cmd = |args: &[&str]| -> i32 {
@@ -18289,84 +18291,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         video_notice("Entrée hors de la liste actuelle", "Entry outside the current list", app.get_lang_en()).into()),
                                 }
                             }
-                            (DynamicMenuKind::Playlist, DynamicParam::Index(n)) => {
-                                // Entrée absente grisée dans le
-                                // sous-menu, revérifiée au clic
-                                // (instantané périmé possible) :
-                                // notice, courant inchangé.
-                                let clicked = {
-                                    let mut pl = playlist.borrow_mut();
-                                    let item = pl.items()
-                                        .get(n - 1).cloned();
-                                    if let Some(it) = &item {
-                                        let missing =
-                                            pandia_neuf::launch::is_unplayable_local(
-                                                &it.path.to_string_lossy(),
-                                                |p| std::path::Path::new(p)
-                                                    .is_file());
-                                        pl.set_missing(n - 1, missing);
-                                    }
-                                    item.map(|it| {
-                                        let missing = pl.items()
-                                            .get(n - 1)
-                                            .is_some_and(|i| i.missing);
-                                        (it, missing)
-                                    })
-                                };
-                                match clicked {
-                                    Some((it, true)) => {
-                                        app.set_notice(
-                                            pandia_neuf::playlist_ops::unplayable_click_notice(
-                                                &it.path.to_string_lossy(),
-                                                &it.title,
-                                                it.path.is_file()).into());
-                                    }
-                                    Some(_) => {
-                                        playlist.borrow_mut()
-                                            .set_current(n - 1);
-                                        let rc = cmd(&[
-                                            "playlist-play-index",
-                                            &format!("{}", n - 1)]);
-                                        if rc < 0 {
-                                            app.set_notice(video_notice("Lecture de cet élément impossible", "Cannot play this item", app.get_lang_en()).into());
-                                        } else if let Some(m) =
-                                            player.borrow().as_ref()
-                                        {
-                                            m.set_flag("pause", false);
-                                        }
-                                    }
-                                    None => app.set_notice(
-                                        video_notice("Entrée hors de la liste actuelle", "Entry outside the current list", app.get_lang_en())
-                                            .into()),
-                                }
-                            }
-                            (DynamicMenuKind::Chapitre, DynamicParam::Index(n)) => {
-                                cmd(&["set", "chapter", &format!("{}", n - 1)]);
-                            }
-                            (DynamicMenuKind::PisteVideo, DynamicParam::Index(n)) => {
-                                cmd(&["set", "vid", &format!("{n}")]);
-                            }
-                            (DynamicMenuKind::PisteAudio, DynamicParam::Index(n)) => {
-                                select_track_menu(&player, &track_store, &current_path,
-                                    TrackKind::Audio, n);
-                            }
-                            (DynamicMenuKind::PeripheriqueAudio, DynamicParam::Index(n)) => {
-                                let device = menu_context.borrow()
-                                    .audio_devices.get(n - 1).cloned();
-                                match device {
-                                    Some(device) => {
-                                        let label = pandia_neuf::menus::clean_menu_label(
-                                            device.label())
-                                            .unwrap_or_else(|| video_notice("Périphérique audio", "Audio device", app.get_lang_en()).into());
-                                        apply_audio_device(&app, &player, &prefs,
-                                            &device.name, &label);
-                                        // Réglages synchronisés si ouverts.
-                                        refresh();
-                                    }
-                                    None => app.set_notice(
-                                        video_notice("Entrée hors de la liste actuelle", "Entry outside the current list", app.get_lang_en()).into()),
-                                }
-                            }
                             (DynamicMenuKind::PisteSousTitres, DynamicParam::Index(n)) => {
                                 select_track_menu(&player, &track_store, &current_path,
                                     TrackKind::Subtitle, n);
@@ -18375,75 +18299,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 select_track_menu(&player, &track_store, &current_path,
                                     TrackKind::SecondarySubtitle, n);
                             }
-                            (DynamicMenuKind::FormatImage, DynamicParam::Slug(slug)) => {
-                                if let Some(v) = dynamic_mpv_value(kind, slug) {
-                                    cmd(&["set", "video-aspect-override", v]);
-                                }
-                            }
-                            (DynamicMenuKind::Rognage, DynamicParam::Slug(slug)) => {
-                                if let Some(v) = dynamic_mpv_value(kind, slug) {
-                                    cmd(&["set", "video-crop", v]);
-                                }
-                            }
-                            (DynamicMenuKind::Rotation, DynamicParam::Slug(slug)) => {
-                                if let Some(v) = dynamic_mpv_value(kind, slug) {
-                                    cmd(&["set", "video-rotate", v]);
-                                }
-                            }
-                            // Filtres enregistrés : l'entrée du
-                            // contexte de menu est revérifiée
-                            // exacte dans le magasin avant tout
-                            // effet (apply/delete_saved_filter).
-                            (DynamicMenuKind::FiltreVideoEnregistre, DynamicParam::Index(n))
-                            | (DynamicMenuKind::FiltreAudioEnregistre, DynamicParam::Index(n)) => {
-                                let filter_kind = if kind
-                                    == DynamicMenuKind::FiltreVideoEnregistre {
-                                    FilterKind::Video
-                                } else {
-                                    FilterKind::Audio
-                                };
-                                let snapshot = {
-                                    let ctx = menu_context.borrow();
-                                    let list = match filter_kind {
-                                        FilterKind::Video => &ctx.saved_video_filters,
-                                        FilterKind::Audio => &ctx.saved_audio_filters,
-                                    };
-                                    list.get(n - 1).cloned()
-                                };
-                                match snapshot {
-                                    Some(snapshot) => apply_saved_filter(
-                                        &app, &player, &saved_filters_store,
-                                        filter_kind, &snapshot,
-                                        state.borrow().has_media),
-                                    None => app.set_notice(
-                                        video_notice("Entrée hors de la liste actuelle", "Entry outside the current list", app.get_lang_en()).into()),
-                                }
-                            }
-                            (DynamicMenuKind::FiltreVideoSupprimer, DynamicParam::Index(n))
-                            | (DynamicMenuKind::FiltreAudioSupprimer, DynamicParam::Index(n)) => {
-                                let filter_kind = if kind
-                                    == DynamicMenuKind::FiltreVideoSupprimer {
-                                    FilterKind::Video
-                                } else {
-                                    FilterKind::Audio
-                                };
-                                let snapshot = {
-                                    let ctx = menu_context.borrow();
-                                    let list = match filter_kind {
-                                        FilterKind::Video => &ctx.saved_video_filters,
-                                        FilterKind::Audio => &ctx.saved_audio_filters,
-                                    };
-                                    list.get(n - 1).cloned()
-                                };
-                                match snapshot {
-                                    Some(snapshot) => delete_saved_filter(
-                                        &app, &saved_filters_store,
-                                        filter_kind, &snapshot),
-                                    None => app.set_notice(
-                                        video_notice("Entrée hors de la liste actuelle", "Entry outside the current list", app.get_lang_en()).into()),
-                                }
-                            }
-                            _ => app.set_notice(video_notice("Entrée de menu invalide", "Invalid menu entry", app.get_lang_en()).into()),
                         },
                     }
                 }
@@ -18477,6 +18332,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "pandia.preferences" => {
                         open_settings_window(0);
+                    }
+                    // Raccourcis clavier façon Nami : page
+                    // Raccourcis des Réglages (index 6,
+                    // panels.rs), même fenêtre séparée.
+                    "pandia.raccourcis" => {
+                        open_settings_window(6);
+                    }
+                    // Réglages rapides façon Nami : même
+                    // bascule que l'outil OSC « quick ».
+                    "panneau.reglages_rapides" => {
+                        app.invoke_tool_clicked("quick".into());
                     }
                     "pandia.masquer" => app.window().set_minimized(true),
                     "pandia.quitter" => { request_quit("menu quitter"); }
@@ -18744,7 +18610,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         refresh();
                     }
                     "lecture.panneau_playlist" => {
-                        open_panel(&app, 1, 0); refresh();
+                        // Playlist façon Nami : bascule,
+                        // même geste que l'outil OSC
+                        // (synchronisation musique comprise).
+                        app.invoke_tool_clicked("playlist".into());
                     }
                     "lecture.panneau_chapitres" => {
                         open_panel(&app, 1, 1); refresh();
@@ -19202,8 +19071,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "fenetre.premier_plan" => focus_window(&app),
                     // Aide
                     "aide.aide" => app.set_notice(video_notice(
-                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · playlist : Ctrl+clic sélection, Alt+Haut/Bas déplacer la sélection · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · Ctrl+D favori · F10 menus (musique, plein écran et lecture maximisée : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
-                        "Space play/pause · F full screen · Shift+Right/Left next/previous episode · playlist: Ctrl+click select, Alt+Up/Down move selection · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · Ctrl+D favorite · F10 menus (music, full screen and maximized playback: top edge of the window) · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
+                        "Espace lecture/pause · F plein écran · Maj+Droite/Gauche épisode suivant/précédent · playlist : Ctrl+clic sélection, Alt+Haut/Bas déplacer la sélection · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · Ctrl+D favori · F10 menu unique, clic droit même menu · Ctrl+U URL · Maj+Ctrl+S réglages rapides · Maj+Ctrl+P playlist · Maj+Ctrl+M mini · Maj+Ctrl+K raccourcis · F11 plein écran · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
+                        "Space play/pause · F full screen · Shift+Right/Left next/previous episode · playlist: Ctrl+click select, Alt+Up/Down move selection · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · Ctrl+D favorite · F10 single menu, right-click same menu · Ctrl+U URL · Shift+Ctrl+S quick settings · Shift+Ctrl+P playlist · Shift+Ctrl+M mini · Shift+Ctrl+K shortcuts · F11 full screen · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
                         app.get_lang_en()).into()),
                     "aide.diagnostic" => {
                         // Diagnostic support complet, sans chemin
@@ -21070,6 +20939,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_row_map_key = history_row_map.clone();
         let history_sidebar_selection_key =
             history_sidebar_selection.clone();
+        let url_new_window = url_new_window.clone();
         app.on_key_event(move |key, ctrl, shift, alt, meta, repeat| {
             let Some(app) = weak_key.upgrade() else { return false };
             if meta {
@@ -21178,7 +21048,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // mêmes gardes, identité revérifiée et aucune
                 // pause. Sans cible, la touche est consommée
                 // sans rien inventer ; F10 seul garde la
-                // barre de menus ci-dessous.
+                // menu unique ci-dessous.
                 let modal_open = app.get_crop_open()
                     || app.get_delogo_open()
                     || app.get_delete_open()
@@ -21256,7 +21126,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 return true;
             } else if key.as_str() == "F10" && !ctrl && !alt {
-                // F10 ouvre la barre de menus au clavier
+                // F10 ouvre le menu unique au clavier
                 // (convention Windows), premier élément actif
                 // sélectionné ; flèches ensuite.
                 app.invoke_menu_family("Menu".into());
@@ -21442,11 +21312,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
         app.on_key_action(move |name| {
             let Some(app) = weak.upgrade() else { return };
-            if !app.get_has_media() && !matches!(name.as_str(), "fullscreen"|"open"|"open-new-window"|"paste"|"settings"|"history"|"playlist"|"escape"|"quit"|"close"|"help"|"logs"|"minimize"|"video-filters"|"audio-filters"|"inspector"|"favorite-current") {
+            if !app.get_has_media() && !matches!(name.as_str(), "fullscreen"|"open"|"open-new-window"|"open-url"|"paste"|"settings"|"shortcuts"|"history"|"playlist"|"playlist-toggle"|"quick-settings"|"escape"|"quit"|"close"|"help"|"logs"|"minimize"|"video-filters"|"audio-filters"|"inspector"|"favorite-current") {
                 return;
             }
             match name.as_str() {
                 "open" => app.invoke_open_file(),
+                // Ctrl+U façon Nami : même dialogue que
+                // l'entrée du menu unique.
+                "open-url" => {
+                    url_new_window.set(false); app.set_url_open(true);
+                }
                 // Coller façon IINA, état vide compris.
                 "paste" => paste_clipboard(),
                 // Raccourcis affichés dans les menus (Ctrl+…).
@@ -21477,8 +21352,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "inspector" => toggle_inspector_window(),
                 "logs" => open_log_window(),
                 "help" => app.set_notice(video_notice(
-                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · Ctrl+D favori · F10 menus (musique, plein écran et lecture maximisée : bord haut de la fenêtre) · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
-                    "Space play/pause · F full screen · O current time · Shift+Right/Left next/previous episode · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · Ctrl+D favorite · F10 menus (music, full screen and maximized playback: top edge of the window) · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
+                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · Ctrl+D favori · F10 menu unique, clic droit même menu · Ctrl+U URL · Maj+Ctrl+S réglages rapides · Maj+Ctrl+P playlist · Maj+Ctrl+M mini · Maj+Ctrl+K raccourcis · F11 plein écran · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
+                    "Space play/pause · F full screen · O current time · Shift+Right/Left next/previous episode · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · Ctrl+D favorite · F10 single menu, right-click same menu · Ctrl+U URL · Shift+Ctrl+S quick settings · Shift+Ctrl+P playlist · Shift+Ctrl+M mini · Shift+Ctrl+K shortcuts · F11 full screen · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
                     app.get_lang_en()).into()),
                 "show-time" => show_time_notice(&app, &state),
                 // Ctrl+D : même dispatch que le menu
@@ -21547,6 +21422,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "mini" => app.invoke_tool_clicked("pip".into()),
                 "history" => open_history_window(),
                 "settings" => open_settings_window(0),
+                // Maj+Ctrl+K/S/P façon Nami : page
+                // Raccourcis, bascules réglages rapides
+                // et playlist (mêmes outils que l'OSC).
+                "shortcuts" => open_settings_window(6),
+                "quick-settings" => app.invoke_tool_clicked("quick".into()),
+                "playlist-toggle" => app.invoke_tool_clicked("playlist".into()),
                 "playlist" => { open_panel(&app, 1, 0); refresh(); }
                 "screenshot" => {
                     if player.borrow().is_none() {
@@ -23479,17 +23360,25 @@ mod tests {
     }
 
     #[test]
-    fn filtres_enregistres_branches_et_modale_nom_inerte() {
-        // Filtres enregistrés : dispatch réel des quatre
-        // familles dynamiques et des deux « Enregistrer »,
+    fn filtres_enregistres_moteur_garde_et_modale_nom_inerte() {
+        // Filtres enregistrés absents du menu unique
+        // (Nami) : plus aucune famille dynamique de
+        // filtres dans le dispatch, moteur et magasin
+        // gardés pour la purge des modules suivants,
         // écriture af par commande comme vf, magasin relu
-        // au lancement, chaîne capturée au clic.
+        // au lancement.
         let main = include_str!("main.rs");
+        for absent in [
+            "DynamicMenuKind::Filtre",
+            "DynamicMenuKind::Playlist",
+            "DynamicMenuKind::Chapitre",
+            "DynamicMenuKind::FormatImage",
+        ] {
+            // Hors ce test lui-même : une seule occurrence
+            // (la présente liste) par motif.
+            assert_eq!(main.matches(absent).count(), 1, "famille dynamique orpheline : {absent}");
+        }
         for requis in [
-            "DynamicMenuKind::FiltreVideoEnregistre",
-            "DynamicMenuKind::FiltreAudioEnregistre",
-            "DynamicMenuKind::FiltreVideoSupprimer",
-            "DynamicMenuKind::FiltreAudioSupprimer",
             "\"video.filtres_enregistres.enregistrer\"",
             "\"audio.filtres_enregistres.enregistrer\"",
             "SavedFilters::load_from_report(&SavedFilters::file())",

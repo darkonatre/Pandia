@@ -1,33 +1,37 @@
-//! Menu contextuel du clic droit sur la vidéo, façon IINA :
-//! modèle pur et testable.
+//! Menu du clic droit sur la vidéo : même liste plate
+//! unique que le bouton « Menu », façon Nami (règle
+//! n°1, valeurs et liste d'entrées seules, aucun code
+//! ni asset GPL copié).
 //!
-//! Aucune action nouvelle : le menu ne fait que reprendre, par
-//! `id`, des éléments déjà construits par
-//! [`crate::menus::build_menus`] (libellés, coches, grisés et
-//! sous-menus dynamiques réels), donc déjà classés dans le
-//! registre `actions::classify_menu_id` et déjà dispatchés par
-//! `main.rs` (« zéro action morte »). Un id absent de
-//! l'instantané est simplement omis plutôt qu'affiché mort.
-//!
-//! La géométrie est bornée dans la fenêtre : le panneau
-//! s'ouvre au point du clic, décalé vers l'intérieur près des
-//! bords, jamais hors écran. La garde d'ouverture refuse
-//! l'état vide (pas de média) et toute modale ouverte : le clic
-//! droit ne doit ni traverser une modale ni mettre en pause.
+//! Aucune action nouvelle : le menu reprend tel quel
+//! l'instantané construit par
+//! [`crate::menus::build_menus`] (mêmes entrées, même
+//! ordre, mêmes coches, grisés, raccourcis et
+//! sous-menus récents/sous-titres), donc déjà classé
+//! dans le registre `actions::classify_menu_id` et déjà
+//! dispatché par `main.rs` (« zéro action morte »).
+//! Seuls l'identifiant interne et l'ancre changent :
+//! le panneau s'ouvre au point du clic, borné dans la
+//! fenêtre, décalé vers l'intérieur près des bords.
+//! La garde d'ouverture refuse seulement toute modale
+//! ouverte : à l'état vide comme en lecture, le clic
+//! droit donne la même liste que le bouton « Menu »
+//! (entrées média grisées), sans jamais mettre en pause
+//! ni traverser une modale.
 
-use crate::menus::{find_item, Menu, MenuContext, MenuItem};
+use crate::menus::{Menu, MenuContext, MenuItem};
 
-/// Id du menu contextuel dans la liste des menus (à côté des
-/// familles Pandia, Fichier, Lecture…).
+/// Id du menu du clic droit dans la liste des menus (à
+/// côté du menu unique du bouton « Menu », même liste).
 pub const CONTEXT_MENU_ID: &str = "contexte";
 
 /// Titre affiché en tête du panneau (accent monochrome côté
 /// interface, panda détouré à côté).
-pub const CONTEXT_MENU_TITLE: &str = "Pandia";
+pub const CONTEXT_MENU_TITLE: &str = "Menu";
 
-/// Libellé sentinelle passé au gestionnaire de familles de
-/// `main.rs` pour ouvrir le menu contextuel : aucune famille
-/// de la barre ne porte ce nom, donc aucun conflit possible.
+/// Libellé sentinelle passé au gestionnaire de menu de
+/// `main.rs` pour ouvrir le menu du clic droit : le bouton
+/// « Menu » ne porte pas ce nom, aucun conflit possible.
 pub const OPEN_CONTEXT_SENTINEL: &str = "contexte-video";
 
 /// Id du menu contextuel d'une ligne de sidebar (playlist
@@ -934,8 +938,8 @@ pub fn should_open_row_context(
 
 /// Cible du menu contextuel ouvert au clavier (Maj+F10 ou
 /// touche Menu, convention Windows) : la ligne sélectionnée
-/// quand il y en a une, sinon la vidéo en cours, sinon rien
-/// (F10 seul garde alors la barre de menus).
+/// quand il y en a une, sinon la surface du lecteur
+/// (vidéo en cours ou état vide, même liste plate).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyboardContextTarget {
     Playlist(usize),
@@ -980,7 +984,11 @@ pub fn keyboard_context_target(
     if panel != 0 {
         return None;
     }
-    has_media.then_some(KeyboardContextTarget::Video)
+    // État vide compris : même liste que le bouton
+    // « Menu », entrées média grisées. `has_media` ne
+    // sert plus qu'aux surfaces de ligne ci-dessus.
+    let _ = has_media;
+    Some(KeyboardContextTarget::Video)
 }
 
 /// Ancre clavier bornée dans la fenêtre : près de la ligne
@@ -1023,28 +1031,6 @@ pub fn keyboard_context_anchor(
     }
 }
 
-/// Groupes d'ids repris des menus existants, dans l'ordre
-/// d'un menu contextuel de lecteur : lecture, fenêtre,
-/// pistes, image, puis capture/inspecteur/préférences. Un
-/// séparateur n'est inséré qu'entre deux groupes non vides.
-const GROUPS: &[&[&str]] = &[
-    &[
-        "lecture.pause",
-        "lecture.favori",
-        "lecture.fichier_suivant",
-        "lecture.fichier_precedent",
-        "lecture.afficher_heure",
-    ],
-    &["video.plein_ecran", "video.pip", "video.mode_musique"],
-    &["audio.piste", "audio.muet", "sous_titres.piste"],
-    &["video.format", "video.rognage"],
-    &[
-        "lecture.capture",
-        "fenetre.inspecteur",
-        "pandia.preferences",
-    ],
-];
-
 fn separator(index: usize) -> MenuItem {
     MenuItem {
         id: format!("contexte.sep.{index}"),
@@ -1058,34 +1044,18 @@ fn separator(index: usize) -> MenuItem {
     }
 }
 
-/// Compose le menu contextuel depuis un instantané de menus
-/// déjà construit (même contexte, mêmes coches/grisés que la
-/// barre de menus). Les éléments sont clonés tels quels :
-/// sous-menus de pistes, format et rognage compris.
+/// Compose le menu du clic droit depuis un instantané
+/// déjà construit : exactement la liste plate du bouton
+/// « Menu » (mêmes entrées, ordre, coches, grisés,
+/// raccourcis et sous-menus), seul l'identifiant interne
+/// distingue l'ancre au point du clic. Instantané vide
+/// ou sans le menu unique : menu vide, jamais inventé.
 pub fn context_menu_from_menus(menus: &[Menu]) -> Menu {
-    let mut items: Vec<MenuItem> = Vec::new();
-    let mut seen: Vec<&str> = Vec::new();
-    let mut separator_index = 0usize;
-    for group in GROUPS {
-        let mut group_items: Vec<MenuItem> = Vec::new();
-        for id in *group {
-            if seen.contains(id) {
-                continue;
-            }
-            if let Some(item) = find_item(menus, id) {
-                seen.push(id);
-                group_items.push(item.clone());
-            }
-        }
-        if group_items.is_empty() {
-            continue;
-        }
-        if !items.is_empty() {
-            separator_index += 1;
-            items.push(separator(separator_index));
-        }
-        items.extend(group_items);
-    }
+    let items = menus
+        .iter()
+        .find(|menu| menu.id == "menu")
+        .map(|menu| menu.items.clone())
+        .unwrap_or_default();
     Menu {
         id: CONTEXT_MENU_ID.to_string(),
         label: CONTEXT_MENU_TITLE.to_string(),
@@ -1093,17 +1063,19 @@ pub fn context_menu_from_menus(menus: &[Menu]) -> Menu {
     }
 }
 
-/// Menu contextuel directement depuis le contexte de menu.
+/// Menu du clic droit directement depuis le contexte.
 pub fn build_context_menu(ctx: &MenuContext) -> Menu {
     context_menu_from_menus(&crate::menus::build_menus(ctx))
 }
 
-/// Le clic droit doit-il ouvrir le menu ? Seulement avec un
-/// média en cours et aucune modale ouverte (rognage, delogo,
-/// corbeille, édition, adresse, inspecteur, à propos) : ces
-/// modales gardent la main, le menu ne s'empile pas dessus.
-pub fn should_open_context(has_media: bool, modal_open: bool) -> bool {
-    has_media && !modal_open
+/// Le clic droit doit-il ouvrir le menu ? Toujours, sauf
+/// modale ouverte (rognage, delogo, corbeille, édition,
+/// adresse) : ces modales gardent la main, le menu ne
+/// s'empile pas dessus. À l'état vide, la même liste
+/// plate s'ouvre avec ses entrées média grisées, comme
+/// par le bouton « Menu ».
+pub fn should_open_context(modal_open: bool) -> bool {
+    !modal_open
 }
 
 /// Position du panneau contextuel : au point du clic, bornée
@@ -1725,7 +1697,7 @@ pub fn title_path_menu_lang(
 mod tests {
     use super::*;
     use crate::actions::{classify_menu_id, MenuActionClass};
-    use crate::menus::build_menus;
+    use crate::menus::{build_menus, find_item};
 
     fn media_ctx() -> MenuContext {
         MenuContext {
@@ -1758,39 +1730,25 @@ mod tests {
     }
 
     #[test]
-    fn composition_reprend_les_actions_existantes() {
-        let menu = build_context_menu(&media_ctx());
+    fn composition_meme_liste_que_le_bouton_menu() {
+        // Clic droit et bouton « Menu » : entrées, ordre,
+        // coches, grisés et raccourcis strictement égaux.
+        let ctx = media_ctx();
+        let bouton = build_menus(&ctx);
+        let menu = build_context_menu(&ctx);
         assert_eq!(menu.id, CONTEXT_MENU_ID);
-        assert_eq!(menu.label, "Pandia");
+        assert_eq!(menu.label, "Menu");
+        assert_eq!(menu.items, bouton[0].items);
         let ids: Vec<&str> = menu
             .items
             .iter()
             .filter(|item| !item.separator)
             .map(|item| item.id.as_str())
             .collect();
-        assert_eq!(
-            ids,
-            [
-                "lecture.pause",
-                "lecture.favori",
-                "lecture.fichier_suivant",
-                "lecture.fichier_precedent",
-                "lecture.afficher_heure",
-                "video.plein_ecran",
-                "video.pip",
-                "video.mode_musique",
-                "audio.piste",
-                "audio.muet",
-                "sous_titres.piste",
-                "video.format",
-                "video.rognage",
-                "lecture.capture",
-                "fenetre.inspecteur",
-                "pandia.preferences",
-            ]
-        );
-        // Séparateurs seulement entre groupes : ni en tête,
-        // ni en queue, ni doublés, ids uniques.
+        assert_eq!(ids.first(), Some(&"lecture.pause"));
+        assert_eq!(ids.last(), Some(&"pandia.preferences"));
+        assert!(!ids.contains(&"lecture.favori"));
+        // Séparateurs ni en tête, ni en queue, ids uniques.
         assert!(!menu.items.first().unwrap().separator);
         assert!(!menu.items.last().unwrap().separator);
         let mut all_ids: Vec<&str> =
@@ -1798,13 +1756,13 @@ mod tests {
         let total = all_ids.len();
         all_ids.sort_unstable();
         all_ids.dedup();
-        assert_eq!(all_ids.len(), total, "id en double dans le menu contextuel");
-        // Coches et libellés viennent de l'instantané : pause
-        // en lecture, piste audio courante cochée en cascade.
+        assert_eq!(all_ids.len(), total, "id en double dans le menu");
+        // Coches et libellés viennent de l'instantané.
         let pause = find_item(std::slice::from_ref(&menu), "lecture.pause").unwrap();
         assert_eq!(pause.label, "Mettre en pause");
         assert!(pause.enabled);
-        let piste = find_item(std::slice::from_ref(&menu), "audio.piste.1").unwrap();
+        let piste =
+            find_item(std::slice::from_ref(&menu), "sous_titres.piste.2").unwrap();
         assert_eq!(piste.checked, Some(true));
     }
 
@@ -1873,38 +1831,19 @@ mod tests {
     }
 
     #[test]
-    fn id_absent_omis_plutot_que_mort() {
-        // Instantané partiel : seuls les ids présents sont
-        // repris, aucun séparateur orphelin.
-        let menus = build_menus(&media_ctx());
-        let partiel: Vec<Menu> = menus
-            .into_iter()
-            .filter(|menu| menu.id == "lecture")
-            .collect();
-        let menu = context_menu_from_menus(&partiel);
-        let ids: Vec<&str> = menu.items.iter().map(|i| i.id.as_str()).collect();
-        assert_eq!(
-            ids,
-            [
-                "lecture.pause",
-                "lecture.favori",
-                "lecture.fichier_suivant",
-                "lecture.fichier_precedent",
-                "lecture.afficher_heure",
-                "contexte.sep.1",
-                "lecture.capture",
-            ]
-        );
+    fn instantane_sans_menu_unique_vide() {
+        // Instantané sans le menu unique : rien d'inventé.
         let vide = context_menu_from_menus(&[]);
         assert!(vide.items.is_empty());
+        assert_eq!(vide.label, "Menu");
     }
 
     #[test]
-    fn garde_ouverture_media_sans_modale() {
-        assert!(should_open_context(true, false));
-        assert!(!should_open_context(false, false));
-        assert!(!should_open_context(true, true));
-        assert!(!should_open_context(false, true));
+    fn garde_ouverture_sans_modale_etat_vide_compris() {
+        // État vide comme en lecture : seule une modale
+        // ouverte refuse le menu du clic droit.
+        assert!(should_open_context(false));
+        assert!(!should_open_context(true));
     }
 
     #[test]
@@ -2435,13 +2374,13 @@ mod tests {
         // non : valide tant que l'historique est ouvert.
         assert!(histo.still_valid(dual(true, 3, 1), 0, &liste));
         assert!(!histo.still_valid(dual(true, 0, 1), 0, &liste));
-        // État vide sans média, panneau fermé : aucun
-        // menu de ligne (accueil supprimé), Maj+F10 ne
-        // vise rien.
+        // État vide sans média, panneau fermé : Maj+F10
+        // vise la surface du lecteur, même liste plate
+        // que le bouton « Menu ».
         assert_eq!(
             keyboard_context_target(
                 false, 0, 0, false, None, None, None),
-            None);
+            Some(KeyboardContextTarget::Video));
         assert_eq!(
             keyboard_context_target(
                 true, 1, 0, false, Some(3), Some(1), None),

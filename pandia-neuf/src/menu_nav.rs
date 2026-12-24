@@ -1051,28 +1051,23 @@ mod tests {
             .expect("menu de ligne");
         assert!(nav.is_context() && nav.is_row_context());
         assert_eq!(nav.anchor(), Some((900.0, 200.0)));
-        // Bas saute séparateurs et grisés (Jouer ensuite en
-        // cours, Monter en tête) : Lire -> Nouvelle fenêtre
-        // -> Favori -> Descendre -> Retirer.
+        // Trois entrées Nami : Lire -> Retirer de la
+        // liste -> Afficher dans l'Explorateur.
         nav.handle_key(MenuKey::Down);
         assert_eq!(nav.level(0).unwrap().selected, Some(0));
         nav.handle_key(MenuKey::Down);
+        assert_eq!(nav.level(0).unwrap().selected, Some(1));
+        nav.handle_key(MenuKey::Down);
         assert_eq!(nav.level(0).unwrap().selected, Some(2));
-        nav.handle_key(MenuKey::Down);
-        assert_eq!(nav.level(0).unwrap().selected, Some(3));
-        nav.handle_key(MenuKey::Down);
-        assert_eq!(nav.level(0).unwrap().selected, Some(6));
-        nav.handle_key(MenuKey::Down);
-        assert_eq!(nav.level(0).unwrap().selected, Some(8));
         // Gauche/droite autonomes : pas de famille, sélection
         // gardée ; Entrée valide l'action de ligne.
         assert_eq!(nav.handle_key(MenuKey::Right), MenuOutcome::None);
         assert_eq!(nav.handle_key(MenuKey::Left), MenuOutcome::None);
         assert!(nav.is_row_context());
-        assert_eq!(nav.level(0).unwrap().selected, Some(8));
+        assert_eq!(nav.level(0).unwrap().selected, Some(2));
         assert_eq!(
             nav.handle_key(MenuKey::Enter),
-            MenuOutcome::Activate("contexte.ligne.retirer".into())
+            MenuOutcome::Activate("contexte.ligne.explorateur".into())
         );
         // Échap ferme ; sans menu de ligne dans l'instantané,
         // refus net plutôt qu'un menu vidéo à la place.

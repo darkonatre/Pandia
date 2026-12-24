@@ -18249,6 +18249,53 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 (RowKind::Playlist, RowAction::Favorite) => {
                     app.invoke_playlist_action("favorite".into(), playlist_row)
                 }
+                (RowKind::History, RowAction::AddToPlaylist) => {
+                    // Ajouter à la playlist façon Nami :
+                    // fin de liste, sans lancer la
+                    // lecture, miroir libmpv synchronisé
+                    // par append si nouvel élément,
+                    // doublon dit sans rien changer.
+                    let entry = history.borrow().recents
+                        .get(target.index).cloned();
+                    match entry {
+                        Some(entry) => {
+                            let duration = if entry.duration_s > 0.0 {
+                                Some(entry.duration_s)
+                            } else {
+                                None
+                            };
+                            let (_, is_new) = playlist
+                                .borrow_mut().add_or_enrich(
+                                    PlaylistItem::new(
+                                        std::path::PathBuf::from(
+                                            &entry.path),
+                                        entry.title.clone(),
+                                        duration));
+                            if is_new {
+                                if let Some(m) =
+                                    player_row.borrow().as_ref()
+                                {
+                                    loadfile_command(
+                                        m, &entry.path, "append");
+                                }
+                                app.set_notice(video_notice(
+                                    "Ajouté à la playlist",
+                                    "Added to playlist",
+                                    app.get_lang_en()).into());
+                            } else {
+                                app.set_notice(video_notice(
+                                    "Déjà dans la playlist",
+                                    "Already in the playlist",
+                                    app.get_lang_en()).into());
+                            }
+                            refresh_row();
+                        }
+                        None => app.set_notice(video_notice(
+                            "La liste a changé : rouvre le menu de la ligne",
+                            "The list has changed: reopen the row menu",
+                            app.get_lang_en()).into()),
+                    }
+                }
                 (RowKind::History, RowAction::Remove) => {
                     app.invoke_history_remove(history_row)
                 }
@@ -18588,6 +18635,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // l'adresse n'existent pas dans
                 // l'historique : son menu ne les propose
                 // pas, un id incohérent est refusé dit.
+                (RowKind::Playlist, RowAction::AddToPlaylist) => {
+                    app.set_notice(video_notice(
+                        "Action indisponible dans la playlist",
+                        "Action unavailable in the playlist",
+                        app.get_lang_en()).into())
+                }
                 (RowKind::History, _) => {
                     app.set_notice(video_notice(
                         "Action indisponible dans l’historique",
@@ -22347,6 +22400,24 @@ mod tests {
         let rotation = prod.find("format!(\"Rotation :").unwrap();
         assert!(format < rotation,
                 "pivots avant rotation façon Nami");
+    }
+
+    #[test]
+    fn menus_ligne_nami_trois_entrees() {
+        // Garde source : Ajouter à la playlist
+        // dispatché, miroir mpv append, notice dite.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {")
+            .next().unwrap_or("");
+        for requis in [
+            "(RowKind::History, RowAction::AddToPlaylist)",
+            "add_or_enrich(",
+            "Ajouté à la playlist",
+            "Déjà dans la playlist",
+        ] {
+            assert!(prod.contains(requis),
+                    "menu ligne absent : {requis}");
+        }
     }
 
     #[test]

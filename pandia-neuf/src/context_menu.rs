@@ -315,6 +315,9 @@ pub enum RowAction {
     /// Ajouter/retirer des favoris playlist (coché =
     /// déjà favori, même geste que l'étoile au survol).
     Favorite,
+    /// Ajouter la ligne d'historique à la playlist
+    /// façon Nami, sans lancer la lecture.
+    AddToPlaylist,
 }
 
 impl RowAction {
@@ -348,6 +351,7 @@ impl RowAction {
             Self::AddSubtitle => "contexte.ligne.sous-titres.ajouter",
             Self::RemoveSubtitle => "contexte.ligne.sous-titres.retirer",
             Self::Favorite => "contexte.ligne.favori",
+            Self::AddToPlaylist => "contexte.ligne.ajouter-playlist",
         }
     }
 
@@ -378,6 +382,7 @@ impl RowAction {
             Self::AddSubtitle,
             Self::RemoveSubtitle,
             Self::Favorite,
+            Self::AddToPlaylist,
         ]
         .into_iter()
         .find(|action| action.static_id() == id)
@@ -404,6 +409,7 @@ impl RowAction {
                 "Ouvrir dans le navigateur : adresse http/https seulement"),
             Self::Remove => None,
             Self::Favorite => None,
+            Self::AddToPlaylist => None,
             Self::SelectAll => Some(
                 "Toute la liste est déjà sélectionnée"),
             Self::RemoveSelected => Some(
@@ -457,6 +463,7 @@ impl RowAction {
             Self::AddSubtitle => Some("Cannot add subtitles for this item (stream, missing file or audio only)"),
             Self::RemoveSubtitle => None,
             Self::Favorite => None,
+            Self::AddToPlaylist => None,
         }
     }
 }
@@ -478,28 +485,12 @@ fn row_item(
     }
 }
 
-/// Menu contextuel d'une ligne playlist façon IINA
-/// (cahier §6) : Lire (coché si en cours, grisé
-/// « introuvable » si absent), Jouer ensuite (grisé si
-/// déjà en cours, déjà le suivant, absent ou rien en
-/// cours), Ouvrir dans une nouvelle fenêtre,
-/// Monter/Descendre (ou le bloc sélectionné),
-/// Retirer de la liste / la sélection, Tout
-/// sélectionner, puis selon la nature : flux =
-/// Ouvrir dans le navigateur (http/https seulement,
-/// grisé avec raison pour rtsp/rtmp) + Copier
-/// l'adresse ; sous-titres associés/ajouter/mauvais
-/// sous-titre (état capturé à l'ouverture, voir
-/// [`RowSubtitles`]) ; fichier local = Afficher dans
-/// l'Explorateur + Déplacer dans la corbeille…
-/// (grisée avec raison si non éligible, confirmation
-/// côté main.rs, jamais définitive).
-/// Ligne saisie dans une sélection de plusieurs :
-/// Jouer ensuite vise le bloc sélectionné lisible
-/// (`play_next_selected` = nombre de candidats et
-/// effet réel, calculés par le modèle ; `None` =
-/// ligne seule). `None` si la ligne n'existe pas :
-/// pas de menu mort.
+/// Menu contextuel d'une ligne playlist façon Nami
+/// (règle n°1) : exactement Lire, Retirer de la liste,
+/// Afficher dans l'Explorateur. `None` si la ligne
+/// n'existe pas : pas de menu mort. Les paramètres
+/// hérités des anciennes entrées sont ignorés le
+/// temps que leurs moteurs soient purgés un par un.
 #[allow(clippy::too_many_arguments)]
 pub fn playlist_row_menu(
     index: usize,
@@ -526,120 +517,45 @@ pub fn playlist_row_menu(
 pub fn playlist_row_menu_lang(
     index: usize,
     count: usize,
-    current: Option<usize>,
+    _current: Option<usize>,
     missing: bool,
-    selected_count: usize,
-    can_move_selected_up: bool,
-    can_move_selected_down: bool,
-    trash_enabled: bool,
+    _selected_count: usize,
+    _can_move_selected_up: bool,
+    _can_move_selected_down: bool,
+    _trash_enabled: bool,
     is_stream: bool,
-    play_next_selected: Option<(usize, bool)>,
-    browser_enabled: bool,
-    subtitles: &RowSubtitles,
-    favorite: bool,
+    _play_next_selected: Option<(usize, bool)>,
+    _browser_enabled: bool,
+    _subtitles: &RowSubtitles,
+    _favorite: bool,
     lang_en: bool,
 ) -> Option<Menu> {
     if index >= count {
         return None;
     }
-    let can_play_next = match play_next_selected {
-        // Bloc sélectionné : le modèle a déjà exclu
-        // courant et absentes ; grisé si déjà en place
-        // ou aucun candidat.
-        Some((_, can)) => can,
-        None => !missing
-            && current.is_some_and(|cur| index != cur && index != cur + 1),
-    };
     let tr = |fr: &'static str, en: &'static str| {
         if lang_en { en } else { fr }
     };
-    let play_next_label = match play_next_selected {
-        Some((n, _)) if n > 1 => {
-            if lang_en {
-                format!("Play the {n} Selected Items Next")
-            } else {
-                format!("Jouer ensuite les {n} éléments sélectionnés")
-            }
-        }
-        Some((1, _)) => tr(
-            "Jouer ensuite l’élément sélectionné",
-            "Play the Selected Item Next").to_string(),
-        _ => tr("Jouer ensuite", "Play Next").to_string(),
-    };
-    let mut items = vec![
+    // Exactement les trois entrées Nami, dans son
+    // ordre, sans séparateur : Lire, Retirer de la
+    // liste, Afficher dans l'Explorateur. Les autres
+    // gestes (jouer ensuite, monter, favori,
+    // sous-titres, corbeille…) n'ont plus d'entrée de
+    // menu de ligne, règle n°1 ; leurs moteurs restent
+    // pour leurs autres surfaces ou purge ultérieure.
+    // Absent/flux : Lire et Explorateur grisés avec
+    // raison dite, Retirer toujours possible.
+    let items = vec![
         row_item(
             RowAction::Play,
-            if missing { tr("Lire — introuvable", "Play — Not Found") } else { tr("Lire", "Play") },
-            !missing,
-            Some(current == Some(index)),
-        ),
-        row_item(
-            RowAction::PlayNext,
-            &play_next_label,
-            can_play_next,
-            None,
-        ),
-        row_item(
-            RowAction::OpenNewWindow,
-            tr("Ouvrir dans une nouvelle fenêtre", "Open in New Window"),
-            !missing,
-            None,
-        ),
-        // Favori aussi au menu (clic droit et
-        // Maj+F10) : l'étoile de ligne n'apparaît
-        // qu'au survol, le menu rend le geste
-        // découvrable et utilisable au clavier.
-        // Coché = déjà favori, libellé inverse.
-        row_item(
-            RowAction::Favorite,
-            if favorite {
-                tr("Retirer des favoris", "Remove from Favorites")
+            if missing {
+                tr("Lire — introuvable", "Play — Not Found")
             } else {
-                tr("Ajouter aux favoris", "Add to Favorites")
+                tr("Lire", "Play")
             },
-            true,
-            Some(favorite),
+            !missing,
+            None,
         ),
-        separator(1),
-        // Sélection de plusieurs : Monter/Descendre
-        // déplacent tout le bloc d'un pas (équivalent
-        // Narrator/clavier du glisser multi-lignes),
-        // libellé avec le nombre, grisés seulement si
-        // le bloc groupé est déjà au bord visé.
-        if selected_count > 1 {
-            row_item(
-                RowAction::MoveSelectedUp,
-                &if lang_en {
-                    format!("Move Up the {selected_count} Selected Items")
-                } else {
-                    format!("Monter les {selected_count} éléments sélectionnés")
-                },
-                can_move_selected_up,
-                None,
-            )
-        } else {
-            row_item(RowAction::MoveUp, tr("Monter", "Move Up"), index > 0, None)
-        },
-        if selected_count > 1 {
-            row_item(
-                RowAction::MoveSelectedDown,
-                &if lang_en {
-                    format!("Move Down the {selected_count} Selected Items")
-                } else {
-                    format!("Descendre les {selected_count} éléments sélectionnés")
-                },
-                can_move_selected_down,
-                None,
-            )
-        } else {
-            row_item(
-                RowAction::MoveDown,
-                tr("Descendre", "Move Down"),
-                index + 1 < count,
-                None,
-            )
-        },
-        separator(2),
         row_item(
             RowAction::Remove,
             tr("Retirer de la liste", "Remove from List"),
@@ -647,108 +563,12 @@ pub fn playlist_row_menu_lang(
             None,
         ),
         row_item(
-            RowAction::RemoveSelected,
-            &if lang_en {
-                format!("Remove the {selected_count} Selected Items")
-            } else {
-                format!("Retirer les {selected_count} éléments sélectionnés")
-            },
-            selected_count > 1,
-            None,
-        ),
-        separator(3),
-        row_item(
-            RowAction::SelectAll,
-            tr("Tout sélectionner", "Select All"),
-            selected_count < count,
-            None,
-        ),
-        separator(4),
-    ];
-    // Sous-titres du film (cahier §6) : associés du même
-    // dossier en cascade (coché = mémorisé pour ce film),
-    // ou parent grisé avec la raison dans le libellé ;
-    // ajout manuel ; « mauvais sous-titre » seulement si
-    // une association mémorisée existe à retirer.
-    let mut parent = row_item(
-        RowAction::SubtitlesParent,
-        &subtitles.parent_label_lang(lang_en),
-        subtitles.block.is_none() && !subtitles.associated.is_empty(),
-        None,
-    );
-    if parent.enabled {
-        parent.submenu = subtitles
-            .associated
-            .iter()
-            .enumerate()
-            .map(|(n, path)| {
-                let label = path
-                    .rsplit(['/', '\\'])
-                    .next()
-                    .unwrap_or(path.as_str());
-                row_item(
-                    RowAction::AssociatedSubtitle(n),
-                    label,
-                    true,
-                    Some(subtitles.is_memorized(path)),
-                )
-            })
-            .collect();
-    }
-    items.push(parent);
-    items.push(row_item(
-        RowAction::AddSubtitle,
-        tr("Ajouter un fichier de sous-titres…", "Add Subtitle File…"),
-        subtitles.can_add(),
-        None,
-    ));
-    if let Some(memorized) = &subtitles.memorized {
-        // Nommer le fichier associé : l'utilisateur sait
-        // exactement ce qu'il retire, même si l'associé
-        // vient d'un autre dossier (ajout manuel).
-        let name = memorized
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(memorized.as_str());
-        items.push(row_item(
-            RowAction::RemoveSubtitle,
-            &if lang_en {
-                format!("Remove Subtitle Association ({name})")
-            } else {
-                format!("Mauvais sous-titre — ne plus associer ({name})")
-            },
-            true,
-            None,
-        ));
-    }
-    items.push(separator(5));
-    if is_stream {
-        items.push(row_item(
-            RowAction::OpenBrowser,
-            tr("Ouvrir dans le navigateur", "Open in Browser"),
-            browser_enabled,
-            None,
-        ));
-        items.push(row_item(
-            RowAction::CopyAddress,
-            tr("Copier l’adresse", "Copy Address"),
-            true,
-            None,
-        ));
-    } else {
-        items.push(row_item(
             RowAction::ShowExplorer,
             tr("Afficher dans l’Explorateur", "Show in Explorer"),
-            !missing,
+            !missing && !is_stream,
             None,
-        ));
-        items.push(row_item(
-            RowAction::Trash,
-            tr("Déplacer dans la corbeille…", "Move to Trash…"),
-            trash_enabled,
-            None,
-        ));
-    }
+        ),
+    ];
     Some(Menu {
         id: ROW_CONTEXT_MENU_ID.to_string(),
         label: RowKind::Playlist.title_lang(lang_en).to_string(),
@@ -756,14 +576,10 @@ pub fn playlist_row_menu_lang(
     })
 }
 
-/// Menu contextuel d'une ligne d'historique façon IINA
-/// (cahier §4) : Ouvrir, Retirer de l'historique
-/// (l'entrée seulement, comme le ✕ existant), Déplacer
-/// dans la corbeille… (le fichier, confirmation et
-/// identité obligatoires côté main.rs). Corbeille
-/// grisée avec raison quand l'entrée n'est pas un
-/// fichier local éligible. `None` si la ligne n'existe
-/// pas.
+/// Menu contextuel d'une ligne d'historique façon
+/// Nami (règle n°1) : exactement Lire, Ajouter à la
+/// playlist, Retirer de l'historique. `None` si la
+/// ligne n'existe pas.
 pub fn history_row_menu(
     index: usize,
     count: usize,
@@ -780,9 +596,9 @@ pub fn history_row_menu(
 pub fn history_row_menu_lang(
     index: usize,
     count: usize,
-    trash_enabled: bool,
-    is_stream: bool,
-    browser_enabled: bool,
+    _trash_enabled: bool,
+    _is_stream: bool,
+    _browser_enabled: bool,
     title: &str,
     lang_en: bool,
 ) -> Option<Menu> {
@@ -792,68 +608,27 @@ pub fn history_row_menu_lang(
     let tr = |fr: &'static str, en: &'static str| {
         if lang_en { en } else { fr }
     };
-    // Flux : rien à montrer dans l'Explorateur ni à
-    // jeter ; navigateur http/https et copie d'adresse
-    // comme la playlist, jamais d'entrée morte.
-    let items = if is_stream {
-        vec![
-            row_item(RowAction::Play, tr("Ouvrir", "Open"), true, None),
-            row_item(
-                RowAction::OpenNewWindow,
-                tr("Ouvrir dans une nouvelle fenêtre", "Open in New Window"),
-                true,
-                None,
-            ),
-            row_item(
-                RowAction::OpenBrowser,
-                tr("Ouvrir dans le navigateur", "Open in Browser"),
-                browser_enabled,
-                None,
-            ),
-            row_item(
-                RowAction::CopyAddress,
-                tr("Copier l’adresse", "Copy Address"),
-                true,
-                None,
-            ),
-            separator(1),
-            row_item(
-                RowAction::Remove,
-                tr("Retirer de l’historique", "Remove from History"),
-                true,
-                None,
-            ),
-        ]
-    } else {
-        vec![
-            row_item(RowAction::Play, tr("Ouvrir", "Open"), true, None),
-            row_item(
-                RowAction::OpenNewWindow,
-                tr("Ouvrir dans une nouvelle fenêtre", "Open in New Window"),
-                true,
-                None,
-            ),
-            row_item(
-                RowAction::ShowExplorer,
-                tr("Afficher dans l’Explorateur", "Show in Explorer"),
-                true,
-                None,
-            ),
-            separator(1),
-            row_item(
-                RowAction::Remove,
-                tr("Retirer de l’historique", "Remove from History"),
-                true,
-                None,
-            ),
-            row_item(
-                RowAction::Trash,
-                tr("Déplacer dans la corbeille…", "Move to Trash…"),
-                trash_enabled,
-                None,
-            ),
-        ]
-    };
+    // Exactement les trois entrées Nami, dans son
+    // ordre, sans séparateur : Lire, Ajouter à la
+    // playlist, Retirer de l'historique. Nouvelle
+    // fenêtre, Explorateur, navigateur, copie et
+    // corbeille n'ont plus d'entrée de menu de ligne,
+    // règle n°1.
+    let items = vec![
+        row_item(RowAction::Play, tr("Lire", "Play"), true, None),
+        row_item(
+            RowAction::AddToPlaylist,
+            tr("Ajouter à la playlist", "Add to Playlist"),
+            true,
+            None,
+        ),
+        row_item(
+            RowAction::Remove,
+            tr("Retirer de l’historique", "Remove from History"),
+            true,
+            None,
+        ),
+    ];
     Some(Menu {
         id: ROW_CONTEXT_MENU_ID.to_string(),
         label: title.to_string(),
@@ -1913,149 +1688,33 @@ mod tests {
 
     #[test]
     fn menu_ligne_playlist_bornes_et_coche() {
-        // Ligne du milieu, en cours : Lire coché, Jouer
-        // ensuite grisé (déjà en cours), reste actif.
+        // Exactement les trois entrées Nami, dans son
+        // ordre, sans séparateur ni coche, quels que
+        // soient sélection, courant et sous-titres.
         let menu = playlist_row_menu(
             1, 3, Some(1), false, 2, true, true, true, false, None, false, &RowSubtitles::default()).unwrap();
         assert_eq!(menu.id, ROW_CONTEXT_MENU_ID);
         assert_eq!(menu.label, "Playlist");
-        let rows: Vec<(&str, bool)> = menu
-            .items
-            .iter()
-            .filter(|i| !i.separator)
-            .map(|i| (i.id.as_str(), i.enabled))
+        let rows: Vec<(&str, &str, bool)> = menu.items.iter()
+            .map(|i| (i.id.as_str(), i.label.as_str(), i.enabled))
             .collect();
-        assert_eq!(
-            rows,
-            [
-                ("contexte.ligne.lire", true),
-                ("contexte.ligne.jouer-ensuite", false),
-                ("contexte.ligne.nouvelle-fenetre", true),
-                ("contexte.ligne.favori", true),
-                ("contexte.ligne.monter-selection", true),
-                ("contexte.ligne.descendre-selection", true),
-                ("contexte.ligne.retirer", true),
-                ("contexte.ligne.retirer-selection", true),
-                ("contexte.ligne.tout-selectionner", true),
-                ("contexte.ligne.sous-titres", false),
-                ("contexte.ligne.sous-titres.ajouter", true),
-                ("contexte.ligne.explorateur", true),
-                ("contexte.ligne.corbeille", true),
-            ]
-        );
-        assert_eq!(menu.items[0].checked, Some(true));
-        assert!(RowAction::PlayNext.disabled_reason().is_some());
-        // Sélection de 2 : libellés bloc avec le nombre.
-        assert_eq!(menu.items[5].label,
-            "Monter les 2 éléments sélectionnés");
-        assert_eq!(menu.items[6].label,
-            "Descendre les 2 éléments sélectionnés");
-        // Bloc groupé au bord : grisé avec raison, l'autre
-        // sens reste réel ; Jouer ensuite actif (avant le
-        // courant, pas déjà le suivant).
-        let bord = playlist_row_menu(
-            0, 3, Some(2), false, 2, false, true, true, false, None, false, &RowSubtitles::default())
-            .unwrap();
-        assert!(!bord.items[5].enabled && bord.items[6].enabled);
-        assert!(bord.items[1].enabled, "jouer ensuite actif");
-        assert!(RowAction::MoveSelectedUp.disabled_reason()
-            .is_some_and(|r| r.contains("peut monter")));
-        assert!(RowAction::MoveSelectedDown.disabled_reason()
-            .is_some_and(|r| r.contains("peut descendre")));
-        assert_eq!(
-            RowAction::parse("contexte.ligne.monter-selection"),
-            Some(RowAction::MoveSelectedUp));
-        assert_eq!(
-            RowAction::parse("contexte.ligne.descendre-selection"),
-            Some(RowAction::MoveSelectedDown));
-        assert_eq!(
-            RowAction::parse("contexte.ligne.jouer-ensuite"),
-            Some(RowAction::PlayNext));
-        // Séparateurs entre groupes, ids uniques.
-        assert!(!menu.items.first().unwrap().separator);
-        assert!(!menu.items.last().unwrap().separator);
-        let mut ids: Vec<&str> =
-            menu.items.iter().map(|i| i.id.as_str()).collect();
-        let total = ids.len();
-        ids.sort_unstable();
-        ids.dedup();
-        assert_eq!(ids.len(), total);
-        // Bornes : monter grisé en tête, descendre en queue,
-        // Lire non coché si ce n'est pas l'élément en cours.
-        let tete = playlist_row_menu(
-            0, 3, Some(2), false, 1, true, true, true, false, None, false, &RowSubtitles::default()).unwrap();
-        assert_eq!(tete.items[0].checked, Some(false));
-        assert!(!tete.items[5].enabled && tete.items[6].enabled);
-        // Déjà le suivant : Jouer ensuite grisé.
-        let suivant = playlist_row_menu(
-            1, 3, Some(0), false, 1, true, true, true, false, None, false, &RowSubtitles::default()).unwrap();
-        assert!(!suivant.items[1].enabled);
-        let queue = playlist_row_menu(
-            2, 3, None, false, 1, true, true, true, false, None, false, &RowSubtitles::default()).unwrap();
-        assert!(queue.items[5].enabled && !queue.items[6].enabled);
-        assert!(!queue.items[1].enabled, "rien en cours");
-        // Élément unique : bornes et jouer ensuite grisés,
-        // Lire et Retirer restent réels.
-        let seul = playlist_row_menu(
-            0, 1, Some(0), false, 1, true, true, true, false, None, false, &RowSubtitles::default()).unwrap();
-        assert!(seul.items[0].enabled && seul.items[8].enabled);
-        assert!(!seul.items[9].enabled && !seul.items[11].enabled);
-        assert!(!seul.items[5].enabled && !seul.items[6].enabled);
-        assert!(!seul.items[1].enabled);
-        // Flux : Copier l'adresse, ni Explorateur ni
-        // corbeille ; corbeille non éligible grisée local.
+        assert_eq!(rows, [
+            ("contexte.ligne.lire", "Lire", true),
+            ("contexte.ligne.retirer", "Retirer de la liste", true),
+            ("contexte.ligne.explorateur",
+             "Afficher dans l’Explorateur", true),
+        ]);
+        assert!(menu.items.iter()
+            .all(|i| !i.separator && i.checked.is_none()
+                && i.submenu.is_empty()));
+        // Flux : Explorateur grisé avec raison, Lire et
+        // Retirer réels, aucune entrée navigateur/copie.
         let flux = playlist_row_menu(
-            2, 3, Some(0), false, 1, true, true, false, true, None, false, &RowSubtitles::default()).unwrap();
-        let flux_ids: Vec<&str> = flux.items.iter()
-            .filter(|i| !i.separator)
-            .map(|i| i.id.as_str()).collect();
-        // Flux rtsp/rtmp : navigateur présent mais
-        // grisé avec raison, copier reste réel.
-        assert!(flux_ids.contains(&"contexte.ligne.ouvrir-navigateur"));
-        assert!(flux_ids.contains(&"contexte.ligne.copier-adresse"));
-        let navigateur = flux.items.iter()
-            .find(|i| i.id == "contexte.ligne.ouvrir-navigateur")
-            .unwrap();
-        assert!(!navigateur.enabled);
-        assert!(RowAction::OpenBrowser.disabled_reason()
-            .is_some_and(|r| r.contains("http/https")));
-        assert_eq!(
-            RowAction::parse("contexte.ligne.ouvrir-navigateur"),
-            Some(RowAction::OpenBrowser));
-        // Flux http/https : navigateur actif.
-        let web = playlist_row_menu(
-            2, 3, Some(0), false, 1, true, true, false, true,
-            None, true, &RowSubtitles::default()).unwrap();
-        assert!(web.items.iter()
-            .find(|i| i.id == "contexte.ligne.ouvrir-navigateur")
-            .unwrap().enabled);
-        // Sélection multiple saisie : Jouer ensuite
-        // vise le bloc, libellé avec le nombre de
-        // candidats lisibles ; déjà en place = grisé.
-        let bloc = playlist_row_menu(
-            4, 6, Some(1), false, 3, true, true, true, false,
-            Some((3, true)), false, &RowSubtitles::default()).unwrap();
-        assert_eq!(bloc.items[1].label,
-            "Jouer ensuite les 3 éléments sélectionnés");
-        assert!(bloc.items[1].enabled);
-        let en_place = playlist_row_menu(
-            2, 6, Some(1), false, 3, true, true, true, false,
-            Some((3, false)), false, &RowSubtitles::default()).unwrap();
-        assert!(!en_place.items[1].enabled);
-        let un_candidat = playlist_row_menu(
-            4, 6, Some(1), false, 2, true, true, true, false,
-            Some((1, true)), false, &RowSubtitles::default()).unwrap();
-        assert_eq!(un_candidat.items[1].label,
-            "Jouer ensuite l’élément sélectionné");
-        assert!(!flux_ids.contains(&"contexte.ligne.explorateur"));
-        assert!(!flux_ids.contains(&"contexte.ligne.corbeille"));
-        assert!(flux.items[1].enabled, "flux jouable ensuite");
-        assert_eq!(
-            RowAction::parse("contexte.ligne.copier-adresse"),
-            Some(RowAction::CopyAddress));
-        let pas_corbeille = playlist_row_menu(
-            2, 3, Some(0), false, 1, true, true, false, false, None, false, &RowSubtitles::default()).unwrap();
-        assert!(!pas_corbeille.items.last().unwrap().enabled);
+            2, 3, Some(0), false, 1, true, true, false, true, None, true, &RowSubtitles::default()).unwrap();
+        assert!(flux.items[0].enabled && flux.items[1].enabled);
+        assert!(!flux.items[2].enabled);
+        assert!(RowAction::ShowExplorer.disabled_reason()
+            .is_some_and(|r| r.contains("Explorateur")));
         // Ligne inexistante : pas de menu.
         assert!(playlist_row_menu(
             3, 3, None, false, 1, true, true, true, false, None, false, &RowSubtitles::default()).is_none());
@@ -2065,32 +1724,16 @@ mod tests {
 
     #[test]
     fn menu_ligne_playlist_absente_grisee() {
-        // Entrée absente façon IINA : Lire, Jouer ensuite,
-        // nouvelle fenêtre, Explorateur et corbeille
-        // grisés avec raisons ; monter/descendre/retirer
-        // toujours réels.
+        // Entrée absente : Lire et Explorateur grisés
+        // avec raisons, Retirer toujours réel.
         let menu = playlist_row_menu(
             1, 3, Some(0), true, 1, true, true, false, false, None, false, &RowSubtitles::default()).unwrap();
-        let lire = &menu.items[0];
-        assert_eq!(lire.label, "Lire — introuvable");
-        assert!(!lire.enabled);
-        assert_eq!(lire.checked, Some(false));
-        assert!(RowAction::Play.disabled_reason()
-            .is_some_and(|r| r.contains("introuvable")));
-        assert!(!menu.items[1].enabled, "jouer ensuite grisé");
-        assert!(!menu.items[2].enabled, "nouvelle fenêtre grisée");
-        assert!(menu.items[5].enabled, "monter actif");
-        assert!(menu.items[6].enabled, "descendre actif");
-        assert!(menu.items[8].enabled, "retirer toujours actif");
-        assert!(!menu.items[13].enabled, "associés grisés");
-        assert!(!menu.items[16].enabled, "explorateur grisé");
-        assert!(!menu.items[17].enabled, "corbeille grisée");
-        for action in [
-            RowAction::PlayNext,
-            RowAction::OpenNewWindow,
-            RowAction::ShowExplorer,
-            RowAction::Trash,
-        ] {
+        assert_eq!(menu.items.len(), 3);
+        assert_eq!(menu.items[0].label, "Lire — introuvable");
+        assert!(!menu.items[0].enabled);
+        assert!(menu.items[1].enabled, "retirer toujours actif");
+        assert!(!menu.items[2].enabled, "explorateur grisé");
+        for action in [RowAction::Play, RowAction::ShowExplorer] {
             assert!(action.disabled_reason().is_some(),
                 "grisé sans raison {action:?}");
         }
@@ -2099,173 +1742,61 @@ mod tests {
 
     #[test]
     fn menu_ligne_sous_titres_associes() {
-        // Associés listés : parent cascade, coche sur le
-        // mémorisé (casse/barres libres), ajout et mauvais
-        // sous-titre présents, ids dynamiques parsés.
+        // Règle n°1 : plus aucune entrée sous-titres au
+        // menu de ligne playlist, même associés présents
+        // et mémorisés ; le modèle RowSubtitles reste
+        // pour la purge de son moteur.
         let subtitles = RowSubtitles {
-            associated: vec![
-                r"D:\films\film.srt".into(),
-                r"D:\films\film.en.srt".into(),
-            ],
-            memorized: Some("d:/films/FILM.SRT".into()),
+            associated: vec![r"D:\films\film.srt".into()],
+            memorized: Some(r"D:\films\film.srt".into()),
             block: None,
             truncated: false,
         };
         let menu = playlist_row_menu(
             1, 3, Some(0), false, 1, true, true, true, false,
             None, false, &subtitles).unwrap();
-        let parent = menu.items.iter()
-            .find(|i| i.id == "contexte.ligne.sous-titres").unwrap();
-        assert!(parent.enabled);
-        assert_eq!(parent.label, "Sous-titres associés");
-        assert_eq!(parent.submenu.len(), 2);
-        assert_eq!(parent.submenu[0].label, "film.srt");
-        assert_eq!(parent.submenu[0].checked, Some(true));
-        assert_eq!(parent.submenu[1].checked, Some(false));
-        assert_eq!(parent.submenu[1].id,
-            "contexte.ligne.sous-titres.1");
-        assert_eq!(
-            RowAction::parse("contexte.ligne.sous-titres.1"),
-            Some(RowAction::AssociatedSubtitle(1)));
-        assert_eq!(RowAction::AssociatedSubtitle(1).id(),
-            "contexte.ligne.sous-titres.1");
-        assert!(menu.items.iter().any(|i|
-            i.id == "contexte.ligne.sous-titres.ajouter" && i.enabled));
-        let mauvais = menu.items.iter()
-            .find(|i| i.id == "contexte.ligne.sous-titres.retirer")
-            .unwrap();
-        assert_eq!(mauvais.label,
-            "Mauvais sous-titre — ne plus associer (FILM.SRT)");
-        assert_eq!(RowAction::parse(&mauvais.id),
-            Some(RowAction::RemoveSubtitle));
-        // Sans association mémorisée : pas d'entrée mauvais.
-        let sans = RowSubtitles { memorized: None, ..subtitles.clone() };
-        let menu = playlist_row_menu(
-            1, 3, Some(0), false, 1, true, true, true, false,
-            None, false, &sans).unwrap();
-        assert!(!menu.items.iter().any(|i|
-            i.id == "contexte.ligne.sous-titres.retirer"));
-        // Blocages : parent grisé raison dans le libellé,
-        // ajout grisé sauf réseau/aucun, raisons dites.
-        for (block, raison, ajout) in [
-            (SubtitleBlock::Stream, "flux distant", false),
-            (SubtitleBlock::Missing, "fichier introuvable", false),
-            (SubtitleBlock::AudioOnly, "audio seul", false),
-            (SubtitleBlock::Network, "dossier réseau non scanné", true),
-            (SubtitleBlock::NoneFound, "aucun dans le dossier", true),
-        ] {
-            let state = RowSubtitles {
-                block: Some(block), ..RowSubtitles::default()
-            };
-            let menu = playlist_row_menu(
-                1, 3, Some(0), false, 1, true, true, true,
-                block == SubtitleBlock::Stream, None, false,
-                &state).unwrap();
-            let parent = menu.items.iter()
-                .find(|i| i.id == "contexte.ligne.sous-titres")
-                .unwrap();
-            assert!(!parent.enabled && parent.submenu.is_empty());
-            assert!(parent.label.contains(raison),
-                "raison absente : {}", parent.label);
-            assert!(RowAction::SubtitlesParent
-                .disabled_reason().is_some());
-            let add = menu.items.iter()
-                .find(|i| i.id == "contexte.ligne.sous-titres.ajouter")
-                .unwrap();
-            assert_eq!(add.enabled, ajout, "ajout {block:?}");
-            if !ajout {
-                assert!(RowAction::AddSubtitle
-                    .disabled_reason().is_some());
-            }
-        }
-        // Association mémorisée dont le fichier a disparu
-        // (ou ligne absente/réseau) : « mauvais sous-titre »
-        // reste proposé pour purger l'association, même
-        // parent grisé (audit conseil).
-        for block in [SubtitleBlock::NoneFound,
-                      SubtitleBlock::Missing,
-                      SubtitleBlock::Network] {
-            let state = RowSubtitles {
-                memorized: Some(r"D:\films\disparu.fr.srt".into()),
-                block: Some(block),
-                ..RowSubtitles::default()
-            };
-            let menu = playlist_row_menu(
-                1, 3, Some(0), block == SubtitleBlock::Missing,
-                1, true, true, true, false, None, false,
-                &state).unwrap();
-            assert!(menu.items.iter().any(|i|
-                i.id == "contexte.ligne.sous-titres.retirer"
-                    && i.enabled
-                    && i.label.contains("disparu.fr.srt")),
-                "purge impossible si fichier disparu : {block:?}");
-        }
-        // Scan borné dit dans le libellé.
-        let tronque = RowSubtitles {
-            truncated: true, ..subtitles
-        };
-        assert!(tronque.parent_label().contains("liste partielle"));
+        assert_eq!(menu.items.len(), 3);
+        assert!(menu.items.iter().all(|i|
+            !i.id.contains("sous-titres")));
     }
 
     #[test]
     fn menu_ligne_historique_et_actions_parsees() {
+        // Exactement les trois entrées Nami historique.
         let menu = history_row_menu(0, 2, true, false, false, "Historique").unwrap();
         assert_eq!(menu.label, "Historique");
-        let labels: Vec<&str> = menu
-            .items
-            .iter()
-            .filter(|i| !i.separator)
-            .map(|i| i.label.as_str())
-            .collect();
-        assert_eq!(labels, ["Ouvrir", "Ouvrir dans une nouvelle fenêtre", "Afficher dans l’Explorateur", "Retirer de l’historique", "Déplacer dans la corbeille…"]);
-        assert!(menu.items.iter().all(|i| i.separator || i.enabled));
+        let labels: Vec<&str> = menu.items.iter()
+            .map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["Lire", "Ajouter à la playlist",
+            "Retirer de l’historique"]);
+        assert!(menu.items.iter()
+            .all(|i| i.enabled && !i.separator));
+        assert_eq!(
+            RowAction::parse("contexte.ligne.ajouter-playlist"),
+            Some(RowAction::AddToPlaylist));
         assert!(history_row_menu(2, 2, true, false, false, "Historique").is_none());
         assert!(history_row_menu(0, 0, true, false, false, "Historique").is_none());
-        // Corbeille grisée (flux/absent) avec raison dite,
-        // jamais une entrée morte.
-        let grise = history_row_menu(0, 1, false, false, false, "Historique").unwrap();
-        let trash = grise.items.last().unwrap();
-        assert!(!trash.enabled);
-        assert!(RowAction::Trash.disabled_reason().is_some());
-        assert_eq!(
-            RowAction::parse("contexte.ligne.corbeille"),
-            Some(RowAction::Trash));
-        // Chaque feuille des deux menus se parse en action de
-        // ligne redispatchée vers un callback existant :
-        // zéro action morte, aucun id étranger.
+        // Flux : mêmes trois entrées, aucune navigateur,
+        // copie, Explorateur ni corbeille.
+        let flux = history_row_menu(
+            0, 1, false, true, false, "Récents").unwrap();
+        assert_eq!(flux.items.len(), 3);
+        // Chaque feuille des deux menus se parse en
+        // action redispatchée : zéro action morte.
         for menu in [
             playlist_row_menu(1, 3, None, false, 1, true, true, true, false, None, false, &RowSubtitles::default()).unwrap(),
             history_row_menu(1, 3, false, false, false, "Historique").unwrap(),
         ] {
-            for item in menu.items.iter().filter(|i| !i.separator) {
+            for item in &menu.items {
                 let action = RowAction::parse(&item.id)
                     .unwrap_or_else(|| panic!("id mort {}", item.id));
                 assert_eq!(action.id(), item.id.as_str());
-                assert!(item.submenu.is_empty());
                 if !item.enabled {
-                    assert!(
-                        action.disabled_reason().is_some(),
-                        "grisé sans raison {}",
-                        item.id
-                    );
+                    assert!(action.disabled_reason().is_some(),
+                        "grisé sans raison {}", item.id);
                 }
             }
         }
-        // Flux : navigateur/copie au lieu d'Explorateur/
-        // corbeille ; rtsp grisé avec raison.
-        let flux = history_row_menu(
-            0, 1, false, true, false, "Récents").unwrap();
-        assert_eq!(flux.label, "Récents");
-        let labels: Vec<&str> = flux.items.iter()
-            .filter(|i| !i.separator)
-            .map(|i| i.label.as_str()).collect();
-        assert_eq!(labels, ["Ouvrir",
-            "Ouvrir dans une nouvelle fenêtre",
-            "Ouvrir dans le navigateur", "Copier l’adresse",
-            "Retirer de l’historique"]);
-        assert!(!flux.items[2].enabled);
-        assert!(RowAction::OpenBrowser
-            .disabled_reason().is_some());
         assert!(RowAction::parse("lecture.pause").is_none());
         assert!(RowAction::parse("contexte.ligne.inconnu").is_none());
         assert!(RowAction::parse("").is_none());
@@ -2741,62 +2272,32 @@ mod tests {
     }
     #[test]
     fn menus_ligne_et_titre_en_anglais() {
-        let subtitles = RowSubtitles {
-            associated: vec!["/films/Mon Film.fr.srt".into()],
-            memorized: Some("/films/Mon Film.fr.srt".into()),
-            block: None,
-            truncated: false,
-        };
+        // Trois entrées Nami en anglais, playlist et
+        // historique, aucun libellé hérité.
         let menu = playlist_row_menu_lang(
             1, 3, Some(0), false, 2, true, true, true, false,
-            Some((2, true)), false, &subtitles, true, true).unwrap();
+            Some((2, true)), false, &RowSubtitles::default(),
+            true, true).unwrap();
         assert_eq!(menu.label, "Playlist");
         let labels: Vec<&str> = menu.items.iter()
-            .filter(|i| !i.separator)
             .map(|i| i.label.as_str()).collect();
-        assert!(labels.contains(&"Play"));
-        assert!(labels.contains(&"Play the 2 Selected Items Next"));
-        assert!(labels.contains(&"Open in New Window"));
-        // Favori déjà coché : libellé inverse au menu.
-        assert!(labels.contains(&"Remove from Favorites"));
-        let fav = menu.items.iter()
-            .find(|i| i.id == "contexte.ligne.favori").unwrap();
-        assert_eq!(fav.checked, Some(true));
-        assert!(fav.enabled);
-        assert_eq!(RowAction::parse("contexte.ligne.favori"),
-            Some(RowAction::Favorite));
-        // Étoile aussi visible sur la ligne
-        // sélectionnée au clavier, pas seulement
-        // au survol souris (audit Manus).
+        assert_eq!(labels,
+            ["Play", "Remove from List", "Show in Explorer"]);
+        // Étoile favori toujours sur la ligne
+        // sélectionnée au clavier, pas seulement au
+        // survol souris (audit Manus) : surface ligne
+        // gardée, entrée menu retirée règle n°1.
         let ui = include_str!("../ui/app.slint");
         assert!(ui.contains(
             "item.favorite || item.selected || pi-touch.has-hover"));
-        assert!(labels.contains(&"Move Up the 2 Selected Items"));
-        assert!(labels.contains(&"Remove the 2 Selected Items"));
-        assert!(labels.contains(&"Select All"));
-        assert!(labels.contains(&"Associated Subtitles"));
-        assert!(labels.contains(&"Add Subtitle File…"));
-        assert!(labels.contains(
-            &"Remove Subtitle Association (Mon Film.fr.srt)"));
-        assert!(labels.contains(&"Show in Explorer"));
-        assert!(labels.contains(&"Move to Trash…"));
-        // Nom de fichier utilisateur jamais traduit.
-        let parent = menu.items.iter()
-            .find(|i| i.id == "contexte.ligne.sous-titres").unwrap();
-        assert_eq!(parent.submenu[0].label, "Mon Film.fr.srt");
-        assert!(RowAction::MoveUp.disabled_reason_lang(true)
-            .unwrap().contains("top of the list"));
-
         let history = row_menu_lang(
             RowKind::History, 0, 1, None, false, 1, true, true,
             true, true, None, true, &RowSubtitles::default(), false, true)
             .unwrap();
         assert_eq!(history.label, "History");
         let labels: Vec<&str> = history.items.iter()
-            .filter(|i| !i.separator)
             .map(|i| i.label.as_str()).collect();
-        assert_eq!(labels, ["Open", "Open in New Window",
-            "Open in Browser", "Copy Address",
+        assert_eq!(labels, ["Play", "Add to Playlist",
             "Remove from History"]);
         let target = title_path_target_lang(
             "C:\\Films\\Mon Film.mkv", true).unwrap();

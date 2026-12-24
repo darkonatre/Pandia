@@ -3675,6 +3675,149 @@ fn fit_window_to_video(
 }
 
 
+/// Taille de fenêtre au clavier façon Nami (Ctrl+0/1/2
+/// moitié/taille réelle/double, Ctrl+3 ajustement à
+/// l'écran, Ctrl+-/Ctrl+= plus petit/plus grand ×1/1,1
+/// et ×1,1) : centrée dans la zone de travail, bornée
+/// dedans au ratio de la vidéo, sidebars contenues
+/// ajoutées comme l'ajustement des réglages rapides
+/// (même modèle pur, aucun doublon). Musique/mini/plein
+/// écran/réduit : refus dit, fenêtre intacte ; moitié/
+/// réelle/double/écran exigent une vidéo réelle, plus
+/// petit/plus grand gardent le ratio courant sans média.
+/// Maximisé : restauré d'abord, comme Nami. Succès
+/// silencieux, le redimensionnement se voit.
+fn resize_window_keyboard(
+    app: &App,
+    player: &Rc<RefCell<Option<Mpv>>>,
+    lock: &Rc<std::cell::Cell<pandia_neuf::aspect_lock::AspectLock>>,
+    has_media: bool,
+    audio_only: bool,
+    music: bool,
+    mini: bool,
+    action: &str,
+) {
+    let en = app.get_lang_en();
+    let refusal = if music {
+        Some(video_notice(
+            "Taille de fenêtre : verrouillée en mode musique",
+            "Window size: locked in music mode", en))
+    } else if mini {
+        Some(video_notice(
+            "Taille de fenêtre : verrouillée en mini-lecteur",
+            "Window size: locked in mini player", en))
+    } else if app.window().is_fullscreen() {
+        Some(video_notice(
+            "Taille de fenêtre : sortir du plein écran d'abord",
+            "Window size: exit full screen first", en))
+    } else if app.window().is_minimized() {
+        Some(video_notice(
+            "Taille de fenêtre : fenêtre réduite",
+            "Window size: window minimized", en))
+    } else {
+        None
+    };
+    if let Some(refusal) = refusal {
+        app.set_notice(refusal.into());
+        return;
+    }
+    let dims = display_dims(player);
+    let needs_video = matches!(
+        action,
+        "window-half" | "window-actual" | "window-double"
+            | "window-fit-screen"
+    );
+    if needs_video && (!has_media || audio_only || dims.is_none()) {
+        app.set_notice(video_notice(
+            "Taille de fenêtre : seulement avec une vidéo en cours",
+            "Window size: only with a video playing", en).into());
+        return;
+    }
+    let bounds = window_bounds(app);
+    let work = work_rect(app);
+    let max_w = bounds.max_w.min(work.w).max(bounds.min_w);
+    let max_h = bounds.max_h.min(work.h).max(bounds.min_h);
+    let sidebar_settings: Vec<f32> = if app.get_edge_to_edge() {
+        Vec::new()
+    } else {
+        let (playlist, settings) = sidebar_slots(app);
+        [playlist, settings]
+            .into_iter()
+            .flatten()
+            .map(|slot| slot.setting)
+            .collect()
+    };
+    let rect = window_rect(app);
+    let (target_w, aspect_w, aspect_h) = match action {
+        "window-half" | "window-actual" | "window-double"
+        | "window-fit-screen" => {
+            let (vw, vh) = dims.expect("vidéo vérifiée");
+            let target = match action {
+                "window-half" => vw as f32 * 0.5,
+                "window-double" => vw as f32 * 2.0,
+                "window-fit-screen" => 32_768.0,
+                _ => vw as f32,
+            };
+            (target, vw as f32, vh as f32)
+        }
+        _ => {
+            // Plus petit/plus grand : largeur vidéo
+            // courante (totale moins sidebars contenues)
+            // × facteur, ratio vidéo si connu, sinon
+            // ratio courant de la fenêtre.
+            let sidebar_now: f32 = sidebar_settings
+                .iter()
+                .map(|setting| {
+                    pandia_neuf::layout::sidebar_display_width(
+                        *setting, 1.0, rect.w)
+                })
+                .sum::<f32>()
+                .min(rect.w * 0.9);
+            let factor = if action == "window-bigger" {
+                1.1
+            } else {
+                1.0 / 1.1
+            };
+            let (aw, ah) = match dims {
+                Some((vw, vh)) if has_media && !audio_only => {
+                    (vw as f32, vh as f32)
+                }
+                _ => (rect.w, rect.h),
+            };
+            ((rect.w - sidebar_now).max(1.0) * factor, aw, ah)
+        }
+    };
+    let Some((w, h)) = pandia_neuf::layout::window_size_at_aspect(
+        target_w, aspect_w, aspect_h,
+        bounds.min_w, bounds.min_h, max_w, max_h,
+        &sidebar_settings,
+    ) else {
+        app.set_notice(video_notice(
+            "Taille de fenêtre : dimensions inconnues pour le moment",
+            "Window size: dimensions unknown right now", en).into());
+        return;
+    };
+    if app.window().is_maximized() {
+        app.window().set_maximized(false);
+    }
+    let (x, y) = pandia_neuf::layout::centered_window_position(
+        work.x, work.y, work.w, work.h, w, h,
+    );
+    {
+        use slint::winit_030::{winit, WinitWindowAccessor};
+        app.window().with_winit_window(|win| {
+            win.set_outer_position(
+                winit::dpi::LogicalPosition::new(x, y),
+            );
+        });
+    }
+    apply_window_size(
+        app,
+        lock,
+        pandia_neuf::aspect_lock::WindowSize::new(w, h),
+    );
+}
+
 /// Rectangle fenêtre courant pour le mode musique
 /// (music_mode.rs) : position extérieure et taille
 /// intérieure en pixels logiques. Restaurer ce couple rend
@@ -18913,8 +19056,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "inspector" => toggle_inspector_window(),
                 "logs" => open_log_window(),
                 "help" => app.set_notice(video_notice(
-                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · Ctrl+D favori · F10 menu unique, clic droit même menu · Ctrl+U URL · Maj+Ctrl+S réglages rapides · Maj+Ctrl+P playlist · Maj+Ctrl+M mini · Maj+Ctrl+K raccourcis · F11 plein écran · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres",
-                    "Space play/pause · F full screen · O current time · Shift+Right/Left next/previous episode · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · Ctrl+D favorite · F10 single menu, right-click same menu · Ctrl+U URL · Shift+Ctrl+S quick settings · Shift+Ctrl+P playlist · Shift+Ctrl+M mini · Shift+Ctrl+K shortcuts · F11 full screen · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position",
+                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · Ctrl+D favori · F10 menu unique, clic droit même menu · Ctrl+U URL · Maj+Ctrl+S réglages rapides · Maj+Ctrl+P playlist · Maj+Ctrl+M mini · Maj+Ctrl+K raccourcis · F11 plein écran · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres · Ctrl+0/1/2/3 taille fenêtre moitié/réelle/double/écran, Ctrl+-/= plus petit/plus grand",
+                    "Space play/pause · F full screen · O current time · Shift+Right/Left next/previous episode · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · Ctrl+D favorite · F10 single menu, right-click same menu · Ctrl+U URL · Shift+Ctrl+S quick settings · Shift+Ctrl+P playlist · Shift+Ctrl+M mini · Shift+Ctrl+K shortcuts · F11 full screen · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position · Ctrl+0/1/2/3 window half/actual/double/fit screen, Ctrl+-/= smaller/bigger",
                     app.get_lang_en()).into()),
                 "show-time" => show_time_notice(&app, &state),
                 // Ctrl+D : même dispatch que le menu
@@ -18979,6 +19122,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let fs = !app.window().is_fullscreen();
                         app.window().set_fullscreen(fs);
                     }
+                }
+                // Tailles de fenêtre au clavier façon
+                // Nami, aucun menu ajouté.
+                "window-half" | "window-actual"
+                | "window-double" | "window-fit-screen"
+                | "window-smaller" | "window-bigger" => {
+                    let (has_media, audio_only) = {
+                        let st = state.borrow();
+                        (st.has_media, st.audio_only)
+                    };
+                    resize_window_keyboard(
+                        &app, &player, &aspect_lock_key,
+                        has_media, audio_only,
+                        music_key.borrow().is_active(),
+                        music_key.borrow().is_mini(),
+                        name.as_str(),
+                    );
                 }
                 "mini" => app.invoke_tool_clicked("pip".into()),
                 "history" => open_history_window(),
@@ -21724,6 +21884,31 @@ mod tests {
             assert!(ui.contains(requis),
                     "rendu bouton Vérifier absent : {requis}");
         }
+    }
+
+    #[test]
+    fn tailles_fenetre_clavier_nami() {
+        // Garde source : les six actions clavier façon
+        // Nami dispatchent vers le même helper, modèle
+        // pur centré/borné, ajustement réglages rapides
+        // gardé, aucun menu ajouté pour les tailles.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {")
+            .next().unwrap_or("");
+        for requis in [
+            "fn resize_window_keyboard(",
+            "\"window-half\" | \"window-actual\"",
+            "window_size_at_aspect(",
+            "centered_window_position(",
+            "fn fit_window_to_video(",
+        ] {
+            assert!(prod.contains(requis),
+                    "taille fenêtre clavier absente : {requis}");
+        }
+        assert_eq!(
+            prod.matches("resize_window_keyboard(").count(),
+            2,
+            "définition + dispatch unique");
     }
 
     #[test]

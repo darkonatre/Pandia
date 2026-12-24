@@ -1549,16 +1549,43 @@ pub fn fit_window_size(
     max_h: f32,
     sidebar_settings: &[f32],
 ) -> Option<(f32, f32)> {
+    // Même modèle que les tailles au clavier, cible =
+    // largeur native : aucun doublon de calcul.
+    window_size_at_aspect(
+        video_w, video_w, video_h,
+        min_w, min_h, max_w, max_h, sidebar_settings,
+    )
+}
+
+/// Taille de fenêtre au clavier façon Nami : zone vidéo
+/// visée `target_w` de large au ratio `aspect_w:aspect_h`
+/// (moitié/taille réelle/double = largeur native ×
+/// 0,5/1/2, ajustement à l'écran = cible immense bornée,
+/// plus petit/plus grand = largeur courante × 1/1,1 ou
+/// 1,1), bornée à la zone de travail en gardant le ratio,
+/// plancher d'usage proportionnel comme l'ajustement à
+/// la vidéo, sidebars contenues ajoutées à la totale par
+/// le même point fixe. Cible, ratio ou bornes invalides :
+/// `None`, l'appelant refuse sans toucher la fenêtre.
+pub fn window_size_at_aspect(
+    target_w: f32,
+    aspect_w: f32,
+    aspect_h: f32,
+    min_w: f32,
+    min_h: f32,
+    max_w: f32,
+    max_h: f32,
+    sidebar_settings: &[f32],
+) -> Option<(f32, f32)> {
     let plausible = |v: f32| v.is_finite() && v > 0.0 && v <= 32_768.0;
-    if !plausible(video_w) || !plausible(video_h)
-        || !plausible(max_w) || !plausible(max_h)
+    if !plausible(target_w) || !plausible(aspect_w)
+        || !plausible(aspect_h) || !plausible(max_w)
+        || !plausible(max_h)
     {
         return None;
     }
     let min_w = if plausible(min_w) { min_w.min(max_w) } else { 0.0 };
     let min_h = if plausible(min_h) { min_h.min(max_h) } else { 0.0 };
-    // Sidebar affichée pour une largeur totale candidate ;
-    // 0 sans réserve latérale.
     let sidebar_at = |total_w: f32| {
         let k = proportion_k(total_w);
         let desired: f32 = sidebar_settings
@@ -1567,22 +1594,23 @@ pub fn fit_window_size(
             .sum();
         desired.min(total_w * 0.9)
     };
-    let mut total_w = video_w.min(max_w);
-    let mut height = video_h.min(max_h);
+    let mut total_w = target_w.min(max_w);
+    let mut height = (target_w * aspect_h / aspect_w).min(max_h);
     for _ in 0..16 {
         let sidebar = sidebar_at(total_w);
         let avail_w = max_w - sidebar;
         if avail_w <= 0.0 {
             return None;
         }
-        // Échelle du film : native, réduite si l'écran
+        // Échelle de la cible : visée, réduite si l'écran
         // l'exige, agrandie seulement jusqu'au plancher.
-        let cap = (avail_w / video_w).min(max_h / video_h);
-        let floor = (min_h / video_h)
-            .max(((min_w - sidebar).max(0.0)) / video_w);
+        let cap = (avail_w / target_w)
+            .min(max_h * aspect_w / (target_w * aspect_h));
+        let floor = (min_h * aspect_w / (target_w * aspect_h))
+            .max(((min_w - sidebar).max(0.0)) / target_w);
         let scale = 1.0_f32.min(cap).max(floor.min(cap));
-        let next_total = video_w * scale + sidebar;
-        let next_height = video_h * scale;
+        let next_total = target_w * scale + sidebar;
+        let next_height = target_w * scale * aspect_h / aspect_w;
         let done = (next_total - total_w).abs() < 0.01
             && (next_height - height).abs() < 0.01;
         total_w = next_total;
@@ -1591,12 +1619,28 @@ pub fn fit_window_size(
             break;
         }
     }
-    // Dernier filet bornes, comme le verrou d'aspect :
-    // rester dans l'écran quoi qu'il arrive.
     Some((
         total_w.clamp(min_w.max(max_w.min(1.0)), max_w),
         height.clamp(min_h.max(max_h.min(1.0)), max_h),
     ))
+}
+
+/// Position centrée dans la zone de travail pour une
+/// taille donnée, façon Nami : centre de la zone, bornée
+/// dedans par `clamp_window_position`.
+pub fn centered_window_position(
+    work_x: f32,
+    work_y: f32,
+    work_w: f32,
+    work_h: f32,
+    w: f32,
+    h: f32,
+) -> (f32, f32) {
+    clamp_window_position(
+        work_x + (work_w - w) / 2.0,
+        work_y + (work_h - h) / 2.0,
+        w, h, work_x, work_y, work_w, work_h,
+    )
 }
 
 /// Barre d'outils OSC personnalisable façon IINA (cahier
@@ -3066,6 +3110,74 @@ mod tests {
             fit_window_size(1280.0, 720.0, 320.0, 200.0, 1900.0, 1015.0, &[]),
             Some((1280.0, 720.0))
         );
+    }
+
+    #[test]
+    fn tailles_fenetre_clavier_nami() {
+        // Moitié / réelle / double d'une vidéo 1280×720,
+        // bornées à la zone de travail, ratio gardé.
+        let half = window_size_at_aspect(
+            640.0, 1280.0, 720.0, 320.0, 200.0,
+            1900.0, 1015.0, &[]).unwrap();
+        assert_eq!(half, (640.0, 360.0));
+        let actual = window_size_at_aspect(
+            1280.0, 1280.0, 720.0, 320.0, 200.0,
+            1900.0, 1015.0, &[]).unwrap();
+        assert_eq!(actual, (1280.0, 720.0));
+        // Double borné par la hauteur de travail.
+        let (w, h) = window_size_at_aspect(
+            2560.0, 1280.0, 720.0, 320.0, 200.0,
+            1900.0, 1015.0, &[]).unwrap();
+        assert!(w <= 1900.0 && (h - 1015.0).abs() < 0.1,
+                "double borné {w}×{h}");
+        assert!((w / h - 1280.0 / 720.0).abs() < 0.001);
+        // Ajustement à l'écran : cible immense, plus
+        // grande taille au ratio dans la zone.
+        let (w, h) = window_size_at_aspect(
+            32768.0, 1280.0, 720.0, 320.0, 200.0,
+            1900.0, 1015.0, &[]).unwrap();
+        assert!((h - 1015.0).abs() < 0.1 && w <= 1900.0);
+        // Plus petit / plus grand : ×1/1,1 et ×1,1, aller
+        // et retour exacts hors bornes.
+        let smaller = window_size_at_aspect(
+            1280.0 / 1.1, 1280.0, 720.0, 320.0, 200.0,
+            1900.0, 1015.0, &[]).unwrap();
+        let back = window_size_at_aspect(
+            smaller.0 * 1.1, 1280.0, 720.0, 320.0, 200.0,
+            1900.0, 1015.0, &[]).unwrap();
+        assert!((back.0 - 1280.0).abs() < 0.1
+            && (back.1 - 720.0).abs() < 0.1);
+        // Plancher d'usage : moitié d'une petite vidéo
+        // agrandie proportionnellement au plancher.
+        let (w, h) = window_size_at_aspect(
+            160.0, 320.0, 180.0, 320.0, 200.0,
+            1900.0, 1015.0, &[]).unwrap();
+        assert!(w >= 320.0 && h >= 200.0, "plancher {w}×{h}");
+        // Sidebar contenue ajoutée à la totale, zone
+        // vidéo à la taille visée.
+        let (w, h) = window_size_at_aspect(
+            1280.0, 1280.0, 720.0, 320.0, 200.0,
+            2560.0, 1440.0, &[360.0]).unwrap();
+        assert!((w - 1640.0).abs() < 1.0 && (h - 720.0).abs() < 0.1,
+                "sidebar contenue {w}×{h}");
+        // Invalides : refus net, aucune taille inventée.
+        for (t, aw, ah) in [
+            (0.0, 1280.0, 720.0), (f32::NAN, 1280.0, 720.0),
+            (640.0, 0.0, 720.0), (640.0, 1280.0, -1.0),
+        ] {
+            assert!(window_size_at_aspect(
+                t, aw, ah, 320.0, 200.0, 1900.0, 1015.0, &[])
+                .is_none());
+        }
+        // Centrage dans la zone de travail, borné dedans.
+        assert_eq!(
+            centered_window_position(
+                0.0, 0.0, 1920.0, 1040.0, 1280.0, 720.0),
+            (320.0, 160.0));
+        assert_eq!(
+            centered_window_position(
+                1920.0, 0.0, 1920.0, 1040.0, 2560.0, 1440.0),
+            (1920.0, 0.0));
     }
 
     #[test]

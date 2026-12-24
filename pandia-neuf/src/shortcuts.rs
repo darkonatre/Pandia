@@ -288,6 +288,13 @@ fn is_reserved(binding: &Binding) -> bool {
         // Ctrl+D favori du média en cours ; Ctrl+Maj+D
         // reste libre pour un raccourci personnalisé.
         Key::Char('d') => !binding.shift,
+        // Tailles de fenêtre façon Nami : Ctrl+0/1/2/3
+        // sans Maj (formes AZERTY de la rangée chiffres
+        // comprises : à & é "), Ctrl+-/Ctrl+= plus
+        // petit/plus grand, Maj admise pour +.
+        Key::Char('0' | '1' | '2' | '3' | 'à' | '&' | 'é' | '"') =>
+            !binding.shift,
+        Key::Char('-' | '=' | '+') => true,
         Key::Char(c) => "oqwmilhjsf,v".contains(c),
         _ => false,
     }
@@ -440,6 +447,26 @@ pub fn resolve(event: &KeyEvent, custom: &CustomShortcuts) -> Option<&'static st
             // touche est consommée par le champ avant
             // d'arriver ici (collage texte natif gardé).
             Key::Char('v') if !event.shift => Some("paste"),
+            // Tailles de fenêtre façon Nami : Ctrl+0/1/2
+            // moitié/taille réelle/double, Ctrl+3
+            // ajustement à l'écran, Ctrl+-/Ctrl+= plus
+            // petit/plus grand (×1/1,1 et ×1,1). Formes
+            // AZERTY de la rangée chiffres acceptées
+            // (à & é "), aucun menu ajouté.
+            Key::Char('0' | 'à') if !event.shift => {
+                Some("window-half")
+            }
+            Key::Char('1' | '&') if !event.shift => {
+                Some("window-actual")
+            }
+            Key::Char('2' | 'é') if !event.shift => {
+                Some("window-double")
+            }
+            Key::Char('3' | '"') if !event.shift => {
+                Some("window-fit-screen")
+            }
+            Key::Char('-') => Some("window-smaller"),
+            Key::Char('=' | '+') => Some("window-bigger"),
             // Ctrl+D façon navigateur : favori du média
             // en cours, même dispatch que le menu Lecture.
             // Répétition ignorée : maintenir Ctrl+D ne
@@ -637,6 +664,34 @@ mod tests {
         assert_eq!(ctrl("m", true), Some("mini"));
         assert_eq!(ctrl("k", true), Some("shortcuts"));
         assert_eq!(ctrl(",", false), Some("settings"));
+        // Tailles de fenêtre façon Nami, formes AZERTY
+        // de la rangée chiffres comprises, Maj+chiffre
+        // libre, personnalisé réservé refusé.
+        assert_eq!(ctrl("0", false), Some("window-half"));
+        assert_eq!(ctrl("1", false), Some("window-actual"));
+        assert_eq!(ctrl("2", false), Some("window-double"));
+        assert_eq!(ctrl("3", false), Some("window-fit-screen"));
+        assert_eq!(ctrl("à", false), Some("window-half"));
+        assert_eq!(ctrl("&", false), Some("window-actual"));
+        assert_eq!(ctrl("é", false), Some("window-double"));
+        assert_eq!(ctrl("\"", false), Some("window-fit-screen"));
+        assert_eq!(ctrl("-", false), Some("window-smaller"));
+        assert_eq!(ctrl("=", false), Some("window-bigger"));
+        assert_eq!(ctrl("+", true), Some("window-bigger"));
+        assert_eq!(ctrl("1", true), None);
+        for spec in ["Ctrl+0", "Ctrl+1", "Ctrl+2", "Ctrl+3",
+                     "Ctrl+-", "Ctrl+=", "Ctrl++"] {
+            assert!(validate_spec(spec).is_err(), "{spec}");
+        }
+        // Un ancien personnalisé sur Ctrl+1 retombe sur
+        // son défaut, jamais volé en silence ni mort.
+        let c2 = CustomShortcuts::from_specs(
+            ["Ctrl+1", "F", "Maj+Droite", "Maj+Gauche",
+             "PageDown", "PageUp", "M", "S"]);
+        let mut e = ev("1");
+        e.ctrl = true;
+        assert_eq!(resolve(&e, &c2), Some("window-actual"));
+        assert_eq!(resolve(&ev(" "), &c2), Some("pause"));
         assert_eq!(ctrl("i", false), Some("inspector"));
         assert_eq!(resolve(&ev("F11"), &c), Some("fullscreen"));
         // Sans régression : formes sans Maj inchangées,
@@ -698,7 +753,7 @@ mod tests {
         assert!(validate_spec("Ctrl+G").is_ok());
         assert!(validate_spec("Maj+Ctrl+D").is_ok());
         assert!(validate_spec("Maj+Ctrl+G").is_err());
-        for reserved in ["Ctrl+O", "Ctrl+Q", "Ctrl+D", "Ctrl+U", "Échap", "F1", "F10", "Maj+F10", "F11", "Maj+Ctrl+S", "Maj+Ctrl+P", "Maj+Ctrl+M", "Maj+Ctrl+K", "Ctrl+,", "Ctrl+I"] {
+        for reserved in ["Ctrl+O", "Ctrl+Q", "Ctrl+D", "Ctrl+U", "Échap", "F1", "F10", "Maj+F10", "F11", "Maj+Ctrl+S", "Maj+Ctrl+P", "Maj+Ctrl+M", "Maj+Ctrl+K", "Ctrl+,", "Ctrl+I", "Ctrl+0", "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+-", "Ctrl+=", "Ctrl++"] {
             assert!(validate_spec(reserved).is_err(), "{reserved}");
         }
         assert!(validate_spec("n'importe quoi").is_err());

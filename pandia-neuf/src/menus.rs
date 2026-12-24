@@ -70,15 +70,6 @@ pub enum Rotation {
     Deg270,
 }
 
-/// Encodage des sous-titres choisi (menu Sous-titres ▸ Encodage).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SubtitleEncoding {
-    #[default]
-    Auto,
-    Utf8,
-    Windows1252,
-}
-
 /// État minimal dont dérivent coches et grisés des menus.
 ///
 /// Les compteurs (`*_count`) alimentent les sous-menus dynamiques
@@ -160,7 +151,6 @@ pub struct MenuContext {
     pub current_audio_track: Option<usize>,
     pub current_subtitle_track: Option<usize>,
     pub current_secondary_subtitle_track: Option<usize>,
-    pub subtitle_encoding: SubtitleEncoding,
     /// Périphériques de sortie réels (libmpv
     /// `audio-device-list`, `auto` déjà écarté : il est
     /// représenté par « Par défaut (automatique) ») et
@@ -238,7 +228,6 @@ impl Default for MenuContext {
             current_audio_track: None,
             current_subtitle_track: None,
             current_secondary_subtitle_track: None,
-            subtitle_encoding: SubtitleEncoding::default(),
             audio_devices: Vec::new(),
             audio_device_selection: AudioDeviceSelection::default(),
             can_delete_current_file: false,

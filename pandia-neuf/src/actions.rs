@@ -385,7 +385,6 @@ mod menu_registry_tests {
     use super::*;
     use crate::menus::{
         build_menus, AspectRatio, Menu, MenuContext, MenuItem, Rotation, Sidebar,
-        SubtitleEncoding,
     };
     use std::collections::{HashMap, HashSet};
 
@@ -430,7 +429,6 @@ mod menu_registry_tests {
             current_audio_track: Some(1),
             current_subtitle_track: Some(0),
             current_secondary_subtitle_track: Some(1),
-            subtitle_encoding: SubtitleEncoding::Utf8,
             recent_labels: vec![Some("Film récent".into()), None, None],
             playlist_labels: vec![Some("Épisode 1".into()), None, None],
             playlist_missing: vec![false, true, false],
@@ -525,10 +523,9 @@ mod menu_registry_tests {
                 },
             ),
             (
-                "panneau_audio_encodage_cp1252",
+                "panneau_audio",
                 MenuContext {
                     settings_sidebar: Some(Sidebar::Audio),
-                    subtitle_encoding: SubtitleEncoding::Windows1252,
                     ..p.clone()
                 },
             ),

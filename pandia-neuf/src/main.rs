@@ -16669,7 +16669,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let libmpv_available = player.borrow().is_some();
             let mut secondary_idx = None;
             let mut sub_ids: Vec<i64> = Vec::new();
-            let mut encoding = pandia_neuf::menus::SubtitleEncoding::Auto;
             // Périphériques de sortie réels + courant ; sans
             // libmpv, repli honnête sur le réglage persisté
             // (défaut coché si auto/vide, aucune coche sinon).
@@ -16725,8 +16724,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 sub_delay = m.get_string("sub-delay").and_then(|v| v.parse().ok()).unwrap_or(0.0);
                 chapter_idx = m.get_i64("chapter").and_then(|c| usize::try_from(c).ok());
                 // Coches réelles : format, rotation,
-                // miroirs, boucle A-B, secondaire, encodage.
-                use pandia_neuf::menus::{AspectRatio, Rotation, SubtitleEncoding};
+                // miroirs, boucle A-B, secondaire.
+                use pandia_neuf::menus::{AspectRatio, Rotation};
                 if let Some(ratio) = m.get_string("video-aspect-override")
                     .and_then(|v| v.parse::<f64>().ok()).filter(|v| *v > 0.0) {
                     aspect = [
@@ -16758,13 +16757,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 secondary_idx = m.get_string("secondary-sid")
                     .and_then(|v| v.parse::<i64>().ok())
                     .and_then(|id| sub_ids.iter().position(|candidate| *candidate == id));
-                encoding = match m.get_string("sub-codepage").as_deref() {
-                    Some(v) if v.contains("1252") => SubtitleEncoding::Windows1252,
-                    Some(v) if v.to_ascii_lowercase().contains("utf") => {
-                        SubtitleEncoding::Utf8
-                    }
-                    _ => SubtitleEncoding::Auto,
-                };
             }
             // Récents : titre réel ou nom de fichier propre ;
             // playlist : nom de l'élément. Compteurs dérivés des
@@ -16831,7 +16823,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 flip_horizontal: flip_h, flip_vertical: flip_v,
                 hide_secondary_subtitles: hide_secondary,
                 current_secondary_subtitle_track: secondary_idx,
-                subtitle_encoding: encoding,
                 recent_count: recent_labels.len(),
                 playlist_count,
                 chapter_count: chapter_labels.len(),
@@ -21011,6 +21002,32 @@ mod tests {
             assert!(zone.contains("event.text == Key.Escape"),
                     "Échap absent sur {champ}");
         }
+    }
+
+    #[test]
+    fn encodage_sous_titres_purge_regle1_nami() {
+        // Encodage sous-titres absent de Nami, purgé
+        // (règle n°1) : enum et champ de contexte menu
+        // construits à chaque ouverture mais jamais lus,
+        // aucun réglage ni raccourci ne le proposait.
+        // Pistes, visibilité des sous-titres et décodage
+        // Windows-1252 des playlists à l'import gardés.
+        for (nom, source) in [
+            ("menus", include_str!("menus.rs")),
+            ("actions", include_str!("actions.rs")),
+            ("main", include_str!("main.rs")),
+        ] {
+            let prod = source.split("\nmod tests {").next().unwrap_or("");
+            for absent in [concat!("Subtitle", "Encoding"),
+                           concat!("subtitle", "_encoding"),
+                           concat!("sub", "-codepage")] {
+                assert!(!prod.contains(absent),
+                        "encodage orphelin {nom} : {absent}");
+            }
+        }
+        let launch = include_str!("launch.rs");
+        assert!(launch.contains("windows_1252_char"),
+                "décodage playlist import absent");
     }
 
     #[test]

@@ -1,7 +1,6 @@
 //! Fondations du lecteur neuf Pandia façon IINA.
 //! Prototype 0B : composition vidéo libmpv sous Slint.
 
-pub mod about;
 pub mod accessibility;
 pub mod atomic_write;
 pub mod clipboard;
@@ -53,6 +52,7 @@ pub mod tracks;
 pub mod trash;
 pub mod update_network;
 pub mod update_trigger;
+pub mod version;
 pub mod window_chrome;
 
 pub fn fmt_time(seconds: f64) -> String {

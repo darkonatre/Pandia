@@ -620,15 +620,15 @@ mod tests {
         // Régression vécue chez Redouane 18 déc. : ../assets/panda.png
         // existait en local Muse, jamais poussé, compilation cassée
         // chez lui. Le panda détouré vit dans ui/assets de ce crate.
-        // Neuf usages : état vide sans média,
+        // Huit usages : état vide sans média,
         // audio/musique, inspecteur,
-        // fenêtre À propos, fenêtre historique, fenêtre
+        // fenêtre historique, fenêtre
         // Réglages, fenêtre Journal, bandeau mise à jour,
         // progression de téléchargement réseau — même
         // image. Plus dans la barre haute : titre centré
         // façon IINA sans panda (test écran 23 déc. 2026).
         assert!(!UI.contains("../assets/panda.png"));
-        assert_eq!(UI.matches("@image-url(\"assets/panda_transparent.png\")").count(), 9);
+        assert_eq!(UI.matches("@image-url(\"assets/panda_transparent.png\")").count(), 8);
         // Autonomie : un clone frais compile sans avoir
         // construit l'ancien lecteur rust/ (build.rs
         // matérialise le PNG depuis ce texte versionné).
@@ -641,7 +641,7 @@ mod tests {
     fn echelle_typographique_stricte() {
         // Fluent WinUI 3 : Body 14 (compact 13), Caption
         // plancher 12, sous-titres 14, panneaux 16–20,
-        // titre d'état vide Nami 16, À propos 28.
+        // titre d'état vide Nami 16, display 28.
         // Exceptions 9–10
         // graduations. Toute autre taille
         // littérale dans font-size est refusée, graisses
@@ -741,7 +741,7 @@ mod tests {
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 23, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + titre musique + fenêtres historique, Réglages (contrôles, survol), Journal, Inspecteur et À propos
+        assert_eq!(named.len(), 21, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + titre musique + fenêtres historique, Réglages (contrôles, survol), Journal et Inspecteur
         // Réglages Nami : aucune animation de page.
         let ui = UI.replace("\r\n", "\n");
         for interdit in [

@@ -98,7 +98,6 @@ mod tests {
             "accessible-role: radio-button;",
             "\"Move this file to the trash?\"",
             "\"Search the inspector\"",
-            "\"About Pandia\"",
         ] {
             assert!(ui.contains(needle), "annotation absente : {needle}");
         }

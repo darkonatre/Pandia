@@ -46,7 +46,10 @@ pandia-neuf.exe [fichier.mkv]
 ici », Ctrl+O) ; aucun écran d'accueil Reprendre, aucune
 IPTV (supprimés le 24 déc. 2026, absents de Nami).
 Historique, reprise de position, playlist locale
-.m3u/.m3u8/.pls et ouverture d'URL restent.
+.m3u/.m3u8/.pls et ouverture d'URL restent. Aucune
+fenêtre À propos / Points forts : absente de Nami, elle
+a été purgée avec son moteur sans appelant ; seule la
+version technique reste pour mises à jour/diagnostic.
 
 ## Reste à prouver chez Redouane
 

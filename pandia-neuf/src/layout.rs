@@ -3613,7 +3613,7 @@ mod tests {
         // dessiné maison arrondi remplace les symboles
         // texte fermer/effacer/retirer, pas à pas,
         // monter/descendre, dépliage historique,
-        // chevron Réglages et puces À propos, aux mêmes
+        // chevron Réglages, aux mêmes
         // emplacements et avec les mêmes couleurs
         // d'état ; aucun asset copié, aucune zone
         // tactile ni libellé Narrator nouveau.
@@ -3631,7 +3631,7 @@ mod tests {
             assert!(ui.contains(requis),
                 "garde glyphes dessinés absente : {requis}");
         }
-        assert!(ui.matches("DrawnGlyph {").count() >= 18,
+        assert!(ui.matches("DrawnGlyph {").count() >= 17,
             "branchements glyphes dessinés incomplets");
         for symbole in [
             "text: \"✕\"", "text: \"↑\"", "text: \"↓\"",
@@ -3662,11 +3662,11 @@ mod tests {
         // en police Windows à son œil) : nom exact
         // unique « Segoe UI Variable », jamais une
         // liste à virgules que Slint ne lit pas comme
-        // une pile de replis. Six fenêtres, et plus
+        // une pile de replis. Cinq fenêtres, et plus
         // aucune famille explicite concurrente.
         assert_eq!(
             ui.matches("default-font-family: \"Segoe UI Variable\";").count(),
-            6, "police Segoe UI Variable sur les six fenêtres");
+            5, "police Segoe UI Variable sur les cinq fenêtres");
         assert!(!ui.contains("Segoe UI Variable Text,"),
             "liste de polices à virgules revenue");
         // Titre centré façon IINA, sans panda dans la

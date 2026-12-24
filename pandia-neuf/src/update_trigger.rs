@@ -584,12 +584,9 @@ assert_eq!(
         // Le fichier versionné concorde avec la version
         // réelle et porte de vraies puces.
         let shipped = include_str!("../packaging/NOTES-VERSION.txt");
-        let current = Version::parse(crate::about::version()).unwrap();
+        let current = Version::parse(crate::version::current()).unwrap();
         let shipped_notes = parse_release_notes(shipped, &current);
         assert!(shipped_notes.len() >= 5);
-        // Pas de dérive entre les notes du paquet et
-        // celles de la fenêtre À propos de cette version.
-        assert_eq!(shipped_notes[0], crate::about::content(false).notes[0]);
     }
 
     #[test]

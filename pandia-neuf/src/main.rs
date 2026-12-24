@@ -20985,6 +20985,36 @@ mod tests {
     }
 
     #[test]
+    fn arret_effacement_playlist_purge_regle1_nami() {
+        // Arrêter en effaçant la playlist absent de Nami,
+        // purgé (règle n°1) : l'effacement total de la
+        // playlist n'avait aucun appelant hors son propre
+        // test, aucune surface ne le proposait (menu plat,
+        // clic droit, raccourcis directs et
+        // personnalisables, réglages rapides, OSC, menus
+        // de ligne, SMTC/barre des tâches/touches média,
+        // CLI), ancien id lecture.arreter rejeté par le
+        // registre avant dispatch, aucune clé persistée.
+        // Voisins vivants gardés : fermer (Ctrl+W, arrêt
+        // sans effacer), touche média Stop vers fermer,
+        // vider sauf l'élément en cours au menu de ligne,
+        // retrait d'entrées et effacement du courant.
+        let panels = include_str!("panels.rs");
+        let prod = panels.split("\nmod tests {").next().unwrap_or("");
+        let absent = concat!("Vide la liste et annule", " le mélange");
+        assert!(!prod.contains(absent),
+                "effacement playlist orphelin : {absent}");
+        for requis in ["retain_only_current", "clear_current"] {
+            assert!(prod.contains(requis),
+                    "voisin vivant absent : {requis}");
+        }
+        let main = include_str!("main.rs");
+        let prod_main = main.split("\nmod tests {").next().unwrap_or("");
+        assert!(prod_main.contains("m.command(&[\"stop\"])"),
+                "arrêt fermer absent");
+    }
+
+    #[test]
     fn url_nouvelle_fenetre_purgee_regle1_nami() {
         // URL en nouvelle fenêtre absente de Nami (menu :
         // ouvrir une URL et ouvrir dans une nouvelle

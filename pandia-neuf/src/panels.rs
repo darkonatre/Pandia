@@ -1029,17 +1029,6 @@ impl Playlist {
         self.purge_selection();
     }
 
-    /// Vide la liste et annule le mélange. Le mode de boucle, qui est une
-    /// préférence de lecture, est conservé.
-    pub fn clear(&mut self) {
-        self.items.clear();
-        self.current = None;
-        self.original_order = None;
-        self.sort_mode = None;
-        self.selected.clear();
-        self.selection_anchor = None;
-    }
-
     /// Complète les durées inconnues depuis des durées déjà
     /// connues ailleurs (historique de lecture, média en
     /// cours), façon IINA : la playlist affiche la durée de
@@ -4327,13 +4316,6 @@ mod tests {
         p.select_click(2, true, false); // b + absent
         assert!(p.retain_only_current());
         assert!(!p.has_selection());
-        // clear() : sélection et ancre parties.
-        let mut q = playlist_of(&["a", "b"]);
-        q.select_click(0, false, false);
-        q.select_click(1, false, true);
-        q.clear();
-        assert!(!q.has_selection());
-        assert!(!q.clear_selection());
     }
 
     #[test]
@@ -5058,8 +5040,7 @@ mod tests {
         );
         let mut p = Playlist::new();
         assert_eq!(p.cycle_loop_mode(), LoopMode::File);
-        p.clear();
-        assert_eq!(p.loop_mode(), LoopMode::File, "clear conserve la boucle");
+        assert_eq!(p.loop_mode(), LoopMode::File);
     }
 
     #[test]

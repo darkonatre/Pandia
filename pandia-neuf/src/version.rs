@@ -1,6 +1,6 @@
 //! Version technique de Pandia, source unique lue dans
 //! `Cargo.toml` à la compilation. Elle sert aux mises à
-//! jour et au diagnostic ; aucune fenêtre À propos ne la
+//! jour ; aucune fenêtre À propos ne la
 //! publie, cette surface absente de Nami ayant été purgée
 //! par la règle n°1 stricte.
 

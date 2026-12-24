@@ -42,8 +42,8 @@ fn unesc(s: &str) -> String {
     out
 }
 
-/// Origine du dossier de données, pour le diagnostic support
-/// (jamais le chemin lui-même dans un rapport copiable).
+/// Origine du dossier de données (jamais le chemin
+/// lui-même dans un journal ou un rapport).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DataMode {
     /// `PANDIA_NEUF_DATA` explicite (tests/support).

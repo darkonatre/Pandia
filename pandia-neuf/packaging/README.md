@@ -224,8 +224,7 @@ vide ne suffit pas), les données restent dans
 `%APPDATA%\PandiaNeuf`. Aucune migration automatique :
 créer ou retirer le marqueur puis relancer change
 d'emplacement, les anciennes données restent où elles sont.
-Le diagnostic copiable (Aide) dit « Données : portables »
-sans jamais inclure le chemin. La fenêtre porte alors
+La fenêtre porte alors
 l'identité Shell distincte `Pandia.PandiaNeuf.Portable`
 (pas de regroupement/épinglage partagé avec l'installé)
 et aucun média n'est ajouté aux Récents/Jump List

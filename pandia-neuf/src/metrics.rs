@@ -5,7 +5,7 @@
 //! bloquante : on mesure pour prouver, pas pour brider.
 //! Échantillonnage borné (au plus 2 fois par seconde, anneau
 //! p95 de 240 rendus), aucune donnée personnelle : que des
-//! nombres, affichés dans le diagnostic copiable et le journal.
+//! nombres, affichés dans le journal.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -30,9 +30,9 @@ const LONG_FRAME_AFTER: Duration = Duration::from_millis(25);
 /// n'a pas le même sens qu'une image à 26 ms).
 const STALL_AFTER: Duration = Duration::from_millis(100);
 
-/// Instantané typé des mesures, consommé par le diagnostic
-/// copiable (diagnostic.rs) : aucun texte libre, donc aucun
-/// chemin ni identifiant ne peut y entrer.
+/// Instantané typé des mesures, consommé par le journal :
+/// aucun texte libre, donc aucun chemin ni identifiant ne
+/// peut y entrer.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PerfSnapshot {
     pub uptime_s: f64,
@@ -244,8 +244,8 @@ impl Metrics {
         }
     }
 
-    /// Ligne journal/écran : mêmes nombres que le diagnostic,
-    /// forme courte. RAM/CPU viennent du dernier échantillon
+    /// Ligne journal/écran, forme courte. RAM/CPU viennent
+    /// du dernier échantillon
     /// (aucune lecture système ici).
     pub fn summary(&self) -> String {
         let s = self.snapshot();

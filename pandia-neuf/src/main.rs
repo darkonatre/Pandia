@@ -1608,8 +1608,8 @@ fn open_in_explorer(path: &std::path::Path, reveal: bool, lang_en: bool) -> Resu
 /// Copie du texte dans le presse-papiers système (clip / pbcopy /
 /// wl-copy / xclip). `false` si aucun outil n'a accepté.
 /// Copie hors thread UI : l'outil externe (clip/pbcopy/…)
-/// peut traîner, l'interface ne doit jamais geler pour un
-/// diagnostic. Résultat rendu par `on_done` sur un thread
+/// peut traîner, l'interface ne doit jamais geler pour une
+/// copie. Résultat rendu par `on_done` sur un thread
 /// de travail ; à l'appelant de revenir sur l'UI.
 fn copy_to_clipboard_async(
     text: String,
@@ -13530,8 +13530,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     )
                 };
                 if count == 0 { return; }
-                // Même mécanisme que le diagnostic :
-                // copie hors thread UI, résultat dit
+                // Copie hors thread UI, résultat dit
                 // dans le pied de cette fenêtre si elle
                 // est toujours ouverte sur la même
                 // génération et hors lecture (Weak et
@@ -17833,8 +17832,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // au clavier : les deux valident le même id.
     // Veille inhibée pendant la lecture (power.rs) :
     // garde du thread d'interface, synchronisée par la
-    // minuterie média plus bas, relâchée à la fermeture,
-    // lue par le diagnostic.
+    // minuterie média plus bas, relâchée à la fermeture.
     let wake = Rc::new(RefCell::new(
         pandia_neuf::power::WakeGuard::new()));
     // Coller façon IINA (clipboard.rs) : fichiers copiés
@@ -22578,7 +22576,7 @@ mod tests {
         // forts, absente de Nami et sans appelant depuis le
         // menu plat, est purgée en profondeur. Seule la
         // version technique reste, source unique Cargo pour
-        // les mises à jour et le diagnostic ; l'ancien
+        // les mises à jour ; l'ancien
         // fichier de géométrie utilisateur n'est ni lu ni
         // écrit, et il n'est pas effacé par le logiciel.
         let ui = include_str!("../ui/app.slint")
@@ -22625,6 +22623,49 @@ mod tests {
                 "version recopiée en dur dans main.rs");
         assert!(!ui.contains(version_figee),
                 "version recopiée en dur dans app.slint");
+    }
+
+    #[test]
+    fn diagnostic_copiable_purge_regle1_nami() {
+        // Règle n°1 stricte : le diagnostic copiable,
+        // absent de Nami et sans appelant depuis le menu
+        // plat, est purgé. Métriques, journal, veille,
+        // mode de données et version technique restent
+        // car ils ont encore des appelants réels.
+        let lib = include_str!("lib.rs");
+        assert!(!lib.contains("pub mod diagnostic;"));
+        let main = include_str!("main.rs")
+            .replace("\r\n", "\n");
+        let avant_test = main
+            .split("fn diagnostic_copiable_purge_regle1_nami")
+            .next()
+            .unwrap_or("");
+        for absent in [
+            "pandia_neuf::diagnostic",
+            "diagnostic::report",
+            "Copier les informations de diagnostic",
+            "Copy diagnostic information",
+        ] {
+            assert!(!avant_test.contains(absent),
+                    "diagnostic copiable revenu : {absent}");
+        }
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        for absent in [
+            "Copier les informations de diagnostic",
+            "Copy diagnostic information",
+        ] {
+            assert!(!ui.contains(absent),
+                    "entrée diagnostic revenue : {absent}");
+        }
+        for requis in [
+            "pandia_neuf::metrics::Metrics",
+            "pandia_neuf::power::WakeGuard::new()",
+            "pandia_neuf::version::current()",
+        ] {
+            assert!(avant_test.contains(requis),
+                    "moteur gardé perdu : {requis}");
+        }
     }
 
     #[test]

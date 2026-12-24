@@ -10,7 +10,6 @@ pub mod context_menu;
 pub mod cover_art;
 pub mod custom_crop;
 pub mod default_apps;
-pub mod diagnostic;
 pub mod delogo;
 pub mod audio_devices;
 pub mod equalizer;

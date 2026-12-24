@@ -34,8 +34,8 @@ pub enum WakeRequest {
 }
 
 impl WakeRequest {
-    /// Code stable pour le diagnostic (liste blanche côté
-    /// `diagnostic.rs`, jamais un chemin ni une donnée).
+    /// Code stable pour le journal (jamais un chemin ni
+    /// une donnée).
     pub fn code(self) -> &'static str {
         match self {
             WakeRequest::None => "none",

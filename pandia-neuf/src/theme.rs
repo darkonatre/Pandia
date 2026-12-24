@@ -941,7 +941,7 @@ mod tests {
         );
         assert_eq!(
             ui.matches("enabled: root.has-media && root.osc-shown && root.osc-tools-shown;").count(),
-            8 // zones souris + miroirs accessibles
+            10 // zones souris + miroirs accessibles
         );
         assert!(!ui.contains("enabled: root.has-media && root.osc-visible"));
         // Bulle seek x : même définition dockée côté Rust,

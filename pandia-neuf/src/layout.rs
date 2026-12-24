@@ -859,12 +859,13 @@ pub fn osc_width(window_w: f32) -> f32 {
 /// treize zones d'infobulle, indices 0..12 dans l'ordre
 /// prev/play/next, musique (muet, playlist, pochette,
 /// retour), durée, volume, outils (PiP, playlist,
-/// réglages rapides, plein écran). L'interface publie le
+/// mode musique, réglages rapides, plein écran).
+/// L'interface publie le
 /// masque des zones présentes dans le mode courant
 /// (`osc-focus-mask` dans app.slint, source unique
 /// `osc-focus-available`) ; ce modèle pur ne fait que
 /// naviguer dedans.
-pub const OSC_FOCUS_ZONES: i32 = 13;
+pub const OSC_FOCUS_ZONES: i32 = 14;
 
 /// Pas Tab (Maj+Tab si `shift`) dans les boutons OSC :
 /// depuis -1 (lecteur), entre sur la première zone
@@ -1643,24 +1644,29 @@ pub fn centered_window_position(
     )
 }
 
-/// Barre d'outils OSC personnalisable façon IINA (cahier
-/// §2 : quatre outils 24 × k, défaut PiP / playlist /
-/// réglages rapides / plein écran ; menus.md : barre
-/// d'outils personnalisable dans Réglages Interface).
+/// Barre d'outils OSC personnalisable façon Nami :
+/// cinq outils 24 × k, défaut PiP / playlist /
+/// réglages rapides / plein écran, mode musique
+/// configurable absent de la barre par défaut comme
+/// chez Nami (bouton de barre d'outils des
+/// Préférences Interface).
 /// Modèle pur, source unique des identifiants de
 /// préférences, du nombre d'outils, de leur largeur et de
 /// la géométrie dockée qui en dépend (volume, durée,
 /// piste, seuils de retrait) ; l'interface Slint porte
 /// les mêmes formules, gardées par les tests source.
-/// Tous activés = géométrie historique exacte (outils
-/// 96, volume à 224 du bord droit, piste −480, seuils
-/// 700/560). Aucun outil = zone absente, aucun trou :
+/// Défaut = géométrie historique exacte (quatre
+/// outils 96, volume à 224 du bord droit, piste −480,
+/// seuils 700/560) ; musique activée = un outil de
+/// plus, mêmes formules. Aucun outil = zone absente,
+/// aucun trou :
 /// volume et durée se recollent au bord droit et la
 /// piste récupère la place.
 pub const OSC_TOOL_W_PT: f32 = 24.0;
-pub const OSC_TOOL_PREF_IDS: [&str; 4] = [
+pub const OSC_TOOL_PREF_IDS: [&str; 5] = [
     "interface.osc_tool_pip",
     "interface.osc_tool_playlist",
+    "interface.osc_tool_music",
     "interface.osc_tool_quick_settings",
     "interface.osc_tool_fullscreen",
 ];
@@ -1669,28 +1675,39 @@ pub const OSC_TOOL_PREF_IDS: [&str; 4] = [
 pub struct OscTools {
     pub pip: bool,
     pub playlist: bool,
+    pub music: bool,
     pub quick_settings: bool,
     pub fullscreen: bool,
 }
 
 impl Default for OscTools {
     fn default() -> Self {
-        Self { pip: true, playlist: true, quick_settings: true, fullscreen: true }
+        Self {
+            pip: true, playlist: true, music: false,
+            quick_settings: true, fullscreen: true,
+        }
     }
 }
 
 impl OscTools {
     /// Préférences absentes ou illisibles (`None`) =
-    /// outil affiché, le défaut IINA ; jamais un outil
-    /// perdu sur une valeur corrompue.
-    pub fn from_options(options: [Option<bool>; 4]) -> Self {
-        let [pip, playlist, quick_settings, fullscreen] =
-            options.map(|value| value.unwrap_or(true));
-        Self { pip, playlist, quick_settings, fullscreen }
+    /// défaut Nami de chaque outil (musique masquée,
+    /// les quatre autres affichés) ; jamais un outil
+    /// perdu ni inventé sur une valeur corrompue.
+    pub fn from_options(options: [Option<bool>; 5]) -> Self {
+        let defaults = [true, true, false, true, true];
+        let [pip, playlist, music, quick_settings, fullscreen] =
+            std::array::from_fn(|i| {
+                options[i].unwrap_or(defaults[i])
+            });
+        Self { pip, playlist, music, quick_settings, fullscreen }
     }
 
-    pub fn as_array(self) -> [bool; 4] {
-        [self.pip, self.playlist, self.quick_settings, self.fullscreen]
+    pub fn as_array(self) -> [bool; 5] {
+        [
+            self.pip, self.playlist, self.music,
+            self.quick_settings, self.fullscreen,
+        ]
     }
 
     pub fn count(self) -> usize {
@@ -3328,11 +3345,13 @@ mod tests {
 
     #[test]
     fn outils_osc_defaut_historique_exact() {
-        // Absent/illisible = tous affichés, géométrie
+        // Absent/illisible = défaut Nami (musique
+        // masquée, quatre autres affichés), géométrie
         // historique au point près : aucun changement
         // visible pour qui ne touche pas au réglage.
-        for tools in [OscTools::default(), OscTools::from_options([None; 4])] {
-            assert_eq!(tools.as_array(), [true; 4]);
+        for tools in [OscTools::default(), OscTools::from_options([None; 5])] {
+            assert_eq!(tools.as_array(),
+                [true, true, false, true, true]);
             assert_eq!(tools.count(), 4);
             assert_eq!(tools.width_pt(), 96.0);
             assert_eq!(tools.cluster_pt(), 104.0);
@@ -3350,19 +3369,23 @@ mod tests {
         }
         // Une valeur illisible isolée ne perd que son
         // repli : les choix explicites voisins tiennent.
-        let mixte = OscTools::from_options([Some(false), None, Some(true), None]);
-        assert_eq!(mixte.as_array(), [false, true, true, true]);
+        let mixte = OscTools::from_options(
+            [Some(false), None, Some(true), None, None]);
+        assert_eq!(mixte.as_array(),
+            [false, true, true, true, true]);
+        assert_eq!(mixte.count(), 4);
     }
 
     #[test]
-    fn outils_osc_seize_combinaisons() {
+    fn outils_osc_trente_deux_combinaisons() {
         // Exhaustif : nombre, largeur 24 × n, groupe
         // docké, seuils et retraits suivent le seul
         // nombre d'outils, quel que soit lesquels.
-        for mask in 0u8..16 {
+        for mask in 0u8..32 {
             let shown = [
                 mask & 1 != 0, mask & 2 != 0,
                 mask & 4 != 0, mask & 8 != 0,
+                mask & 16 != 0,
             ];
             let tools = OscTools::from_options(shown.map(Some));
             let n = shown.into_iter().filter(|v| *v).count();
@@ -3424,13 +3447,20 @@ mod tests {
     fn osc_focus_clavier_navigation() {
         // Vidéo flottante par défaut : transport, durée,
         // volume, quatre outils (indices 0,1,2,7,8,9,10,
-        // 11,12), zones musique absentes sautées.
-        let video = 0b1_1111_1000_0111u32;
+        // 12,13 ; mode musique 11 masqué par défaut),
+        // zones musique absentes sautées.
+        let video = 0b11_0111_1000_0111u32;
         assert_eq!(osc_focus_step(-1, false, video), 0);
         assert_eq!(osc_focus_step(0, false, video), 1);
         assert_eq!(osc_focus_step(2, false, video), 7);
-        assert_eq!(osc_focus_step(12, false, video), -1);
-        assert_eq!(osc_focus_step(-1, true, video), 12);
+        assert_eq!(osc_focus_step(10, false, video), 12);
+        assert_eq!(osc_focus_step(13, false, video), -1);
+        assert_eq!(osc_focus_step(-1, true, video), 13);
+        // Bouton musique activé : il entre entre
+        // playlist (10) et réglages rapides (12).
+        let video_music = video | 1 << 11;
+        assert_eq!(osc_focus_step(10, false, video_music), 11);
+        assert_eq!(osc_focus_step(11, false, video_music), 12);
         assert_eq!(osc_focus_step(7, true, video), 2);
         assert_eq!(osc_focus_step(0, true, video), -1);
         // Musique, pilule volume fermée : transport,
@@ -3448,15 +3478,15 @@ mod tests {
         // Outils personnalisés réduits, étiquettes et
         // volume retirés en dockée étroite : seuls le
         // transport et l'outil restant sont atteignables.
-        let narrow = 0b111 | 1 << 12;
-        assert_eq!(osc_focus_step(2, false, narrow), 12);
-        assert_eq!(osc_focus_step(12, true, narrow), 2);
+        let narrow = 0b111 | 1 << 13;
+        assert_eq!(osc_focus_step(2, false, narrow), 13);
+        assert_eq!(osc_focus_step(13, true, narrow), 2);
         // Aucune zone, indice aberrant, bits hors zones :
         // retour lecteur, jamais de focus inventé.
         assert_eq!(osc_focus_step(-1, false, 0), -1);
         assert_eq!(osc_focus_step(3, true, 0), -1);
         assert_eq!(osc_focus_step(99, false, video), 0);
-        assert_eq!(osc_focus_step(-5, true, video), 12);
+        assert_eq!(osc_focus_step(-5, true, video), 13);
         assert_eq!(osc_focus_step(-1, false, 1 << 20), -1);
     }
 
@@ -3484,14 +3514,14 @@ mod tests {
         ] {
             assert!(ui.contains(requis), "garde infobulle OSC absente : {requis}");
         }
-        // Treize zones câblées : transport, musique,
-        // durée, volume et quatre outils. La définition
+        // Quatorze zones câblées : transport, musique,
+        // durée, volume et cinq outils. La définition
         // de la fonction compte pour un appel de plus.
-        assert_eq!(ui.matches("root.osc-tip-hover(").count(), 13,
+        assert_eq!(ui.matches("root.osc-tip-hover(").count(), 14,
             "zones infobulle OSC");
-        assert_eq!(ui.matches("root.osc-tip-leave()").count(), 13,
+        assert_eq!(ui.matches("root.osc-tip-leave()").count(), 14,
             "sorties infobulle OSC");
-        assert_eq!(ui.matches("if (self.pressed) { root.osc-tip-hide(); }").count(), 13,
+        assert_eq!(ui.matches("if (self.pressed) { root.osc-tip-hide(); }").count(), 14,
             "masquage au clic infobulle OSC");
         // Table zone -> kind exhaustive : playlist deux
         // fois (musique et outils), les autres une fois.
@@ -3501,7 +3531,8 @@ mod tests {
             ("prev", 1), ("play", 1), ("next", 1),
             ("mute", 1), ("playlist", 2), ("cover", 1),
             ("back-main", 1), ("duration", 1),
-            ("volume", 1), ("pip", 1), ("quick", 1),
+            ("volume", 1), ("pip", 1), ("music", 1),
+            ("quick", 1),
             ("fullscreen", 1),
         ] {
             let appel = format!("root.osc-tip-hover(\"{kind}\",");
@@ -3517,7 +3548,7 @@ mod tests {
         // source hover/focus unique, anneau monochrome,
         // barre gardée éveillée, perte de focus quand la
         // zone disparaît ou qu'un menu/panneau prend la
-        // priorité. Treize zones focalisables, table
+        // priorité. Quatorze zones focalisables, table
         // indice -> kind exhaustive comme le survol.
         for requis in [
             "property <int> osc-focus: -1;",
@@ -3537,27 +3568,28 @@ mod tests {
             assert!(ui.contains(requis),
                 "garde focus OSC absente : {requis}");
         }
-        assert_eq!(ui.matches("root.osc-tip-focus(\"").count(), 26,
+        assert_eq!(ui.matches("root.osc-tip-focus(\"").count(), 28,
             "zones focus infobulle OSC");
         assert_eq!(ui.matches("property <bool> kb-focused: root.osc-focus ==")
-            .count(), 13, "zones focalisables OSC");
+            .count(), 14, "zones focalisables OSC");
         // Deux appels par zone : entrée du focus et
         // suivi d'ancre au déplacement de la barre.
         for (kind, attendu) in [
             ("prev", 2), ("play", 2), ("next", 2),
             ("mute", 2), ("playlist", 4), ("cover", 2),
             ("back-main", 2), ("duration", 2),
-            ("volume", 2), ("pip", 2), ("quick", 2),
+            ("volume", 2), ("pip", 2), ("music", 2),
+            ("quick", 2),
             ("fullscreen", 2),
         ] {
             let appel = format!("root.osc-tip-focus(\"{kind}\",");
             assert_eq!(ui.matches(&appel).count(), attendu,
                 "kind focus infobulle OSC {kind}");
         }
-        // Chaque indice 0..12 porte son anneau et son
+        // Chaque indice 0..13 porte son anneau et son
         // activation Entrée/Espace par le même clic que
         // la souris (volume : muet, flèches par 5).
-        for i in 0..13 {
+        for i in 0..14 {
             let anneau = format!("border-width: root.osc-focus == {i} ? 2px");
             assert!(ui.contains(&anneau),
                 "anneau focus OSC absent : {i}");
@@ -3599,11 +3631,12 @@ mod tests {
         for requis in [
             "in-out property <bool> osc-tool-pip: true;",
             "in-out property <bool> osc-tool-playlist: true;",
+            "in-out property <bool> osc-tool-music: false;",
             "in-out property <bool> osc-tool-quick-settings: true;",
             "in-out property <bool> osc-tool-fullscreen: true;",
             // Nombre et groupe dérivés, source unique
             // côté interface, mêmes formules que le modèle.
-            "property <int> osc-tool-count: (root.osc-tool-pip ? 1 : 0) + (root.osc-tool-playlist ? 1 : 0) + (root.osc-tool-quick-settings ? 1 : 0) + (root.osc-tool-fullscreen ? 1 : 0);",
+            "property <int> osc-tool-count: (root.osc-tool-pip ? 1 : 0) + (root.osc-tool-playlist ? 1 : 0) + (root.osc-tool-music ? 1 : 0) + (root.osc-tool-quick-settings ? 1 : 0) + (root.osc-tool-fullscreen ? 1 : 0);",
             "property <length> osc-tools-cluster-w: root.osc-tool-count > 0 ? (24px * root.osc-tool-count + 8px) * root.k : 0px;",
             // Seuils dockés adaptés au nombre d'outils,
             // musique inchangée (outils déjà masqués).
@@ -3624,6 +3657,7 @@ mod tests {
             // prise dans la rangée, aucune zone fantôme.
             "if root.osc-tool-pip: Rectangle {",
             "if root.osc-tool-playlist: Rectangle {",
+            "if root.osc-tool-music: Rectangle {",
             "if root.osc-tool-quick-settings: Rectangle {",
             "if root.osc-tool-fullscreen: Rectangle {",
         ] {
@@ -3812,11 +3846,11 @@ mod tests {
         // transparaît sous les menus.
         assert!(ui.contains("background: Palette.surface;\n        Rectangle {\n            accessible-role: none;\n            y: parent.height - 1px;"),
             "barre de menus opaque unifiée absente");
-        // Les quatre zones gardent leurs conditions
+        // Les cinq zones gardent leurs conditions
         // actuelles (média, barre montrée, rangée montrée).
         assert_eq!(
             ui.matches("enabled: root.has-media && root.osc-shown && root.osc-tools-shown;").count(),
-            8, "zones outils souris + miroirs Narrator");
+            10, "zones outils souris + miroirs Narrator");
         // Publication à chaque apply_preferences (donc à
         // chaud depuis Réglages), repli absent = affiché,
         // identifiants du modèle pur, aucun doublon.
@@ -3824,6 +3858,7 @@ mod tests {
             "pandia_neuf::layout::OscTools::from_options(",
             "app.set_osc_tool_pip(osc_tools.pip);",
             "app.set_osc_tool_playlist(osc_tools.playlist);",
+            "app.set_osc_tool_music(osc_tools.music);",
             "app.set_osc_tool_quick_settings(osc_tools.quick_settings);",
             "app.set_osc_tool_fullscreen(osc_tools.fullscreen);",
         ] {

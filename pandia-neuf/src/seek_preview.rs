@@ -439,12 +439,12 @@ mod tests {
         // piste 194..620−376 ; un outil à 620 : volume
         // retiré (seuil 628), outils présents (488),
         // piste 194..620−292. Centre exact aux deux cas.
-        let aucun = OscTools::from_options([Some(false); 4]);
+        let aucun = OscTools::from_options([Some(false); 5]);
         let (x, w) = bubble_geometry_osc(
             0.0, 620.0, 1.0, 0.5, true, 0.5, aucun);
         assert!(((x + w / 2.0) - (194.0 + 0.5 * (620.0 - 376.0))).abs() < 0.01);
         let un = OscTools::from_options(
-            [Some(true), Some(false), Some(false), Some(false)]);
+            [Some(true), Some(false), Some(false), Some(false), Some(false)]);
         let (x, w) = bubble_geometry_osc(
             0.0, 620.0, 1.0, 0.5, true, 0.5, un);
         assert!(((x + w / 2.0) - (194.0 + 0.5 * (620.0 - 292.0))).abs() < 0.01);

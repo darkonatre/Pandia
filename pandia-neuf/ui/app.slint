@@ -4109,18 +4109,20 @@ export component App inherits Window {
     in-out property <bool> glass-osc: true;
     in-out property <bool> glass-osd: true;
     in-out property <bool> glass-sidebar: true;
-    // Barre d'outils OSC personnalisable façon IINA
-    // (cahier §2) : quatre outils 24 × k, tous affichés
-    // par défaut = barre historique inchangée. Publiés
+    // Barre d'outils OSC personnalisable façon Nami :
+    // cinq outils 24 × k, mode musique masqué par
+    // défaut comme chez Nami, quatre autres affichés
+    // = barre historique inchangée. Publiés
     // par Rust à chaque apply_preferences, donc à chaud
     // depuis Réglages > Interface ; masquer un outil ne
     // retire que son bouton, menus et clavier gardent la
     // fonction. Modèle pur : layout::OscTools.
     in-out property <bool> osc-tool-pip: true;
     in-out property <bool> osc-tool-playlist: true;
+    in-out property <bool> osc-tool-music: false;
     in-out property <bool> osc-tool-quick-settings: true;
     in-out property <bool> osc-tool-fullscreen: true;
-    property <int> osc-tool-count: (root.osc-tool-pip ? 1 : 0) + (root.osc-tool-playlist ? 1 : 0) + (root.osc-tool-quick-settings ? 1 : 0) + (root.osc-tool-fullscreen ? 1 : 0);
+    property <int> osc-tool-count: (root.osc-tool-pip ? 1 : 0) + (root.osc-tool-playlist ? 1 : 0) + (root.osc-tool-music ? 1 : 0) + (root.osc-tool-quick-settings ? 1 : 0) + (root.osc-tool-fullscreen ? 1 : 0);
     // Place dockée des outils + écart 8 avec le volume ;
     // zéro sans outil : volume, durée et piste se
     // recollent au bord droit, aucun trou fantôme.
@@ -4180,6 +4182,7 @@ export component App inherits Window {
         : root.osc-tip-kind == "duration" ? (root.lang-en ? "Total duration / remaining time" : "Durée totale / temps restant")
         : root.osc-tip-kind == "volume" ? "Volume · " + root.volume + " %"
         : root.osc-tip-kind == "pip" ? (root.lang-en ? "Picture in picture" : "Mini / PiP")
+        : root.osc-tip-kind == "music" ? (root.lang-en ? "Music mode" : "Mode musique")
         : root.osc-tip-kind == "quick" ? (root.lang-en ? "Quick settings" : "Réglages rapides")
         : root.osc-tip-kind == "fullscreen" ? (root.fullscreen ? (root.lang-en ? "Exit full screen" : "Quitter le plein écran") : (root.lang-en ? "Full screen" : "Plein écran"))
         : "";
@@ -4227,8 +4230,9 @@ export component App inherits Window {
                 : i == 8 ? root.osc-volume-shown
                 : i == 9 ? root.osc-tools-shown && root.osc-tool-pip
                 : i == 10 ? root.osc-tools-shown && root.osc-tool-playlist
-                : i == 11 ? root.osc-tools-shown && root.osc-tool-quick-settings
-                : i == 12 ? root.osc-tools-shown && root.osc-tool-fullscreen
+                : i == 11 ? root.osc-tools-shown && root.osc-tool-music
+                : i == 12 ? root.osc-tools-shown && root.osc-tool-quick-settings
+                : i == 13 ? root.osc-tools-shown && root.osc-tool-fullscreen
                 : false);
     }
     // Masque des zones atteignables, lu par le modèle pur
@@ -4247,7 +4251,8 @@ export component App inherits Window {
         + (root.osc-focus-available(9) ? 512 : 0)
         + (root.osc-focus-available(10) ? 1024 : 0)
         + (root.osc-focus-available(11) ? 2048 : 0)
-        + (root.osc-focus-available(12) ? 4096 : 0);
+        + (root.osc-focus-available(12) ? 4096 : 0)
+        + (root.osc-focus-available(13) ? 8192 : 0);
     // Zone focalisée disparue ou devenue prioritaire
     // (menu, panneau, modale, bandeau, changement de
     // mode, outil masqué, fenêtre resserrée) : focus
@@ -5094,8 +5099,9 @@ export component App inherits Window {
                         else if (root.osc-focus == 8) { root.key-action("mute"); }
                         else if (root.osc-focus == 9) { root.tool-clicked("pip"); }
                         else if (root.osc-focus == 10) { root.tool-clicked("playlist"); }
-                        else if (root.osc-focus == 11) { root.tool-clicked("quick"); }
-                        else if (root.osc-focus == 12) { root.toggle-fullscreen(); }
+                        else if (root.osc-focus == 11) { root.tool-clicked("music"); }
+                        else if (root.osc-focus == 12) { root.tool-clicked("quick"); }
+                        else if (root.osc-focus == 13) { root.toggle-fullscreen(); }
                         return accept;
                     }
                     if (event.text == Key.Return
@@ -6681,8 +6687,9 @@ export component App inherits Window {
             }
         }
 
-        // Outils relevés cahier : 24 × k chacun —
-        // PiP / playlist / réglages rapides / plein écran,
+        // Outils façon Nami : 24 × k chacun —
+        // PiP / playlist / mode musique (masqué par
+        // défaut) / réglages rapides / plein écran,
         // personnalisables (Réglages > Interface). Rangée
         // collée à droite, marge 12, largeur 24 × nombre
         // d'outils affichés (96 × k par défaut) ; outil
@@ -6822,11 +6829,70 @@ export component App inherits Window {
                     }
                     enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.tool-clicked("playlist"); } }
             }
+            if root.osc-tool-music: Rectangle {
+                width: (root.osc-docked-video ? 24px : 32px) * root.k; height: parent.height;
+                border-radius: 12px * root.k;
+                background: music-tool-touch.pressed ? Palette.veil-18 : music-tool-touch.has-hover || root.music-mode || root.osc-focus == 11 ? Palette.veil-12 : transparent;
+                border-width: root.osc-focus == 11 ? 2px : 0px; border-color: Palette.text;
+                animate background { duration: root.hover-dur; easing: ease-out; }
+                // Note de musique redessinée maison,
+                // monochrome, glyphe 16 dans bouton 32
+                // comme les voisins ; aucun asset copié.
+                Path {
+                    x: (parent.width - 16px * root.k) / 2; y: (parent.height - 16px * root.k) / 2;
+                    width: 16px * root.k; height: 16px * root.k;
+                    viewbox-width: 16; viewbox-height: 16;
+                    fill: transparent;
+                    stroke: root.music-mode ? Palette.accent : Palette.text;
+                    stroke-width: 1.6px;
+                    stroke-line-cap: round; stroke-line-join: round;
+                    commands: "M 6 12.5 V 3.5 L 13 2 V 10.5 M 6 12.5 a 2.5 2 0 1 1 -5 0 a 2.5 2 0 1 1 5 0 M 13 10.5 a 2.5 2 0 1 1 -5 0 a 2.5 2 0 1 1 5 0";
+                }
+                music-tool-touch := TouchArea {
+                    property <bool> kb-focused: root.osc-focus == 11;
+                    changed kb-focused => {
+                        if (self.kb-focused) {
+                            root.osc-tip-focus("music",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
+                    changed absolute-position => {
+                        if (self.kb-focused
+                                && root.osc-tip-source == "focus") {
+                            root.osc-tip-focus("music",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
+                    changed has-hover => {
+                        if (self.has-hover && self.enabled) {
+                            root.osc-tip-hover("music",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        } else { root.osc-tip-leave(); }
+                    }
+                    changed pressed => {
+                        if (self.pressed) { root.osc-tip-hide(); }
+                    }
+                    accessible-role: button;
+                    accessible-label: root.lang-en ? "Music mode" : "Mode musique";
+                    accessible-checkable: true;
+                    accessible-checked: root.music-mode;
+                    accessible-enabled: root.has-media && root.osc-shown && root.osc-tools-shown;
+                    accessible-action-default => {
+                        if (root.has-media && root.osc-shown && root.osc-tools-shown) { self.clicked(); }
+                    }
+                    enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.tool-clicked("music"); } }
+            }
             if root.osc-tool-quick-settings: Rectangle {
                 width: (root.osc-docked-video ? 24px : 32px) * root.k; height: parent.height;
                 border-radius: 12px * root.k;
-                background: gear-touch.pressed ? Palette.veil-18 : gear-touch.has-hover || root.settings-panel == 2 || root.osc-focus == 11 ? Palette.veil-12 : transparent;
-                border-width: root.osc-focus == 11 ? 2px : 0px; border-color: Palette.text;
+                background: gear-touch.pressed ? Palette.veil-18 : gear-touch.has-hover || root.settings-panel == 2 || root.osc-focus == 12 ? Palette.veil-12 : transparent;
+                border-width: root.osc-focus == 12 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 // Engrenage redessiné maison, comme le
                 // gearshape de la barre IINA : huit dents
@@ -6854,7 +6920,7 @@ export component App inherits Window {
                     commands: "M 6.04 3.26 Q 6.49 3.08 6.57 2.53 L 6.70 1.65 Q 6.78 1.11 7.33 1.11 L 8.67 1.11 Q 9.22 1.11 9.30 1.65 L 9.43 2.53 Q 9.51 3.08 9.96 3.26 L 9.96 3.26 Q 10.42 3.45 10.86 3.12 L 11.57 2.59 Q 12.02 2.27 12.40 2.65 L 13.35 3.60 Q 13.73 3.98 13.41 4.43 L 12.88 5.14 Q 12.55 5.58 12.74 6.04 L 12.74 6.04 Q 12.92 6.49 13.47 6.57 L 14.35 6.70 Q 14.89 6.78 14.89 7.33 L 14.89 8.67 Q 14.89 9.22 14.35 9.30 L 13.47 9.43 Q 12.92 9.51 12.74 9.96 L 12.74 9.96 Q 12.55 10.42 12.88 10.86 L 13.41 11.57 Q 13.73 12.02 13.35 12.40 L 12.40 13.35 Q 12.02 13.73 11.57 13.41 L 10.86 12.88 Q 10.42 12.55 9.96 12.74 L 9.96 12.74 Q 9.51 12.92 9.43 13.47 L 9.30 14.35 Q 9.22 14.89 8.67 14.89 L 7.33 14.89 Q 6.78 14.89 6.70 14.35 L 6.57 13.47 Q 6.49 12.92 6.04 12.74 L 6.04 12.74 Q 5.58 12.55 5.14 12.88 L 4.43 13.41 Q 3.98 13.73 3.60 13.35 L 2.65 12.40 Q 2.27 12.02 2.59 11.57 L 3.12 10.86 Q 3.45 10.42 3.26 9.96 L 3.26 9.96 Q 3.08 9.51 2.53 9.43 L 1.65 9.30 Q 1.11 9.22 1.11 8.67 L 1.11 7.33 Q 1.11 6.78 1.65 6.70 L 2.53 6.57 Q 3.08 6.49 3.26 6.04 L 3.26 6.04 Q 3.45 5.58 3.12 5.14 L 2.59 4.43 Q 2.27 3.98 2.65 3.60 L 3.60 2.65 Q 3.98 2.27 4.43 2.59 L 5.14 3.12 Q 5.58 3.45 6.04 3.26 Z M 5.75 8 a 2.25 2.25 0 1 0 4.5 0 a 2.25 2.25 0 1 0 -4.5 0 Z";
                 }
                 gear-touch := TouchArea {
-                    property <bool> kb-focused: root.osc-focus == 11;
+                    property <bool> kb-focused: root.osc-focus == 12;
                     changed kb-focused => {
                         if (self.kb-focused) {
                             root.osc-tip-focus("quick",
@@ -6900,8 +6966,8 @@ export component App inherits Window {
             if root.osc-tool-fullscreen: Rectangle {
                 width: (root.osc-docked-video ? 24px : 32px) * root.k; height: parent.height;
                 border-radius: 12px * root.k;
-                background: fs-touch.pressed ? Palette.veil-18 : fs-touch.has-hover || root.fullscreen || root.osc-focus == 12 ? Palette.veil-12 : transparent;
-                border-width: root.osc-focus == 12 ? 2px : 0px; border-color: Palette.text;
+                background: fs-touch.pressed ? Palette.veil-18 : fs-touch.has-hover || root.fullscreen || root.osc-focus == 13 ? Palette.veil-12 : transparent;
+                border-width: root.osc-focus == 13 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
                     x: (parent.width - 16px * root.k) / 2; y: (parent.height - 16px * root.k) / 2;
@@ -6913,7 +6979,7 @@ export component App inherits Window {
                     commands: "M 1 6 V 2.8 Q 1 1 2.8 1 H 6 M 10 1 H 13.2 Q 15 1 15 2.8 V 6 M 15 10 V 13.2 Q 15 15 13.2 15 H 10 M 6 15 H 2.8 Q 1 15 1 13.2 V 10";
                 }
                 fs-touch := TouchArea {
-                    property <bool> kb-focused: root.osc-focus == 12;
+                    property <bool> kb-focused: root.osc-focus == 13;
                     changed kb-focused => {
                         if (self.kb-focused) {
                             root.osc-tip-focus("fullscreen",

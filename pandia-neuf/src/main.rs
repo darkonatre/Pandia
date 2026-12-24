@@ -7116,6 +7116,7 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     // Réglages met la barre à jour sans relance.
     app.set_osc_tool_pip(osc_tools.pip);
     app.set_osc_tool_playlist(osc_tools.playlist);
+    app.set_osc_tool_music(osc_tools.music);
     app.set_osc_tool_quick_settings(osc_tools.quick_settings);
     app.set_osc_tool_fullscreen(osc_tools.fullscreen);
     app.set_history_group_folder(history_group_folder);
@@ -11133,6 +11134,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             pandia_neuf::layout::OscTools {
                                 pip: app.get_osc_tool_pip(),
                                 playlist: app.get_osc_tool_playlist(),
+                                music: app.get_osc_tool_music(),
                                 quick_settings:
                                     app.get_osc_tool_quick_settings(),
                                 fullscreen: app.get_osc_tool_fullscreen(),

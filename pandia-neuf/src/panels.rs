@@ -2996,9 +2996,10 @@ impl Preferences {
                 section("Contrôles à l'écran", vec![
                     choice_field("interface.osc_position", "Position des contrôles", &["Flottante", "Dockée en bas", "Dockée en haut"], 0),
                     // Barre d'outils personnalisable façon
-                    // IINA (cahier §2, menus.md Réglages
-                    // Interface) : quatre interrupteurs,
-                    // tous activés par défaut = barre
+                    // Nami (Préférences Interface) : cinq
+                    // interrupteurs, mode musique coupé
+                    // par défaut comme chez Nami, les
+                    // quatre autres activés = barre
                     // historique inchangée. Masquer un
                     // outil ne retire que son bouton :
                     // menus et raccourcis gardent la
@@ -3014,6 +3015,11 @@ impl Preferences {
                         "interface.osc_tool_playlist",
                         "Barre d'outils : afficher Playlist et chapitres",
                         true
+                    ),
+                    bool_field(
+                        "interface.osc_tool_music",
+                        "Barre d'outils : afficher Mode musique",
+                        false
                     ),
                     bool_field(
                         "interface.osc_tool_quick_settings",
@@ -5697,12 +5703,14 @@ mod tests {
                    "interface.glass_sidebar"] {
             assert_eq!(prefs.field(id).unwrap().as_bool(), Some(true), "{id}");
         }
-        // Barre d'outils OSC personnalisable : quatre
-        // outils affichés par défaut, identifiants du
+        // Barre d'outils OSC personnalisable façon
+        // Nami : mode musique masqué par défaut, les
+        // quatre autres affichés, identifiants du
         // modèle pur.
         for id in crate::layout::OSC_TOOL_PREF_IDS {
             let field = prefs.field(id).unwrap_or_else(|| panic!("{id} absent"));
-            assert_eq!(field.as_bool(), Some(true), "{id}");
+            assert_eq!(field.as_bool(),
+                Some(id != "interface.osc_tool_music"), "{id}");
             assert!(field.label.starts_with("Barre d'outils : afficher "), "{id}");
         }
         assert_eq!(
@@ -5784,6 +5792,7 @@ mod tests {
         a.field_mut("interface.glass_osc").unwrap().set_bool(false);
         a.field_mut("interface.glass_sidebar").unwrap().set_bool(false);
         a.field_mut("interface.osc_tool_pip").unwrap().set_bool(false);
+        a.field_mut("interface.osc_tool_music").unwrap().set_bool(true);
         a.field_mut("interface.osc_tool_fullscreen").unwrap().set_bool(false);
         a.field_mut("general.screenshot_folder").unwrap().set_text("D:\\Mes captures = été\nligne2");
         let mut b = Preferences::new();
@@ -5806,6 +5815,8 @@ mod tests {
             "outil PiP masqué persisté");
         assert_eq!(b.field("interface.osc_tool_playlist").unwrap().as_bool(), Some(true),
             "outil playlist inchangé persisté");
+        assert_eq!(b.field("interface.osc_tool_music").unwrap().as_bool(), Some(true),
+            "outil musique activé persisté");
         assert_eq!(b.field("interface.osc_tool_quick_settings").unwrap().as_bool(), Some(true),
             "outil réglages rapides inchangé persisté");
         assert_eq!(b.field("interface.osc_tool_fullscreen").unwrap().as_bool(), Some(false),
@@ -5819,10 +5830,11 @@ mod tests {
         assert_eq!(c.field("interface.edge_to_edge").unwrap().as_bool(), Some(true));
         assert_eq!(c.field("interface.compact_interface").unwrap().as_bool(), Some(false));
         assert_eq!(c.field("interface.glass_osc").unwrap().as_bool(), Some(true));
-        // Ancien fichier sans les outils et valeur
-        // illisible : repli sûr, outils affichés.
+        // Ancien fichier sans les outils : défauts
+        // Nami, musique masquée, autres affichés.
         for id in crate::layout::OSC_TOOL_PREF_IDS {
-            assert_eq!(c.field(id).unwrap().as_bool(), Some(true), "{id}");
+            assert_eq!(c.field(id).unwrap().as_bool(),
+                Some(id != "interface.osc_tool_music"), "{id}");
         }
         let mut d = Preferences::new();
         d.deserialize("interface.osc_tool_pip=nimporte\ninterface.osc_tool_playlist=0\n");

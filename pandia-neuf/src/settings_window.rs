@@ -282,6 +282,9 @@ fn field_en(id: &str) -> Option<FieldEn> {
         "interface.osc_tool_playlist" => fen(
             "Toolbar: Show Playlist and Chapters"
     ),
+        "interface.osc_tool_music" => fen(
+            "Toolbar: Show Music Mode"
+    ),
         "interface.osc_tool_quick_settings" => fen(
             "Toolbar: Show Quick Settings"
     ),

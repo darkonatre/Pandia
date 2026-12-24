@@ -523,6 +523,38 @@ pub fn note_display_state(state: u32) -> bool {
 /// redémarrage de l'Explorateur). Les clics partent
 /// par le canal donné à la construction. Hors Windows
 /// : inerte, aucun clic prétendu.
+/// Matériau Windows des fenêtres secondaires
+/// (Historique, Réglages, Journal, Inspecteur,
+/// À propos) : Mica `DWMSBT_MAINWINDOW` sur la
+/// barre de titre native seulement, client Slint
+/// opaque inchangé (palier 1, étude 24 déc.).
+/// Jamais la fenêtre principale : invisible sous
+/// la vidéo, et teinter le letterbox noir
+/// détruirait le rendu cinéma. Jamais Acrylic :
+/// flou vivant GPU pour surfaces transitoires.
+/// Contraste élevé : aucun matériau, fonds opaques
+/// seuls, sans compter sur un repli système non
+/// documenté pour l'attribut DWM brut.
+pub fn secondary_backdrop_value(high_contrast: bool) -> i32 {
+    // DWMSBT_NONE = 1, DWMSBT_MAINWINDOW (Mica) = 2.
+    if high_contrast { 1 } else { 2 }
+}
+
+/// Pose le backdrop Mica d'une fenêtre secondaire.
+/// Windows 11 22H2+ seulement : avant, l'appel
+/// échoue et est ignoré, apparence actuelle exacte.
+/// Hors Windows : inerte.
+pub fn apply_secondary_backdrop(hwnd: isize, high_contrast: bool) {
+    #[cfg(windows)]
+    {
+        win::apply_secondary_backdrop(hwnd, high_contrast);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (hwnd, high_contrast);
+    }
+}
+
 pub struct Taskbar {
     #[cfg(windows)]
     inner: win::Inner,
@@ -1016,6 +1048,25 @@ mod win {
             value: *const c_void,
             size: u32,
         ) -> i32;
+    }
+
+    pub fn apply_secondary_backdrop(hwnd: isize, high_contrast: bool) {
+        if hwnd == 0 {
+            return;
+        }
+        // DWMWA_SYSTEMBACKDROP_TYPE (38), valeur i32.
+        // Sûr : valeur locale vivante pendant l'appel,
+        // échec ignoré (Windows 10, build < 22621).
+        let backdrop: i32 =
+            super::secondary_backdrop_value(high_contrast);
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                38,
+                &backdrop as *const i32 as *const c_void,
+                4,
+            )
+        };
     }
 
     /// Style `GWL_STYLE` (-16) de la fenêtre.
@@ -2162,6 +2213,13 @@ mod tests {
             ThumbButton::Previous.media_key().menu_id(),
             "lecture.fichier_precedent"
         );
+    }
+
+    #[test]
+    fn backdrop_secondaire_mica_sauf_contraste_eleve() {
+        assert_eq!(secondary_backdrop_value(false), 2);
+        assert_eq!(secondary_backdrop_value(true), 1);
+        apply_secondary_backdrop(0, false);
     }
 
     #[test]

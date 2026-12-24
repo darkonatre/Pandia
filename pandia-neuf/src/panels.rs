@@ -548,20 +548,16 @@ impl Playlist {
         if n == 0 {
             return None;
         }
+        // Pied/en-tête étroit : forme courte visible,
+        // la version complète Narrator dit les mots.
         let head = if en {
-            format!("{n} selected")
-        } else if n == 1 {
-            "1 sélectionné".to_string()
+            format!("{n} sel.")
         } else {
-            format!("{n} sélectionnés")
+            format!("{n} sél.")
         };
         let unknown = chosen.iter().filter(|i| i.duration_secs.is_none()).count();
         if unknown == n {
-            return Some(if en {
-                format!("{head} · duration unknown")
-            } else {
-                format!("{head} · durée inconnue")
-            });
+            return Some(format!("{head} · ?"));
         }
         let total: f64 = chosen.iter().filter_map(|i| i.duration_secs).sum();
         let total = crate::fmt_time(total);
@@ -575,7 +571,42 @@ impl Playlist {
     /// Version complète pour Narrator : inconnues comptées
     /// en toutes lettres, comme le total.
     pub fn selection_label_full(&self, en: bool) -> Option<String> {
-        let short = self.selection_label(en)?;
+        let _short = self.selection_label(en)?;
+        let chosen_count = self
+            .items
+            .iter()
+            .filter(|item| self.selected.contains(&Self::selection_key(item)))
+            .count();
+        let head = if en {
+            format!("{chosen_count} selected")
+        } else if chosen_count == 1 {
+            "1 sélectionné".to_string()
+        } else {
+            format!("{chosen_count} sélectionnés")
+        };
+        let short = {
+            let chosen: Vec<&PlaylistItem> = self
+                .items
+                .iter()
+                .filter(|item| self.selected.contains(&Self::selection_key(item)))
+                .collect();
+            let unknown = chosen.iter().filter(|i| i.duration_secs.is_none()).count();
+            if unknown == chosen.len() {
+                if en {
+                    format!("{head} · duration unknown")
+                } else {
+                    format!("{head} · durée inconnue")
+                }
+            } else {
+                let total = crate::fmt_time(
+                    chosen.iter().filter_map(|i| i.duration_secs).sum());
+                if unknown == 0 {
+                    format!("{head} · {total}")
+                } else {
+                    format!("{chosen_count} · ≥ {total}")
+                }
+            }
+        };
         let chosen: Vec<&PlaylistItem> = self
             .items
             .iter()
@@ -1150,25 +1181,18 @@ impl Playlist {
     /// jamais inventée : le total devient un plancher dit
     /// comme tel (« ≥ » + nombre d'inconnues), et sans
     /// aucune durée connue il n'y a pas de total du tout.
-    pub fn total_duration_label(&self, en: bool) -> String {
+    pub fn total_duration_label(&self, _en: bool) -> String {
         let n = self.items.len();
-        let items = if en {
-            if n == 1 { "1 item".to_string() } else { format!("{n} items") }
-        } else if n <= 1 {
-            format!("{n} élément")
-        } else {
-            format!("{n} éléments")
-        };
+        // Forme courte visible dans l'en-tête playlist
+        // (360 px, boutons du pied intacts) : le nombre
+        // seul, les mots vivent dans la version complète.
+        let items = format!("{n}");
         let unknown = self.items.iter().filter(|i| i.duration_secs.is_none()).count();
         if n == 0 {
             return items;
         }
         if unknown == n {
-            return if en {
-                format!("{items} · duration unknown")
-            } else {
-                format!("{items} · durée inconnue")
-            };
+            return format!("{items} · ?");
         }
         let total = crate::fmt_time(self.known_total_duration_secs());
         if unknown == 0 {
@@ -1185,7 +1209,27 @@ impl Playlist {
     /// même honnêteté, inconnues comptées en toutes lettres.
     pub fn total_duration_label_full(&self, en: bool) -> String {
         let unknown = self.items.iter().filter(|i| i.duration_secs.is_none()).count();
-        let short = self.total_duration_label(en);
+        let n = self.items.len();
+        let items = if en {
+            if n == 1 { "1 item".to_string() } else { format!("{n} items") }
+        } else if n <= 1 {
+            format!("{n} élément")
+        } else {
+            format!("{n} éléments")
+        };
+        let short = if n == 0 {
+            items
+        } else if unknown == n {
+            if en {
+                format!("{items} · duration unknown")
+            } else {
+                format!("{items} · durée inconnue")
+            }
+        } else if unknown == 0 {
+            format!("{items} · {}", crate::fmt_time(self.known_total_duration_secs()))
+        } else {
+            self.total_duration_label(en)
+        };
         if unknown == 0 || unknown == self.items.len() {
             return short;
         }
@@ -4935,7 +4979,7 @@ mod tests {
         assert!(!p.has_selection());
         // Tout sélectionner puis retirer : liste vide, aucun courant.
         p.select_click(0, false, false);
-        assert_eq!(p.selection_label(false).as_deref(), Some("1 sélectionné · 2:00"));
+        assert_eq!(p.selection_label(false).as_deref(), Some("1 sél. · 2:00"));
         assert_eq!(p.remove_selected().len(), 1);
         assert!(p.is_empty());
         assert_eq!(p.current_index(), None);
@@ -4950,10 +4994,10 @@ mod tests {
         q.select_click(1, true, false);
         assert_eq!(
             q.selection_label(false).as_deref(),
-            Some("2 sélectionnés · durée inconnue"));
+            Some("2 sél. · ?"));
         assert_eq!(
             q.selection_label(true).as_deref(),
-            Some("2 selected · duration unknown"));
+            Some("2 sel. · ?"));
     }
 
     // -- Playlist : éléments -------------------------------------------------
@@ -5028,13 +5072,16 @@ mod tests {
     #[test]
     fn etiquette_duree_totale_honnete() {
         let vide = Playlist::new();
-        assert_eq!(vide.total_duration_label(false), "0 élément");
+        assert_eq!(vide.total_duration_label(false), "0");
+        assert_eq!(vide.total_duration_label_full(false), "0 élément");
         let mut p = Playlist::from_items([
             PlaylistItem::new("/a.mkv", "A", Some(3661.0)),
             PlaylistItem::new("/b.mkv", "B", Some(59.0)),
         ]);
-        assert_eq!(p.total_duration_label(false), "2 éléments · 1:02:00");
-        assert_eq!(p.total_duration_label(true), "2 items · 1:02:00");
+        assert_eq!(p.total_duration_label(false), "2 · 1:02:00");
+        assert_eq!(p.total_duration_label_full(false), "2 éléments · 1:02:00");
+        assert_eq!(p.total_duration_label(true), "2 · 1:02:00");
+        assert_eq!(p.total_duration_label_full(true), "2 items · 1:02:00");
         assert!(p.add(PlaylistItem::new("/c.mkv", "C", None)));
         assert_eq!(
             p.total_duration_label(false),
@@ -5046,7 +5093,8 @@ mod tests {
             "3 · ≥ 1:02:00, 1 durée(s) inconnue(s)"
         );
         let inconnues = Playlist::from_items([PlaylistItem::new("/x.mkv", "X", None)]);
-        assert_eq!(inconnues.total_duration_label(false), "1 élément · durée inconnue");
+        assert_eq!(inconnues.total_duration_label(false), "1 · ?");
+        assert_eq!(inconnues.total_duration_label_full(false), "1 élément · durée inconnue");
     }
 
     fn grouped_item(name: &str, group: Option<&str>) -> PlaylistItem {

@@ -1570,6 +1570,23 @@ component SidebarPanel inherits Rectangle {
             height: root.music-expanded ? 0px : root.panel-header-h; spacing: root.compact ? 6px : 8px;
             Text { accessible-role: none; text: root.title; font-size: root.panel-title-font; font-weight: 700; color: Palette.text;
                    vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            // Compteur playlist dans l'en-tête, jamais
+            // dans le pied saturé de boutons (capture
+            // 24 déc. : « 3 éléments · 4:37:0 » coupé).
+            // Forme courte visible, version complète
+            // Narrator, aucune zone tactile volée.
+            if root.playlist-mode && root.playlist-total != "":
+            Rectangle { width: playlist-total-text.preferred-width;
+                height: root.panel-header-h;
+                accessible-role: text;
+                accessible-label: root.playlist-total-accessible;
+                playlist-total-text := Text {
+                    accessible-role: none;
+                    text: root.playlist-total;
+                    font-size: root.compact ? 10px : 11px;
+                    font-weight: 600;
+                    color: Palette.text-secondary;
+                    vertical-alignment: center; } }
             Rectangle { width: root.panel-header-h; height: root.panel-header-h; border-radius: root.panel-header-h / 2;
                 background: close-touch.has-hover ? Palette.veil-18 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -3878,7 +3895,7 @@ component SidebarPanel inherits Rectangle {
             height: root.playlist-mode ? root.panel-footer-h : 0px; spacing: root.compact ? 4px : 6px;
             opacity: root.playlist-mode ? 1 : 0;
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            Rectangle { width: 38px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+            Rectangle { width: 34px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
                 background: root.playlist-loop-mode != 0 ? Palette.accent-fill
                     : loop-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -3901,7 +3918,7 @@ component SidebarPanel inherits Rectangle {
                     }
                     enabled: root.open && root.playlist-mode;
                     clicked => { root.playlist-action("loop", 0); } } }
-            Rectangle { width: 56px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+            Rectangle { width: root.panel-w < 340px ? 34px : 52px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
                 background: root.playlist-sort-mode == 1 ? Palette.accent-fill
                     : sort-name-touch.has-hover && root.items.length > 1 ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -3911,6 +3928,7 @@ component SidebarPanel inherits Rectangle {
                                  glyph-size: 14px;
                                  glyph-color: root.playlist-sort-mode == 1 ? Palette.on-accent : root.items.length <= 1 ? Palette.text-muted : Palette.text; }
                     Text { accessible-role: none;
+                           visible: root.panel-w >= 340px;
                            text: root.lang-en ? "Name" : "Nom";
                            font-size: root.panel-footer-font; font-weight: 600;
                            color: root.playlist-sort-mode == 1 ? Palette.on-accent : root.items.length <= 1 ? Palette.text-muted : Palette.text;
@@ -3931,7 +3949,7 @@ component SidebarPanel inherits Rectangle {
                     enabled: root.open && root.playlist-mode
                         && root.items.length > 1;
                     clicked => { root.playlist-action("sort-name", 0); } } }
-            Rectangle { width: 70px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+            Rectangle { width: root.panel-w < 340px ? 34px : 66px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
                 background: root.playlist-sort-mode == 2 ? Palette.accent-fill
                     : sort-path-touch.has-hover && root.items.length > 1 ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -3941,6 +3959,7 @@ component SidebarPanel inherits Rectangle {
                                  glyph-size: 14px;
                                  glyph-color: root.playlist-sort-mode == 2 ? Palette.on-accent : root.items.length <= 1 ? Palette.text-muted : Palette.text; }
                     Text { accessible-role: none;
+                           visible: root.panel-w >= 340px;
                            text: root.lang-en ? "Path" : "Chemin";
                            font-size: root.panel-footer-font; font-weight: 600;
                            color: root.playlist-sort-mode == 2 ? Palette.on-accent : root.items.length <= 1 ? Palette.text-muted : Palette.text;
@@ -3961,7 +3980,7 @@ component SidebarPanel inherits Rectangle {
                     enabled: root.open && root.playlist-mode
                         && root.items.length > 1;
                     clicked => { root.playlist-action("sort-path", 0); } } }
-            Rectangle { width: 38px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+            Rectangle { width: 34px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
                 background: add-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 DrawnGlyph { kind: 2; glyph-color: Palette.text;
@@ -3982,7 +4001,7 @@ component SidebarPanel inherits Rectangle {
             // seulement si des groupes existent, grisé
             // pendant une recherche (groupes forcés
             // dépliés à l'écran, état persisté intact).
-            if root.playlist-grouped: Rectangle { width: 38px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+            if root.playlist-grouped: Rectangle { width: 34px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
                 background: expand-all-touch.has-hover && root.playlist-query == "" ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 DrawnGlyph { kind: 14; glyph-size: root.compact ? 14px : 16px;
@@ -4004,7 +4023,7 @@ component SidebarPanel inherits Rectangle {
                     enabled: root.open && root.playlist-mode
                         && root.playlist-query == "";
                     clicked => { root.playlist-action("expand-all", 0); } } }
-            if root.playlist-grouped: Rectangle { width: 38px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+            if root.playlist-grouped: Rectangle { width: 34px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
                 background: collapse-all-touch.has-hover && root.playlist-query == "" ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 DrawnGlyph { kind: 15; glyph-size: root.compact ? 14px : 16px;
@@ -4026,7 +4045,7 @@ component SidebarPanel inherits Rectangle {
                     enabled: root.open && root.playlist-mode
                         && root.playlist-query == "";
                     clicked => { root.playlist-action("collapse-all", 0); } } }
-            Rectangle { width: 38px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
+            Rectangle { width: 34px; height: root.panel-footer-h; border-radius: root.compact ? 6px : 8px;
                 background: root.playlist-favorites-only ? Palette.accent-fill
                     : fav-only-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -4061,13 +4080,18 @@ component SidebarPanel inherits Rectangle {
                     }
                     enabled: root.open && root.playlist-mode;
                     clicked => { root.playlist-action("favorites-only", 0); } } }
+            // Liste musique dépliée : en-tête masqué, le
+            // compteur revient dans le pied pleine
+            // largeur, où il tient sans être coupé.
+            if root.music-expanded && root.playlist-total != "":
             Rectangle { horizontal-stretch: 1; height: root.panel-footer-h;
                 accessible-role: text;
                 accessible-label: root.playlist-total-accessible;
                 Text { accessible-role: none; text: root.playlist-total;
-                       font-size: root.compact ? 10px : 11px; color: Palette.veil-60;
-                       horizontal-alignment: right; vertical-alignment: center;
-                       overflow: elide; } }
+                       font-size: root.compact ? 10px : 11px;
+                       color: Palette.text-secondary;
+                       horizontal-alignment: right;
+                       vertical-alignment: center; } }
         }
         // Pied de sidebar playlist façon IINA :
         // mélanger (l'élément en cours reste à sa

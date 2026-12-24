@@ -7965,6 +7965,37 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
 /// (smtc.rs), via winit ; 0 hors Windows ou fenêtre
 /// pas encore créée — l'initialisation SMTC attend
 /// alors un cycle suivant, sans rien prétendre.
+/// Matériau Mica des fenêtres secondaires
+/// (taskbar::apply_secondary_backdrop), posé après
+/// chaque affichage : HWND relu à chaque fois, donc
+/// un HWND recréé ou un contraste élevé activé
+/// entre deux ouvertures est toujours respecté.
+fn apply_secondary_mica<T: slint::ComponentHandle>(window: &T) {
+    #[cfg(windows)]
+    {
+        use slint::winit_030::{winit, WinitWindowAccessor};
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let hwnd = window
+            .window()
+            .with_winit_window(|w| {
+                w.window_handle().ok().and_then(|handle| match handle.as_raw() {
+                    RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
+                    _ => None,
+                })
+            })
+            .flatten()
+            .unwrap_or(0);
+        pandia_neuf::taskbar::apply_secondary_backdrop(
+            hwnd,
+            pandia_neuf::theme::system_high_contrast().is_some(),
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+    }
+}
+
 fn window_hwnd(app: &App) -> isize {
     #[cfg(windows)]
     {
@@ -14261,6 +14292,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "[pandia-neuf] fenêtre historique : {e}");
                 return;
             }
+            apply_secondary_mica(&window);
             if !position_restored.get() {
                 restore_history_window_position(
                     &window, geometry.get());
@@ -14308,6 +14340,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("[pandia-neuf] fenêtre réglages : {e}");
                 return;
             }
+            apply_secondary_mica(&window);
             if !position_restored.get() {
                 restore_settings_window_position(
                     &window, geometry.get());
@@ -14352,6 +14385,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("[pandia-neuf] fenêtre journal : {e}");
                 return;
             }
+            apply_secondary_mica(&window);
             if !position_restored.get() {
                 restore_log_window_position(
                     &window, geometry.get());
@@ -14436,6 +14470,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("[pandia-neuf] fenêtre inspecteur : {e}");
                 return;
             }
+            apply_secondary_mica(&window);
             if !position_restored.get() {
                 restore_inspector_window_position(
                     &window, geometry.get());
@@ -14487,6 +14522,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("[pandia-neuf] fenêtre à propos : {e}");
                 return;
             }
+            apply_secondary_mica(&window);
             window.window().set_minimized(false);
             if !position_restored.get() {
                 restore_about_window_position(
@@ -20218,6 +20254,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 render_p95_ms: s.render_p95_ms,
                                 render_max_ms: s.render_max_ms,
                                 frame_interval_p95_ms: s.frame_interval_p95_ms,
+                                frame_interval_max_ms: s.frame_interval_max_ms,
+                                long_frame_percent: s.long_frame_percent,
                                 frame_intervals: s.frame_intervals,
                                 long_frames: s.long_frames,
                                 stall_frames: s.stall_frames,

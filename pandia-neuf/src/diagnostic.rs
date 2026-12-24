@@ -46,6 +46,8 @@ pub struct PerfFacts {
     pub render_max_ms: Option<f64>,
     /// Frame time p95 (intervalle entre rendus actifs).
     pub frame_interval_p95_ms: Option<f64>,
+    pub frame_interval_max_ms: Option<f64>,
+    pub long_frame_percent: Option<f64>,
     pub frame_intervals: u64,
     pub long_frames: u64,
     pub stall_frames: u64,
@@ -100,6 +102,10 @@ fn perf_lines(perf: Option<&PerfFacts>, lang_en: bool) -> (String, String) {
     let p95 = ms(p.render_p95_ms).unwrap_or_else(|| na.into());
     let max = ms(p.render_max_ms).unwrap_or_else(|| na.into());
     let frame_p95 = ms(p.frame_interval_p95_ms).unwrap_or_else(|| na.into());
+    let frame_max = ms(p.frame_interval_max_ms).unwrap_or_else(|| na.into());
+    let long_pct = sane(p.long_frame_percent, 100.0)
+        .map(|x| format!("{x:.1} %"))
+        .unwrap_or_else(|| na.into());
     let long_frames = p.long_frames.min(1_000_000_000);
     let stall_frames = p.stall_frames.min(1_000_000_000);
     let frame_intervals = p.frame_intervals.min(1_000_000_000);
@@ -110,11 +116,11 @@ fn perf_lines(perf: Option<&PerfFacts>, lang_en: bool) -> (String, String) {
     let renders = p.renders.min(1_000_000_000);
     let images = if lang_en {
         format!(
-            "video {video_fps} fps (estimated) · UI renders {render_fps:.1}/s ({renders} total) · render avg {avg} p95 {p95} max {max} · frame p95 {frame_p95} · long frames {long_frames}/{frame_intervals} (stalls {stall_frames}) · dropped frames {drops} (session peak {drops_peak}, decoder {decoder}, mistimed {mistimed})"
+            "video {video_fps} fps (estimated) · UI renders {render_fps:.1}/s ({renders} total) · render avg {avg} p95 {p95} max {max} · frame p95 {frame_p95} max {frame_max} · long frames {long_frames}/{frame_intervals} ({long_pct}) (stalls {stall_frames}) · dropped frames {drops} (session peak {drops_peak}, decoder {decoder}, mistimed {mistimed})"
         )
     } else {
         format!(
-            "vidéo {video_fps} img/s (estimées) · rendus interface {render_fps:.1}/s ({renders} au total) · rendu moy {avg} p95 {p95} max {max} · frame p95 {frame_p95} · images longues {long_frames}/{frame_intervals} (blocages {stall_frames}) · images perdues {drops} (pic session {drops_peak}, décodeur {decoder}, en retard {mistimed})"
+            "vidéo {video_fps} img/s (estimées) · rendus interface {render_fps:.1}/s ({renders} au total) · rendu moy {avg} p95 {p95} max {max} · frame p95 {frame_p95} max {frame_max} · images longues {long_frames}/{frame_intervals} ({long_pct}) (blocages {stall_frames}) · images perdues {drops} (pic session {drops_peak}, décodeur {decoder}, en retard {mistimed})"
         )
     };
     (performance, images)
@@ -261,6 +267,8 @@ mod tests {
                 render_p95_ms: Some(3.5),
                 render_max_ms: Some(9.0),
                 frame_interval_p95_ms: Some(8.5),
+                frame_interval_max_ms: Some(42.0),
+                long_frame_percent: Some(0.2),
                 frame_intervals: 2000,
                 long_frames: 3,
                 stall_frames: 1,
@@ -292,8 +300,9 @@ mod tests {
         assert!(r.contains("vidéo 24.0 img/s (estimées)"));
         assert!(r.contains("rendus interface 24.0/s (2880 au total)"));
         assert!(r.contains("p95 3.50 ms"));
-        assert!(r.contains("frame p95 8.50 ms"), "{r}");
-        assert!(r.contains("images longues 3/2000 (blocages 1)"), "{r}");
+        assert!(r.contains("frame p95 8.50 ms max 42.00 ms"), "{r}");
+        assert!(r.contains("images longues 3/2000 (0.2 %)"), "{r}");
+        assert!(r.contains("(blocages 1)"), "{r}");
         assert!(r.contains("images perdues 2 (pic session 5, décodeur 0, en retard 1)"));
     }
 

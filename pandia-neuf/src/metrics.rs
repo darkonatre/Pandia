@@ -47,6 +47,14 @@ pub struct PerfSnapshot {
     /// (repos > 250 ms exclu), p95 de l'anneau. Distinct du
     /// temps de rendu : c'est lui que l'œil perçoit.
     pub frame_interval_p95_ms: Option<f64>,
+    /// Plus long intervalle actif de la session (≤ 250 ms
+    /// par définition, repos exclu) : le pire à-coups
+    /// réel, que le p95 de l'anneau peut masquer.
+    pub frame_interval_max_ms: Option<f64>,
+    /// Part d'images longues parmi les intervalles
+    /// actifs, en % : comparable entre sessions de
+    /// durées différentes, contrairement au compteur.
+    pub long_frame_percent: Option<f64>,
     /// Intervalles actifs mesurés dans la session.
     pub frame_intervals: u64,
     /// Images longues (> 25 ms) parmi les intervalles actifs.
@@ -81,6 +89,7 @@ pub struct Metrics {
     render_ring: VecDeque<Duration>,
     interval_ring: VecDeque<Duration>,
     frame_intervals: u64,
+    frame_interval_max: Duration,
     long_frames: u64,
     stall_frames: u64,
     frame_drops: Option<i64>,
@@ -117,6 +126,8 @@ impl Metrics {
             let gap = now.duration_since(prev);
             if gap <= FRAME_INTERVAL_MAX {
                 self.frame_intervals += 1;
+                self.frame_interval_max =
+                    self.frame_interval_max.max(gap);
                 if gap > LONG_FRAME_AFTER {
                     self.long_frames += 1;
                 }
@@ -215,6 +226,12 @@ impl Metrics {
             render_max_ms: (self.frames > 0)
                 .then(|| self.render_max.as_secs_f64() * 1000.0),
             frame_interval_p95_ms: percentile95_ms(&self.interval_ring),
+            frame_interval_max_ms: (self.frame_intervals > 0)
+                .then(|| self.frame_interval_max.as_secs_f64() * 1000.0),
+            long_frame_percent: (self.frame_intervals > 0).then(|| {
+                self.long_frames as f64 * 100.0
+                    / self.frame_intervals as f64
+            }),
             frame_intervals: self.frame_intervals,
             long_frames: self.long_frames,
             stall_frames: self.stall_frames,
@@ -236,7 +253,7 @@ impl Metrics {
             v.map(|x| format!("{x:.0} {unit}")).unwrap_or_else(|| "n/d".into())
         };
         format!(
-            "session {:.0} s · rendus {} · {:.1} rendus/s · rendu moy {} p95 {} max {} · frame p95 {} · images longues {}/{} (blocages {}) · resize {} · images perdues {} (pic {}) · RAM {} (pic {}) · CPU {}",
+            "session {:.0} s · rendus {} · {:.1} rendus/s · rendu moy {} p95 {} max {} · frame p95 {} max {} · images longues {}/{} ({}) (blocages {}) · resize {} · images perdues {} (pic {}) · RAM {} (pic {}) · CPU {}",
             s.uptime_s,
             s.renders,
             s.render_fps,
@@ -244,8 +261,10 @@ impl Metrics {
             s.render_p95_ms.map(|v| format!("{v:.2} ms")).unwrap_or_else(|| "n/d".into()),
             s.render_max_ms.map(|v| format!("{v:.2} ms")).unwrap_or_else(|| "n/d".into()),
             s.frame_interval_p95_ms.map(|v| format!("{v:.2} ms")).unwrap_or_else(|| "n/d".into()),
+            s.frame_interval_max_ms.map(|v| format!("{v:.2} ms")).unwrap_or_else(|| "n/d".into()),
             s.long_frames,
             s.frame_intervals,
+            s.long_frame_percent.map(|v| format!("{v:.1} %")).unwrap_or_else(|| "n/d".into()),
             s.stall_frames,
             s.resizes,
             s.frame_drops.map(|v| v.to_string()).unwrap_or_else(|| "n/d".into()),
@@ -522,7 +541,9 @@ mod tests {
         assert_eq!(s.long_frames, 1);
         let p95 = s.frame_interval_p95_ms.unwrap();
         assert!(p95 <= 40.0 && p95 >= 7.0, "p95 frame {p95}");
-        assert!(m.summary().contains("images longues 1/20 (blocages 0)"));
+        assert!(m.summary().contains("images longues 1/20 (5.0 %) (blocages 0)"));
+        assert!(s.frame_interval_max_ms.unwrap() > 25.0);
+        assert!((s.long_frame_percent.unwrap() - 5.0).abs() < 0.01);
     }
 
     #[test]

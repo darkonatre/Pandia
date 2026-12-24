@@ -530,91 +530,7 @@ fn disarm_history_clear(
     app.set_history_clear_armed(false);
 }
 
-/// Garde taille et position de la fenêtre historique
-/// pour le prochain lancement (bornées, history.rs :
-/// la fenêtre rouvre où on l'a laissée, ramenée dans
-/// l'écran le plus proche si celui-ci a disparu).
-/// Maximisée ou réduite : géométrie précédente gardée
-/// telle quelle (celle de l'écran entier ou du réduit
-/// n'est pas celle à rouvrir). Position illisible :
-/// ancienne position conservée, taille quand même
-/// gardée. Échec dit en journal seulement : ne jamais
-/// bloquer une fermeture pour une géométrie.
-fn save_history_window_geometry(window: &HistoryWindow) {
-    if window.window().is_maximized()
-        || window.window().is_minimized()
-    {
-        return;
-    }
-    use slint::winit_030::WinitWindowAccessor;
-    let size = window.window().size();
-    let scale = window.window().scale_factor().max(0.1);
-    let position = window
-        .window()
-        .with_winit_window(|w| w.outer_position().ok())
-        .flatten();
-    let previous = pandia_neuf::history::HistoryWindowGeometry::load_from(
-        &pandia_neuf::history::HistoryWindowGeometry::file(),
-    );
-    let (x, y) = match position {
-        Some(pos) => (
-            Some(pos.x as f32 / scale),
-            Some(pos.y as f32 / scale),
-        ),
-        None => (previous.x, previous.y),
-    };
-    let kept = pandia_neuf::history::HistoryWindowGeometry::clamped(
-        size.width as f32 / scale,
-        size.height as f32 / scale,
-        x,
-        y,
-    );
-    if let Err(e) = kept.save_to(
-        &pandia_neuf::history::HistoryWindowGeometry::file(),
-    ) {
-        eprintln!("[pandia-neuf] géométrie fenêtre historique non gardée : {e}");
-    }
-}
-
-/// Pose la position gardée de la fenêtre historique,
-/// bornée à la zone de travail de l'écran le plus proche
-/// de cette position (écran débranché = ramenée visible
-/// sur l'écran restant le plus proche, jamais perdue).
-/// `false` si la fenêtre système n'existe pas encore
-/// (avant premier affichage) : l'appelant réessaie après
-/// `show`. Sans position gardée, rien à poser (`true`).
-fn restore_history_window_position(
-    window: &HistoryWindow,
-    kept: pandia_neuf::history::HistoryWindowGeometry,
-) -> bool {
-    use slint::winit_030::{winit, WinitWindowAccessor};
-    let (Some(x), Some(y)) = (kept.x, kept.y) else {
-        return true;
-    };
-    let scale = window.window().scale_factor().max(0.1);
-    let work = work_rect_near(
-        scale,
-        x + kept.w / 2.0,
-        y + kept.h / 2.0,
-        monitor_rect(window.window(), scale),
-    );
-    let Some((x, y)) =
-        kept.restore_position(work.x, work.y, work.w, work.h)
-    else {
-        return true;
-    };
-    window
-        .window()
-        .with_winit_window(|w| {
-            w.set_outer_position(
-                winit::dpi::LogicalPosition::new(x, y),
-            );
-        })
-        .is_some()
-}
-
-/// Même contrat que la fenêtre historique pour les
-/// Réglages séparés : géométrie bornée gardée entre
+/// Fenêtre Réglages séparée : géométrie bornée gardée entre
 /// lancements, maximisée/réduite jamais écrasée,
 /// position illisible = ancienne position conservée.
 fn save_settings_window_geometry(window: &SettingsWindow) {
@@ -710,7 +626,6 @@ fn arm_delete_confirmation(
     path: &str,
     from_history: bool,
     has_media: bool,
-    history_window: Option<&HistoryWindow>,
 ) -> bool {
     let verdict = if from_history {
         // Forme réseau refusée avant sonde disque.
@@ -749,21 +664,9 @@ fn arm_delete_confirmation(
     let mut confirm = delete_confirm.get();
     confirm.reset();
     delete_confirm.set(confirm);
-    // Modale dans la fenêtre émettrice : historique
-    // séparé = sa propre confirmation, jamais un saut
-    // vers la fenêtre principale.
-    match history_window {
-        Some(window) => {
-            window.set_delete_message(message.into());
-            window.set_delete_focus_trash(false);
-            window.set_delete_open(true);
-        }
-        None => {
-            app.set_delete_message(message.into());
-            app.set_delete_focus_trash(false);
-            app.set_delete_open(true);
-        }
-    }
+    app.set_delete_message(message.into());
+    app.set_delete_focus_trash(false);
+    app.set_delete_open(true);
     true
 }
 
@@ -6182,8 +6085,7 @@ fn focused_panel(app: &App) -> (i32, i32) {
 
 /// Onglet Historique de la sidebar
 /// playlist/chapitres/historique affiché (façon Nami) :
-/// seule surface sidebar de l'historique, la fenêtre
-/// séparée Ctrl+H restant distincte.
+/// seule surface de l'historique, sans fenêtre séparée.
 fn history_sidebar_open(app: &App) -> bool {
     app.get_playlist_open() && app.get_playlist_tab() == 2
 }
@@ -7033,7 +6935,6 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
          sidebar_w, sidebar_playlist_w,
          sidebar_settings_left, sidebar_playlist_left,
          edge_to_edge, compact_interface, glass, osc_tools,
-         history_group_folder,
          osc_delay, osc_center, osc_bottom, sc_specs, props, log, osd_text_size) = {
         let pr = prefs.borrow();
         let log = if pref_bool(&pr,"advanced.logging",false) {
@@ -7064,7 +6965,6 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
          pandia_neuf::layout::OscTools::from_options(
              pandia_neuf::layout::OSC_TOOL_PREF_IDS.map(
                  |id| pr.field(id).and_then(|f| f.as_bool()))),
-         pref_choice(&pr,"interface.history_grouping")==1,
          (pref_num(&pr,"interface.osc_hide_delay",3.0)*1000.0) as u64,
          pref_num(&pr,"interface.osc_center_x",50.0) as f32 / 100.0,
          pref_num(&pr,"interface.osc_bottom_y",90.0) as f32 / 100.0,
@@ -7119,7 +7019,6 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     app.set_osc_tool_music(osc_tools.music);
     app.set_osc_tool_quick_settings(osc_tools.quick_settings);
     app.set_osc_tool_fullscreen(osc_tools.fullscreen);
-    app.set_history_group_folder(history_group_folder);
     app.set_osd_text_size(osd_text_size);
     // Échelle réelle du curseur volume OSC (entaille
     // 100 % si max > 100), republiée à chaque application.
@@ -7653,21 +7552,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     > = Rc::new(std::cell::Cell::new(
         pandia_neuf::history::ClearConfirm::new(),
     ));
-    // Recherche + groupes par date du panneau Historique
-    // façon IINA (history.rs) : requête, groupes repliés et
-    // carte lignes affichées → entrées réelles, pour que
-    // clic, retrait et clic droit visent toujours la bonne
-    // entrée même filtrée ou repliée.
-    let history_query: Rc<RefCell<String>> =
-        Rc::new(RefCell::new(String::new()));
-    // Clés de groupes repliés, préfixées par mode
-    // (date:/folder:) : replier un dossier ne replie
-    // jamais une date, et inversement.
-    let history_collapsed: Rc<RefCell<Vec<String>>> =
+    // Sidebar historique façon Nami : liste plate,
+    // carte lignes affichées -> entrées réelles
+    // (indices directs), sélection par identité.
+    let history_row_map: Rc<RefCell<Vec<usize>>> =
         Rc::new(RefCell::new(Vec::new()));
-    let history_row_map: Rc<
-        RefCell<Vec<pandia_neuf::history::HistoryRow>>,
-    > = Rc::new(RefCell::new(Vec::new()));
     // Carte lignes affichées → entrées réelles de la
     // Carte ligne affichée -> entrée réelle de la
     // sidebar playlist (liste plate, recherche et
@@ -7694,35 +7583,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &pandia_neuf::history::RecentSearches::playlist_file(),
         ),
     ));
-    // Recherches récentes persistées + fenêtre historique
-    // séparée façon IINA (cahier §4) : même état partagé
-    // que le panneau latéral, ouvert/fermé suivi ici pour
-    // les gardes des callbacks historique.
-    let history_searches = Rc::new(RefCell::new(
-        pandia_neuf::history::RecentSearches::load_from(
-            &pandia_neuf::history::RecentSearches::file(),
-        ),
-    ));
-    let history_window_open =
-        Rc::new(std::cell::Cell::new(false));
-    // Entrée sélectionnée dans la fenêtre historique :
-    // même modèle pur par identité de chemin que la
-    // sidebar (history::HistorySelection), instance
-    // distincte. Clic simple/flèches sélectionnent,
-    // double-clic/Entrée ouvrent, Suppr retire, Maj+F10
-    // ouvre le menu, façon tableau IINA. Différence
-    // assumée : la fenêtre garde une sélection cachée
-    // par la recherche (pas de reconcile à la
-    // republication), la sidebar la retire.
-    let history_selected: Rc<RefCell<
-        pandia_neuf::history::HistorySelection,
-    >> = Rc::new(RefCell::new(
-        pandia_neuf::history::HistorySelection::default(),
-    ));
     // Sélection clavier de la sidebar historique
-    // (panneau 3), même modèle : une entrée devenue
-    // invisible retire la sélection à la republication
-    // des lignes.
+    // (3e onglet) : une entrée disparue retire la
+    // sélection à la republication des lignes.
     let history_sidebar_selection: Rc<RefCell<
         pandia_neuf::history::HistorySelection,
     >> = Rc::new(RefCell::new(
@@ -7832,32 +7695,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     startup_log("avant App::new");
     let app = App::new()?;
     startup_log("App::new OK");
-    // Fenêtre historique séparée 800×600 façon IINA
-    // (cahier §4), créée masquée, montrée par le menu
-    // Fichier / Maj+Ctrl+H. La fermer la masque sans
-    // quitter Pandia ; fermer la fenêtre principale la
-    // masque aussi puis quitte proprement (sinon la
-    // boucle d'événements survivrait à la lecture).
-    let history_window = HistoryWindow::new()?;
-    // Taille et position gardées (history.rs) : taille
-    // posée tout de suite, position à la première
-    // ouverture (la fenêtre système peut ne pas exister
-    // avant le premier affichage), bornée à l'écran le
-    // plus proche. Ensuite la fenêtre masquée garde sa
-    // place toute seule dans la session.
-    let history_geometry = Rc::new(std::cell::Cell::new(
-        pandia_neuf::history::HistoryWindowGeometry::load_from(
-            &pandia_neuf::history::HistoryWindowGeometry::file(),
-        ),
-    ));
-    let history_position_restored =
-        Rc::new(std::cell::Cell::new(false));
-    {
-        let kept = history_geometry.get();
-        history_window.window().set_size(slint::LogicalSize::new(
-            kept.w, kept.h,
-        ));
-    }
     // Fenêtre Réglages séparée 900×640 remodelée Nami,
     // créée masquée, montrée par le menu
     // Pandia, le menu Sous-titres (page Sous-titres) et
@@ -8109,9 +7946,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
     };
     {
-        let weak_window = history_window.as_weak();
-        let open_flag = history_window_open.clone();
-        let position_restored = history_position_restored.clone();
         let weak_settings = settings_window.as_weak();
         let settings_open = settings_window_open.clone();
         let settings_restored = settings_position_restored.clone();
@@ -8123,21 +7957,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let inspector_restored =
             inspector_position_restored.clone();
         app.window().on_close_requested(move || {
-            open_flag.set(false);
             settings_open.set(false);
             log_open.store(false, Ordering::SeqCst);
             inspector_open.set(false);
-            if let Some(window) = weak_window.upgrade() {
-                // Jamais ouverte de la session : ne pas
-                // écraser la géométrie gardée par celle
-                // d'une fenêtre jamais affichée (position
-                // système par défaut, pas celle de
-                // l'utilisateur).
-                if position_restored.get() {
-                    save_history_window_geometry(&window);
-                }
-                let _ = window.hide();
-            }
             if let Some(window) = weak_settings.upgrade() {
                 if settings_restored.get() {
                     save_settings_window_geometry(&window);
@@ -8158,22 +7980,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             startup_log("fermeture fenetre principale demandee");
             request_quit("fermeture fenetre principale");
-            slint::CloseRequestResponse::HideWindow
-        });
-    }
-    {
-        let weak = app.as_weak();
-        let weak_window = history_window.as_weak();
-        let open_flag = history_window_open.clone();
-        let clear_confirm = history_clear_confirm.clone();
-        history_window.window().on_close_requested(move || {
-            open_flag.set(false);
-            if let Some(window) = weak_window.upgrade() {
-                save_history_window_geometry(&window);
-            }
-            if let Some(app) = weak.upgrade() {
-                disarm_history_clear(&app, &clear_confirm);
-            }
             slint::CloseRequestResponse::HideWindow
         });
     }
@@ -8742,8 +8548,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let always_on_top_timer = always_on_top.clone();
         let player_aspect_timer = player.clone();
         let history_clear_timer = history_clear_confirm.clone();
-        let history_window_open_timer = history_window_open.clone();
-        let history_window_timer = history_window.as_weak();
         let inspector_open_timer = inspector_window_open.clone();
         let inspector_window_timer = inspector_window.as_weak();
         let inspector_query_timer = inspector_query.clone();
@@ -9065,9 +8869,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // fermées, elles recopient la palette à
                 // l'ouverture (copy_palette), inutile de
                 // réveiller quatre fenêtres jamais montrées.
-                if history_window_open_timer.get() {
-                    if let Some(w) = history_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
-                }
                 if settings_open_timer.get() {
                     if let Some(w) = settings_window_timer.upgrade() { publish_palette(&w.global::<Palette>(), theme); }
                 }
@@ -9993,18 +9794,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // soit le chemin de fermeture) ou que le délai de
             // confirmation est écoulé, libellé réaffiché.
             if app.get_history_clear_armed()
-                && ((!history_sidebar_open(&app)
-                        && !history_window_open_timer.get())
+                && (!history_sidebar_open(&app)
                     || history_clear_timer
                         .get()
                         .expired(pandia_neuf::history::now_unix()))
             {
                 disarm_history_clear(&app, &history_clear_timer);
-                if let Some(window) =
-                    history_window_timer.upgrade()
-                {
-                    window.set_clear_armed(false);
-                }
             }
             // OSD : sortie après le délai réglé (défaut 3 s),
             // fondu de sortie 500 ms côté UI (IINA). L'OSD
@@ -11257,20 +11052,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let prefs = prefs.clone(); let history = history.clone();
         let chapters = chapters.clone(); let player = player.clone();
         let history_clear_confirm = history_clear_confirm.clone();
-        let history_query = history_query.clone();
-        let history_collapsed = history_collapsed.clone();
         let history_row_map = history_row_map.clone();
         let playlist_row_map = playlist_row_map.clone();
         let playlist_query = playlist_query.clone();
         let playlist_favorites_only =
             playlist_favorites_only.clone();
         let playlist_searches = playlist_searches.clone();
-        let history_searches = history_searches.clone();
-        let history_window_open = history_window_open.clone();
-        let history_selected = history_selected.clone();
         let history_sidebar_selection =
             history_sidebar_selection.clone();
-        let weak_window = history_window.as_weak();
         let settings_window_open = settings_window_open.clone();
         let settings_page = settings_page.clone();
         let settings_row_map = settings_row_map.clone();
@@ -11304,244 +11093,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
-            // « Tout effacer » ne survit ni à la fermeture ni
-            // au changement de panneau, fenêtre historique
-            // fermée comprise.
-            if !(panels.playlist_open && app.get_playlist_tab() == 2)
-                && !history_window_open.get() {
+            // « Tout effacer » ne survit ni à la fermeture
+            // ni au changement d'onglet.
+            if !(panels.playlist_open && app.get_playlist_tab() == 2) {
                 disarm_history_clear(&app, &history_clear_confirm);
             }
-            // Historique calculé une fois, publié au panneau
-            // latéral et à la fenêtre séparée (même carte
-            // lignes → entrées, mêmes groupes/recherche) :
-            // colonnes Média / Progression / Lu le côté
-            // fenêtre, ligne composée côté panneau.
+            // Sidebar historique façon Nami : liste plate
+            // dans l'ordre de lecture récente, compteur et
+            // sélection publiés, aucune recherche ni
+            // regroupement ni fenêtre séparée.
             let history_panel_items = {
-                let en = app.get_lang_en();
                 let now = pandia_neuf::history::now_unix();
-                let grouping = if app.get_history_group_folder() {
-                    pandia_neuf::history::HistoryGrouping::FolderSite
-                } else {
-                    pandia_neuf::history::HistoryGrouping::Date
-                };
-                let query = history_query.borrow().clone();
-                let (rows, panel_items, window_rows, count,
-                     selected_row, selected_top,
-                     sidebar_selected_row) = {
+                let (rows, panel_items, count, sidebar_selected_row) = {
                     let hist = history.borrow();
-                    let rows = pandia_neuf::history::history_rows(
-                        &hist.recents,
-                        &query,
-                        now,
-                        &history_collapsed.borrow(),
-                        grouping,
-                        en,
-                    );
-                    // Sélection sidebar réconciliée à chaque
-                    // republication : encore visible = ligne
-                    // bleue, disparue (recherche, repli,
-                    // regroupement, retrait, effacement) =
-                    // sélection retirée, jamais déplacée en
-                    // silence sur un autre film.
+                    let rows: Vec<usize> =
+                        (0..hist.recents.len()).collect();
                     let sidebar_selected = history_sidebar_selection
                         .borrow_mut()
                         .reconcile(&hist.recents, &rows);
-                    let panel_items = rows.iter().enumerate()
-                        .map(|(display_row, row)| {
-                        use pandia_neuf::history::HistoryRow;
-                        match row {
-                            HistoryRow::Header {
-                                label, count, collapsed, ..
-                            } => {
-                                let mut item = panel_row(
-                                format!(
-                                    "{} {label} · {count}",
-                                    if *collapsed {
-                                        "\u{25b8}"
-                                    } else {
-                                        "\u{25be}"
-                                    }),
-                                format!(
-                                    "{label}, {count} {}",
-                                    if en {
-                                        if *count > 1 {
-                                            "items"
-                                        } else {
-                                            "item"
-                                        }
-                                    } else if *count > 1 {
-                                        "éléments"
-                                    } else {
-                                        "élément"
-                                    }),
-                                if en {
-                                    if *collapsed {
-                                        "Collapsed group, activate to expand"
-                                    } else {
-                                        "Expanded group, activate to collapse"
-                                    }
-                                } else if *collapsed {
-                                    "Groupe replié, activer pour déplier"
-                                } else {
-                                    "Groupe déplié, activer pour replier"
-                                }.into(),
-                                count.to_string(),
-                                1, false, false, true, true);
-                                item.expanded = !collapsed;
-                                item
-                            }
-                            HistoryRow::Entry { index } => {
-                                let r = &hist.recents[*index];
-                                let label = r.panel_label(now);
-                                let mut item = panel_action(
-                                    label.clone(),
-                                    r.media_title().to_string(),
-                                    label,
-                                    r.progress_label());
-                                item.selected =
-                                    sidebar_selected
-                                        == Some(display_row);
-                                item
-                            }
-                        }
-                    }).collect::<Vec<PanelRow>>();
-                    let window_rows = rows.iter().map(|row| {
-                        use pandia_neuf::history::HistoryRow;
-                        match row {
-                            HistoryRow::Header {
-                                label, count, collapsed, ..
-                            } => HistoryWindowRow {
-                                media: label.clone().into(),
-                                progress: "".into(),
-                                played: "".into(),
-                                header: true,
-                                collapsed: *collapsed,
-                                count: *count as i32,
-                                accessible_label: format!(
-                                    "{label}, {count}").into(),
-                            },
-                            HistoryRow::Entry { index } => {
-                                let r = &hist.recents[*index];
-                                HistoryWindowRow {
-                                    media: r.media_title()
-                                        .to_string().into(),
-                                    progress: r.progress_label()
-                                        .into(),
-                                    played: r.played_column(now, en)
-                                        .into(),
-                                    header: false,
-                                    collapsed: false,
-                                    count: 0,
-                                    accessible_label:
-                                        r.panel_label(now).into(),
-                                }
-                            }
-                        }
-                    }).collect::<Vec<HistoryWindowRow>>();
-                    // Fenêtre : pas de reconcile (sélection
-                    // cachée par la recherche gardée), juste
-                    // la ligne affichée si visible et son
-                    // ordonnée pour le défilement minimal.
-                    let window_selected = history_selected
-                        .borrow()
-                        .display_row(&hist.recents, &rows);
-                    let selected_top = window_selected
-                        .map(|row| {
-                            pandia_neuf::history::history_window_row_top(
-                                &rows, row)
-                        })
-                        .unwrap_or(0.0);
-                    (rows, panel_items, window_rows,
+                    let panel_items = hist.recents.iter().enumerate()
+                        .map(|(index, r)| {
+                            let label = r.panel_label(now);
+                            let mut item = panel_action(
+                                label.clone(),
+                                r.media_title().to_string(),
+                                label,
+                                r.progress_label());
+                            item.selected =
+                                sidebar_selected == Some(index);
+                            item
+                        }).collect::<Vec<PanelRow>>();
+                    (rows, panel_items,
                      hist.recents.len() as i32,
-                     window_selected
-                         .map(|row| row as i32)
-                         .unwrap_or(-1),
-                     selected_top,
                      sidebar_selected
                          .map(|row| row as i32)
                          .unwrap_or(-1))
                 };
-                // Compteur recherche historique : entrées
-                // des lignes affichées (recherche = groupes
-                // dépliés) sur total réel, aucun second
-                // filtrage ; vide sans requête réelle.
-                let history_results = rows.iter()
-                    .filter(|row| matches!(
-                        row,
-                        pandia_neuf::history::HistoryRow::Entry { .. }))
-                    .count();
-                let history_results_label =
-                    pandia_neuf::panels::history_search_results_label(
-                        history_results,
-                        count.max(0) as usize,
-                        &query,
-                        en,
-                    ).unwrap_or_default();
-                let history_results_accessible =
-                    pandia_neuf::panels::history_search_results_label_full(
-                        history_results,
-                        count.max(0) as usize,
-                        &query,
-                        en,
-                    ).unwrap_or_default();
-                app.set_history_search_results(
-                    history_results_label.clone().into());
-                app.set_history_search_results_accessible(
-                    history_results_accessible.clone().into());
                 *history_row_map.borrow_mut() = rows;
                 app.set_history_count(count);
                 app.set_history_selected_row(sidebar_selected_row);
-                app.set_history_recent_searches(
-                    slint::ModelRc::new(slint::VecModel::from(
-                        history_searches.borrow().items.iter()
-                            .take(5)
-                            .map(slint::SharedString::from)
-                            .collect::<Vec<_>>())));
-                if app.get_history_query().as_str() != query {
-                    app.set_history_query(query.clone().into());
-                }
-                if let Some(window) = weak_window.upgrade() {
-                    window.set_rows(slint::ModelRc::new(
-                        slint::VecModel::from(window_rows)));
-                    window.set_count(count);
-                    // Même compteur que la sidebar, même
-                    // compte : la fenêtre séparée ne filtre
-                    // plus sans dire combien il reste.
-                    window.set_search_results(
-                        history_results_label.into());
-                    window.set_search_results_accessible(
-                        history_results_accessible.into());
-                    // Ordonnée avant la ligne : le
-                    // défilement minimal lit les deux.
-                    window.set_selected_top(selected_top);
-                    window.set_selected_row(selected_row);
-                    window.set_lang_en(en);
-    copy_palette(&app.global::<Palette>(), &window.global::<Palette>());
-                    window.set_animations_enabled(
-                        app.get_animations_enabled());
-                    window.set_group_folder(
-                        app.get_history_group_folder());
-                    window.set_clear_armed(
-                        app.get_history_clear_armed());
-                    window.set_notice(app.get_notice());
-                    if window.get_query().as_str() != query {
-                        window.set_query(query.into());
-                    }
-                    let searches: Vec<slint::SharedString> =
-                        history_searches.borrow().items.iter()
-                            .map(|item| item.clone().into())
-                            .collect();
-                    window.set_recent_searches(
-                        slint::ModelRc::new(
-                            slint::VecModel::from(searches)));
-                }
                 panel_items
             };
             // Panneau fermé : garder le contenu affiché pour le
             // glissement de sortie 240 ms (sinon sidebar vide
             // qui glisse). Invisible hors écran ensuite, clics
-            // coupés côté UI quand panel == 0. La fenêtre
-            // historique, elle, vient d'être publiée ci-dessus.
+            // coupés côté UI quand panel == 0.
             // Fenêtre Réglages séparée publiée avant le
             // retour panneau fermé : elle vit même sidebar
             // fermée. Lignes de la page choisie calculées
@@ -12689,54 +12285,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // retrait au survol et pied « Tout effacer ».
             app.set_history_mode(
                 panels.playlist_open && app.get_playlist_tab() == 2);
-        })
-    };
-    // Ouverture de la fenêtre historique séparée façon
-    // IINA (menu Fichier, Maj+Ctrl+H) : publie l'état
-    // partagé, montre la fenêtre 800×600, focus sur la
-    // recherche. Déjà ouverte : premier plan seulement,
-    // jamais une seconde fenêtre.
-    let open_history_window: Rc<dyn Fn()> = {
-        let weak_window = history_window.as_weak();
-        let open_flag = history_window_open.clone();
-        let refresh = refresh_panel.clone();
-        let geometry = history_geometry.clone();
-        let position_restored = history_position_restored.clone();
-        Rc::new(move || {
-            let Some(window) = weak_window.upgrade() else {
-                return;
-            };
-            open_flag.set(true);
-            refresh();
-            // Première ouverture : position gardée posée
-            // avant affichage si la fenêtre système existe
-            // déjà, sinon juste après (saut unique, jamais
-            // ensuite : la fenêtre masquée garde sa place).
-            if !position_restored.get()
-                && restore_history_window_position(
-                    &window, geometry.get())
-            {
-                position_restored.set(true);
-            }
-            if let Err(e) = window.show() {
-                open_flag.set(false);
-                eprintln!(
-                    "[pandia-neuf] fenêtre historique : {e}");
-                return;
-            }
-            apply_secondary_mica(&window);
-            if !position_restored.get() {
-                restore_history_window_position(
-                    &window, geometry.get());
-                position_restored.set(true);
-            }
-            {
-                use slint::winit_030::WinitWindowAccessor;
-                window.window().with_winit_window(|w| {
-                    w.focus_window();
-                });
-            }
-            window.invoke_focus_search();
         })
     };
     // Ouverture de la fenêtre Réglages séparée Nami :
@@ -15090,7 +14638,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     {
-        // Historique gérable façon IINA : retrait d'une
+        // Historique sidebar façon Nami : retrait d'une
         // entrée au survol et « Tout effacer » en deux
         // temps. Seules les entrées d'historique partent :
         // jamais le fichier sur le disque, ni la playlist
@@ -15102,29 +14650,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history = history.clone(); let history_path = history_path.clone();
         let history_clear_confirm = history_clear_confirm.clone();
         let history_row_map = history_row_map.clone();
-        let history_window_open = history_window_open.clone();
         let history_sidebar_selection =
             history_sidebar_selection.clone();
-        let history_selected = history_selected.clone();
         app.on_history_remove(move |index| {
             let Some(app) = weak.upgrade() else { return };
-            // Callback périmé après fermeture/changement de
-            // panneau : aucune action hors de l'Historique.
-            if !history_sidebar_open(&app)
-                && !history_window_open.get()
-            {
+            if !history_sidebar_open(&app) {
                 return;
             }
             let Ok(row) = usize::try_from(index) else { return };
-            // Ligne affichée → entrée réelle (groupes et
-            // recherche décalent les indices) ; en-tête de
-            // groupe : rien à retirer.
-            let index = match history_row_map.borrow().get(row) {
-                Some(pandia_neuf::history::HistoryRow::Entry {
-                    index,
-                }) => *index,
-                _ => return,
-            };
+            let Some(index) =
+                history_row_map.borrow().get(row).copied()
+            else { return };
             // Le contexte change : un « Tout effacer » armé
             // ne doit pas survivre au retrait d'une entrée.
             disarm_history_clear(&app, &history_clear_confirm);
@@ -15139,29 +14675,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &history.borrow().recents,
                     &history_row_map.borrow(),
                 ) == Some(row);
-            // Même voisin dans la fenêtre séparée : Suppr
-            // enchaîné y sélectionne l'entrée suivante.
-            let was_selected_window = history_window_open.get()
-                && history_selected.borrow().display_row(
-                    &history.borrow().recents,
-                    &history_row_map.borrow(),
-                ) == Some(row);
             if remove_history_entry_at(&app, &history, &history_path, index) {
                 refresh();
                 let mut moved = false;
                 if was_selected {
                     moved |= history_sidebar_selection
-                        .borrow_mut()
-                        .reconcile_after_removal(
-                            &history.borrow().recents,
-                            &history_row_map.borrow(),
-                            row,
-                            true,
-                        )
-                        .is_some();
-                }
-                if was_selected_window {
-                    moved |= history_selected
                         .borrow_mut()
                         .reconcile_after_removal(
                             &history.borrow().recents,
@@ -15181,14 +14699,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
         let history = history.clone(); let history_path = history_path.clone();
         let history_clear_confirm = history_clear_confirm.clone();
-        let history_window_open = history_window_open.clone();
-        let history_selected = history_selected.clone();
+        let history_sidebar_selection =
+            history_sidebar_selection.clone();
         app.on_history_clear(move || {
             use pandia_neuf::history::ClearPress;
             let Some(app) = weak.upgrade() else { return };
-            if !history_sidebar_open(&app)
-                && !history_window_open.get()
-            {
+            if !history_sidebar_open(&app) {
                 disarm_history_clear(&app, &history_clear_confirm);
                 return;
             }
@@ -15213,10 +14729,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let snapshot = history.borrow().clone();
                     match snapshot.save_to(&history_path) {
                         Ok(()) => {
-                            // Sélection fenêtre oubliée : un
-                            // même chemin relu plus tard ne
-                            // doit pas ressusciter sélectionné.
-                            history_selected.borrow_mut().clear();
+                            // Sélection oubliée : un même
+                            // chemin relu plus tard ne doit
+                            // pas ressusciter sélectionné.
+                            history_sidebar_selection
+                                .borrow_mut().clear();
                             app.set_notice(video_notice(
                             "Historique effacé (fichiers et playlist conservés)",
                             "History cleared (files and playlist kept)",
@@ -15301,780 +14818,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
-        // Recherche historique façon IINA : chaque frappe
-        // refiltre (groupes dépliés pendant la recherche,
-        // history.rs) ; un « Tout effacer » armé ne survit
-        // pas au changement de contexte. Hors panneau
-        // Historique, callback périmé ignoré.
-        let weak = app.as_weak(); let refresh = refresh_panel.clone();
-        let history_query = history_query.clone();
-        let history_clear_confirm = history_clear_confirm.clone();
-        let history_window_open = history_window_open.clone();
-        app.on_history_query_changed(move |query| {
-            let Some(app) = weak.upgrade() else { return };
-            if !history_sidebar_open(&app)
-                && !history_window_open.get()
-            {
-                return;
-            }
-            disarm_history_clear(&app, &history_clear_confirm);
-            *history_query.borrow_mut() = query.to_string();
-            refresh();
-        });
-    }
-    {
-        // Recherches récentes sidebar Historique : même
-        // modèle/fichier que fenêtre séparée, rollback si
-        // sauvegarde échoue, callback périmé ignoré.
-        let weak = app.as_weak(); let refresh = refresh_panel.clone();
-        let history_searches = history_searches.clone();
-        app.on_history_record_search(move |query| {
-            let Some(app) = weak.upgrade() else { return };
-            if !history_sidebar_open(&app) { return; }
-            let backup = history_searches.borrow().clone();
-            if !history_searches.borrow_mut().add(query.as_str()) { return; }
-            let snapshot = history_searches.borrow().clone();
-            if snapshot.save_to(&pandia_neuf::history::RecentSearches::file()).is_err() {
-                *history_searches.borrow_mut() = backup;
-                app.set_notice(video_notice(
-                    "Recherche non gardée : sauvegarde en échec",
-                    "Search not kept: saving failed",
-                    app.get_lang_en()).into());
-            }
-            refresh();
-        });
-    }
-    {
-        let weak = app.as_weak(); let refresh = refresh_panel.clone();
-        let history_searches = history_searches.clone();
-        app.on_history_clear_recent_searches(move || {
-            let Some(app) = weak.upgrade() else { return };
-            if !history_sidebar_open(&app) { return; }
-            let backup = history_searches.borrow().clone();
-            if history_searches.borrow_mut().clear() == 0 { return; }
-            let snapshot = history_searches.borrow().clone();
-            if snapshot.save_to(&pandia_neuf::history::RecentSearches::file()).is_err() {
-                *history_searches.borrow_mut() = backup;
-                app.set_notice(video_notice(
-                    "Recherches récentes non effacées : sauvegarde en échec",
-                    "Recent searches not cleared: saving failed",
-                    app.get_lang_en()).into());
-            }
-            refresh();
-        });
-    }
-    {
-        // Tout développer/replier les groupes de date de
-        // l'historique, façon IINA. Pendant une recherche
-        // les groupes restent dépliés à l'écran ; l'état
-        // choisi s'applique au retour sans recherche.
-        let weak = app.as_weak(); let refresh = refresh_panel.clone();
-        let history_collapsed = history_collapsed.clone();
-        let history_clear_confirm = history_clear_confirm.clone();
-        let history = history.clone();
-        let history_window_open = history_window_open.clone();
-        app.on_history_expand_all(move |expand| {
-            let Some(app) = weak.upgrade() else { return };
-            if !history_sidebar_open(&app)
-                && !history_window_open.get()
-            {
-                return;
-            }
-            disarm_history_clear(&app, &history_clear_confirm);
-            if expand {
-                // Déplier le mode courant seulement : le
-                // repli de l'autre mode est gardé.
-                let prefix = if app.get_history_group_folder() {
-                    "folder:"
-                } else {
-                    "date:"
-                };
-                history_collapsed.borrow_mut()
-                    .retain(|k| !k.starts_with(prefix));
-            } else {
-                // Tout replier = clés réelles du mode
-                // courant, recherche ignorée.
-                let grouping = if app.get_history_group_folder() {
-                    pandia_neuf::history::HistoryGrouping::FolderSite
-                } else {
-                    pandia_neuf::history::HistoryGrouping::Date
-                };
-                let keys: Vec<String> =
-                    pandia_neuf::history::history_rows(
-                        &history.borrow().recents, "",
-                        pandia_neuf::history::now_unix(), &[],
-                        grouping, app.get_lang_en())
-                    .into_iter()
-                    .filter_map(|row| match row {
-                        pandia_neuf::history::HistoryRow::Header {
-                            key, ..
-                        } => Some(key),
-                        _ => None,
-                    })
-                    .collect();
-                let mut collapsed = history_collapsed.borrow_mut();
-                for key in keys {
-                    if !collapsed.contains(&key) {
-                        collapsed.push(key);
-                    }
-                }
-            }
-            refresh();
-        });
-    }
-    {
-        // Bascule groupes historique Date / Dossier-site
-        // façon IINA : même réglage que Réglages >
-        // Interface, persisté, repli de chaque mode gardé.
-        let weak = app.as_weak(); let refresh = refresh_panel.clone();
-        let prefs = prefs.clone();
-        let history_clear_confirm = history_clear_confirm.clone();
-        let history_window_open = history_window_open.clone();
-        app.on_history_grouping(move |folder| {
-            let Some(app) = weak.upgrade() else { return };
-            if !history_sidebar_open(&app)
-                && !history_window_open.get()
-            {
-                return;
-            }
-            disarm_history_clear(&app, &history_clear_confirm);
-            app.set_history_group_folder(folder);
-            if let Some(f) = prefs.borrow_mut()
-                .field_mut("interface.history_grouping")
-            {
-                f.set_choice(if folder { 1 } else { 0 });
-            }
-            save_prefs(&prefs);
-            refresh();
-        });
-    }
-    {
-        // Gestes de la fenêtre historique séparée : aucun
-        // état nouveau, chaque geste repart vers le
-        // callback historique existant (mêmes gardes,
-        // même persistance) ou vers open_path. Seules les
-        // recherches récentes ont leur propre écriture
-        // atomique, avec retour arrière si elle échoue.
-        let weak = app.as_weak();
-        let weak_window = history_window.as_weak();
-        let refresh = refresh_panel.clone();
-        let history = history.clone();
-        let history_query = history_query.clone();
-        let history_collapsed = history_collapsed.clone();
-        let history_row_map = history_row_map.clone();
-        let history_searches = history_searches.clone();
-        let history_clear_confirm = history_clear_confirm.clone();
-        let history_window_open = history_window_open.clone();
-        let open_path = open_path.clone();
-        // Retient une recherche validée et la persiste ;
-        // échec d'écriture = liste d'avant restaurée et
-        // notice, jamais un écart écran/disque.
-        let record_search: Rc<dyn Fn(&str)> = {
-            let weak = weak.clone();
-            let refresh = refresh.clone();
-            let history_searches = history_searches.clone();
-            Rc::new(move |query: &str| {
-                let backup = history_searches.borrow().clone();
-                let changed =
-                    history_searches.borrow_mut().add(query);
-                if !changed {
-                    return;
-                }
-                let snapshot = history_searches.borrow().clone();
-                if let Err(e) = snapshot.save_to(
-                    &pandia_neuf::history::RecentSearches::file(),
-                ) {
-                    eprintln!(
-                        "[pandia-neuf] recherches récentes non sauvegardées : {e}");
-                    *history_searches.borrow_mut() = backup;
-                    if let Some(app) = weak.upgrade() {
-                        app.set_notice(video_notice(
-                            "Recherche non gardée : sauvegarde en échec",
-                            "Search not kept: saving failed",
-                            app.get_lang_en()).into());
-                    }
-                }
-                refresh();
-            })
-        };
-        {
-            let weak = weak.clone();
-            history_window.on_query_changed(move |query| {
-                let Some(app) = weak.upgrade() else { return };
-                app.set_history_query(query.clone());
-                app.invoke_history_query_changed(query);
-            });
-        }
-        {
-            let record_search = record_search.clone();
-            history_window.on_record_search(move |query| {
-                record_search(&query);
-            });
-        }
-        {
-            let weak = weak.clone();
-            let record_search = record_search.clone();
-            history_window.on_recent_search(move |query| {
-                let Some(app) = weak.upgrade() else { return };
-                app.set_history_query(query.clone());
-                app.invoke_history_query_changed(query.clone());
-                record_search(&query);
-            });
-        }
-        {
-            let weak = weak.clone();
-            let refresh = refresh.clone();
-            let history_searches = history_searches.clone();
-            history_window.on_clear_recent_searches(move || {
-                let backup = history_searches.borrow().clone();
-                if backup.items.is_empty() {
-                    return;
-                }
-                let snapshot = {
-                    let mut searches =
-                        history_searches.borrow_mut();
-                    searches.clear();
-                    searches.clone()
-                };
-                if let Err(e) = snapshot.save_to(
-                    &pandia_neuf::history::RecentSearches::file(),
-                ) {
-                    eprintln!(
-                        "[pandia-neuf] recherches récentes non sauvegardées : {e}");
-                    *history_searches.borrow_mut() = backup;
-                    if let Some(app) = weak.upgrade() {
-                        app.set_notice(video_notice(
-                            "Recherches récentes non effacées : sauvegarde en échec",
-                            "Recent searches not cleared: saving failed",
-                            app.get_lang_en()).into());
-                    }
-                }
-                refresh();
-            });
-        }
-        {
-            let weak = weak.clone();
-            history_window.on_grouping(move |folder| {
-                if let Some(app) = weak.upgrade() {
-                    app.invoke_history_grouping(folder);
-                }
-            });
-        }
-        {
-            let weak = weak.clone();
-            history_window.on_expand_all(move |expand| {
-                if let Some(app) = weak.upgrade() {
-                    app.invoke_history_expand_all(expand);
-                }
-            });
-        }
-        {
-            let weak = weak.clone();
-            let weak_window = weak_window.clone();
-            history_window.on_clear(move || {
-                let Some(app) = weak.upgrade() else { return };
-                app.invoke_history_clear();
-                // L'armement ne republie pas tout : le
-                // libellé de confirmation suit tout de suite.
-                if let Some(window) = weak_window.upgrade() {
-                    window.set_clear_armed(
-                        app.get_history_clear_armed());
-                    window.set_notice(app.get_notice());
-                }
-            });
-        }
-        {
-            let weak = weak.clone();
-            history_window.on_row_remove(move |row| {
-                if let Some(app) = weak.upgrade() {
-                    app.invoke_history_remove(row);
-                }
-            });
-        }
-        {
-            // Clic simple : en-tête replié/déplié, entrée
-            // sélectionnée. Double-clic ou Entrée : ouvrir.
-            // Suppr : retirer la sélection. Même chemin
-            // pour les trois gestes d'ouverture.
-            let history_window_open = history_window_open.clone();
-            let activate_row: Rc<dyn Fn(i32, bool)> = {
-                let weak = weak.clone();
-                let refresh = refresh.clone();
-                let record_search = record_search.clone();
-                let history = history.clone();
-                let history_query = history_query.clone();
-                let history_collapsed = history_collapsed.clone();
-                let history_row_map = history_row_map.clone();
-                let history_clear_confirm =
-                    history_clear_confirm.clone();
-                let history_selected = history_selected.clone();
-                let open_path = open_path.clone();
-                let history_window_open =
-                    history_window_open.clone();
-                Rc::new(move |row: i32, open: bool| {
-                    let Some(app) = weak.upgrade() else {
-                        return;
-                    };
-                    if !history_window_open.get() {
-                        return;
-                    }
-                    let Ok(row) = usize::try_from(row) else {
-                        return;
-                    };
-                    disarm_history_clear(
-                        &app, &history_clear_confirm);
-                    match history_row_map.borrow().get(row).cloned() {
-                        Some(pandia_neuf::history::HistoryRow::Header {
-                            key, ..
-                        }) => {
-                            if open {
-                                return;
-                            }
-                            let mut collapsed =
-                                history_collapsed.borrow_mut();
-                            if let Some(pos) = collapsed
-                                .iter()
-                                .position(|k| *k == key)
-                            {
-                                collapsed.remove(pos);
-                            } else {
-                                collapsed.push(key);
-                            }
-                            drop(collapsed);
-                            refresh();
-                        }
-                        Some(pandia_neuf::history::HistoryRow::Entry {
-                            index,
-                        }) => {
-                            let path = recent_path(
-                                &history.borrow(),
-                                Some(index));
-                            let Some(path) = path else {
-                                return;
-                            };
-                            history_selected.borrow_mut()
-                                .select_display_row(
-                                    &history.borrow().recents,
-                                    &history_row_map.borrow(),
-                                    row,
-                                );
-                            if !open {
-                                refresh();
-                                return;
-                            }
-                            // Ouvrir un résultat valide la
-                            // recherche en cours : elle
-                            // rejoint les récentes.
-                            let query =
-                                history_query.borrow().clone();
-                            if !query.trim().is_empty() {
-                                record_search(&query);
-                            }
-                            open_path(
-                                std::path::PathBuf::from(path));
-                            // Le film passe devant : la
-                            // fenêtre historique reste
-                            // ouverte derrière, comme IINA.
-                            focus_window(&app);
-                            refresh();
-                        }
-                        None => {}
-                    }
-                })
-            };
-            {
-                let activate_row = activate_row.clone();
-                history_window.on_row_clicked(move |row| {
-                    activate_row(row, false);
-                });
-            }
-            {
-                let activate_row = activate_row.clone();
-                history_window.on_row_double_clicked(move |row| {
-                    activate_row(row, true);
-                });
-            }
-            // Ligne affichée de la sélection, si elle est
-            // encore affichée (recherche/repli peuvent la
-            // cacher : Entrée/Suppr ne font alors rien).
-            let selected_row: Rc<dyn Fn() -> Option<i32>> = {
-                let history = history.clone();
-                let history_row_map = history_row_map.clone();
-                let history_selected = history_selected.clone();
-                Rc::new(move || {
-                    history_selected.borrow()
-                        .display_row(
-                            &history.borrow().recents,
-                            &history_row_map.borrow(),
-                        )
-                        .map(|row| row as i32)
-                })
-            };
-            {
-                let activate_row = activate_row.clone();
-                let selected_row = selected_row.clone();
-                history_window.on_open_selected(move || {
-                    if let Some(row) = selected_row() {
-                        activate_row(row, true);
-                    }
-                });
-            }
-            {
-                let weak = weak.clone();
-                let selected_row = selected_row.clone();
-                history_window.on_remove_selected(move || {
-                    let (Some(app), Some(row)) =
-                        (weak.upgrade(), selected_row())
-                    else {
-                        return;
-                    };
-                    app.invoke_history_remove(row);
-                });
-            }
-            // Menu contextuel d'entrée de la fenêtre :
-            // sélectionne la ligne visée puis ouvre le
-            // panneau au point du clic droit ; l'action
-            // revérifie la ligne affichée (carte partagée)
-            // avant tout geste, comme le menu du panneau.
-            // Ouvreur de menu partagé clic droit / Maj+F10 :
-            // sélectionne la ligne, revérifie l'entrée,
-            // surligne Ouvrir au clavier.
-            let open_context_menu: Rc<dyn Fn(i32, f32, f32)> = {
-            let weak_window = weak_window.clone();
-            let refresh = refresh.clone();
-            let history = history.clone();
-            let history_row_map = history_row_map.clone();
-            let history_selected = history_selected.clone();
-            let history_window_open = history_window_open.clone();
-            Rc::new(move |row, x, y| {
-                    if !history_window_open.get() {
-                        return;
-                    }
-                    if weak_window.upgrade()
-                        .is_some_and(|w| w.get_delete_open())
-                    {
-                        return;
-                    }
-                    let Ok(row_usize) = usize::try_from(row)
-                    else {
-                        return;
-                    };
-                    let index = match history_row_map
-                        .borrow().get(row_usize).cloned()
-                    {
-                        Some(pandia_neuf::history::HistoryRow::Entry {
-                            index,
-                        }) => index,
-                        _ => return,
-                    };
-                    history_selected.borrow_mut()
-                        .select_display_row(
-                            &history.borrow().recents,
-                            &history_row_map.borrow(),
-                            row_usize,
-                        );
-                    refresh();
-                    if let Some(window) = weak_window.upgrade() {
-                        let trash_enabled = recent_path(
-                            &history.borrow(), Some(index))
-                            .is_some_and(|path| {
-                                pandia_neuf::trash::history_trash_enabled(&path)
-                            });
-                        window.set_context_trash_enabled(trash_enabled);
-                        window.set_context_row(row);
-                        window.set_context_x(x);
-                        window.set_context_y(y);
-                        window.set_context_selected(0);
-                        window.set_context_open(true);
-                    }
-                })
-            };
-            {
-                let open_context_menu = open_context_menu.clone();
-                history_window.on_row_context_menu(
-                    move |row, x, y| {
-                        open_context_menu(row, x, y);
-                    });
-            }
-            {
-                // Maj+F10 / touche Menu : menu de la
-                // sélection visible, ancre juste sous sa
-                // ligne calculée côté UI (défilement
-                // compris), bornée par le rendu du menu.
-                // Sans sélection visible, rien d'inventé.
-                let selected_row = selected_row.clone();
-                let open_context_menu = open_context_menu.clone();
-                history_window.on_context_menu_selected(move |y| {
-                    let Some(row) = selected_row() else {
-                        return;
-                    };
-                    open_context_menu(row, 28.0, y);
-                });
-            }
-            {
-                // Flèches/Page : même modèle que la
-                // sidebar, entrées visibles seulement,
-                // sélection cachée = repart de la première
-                // ou dernière visible. Menu/confirmation
-                // ouverts : le clavier leur appartient
-                // (gardé aussi côté UI). Page = page
-                // visible réelle : le sens seul vient de
-                // l'UI, le pas est calculé ici depuis la
-                // hauteur défilante réelle de la fenêtre
-                // et la hauteur d'entrée du rendu.
-                let weak = weak.clone();
-                let weak_window = weak_window.clone();
-                let refresh = refresh.clone();
-                let history = history.clone();
-                let history_row_map = history_row_map.clone();
-                let history_selected = history_selected.clone();
-                let history_window_open =
-                    history_window_open.clone();
-                let history_clear_confirm =
-                    history_clear_confirm.clone();
-                let move_selection: Rc<dyn Fn(i32)> = {
-                    let weak = weak.clone();
-                    let weak_window = weak_window.clone();
-                    Rc::new(move |delta| {
-                        let Some(app) = weak.upgrade() else {
-                            return;
-                        };
-                        if !history_window_open.get()
-                            || weak_window.upgrade().is_some_and(|w| {
-                                w.get_delete_open()
-                                    || w.get_context_open()
-                            })
-                        {
-                            return;
-                        }
-                        disarm_history_clear(
-                            &app, &history_clear_confirm);
-                        history_selected.borrow_mut().move_by(
-                            &history.borrow().recents,
-                            &history_row_map.borrow(),
-                            delta,
-                        );
-                        refresh();
-                    })
-                };
-                {
-                    let move_selection = move_selection.clone();
-                    history_window.on_move_selection(
-                        move |delta| move_selection(delta));
-                }
-                {
-                    let weak_window = weak_window.clone();
-                    history_window.on_move_selection_page(
-                        move |down| {
-                            let step = weak_window.upgrade()
-                                .map(|w| {
-                                    pandia_neuf::history::page_step(
-                                        w.get_list_viewport_h(),
-                                        pandia_neuf::history::HISTORY_WINDOW_ENTRY_H,
-                                    )
-                                })
-                                .unwrap_or(
-                                    pandia_neuf::history::PAGE_STEP_FALLBACK);
-                            move_selection(
-                                if down { step } else { -step });
-                        });
-                }
-            }
-            {
-                let weak = weak.clone();
-                let weak_window = weak_window.clone();
-                let refresh = refresh.clone();
-                let history = history.clone();
-                let history_row_map = history_row_map.clone();
-                let history_selected = history_selected.clone();
-                let history_window_open =
-                    history_window_open.clone();
-                let history_clear_confirm =
-                    history_clear_confirm.clone();
-                history_window.on_select_edge(move |last| {
-                    let Some(app) = weak.upgrade() else {
-                        return;
-                    };
-                    if !history_window_open.get()
-                        || weak_window.upgrade().is_some_and(|w| {
-                            w.get_delete_open()
-                                || w.get_context_open()
-                        })
-                    {
-                        return;
-                    }
-                    disarm_history_clear(
-                        &app, &history_clear_confirm);
-                    history_selected.borrow_mut().select_edge(
-                        &history.borrow().recents,
-                        &history_row_map.borrow(),
-                        last,
-                    );
-                    refresh();
-                });
-            }
-            {
-            let weak = weak.clone();
-            let weak_window = weak_window.clone();
-            let history = history.clone();
-            let history_row_map = history_row_map.clone();
-            let activate_row = activate_row.clone();
-            let pending_delete = pending_delete.clone();
-            let delete_confirm = delete_confirm.clone();
-            history_window.on_context_action(move |action| {
-                let Some(app) = weak.upgrade() else { return };
-                let Some(window) = weak_window.upgrade()
-                else {
-                    return;
-                };
-                let row = window.get_context_row();
-                let Ok(row_usize) = usize::try_from(row)
-                else {
-                    return;
-                };
-                let index = match history_row_map
-                    .borrow().get(row_usize).cloned()
-                {
-                    Some(pandia_neuf::history::HistoryRow::Entry {
-                        index,
-                    }) => index,
-                    _ => {
-                        app.set_notice(
-                            video_notice(
-                                "La liste a changé : rouvre le menu de la ligne",
-                                "The list has changed: reopen the row menu",
-                                app.get_lang_en()).into());
-                        return;
-                    }
-                };
-                let Some(path) = recent_path(
-                    &history.borrow(), Some(index))
-                else {
-                    return;
-                };
-                match action.as_str() {
-                    "open" => activate_row(row, true),
-                    "new-window" => {
-                        if let Err(e) = spawn_new_window(&path, app.get_lang_en()) {
-                            app.set_notice(e.into());
-                            window.set_notice(app.get_notice());
-                        }
-                    }
-                    "explorer" => {
-                        if path.contains("://") {
-                            app.set_notice(video_notice(
-                                "Flux distant : rien à afficher dans l’Explorateur",
-                                "Remote stream: nothing to show in Explorer",
-                                app.get_lang_en()).into());
-                            window.set_notice(app.get_notice());
-                        } else if !std::path::Path::new(&path)
-                            .exists()
-                        {
-                            app.set_notice(video_notice(
-                                "Fichier introuvable : rien à afficher dans l’Explorateur",
-                                "File not found: nothing to show in Explorer",
-                                app.get_lang_en()).into());
-                            window.set_notice(app.get_notice());
-                        } else if let Err(e) = open_in_explorer(
-                            std::path::Path::new(&path), true,
-                            app.get_lang_en())
-                        {
-                            app.set_notice(e.into());
-                            window.set_notice(app.get_notice());
-                        }
-                    }
-                    "remove" => app.invoke_history_remove(row),
-                    "trash" => {
-                        // Confirmation dans cette fenêtre
-                        // historique, historique gardé ouvert.
-                        if !arm_delete_confirmation(
-                            &app, &pending_delete, &delete_confirm,
-                            &path, true, false, Some(&window))
-                        {
-                            window.set_notice(app.get_notice());
-                        }
-                    }
-                    _ => {}
-                }
-            });
-            }
-        }
-        {
-            // Confirmation corbeille de la fenêtre
-            // historique : même candidat partagé que la
-            // principale, notice relue dans l'historique.
-            let weak = weak.clone();
-            let weak_window = weak_window.clone();
-            history_window.on_delete_cancelled(move || {
-                if let Some(app) = weak.upgrade() {
-                    app.invoke_delete_cancelled();
-                }
-                if let Some(window) = weak_window.upgrade() {
-                    window.set_notice(video_notice("Suppression annulée", "Deletion cancelled", window.get_lang_en()).into());
-                }
-            });
-        }
-        {
-            let weak = weak.clone();
-            let weak_window = weak_window.clone();
-            history_window.on_delete_confirmed(move || {
-                let Some(app) = weak.upgrade() else { return };
-                app.invoke_delete_confirmed();
-                if let Some(window) = weak_window.upgrade() {
-                    window.set_notice(app.get_notice());
-                }
-            });
-        }
-        {
-            let weak_window = weak_window.clone();
-            let delete_confirm = delete_confirm.clone();
-            history_window.on_delete_key(move |name, shift, modified| {
-                let Some(window) = weak_window.upgrade() else {
-                    return 0;
-                };
-                if !window.get_delete_open() {
-                    return 0;
-                }
-                use pandia_neuf::trash::{
-                    DeleteConfirmKey, DeleteConfirmOutcome,
-                };
-                let mut confirm = delete_confirm.get();
-                let outcome = confirm.handle_key(
-                    DeleteConfirmKey::from_name(&name, shift, modified));
-                delete_confirm.set(confirm);
-                window.set_delete_focus_trash(confirm.trash_focused());
-                match outcome {
-                    DeleteConfirmOutcome::None => 0,
-                    DeleteConfirmOutcome::Cancel => 1,
-                    DeleteConfirmOutcome::Confirm => 2,
-                }
-            });
-        }
-        {
-            let weak = weak.clone();
-            let weak_window = weak_window.clone();
-            let clear_confirm = history_clear_confirm.clone();
-            let history_window_open = history_window_open.clone();
-            history_window.on_close_window(move || {
-                history_window_open.set(false);
-                if let Some(app) = weak.upgrade() {
-                    disarm_history_clear(&app, &clear_confirm);
-                }
-                if let Some(window) = weak_window.upgrade() {
-                    if window.get_delete_open() {
-                        window.set_delete_open(false);
-                        if let Some(app) = weak.upgrade() {
-                            app.invoke_delete_cancelled();
-                        }
-                    }
-                    window.set_clear_armed(false);
-                    save_history_window_geometry(&window);
-                    let _ = window.hide();
-                }
-            });
-        }
-    }
-    {
         let weak = app.as_weak(); let refresh = refresh_panel.clone();
         let playlist = playlist.clone(); let quick = quick.clone(); let prefs = prefs.clone();
         let history = history.clone(); let player = player.clone(); let chapters = chapters.clone();
@@ -16082,7 +14825,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let player_apply = player.clone(); let shortcuts = shortcuts.clone();
         let history_clear_confirm = history_clear_confirm.clone();
         let history_row_map = history_row_map.clone();
-        let history_collapsed = history_collapsed.clone();
         let history_sidebar_selection =
             history_sidebar_selection.clone();
         let playlist_row_map_panel = playlist_row_map.clone();
@@ -16374,47 +15116,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }.into());
                             }
                             if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } }
-                (1, 2) => { // Ouvrir une ligne désarme un
-                            // « Tout effacer » en attente.
-                            // Ligne affichée → entrée réelle ;
-                            // en-tête de groupe = replier/déplier
-                            // sans toucher à la lecture.
+                (1, 2) => {
                             disarm_history_clear(&app, &history_clear_confirm);
-                            match history_row_map.borrow().get(idx).cloned() {
-                                Some(pandia_neuf::history::HistoryRow::Header { key, .. }) => {
-                                    let mut collapsed =
-                                        history_collapsed.borrow_mut();
-                                    if let Some(pos) = collapsed
-                                        .iter()
-                                        .position(|k| *k == key)
-                                    {
-                                        collapsed.remove(pos);
-                                    } else {
-                                        collapsed.push(key);
-                                    }
+                            if let Some(index) = history_row_map.borrow().get(idx).copied() {
+                                history_sidebar_selection.borrow_mut().select_display_row(
+                                    &history.borrow().recents,
+                                    &history_row_map.borrow(),
+                                    idx,
+                                );
+                                if let Some(path) = recent_path(&history.borrow(), Some(index)) {
+                                    open_path(std::path::PathBuf::from(path));
                                 }
-                                Some(pandia_neuf::history::HistoryRow::Entry { index }) => {
-                                    // Clic (ou Entrée clavier,
-                                    // même callback) : la ligne
-                                    // devient la sélection
-                                    // sidebar avant l'ouverture,
-                                    // comme le clic playlist.
-                                    history_sidebar_selection
-                                        .borrow_mut()
-                                        .select_display_row(
-                                            &history.borrow().recents,
-                                            &history_row_map.borrow(),
-                                            idx,
-                                        );
-                                    let path = recent_path(
-                                        &history.borrow(),
-                                        Some(index));
-                                    if let Some(path) = path {
-                                        open_path(
-                                            std::path::PathBuf::from(path));
-                                    }
-                                }
-                                None => {}
                             } }
                 _ => {}
             }
@@ -16779,19 +15491,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             };
             let Ok(index) = usize::try_from(index) else { return };
-            // Historique : ligne affichée → entrée réelle
-            // (groupes/recherche) ; en-tête de groupe =
-            // aucun menu de ligne.
             let index = if kind
                 == pandia_neuf::context_menu::RowKind::History
             {
-                match history_row_map.borrow().get(index) {
-                    Some(
-                        pandia_neuf::history::HistoryRow::Entry {
-                            index,
-                        },
-                    ) => *index,
-                    _ => return,
+                match history_row_map.borrow().get(index).copied() {
+                    Some(real) => real,
+                    None => return,
                 }
             } else {
                 // Playlist : ligne affichée → entrée
@@ -16827,8 +15532,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // menu. `index` y est déjà l'entrée réelle ;
             // la ligne affichée se retrouve par la carte.
             if kind == pandia_neuf::context_menu::RowKind::History {
-                if let Some(row) = pandia_neuf::history::display_row(
-                    &history_row_map.borrow(), index)
+                if let Some(row) = history_row_map.borrow().iter().position(|real| *real == index)
                 {
                     history_sidebar_selection.borrow_mut()
                         .select_display_row(
@@ -17305,7 +16009,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let open_settings_window = open_settings_window.clone();
         let toggle_inspector_window =
             toggle_inspector_window.clone();
-        let history_searches = history_searches.clone();
         let screenshot_generation_dispatch =
             screenshot_generation.clone();
         let screenshot_tx_dispatch = screenshot_tx.clone();
@@ -17396,21 +16099,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             store.clone()
                         };
                         let tracks_ok = cleared.save_to(&TrackChoices::file());
-                        // Recherches récentes : même geste
-                        // de vie privée, effacées avec les
-                        // récents (fichier séparé).
-                        let searches_snapshot = {
-                            let mut searches =
-                                history_searches.borrow_mut();
-                            searches.clear();
-                            searches.clone()
-                        };
-                        let searches_ok = searches_snapshot.save_to(
-                            &pandia_neuf::history::RecentSearches::file());
                         refresh();
-                        if hist_ok.is_ok() && tracks_ok.is_ok()
-                            && searches_ok.is_ok()
-                        {
+                        if hist_ok.is_ok() && tracks_ok.is_ok() {
                             app.set_notice(video_notice("Récents vidés", "Recents cleared", app.get_lang_en()).into());
                         } else {
                             eprintln!("[pandia-neuf] vidage récents : {hist_ok:?} / {tracks_ok:?}");
@@ -17552,9 +16242,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // (le candidat figé est simplement oublié, la lecture
     // n'a jamais été touchée).
     {
+        let weak = app.as_weak();
         let pending_delete = pending_delete.clone();
         app.on_delete_cancelled(move || {
             *pending_delete.borrow_mut() = None;
+            if let Some(app) = weak.upgrade() {
+                app.set_notice(video_notice(
+                    "Suppression annulée",
+                    "Deletion cancelled",
+                    app.get_lang_en()).into());
+            }
         });
     }
     // Clavier de la confirmation (logique pure trash.rs) :
@@ -18054,15 +16751,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let index = target.index as i32;
             // Historique : la cible capture l'entrée réelle,
             // mais panel-item/history-remove attendent la
-            // ligne affichée (en-têtes de groupe et
-            // recherche décalent les indices). Entrée plus
+            // ligne affichée. Entrée plus
             // affichée menu ouvert = refus dit, jamais une
             // action sur la ligne voisine.
             let history_row = if target.kind == RowKind::History {
-                match pandia_neuf::history::display_row(
-                    &history_row_map.borrow(),
-                    target.index,
-                ) {
+                match history_row_map.borrow().iter().position(|real| *real == target.index) {
                     Some(row) => row as i32,
                     None => {
                         app.set_notice(
@@ -18232,8 +16925,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         Some(path) => {
                             arm_delete_confirmation(
                                 &app, &pending_delete,
-                                &delete_confirm, &path, true, false,
-                                None);
+                                &delete_confirm, &path, true, false);
                         }
                         None => app.set_notice(
                             video_notice(
@@ -18733,7 +17425,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let quick_key = quick.clone();
         let playlist_sel = playlist.clone();
         let refresh_sel = refresh_panel.clone();
-        let open_history_window = open_history_window.clone();
         let open_settings_window = open_settings_window.clone();
         let open_log_window = open_log_window.clone();
         let toggle_inspector_window =
@@ -19248,7 +17939,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 "mini" => app.invoke_tool_clicked("pip".into()),
                 "music-mode" => app.invoke_tool_clicked("music".into()),
-                "history" => open_history_window(),
+                "history" => {
+                    if history_sidebar_open(&app) {
+                        close_panel_slot(&app, 1);
+                    } else {
+                        open_panel(&app, 1, 2);
+                    }
+                    refresh();
+                }
                 "settings" => open_settings_window(0),
                 // Maj+Ctrl+K/S/P façon Nami :
                 // Configuration mpv, bascules réglages
@@ -20768,7 +19466,6 @@ mod tests {
             "fermeture fenetre principale demandee",
             "theme : publication debut",
             "theme : publication fin",
-            "if history_window_open_timer.get()",
             "if settings_open_timer.get()",
             "Some(current_theme(pref_choice(",
             "state.borrow().has_media",

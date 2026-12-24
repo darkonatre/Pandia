@@ -323,10 +323,6 @@ fn field_en(id: &str) -> Option<FieldEn> {
         ),
         "interface.sidebar_width" => fen("Settings Sidebar Width"),
         "interface.sidebar_width_playlist" => fen("Playlist/Chapters Sidebar Width"),
-        "interface.history_grouping" => fen_choice(
-            "History Grouping",
-            &["By Date", "By Folder or Site"],
-        ),
         "interface.music_playlist_height" => fen("Music Playlist Height"),
         "video.hardware_decoding" => fen_choice(
             "Hardware Decoding",

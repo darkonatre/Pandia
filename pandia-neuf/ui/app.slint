@@ -122,21 +122,6 @@ export struct InspectorRow {
     accessible-label: string,
 }
 
-// Une ligne de la fenêtre historique séparée (cahier
-// §4) : colonnes Média / Progression / Lu le composées
-// côté Rust (history.rs), en-tête de groupe repliable
-// ou entrée. Le clic renvoie la ligne affichée, Rust
-// la convertit en entrée réelle par sa carte.
-export struct HistoryWindowRow {
-    media: string,
-    progress: string,
-    played: string,
-    header: bool,
-    collapsed: bool,
-    count: int,
-    accessible-label: string,
-}
-
 // Une ligne de la fenêtre Journal séparée (cahier
 // §10) : texte monospace et niveau classé côté Rust
 // (log_window.rs : 0 erreur, 1 avertissement, 2 info,
@@ -269,40 +254,6 @@ export global Palette {
     out property <length> font-micro: 9px;
 }
 
-// Compteur de recherche : affichage visuel immédiat,
-// annonce Narrator débouncée. Frapper vite ne fait pas
-// annoncer chaque compte intermédiaire : seule la valeur
-// stable 600 ms est publiée dans la région live polite.
-// Effacer la requête vide l'annonce tout de suite, sans
-// attendre, pour ne jamais annoncer un compte périmé.
-component DebouncedLiveCount inherits Text {
-    in property <string> pending-label: "";
-    property <string> announced-label: "";
-    accessible-role: text;
-    accessible-label: root.announced-label;
-    accessible-live-region: polite;
-    changed pending-label => {
-        if (root.pending-label == "") {
-            root.announced-label = "";
-        } else if (root.pending-label
-                != root.announced-label) {
-            // Chaque frappe repart pour 600 ms de
-            // calme : sans restart, le minuteur déjà
-            // en marche annoncerait un compte
-            // intermédiaire pendant une frappe longue.
-            debounce-timer.restart();
-        }
-    }
-    debounce-timer := Timer {
-        interval: 600ms;
-        running: root.pending-label != ""
-            && root.pending-label != root.announced-label;
-        triggered => {
-            root.announced-label = root.pending-label;
-        }
-    }
-}
-
 // Biseau Liquid Glass borné aux zones flottantes :
 // adaptation Slint des maths de ybouane/liquidglass
 // (MIT) — profil demi-cercle, Fresnel au bord,
@@ -411,6 +362,8 @@ component DrawnGlyph inherits Rectangle {
             ? "M3.5 4 L7 8 L3.5 12 M8.5 4 L12 8 L8.5 12"
             : root.kind == 16
             ? "M3.5 6 L8 10.5 L12.5 6"
+            : root.kind == 19
+            ? "M3 4.5 H13 M6.5 4.5 V3.2 H9.5 V4.5 M4.6 4.5 L5.4 13 H10.6 L11.4 4.5 M6.9 7.2 V10.4 M9.1 7.2 V10.4"
             : root.kind == 17 || root.kind == 18
             ? "M8 2.6 L9.9 6.2 L13.8 6.7 L10.9 9.4 L11.7 13.3 L8 11.4 L4.3 13.3 L5.1 9.4 L2.2 6.7 L6.1 6.2 Z"
             : "M4.2 4.2 L11.8 11.8 M11.8 4.2 L4.2 11.8";
@@ -1022,30 +975,19 @@ component SidebarPanel inherits Rectangle {
     // multi-lignes compte des lignes affichées, pas
     // des entrées filtrées.
     in property <int> playlist-visible-selection-count: 0;
-    // État historique (instance réglages, panneau 3).
+    // Sidebar historique façon Nami : liste plate,
+    // compteur et tout-effacer en en-tête, aucune
+    // recherche ni regroupement.
     in property <bool> history-mode: false;
     in property <bool> history-clear-armed: false;
-    in-out property <string> history-query: "";
     in property <int> history-count: 0;
-    in property <bool> history-group-folder: false;
     in property <int> history-selected-row: -1;
-    in property <[string]> history-recent-searches: [];
-    // Compteur résultats/total historique, miroir du
-    // compteur playlist, composé côté Rust, vide sans
-    // requête réelle ; version complète Narrator.
-    in property <string> history-search-results: "";
-    in property <string> history-search-results-accessible: "";
     // État vide centré dans la zone de liste, miroir de
     // layout::panel_empty_state : titre et aide selon
     // playlist, historique, chapitres ou recherche sans
     // résultat, FR/EN, aucun bleu, aucune TouchArea.
     property <string> empty-title:
-        root.history-mode && root.history-count > 0
-            && root.history-search-results != ""
-        ? (root.lang-en
-            ? "No history matches this search."
-            : "Aucun historique ne correspond à cette recherche.")
-        : root.playlist-mode && root.playlist-favorites-only
+        root.playlist-mode && root.playlist-favorites-only
             && root.playlist-search-results != ""
         ? (root.lang-en
             ? "No favorite matches this search."
@@ -1080,10 +1022,8 @@ component SidebarPanel inherits Rectangle {
         ? (root.lang-en
             ? "Try another word, or clear the search and the favorites filter."
             : "Essayez un autre mot, ou effacez la recherche et le filtre favoris.")
-        : (root.history-mode && root.history-count > 0
-            && root.history-search-results != "")
-            || (root.playlist-mode
-                && root.playlist-search-results != "")
+        : root.playlist-mode
+            && root.playlist-search-results != ""
         ? (root.lang-en
             ? "Try another word or clear the search."
             : "Essayez un autre mot ou effacez la recherche.")
@@ -1329,11 +1269,6 @@ component SidebarPanel inherits Rectangle {
     callback playlist-clear-recent-searches();
     callback history-remove(int);
     callback history-clear();
-    callback history-query-changed(string);
-    callback history-record-search(string);
-    callback history-clear-recent-searches();
-    callback history-expand-all(bool);
-    callback history-grouping(bool);
     callback row-context-menu(int, float, float);
     callback pointer-activity();
     callback focus-player();
@@ -1510,6 +1445,47 @@ component SidebarPanel inherits Rectangle {
                     font-weight: 400;
                     color: Palette.text-secondary;
                     vertical-alignment: center; } }
+            // Historique façon Nami : compteur puis
+            // corbeille tout-effacer en en-tête (marge
+            // 8/4 chez Nami, ici rangée d'en-tête 32).
+            // Deux temps gardés : armé = fond danger
+            // doux et libellé de confirmation Narrator.
+            if root.history-mode:
+            Rectangle { width: history-count-text.preferred-width;
+                height: root.panel-header-h;
+                accessible-role: text;
+                accessible-label: root.lang-en
+                    ? root.history-count + (root.history-count > 1 ? " history items" : " history item")
+                    : root.history-count + (root.history-count > 1 ? " éléments d’historique" : " élément d’historique");
+                history-count-text := Text {
+                    accessible-role: none;
+                    text: root.history-count + (root.lang-en
+                        ? (root.history-count > 1 ? " items" : " item")
+                        : (root.history-count > 1 ? " éléments" : " élément"));
+                    font-size: 13px; font-weight: 400;
+                    color: Palette.text-secondary;
+                    vertical-alignment: center; } }
+            if root.history-mode:
+            Rectangle { width: root.panel-header-h; height: root.panel-header-h; border-radius: 6px;
+                background: root.history-clear-armed ? Palette.danger-soft-20
+                    : history-clear-touch.has-hover ? Palette.veil-15 : transparent;
+                animate background { duration: root.hover-dur; easing: ease-out; }
+                DrawnGlyph { kind: 19;
+                             glyph-color: root.history-clear-armed ? Palette.danger : Palette.text;
+                             glyph-size: 16px; glyph-stroke: 1.25px;
+                             width: parent.width; height: parent.height; }
+                history-clear-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.history-clear-armed
+                        ? (root.lang-en ? "Confirm clear history" : "Confirmer l’effacement de l’historique")
+                        : (root.lang-en ? "Clear history" : "Effacer l’historique");
+                    accessible-description: root.lang-en
+                        ? "First press arms, second press clears. Files and playlist are kept."
+                        : "Premier appui arme, second appui efface. Fichiers et playlist conservés.";
+                    accessible-enabled: root.open && root.history-mode && root.history-count > 0;
+                    accessible-action-default => { if (root.open && root.history-mode && root.history-count > 0) { self.clicked(); } }
+                    enabled: root.open && root.history-mode && root.history-count > 0;
+                    clicked => { root.history-clear(); } } }
             Rectangle { width: root.panel-header-h; height: root.panel-header-h; border-radius: 6px;
                 background: close-touch.has-hover ? Palette.veil-15 : transparent;
                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -3677,36 +3653,14 @@ export component App inherits Window {
     in-out property <string> playlist-search-results: "";
     in-out property <string> playlist-search-results-accessible: "";
     in-out property <[string]> playlist-recent-searches: [];
-    // Sidebar historique (panel 3) : retrait d'entrée au
-    // survol et pied « Tout effacer » en deux temps, façon
-    // IINA. L'état (armé ou non) vient du modèle Rust,
-    // jamais deviné ici ; les clics exigent panel == 3,
-    // donc rien d'invisible n'avale les clics panneau
-    // fermé ou autre panneau affiché.
+    // Sidebar historique façon Nami (3e onglet) :
+    // liste plate, compteur et tout-effacer en
+    // en-tête (deux temps, logique côté Rust),
+    // sélection clavier par identité de chemin.
     in-out property <bool> history-mode: false;
     in-out property <bool> history-clear-armed: false;
-    // Recherche historique façon IINA (cahier §4) : champ
-    // visible seulement panneau Historique, texte gardé
-    // ici, filtrage/groupes côté Rust (history.rs).
-    // history-count = entrées réelles (pas les lignes
-    // affichées) : « Tout effacer » reste actif même
-    // recherche sans résultat.
-    in-out property <string> history-query: "";
     in-out property <int> history-count: 0;
-    // Groupes historique façon IINA : false = par date,
-    // true = par dossier/site (réglage persisté côté Rust).
-    in-out property <bool> history-group-folder: false;
-    // Ligne affichée sélectionnée au clavier dans la
-    // sidebar historique (-1 aucune) : l'identité du film
-    // vit côté Rust (history::HistorySidebarSelection),
-    // en-têtes jamais sélectionnés. Défilement minimal
-    // instantané pour la garder visible, comme les
-    // les menus natifs (aucune
-    // animation de sélection à couper).
     in-out property <int> history-selected-row: -1;
-    in-out property <[string]> history-recent-searches: [];
-    in-out property <string> history-search-results: "";
-    in-out property <string> history-search-results-accessible: "";
     // Hauteur réelle de la zone défilante de la sidebar
     // historique, lue par Rust au moment de PageHaut/
     // PageBas (history::page_step).
@@ -4733,15 +4687,6 @@ export component App inherits Window {
     // efface ; logique et délai côté Rust, history.rs).
     callback history-remove(int);
     callback history-clear();
-    callback history-query-changed(string);
-    callback history-record-search(string);
-    callback history-clear-recent-searches();
-    // Tout développer (true) / tout replier (false) les
-    // groupes de date, façon IINA.
-    callback history-expand-all(bool);
-    // Bascule groupes historique date (false) /
-    // dossier-site (true), persistée côté Rust.
-    callback history-grouping(bool);
     callback menu-family(string);
     // Panneau visible (0 gauche, 1 cascade) + ligne.
     callback menu-item(int, int);
@@ -7455,14 +7400,8 @@ export component App inherits Window {
         playlist-mode: root.playlist-open && root.playlist-tab == 0;
         history-mode: root.playlist-open && root.playlist-tab == 2;
         history-clear-armed: root.history-clear-armed;
-        history-query <=> root.history-query;
         history-count: root.history-count;
-        history-group-folder: root.history-group-folder;
         history-selected-row: root.history-selected-row;
-        history-recent-searches: root.history-recent-searches;
-        history-search-results: root.history-search-results;
-        history-search-results-accessible:
-            root.history-search-results-accessible;
         playlist-favorites-only: root.playlist-favorites-only;
         playlist-favorites-count: root.playlist-favorites-count;
         playlist-favorites-accessible: root.playlist-favorites-accessible;
@@ -7522,11 +7461,6 @@ export component App inherits Window {
         }
         history-remove(i) => { root.history-remove(i); }
         history-clear => { root.history-clear(); }
-        history-query-changed(q) => { root.history-query-changed(q); }
-        history-record-search(q) => { root.history-record-search(q); }
-        history-clear-recent-searches => { root.history-clear-recent-searches(); }
-        history-expand-all(e) => { root.history-expand-all(e); }
-        history-grouping(g) => { root.history-grouping(g); }
         row-context-menu(i, x, y) => {
             root.panel-focus = 1; root.row-context-menu(i, x, y);
         }
@@ -8347,7 +8281,7 @@ export component App inherits Window {
 // état actif accent monochrome, danger rouge atténué pour
 // l'effacement armé. Glyphes texte redessinés, aucun
 // asset Apple/IINA.
-component HistoryPillButton inherits Rectangle {
+component PillButton inherits Rectangle {
     in property <string> text;
     in property <int> glyph-kind: -1;
     in property <string> accessible-text;
@@ -8402,1060 +8336,6 @@ component HistoryPillButton inherits Rectangle {
 // le panneau latéral (history.rs côté Rust) : cette
 // fenêtre ne fait qu'afficher et renvoyer les gestes,
 // fermeture = masquage, jamais quitter Pandia.
-export component HistoryWindow inherits Window {
-    default-font-family: "Segoe UI Variable";
-    title: root.lang-en ? "Playback History" : "Historique de lecture";
-    preferred-width: 800px;
-    preferred-height: 600px;
-    min-width: 400px;
-    min-height: 200px;
-    background: Palette.surface-2;
-
-    in-out property <[HistoryWindowRow]> rows: [];
-    in-out property <string> query: "";
-    in-out property <[string]> recent-searches: [];
-    // Compteur résultats/total de la recherche, même
-    // modèle générique que playlist et sidebar
-    // Historique (panels::history_search_results_label),
-    // vide sans requête réelle ; version Narrator.
-    in property <string> search-results: "";
-    in property <string> search-results-accessible: "";
-    in-out property <bool> group-folder: false;
-    in-out property <bool> clear-armed: false;
-    in-out property <int> count: 0;
-    in-out property <bool> lang-en: false;
-    in-out property <string> notice: "";
-    in-out property <bool> animations-enabled: true;
-    in-out property <int> selected-row: -1;
-    // Ordonnée du haut de la sélection, calculée côté
-    // Rust (en-tête 32, entrée 38) pour le défilement
-    // minimal clavier, comme la sidebar historique.
-    in-out property <length> selected-top: 0px;
-    // Hauteur réelle de la zone défilante de la liste,
-    // lue par Rust au moment de PageHaut/PageBas pour le
-    // pas de page visible (history::page_step).
-    out property <length> list-viewport-h:
-        history-flickable.height;
-    in-out property <bool> context-open: false;
-    // Entrée surlignée du menu contextuel au clavier
-    // (0 = Ouvrir), corbeille grisée sautée.
-    in-out property <int> context-selected: 0;
-    in-out property <length> context-x: 0px;
-    in-out property <length> context-y: 0px;
-    in-out property <int> context-row: -1;
-    in-out property <bool> context-trash-enabled: false;
-    in-out property <bool> delete-open: false;
-    in-out property <string> delete-message: "";
-    in-out property <bool> delete-focus-trash: false;
-    property <duration> controls-dur: root.animations-enabled ? 200ms : 0ms;
-    property <duration> hover-dur: root.animations-enabled ? 110ms : 0ms;
-
-    callback query-changed(string);
-    callback record-search(string);
-    callback recent-search(string);
-    callback clear-recent-searches();
-    callback grouping(bool);
-    callback expand-all(bool);
-    callback clear();
-    callback row-clicked(int);
-    callback row-double-clicked(int);
-    callback open-selected();
-    callback remove-selected();
-    callback move-selection(int);
-    // PageHaut/PageBas : le sens seul part côté Rust, qui
-    // calcule le pas depuis la hauteur visible réelle ;
-    // aucun pas fixe recopié dans l'interface.
-    callback move-selection-page(bool);
-    callback select-edge(bool);
-    callback context-menu-selected(length);
-    callback row-remove(int);
-    callback close-window();
-    callback row-context-menu(int, length, length);
-    callback context-action(string);
-    callback delete-confirmed();
-    callback delete-cancelled();
-    callback delete-key(string, bool, bool) -> int;
-
-    public function focus-search() {
-        history-window-search.focus();
-    }
-
-    // Défilement minimal instantané : la sélection
-    // clavier reste visible, sans animation à couper.
-    function ensure-selected-visible() {
-        if (root.selected-row >= 0
-                && history-flickable.height > 0px) {
-            if (root.selected-top
-                    < -history-flickable.content-y) {
-                history-flickable.content-y = -root.selected-top;
-            } else if (root.selected-top + 38px
-                    > -history-flickable.content-y
-                        + history-flickable.height) {
-                history-flickable.content-y =
-                    history-flickable.height
-                        - root.selected-top - 38px;
-            }
-        }
-    }
-    changed selected-row => { root.ensure-selected-visible(); }
-    // Ancre Maj+F10 : juste sous la ligne sélectionnée,
-    // défilement compris, bornée ensuite par le rendu.
-    function context-anchor-y() -> length {
-        return history-flickable.absolute-position.y
-            + root.selected-top
-            + history-flickable.content-y + 38px;
-    }
-    changed selected-top => { root.ensure-selected-visible(); }
-
-    // Menu contextuel au clavier : Haut/Bas bouclent en
-    // sautant la corbeille grisée (dernière entrée).
-    function context-move(delta: int) {
-        let last = root.context-trash-enabled ? 4 : 3;
-        if (delta > 0) {
-            root.context-selected =
-                root.context-selected >= last
-                    ? 0 : root.context-selected + 1;
-        } else {
-            root.context-selected =
-                root.context-selected <= 0
-                    ? last : root.context-selected - 1;
-        }
-    }
-    function context-activate() {
-        // Corbeille grisée surlignée au survol : Entrée
-        // ne ferme pas le menu sans rien faire.
-        if (root.context-selected == 4
-                && !root.context-trash-enabled) {
-            return;
-        }
-        root.context-open = false;
-        if (root.context-selected == 0) {
-            root.context-action("open");
-        } else if (root.context-selected == 1) {
-            root.context-action("new-window");
-        } else if (root.context-selected == 2) {
-            root.context-action("explorer");
-        } else if (root.context-selected == 3) {
-            root.context-action("remove");
-        } else if (root.context-trash-enabled) {
-            root.context-action("trash");
-        }
-    }
-
-    fs := FocusScope {
-        key-pressed(event) => {
-            // Confirmation corbeille dans cette fenêtre :
-            // même logique clavier pure que la principale
-            // (Annuler focalisé d'abord, Échap annule).
-            if (root.delete-open) {
-                let name = event.text == Key.Escape ? "Escape"
-                    : event.text == Key.Tab || event.text == Key.Backtab ? "Tab"
-                    : event.text == Key.LeftArrow ? "Left"
-                    : event.text == Key.RightArrow ? "Right"
-                    : event.text == Key.Return ? "Return"
-                    : event.text;
-                let outcome = root.delete-key(name,
-                    event.modifiers.shift,
-                    event.modifiers.control || event.modifiers.alt
-                        || event.modifiers.meta);
-                if (outcome == 1) {
-                    root.delete-open = false;
-                    root.delete-cancelled();
-                } else if (outcome == 2) {
-                    root.delete-open = false;
-                    root.delete-confirmed();
-                }
-                return accept;
-            }
-            // Menu contextuel ouvert : le clavier lui
-            // appartient (Haut/Bas, Entrée, Échap ou
-            // Maj+F10 referme), rien ne traverse vers la
-            // liste derrière.
-            if (root.context-open) {
-                if (event.text == Key.Escape
-                        || (event.modifiers.shift
-                            && event.text == Key.F10)
-                        || event.text == "\u{f735}") {
-                    root.context-open = false;
-                } else if (event.text == Key.DownArrow) {
-                    root.context-move(1);
-                } else if (event.text == Key.UpArrow) {
-                    root.context-move(-1);
-                } else if (event.text == Key.Return) {
-                    root.context-activate();
-                }
-                return accept;
-            }
-            if (event.text == Key.Escape) {
-                if (root.query != "") {
-                    root.query = "";
-                    root.query-changed("");
-                } else {
-                    root.close-window();
-                }
-                return accept;
-            }
-            if (event.modifiers.control
-                    && (event.text == "w" || event.text == "W")) {
-                root.close-window();
-                return accept;
-            }
-            // Maj+F10 / touche Menu : menu de la sélection,
-            // comme le clic droit de sa ligne.
-            if (!event.modifiers.control
-                    && !event.modifiers.alt
-                    && ((event.modifiers.shift
-                            && event.text == Key.F10)
-                        || event.text == "\u{f735}")) {
-                root.context-menu-selected(root.context-anchor-y());
-                return accept;
-            }
-            // Flèches/Page/Début/Fin : sélection parmi les
-            // entrées visibles (en-têtes sautés côté Rust),
-            // consommées même sans mouvement. Modificateurs
-            // = raccourcis gardés, champ de recherche =
-            // édition (Bas/Haut/Page y rendent la main à
-            // la liste, voir le champ).
-            if (!event.modifiers.control
-                    && !event.modifiers.alt
-                    && !event.modifiers.shift
-                    && !event.modifiers.meta) {
-                if (event.text == Key.DownArrow) {
-                    root.move-selection(1);
-                    return accept;
-                }
-                if (event.text == Key.UpArrow) {
-                    root.move-selection(-1);
-                    return accept;
-                }
-                if (event.text == Key.PageDown) {
-                    root.move-selection-page(true);
-                    return accept;
-                }
-                if (event.text == Key.PageUp) {
-                    root.move-selection-page(false);
-                    return accept;
-                }
-                if (event.text == Key.Home) {
-                    root.select-edge(false);
-                    return accept;
-                }
-                if (event.text == Key.End) {
-                    root.select-edge(true);
-                    return accept;
-                }
-            }
-            // Clavier/Narrator : Entrée ouvre la sélection,
-            // Suppr la retire de l'historique (jamais le
-            // fichier). Dans le champ de recherche, ces
-            // touches gardent leur sens d'édition.
-            if (event.text == Key.Return) {
-                root.open-selected();
-                return accept;
-            }
-            if (event.text == Key.Delete) {
-                root.remove-selected();
-                return accept;
-            }
-            return reject;
-        }
-        VerticalLayout {
-            padding: 14px;
-            spacing: 10px;
-            // Barre d'outils : panda détouré, titre,
-            // recherche pilule (Entrée garde la
-            // recherche dans les récentes, Échap la
-            // vide puis ferme).
-            HorizontalLayout {
-                height: 36px;
-                spacing: 10px;
-                Image {
-                    accessible-role: none;
-                    source: @image-url("assets/panda_transparent.png");
-                    width: 32px; height: 32px;
-                    image-fit: contain;
-                    vertical-alignment: center;
-                }
-                if root.width >= 620px: Text {
-                    accessible-role: none;
-                    text: root.lang-en
-                        ? "Playback History" : "Historique de lecture";
-                    font-size: 18px; font-weight: 600;
-                    color: Palette.text;
-                    vertical-alignment: center;
-                }
-                Rectangle {
-                    horizontal-stretch: 1;
-                    border-radius: self.height / 2;
-                    background: Palette.veil-08;
-                    border-width: 1px;
-                    border-color: history-window-search.has-focus
-                        ? Palette.accent-fill : Palette.veil-18;
-                    animate border-color { duration: root.hover-dur; easing: ease-out; }
-                    history-window-search-count := DebouncedLiveCount {
-                        pending-label: root.search-results-accessible;
-                        // Annonce débouncée, comme les
-                        // sidebars (DebouncedLiveCount).
-                        visible: root.search-results != "";
-                        x: parent.width - 40px
-                            - self.preferred-width;
-                        height: parent.height;
-                        text: root.search-results;
-                        font-size: 12px;
-                        color: Palette.text-secondary;
-                        vertical-alignment: center;
-                    }
-                    Text {
-                        accessible-role: none;
-                        visible: root.query == "";
-                        x: 14px; width: parent.width - 52px;
-                        text: root.lang-en
-                            ? "Search history…"
-                            : "Rechercher dans l’historique…";
-                        font-size: 14px;
-                        color: Palette.text-secondary;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    history-window-search := TextInput {
-                        accessible-role: text-input;
-                        accessible-label: root.lang-en
-                            ? "Search history"
-                            : "Rechercher dans l’historique";
-                        accessible-value: self.text;
-                        x: 14px;
-                        width: parent.width - 52px
-                            - (root.search-results != ""
-                                ? history-window-search-count
-                                    .preferred-width + 10px
-                                : 0px);
-                        height: parent.height;
-                        text <=> root.query;
-                        font-size: 14px;
-                        color: Palette.text;
-                        vertical-alignment: center;
-                        single-line: true;
-                        edited => { root.query-changed(self.text); }
-                        key-pressed(event) => {
-                            // Menu ou confirmation ouverts :
-                            // rien ne s'édite derrière, le
-                            // FocusScope décide.
-                            if (root.context-open
-                                    || root.delete-open) {
-                                return reject;
-                            }
-                            if (event.text == Key.Escape) {
-                                if (root.query != "") {
-                                    root.query = "";
-                                    root.query-changed("");
-                                } else {
-                                    root.close-window();
-                                }
-                                return accept;
-                            }
-                            if (event.text == Key.Return) {
-                                root.record-search(self.text);
-                                fs.focus();
-                                return accept;
-                            }
-                            if (!event.modifiers.control
-                                    && !event.modifiers.alt
-                                    && ((event.modifiers.shift
-                                            && event.text == Key.F10)
-                                        || event.text == "\u{f735}")) {
-                                root.context-menu-selected(root.context-anchor-y());
-                                fs.focus();
-                                return accept;
-                            }
-                            // Bas/Haut/Page depuis la
-                            // recherche : sélection dans la
-                            // liste et focus liste, comme un
-                            // tableau natif. Gauche/Droite/
-                            // Début/Fin restent l'édition.
-                            if (!event.modifiers.control
-                                    && !event.modifiers.alt
-                                    && !event.modifiers.shift) {
-                                if (event.text == Key.DownArrow) {
-                                    root.move-selection(1);
-                                    fs.focus();
-                                    return accept;
-                                }
-                                if (event.text == Key.UpArrow) {
-                                    root.move-selection(-1);
-                                    fs.focus();
-                                    return accept;
-                                }
-                                if (event.text == Key.PageDown) {
-                                    root.move-selection-page(true);
-                                    fs.focus();
-                                    return accept;
-                                }
-                                if (event.text == Key.PageUp) {
-                                    root.move-selection-page(false);
-                                    fs.focus();
-                                    return accept;
-                                }
-                            }
-                            return reject;
-                        }
-                    }
-                    if root.query != "": Rectangle {
-                        x: parent.width - 34px;
-                        width: 26px; height: 26px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 13px;
-                        background: clear-query-touch.has-hover
-                            ? Palette.veil-18 : transparent;
-                        DrawnGlyph {
-                            kind: 0; glyph-color: Palette.text; glyph-size: 11px;
-                            width: parent.width; height: parent.height;
-                        }
-                        clear-query-touch := TouchArea {
-                            accessible-role: button;
-                            accessible-label: root.lang-en
-                                ? "Clear search"
-                                : "Effacer la recherche";
-                            accessible-action-default => { self.clicked(); }
-                            clicked => {
-                                root.query = "";
-                                root.query-changed("");
-                                history-window-search.focus();
-                            }
-                        }
-                    }
-                }
-            }
-            // Recherches récentes : pastilles cliquables,
-            // effaçables d'un geste. Absentes = aucune
-            // hauteur prise.
-            if root.recent-searches.length > 0: HorizontalLayout {
-                height: 28px;
-                spacing: 6px;
-                Text {
-                    accessible-role: none;
-                    text: root.lang-en ? "Recent:" : "Récentes :";
-                    font-size: 12px;
-                    color: Palette.text-secondary;
-                    vertical-alignment: center;
-                }
-                Flickable {
-                    horizontal-stretch: 1;
-                    content-width: chips.preferred-width;
-                    content-height: 28px;
-                    interactive: true;
-                    chips := HorizontalLayout {
-                        spacing: 6px;
-                        alignment: start;
-                        for search[i] in root.recent-searches: Rectangle {
-                            width: min(180px,
-                                chip-text.preferred-width + 24px);
-                            height: 28px;
-                            border-radius: 13px;
-                            background: chip-touch.has-hover
-                                    || chip-focus.has-focus
-                                ? Palette.accent-fill : Palette.veil-08;
-                            animate background { duration: root.hover-dur; easing: ease-out; }
-                            chip-text := Text {
-                                accessible-role: none;
-                                x: 12px;
-                                width: parent.width - 24px;
-                                text: search;
-                                font-size: 14px;
-                                color: chip-touch.has-hover
-                                        || chip-focus.has-focus
-                                    ? Palette.on-accent : Palette.text;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            chip-touch := TouchArea {
-                                accessible-role: button;
-                                accessible-label: (root.lang-en
-                                    ? "Search again: "
-                                    : "Rechercher à nouveau : ") + search;
-                                accessible-action-default => {
-                                    self.clicked();
-                                }
-                                clicked => {
-                                    root.recent-search(search);
-                                }
-                            }
-                            chip-focus := FocusScope {
-                                enabled: !root.context-open
-                                    && !root.delete-open;
-                                key-pressed(event) => {
-                                    if (event.text == Key.Return
-                                            || event.text == " ") {
-                                        root.recent-search(search);
-                                        history-window-search.focus();
-                                        return accept;
-                                    }
-                                    return reject;
-                                }
-                            }
-                        }
-                    }
-                }
-                HistoryPillButton {
-                    controls-dur: root.controls-dur; hover-dur: root.hover-dur;
-                    width: 76px;
-                    text: root.lang-en ? "Clear" : "Effacer";
-                    accessible-text: root.lang-en
-                        ? "Clear recent searches"
-                        : "Effacer les recherches récentes";
-                    clicked => { root.clear-recent-searches(); }
-                }
-            }
-            // Groupes + tout développer/replier.
-            HorizontalLayout {
-                height: 28px;
-                spacing: 6px;
-                HistoryPillButton {
-                    controls-dur: root.controls-dur; hover-dur: root.hover-dur;
-                    width: 110px;
-                    text: "Date";
-                    accessible-text: root.lang-en
-                        ? "Group history by date"
-                        : "Grouper l’historique par date";
-                    active: !root.group-folder;
-                    clicked => { fs.focus(); root.grouping(false); }
-                }
-                HistoryPillButton {
-                    controls-dur: root.controls-dur; hover-dur: root.hover-dur;
-                    width: 130px;
-                    text: root.lang-en ? "Folder/site" : "Dossier/site";
-                    accessible-text: root.lang-en
-                        ? "Group history by folder or site"
-                        : "Grouper l’historique par dossier ou site";
-                    active: root.group-folder;
-                    clicked => { fs.focus(); root.grouping(true); }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                HistoryPillButton {
-                    controls-dur: root.controls-dur; hover-dur: root.hover-dur;
-                    width: root.width >= 620px ? 118px : 44px;
-                    text: root.width >= 620px
-                        ? (root.lang-en ? "Expand all" : "Tout déplier")
-                        : "";
-                    glyph-kind: root.width >= 620px ? -1 : 14;
-                    accessible-text: root.lang-en
-                        ? "Expand all history groups"
-                        : "Tout déplier les groupes de l’historique";
-                    enabled: root.count > 0;
-                    clicked => { fs.focus(); root.expand-all(true); }
-                }
-                HistoryPillButton {
-                    controls-dur: root.controls-dur; hover-dur: root.hover-dur;
-                    width: root.width >= 620px ? 118px : 44px;
-                    text: root.width >= 620px
-                        ? (root.lang-en ? "Collapse all" : "Tout replier")
-                        : "";
-                    glyph-kind: root.width >= 620px ? -1 : 15;
-                    accessible-text: root.lang-en
-                        ? "Collapse all history groups"
-                        : "Tout replier les groupes de l’historique";
-                    enabled: root.count > 0;
-                    clicked => { fs.focus(); root.expand-all(false); }
-                }
-            }
-            // En-têtes de colonnes façon IINA.
-            HorizontalLayout {
-                height: 24px;
-                padding-left: 12px;
-                padding-right: 12px;
-                spacing: 10px;
-                Text {
-                    accessible-role: none;
-                    horizontal-stretch: 1;
-                    text: root.lang-en ? "Media" : "Média";
-                    font-size: 14px; font-weight: 700;
-                    color: Palette.text-secondary;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                Text {
-                    accessible-role: none;
-                    width: 96px;
-                    text: root.lang-en ? "Progress" : "Progression";
-                    font-size: 14px; font-weight: 700;
-                    color: Palette.text-secondary;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                Text {
-                    accessible-role: none;
-                    width: 118px;
-                    text: root.lang-en ? "Played" : "Lu le";
-                    font-size: 14px; font-weight: 700;
-                    color: Palette.text-secondary;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                Rectangle { width: 30px; }
-            }
-            Rectangle {
-                height: 1px;
-                background: Palette.veil-18;
-            }
-            // Lignes : en-tête de groupe repliable ou
-            // entrée à colonnes, retrait ✕ au survol
-            // (entrée seulement, jamais le fichier).
-            Rectangle {
-                vertical-stretch: 1;
-                clip: true;
-                if root.rows.length == 0: Text {
-                    accessible-role: none;
-                    width: parent.width;
-                    height: parent.height;
-                    text: root.count == 0
-                        ? (root.lang-en
-                            ? "No playback history yet."
-                            : "Aucun historique de lecture pour le moment.")
-                        : (root.lang-en
-                            ? "No result for this search."
-                            : "Aucun résultat pour cette recherche.");
-                    font-size: 14px;
-                    color: Palette.text-secondary;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    wrap: word-wrap;
-                }
-                history-flickable := Flickable {
-                    accessible-role: list;
-                    accessible-label: root.lang-en
-                        ? "Playback history"
-                        : "Historique de lecture";
-                    accessible-item-count: root.rows.length;
-                    width: parent.width;
-                    height: parent.height;
-                    content-height: rows-layout.preferred-height;
-                    interactive: true;
-                    rows-layout := VerticalLayout {
-                        alignment: start;
-                        for item[i] in root.rows: Rectangle {
-                            height: item.header ? 32px : 38px;
-                            border-radius: 6px;
-                            background: item.header ? Palette.veil-05
-                                : i == root.selected-row ? Palette.accent-soft-25
-                                : row-touch.has-hover ? Palette.veil-10
-                                : transparent;
-                            row-touch := TouchArea {
-                                accessible-role: list-item;
-                                accessible-label: item.accessible-label;
-                                accessible-item-index: i;
-                                accessible-item-count: root.rows.length;
-                                accessible-item-selectable: !item.header;
-                                accessible-item-selected:
-                                    i == root.selected-row;
-                                accessible-expandable: item.header;
-                                accessible-expanded: item.header
-                                    && !item.collapsed;
-                                accessible-action-default => {
-                                    self.clicked();
-                                }
-                                clicked => { fs.focus(); root.row-clicked(i); }
-                                double-clicked => {
-                                    root.row-double-clicked(i);
-                                }
-                                pointer-event(event) => {
-                                    if (event.button
-                                            == PointerEventButton.right
-                                        && event.kind
-                                            == PointerEventKind.down
-                                        && !item.header) {
-                                        fs.focus();
-                                        root.row-context-menu(i,
-                                            self.absolute-position.x
-                                                + self.mouse-x,
-                                            self.absolute-position.y
-                                                + self.mouse-y);
-                                    }
-                                }
-                            }
-                            HorizontalLayout {
-                                padding-left: 12px;
-                                padding-right: 12px;
-                                spacing: 10px;
-                                if item.header: DrawnGlyph {
-                                    kind: item.collapsed ? 5 : 16;
-                                    width: 14px; height: parent.height;
-                                    glyph-size: 11px;
-                                    glyph-color: Palette.accent;
-                                }
-                                Text {
-                                    accessible-role: none;
-                                    horizontal-stretch: 1;
-                                    text: item.header
-                                        ? item.media + " · " + item.count
-                                        : item.media;
-                                    font-size: 14px;
-                                    font-weight: item.header ? 700 : 400;
-                                    color: item.header ? Palette.accent : Palette.text;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    accessible-role: none;
-                                    width: 96px;
-                                    text: item.header ? "" : item.progress;
-                                    font-size: 14px;
-                                    color: Palette.text-soft;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    accessible-role: none;
-                                    width: 118px;
-                                    text: item.header ? "" : item.played;
-                                    font-size: 14px;
-                                    color: Palette.text-soft;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                                Rectangle {
-                                    width: 30px;
-                                    if !item.header: Rectangle {
-                                        width: 26px; height: 26px;
-                                        x: 2px;
-                                        y: (parent.height - self.height) / 2;
-                                        border-radius: 13px;
-                                        background: remove-touch.has-hover
-                                            ? Palette.veil-18 : transparent;
-                                        opacity: row-touch.has-hover
-                                            || remove-touch.has-hover
-                                            ? 1 : 0;
-                                        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                                        DrawnGlyph {
-                                            kind: 0; glyph-color: Palette.text; glyph-size: 11px;
-                                            width: parent.width; height: parent.height;
-                                        }
-                                        remove-touch := TouchArea {
-                                            accessible-role: button;
-                                            accessible-label: (root.lang-en
-                                                ? "Remove from history: "
-                                                : "Retirer de l’historique : ")
-                                                + item.media;
-                                            accessible-action-default => {
-                                                self.clicked();
-                                            }
-                                            clicked => { fs.focus(); root.row-remove(i); }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            // Pied : compte, notice, effacement deux temps.
-            HorizontalLayout {
-                height: 32px;
-                spacing: 10px;
-                Text {
-                    accessible-role: none;
-                    text: root.count + (root.lang-en
-                        ? (root.count > 1 ? " items" : " item")
-                        : (root.count > 1 ? " éléments" : " élément"));
-                    font-size: 12px;
-                    color: Palette.text-secondary;
-                    vertical-alignment: center;
-                }
-                Text {
-                    accessible-role: none;
-                    horizontal-stretch: 1;
-                    text: root.notice != "" ? root.notice
-                        : (root.lang-en
-                            ? "Arrows choose · Enter opens · Shift+F10 menu"
-                            : "Flèches : choisir · Entrée : ouvrir · Maj+F10 : menu");
-                    font-size: 12px;
-                    color: Palette.text-soft;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                HistoryPillButton {
-                    controls-dur: root.controls-dur; hover-dur: root.hover-dur;
-                    width: root.clear-armed ? 190px : 118px;
-                    text: root.clear-armed
-                        ? (root.lang-en
-                            ? "Confirm clearing?"
-                            : "Confirmer l’effacement ?")
-                        : (root.lang-en ? "Clear all" : "Tout effacer");
-                    accessible-text: root.lang-en
-                        ? "Clear playback history"
-                        : "Effacer l’historique de lecture";
-                    danger: root.clear-armed;
-                    enabled: root.count > 0;
-                    clicked => { fs.focus(); root.clear(); }
-                }
-            }
-        }
-        // Menu contextuel d'une entrée façon IINA
-        // (cahier §4) : Ouvrir, nouvelle fenêtre,
-        // Explorateur, retirer l'entrée, déplacer le
-        // fichier dans la corbeille (confirmation +
-        // identité côté Rust, grisée si impossible).
-        if root.context-open: Rectangle {
-            width: root.width;
-            height: root.height;
-            background: transparent;
-            TouchArea {
-                clicked => { root.context-open = false; }
-                pointer-event(event) => {
-                    if (event.button == PointerEventButton.right
-                            && event.kind == PointerEventKind.down) {
-                        root.context-open = false;
-                    }
-                }
-            }
-            Rectangle {
-                x: max(8px, min(root.context-x,
-                    root.width - 268px));
-                y: max(8px, min(root.context-y,
-                    root.height - 190px));
-                width: 260px;
-                height: 182px;
-                border-radius: 8px;
-                clip: true;
-                background: Palette.menu-a95;
-                border-width: 1px;
-                border-color: Palette.veil-18;
-                VerticalLayout {
-                    padding-left: 4px; padding-right: 4px;
-                    padding-top: 2px; padding-bottom: 2px;
-                    spacing: 2px;
-                    for action[idx] in [
-                        ["open", root.lang-en ? "Open" : "Ouvrir"],
-                        ["new-window", root.lang-en
-                            ? "Open in New Window"
-                            : "Ouvrir dans une nouvelle fenêtre"],
-                        ["explorer", root.lang-en
-                            ? "Show in Explorer"
-                            : "Afficher dans l’Explorateur"],
-                        ["remove", root.lang-en
-                            ? "Remove from History"
-                            : "Retirer de l’historique"],
-                        ["trash", root.lang-en
-                            ? "Move to Trash…"
-                            : "Déplacer dans la corbeille…"],
-                    ]: Rectangle {
-                        height: 34px;
-                        border-radius: 4px;
-                        opacity: action[0] == "trash"
-                                && !root.context-trash-enabled
-                            ? 0.45 : 1;
-                        background: ctx-touch.has-hover
-                                || idx == root.context-selected
-                            ? Palette.accent-fill : transparent;
-                        Text {
-                            accessible-role: none;
-                            x: 10px;
-                            width: parent.width - 20px;
-                            text: action[1];
-                            font-size: 14px;
-                            color: ctx-touch.has-hover
-                                    || idx == root.context-selected
-                                ? Palette.on-accent : Palette.text;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        ctx-touch := TouchArea {
-                            accessible-role: button;
-                            accessible-label: action[1];
-                            changed has-hover => {
-                                if (self.has-hover
-                                        && (action[0] != "trash"
-                                            || root.context-trash-enabled)) {
-                                    root.context-selected = idx;
-                                }
-                            }
-                            accessible-enabled: action[0] != "trash"
-                                || root.context-trash-enabled;
-                            accessible-description: action[0] == "trash"
-                                    && !root.context-trash-enabled
-                                ? (root.lang-en
-                                    ? "Unavailable for a stream, network file, missing file or link"
-                                    : "Indisponible pour un flux, un fichier réseau, absent ou un lien")
-                                : "";
-                            accessible-action-default => {
-                                self.clicked();
-                            }
-                            clicked => {
-                                root.context-open = false;
-                                root.context-action(action[0]);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Confirmation corbeille dans la fenêtre émettrice
-        // (pas de saut vers la fenêtre principale) : fond
-        // bloquant, Annuler focalisé d'abord, anneau monochrome.
-        if root.delete-open: Rectangle {
-            width: root.width;
-            height: root.height;
-            background: Palette.surface-a90;
-            accessible-role: groupbox;
-            accessible-label: root.lang-en
-                ? "Move this file to the trash?"
-                : "Mettre ce fichier à la corbeille ?";
-            accessible-description: root.delete-message;
-            TouchArea { enabled: root.delete-open; }
-            VerticalLayout {
-                x: 0px; y: 0px;
-                width: parent.width; height: parent.height;
-                alignment: center; spacing: 12px;
-                HorizontalLayout {
-                    alignment: center;
-                    Text {
-                        accessible-role: none;
-                        text: root.lang-en
-                            ? "Move this file to the trash?"
-                            : "Mettre ce fichier à la corbeille ?";
-                        font-size: 18px; font-weight: 600;
-                        color: Palette.text;
-                    }
-                }
-                HorizontalLayout {
-                    alignment: center;
-                    Text {
-                        accessible-role: none;
-                        text: root.delete-message;
-                        width: min(520px, parent.width - 48px);
-                        font-size: 14px; color: Palette.text-bright;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
-                    }
-                }
-                HorizontalLayout {
-                    alignment: center; spacing: 10px;
-                    Rectangle {
-                        width: 130px; height: 32px;
-                        Rectangle {
-                            x: -3px; y: -3px;
-                            width: parent.width + 6px;
-                            height: parent.height + 6px;
-                            border-radius: 11px; border-width: 2px;
-                            border-color: Palette.accent;
-                            background: transparent;
-                            opacity: !root.delete-focus-trash ? 1 : 0;
-                        }
-                        Rectangle {
-                            width: parent.width; height: parent.height;
-                            border-radius: 8px;
-                            background: Palette.veil-08;
-                            Text {
-                                accessible-role: none;
-                                text: root.lang-en ? "Cancel" : "Annuler";
-                                color: Palette.text; font-size: 14px;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                            TouchArea {
-                                accessible-role: button;
-                                accessible-label: root.lang-en
-                                    ? "Cancel" : "Annuler";
-                                accessible-description:
-                                    !root.delete-focus-trash
-                                    ? (root.lang-en
-                                        ? "Focused" : "Bouton focalisé")
-                                    : "";
-                                accessible-enabled: root.delete-open;
-                                accessible-action-default => {
-                                    if (root.delete-open) {
-                                        self.clicked();
-                                    }
-                                }
-                                enabled: root.delete-open;
-                                clicked => {
-                                    root.delete-open = false;
-                                    root.delete-cancelled();
-                                }
-                            }
-                        }
-                    }
-                    Rectangle {
-                        width: 190px; height: 32px;
-                        Rectangle {
-                            x: -3px; y: -3px;
-                            width: parent.width + 6px;
-                            height: parent.height + 6px;
-                            border-radius: 11px; border-width: 2px;
-                            border-color: Palette.accent;
-                            background: transparent;
-                            opacity: root.delete-focus-trash ? 1 : 0;
-                        }
-                        Rectangle {
-                            width: parent.width; height: parent.height;
-                            border-radius: 8px;
-                            background: Palette.accent-fill;
-                            Text {
-                                accessible-role: none;
-                                text: root.lang-en
-                                    ? "Move to trash"
-                                    : "Mettre à la corbeille";
-                                color: Palette.on-accent; font-size: 14px;
-                                font-weight: 600;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                            TouchArea {
-                                accessible-role: button;
-                                accessible-label: root.lang-en
-                                    ? "Move to trash"
-                                    : "Mettre à la corbeille";
-                                accessible-description:
-                                    root.delete-focus-trash
-                                    ? (root.lang-en
-                                        ? "Focused" : "Bouton focalisé")
-                                    : "";
-                                accessible-enabled: root.delete-open;
-                                accessible-action-default => {
-                                    if (root.delete-open) {
-                                        self.clicked();
-                                    }
-                                }
-                                enabled: root.delete-open;
-                                clicked => {
-                                    root.delete-open = false;
-                                    root.delete-confirmed();
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-
-// Fenêtre Réglages séparée façon IINA (cahier §7) :
-// 600×480, navigation gauche environ un tiers avec
-// recherche champ rayon 4 et catégories à glyphes, sélection
-// en grande pilule monochrome, zone droite avec grand
-// titre et champs regroupés par section. La recherche
-// couvre toutes les pages côté Rust
-// (settings_window.rs) ; cette fenêtre ne fait
-// qu'afficher les lignes calculées et renvoyer les
-// gestes. Fermeture = masquage, jamais quitter Pandia.
-// Édition texte dans cette fenêtre, pas de saut vers la
-// fenêtre principale.
-// Fenêtre Réglages complets remodelée Nami (règle n°1,
-// valeurs relevées seules, aucun code/asset GPL, couleurs
-// monochromes Pandia gardées) : fenêtre séparée 900×640,
-// navigation gauche 210 (items 36, texte 14, icône 16,
-// pilule accent 3×16), aucune recherche ; contenu
-// padding 28/8/24, colonne max 720 alignée à gauche,
-// liste continue sans carte ni séparateur, espacement
-// 10, titre de page et sections 12 semibold secondaire,
-// aucune description par réglage ; contrôles 32 rayon 4,
-// interrupteur libellé au-dessus, rail 40×20 ; pied
-// bordure haute 1, bouton Fermer min 96. Écart assumé :
-// pas d'Enregistrer explicite, l'application immédiate
-// de tout le logiciel est gardée (un bouton sans effet
-// serait un contrôle mort). Aucune animation de page.
-// Panda détouré et Segoe UI Variable gardés (identité).
 export component SettingsWindow inherits Window {
     default-font-family: "Segoe UI Variable";
     title: root.lang-en ? "Settings" : "Réglages";
@@ -10447,7 +9327,7 @@ export component LogWindow inherits Window {
             HorizontalLayout {
                 height: 28px;
                 spacing: 6px;
-                HistoryPillButton {
+                PillButton {
                     controls-dur: root.controls-dur; hover-dur: root.hover-dur;
                     width: 56px;
                     text: root.lang-en ? "All" : "Tous";
@@ -10457,7 +9337,7 @@ export component LogWindow inherits Window {
                     active: root.level-filter == 0;
                     clicked => { root.level-filter-changed(0); }
                 }
-                HistoryPillButton {
+                PillButton {
                     controls-dur: root.controls-dur; hover-dur: root.hover-dur;
                     width: 76px;
                     text: root.lang-en ? "Errors" : "Erreurs";
@@ -10467,7 +9347,7 @@ export component LogWindow inherits Window {
                     active: root.level-filter == 1;
                     clicked => { root.level-filter-changed(1); }
                 }
-                HistoryPillButton {
+                PillButton {
                     controls-dur: root.controls-dur; hover-dur: root.hover-dur;
                     width: 120px;
                     text: root.lang-en
@@ -10478,7 +9358,7 @@ export component LogWindow inherits Window {
                     active: root.level-filter == 2;
                     clicked => { root.level-filter-changed(2); }
                 }
-                HistoryPillButton {
+                PillButton {
                     controls-dur: root.controls-dur; hover-dur: root.hover-dur;
                     width: 56px;
                     text: root.lang-en ? "Info" : "Infos";
@@ -10488,7 +9368,7 @@ export component LogWindow inherits Window {
                     active: root.level-filter == 3;
                     clicked => { root.level-filter-changed(3); }
                 }
-                HistoryPillButton {
+                PillButton {
                     controls-dur: root.controls-dur; hover-dur: root.hover-dur;
                     width: 88px;
                     text: root.lang-en ? "Debug" : "Débogage";
@@ -10503,7 +9383,7 @@ export component LogWindow inherits Window {
             HorizontalLayout {
                 height: 28px;
                 spacing: 6px;
-                HistoryPillButton {
+                PillButton {
                     controls-dur: root.controls-dur; hover-dur: root.hover-dur;
                     width: 96px;
                     text: root.lang-en ? "Refresh" : "Actualiser";
@@ -10514,7 +9394,7 @@ export component LogWindow inherits Window {
                     clicked => { root.refresh(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                HistoryPillButton {
+                PillButton {
                     controls-dur: root.controls-dur; hover-dur: root.hover-dur;
                     width: 118px;
                     text: root.lang-en ? "Copy all" : "Copier tout";
@@ -10525,7 +9405,7 @@ export component LogWindow inherits Window {
                     enabled: root.rows.length > 0 && !root.loading;
                     clicked => { root.copy-visible(); }
                 }
-                HistoryPillButton {
+                PillButton {
                     controls-dur: root.controls-dur; hover-dur: root.hover-dur;
                     width: 150px;
                     text: root.lang-en
@@ -10826,7 +9706,7 @@ export component InspectorWindow inherits Window {
                 height: 28px;
                 spacing: 6px;
                 Rectangle { horizontal-stretch: 1; }
-                HistoryPillButton {
+                PillButton {
                     controls-dur: root.controls-dur; hover-dur: root.hover-dur;
                     width: 118px;
                     text: root.lang-en ? "Copy all" : "Copier tout";

@@ -1569,22 +1569,6 @@ pub fn playlist_search_results_label_full(
     search_results_label_full(results, total, query, en)
 }
 
-/// Alias historique du compteur générique : la sidebar
-/// Historique dit aussi résultats/total pendant une
-/// recherche, comme la playlist (règle n°3, dépasser
-/// IINA sans empiler un second modèle).
-pub fn history_search_results_label(
-    results: usize, total: usize, query: &str, en: bool,
-) -> Option<String> {
-    search_results_label(results, total, query, en)
-}
-
-pub fn history_search_results_label_full(
-    results: usize, total: usize, query: &str, en: bool,
-) -> Option<String> {
-    search_results_label_full(results, total, query, en)
-}
-
 /// Indice réel de la ligne affichée, `None` hors
 /// limites : aucune action d'entrée ne peut partir
 /// d'une ligne qui n'existe pas.
@@ -3096,11 +3080,6 @@ impl Preferences {
                     // elle hérite de la largeur unique
                     // ci-dessus à la lecture.
                     number_field("interface.sidebar_width_playlist", "Largeur sidebar Playlist/Chapitres", 360.0, 300.0, 500.0, 10.0, "px"),
-                    // Groupes historique façon IINA
-                    // (cahier §4) : même valeur que le
-                    // basculeur Date / Dossier du panneau
-                    // Historique, un seul réglage.
-                    choice_field("interface.history_grouping", "Groupes de l'historique", &["Par date", "Par dossier/site"], 0),
                     // Hauteur playlist musique dépliée
                     // (cahier §8) : même valeur que le glisser
                     // du bord bas et le curseur accessible,
@@ -4636,39 +4615,6 @@ mod tests {
     }
 
     #[test]
-    fn historique_recherche_compteur_resultats() {
-        // Même compteur que la playlist, sidebar
-        // Historique : silence sans requête réelle,
-        // zéro honnête, borné au total.
-        assert_eq!(history_search_results_label(3, 40, "  ", false), None);
-        assert_eq!(
-            history_search_results_label(3, 40, "zelda", false).as_deref(),
-            Some("3/40"));
-        assert_eq!(
-            history_search_results_label(0, 40, "zzz", true).as_deref(),
-            Some("0/40"));
-        assert_eq!(
-            history_search_results_label_full(1, 40, "zelda", false)
-                .as_deref(),
-            Some("1 résultat sur 40"));
-        assert_eq!(
-            history_search_results_label(99, 40, "zelda", false).as_deref(),
-            Some("40/40"));
-        // Garde source : compteur câblé dans la pilule
-        // historique et état vide sur requête réelle.
-        let ui = include_str!("../ui/app.slint");
-        for needle in [
-            // Fenêtre Historique séparée : compteur,
-            // même pilule, champ rétréci avant le badge.
-            "history-window-search-count",
-            "root.search-results != \"\"",
-            "search-results-accessible",
-        ] {
-            assert!(ui.contains(needle), "manque {needle}");
-        }
-    }
-
-    #[test]
     fn favoris_playlist_empreinte_filtre_et_persistance() {
         // Empreinte stable, adresse jamais persistée.
         let mut a = item("TF1");
@@ -4780,10 +4726,13 @@ mod tests {
         let mut prefs = Preferences::default();
         prefs.deserialize(concat!(
             "interface.playlist_collapsed_group.1=group:Sport\n",
-            "interface.playlist_collapsed_group.2=group:\n"));
+            "interface.playlist_collapsed_group.2=group:\n",
+            "interface.history_grouping=1\n"));
         let text = prefs.serialize();
         assert!(!text.contains("playlist_collapsed_group"),
             "ancien état IPTV réécrit : {text}");
+        assert!(!text.contains("history_grouping"),
+            "ancien regroupement historique réécrit : {text}");
     }
 
     #[test]

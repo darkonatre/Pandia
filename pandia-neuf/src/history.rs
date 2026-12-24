@@ -18,16 +18,10 @@ use std::path::{Path, PathBuf};
 
 pub const MAX_RECENTS: usize = 50;
 
-/// Fenêtre historique séparée façon IINA (cahier §4) :
-/// 800×600 à l'ouverture, jamais sous 400×200.
-pub const HISTORY_WINDOW_W: f32 = 800.0;
-pub const HISTORY_WINDOW_H: f32 = 600.0;
-pub const HISTORY_WINDOW_MIN_W: f32 = 400.0;
-pub const HISTORY_WINDOW_MIN_H: f32 = 200.0;
-
-/// Recherches récentes de la fenêtre historique (cahier
-/// §4) : plafond et longueur bornés, comme un champ de
-/// recherche natif.
+/// Recherches récentes de la playlist : plafond et
+/// longueur bornés, comme un champ de recherche natif.
+/// (La sidebar historique façon Nami n'a ni recherche
+/// ni fenêtre séparée : liste plate seulement.)
 pub const MAX_RECENT_SEARCHES: usize = 10;
 pub const MAX_SEARCH_CHARS: usize = 200;
 
@@ -362,23 +356,16 @@ impl Recent {
         }
     }
 
-    /// Colonne Média de la fenêtre historique : titre
+    /// Titre affiché de la sidebar historique : titre
     /// affiché, sinon chemin (jamais une ligne vide).
     pub fn media_title(&self) -> &str {
         if self.title.is_empty() { &self.path } else { &self.title }
     }
 
-    /// Colonne Progression : pourcentage entier, borné
+    /// Progression affichée : pourcentage entier, borné
     /// par `progress` (durée inconnue = 0 % honnête).
     pub fn progress_label(&self) -> String {
         format!("{:.0} %", self.progress() * 100.0)
-    }
-
-    /// Colonne Lu le : libellé de date, ou tiret si la
-    /// date est inconnue/future (jamais une fausse date).
-    pub fn played_column(&self, now: i64, en: bool) -> String {
-        played_label_lang(self.played_at, now, en)
-            .unwrap_or_else(|| "\u{2014}".into())
     }
 
     /// Ligne du panneau Historique : « Titre · 42 % ·
@@ -411,16 +398,9 @@ pub const PAGE_STEP_MAX: i32 = 100;
 /// arrondi bas), borné entre 1 et [`PAGE_STEP_MAX`].
 /// Hauteur inconnue ou absurde (nulle, négative, NaN,
 /// infinie, ligne nulle) : repli [`PAGE_STEP_FALLBACK`].
-/// Modèle unique partagé par la fenêtre historique
-/// séparée et la sidebar historique ; chaque liste
-/// passe ses hauteurs réelles
-/// (zone défilante Slint et hauteur de ligne de son
-/// rendu), jamais un nombre recopié. Les en-têtes de
-/// groupe comptent dans la hauteur visible mais sont
-/// sautés par la sélection : avec beaucoup d'en-têtes,
-/// le saut en entrées peut dépasser légèrement les
-/// entrées strictement visibles, comme un tableau natif
-/// qui pagine sur la hauteur et non sur les groupes.
+/// Sidebar historique façon Nami : la liste plate passe
+/// ses hauteurs réelles (zone défilante Slint et hauteur
+/// de ligne de son rendu), jamais un nombre recopié.
 pub fn page_step(viewport_h: f32, row_h: f32) -> i32 {
     if !viewport_h.is_finite()
         || !row_h.is_finite()
@@ -433,27 +413,19 @@ pub fn page_step(viewport_h: f32, row_h: f32) -> i32 {
         .clamp(1, PAGE_STEP_MAX)
 }
 
-/// Sélection clavier de l'historique façon IINA, modèle
-/// unique partagé par la sidebar (panneau 3) et la
-/// fenêtre séparée, par identité de chemin :
-/// réordonnancement, regroupement ou
-/// recherche qui garde l'entrée visible garde la sélection
-/// sur le même film (casse/séparateurs Windows compris,
-/// flux par adresse exacte), jamais sur un indice périmé.
-/// Seules les entrées affichées comptent : les en-têtes de
-/// groupe sont sautés et une entrée repliée ou filtrée
-/// n'est jamais sélectionnée. Si la sélection disparaît de
-/// l'affichage (recherche, repli, regroupement, retrait
-/// ailleurs, tout effacer), `reconcile` la retire plutôt
-/// que de la déplacer en silence sur un autre film ; seul
-/// le retrait de la ligne sélectionnée elle-même passe au
+/// Sélection clavier de la sidebar historique façon
+/// Nami (liste plate, 3e onglet), par identité de
+/// chemin : réordonnancement qui garde l'entrée garde
+/// la sélection sur le même film (casse/séparateurs
+/// Windows compris, flux par adresse exacte), jamais
+/// sur un indice périmé. Les lignes affichées sont les
+/// indices réels dans `recents`, dans l'ordre montré.
+/// Si la sélection disparaît (retrait ailleurs, tout
+/// effacer), `reconcile` la retire plutôt que de la
+/// déplacer en silence sur un autre film ; seul le
+/// retrait de la ligne sélectionnée elle-même passe au
 /// voisin visible (`reconcile_after_removal`), pour
-/// enchaîner les Suppr. La fenêtre
-/// séparée garde volontairement une sélection cachée par
-/// la recherche (elle réapparaît quand le filtre part,
-/// comme un tableau natif) : elle n'appelle donc pas
-/// `reconcile`, mais ses flèches repartent de la première
-/// ou dernière entrée visible tant qu'elle est cachée.
+/// enchaîner les Suppr.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HistorySelection {
     path: Option<String>,
@@ -462,37 +434,30 @@ pub struct HistorySelection {
 impl HistorySelection {
     /// Entrées visibles, dans l'ordre d'affichage :
     /// (ligne affichée, indice réel dans `recents`).
-    /// En-têtes sautés, entrées repliées absentes par
-    /// construction de `history_rows`.
+    /// Indice hors liste (carte périmée) : jamais
+    /// sélectionnable, jamais un blocage du déplacement
+    /// vers les entrées valides.
     fn visible(
         recents: &[Recent],
-        rows: &[HistoryRow],
+        rows: &[usize],
     ) -> Vec<(usize, usize)> {
         rows.iter()
             .enumerate()
-            .filter_map(|(row, item)| match item {
-                // Indice hors liste (carte périmée) : jamais
-                // sélectionnable, jamais un blocage du
-                // déplacement vers les entrées valides.
-                HistoryRow::Entry { index }
-                    if *index < recents.len() =>
-                {
-                    Some((row, *index))
-                }
-                _ => None,
+            .filter_map(|(row, index)| {
+                (*index < recents.len()).then_some((row, *index))
             })
             .collect()
     }
 
     /// Ligne affichée de la sélection, si elle est encore
     /// visible. Doublons du même chemin : la première
-    /// occurrence visible porte la sélection (identité par
-    /// chemin ; le retrait enlève de
-    /// toute façon les doublons ensemble).
+    /// occurrence visible porte la sélection (identité
+    /// par chemin ; le retrait enlève de toute façon les
+    /// doublons ensemble).
     pub fn display_row(
         &self,
         recents: &[Recent],
-        rows: &[HistoryRow],
+        rows: &[usize],
     ) -> Option<usize> {
         let path = self.path.as_ref()?;
         let key = crate::launch::dedup_key(path);
@@ -508,19 +473,16 @@ impl HistorySelection {
     pub fn entry_index(
         &self,
         recents: &[Recent],
-        rows: &[HistoryRow],
+        rows: &[usize],
     ) -> Option<usize> {
         let row = self.display_row(recents, rows)?;
-        match rows.get(row) {
-            Some(HistoryRow::Entry { index }) => Some(*index),
-            _ => None,
-        }
+        rows.get(row).copied()
     }
 
     fn select_visible(
         &mut self,
         recents: &[Recent],
-        rows: &[HistoryRow],
+        rows: &[usize],
         visible_pos: usize,
     ) -> bool {
         let visible = Self::visible(recents, rows);
@@ -540,12 +502,12 @@ impl HistorySelection {
     }
 
     /// Sélectionne la ligne affichée visée (clic, clic
-    /// droit) : en-tête ou ligne hors liste = refus, la
-    /// sélection actuelle ne bouge pas.
+    /// droit) : ligne hors liste = refus, la sélection
+    /// actuelle ne bouge pas.
     pub fn select_display_row(
         &mut self,
         recents: &[Recent],
-        rows: &[HistoryRow],
+        rows: &[usize],
         row: usize,
     ) -> bool {
         let Some(pos) = Self::visible(recents, rows)
@@ -561,14 +523,12 @@ impl HistorySelection {
     /// visibles, jamais de bouclage surprise. Sans
     /// sélection visible, Bas/PageBas partent de la
     /// première entrée et Haut/PageHaut de la dernière,
-    /// comme une liste native. Aucune entrée visible
-    /// (vide, recherche sans résultat, tout replié) :
-    /// aucun mouvement, sélection retirée au passage si
-    /// elle visait une entrée devenue invisible.
+    /// comme une liste native. Aucune entrée visible :
+    /// aucun mouvement, sélection retirée au passage.
     pub fn move_by(
         &mut self,
         recents: &[Recent],
-        rows: &[HistoryRow],
+        rows: &[usize],
         delta: i32,
     ) -> bool {
         if delta == 0 {
@@ -598,7 +558,7 @@ impl HistorySelection {
     pub fn select_edge(
         &mut self,
         recents: &[Recent],
-        rows: &[HistoryRow],
+        rows: &[usize],
         last: bool,
     ) -> bool {
         let visible = Self::visible(recents, rows);
@@ -614,14 +574,14 @@ impl HistorySelection {
     }
 
     /// Réconcilie avec l'affichage courant, à chaque
-    /// republication des lignes : sélection encore visible
-    /// = sa ligne affichée ; disparue (recherche, repli,
-    /// regroupement, retrait, effacement) = sélection
-    /// retirée, jamais déplacée en silence.
+    /// republication des lignes : sélection encore
+    /// visible = sa ligne affichée ; disparue (retrait,
+    /// effacement) = sélection retirée, jamais déplacée
+    /// en silence.
     pub fn reconcile(
         &mut self,
         recents: &[Recent],
-        rows: &[HistoryRow],
+        rows: &[usize],
     ) -> Option<usize> {
         let row = self.display_row(recents, rows);
         if row.is_none() {
@@ -636,13 +596,13 @@ impl HistorySelection {
     /// qui a pris sa place), sinon à la dernière visible
     /// avant, sinon plus de sélection. Si la sélection
     /// visait une autre entrée encore visible, elle ne
-    /// bouge pas. `was_selected` faux (retrait d'une autre
-    /// ligne au survol) : aucune sélection inventée.
-    /// Renvoie la ligne affichée finale.
+    /// bouge pas. `was_selected` faux (retrait d'une
+    /// autre ligne au survol) : aucune sélection
+    /// inventée. Renvoie la ligne affichée finale.
     pub fn reconcile_after_removal(
         &mut self,
         recents: &[Recent],
-        rows: &[HistoryRow],
+        rows: &[usize],
         removed_row: usize,
         was_selected: bool,
     ) -> Option<usize> {
@@ -658,8 +618,6 @@ impl HistorySelection {
             .position(|(row, _)| *row >= removed_row)
             .or_else(|| visible.len().checked_sub(1))
         else {
-            // Plus aucune entrée visible : sélection
-            // retirée pour de bon, pas un chemin fantôme.
             self.path = None;
             return None;
         };
@@ -672,285 +630,16 @@ impl HistorySelection {
     }
 }
 
-/// Hauteurs de lignes de la fenêtre historique séparée
-/// (ui/app.slint) : en-tête de groupe 32, entrée 38.
-/// Source unique côté Rust pour le défilement minimal de
-/// la sélection clavier ; l'UI garde les mêmes valeurs
-/// dans son rendu, verrouillées par le test garde source.
-pub const HISTORY_WINDOW_HEADER_H: f32 = 32.0;
-pub const HISTORY_WINDOW_ENTRY_H: f32 = 38.0;
-
-/// Ordonnée du haut de la ligne affichée `row` dans la
-/// fenêtre historique (somme des hauteurs au-dessus).
-/// Ligne hors liste bornée à la fin, jamais de panique
-/// sur une carte périmée.
-pub fn history_window_row_top(
-    rows: &[HistoryRow],
-    row: usize,
-) -> f32 {
-    rows.iter().take(row.min(rows.len())).map(|item| {
-        match item {
-            HistoryRow::Header { .. } => HISTORY_WINDOW_HEADER_H,
-            HistoryRow::Entry { .. } => HISTORY_WINDOW_ENTRY_H,
-        }
-    }).sum()
-}
-
-/// Groupe de date du panneau Historique façon IINA
-/// (cahier §4 : groupes par date, recherche nom/chemin,
-/// tout développer/replier). Jours locaux comme
-/// `played_label` : le groupe et le libellé « Lu le »
-/// disent toujours le même jour.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HistoryGroup {
-    Today,
-    Yesterday,
-    Last7Days,
-    Earlier,
-    /// Date inconnue (schéma 1), négative ou future
-    /// (horloge fausse) : jamais une fausse date affichée.
-    Undated,
-}
-
-impl HistoryGroup {
-    pub const ALL: [HistoryGroup; 5] = [
-        HistoryGroup::Today,
-        HistoryGroup::Yesterday,
-        HistoryGroup::Last7Days,
-        HistoryGroup::Earlier,
-        HistoryGroup::Undated,
-    ];
-
-    pub fn label(self, en: bool) -> &'static str {
-        match (self, en) {
-            (HistoryGroup::Today, false) => "Aujourd'hui",
-            (HistoryGroup::Today, true) => "Today",
-            (HistoryGroup::Yesterday, false) => "Hier",
-            (HistoryGroup::Yesterday, true) => "Yesterday",
-            (HistoryGroup::Last7Days, false) => "7 derniers jours",
-            (HistoryGroup::Last7Days, true) => "Last 7 days",
-            (HistoryGroup::Earlier, false) => "Plus tôt",
-            (HistoryGroup::Earlier, true) => "Earlier",
-            (HistoryGroup::Undated, false) => "Sans date",
-            (HistoryGroup::Undated, true) => "Undated",
-        }
-    }
-
-    fn of(played_at: i64, now: i64) -> HistoryGroup {
-        if played_at <= 0 || now <= 0 {
-            return HistoryGroup::Undated;
-        }
-        Self::of_days(display_day(played_at), display_day(now))
-    }
-
-    /// Cœur pur, en numéros de jour déjà locaux (tests).
-    fn of_days(played_day: i128, now_day: i128) -> HistoryGroup {
-        match now_day - played_day {
-            d if d < 0 => HistoryGroup::Undated,
-            0 => HistoryGroup::Today,
-            1 => HistoryGroup::Yesterday,
-            2..=7 => HistoryGroup::Last7Days,
-            _ => HistoryGroup::Earlier,
-        }
-    }
-}
-
-/// Mode de regroupement du panneau Historique façon
-/// IINA (cahier §4 : groupes par date ou par
-/// dossier/site).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HistoryGrouping {
-    Date,
-    FolderSite,
-}
-
-/// Dossier parent ou site d'une entrée, pour le
-/// regroupement : URL = hôte seul (jamais identifiants
-/// ni chemin complet), chemin local/UNC = dossier
-/// parent complet (deux dossiers de même nom à des
-/// endroits différents ne fusionnent pas), sans parent
-/// = libellé honnête. Pur, aucun accès disque.
-pub fn folder_site_label(path: &str, en: bool) -> String {
-    let path = path.trim();
-    if let Some((scheme, rest)) = path.split_once("://") {
-        let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or("");
-        let host = authority.rsplit('@').next().unwrap_or("");
-        if !host.is_empty() && !scheme.is_empty() {
-            // Schéma gardé : http et https du même hôte
-            // restent deux sites distincts, identifiants
-            // d'URL jamais affichés.
-            return format!("{}://{host}", scheme.to_lowercase());
-        }
-    }
-    let trimmed = path.trim_end_matches(['/', '\\']);
-    match trimmed.rfind(['/', '\\']) {
-        Some(pos) => {
-            let parent = &trimmed[..pos];
-            if parent.is_empty() {
-                trimmed[..=pos].to_string()
-            } else if parent.len() == 2 && parent.as_bytes()[1] == b':' {
-                format!("{parent}\\")
-            } else {
-                parent.to_string()
-            }
-        }
-        None => if en { "No folder" } else { "Sans dossier" }.to_string(),
-    }
-}
-
-/// Ligne affichée du panneau Historique : en-tête de groupe
-/// repliable ou entrée, par indice d'origine dans
-/// `recents` (le clic, le retrait et le clic droit visent
-/// toujours la vraie entrée, même filtrée/repliée).
-/// `key` identifie le groupe dans les deux modes
-/// (`date:today`, `folder:<dossier plié>`) pour que le
-/// repli d'un mode ne replie jamais l'autre.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HistoryRow {
-    Header {
-        key: String,
-        label: String,
-        count: usize,
-        collapsed: bool,
-    },
-    Entry {
-        index: usize,
-    },
-}
-
-/// Lignes du panneau Historique : recherche (tous les mots
-/// doivent se retrouver, casse et accents ignorés, dans le
-/// titre ou le chemin, comme IINA) puis groupes par date
-/// (Aujourd'hui → Sans date) ou par dossier/site (ordre
-/// de première apparition = plus récent d'abord), ordre
-/// d'origine gardé dans chaque groupe. Un groupe replié
-/// ne montre que son en-tête ; une recherche en cours
-/// déplie tout (les résultats ne doivent jamais être
-/// cachés par un repli oublié). Groupe sans résultat :
-/// pas d'en-tête.
-pub fn history_rows(
-    recents: &[Recent],
-    query: &str,
-    now: i64,
-    collapsed: &[String],
-    grouping: HistoryGrouping,
-    en: bool,
-) -> Vec<HistoryRow> {
-    let tokens: Vec<String> = query
-        .split_whitespace()
-        .map(crate::panels::fold_text)
-        .filter(|t| !t.is_empty())
-        .collect();
-    let matches = |r: &Recent| {
-        if tokens.is_empty() {
-            return true;
-        }
-        let haystack = crate::panels::fold_text(
-            &format!("{} {}", r.title, r.path),
-        );
-        tokens.iter().all(|t| haystack.contains(t.as_str()))
-    };
-    let searching = !tokens.is_empty();
-    // (clé, libellé, indices) dans l'ordre d'affichage.
-    let mut groups: Vec<(String, String, Vec<usize>)> = Vec::new();
-    let push = |groups: &mut Vec<(String, String, Vec<usize>)>,
-                    key: String, label: String, index: usize| {
-        if let Some(g) = groups.iter_mut().find(|g| g.0 == key) {
-            g.2.push(index);
-        } else {
-            groups.push((key, label, vec![index]));
-        }
-    };
-    match grouping {
-        HistoryGrouping::Date => {
-            for group in HistoryGroup::ALL {
-                let key = format!("date:{}", match group {
-                    HistoryGroup::Today => "today",
-                    HistoryGroup::Yesterday => "yesterday",
-                    HistoryGroup::Last7Days => "last7",
-                    HistoryGroup::Earlier => "earlier",
-                    HistoryGroup::Undated => "undated",
-                });
-                for (i, r) in recents.iter().enumerate() {
-                    if HistoryGroup::of(r.played_at, now) == group
-                        && matches(r)
-                    {
-                        push(&mut groups, key.clone(),
-                             group.label(en).to_string(), i);
-                    }
-                }
-            }
-        }
-        HistoryGrouping::FolderSite => {
-            for (i, r) in recents.iter().enumerate() {
-                if !matches(r) {
-                    continue;
-                }
-                let label = folder_site_label(&r.path, en);
-                // Clé casse/séparateurs seulement : même
-                // dossier Windows fusionné, mais Café et
-                // Cafe restent distincts (accents gardés).
-                let key = format!("folder:{}",
-                    label.replace('\\', "/").to_lowercase());
-                push(&mut groups, key, label, i);
-            }
-        }
-    }
-    let mut rows = Vec::new();
-    for (key, label, indices) in groups {
-        let is_collapsed =
-            !searching && collapsed.contains(&key);
-        rows.push(HistoryRow::Header {
-            key,
-            label,
-            count: indices.len(),
-            collapsed: is_collapsed,
-        });
-        if !is_collapsed {
-            rows.extend(
-                indices
-                    .into_iter()
-                    .map(|index| HistoryRow::Entry { index }),
-            );
-        }
-    }
-    rows
-}
-
-/// Ligne affichée d'une entrée réelle, inverse de la
-/// carte lignes → entrées : le menu contextuel capture
-/// l'indice réel, mais les callbacks du panneau/fenêtre
-/// attendent la ligne affichée (en-têtes de groupe et
-/// recherche décalent les indices). `None` si l'entrée
-/// n'est plus affichée (filtrée ou groupe replié) :
-/// l'appelant refuse plutôt que d'agir sur une autre
-/// ligne.
-pub fn display_row(rows: &[HistoryRow], entry_index: usize) -> Option<usize> {
-    rows.iter().position(|row| {
-        matches!(row, HistoryRow::Entry { index } if *index == entry_index)
-    })
-}
-
-/// Recherches récentes persistées de la fenêtre
-/// historique façon IINA : plus récente d'abord,
-/// dédoublonnées casse/accents ignorés (la dernière
-/// frappe gagne), plafond strict, fichier séparé de
-/// l'historique (effacer l'un ne touche pas l'autre ;
-/// « Vider les récents » efface les deux, côté main.rs).
+/// Recherches récentes persistées de la playlist :
+/// plus récente d'abord, dédoublonnées casse/accents
+/// ignorés (la dernière frappe gagne), plafond strict.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecentSearches {
     pub items: Vec<String>,
 }
 
 impl RecentSearches {
-    pub fn file() -> PathBuf {
-        crate::settings::Settings::data_dir()
-            .join("history-searches.txt")
-    }
-
-    /// Fichier séparé des recherches récentes playlist :
-    /// effacer l'historique ou ses recherches ne touche
-    /// jamais celles de la playlist, et inversement.
+    /// Fichier des recherches récentes playlist.
     pub fn playlist_file() -> PathBuf {
         crate::settings::Settings::data_dir()
             .join("playlist-searches.txt")
@@ -1031,149 +720,6 @@ impl RecentSearches {
     }
 
     pub fn load_from(path: &Path) -> RecentSearches {
-        std::fs::read_to_string(path)
-            .map(|t| Self::parse(&t))
-            .unwrap_or_default()
-    }
-
-    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        crate::atomic_write::write_atomic(
-            path,
-            self.serialize().as_bytes(),
-        )
-    }
-}
-
-/// Taille et position de la fenêtre historique gardées
-/// entre les lancements (cahier §4 : la fenêtre rouvre où
-/// on l'a laissée). Taille bornée au minimum cahier et à
-/// un plafond large ; position logique bornée à un bureau
-/// virtuel très large (±32 768, multi-écrans compris),
-/// valeurs aberrantes = position oubliée (le système pose
-/// la fenêtre) sans perdre la taille. À la réouverture,
-/// `restore_position` ramène la fenêtre entièrement dans
-/// la zone de travail de l'écran le plus proche : un écran
-/// débranché ne laisse jamais la fenêtre hors de portée.
-/// Schéma 1 (taille seule, anciens fichiers) relu sans
-/// perte ; schéma 2 ajoute la position.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HistoryWindowGeometry {
-    pub w: f32,
-    pub h: f32,
-    pub x: Option<f32>,
-    pub y: Option<f32>,
-}
-
-/// Ancien nom (taille seule) gardé pour les appels
-/// existants : même type, position en plus.
-pub type HistoryWindowSize = HistoryWindowGeometry;
-
-impl Default for HistoryWindowGeometry {
-    fn default() -> Self {
-        Self {
-            w: HISTORY_WINDOW_W,
-            h: HISTORY_WINDOW_H,
-            x: None,
-            y: None,
-        }
-    }
-}
-
-impl HistoryWindowGeometry {
-    /// Géométrie assainie : taille bornée, position gardée
-    /// seulement si les deux coordonnées sont finies et
-    /// dans le bureau virtuel plausible.
-    pub fn clamped(w: f32, h: f32, x: Option<f32>, y: Option<f32>) -> Self {
-        let bound = |v: f32, min: f32, max: f32, fallback: f32| {
-            if v.is_finite() { v.clamp(min, max) } else { fallback }
-        };
-        let sane = |v: Option<f32>| {
-            v.filter(|v| v.is_finite() && v.abs() <= 32_768.0)
-        };
-        let (x, y) = match (sane(x), sane(y)) {
-            (Some(x), Some(y)) => (Some(x), Some(y)),
-            _ => (None, None),
-        };
-        Self {
-            w: bound(w, HISTORY_WINDOW_MIN_W, 3840.0,
-                     HISTORY_WINDOW_W),
-            h: bound(h, HISTORY_WINDOW_MIN_H, 2160.0,
-                     HISTORY_WINDOW_H),
-            x,
-            y,
-        }
-    }
-
-    /// Position de réouverture bornée à une zone de travail
-    /// (écran le plus proche de la position gardée, choisi
-    /// par l'appelant) : fenêtre entièrement visible, ou
-    /// coin de la zone si elle est plus grande qu'elle.
-    /// `None` sans position gardée. Réutilise le bornage
-    /// fenêtre existant, aucun doublon de règle.
-    pub fn restore_position(
-        &self,
-        work_x: f32,
-        work_y: f32,
-        work_w: f32,
-        work_h: f32,
-    ) -> Option<(f32, f32)> {
-        let (x, y) = (self.x?, self.y?);
-        if ![work_x, work_y, work_w, work_h]
-            .iter()
-            .all(|v| v.is_finite())
-            || work_w <= 0.0
-            || work_h <= 0.0
-        {
-            return None;
-        }
-        Some(crate::layout::clamp_window_position(
-            x, y, self.w, self.h, work_x, work_y, work_w, work_h,
-        ))
-    }
-
-    pub fn file() -> PathBuf {
-        crate::settings::Settings::data_dir()
-            .join("history-window.txt")
-    }
-
-    fn serialize(&self) -> String {
-        match (self.x, self.y) {
-            (Some(x), Some(y)) => {
-                format!("schema=2\n{}\t{}\t{}\t{}\n", self.w, self.h, x, y)
-            }
-            // Sans position, l'ancien schéma suffit et reste
-            // relu par les anciennes versions.
-            _ => format!("schema=1\n{}\t{}\n", self.w, self.h),
-        }
-    }
-
-    fn parse(text: &str) -> HistoryWindowGeometry {
-        for line in text.lines() {
-            if line.starts_with("schema=") {
-                continue;
-            }
-            let fields: Vec<&str> = line.split('\t').collect();
-            if fields.len() < 2 {
-                continue;
-            }
-            let (Ok(w), Ok(h)) = (
-                fields[0].trim().parse::<f32>(),
-                fields[1].trim().parse::<f32>(),
-            ) else {
-                continue;
-            };
-            // Position schéma 2 : illisible ou absente =
-            // taille gardée, position oubliée, jamais un
-            // rejet de toute la géométrie.
-            let pos = |i: usize| {
-                fields.get(i).and_then(|v| v.trim().parse::<f32>().ok())
-            };
-            return Self::clamped(w, h, pos(2), pos(3));
-        }
-        Self::default()
-    }
-
-    pub fn load_from(path: &Path) -> HistoryWindowGeometry {
         std::fs::read_to_string(path)
             .map(|t| Self::parse(&t))
             .unwrap_or_default()
@@ -1505,12 +1051,6 @@ mod tests {
             played_label_with_offsets(played, now, false, 0, 0)
                 .as_deref(),
             Some("hier"));
-        // Groupe et libellé disent le même jour local.
-        assert_eq!(
-            HistoryGroup::of_days(
-                local_day_with_offset(played, paris),
-                local_day_with_offset(now, paris)),
-            HistoryGroup::Today);
         // À l'ouest (UTC-5), lecture 01 h UTC = veille
         // 20 h locale : « hier » local, « aujourd'hui » UTC.
         let played = NOW - 11 * 3_600; // 18 déc. 01 h UTC
@@ -1598,87 +1138,48 @@ mod tests {
     }
 
     #[test]
-    fn ui_historique_gate_sans_overlay_invisible() {
-        // Garde source : le mode historique est gaté sur le
-        // onglet Historique côté Rust, et chaque zone cliquable
-        // historique exige le mode historique dans l'UI :
-        // fermé ou autre panneau, rien d'invisible n'avale
-        // les clics (leçon overlay invisible du delogo).
+    fn ui_historique_sidebar_nami_sans_fenetre() {
+        // Garde source règle n°1 Nami : historique en
+        // sidebar plate seulement (3e onglet), compteur
+        // et corbeille tout-effacer en en-tête, aucune
+        // fenêtre séparée, recherche ni regroupement.
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         let main = include_str!("main.rs").replace("\r\n", "\n");
         assert!(ui.contains("in-out property <bool> history-mode: false;"));
-        assert!(ui.contains("in-out property <bool> history-clear-armed: false;"));
         assert!(ui.contains("callback history-remove(int);"));
         assert!(ui.contains("callback history-clear();"));
-        assert!(ui.contains("if root.history-mode && !item.header: Rectangle {"));
-        assert!(ui.contains(
-            "enabled: root.open && root.history-mode && (pi-touch.has-hover || hist-rm-touch.has-hover);"
-        ));
-        assert!(ui.contains("clicked => { root.history-remove(i); }"));
-        // Règle n°1 stricte : aucun pied ni recherche
-        // dans la sidebar historique (la fenêtre
-        // Historique séparée garde les siens).
-        let sidebar = ui.split("component SidebarPanel").nth(1)
-            .and_then(|r| r.split("export component App").next())
-            .unwrap_or("");
-        for absent in ["panel-footer", "history-search :=",
-                       "clicked => { root.history-clear(); }",
-                       "root.history-grouping(true)"] {
-            assert!(!sidebar.contains(absent),
-                "fonction sidebar sans équivalent revenue : {absent}");
-        }
-        // Côté Rust : mode posé depuis le panneau réel,
-        // callbacks refusés hors onglet Historique, désarmement à
-        // la fermeture/changement de panneau.
-        assert!(main.contains("panels.playlist_open && app.get_playlist_tab() == 2"));
-        assert!(main.contains("if !history_sidebar_open(&app)"));
-        assert!(main.contains("!history_window_open.get()"));
-        assert!(main.contains("history_clear_confirm.get().disarm()")
-            || main.contains("confirm.disarm()"));
-        // Groupes dossier/site : réglage persisté gardé
-        // (Réglages + fenêtre Historique), basculeur
-        // retiré de la sidebar.
-        assert!(ui.contains("callback history-grouping(bool);"));
-        assert!(main.contains("app.on_history_grouping"));
-        assert!(main.contains("interface.history_grouping"));
-        // Sélection clavier sidebar : ligne monochrome,
-        // Narrator sélectionnée (en-têtes jamais), ligne
-        // publiée par Rust et défilement instantané ;
-        // clavier gaté onglet Historique + mode, Entrée/Suppr par
-        // les callbacks du clic (onglet façon Nami
-        // dans la sidebar playlist/chapitres).
+        assert!(ui.contains("clicked => { root.history-clear(); }"));
+        assert!(ui.contains("kind: 19;"));
         assert!(ui.contains(
             "in-out property <int> history-selected-row: -1;"));
-        assert!(ui.contains(
-            "root.history-mode && item.selected ? Palette.accent-soft-35"));
-        assert!(ui.contains(
-            "accessible-item-selectable:\n                            (root.playlist-mode && !item.header)\n                            || (root.history-mode && !item.header);"));
         assert!(ui.contains("changed history-selected-row => {"));
-        assert!(ui.contains(
-            "accessible-expandable: root.history-mode"));
-        assert!(main.contains("item.expanded = !collapsed;"));
+        for absent in [
+            concat!("History", "Window"),
+            concat!("history-", "window"),
+            concat!("history-", "query"),
+            concat!("history-", "grouping"),
+            concat!("history-", "recent-searches"),
+            concat!("history-", "expand-all"),
+        ] {
+            assert!(!ui.contains(absent),
+                "fenêtre/recherche historique revenue : {absent}");
+            assert!(!main.contains(absent),
+                "fenêtre/recherche historique revenue : {absent}");
+        }
+        assert!(main.contains("panels.playlist_open && app.get_playlist_tab() == 2"));
+        assert!(main.contains("if !history_sidebar_open(&app)"));
         assert!(main.contains("HistorySelection"));
         assert!(main.contains("app.set_history_selected_row"));
         assert!(main.contains(
-            "app.get_panel_focus() == 1"));
-        assert!(main.contains("app.invoke_panel_item(1, row as i32)"));
-        assert!(main.contains(
             "app.invoke_history_remove(row as i32)"));
-        // Bras menu panneau historique purgé (absent de
-        // Nami) : sidebar historique inouvrable, moteur
-        // gardé pour le module de purge des moteurs ;
-        // fenêtre Historique séparée Ctrl+H vivante.
-        assert!(!main.contains(concat!("\"lecture.", "panneau_historique\"")));
-        assert!(!main.contains("toggle_panel(&app, 3, 0);"));
-        // Recherche de la fenêtre Historique séparée
-        // préservée ; celle de la sidebar est retirée.
-        assert!(ui.contains(
-            "history-window-search-count := DebouncedLiveCount {"));
-    }
-
-    fn header(key: &str, label: &str, count: usize, collapsed: bool) -> HistoryRow {
-        HistoryRow::Header {
-            key: key.into(), label: label.into(), count, collapsed,
+        // État vide Reprendre supprimé (absent de Nami) :
+        // historique et reprise de position restent.
+        for absent in [
+            concat!("Home", "Recent"),
+            concat!("home_", "thumbnails"),
+        ] {
+            assert!(!ui.contains(absent));
+            assert!(!main.contains(absent));
         }
     }
 
@@ -1694,109 +1195,66 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_historique_selection_visible_bornee_et_page() {
-        // Groupes Aujourd'hui (A, B), Hier (C), Sans date
-        // (flux) : les en-têtes sont sautés, l'ordre est
-        // celui de l'affichage, pas celui des indices.
+    fn sidebar_historique_selection_plate_bornee_et_page() {
         let recents = vec![
             recent(r"D:\Films\A.mkv", "A", NOW),
             recent(r"D:\Films\B.mkv", "B", NOW),
             recent(r"D:\Films\C.mkv", "C", NOW - DAY),
             recent("https://exemple.test/flux.m3u8", "Flux", 0),
         ];
-        let rows = history_rows(
-            &recents, "", NOW, &[], HistoryGrouping::Date, false);
-        // Lignes : en-tête, A, B, en-tête, C, en-tête, flux.
-        assert_eq!(rows.len(), 7);
+        let rows: Vec<usize> = (0..recents.len()).collect();
         let mut sel = HistorySelection::default();
-        // Sans sélection : Bas = première visible, puis
-        // en-tête sauté entre B et C.
         assert!(sel.move_by(&recents, &rows, 1));
-        assert_eq!(sel.display_row(&recents, &rows), Some(1));
+        assert_eq!(sel.display_row(&recents, &rows), Some(0));
         assert!(sel.move_by(&recents, &rows, 1));
-        assert_eq!(sel.display_row(&recents, &rows), Some(2));
-        assert!(sel.move_by(&recents, &rows, 1));
-        assert_eq!(sel.display_row(&recents, &rows), Some(4));
-        assert_eq!(sel.entry_index(&recents, &rows), Some(2));
-        // Page bornée sur le flux, pas de bouclage, pas de
-        // faux vrai à la borne ni sur delta nul.
-        assert!(sel.move_by(
-            &recents, &rows, PAGE_STEP_FALLBACK));
-        assert_eq!(sel.display_row(&recents, &rows), Some(6));
+        assert_eq!(sel.entry_index(&recents, &rows), Some(1));
+        assert!(sel.move_by(&recents, &rows, PAGE_STEP_FALLBACK));
+        assert_eq!(sel.display_row(&recents, &rows), Some(3));
         assert!(!sel.move_by(&recents, &rows, 1));
         assert!(!sel.move_by(&recents, &rows, 0));
-        // Début/Fin et PageHaut borné en haut.
         assert!(sel.select_edge(&recents, &rows, false));
-        assert_eq!(sel.display_row(&recents, &rows), Some(1));
+        assert_eq!(sel.display_row(&recents, &rows), Some(0));
         assert!(!sel.move_by(&recents, &rows, -1));
         assert!(sel.select_edge(&recents, &rows, true));
-        assert_eq!(sel.display_row(&recents, &rows), Some(6));
-        assert!(sel.move_by(
-            &recents, &rows, -PAGE_STEP_FALLBACK));
-        assert_eq!(sel.display_row(&recents, &rows), Some(1));
+        assert!(sel.move_by(&recents, &rows, -PAGE_STEP_FALLBACK));
+        assert_eq!(sel.display_row(&recents, &rows), Some(0));
         // Sans sélection : Haut = dernière visible.
         let mut sel = HistorySelection::default();
         assert!(sel.move_by(&recents, &rows, -1));
-        assert_eq!(sel.display_row(&recents, &rows), Some(6));
-        // Clic sur un en-tête ou hors liste : refus, la
-        // sélection ne bouge pas. Clic sur une entrée :
-        // sélectionnée.
-        assert!(!sel.select_display_row(&recents, &rows, 0));
+        assert_eq!(sel.display_row(&recents, &rows), Some(3));
+        // Hors liste : refus, sélection inchangée.
         assert!(!sel.select_display_row(&recents, &rows, 99));
-        assert_eq!(sel.display_row(&recents, &rows), Some(6));
-        assert!(sel.select_display_row(&recents, &rows, 2));
+        assert_eq!(sel.display_row(&recents, &rows), Some(3));
+        assert!(sel.select_display_row(&recents, &rows, 1));
         assert_eq!(sel.entry_index(&recents, &rows), Some(1));
     }
 
     #[test]
     fn pas_page_visible_reelle_borne_et_repli() {
-        // Page visible réelle : lignes entières qui
-        // tiennent dans la zone défilante, arrondi bas.
-        // Fenêtre historique séparée (entrée 38) : 600 px
-        // visibles = 15 entrées, pas l'ancien fixe 5.
-        assert_eq!(page_step(600.0, HISTORY_WINDOW_ENTRY_H), 15);
-        assert_eq!(page_step(570.0, HISTORY_WINDOW_ENTRY_H), 15);
-        assert_eq!(page_step(569.0, HISTORY_WINDOW_ENTRY_H), 14);
-        // Sidebar historique : pas de ligne 36, compact 29.
         assert_eq!(page_step(720.0, 36.0), 20);
         assert_eq!(page_step(720.0, 29.0), 24);
-        // Zone plus petite qu'une ligne : au moins 1,
-        // jamais un Page sans effet.
-        assert_eq!(page_step(20.0, HISTORY_WINDOW_ENTRY_H), 1);
+        assert_eq!(page_step(20.0, 38.0), 1);
         assert_eq!(page_step(1.0, 32.0), 1);
-        // Hauteur inconnue ou absurde : repli 5, jamais
-        // nul, négatif ou géant.
         for (viewport, row) in [
-            (0.0, 38.0),
-            (-100.0, 38.0),
-            (f32::NAN, 38.0),
-            (f32::INFINITY, 38.0),
-            (600.0, 0.0),
-            (600.0, -38.0),
-            (600.0, f32::NAN),
+            (0.0, 38.0), (-100.0, 38.0), (f32::NAN, 38.0),
+            (f32::INFINITY, 38.0), (600.0, 0.0),
+            (600.0, -38.0), (600.0, f32::NAN),
             (600.0, f32::INFINITY),
         ] {
             assert_eq!(
                 page_step(viewport, row), PAGE_STEP_FALLBACK,
                 "repli pour {viewport}/{row}");
         }
-        // Plafond raisonnable même fenêtre immense ou
-        // rapport absurde qui déborde.
         assert_eq!(page_step(100_000.0, 10.0), PAGE_STEP_MAX);
         assert_eq!(page_step(1.0e38, 1.0e-38), PAGE_STEP_MAX);
-        // Le pas calculé déplace vraiment la sélection
-        // d'une page d'entrées visibles, identité gardée,
-        // et PageHaut revient exactement au départ.
         let recents: Vec<Recent> = (0..30)
             .map(|i| recent(
                 &format!(r"D:\Films\F{i:02}.mkv"), "F", NOW))
             .collect();
-        let rows: Vec<HistoryRow> = (0..30)
-            .map(|index| HistoryRow::Entry { index })
-            .collect();
+        let rows: Vec<usize> = (0..30).collect();
         let mut sel = HistorySelection::default();
         assert!(sel.select_display_row(&recents, &rows, 0));
-        let step = page_step(380.0, HISTORY_WINDOW_ENTRY_H);
+        let step = page_step(360.0, 36.0);
         assert_eq!(step, 10);
         assert!(sel.move_by(&recents, &rows, step));
         assert_eq!(sel.entry_index(&recents, &rows), Some(10));
@@ -1811,68 +1269,24 @@ mod tests {
             recent(r"D:\Films\B.mkv", "B", NOW),
             recent(r"D:\Films\Café.mkv", "Café", NOW - DAY),
         ];
-        let rows = history_rows(
-            &recents, "", NOW, &[], HistoryGrouping::Date, false);
+        let rows: Vec<usize> = (0..3).collect();
         let mut sel = HistorySelection::default();
-        assert!(sel.select_display_row(&recents, &rows, 2));
-        // Recherche qui garde B visible (accents/casse
-        // pliés) : même film, nouvelle ligne.
-        let found = history_rows(
-            &recents, "b.mkv", NOW, &[],
-            HistoryGrouping::Date, false);
-        assert_eq!(sel.reconcile(&recents, &found), Some(1));
-        // Recherche qui exclut B : sélection retirée,
-        // jamais déplacée sur Café.
-        let other = history_rows(
-            &recents, "cafe", NOW, &[],
-            HistoryGrouping::Date, false);
-        assert_eq!(sel.reconcile(&recents, &other), None);
-        assert_eq!(sel.display_row(&recents, &rows), None);
-        // Repli du groupe de la sélection : retirée aussi,
-        // et Bas repart de la première encore visible.
-        assert!(sel.select_display_row(&recents, &rows, 2));
-        let collapsed = history_rows(
-            &recents, "", NOW, &["date:today".to_string()],
-            HistoryGrouping::Date, false);
-        assert_eq!(sel.reconcile(&recents, &collapsed), None);
-        assert!(sel.move_by(&recents, &collapsed, 1));
-        // Seule Café reste visible, sous son en-tête.
-        assert_eq!(sel.entry_index(&recents, &collapsed), Some(2));
-        // Tout replié : aucun mouvement, sélection retirée.
-        let all_collapsed = history_rows(
-            &recents, "", NOW,
-            &["date:today".to_string(),
-              "date:yesterday".to_string()],
-            HistoryGrouping::Date, false);
-        assert!(!sel.move_by(&recents, &all_collapsed, 1));
-        assert_eq!(sel.reconcile(&recents, &all_collapsed), None);
-        assert!(!sel.select_edge(&recents, &all_collapsed, true));
-        // Vide et recherche sans résultat : rien, aucun
-        // panic.
-        assert!(!sel.move_by(&[], &[], 1));
-        let none = history_rows(
-            &recents, "introuvable", NOW, &[],
-            HistoryGrouping::Date, false);
-        assert!(none.is_empty());
-        assert!(!sel.move_by(&recents, &none, -1));
-        // Regroupement par dossier qui garde l'entrée
-        // visible : identité suivie, casse/séparateurs
-        // Windows compris après réordonnancement.
         assert!(sel.select_display_row(&recents, &rows, 1));
+        // Réordonnancement, casse/séparateurs Windows :
+        // même film suivi.
         let reordered = vec![
             recent(r"d:/films/b.mkv", "B", NOW),
             recent(r"D:\Films\Café.mkv", "Café", NOW - DAY),
             recent(r"D:\Films\A.mkv", "A", NOW),
         ];
-        let by_folder = history_rows(
-            &reordered, "", NOW, &[],
-            HistoryGrouping::FolderSite, false);
-        let row = sel.reconcile(&reordered, &by_folder)
-            .expect("A encore visible par dossier");
-        assert_eq!(
-            sel.entry_index(&reordered, &by_folder), Some(2));
-        assert!(matches!(
-            by_folder[row], HistoryRow::Entry { index: 2 }));
+        assert_eq!(sel.reconcile(&reordered, &rows), Some(0));
+        // Disparue : sélection retirée, jamais déplacée.
+        let without_b = vec![recents[0].clone(), recents[2].clone()];
+        let rows2: Vec<usize> = (0..2).collect();
+        assert_eq!(sel.reconcile(&without_b, &rows2), None);
+        assert_eq!(sel.display_row(&recents, &rows), None);
+        assert!(!sel.move_by(&[], &[], 1));
+        assert!(!sel.select_edge(&[], &[], true));
     }
 
     #[test]
@@ -1882,197 +1296,50 @@ mod tests {
             recent(r"D:\Films\B.mkv", "B", NOW),
             recent(r"D:\Films\C.mkv", "C", NOW - DAY),
         ];
-        let rows = history_rows(
-            &recents, "", NOW, &[], HistoryGrouping::Date, false);
-        // Retrait de B sélectionnée (ligne 2) : C, la
-        // suivante visible, prend la sélection malgré
-        // l'en-tête Hier entre les deux.
-        let mut sel = HistorySelection::default();
-        assert!(sel.select_display_row(&recents, &rows, 2));
-        let after = vec![recents[0].clone(), recents[2].clone()];
-        let after_rows = history_rows(
-            &after, "", NOW, &[], HistoryGrouping::Date, false);
-        assert_eq!(sel.reconcile(&after, &after_rows), None);
-        let row = sel.reconcile_after_removal(
-            &after, &after_rows, 2, true)
-            .expect("voisin visible");
-        assert_eq!(after_rows[row], HistoryRow::Entry { index: 1 });
-        assert_eq!(after[1].title, "C");
-        // Retrait de la dernière visible sélectionnée :
-        // repli sur la précédente visible.
-        let mut sel = HistorySelection::default();
-        assert!(sel.select_edge(&recents, &rows, true));
-        let after = vec![recents[0].clone(), recents[1].clone()];
-        let after_rows = history_rows(
-            &after, "", NOW, &[], HistoryGrouping::Date, false);
-        let row = sel.reconcile_after_removal(
-            &after, &after_rows, 4, true)
-            .expect("précédente visible");
-        assert_eq!(after_rows[row], HistoryRow::Entry { index: 1 });
-        // Retrait d'une autre ligne : sélection intacte,
-        // et sans sélection aucune n'est inventée.
+        let rows: Vec<usize> = (0..3).collect();
         let mut sel = HistorySelection::default();
         assert!(sel.select_display_row(&recents, &rows, 1));
         let after = vec![recents[0].clone(), recents[2].clone()];
-        let after_rows = history_rows(
-            &after, "", NOW, &[], HistoryGrouping::Date, false);
+        let after_rows: Vec<usize> = (0..2).collect();
+        let row = sel.reconcile_after_removal(
+            &after, &after_rows, 1, true)
+            .expect("voisin visible");
+        assert_eq!(after_rows[row], 1);
+        assert_eq!(after[1].title, "C");
+        // Dernière sélectionnée retirée : précédente.
+        let mut sel = HistorySelection::default();
+        assert!(sel.select_edge(&recents, &rows, true));
+        let after = vec![recents[0].clone(), recents[1].clone()];
+        let row = sel.reconcile_after_removal(
+            &after, &after_rows, 2, true)
+            .expect("précédente visible");
+        assert_eq!(after_rows[row], 1);
+        // Autre ligne retirée : sélection intacte ;
+        // sans sélection, aucune inventée.
+        let mut sel = HistorySelection::default();
+        assert!(sel.select_display_row(&recents, &rows, 0));
+        let after = vec![recents[0].clone(), recents[2].clone()];
         assert_eq!(
             sel.reconcile_after_removal(
-                &after, &after_rows, 2, false),
-            Some(1));
+                &after, &after_rows, 1, false),
+            Some(0));
         let mut sel = HistorySelection::default();
         assert_eq!(
             sel.reconcile_after_removal(
-                &after, &after_rows, 2, false),
+                &after, &after_rows, 1, false),
             None);
-        // Retrait de la seule entrée : plus de sélection.
+        // Seule entrée retirée : plus de sélection.
         let single = vec![recents[0].clone()];
-        let single_rows = history_rows(
-            &single, "", NOW, &[], HistoryGrouping::Date, false);
-        assert!(sel.select_display_row(&single, &single_rows, 1));
+        assert!(sel.select_display_row(&single, &[0], 0));
         assert_eq!(
-            sel.reconcile_after_removal(&[], &[], 1, true),
+            sel.reconcile_after_removal(&[], &[], 0, true),
             None);
-        // Carte périmée (indice hors liste) : ignorée,
-        // le déplacement atteint les entrées valides.
-        let stale = vec![
-            HistoryRow::Entry { index: 99 },
-            HistoryRow::Entry { index: 0 },
-        ];
+        // Carte périmée ignorée.
+        let stale = vec![99usize, 0];
         assert!(sel.move_by(&recents, &stale, 1));
         assert_eq!(sel.display_row(&recents, &stale), Some(1));
     }
 
-    #[test]
-    fn historique_groupes_par_date_et_sans_date() {
-        let recents = vec![
-            recent(r"D:\Films\A.mkv", "A", NOW),
-            recent(r"D:\Films\B.mkv", "B", NOW - DAY),
-            recent(r"D:\Films\C.mkv", "C", NOW - 7 * DAY),
-            recent(r"D:\Films\D.mkv", "D", NOW - 8 * DAY),
-            recent(r"D:\Films\E.mkv", "E", 0),
-            recent(r"D:\Films\F.mkv", "F", NOW + DAY),
-        ];
-        let rows = history_rows(&recents, "", NOW, &[], HistoryGrouping::Date, false);
-        assert_eq!(
-            rows,
-            vec![
-                header("date:today", "Aujourd'hui", 1, false),
-                HistoryRow::Entry { index: 0 },
-                header("date:yesterday", "Hier", 1, false),
-                HistoryRow::Entry { index: 1 },
-                header("date:last7", "7 derniers jours", 1, false),
-                HistoryRow::Entry { index: 2 },
-                header("date:earlier", "Plus tôt", 1, false),
-                HistoryRow::Entry { index: 3 },
-                header("date:undated", "Sans date", 2, false),
-                HistoryRow::Entry { index: 4 },
-                HistoryRow::Entry { index: 5 },
-            ]
-        );
-        assert_eq!(HistoryGroup::Today.label(false), "Aujourd'hui");
-        assert_eq!(HistoryGroup::Last7Days.label(true), "Last 7 days");
-    }
-
-    #[test]
-    fn historique_recherche_accents_casse_chemin_et_mots() {
-        let recents = vec![
-            recent(r"D:\Films\Été à Paris.mkv", "Été à Paris", NOW),
-            recent(r"D:\Séries\Hiver.mkv", "Hiver", NOW - DAY),
-        ];
-        // Accents et casse ignorés, titre ou chemin.
-        let rows = history_rows(&recents, "ETE paris", NOW, &[], HistoryGrouping::Date, false);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[1], HistoryRow::Entry { index: 0 });
-        let rows = history_rows(&recents, "series hiver", NOW, &[], HistoryGrouping::Date, false);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[1], HistoryRow::Entry { index: 1 });
-        // Tous les mots exigés ; aucun résultat = aucune ligne.
-        assert!(history_rows(&recents, "été hiver", NOW, &[], HistoryGrouping::Date, false).is_empty());
-        assert!(history_rows(&recents, "introuvable", NOW, &[], HistoryGrouping::Date, false).is_empty());
-        // Espaces seuls = pas de recherche.
-        assert_eq!(history_rows(&recents, "   ", NOW, &[], HistoryGrouping::Date, false).len(), 4);
-    }
-
-    #[test]
-    fn historique_groupe_replie_et_recherche_deplie() {
-        let recents = vec![
-            recent(r"D:\A.mkv", "A", NOW),
-            recent(r"D:\B.mkv", "B", NOW - DAY),
-        ];
-        let rows = history_rows(
-            &recents, "", NOW, &["date:yesterday".to_string()], HistoryGrouping::Date, false);
-        assert_eq!(
-            rows,
-            vec![
-                header("date:today", "Aujourd'hui", 1, false),
-                HistoryRow::Entry { index: 0 },
-                header("date:yesterday", "Hier", 1, true),
-            ]
-        );
-        // Recherche : le repli ne cache jamais un résultat.
-        let rows = history_rows(
-            &recents, "b", NOW, &["date:yesterday".to_string()], HistoryGrouping::Date, false);
-        assert_eq!(
-            rows,
-            vec![
-                header("date:yesterday", "Hier", 1, false),
-                HistoryRow::Entry { index: 1 },
-            ]
-        );
-    }
-    #[test]
-    fn historique_groupes_par_dossier_et_site() {
-        let recents = vec![
-            recent(r"D:\Films\A.mkv", "A", NOW),
-            recent("https://user:secret@videos.example:8443/x/B.mp4", "B", NOW),
-            recent("d:/films/C.mkv", "C", NOW - DAY),
-            recent(r"\\NAS\Partage\Séries\D.mkv", "D", NOW),
-            recent(r"E:\Séries\E.mkv", "E", NOW),
-            recent("F.mkv", "F", NOW),
-            recent(r"C:\G.mkv", "G", NOW),
-        ];
-        let rows = history_rows(&recents, "", NOW, &[],
-            HistoryGrouping::FolderSite, false);
-        // Ordre de première apparition ; casse/séparateurs
-        // Windows fusionnés ; site = hôte seul, aucun
-        // identifiant ; Séries NAS et E: distincts.
-        assert_eq!(rows[0], header("folder:d:/films", r"D:\Films", 2, false));
-        assert_eq!(rows[1], HistoryRow::Entry { index: 0 });
-        assert_eq!(rows[2], HistoryRow::Entry { index: 2 });
-        assert_eq!(rows[3], header("folder:https://videos.example:8443", "https://videos.example:8443", 1, false));
-        assert!(matches!(&rows[5], HistoryRow::Header { label, count: 1, .. }
-            if label == r"\\NAS\Partage\Séries"));
-        assert!(matches!(&rows[7], HistoryRow::Header { label, .. }
-            if label == r"E:\Séries"));
-        assert!(matches!(&rows[9], HistoryRow::Header { label, .. }
-            if label == "Sans dossier"));
-        assert!(matches!(&rows[11], HistoryRow::Header { label, .. }
-            if label == r"C:\"));
-        // Repli dossier : clé propre, recherche déplie,
-        // repli date sans effet sur ce mode.
-        let rows = history_rows(&recents, "", NOW,
-            &["folder:d:/films".to_string(), "date:today".to_string()],
-            HistoryGrouping::FolderSite, false);
-        assert_eq!(rows[0], header("folder:d:/films", r"D:\Films", 2, true));
-        assert_eq!(rows[1], header("folder:https://videos.example:8443", "https://videos.example:8443", 1, false));
-        let rows = history_rows(&recents, "films c.mkv", NOW,
-            &["folder:d:/films".to_string()],
-            HistoryGrouping::FolderSite, false);
-        assert_eq!(rows[0], header("folder:d:/films", "d:/films", 1, false));
-        assert_eq!(folder_site_label("https://example.com", true), "https://example.com");
-        assert_ne!(folder_site_label("http://example.com/a", true),
-            folder_site_label("https://example.com/a", true));
-        assert_eq!(folder_site_label("", true), "No folder");
-        // Accents distincts = dossiers distincts.
-        let recents = vec![
-            recent(r"D:\Café\A.mkv", "A", NOW),
-            recent(r"D:\Cafe\B.mkv", "B", NOW),
-        ];
-        let rows = history_rows(&recents, "", NOW, &[],
-            HistoryGrouping::FolderSite, false);
-        assert_eq!(rows.len(), 4);
-    }
     #[test]
     fn recherches_recentes_plafond_dedup_et_persistance() {
         let mut searches = RecentSearches::default();
@@ -2098,16 +1365,12 @@ mod tests {
         // Aller-retour fichier échappé (tabulation, retour).
         let dir = std::env::temp_dir()
             .join("pandia-neuf-test-history-searches");
-        let path = dir.join("history-searches.txt");
+        let path = dir.join("playlist-searches.txt");
         let mut searches = RecentSearches::default();
         searches.add("a\tb\nc");
         searches.add("Film");
         searches.save_to(&path).unwrap();
         assert_eq!(RecentSearches::load_from(&path), searches);
-        assert_ne!(
-            RecentSearches::file(),
-            RecentSearches::playlist_file()
-        );
         assert!(RecentSearches::playlist_file()
             .ends_with("playlist-searches.txt"));
         assert_eq!(
@@ -2124,250 +1387,4 @@ mod tests {
         assert_eq!(parsed.clone().clear(), 2);
     }
 
-    #[test]
-    fn colonnes_fenetre_et_ligne_affichee() {
-        let mut r = recent(r"D:\\Films\\A.mkv", "", NOW - DAY);
-        r.position_s = 42.0;
-        r.duration_s = 100.0;
-        assert_eq!(r.media_title(), r"D:\\Films\\A.mkv");
-        assert_eq!(r.progress_label(), "42 %");
-        assert_eq!(r.played_column(NOW, false), "hier");
-        assert_eq!(r.played_column(NOW, true), "yesterday");
-        r.played_at = 0;
-        assert_eq!(r.played_column(NOW, false), "\u{2014}");
-        assert_eq!(played_label_with_offsets(NOW - 30 * DAY, NOW, true, 0, 0)
-            .as_deref(), Some("2026-11-18"));
-        // Entrée réelle → ligne affichée, en-têtes compris ;
-        // entrée filtrée/repliée absente = None.
-        let recents = vec![
-            recent(r"D:\\A.mkv", "A", NOW),
-            recent(r"D:\\B.mkv", "B", NOW - DAY),
-        ];
-        let rows = history_rows(&recents, "", NOW, &[],
-            HistoryGrouping::Date, false);
-        assert_eq!(display_row(&rows, 0), Some(1));
-        assert_eq!(display_row(&rows, 1), Some(3));
-        let rows = history_rows(&recents, "a", NOW, &[],
-            HistoryGrouping::Date, false);
-        assert_eq!(display_row(&rows, 1), None);
-        // Taille fenêtre gardée, bornée, aberrante assainie.
-        assert_eq!(HistoryWindowGeometry::default(),
-            HistoryWindowGeometry { w: 800.0, h: 600.0, x: None, y: None });
-        assert_eq!(HistoryWindowGeometry::clamped(100.0, 99999.0, None, None),
-            HistoryWindowGeometry { w: 400.0, h: 2160.0, x: None, y: None });
-        assert_eq!(HistoryWindowGeometry::clamped(f32::NAN, f32::INFINITY, Some(f32::NAN), Some(10.0)),
-            HistoryWindowGeometry::default());
-        // Schéma 1 relu sans perte, position absente.
-        assert_eq!(
-            HistoryWindowGeometry::parse("schema=1\n1024\t768\n"),
-            HistoryWindowGeometry { w: 1024.0, h: 768.0, x: None, y: None });
-        assert_eq!(HistoryWindowGeometry::parse("nimporte"),
-            HistoryWindowGeometry::default());
-        // Schéma 2 : position gardée, aller-retour exact,
-        // coordonnées négatives (écran à gauche) comprises.
-        let kept = HistoryWindowGeometry::clamped(
-            1024.0, 768.0, Some(-1500.0), Some(120.0));
-        assert_eq!(HistoryWindowGeometry::parse(&kept.serialize()), kept);
-        assert!(kept.serialize().starts_with("schema=2\n"));
-        // Position illisible ou hors bureau virtuel : taille
-        // gardée, position oubliée, jamais tout rejeté.
-        assert_eq!(
-            HistoryWindowGeometry::parse("schema=2\n1024\t768\nimporte\t10\n"),
-            HistoryWindowGeometry { w: 1024.0, h: 768.0, x: None, y: None });
-        assert_eq!(
-            HistoryWindowGeometry::clamped(800.0, 600.0, Some(99999.0), Some(0.0)).x,
-            None);
-        // Réouverture bornée : dans la zone = inchangée,
-        // écran débranché (zone du plus proche) = ramenée
-        // entièrement visible, plus grande que la zone =
-        // coin de la zone, sans position = None.
-        let on_second = HistoryWindowGeometry::clamped(
-            800.0, 600.0, Some(2100.0), Some(100.0));
-        assert_eq!(on_second.restore_position(1920.0, 0.0, 1920.0, 1040.0),
-            Some((2100.0, 100.0)));
-        assert_eq!(on_second.restore_position(0.0, 0.0, 1920.0, 1040.0),
-            Some((1120.0, 100.0)));
-        assert_eq!(on_second.restore_position(0.0, 0.0, 640.0, 480.0),
-            Some((0.0, 0.0)));
-        assert_eq!(HistoryWindowGeometry::default()
-            .restore_position(0.0, 0.0, 1920.0, 1040.0), None);
-        assert_eq!(on_second.restore_position(0.0, 0.0, f32::NAN, 1040.0), None);
-        // Géométrie cahier §4.
-        assert_eq!(
-            (HISTORY_WINDOW_W, HISTORY_WINDOW_H,
-             HISTORY_WINDOW_MIN_W, HISTORY_WINDOW_MIN_H),
-            (800.0, 600.0, 400.0, 200.0)
-        );
-    }
-
-    #[test]
-    fn ui_fenetre_historique_gate() {
-        // Garde source : fenêtre séparée 800×600 min
-        // 400×200, colonnes Média/Progression/Lu le,
-        // recherches récentes, panda détouré + bleu
-        // Pandia, fermeture qui masque sans quitter.
-        let ui = include_str!("../ui/app.slint")
-            .replace("\r\n", "\n");
-        let main = include_str!("main.rs").replace("\r\n", "\n");
-        for requis in [
-            "export component HistoryWindow inherits Window {",
-            "preferred-width: 800px;",
-            "preferred-height: 600px;",
-            "min-width: 400px;",
-            "min-height: 200px;",
-            "\"Média\"",
-            "\"Progression\"",
-            "\"Lu le\"",
-            "callback recent-search(string);",
-            "callback record-search(string);",
-            "history-recent-searches",
-            "callback history-record-search(string);",
-            "callback history-clear-recent-searches();",
-            "panda_transparent.png",
-            // Corbeille du fichier façon IINA §4, grisée
-            // si impossible.
-            "Déplacer dans la corbeille…",
-            "context-trash-enabled",
-        ] {
-            assert!(ui.contains(requis),
-                    "fenêtre historique absente : {requis}");
-        }
-        for requis in [
-            "HistoryWindow::new()",
-            "open_history_window",
-            "CloseRequestResponse::HideWindow",
-            "RecentSearches::load_from",
-            "on_history_record_search",
-            "on_history_clear_recent_searches",
-            "set_history_recent_searches",
-            "set_search_results(",
-            "set_search_results_accessible(",
-            "display_row(",
-            "arm_delete_confirmation(",
-            "history_trash_enabled(",
-            "RowAction::Trash",
-            // Position gardée bornée multi-écran, dates
-            // locales : branchements réels, pas seulement
-            // le modèle pur.
-            "save_history_window_geometry(",
-            "restore_history_window_position(",
-            "work_rect_near(",
-        ] {
-            assert!(main.contains(requis),
-                    "branchement fenêtre historique absent : {requis}");
-        }
-    }
-
-    #[test]
-    fn fenetre_historique_ordonnee_selection() {
-        // Défilement minimal de la sélection clavier :
-        // en-tête 32, entrée 38, somme au-dessus de la
-        // ligne, hors liste borné sans panique.
-        let rows = vec![
-            header("date:0", "Aujourd'hui", 2, false),
-            HistoryRow::Entry { index: 0 },
-            HistoryRow::Entry { index: 1 },
-            header("date:1", "Hier", 1, false),
-            HistoryRow::Entry { index: 2 },
-        ];
-        assert_eq!(history_window_row_top(&rows, 0), 0.0);
-        assert_eq!(history_window_row_top(&rows, 1), 32.0);
-        assert_eq!(history_window_row_top(&rows, 3), 108.0);
-        assert_eq!(history_window_row_top(&rows, 4), 140.0);
-        assert_eq!(history_window_row_top(&rows, 99), 178.0);
-        assert_eq!(history_window_row_top(&[], 3), 0.0);
-    }
-
-    #[test]
-    fn ui_fenetre_historique_clavier_complet() {
-        // Garde source : la fenêtre séparée a le même
-        // clavier que la sidebar (flèches/Page/Début/Fin,
-        // Maj+F10/touche Menu, menu contextuel navigable),
-        // modèle de sélection unique partagé, défilement
-        // minimal, recherche qui rend la main à la liste
-        // sur Bas/Haut/Page, aucun geste derrière la
-        // confirmation corbeille ni le menu ouvert.
-        let ui = include_str!("../ui/app.slint")
-            .replace("\r\n", "\n");
-        let main = include_str!("main.rs").replace("\r\n", "\n");
-        for requis in [
-            "callback move-selection(int);",
-            "callback select-edge(bool);",
-            "callback context-menu-selected(length);",
-            "in-out property <length> selected-top: 0px;",
-            "in-out property <int> context-selected: 0;",
-            "root.move-selection(1);",
-            "root.move-selection(-1);",
-            "root.select-edge(false);",
-            "root.select-edge(true);",
-            "root.context-menu-selected(root.context-anchor-y());",
-            "history-flickable.content-y",
-            "height: item.header ? 32px : 38px;",
-            "fs.focus();",
-        ] {
-            assert!(ui.contains(requis),
-                    "clavier fenêtre historique absent : {requis}");
-        }
-        for requis in [
-            "history_window.on_move_selection",
-            "history_window.on_select_edge",
-            "history_window.on_context_menu_selected",
-            "history_window_row_top(",
-            "window.set_selected_top(",
-            "HistorySelection",
-        ] {
-            assert!(main.contains(requis),
-                    "branchement clavier fenêtre absent : {requis}");
-        }
-        // Plus aucun modèle séparé pour la fenêtre : le
-        // chemin sélectionné vit dans HistorySelection.
-        assert!(!main.contains("HistorySidebarSelection"));
-        // Page = page visible réelle, plus jamais le pas
-        // fixe 5 : hauteurs des zones défilantes publiées
-        // par Slint (fenêtre et sidebar historique), pas
-        // calculé par le modèle pur unique page_step avec
-        // la hauteur de ligne de chaque liste, sens seul
-        // côté fenêtre séparée (aucun nombre recopié
-        // dans l'UI).
-        for requis in [
-            "callback move-selection-page(bool);",
-            "root.move-selection-page(true);",
-            "root.move-selection-page(false);",
-            "out property <length> list-viewport-h:\n        history-flickable.height;",
-            "out property <length> panel-viewport-h:\n        settings-sidebar.viewport-h;",
-        ] {
-            assert!(ui.contains(requis),
-                    "page visible réelle absente : {requis}");
-        }
-        for requis in [
-            "history_window.on_move_selection_page",
-            "w.get_list_viewport_h(),",
-            "pandia_neuf::history::HISTORY_WINDOW_ENTRY_H",
-            "app.get_panel_viewport_h()",
-            "pandia_neuf::layout::panel_density(app.get_compact_interface())",
-        ] {
-            assert!(main.contains(requis),
-                    "branchement page visible absent : {requis}");
-        }
-        // État vide Reprendre supprimé (24 déc. 2026,
-        // absent de Nami) : ni cartes récents, ni images
-        // d'état vide, ni sélection état vide, dans l'UI
-        // comme dans main.rs. L'historique et la reprise
-        // de position, eux, restent.
-        for absent in [
-            concat!("Home", "Recent"),
-            concat!("recent-", "rows"),
-            concat!("resume-", "label"),
-            concat!("home-", "large"),
-            concat!("home_", "thumbnails"),
-        ] {
-            assert!(!ui.contains(absent),
-                "accueil revenu dans l'UI : {absent}");
-            assert!(!main.contains(absent),
-                "accueil revenu dans main.rs : {absent}");
-        }
-        assert!(!ui.contains("move-selection(5)"));
-        assert!(!ui.contains("move-selection(-5)"));
-        assert!(!main.contains("HISTORY_PAGE_STEP"));
-    }
 }

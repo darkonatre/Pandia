@@ -104,63 +104,25 @@ mod tests {
     #[test]
     fn osd_live_unique_et_erreurs_modales_live() {
         let ui = ui();
-        // Une seule copie OSD annoncée (les copies état
-        // vide / modale sont en none), plus la notice de la fenêtre
-        // Réglages séparée et les pieds compteurs des
-        // fenêtres Journal et Inspecteur séparées, plus le
-        // bandeau mise à jour (une seule de ses deux
-        // instances sans média/lecture est visible à la fois),
-        // progression de téléchargement réseau et les
-        // trois compteurs de recherche (playlist,
-        // sidebar Historique, fenêtre Historique : une
-        // seule surface de recherche visible à la fois
-        // dans la fenêtre principale) :
-        // sept régions live dans la source : les
-        // compteurs de recherche sidebar sont retirés
-        // (règle n°1 stricte), seul celui de la fenêtre
-        // Historique séparée partage DebouncedLiveCount.
-        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 7,
+        // Une seule copie OSD annoncée, notice Réglages,
+        // pieds Journal/Inspecteur, bandeau mise à jour
+        // et progression : six régions live, aucun
+        // compteur de recherche historique (Nami).
+        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 6,
                    "régions live dupliquées ou perdues");
         assert!(ui.contains("accessible-label: root.notice;"),
                 "OSD live doit lire la notice courante, pas le texte de fondu");
     }
 
     #[test]
-    fn recherche_compteur_live_et_pastilles_clavier() {
+    fn pastilles_recherches_playlist_clavier() {
         let ui = ui();
-        // Compteurs de recherche annoncés en direct sur
-        // les trois surfaces, sans voler le focus.
-        for needle in [
-            "history-window-search-count := DebouncedLiveCount {",
-        ] {
-            let at = ui.find(needle).expect(needle);
-            assert!(ui[at..at + 300].contains("pending-label:"),
-                    "compteur sans libellé en attente : {needle}");
-        }
-        // Débounce : annonce seulement après 600 ms de
-        // stabilité, effacement immédiat sans compte
-        // périmé annoncé.
-        for needle in [
-            "component DebouncedLiveCount inherits Text {",
-            "interval: 600ms;",
-            "debounce-timer.restart();",
-            "root.announced-label = root.pending-label;",
-            "root.announced-label = \"\";",
-        ] {
-            assert!(ui.contains(needle),
-                    "débouce compteur absent : {needle}");
-        }
-        // Pastilles de recherches récentes et boutons
-        // effacer focalisables au clavier (Tab, Entrée /
-        // Espace), focus visible en fond accent ou bord,
-        // gardes identiques au clic sur chaque surface.
-        for needle in [
-            "chip-focus := FocusScope {",
-            "chip-focus.has-focus",
-        ] {
-            assert!(ui.contains(needle),
-                    "pastille clavier absente : {needle}");
-        }
+        // Sidebar façon Nami : ni recherche historique ni
+        // compteur live historique ; le composant de
+        // debounce de l'ancienne fenêtre est purgé.
+        assert!(!ui.contains(concat!("Debounced", "LiveCount")));
+        assert!(!ui.contains(concat!("History", "Window")));
+        assert!(!ui.contains("history-query"));
     }
 
     #[test]

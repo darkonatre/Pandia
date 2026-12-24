@@ -2129,29 +2129,6 @@ mod tests {
             assert!(!menu.contains(interdit),
                 "ancien rayon menu revenu : {interdit}");
         }
-        let history = section(&ui,
-            "export component HistoryWindow",
-            "export component SettingsWindow");
-        for requis in [
-            "height: 182px;",
-            "root.height - 190px",
-            "border-radius: 8px;",
-            "clip: true;",
-            "padding-left: 4px; padding-right: 4px;",
-            "padding-top: 2px; padding-bottom: 2px;",
-            "height: 34px;\n                        border-radius: 4px;",
-            // Anneau focus modale suppression déjà
-            // concentrique : bouton 8 + décalage 3 = 11.
-            "border-radius: 11px; border-width: 2px;",
-        ] {
-            assert!(history.contains(requis),
-                "garde historique absente : {requis}");
-        }
-        for interdit in ["height: 196px;",
-            "root.height - 204px"] {
-            assert!(!history.contains(interdit),
-                "ancienne géométrie historique : {interdit}");
-        }
         let settings = section(&ui,
             "export component SettingsWindow",
             "export component LogWindow");
@@ -3762,7 +3739,7 @@ mod tests {
         // Petits glyphes d'action : un seul composant
         // dessiné maison arrondi remplace les symboles
         // texte fermer/effacer/retirer, pas à pas,
-        // monter/descendre, dépliage historique,
+        // monter/descendre, corbeille historique,
         // chevron Réglages, aux mêmes
         // emplacements et avec les mêmes couleurs
         // d'état ; aucun asset copié, aucune zone
@@ -3773,15 +3750,13 @@ mod tests {
             "root.kind == 13",
             "root.kind == 16",
             "if root.playlist-mode && i == root.panel-current-index: DrawnGlyph {",
-            "glyph-kind: root.width >= 620px ? -1 : 14;",
-            "glyph-kind: root.width >= 620px ? -1 : 15;",
-            "kind: item.collapsed ? 5 : 16;",
+            "kind: 19;",
             "kind: item.favorite ? 18 : 17;",
         ] {
             assert!(ui.contains(requis),
                 "garde glyphes dessinés absente : {requis}");
         }
-        assert!(ui.matches("DrawnGlyph {").count() >= 17,
+        assert!(ui.matches("DrawnGlyph {").count() >= 15,
             "branchements glyphes dessinés incomplets");
         for symbole in [
             "text: \"✕\"", "text: \"↑\"", "text: \"↓\"",
@@ -3796,14 +3771,14 @@ mod tests {
             "marqueur texte du film en cours revenu");
         // Un futur kind inconnu ne doit pas retomber
         // silencieusement sur le X : tout littéral de
-        // branchement reste dans l'inventaire 0..=16
+        // branchement reste dans l'inventaire 0..=19
         // dessiné par le composant.
         for (pos, _) in ui.match_indices("kind: ") {
             let reste = &ui[pos + "kind: ".len()..];
             let chiffres: String = reste.chars()
                 .take_while(|c| c.is_ascii_digit()).collect();
             if let Ok(kind) = chiffres.parse::<i32>() {
-                assert!((0..=16).contains(&kind),
+                assert!((0..=19).contains(&kind),
                     "kind de glyphe inconnu : {kind}");
             }
         }
@@ -3812,11 +3787,11 @@ mod tests {
         // en police Windows à son œil) : nom exact
         // unique « Segoe UI Variable », jamais une
         // liste à virgules que Slint ne lit pas comme
-        // une pile de replis. Cinq fenêtres, et plus
+        // une pile de replis. Quatre fenêtres, et plus
         // aucune famille explicite concurrente.
         assert_eq!(
             ui.matches("default-font-family: \"Segoe UI Variable\";").count(),
-            5, "police Segoe UI Variable sur les cinq fenêtres");
+            4, "police Segoe UI Variable sur les quatre fenêtres");
         assert!(!ui.contains("Segoe UI Variable Text,"),
             "liste de polices à virgules revenue");
         // Titre centré façon IINA, sans panda dans la

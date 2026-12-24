@@ -616,15 +616,14 @@ mod tests {
         // Régression vécue chez Redouane 18 déc. : ../assets/panda.png
         // existait en local Muse, jamais poussé, compilation cassée
         // chez lui. Le panda détouré vit dans ui/assets de ce crate.
-        // Huit usages : état vide sans média,
-        // audio/musique, inspecteur,
-        // fenêtre historique, fenêtre
+        // Sept usages : état vide sans média,
+        // audio/musique, inspecteur, fenêtre
         // Réglages, fenêtre Journal, bandeau mise à jour,
         // progression de téléchargement réseau — même
         // image. Plus dans la barre haute : titre centré
         // façon IINA sans panda (test écran 23 déc. 2026).
         assert!(!UI.contains("../assets/panda.png"));
-        assert_eq!(UI.matches("@image-url(\"assets/panda_transparent.png\")").count(), 8);
+        assert_eq!(UI.matches("@image-url(\"assets/panda_transparent.png\")").count(), 7);
         // Autonomie : un clone frais compile sans avoir
         // construit l'ancien lecteur rust/ (build.rs
         // matérialise le PNG depuis ce texte versionné).
@@ -737,7 +736,7 @@ mod tests {
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 21, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + titre musique + fenêtres historique, Réglages (contrôles, survol), Journal et Inspecteur
+        assert_eq!(named.len(), 19, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + titre musique + fenêtres Réglages (contrôles, survol), Journal et Inspecteur
         // Réglages Nami : aucune animation de page.
         let ui = UI.replace("\r\n", "\n");
         for interdit in [

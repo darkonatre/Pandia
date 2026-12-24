@@ -401,7 +401,7 @@ mod tests {
 
     #[test]
     fn bouton_branche_sans_overlay_invisible() {
-        // Garde source : bouton en pied de la fenêtre
+        // Garde source : bouton en fin de liste de la fenêtre
         // Réglages > Général seulement, clic gaté
         // pareil (jamais d'overlay invisible qui avale les
         // clics, leçon delogo), callback branché côté Rust
@@ -410,7 +410,7 @@ mod tests {
         let ui = include_str!("../ui/app.slint");
         assert!(ui.contains("callback open-default-apps();"));
         assert!(ui.contains(
-            "if root.default-apps-visible: VerticalLayout"
+            "if root.default-apps-visible: FocusScope"
         ));
         assert!(ui.contains(
             "enabled: root.default-apps-visible;"

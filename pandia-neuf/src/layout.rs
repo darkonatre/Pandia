@@ -45,40 +45,55 @@ pub const SIDEBAR_TOGGLE_THUMB: f32 = 12.0;
 pub const SIDEBAR_SLIDER_THUMB: f32 = 20.0;
 pub const SIDEBAR_OPEN_MS: f32 = 220.0;
 pub const SIDEBAR_CLOSE_MS: f32 = 200.0;
-/// Menus et Réglages remodelés : valeurs relevées
-/// seules, rendu redessiné maison dans app.slint,
-/// aucun code ni asset copié. Panneau menu 8, ligne
-/// 4, inset x4 y2 concentrique (8 - 4 = 4), hauteur
-/// de ligne gardée 28/24. Réglages : groupe et
-/// modale 8, contrôles (recherche, Parcourir, bouton
-/// par défaut, champ et boutons de modale) 4.
-/// Exceptions fonctionnelles gardées précisément :
-/// pilules catégorie/interrupteur/effacer, tuile
-/// icône 7, scrollbar 2. Pas de clip sur les groupes
-/// Réglages : leur fond déborde de -4 vers la ligne
-/// précédente pour le groupe continu, un clip
-/// casserait cette continuité ; les panneaux menus,
-/// sans ombre, portent clip: true.
+/// Menus remodelés : valeurs relevées seules, rendu
+/// redessiné maison dans app.slint, aucun code ni
+/// asset copié. Panneau menu 8, ligne 4, inset x4 y2
+/// concentrique (8 - 4 = 4), hauteur de ligne gardée
+/// 28/24. Les panneaux menus, sans ombre, portent
+/// clip: true.
 pub const MENU_PANEL_RADIUS: f32 = 8.0;
 pub const MENU_ROW_RADIUS: f32 = 4.0;
 pub const MENU_INSET_X: f32 = 4.0;
 pub const MENU_INSET_Y: f32 = 2.0;
-pub const SETTINGS_GROUP_RADIUS: f32 = 8.0;
+/// Réglages complets remodelés Nami (24 déc., valeurs
+/// relevées seules, aucun code/asset GPL) : fenêtre
+/// 900×640, navigation 210, item 36 texte 14 icône 16
+/// pilule accent 3×16, contenu padding 28/8/24,
+/// colonne max 720, liste continue sans cartes ni
+/// séparateurs, espacement 10, titre/sections 12
+/// semibold secondaire, contrôles 32 rayon 4,
+/// interrupteur libellé au-dessus rail 40×20 pouce
+/// 12, pied bordure 1 bouton min 96, aucune
+/// recherche/description/animation de page. Écart :
+/// pas d'Enregistrer explicite, application immédiate
+/// gardée. Modale texte 8, scrollbar 2 gardés.
 pub const SETTINGS_CONTROL_RADIUS: f32 = 4.0;
 pub const SETTINGS_MODAL_RADIUS: f32 = 8.0;
-pub const SETTINGS_TILE_RADIUS: f32 = 7.0;
 pub const SETTINGS_SCROLLBAR_RADIUS: f32 = 2.0;
-pub const SETTINGS_SWITCH_RADIUS: f32 = 12.0;
-pub const SETTINGS_SWITCH_THUMB_RADIUS: f32 = 10.0;
-pub const SETTINGS_CLEAR_RADIUS: f32 = 13.0;
+pub const SETTINGS_NAV_W: f32 = 210.0;
+pub const SETTINGS_NAV_ITEM_H: f32 = 36.0;
+pub const SETTINGS_NAV_ICON: f32 = 16.0;
+pub const SETTINGS_NAV_PILL_W: f32 = 3.0;
+pub const SETTINGS_NAV_PILL_H: f32 = 16.0;
+pub const SETTINGS_CONTENT_PAD_X: f32 = 28.0;
+pub const SETTINGS_CONTENT_PAD_TOP: f32 = 8.0;
+pub const SETTINGS_CONTENT_PAD_BOTTOM: f32 = 24.0;
+pub const SETTINGS_COLUMN_MAX_W: f32 = 720.0;
+pub const SETTINGS_LIST_SPACING: f32 = 10.0;
+pub const SETTINGS_SECTION_FONT: f32 = 12.0;
+pub const SETTINGS_CONTROL_H: f32 = 32.0;
+pub const SETTINGS_TOGGLE_W: f32 = 40.0;
+pub const SETTINGS_TOGGLE_H: f32 = 20.0;
+pub const SETTINGS_TOGGLE_THUMB: f32 = 12.0;
+pub const SETTINGS_FOOTER_BTN_MIN_W: f32 = 96.0;
 pub const SIDEBAR_MIN: f32 = 300.0;
 pub const SIDEBAR_MAX: f32 = 500.0;
 pub const WELCOME_W: f32 = 560.0;
 pub const WELCOME_H: f32 = 440.0;
 pub const HISTORY_W: f32 = 800.0;
 pub const HISTORY_H: f32 = 600.0;
-pub const SETTINGS_W: f32 = 600.0;
-pub const SETTINGS_H: f32 = 480.0;
+pub const SETTINGS_W: f32 = 900.0;
+pub const SETTINGS_H: f32 = 640.0;
 pub const MINI_W: f32 = 300.0;
 
 /// Piste de progression d'un récent de l'accueil : bornée
@@ -2003,16 +2018,26 @@ mod tests {
         assert_eq!(MENU_PANEL_RADIUS - MENU_INSET_X,
             MENU_ROW_RADIUS);
         assert_eq!(
-            (SETTINGS_GROUP_RADIUS, SETTINGS_CONTROL_RADIUS,
-             SETTINGS_MODAL_RADIUS),
-            (8.0, 4.0, 8.0));
-        // Exceptions fonctionnelles gardées, listées.
+            (SETTINGS_CONTROL_RADIUS, SETTINGS_MODAL_RADIUS,
+             SETTINGS_SCROLLBAR_RADIUS),
+            (4.0, 8.0, 2.0));
+        // Mesures Nami des Réglages complets.
         assert_eq!(
-            (SETTINGS_TILE_RADIUS, SETTINGS_SCROLLBAR_RADIUS,
-             SETTINGS_SWITCH_RADIUS,
-             SETTINGS_SWITCH_THUMB_RADIUS,
-             SETTINGS_CLEAR_RADIUS),
-            (7.0, 2.0, 12.0, 10.0, 13.0));
+            (SETTINGS_W, SETTINGS_H, SETTINGS_NAV_W,
+             SETTINGS_NAV_ITEM_H, SETTINGS_NAV_ICON,
+             SETTINGS_NAV_PILL_W, SETTINGS_NAV_PILL_H),
+            (900.0, 640.0, 210.0, 36.0, 16.0, 3.0, 16.0));
+        assert_eq!(
+            (SETTINGS_CONTENT_PAD_X, SETTINGS_CONTENT_PAD_TOP,
+             SETTINGS_CONTENT_PAD_BOTTOM,
+             SETTINGS_COLUMN_MAX_W, SETTINGS_LIST_SPACING,
+             SETTINGS_SECTION_FONT, SETTINGS_CONTROL_H),
+            (28.0, 8.0, 24.0, 720.0, 10.0, 12.0, 32.0));
+        assert_eq!(
+            (SETTINGS_TOGGLE_W, SETTINGS_TOGGLE_H,
+             SETTINGS_TOGGLE_THUMB,
+             SETTINGS_FOOTER_BTN_MIN_W),
+            (40.0, 20.0, 12.0, 96.0));
         // Hauteur de ligne gardée, panneau 4 + lignes.
         assert_eq!(chrome_density(false).menu_row_h, 28.0);
         assert_eq!(chrome_density(true).menu_row_h, 24.0);
@@ -2069,51 +2094,48 @@ mod tests {
             "export component SettingsWindow",
             "export component LogWindow");
         for requis in [
-            // Recherche champ 4, hauteur gardée 34.
-            "height: 34px;\n                        border-radius: 4px;",
-            // Groupe continu coins 8/0.
-            "item.group-first ? 8px : 0px",
-            "item.group-last ? 8px : 0px",
-            // Parcourir, état vide, bouton par défaut.
-            "border-radius: 4px;\n                                    background: browse-touch.has-hover",
-            "height: 96px;\n                            border-radius: 8px;",
-            "height: 38px;\n                        border-radius: 4px;",
-            // Modale 8, champ et boutons 4.
+            "preferred-width: 900px;",
+            "preferred-height: 640px;",
+            "width: 210px;",
+            "height: 36px;",
+            "width: 3px; height: 16px;",
+            "padding-left: 28px;",
+            "padding-top: 8px;",
+            "padding-bottom: 24px;",
+            "max-width: 720px;",
+            "spacing: 10px;",
+            "font-size: 12px; font-weight: 600;",
+            "height: 32px;",
+            "width: 40px; height: 20px;",
+            "width: 12px; height: 12px;",
+            "min-width: 96px;",
+            "border-radius: 4px;",
             "height: 196px;",
             "border-radius: 8px;\n                background: Palette.surface-3;",
-            "height: 38px;\n                        border-radius: 4px;\n                        background: Palette.veil-08;",
-            "width: 110px; height: 34px;\n                            border-radius: 4px;",
-            // Exceptions gardées précisément.
-            "border-radius: self.height / 2;",
-            "width: 24px; height: 24px;\n                                    border-radius: 7px;",
-            "width: 44px; height: 24px;\n                                border-radius: 12px;",
-            "width: 20px; height: 20px;\n                                    border-radius: 10px;",
-            "width: 26px; height: 26px;\n                            y: (parent.height - self.height) / 2;\n                            border-radius: 13px;",
-            "border-radius: 2px;\n                    background: Palette.veil-55;",
+            "width: 110px; height: 32px;\n                            border-radius: 4px;",
+            "border-radius: 2px;\n                            background: Palette.veil-55;",
         ] {
             assert!(settings.contains(requis),
-                "garde réglages absente : {requis}");
+                "garde réglages Nami absente : {requis}");
         }
-        // Comptages ciblés dans la section Réglages.
         assert_eq!(settings.matches(
-            "item.group-first ? 8px : 0px").count(), 2);
-        assert_eq!(settings.matches(
-            "item.group-last ? 8px : 0px").count(), 2);
-        assert_eq!(settings.matches(
-            "width: 110px; height: 34px;\n                            border-radius: 4px;")
+            "width: 110px; height: 32px;\n                            border-radius: 4px;")
             .count(), 2);
-        for interdit in ["border-radius: 17px;",
-            "item.group-first ? 10px",
-            "item.group-last ? 10px",
-            "border-radius: 9px;",
-            "border-radius: 13px;\n                background: Palette.surface-3;"] {
+        // Règle stricte : ni recherche, ni description,
+        // ni carte/groupe, ni animation de page, ni
+        // ancienne géométrie 600×480.
+        for interdit in [
+            "settings-search", "root.query", "root.searching",
+            "settings-desc", "item.description-lines",
+            "item.group-first", "item.group-last",
+            "settings-indicator-dur", "settings-detail-dur",
+            "preferred-width: 600px;",
+            "width: 44px; height: 24px;",
+            "border-radius: self.height / 2;",
+        ] {
             assert!(!settings.contains(interdit),
-                "ancien rayon réglages revenu : {interdit}");
+                "ancien réglages revenu : {interdit}");
         }
-        // Pas de clip groupe : débordement -4 continu.
-        assert!(settings.contains("y: item.group-first ? 0px : -4px;"));
-        assert!(!settings.contains("clip: true;"),
-            "clip réglages casserait le groupe continu");
     }
 
     #[test]
@@ -3624,7 +3646,7 @@ mod tests {
             assert!(ui.contains(requis),
                 "garde glyphes dessinés absente : {requis}");
         }
-        assert!(ui.matches("DrawnGlyph {").count() >= 24,
+        assert!(ui.matches("DrawnGlyph {").count() >= 23,
             "branchements glyphes dessinés incomplets");
         for symbole in [
             "text: \"✕\"", "text: \"↑\"", "text: \"↓\"",

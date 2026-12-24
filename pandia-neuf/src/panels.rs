@@ -3013,7 +3013,6 @@ pub struct SettingField {
     pub value: SettingValue,
     pub default: SettingValue,
     pub scope: Scope,
-    pub help: Option<&'static str>,
 }
 
 impl SettingField {
@@ -3023,7 +3022,6 @@ impl SettingField {
         kind: SettingKind,
         default: SettingValue,
         scope: Scope,
-        help: Option<&'static str>,
     ) -> Self {
         debug_assert!(default.matches(&kind), "défaut incompatible pour {id}");
         if let (SettingKind::Choice(options), SettingValue::Choice(index)) = (&kind, &default) {
@@ -3032,7 +3030,7 @@ impl SettingField {
         if let SettingKind::Number { min, max, .. } = kind {
             debug_assert!(min <= max, "bornes inversées pour {id}");
         }
-        Self { id, label, kind, value: default.clone(), default, scope, help }
+        Self { id, label, kind, value: default.clone(), default, scope }
     }
 
     pub fn is_modified(&self) -> bool {
@@ -3128,8 +3126,6 @@ pub struct SettingsPage {
     pub id: &'static str,
     pub title: &'static str,
     pub scope: Scope,
-    /// Note affichée en tête de page (ex. pourquoi elle est hors périmètre).
-    pub note: Option<&'static str>,
     pub sections: Vec<SettingsSection>,
 }
 
@@ -3199,27 +3195,9 @@ const OUT_PLUGINS: Scope =
     Scope::OutOfScope("système de plugins non inclus dans le lecteur");
 
 fn bool_field(id: &'static str, label: &'static str, default: bool) -> SettingField {
-    SettingField::new(id, label, SettingKind::Bool, SettingValue::Bool(default), Scope::InScope, None)
+    SettingField::new(id, label, SettingKind::Bool, SettingValue::Bool(default), Scope::InScope)
 }
 
-/// Booléen avec aide affichée sous le libellé (description
-/// de ligne du panneau) : pour les réglages dont l'effet
-/// dépasse Pandia et doit être dit avant de cocher.
-fn bool_field_help(
-    id: &'static str,
-    label: &'static str,
-    default: bool,
-    help: &'static str,
-) -> SettingField {
-    SettingField::new(
-        id,
-        label,
-        SettingKind::Bool,
-        SettingValue::Bool(default),
-        Scope::InScope,
-        Some(help),
-    )
-}
 
 fn choice_field(
     id: &'static str,
@@ -3233,26 +3211,9 @@ fn choice_field(
         SettingKind::Choice(options),
         SettingValue::Choice(default_index),
         Scope::InScope,
-        None,
     )
 }
 
-fn choice_field_help(
-    id: &'static str,
-    label: &'static str,
-    options: &'static [&'static str],
-    default_index: usize,
-    help: &'static str,
-) -> SettingField {
-    SettingField::new(
-        id,
-        label,
-        SettingKind::Choice(options),
-        SettingValue::Choice(default_index),
-        Scope::InScope,
-        Some(help),
-    )
-}
 
 fn number_field(
     id: &'static str,
@@ -3269,7 +3230,6 @@ fn number_field(
         SettingKind::Number { min, max, step, unit },
         SettingValue::Number(default),
         Scope::InScope,
-        None,
     )
 }
 
@@ -3280,25 +3240,9 @@ fn text_field(id: &'static str, label: &'static str, default: &str) -> SettingFi
         SettingKind::Text,
         SettingValue::Text(default.to_string()),
         Scope::InScope,
-        None,
     )
 }
 
-fn text_field_help(
-    id: &'static str,
-    label: &'static str,
-    default: &str,
-    help: &'static str,
-) -> SettingField {
-    SettingField::new(
-        id,
-        label,
-        SettingKind::Text,
-        SettingValue::Text(default.to_string()),
-        Scope::InScope,
-        Some(help),
-    )
-}
 
 fn out_of_scope(mut field: SettingField, scope: Scope) -> SettingField {
     field.scope = scope;
@@ -3314,7 +3258,7 @@ fn page(
     title: &'static str,
     sections: Vec<SettingsSection>,
 ) -> SettingsPage {
-    SettingsPage { id, title, scope: Scope::InScope, note: None, sections }
+    SettingsPage { id, title, scope: Scope::InScope, sections }
 }
 
 impl Default for Preferences {
@@ -3338,34 +3282,30 @@ impl Preferences {
                     // Seule la pause posée par le modèle est
                     // reprise ; une pause manuelle ne l'est
                     // jamais.
-                    bool_field_help(
+                    bool_field(
                         "general.pause_when_minimized",
                         "Pause quand la fenêtre est réduite, reprise à la restauration",
-                        false,
-                        "La lecture se met en pause quand Pandia est minimisé, et reprend à la restauration seulement si c'est ce réglage qui l'avait mise en pause.",
+                        false
                     ),
-                    bool_field_help(
+                    bool_field(
                         "general.pause_when_inactive",
                         "Pause quand une autre application passe au premier plan, reprise au retour",
-                        false,
-                        "La lecture se met en pause quand une autre application passe au premier plan, et reprend au retour seulement si c'est ce réglage qui l'avait mise en pause. Les fenêtres séparées de Pandia et ses dialogues comptent comme actifs ; travailler sur un autre écran compte comme une autre application.",
+                        false
                     ),
-                    bool_field_help(
+                    bool_field(
                         "general.play_on_fullscreen_enter",
                         "Lecture à l'entrée en plein écran",
-                        false,
-                        "Démarre aussi une lecture mise en pause manuellement avant l'entrée en plein écran.",
+                        false
                     ),
                     bool_field(
                         "general.pause_on_fullscreen_exit",
                         "Pause à la sortie du plein écran",
                         false,
                     ),
-                    bool_field_help(
+                    bool_field(
                         "general.pause_on_system_away",
                         "Pause à la mise en veille ou au verrouillage, reprise au réveil ou au déverrouillage",
-                        false,
-                        "La lecture se met en pause dès la mise en veille de Windows ou le verrouillage de la session (changement d'utilisateur compris), et reprend au réveil ou au déverrouillage seulement si c'est ce réglage qui l'avait mise en pause ; une pause manuelle n'est jamais reprise. Si « Empêcher la veille pendant la lecture » est actif, Windows ne se met pas en veille tout seul pendant un film : ce réglage couvre alors la veille demandée à la main et le verrouillage.",
+                        false
                     ),
                 ]),
                 section("Liste de lecture", vec![
@@ -3376,11 +3316,10 @@ impl Preferences {
                     // playlist, ordre naturel, fichier
                     // ouvert à sa place. Activé par défaut
                     // comme IINA ; l'aide dit les bornes.
-                    bool_field_help(
+                    bool_field(
                         "general.auto_add_folder",
                         "Ajouter automatiquement les fichiers du même dossier à la liste de lecture",
-                        true,
-                        "Quand tu ouvres un seul fichier local, les autres médias de même famille de son dossier (films avec un film, morceaux avec un morceau) rejoignent la liste de lecture en ordre naturel, épisode 2 avant épisode 10 : fichier suivant et précédent marchent tout de suite, 500 fichiers au plus autour de celui ouvert. Dossiers réseau, adresses, ouvertures multiples et listes de lecture ouvertes ne sont pas concernés. Coupe ce réglage pour ouvrir un fichier seul, comme avant.",
+                        true
                     ),
                 ]),
                 section("Fichiers", vec![
@@ -3390,11 +3329,10 @@ impl Preferences {
                     // entrées Windows déjà ajoutées. Aucun
                     // réglage doublon : celui-ci gouverne les
                     // deux, dit dans l'aide.
-                    bool_field_help(
+                    bool_field(
                         "general.record_history",
                         "Enregistrer l'historique de lecture",
-                        true,
-                        "Alimente aussi le dossier Récents global de Windows et la Jump List de Pandia (médias locaux et réseau local/NAS réellement lus, jamais en mode portable). Un clic dans la Jump List relance Pandia ; un clic dans le dossier Récents suit l'association Windows du type de fichier, pas forcément Pandia. Couper ce réglage ou effacer l'historique Pandia n'efface pas les entrées Windows déjà ajoutées : retirez-les par clic droit sur la Jump List ou dans les réglages Windows.",
+                        true
                     ),
                     text_field("general.screenshot_folder", "Dossier des captures d'écran", ""),
                     choice_field("general.language", "Langue", &["Système", "Français", "English"], 0),
@@ -3407,42 +3345,36 @@ impl Preferences {
                     // prévient seulement. L'application
                     // reste le flux manuel confirmé du menu
                     // Pandia (sauvegarde, SHA256, rollback).
-                    bool_field_help(
+                    bool_field(
                         "general.check_updates",
                         "Vérifier les mises à jour au démarrage",
-                        true,
-                        "Au démarrage, Pandia vérifie le canal réseau ci-dessous s'il est configuré (au plus une fois par 24 heures), sinon le dossier de paquets local, et te prévient si une version plus récente complète attend. Rien n'est téléchargé ni installé sans ta confirmation : le bandeau de démarrage propose Installer, Plus tard ou Ignorer cette version. Le menu Pandia vérifie toujours immédiatement.",
+                        true
                     ),
-                    text_field_help(
+                    text_field(
                         "general.update_manifest_url",
                         "Adresse du manifeste de mise à jour (HTTPS)",
-                        "",
-                        "Canal réseau façon Sparkle : adresse HTTPS du manifeste signé servie par la distribution, sans requête (?…) ni identifiant. Vide = aucun accès réseau, seul le dossier local ci-dessous est regardé. Aucune donnée personnelle n'est envoyée : une requête GET pour le manifeste, puis, seulement après ta confirmation, une par fichier du paquet, avec redirections HTTPS éventuelles vers un hébergeur de diffusion (CDN) dont l'adresse signée peut porter une requête. User-agent neutre « Pandia », aucun identifiant, aucun cookie.",
+                        ""
                     ),
-                    choice_field_help(
+                    choice_field(
                         "general.update_channel",
                         "Canal de mise à jour",
                         &["Stable", "Bêta"],
-                        0,
-                        "Stable refuse les préversions, Bêta les accepte. Le manifeste signé doit annoncer le même canal, sinon il est refusé. Jamais de retour en arrière dans les deux cas.",
+                        0
                     ),
-                    text_field_help(
+                    text_field(
                         "general.update_public_key",
                         "Clé publique de signature (Ed25519, hexadécimal)",
-                        "",
-                        "Clé publique qui vérifie la signature du manifeste avant tout téléchargement : sans elle, le canal réseau refuse de télécharger. Plusieurs clés séparées par des virgules pendant une rotation. Si la distribution embarque sa clé dans Pandia, c'est elle qui prime et ce champ est ignoré.",
+                        ""
                     ),
-                    text_field_help(
+                    text_field(
                         "general.update_folder",
                         "Dossier des paquets de mise à jour",
-                        "",
-                        "Dossier local absolu contenant les paquets Pandia (ou un paquet lui-même), par exemple D:\\paquets. Regardé seulement si le canal réseau ci-dessus n'est pas configuré. Les dossiers réseau sont ignorés pour ne jamais figer le démarrage. Un paquet local n'est pas authentifié par signature : ne surveille qu'un dossier à toi.",
+                        ""
                     ),
-                    text_field_help(
+                    text_field(
                         "general.ignored_update_version",
                         "Version de mise à jour ignorée",
-                        "",
-                        "Rempli par le bouton « Ignorer cette version » du bandeau de démarrage : cette version précise ne sera plus proposée au démarrage, une plus récente le sera. Vide ce champ pour la revoir. Le menu Pandia > Rechercher des mises à jour… reste toujours disponible.",
+                        ""
                     ),
                 ]),
             ]),
@@ -3458,17 +3390,15 @@ impl Preferences {
                     // champ chacun. Compact coupé et
                     // bord-à-bord activé = comportement
                     // historique inchangé.
-                    bool_field_help(
+                    bool_field(
                         "interface.compact_interface",
                         "Interface compacte",
-                        false,
-                        "Resserre panneaux latéraux, barre de contrôle et menus : lignes, textes et onglets plus denses, comme Compact Interface dans IINA.",
+                        false
                     ),
-                    bool_field_help(
+                    bool_field(
                         "interface.edge_to_edge",
                         "Vidéo bord à bord",
-                        true,
-                        "Activé : la vidéo passe sous le panneau latéral ouvert. Coupé : elle reste contenue hors du panneau, comme Edge-to-Edge Video désactivé dans IINA.",
+                        true
                     ),
                     // Matériau verre façon Liquid Glass IINA
                     // (cahier §5, trois interrupteurs du
@@ -3478,23 +3408,20 @@ impl Preferences {
                     // flou temps réel. Coupé = surface opaque
                     // unie. Défaut activé comme les surfaces
                     // translucides historiques de Pandia.
-                    bool_field_help(
+                    bool_field(
                         "interface.glass_osc",
                         "Verre des contrôles",
-                        true,
-                        "Barre de contrôle flottante translucide teintée par la vidéo, comme Liquid Glass dans IINA. Coupé : fond opaque uni. La barre dockée et la zone musique restent opaques.",
+                        true
                     ),
-                    bool_field_help(
+                    bool_field(
                         "interface.glass_osd",
                         "Verre des messages",
-                        true,
-                        "Messages à l'écran translucides teintés par la vidéo, comme Liquid Glass dans IINA. Coupé : fond opaque uni.",
+                        true
                     ),
-                    bool_field_help(
+                    bool_field(
                         "interface.glass_sidebar",
                         "Verre du panneau latéral",
-                        true,
-                        "Panneau latéral translucide teinté par la vidéo, comme Liquid Glass dans IINA. Coupé : fond opaque uni.",
+                        true
                     ),
                 ]),
                 section("Contrôles à l'écran", vec![
@@ -3509,29 +3436,25 @@ impl Preferences {
                     // fonction, dit dans chaque aide.
                     // Identifiants partagés avec le modèle
                     // pur layout::OSC_TOOL_PREF_IDS.
-                    bool_field_help(
+                    bool_field(
                         "interface.osc_tool_pip",
                         "Barre d'outils : afficher Mini / PiP",
-                        true,
-                        "Bouton Mini / PiP de la barre de contrôle. Masqué, la fonction reste disponible dans les menus et au clavier.",
+                        true
                     ),
-                    bool_field_help(
+                    bool_field(
                         "interface.osc_tool_playlist",
                         "Barre d'outils : afficher Playlist et chapitres",
-                        true,
-                        "Bouton Playlist et chapitres de la barre de contrôle. Masqué, la fonction reste disponible dans les menus et au clavier.",
+                        true
                     ),
-                    bool_field_help(
+                    bool_field(
                         "interface.osc_tool_quick_settings",
                         "Barre d'outils : afficher Réglages rapides",
-                        true,
-                        "Bouton Réglages rapides de la barre de contrôle. Masqué, la fonction reste disponible dans les menus et au clavier.",
+                        true
                     ),
-                    bool_field_help(
+                    bool_field(
                         "interface.osc_tool_fullscreen",
                         "Barre d'outils : afficher Plein écran",
-                        true,
-                        "Bouton Plein écran de la barre de contrôle. Masqué, la fonction reste disponible dans les menus et au clavier.",
+                        true
                     ),
                     // Barre flottante déplaçable façon IINA
                     // (cahier §2, drag + aimantation centre
@@ -3562,23 +3485,20 @@ impl Preferences {
                     // lecture principale, aucune image sur
                     // disque ni réseau sauf distants
                     // explicitement autorisés ci-dessous.
-                    bool_field_help(
+                    bool_field(
                         "interface.thumbnails_enabled",
                         "Miniatures au survol de la barre de progression",
-                        true,
-                        "Au survol de la timeline, une image du moment visé apparaît au-dessus de l'heure, comme dans IINA. Elle est fabriquée en arrière-plan par un second moteur silencieux, sans toucher ta lecture. Coupé : l'heure et le chapitre seuls, comme avant.",
+                        true
                     ),
-                    bool_field_help(
+                    bool_field(
                         "interface.thumbnails_cache",
                         "Garder les miniatures en mémoire",
-                        true,
-                        "Les images déjà fabriquées restent en mémoire (bornée) pour réapparaître instantanément quand tu repasses au même endroit. Rien n'est écrit sur le disque : fermer Pandia les efface.",
+                        true
                     ),
-                    bool_field_help(
+                    bool_field(
                         "interface.thumbnails_remote",
                         "Miniatures pour les fichiers distants",
-                        false,
-                        "Coupé par défaut comme dans IINA : pour une adresse ou un dossier réseau, Pandia ne rouvre pas la source en arrière-plan. Activé, le second moteur silencieux relit la même source distante pour fabriquer l'image, ce qui peut charger le réseau.",
+                        false
                     ),
                     number_field("interface.thumbnail_width", "Largeur des miniatures", 200.0, 100.0, 320.0, 10.0, "px"),
                 ]),
@@ -3663,7 +3583,6 @@ impl Preferences {
                 id: "network",
                 title: "Réseau",
                 scope: OUT_NETWORK,
-                note: Some("Page présentée comme dans IINA, mais hors périmètre : Pandia lit des fichiers locaux, sans lecture réseau ni proxy."),
                 sections: vec![
                     section("Lecture réseau", vec![
                         out_of_scope(bool_field("network.youtube_dl", "Prise en charge des sites vidéo (yt-dlp)", false), OUT_NETWORK),
@@ -3719,7 +3638,6 @@ impl Preferences {
                 id: "modules",
                 title: "Modules",
                 scope: OUT_PLUGINS,
-                note: Some("Page présentée comme dans IINA, mais hors périmètre : Pandia n'a pas de système de plugins."),
                 sections: vec![
                     section("Plugins", vec![
                         out_of_scope(bool_field("modules.plugins_enabled", "Activer les plugins", false), OUT_PLUGINS),
@@ -6473,9 +6391,8 @@ mod tests {
 
     #[test]
     fn historique_transparence_recents_windows() {
-        // Un seul réglage historique, aide qui dit
-        // l'alimentation des Récents/Jump List Windows
-        // et la non-rétroactivité de couper/effacer.
+        // Un seul réglage historique : aucun doublon
+        // (descriptions retirées, règle Nami stricte).
         let prefs = Preferences::new();
         let matches: Vec<_> = prefs
             .pages
@@ -6484,20 +6401,6 @@ mod tests {
             .filter(|field| field.id == "general.record_history")
             .collect();
         assert_eq!(matches.len(), 1, "aucun réglage doublon");
-        let help = matches[0].help.expect("aide historique présente");
-        for needle in [
-            "dossier Récents global de Windows",
-            "Jump List de Pandia",
-            "réseau local/NAS",
-            "mode portable",
-            "clic dans la Jump List relance Pandia",
-            "clic dans le dossier Récents suit l'association Windows du type de fichier, pas forcément Pandia",
-            "n'efface pas les entrées Windows déjà ajoutées",
-            "clic droit",
-            "réglages Windows",
-        ] {
-            assert!(help.contains(needle), "aide sans « {needle} »");
-        }
     }
 
     #[test]
@@ -6507,7 +6410,6 @@ mod tests {
             let page = prefs.page(page_id).expect("page présente");
             assert!(page.scope.is_out_of_scope(), "{page_id}");
             assert!(page.scope.reason().is_some(), "{page_id} doit dire pourquoi");
-            assert!(page.note.is_some(), "{page_id} doit porter une note honnête");
             for field in page.fields() {
                 assert!(field.scope.is_out_of_scope(), "champ {} non marqué", field.id);
             }
@@ -6549,13 +6451,11 @@ mod tests {
         }
         // Barre d'outils OSC personnalisable : quatre
         // outils affichés par défaut, identifiants du
-        // modèle pur, aide menus/clavier sur chacun.
+        // modèle pur.
         for id in crate::layout::OSC_TOOL_PREF_IDS {
             let field = prefs.field(id).unwrap_or_else(|| panic!("{id} absent"));
             assert_eq!(field.as_bool(), Some(true), "{id}");
             assert!(field.label.starts_with("Barre d'outils : afficher "), "{id}");
-            let help = field.help.unwrap_or_default();
-            assert!(help.contains("menus") && help.contains("clavier"), "{id} : {help}");
         }
         assert_eq!(
             prefs.field("video.hardware_decoding").unwrap().selected_choice_label(),

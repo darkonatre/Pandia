@@ -732,30 +732,25 @@ mod tests {
                 named.push(line.to_string());
             }
         }
-        // 250/240/200/500/100 : les valeurs relevées
-        // utilisées par l'interface, indicateur Réglages
-        // 100 ms et détail Réglages 250 ms compris.
-        for ms in ["250ms", "220ms", "200ms", "500ms", "100ms", "110ms"] {
+        // Valeurs relevées utilisées par l'interface.
+        // Réglages Nami : aucune animation de page, donc
+        // ni indicateur 100 ms ni fondu détail 250 ms.
+        for ms in ["250ms", "220ms", "200ms", "500ms", "110ms"] {
             assert!(
                 named.iter().any(|l| l.contains(ms)),
                 "durée {ms} absente des propriétés UI"
             );
         }
-        assert_eq!(named.len(), 25, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + titre musique + fenêtres historique, Réglages (contrôles, indicateur, détail), Journal, Inspecteur et À propos
-        // Réglages façon IINA : une seule pilule glisse sous
-        // la catégorie (100 ms linear), le détail fond en
-        // 250 ms au changement de page seulement, jamais à
-        // chaque frappe de recherche ni animations coupées.
+        assert_eq!(named.len(), 23, "durées UI : {named:?}"); // composant sidebar (contrôles, onglets, x, bord musique) + fenêtre + titre musique + fenêtres historique, Réglages (contrôles, survol), Journal, Inspecteur et À propos
+        // Réglages Nami : aucune animation de page.
         let ui = UI.replace("\r\n", "\n");
-        for requis in [
-            "property <duration> settings-indicator-dur: root.animations-enabled ? 100ms : 0ms;",
-            "property <duration> settings-detail-dur: root.animations-enabled ? 250ms : 0ms;",
-            "animate y { duration: root.settings-indicator-dur; easing: linear; }",
-            "opacity: root.settings-detail-opacity;",
-            "animate opacity { duration: root.settings-detail-dur; easing: ease-in-out; }",
-            "if (root.animations-enabled) {\n            root.settings-detail-opacity = 0;",
+        for interdit in [
+            "settings-indicator-dur",
+            "settings-detail-dur",
+            "settings-detail-opacity",
         ] {
-            assert!(ui.contains(requis), "animation Réglages absente : {requis}");
+            assert!(!ui.contains(interdit),
+                "animation de page Réglages revenue : {interdit}");
         }
         // Aucun `animate` en durée littérale : tous passent par
         // une propriété *-dur coupable. Exceptions 0 ms : l'OSD

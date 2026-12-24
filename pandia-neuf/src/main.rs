@@ -1315,7 +1315,6 @@ fn panel_row(label: String, accessible_label: String,
         browse: false,
         logo_initials: "".into(),
         browse_label: "".into(),
-        description_lines: 0,
         missing: false,
         selected: false,
         expanded: false,
@@ -8560,19 +8559,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     >> = Rc::new(RefCell::new(
         pandia_neuf::history::HistorySelection::default(),
     ));
-    // Fenêtre Réglages séparée façon IINA (cahier §7) :
-    // page choisie, recherche toutes pages et carte
-    // lignes affichées → identifiants de champs réels,
-    // pour qu'un résultat filtré édite toujours le bon
-    // réglage. Édition texte issue de cette fenêtre
+    // Fenêtre Réglages séparée remodelée Nami : page
+    // choisie et carte lignes affichées → identifiants
+    // de champs réels, aucune recherche. Édition texte
+    // issue de cette fenêtre
     // suivie à part : un raccourci refusé rouvre sa
     // modale, jamais celle de la fenêtre principale.
     let settings_window_open =
         Rc::new(std::cell::Cell::new(false));
     let settings_page =
         Rc::new(std::cell::Cell::new(0usize));
-    let settings_query: Rc<RefCell<String>> =
-        Rc::new(RefCell::new(String::new()));
     let settings_row_map: Rc<RefCell<Vec<
         pandia_neuf::settings_window::SettingsDisplayRow,
     >>> = Rc::new(RefCell::new(Vec::new()));
@@ -8728,8 +8724,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             kept.w, kept.h,
         ));
     }
-    // Fenêtre Réglages séparée 600×480 façon IINA
-    // (cahier §7), créée masquée, montrée par le menu
+    // Fenêtre Réglages séparée 900×640 remodelée Nami,
+    // créée masquée, montrée par le menu
     // Pandia, le menu Sous-titres (page Sous-titres) et
     // le raccourci réglages. La fermer la masque sans
     // quitter Pandia.
@@ -12768,7 +12764,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak_window = history_window.as_weak();
         let settings_window_open = settings_window_open.clone();
         let settings_page = settings_page.clone();
-        let settings_query = settings_query.clone();
         let settings_row_map = settings_row_map.clone();
         let weak_settings_window = settings_window.as_weak();
         let log_window_open = log_window_open.clone();
@@ -13058,27 +13053,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // historique, elle, vient d'être publiée ci-dessus.
             // Fenêtre Réglages séparée publiée avant le
             // retour panneau fermé : elle vit même sidebar
-            // fermée. Lignes calculées par le modèle pur
-            // (recherche toutes pages, carte identifiants),
-            // valeurs composées ici comme l'ancien panneau,
+            // fermée. Lignes de la page choisie calculées
+            // par le modèle pur, valeurs composées ici,
             // emprunt relâché avant les set_*.
             if settings_window_open.get() {
                 if let Some(window) = weak_settings_window.upgrade() {
                     let en = app.get_lang_en();
-                    let query = settings_query.borrow().clone();
-                    let searching =
-                        query.split_whitespace().next().is_some();
-                    let (categories, display, rows, title, subtitle,
-                         count, selected, default_visible) = {
+                    let (categories, display, rows, title,
+                         selected, default_visible) = {
                         let pr = prefs.borrow();
                         let selected = settings_page.get()
                             .min(pr.pages.len().saturating_sub(1));
                         let display =
                             pandia_neuf::settings_window::settings_display_rows_lang(
-                                &pr, selected, &query, en);
-                        let count =
-                            pandia_neuf::settings_window::settings_result_count(
-                                &display) as i32;
+                                &pr, selected, en);
                         let categories = pr.pages.iter()
                             .map(|page| SettingsCategory {
                                 label: pandia_neuf::settings_window::page_title_lang(
@@ -13091,8 +13079,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 accessible_label: pandia_neuf::settings_window::page_title_lang(
                                     page.id, page.title, en).into(),
                             }).collect::<Vec<_>>();
-                        let group_bounds =
-                            pandia_neuf::settings_window::settings_group_bounds(&display);
                         let rows = display.iter().map(|row| {
                             if let Some(header) = &row.header {
                                 return panel_row(
@@ -13162,32 +13148,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         },
                                         5, false, false),
                                 };
-                            let mut description =
-                                pandia_neuf::settings_window::field_help_lang(
+                            // Aucune description visible
+                            // (Nami) ; Narrator garde la seule
+                            // raison hors périmètre, qui dit
+                            // pourquoi le champ ne s'applique pas.
+                            let description =
+                                pandia_neuf::settings_window::scope_reason_lang(
                                     field, en)
                                     .unwrap_or_default().to_string();
-                            if let Some(reason) =
-                                pandia_neuf::settings_window::scope_reason_lang(
-                                    field, en) {
-                                if !description.is_empty() {
-                                    description.push_str(" — ");
-                                }
-                                description.push_str(reason);
-                            }
                             let label =
                                 pandia_neuf::settings_window::field_label_lang(
                                     field, en);
                             let browse =
                                 pandia_neuf::settings_window::browse_folder_field(field.id);
-                            let lines =
-                                pandia_neuf::settings_window::description_lines(
-                                    &description, browse, kind == 2);
                             let mut row = panel_row(
                                 label.to_string(),
                                 label.to_string(),
                                 description, v,
                                 kind, checkable, checked, false, true);
-                            row.description_lines = lines;
                             if browse {
                                 row.browse = true;
                                 // Narrator entend le champ et
@@ -13212,43 +13190,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             row
                         }).collect::<Vec<PanelRow>>();
-                        let rows = rows.into_iter().enumerate().map(|(i, mut row)| {
-                            // Groupe continu façon IINA :
-                            // bornes pures, indices intacts.
-                            let (grouped, first, last) = group_bounds[i];
-                            row.grouped = grouped;
-                            row.group_first = first;
-                            row.group_last = last;
-                            row
-                        }).collect::<Vec<PanelRow>>();
                         let page = &pr.pages[selected];
-                        let title = if searching {
-                            if en { "Search results".to_string() }
-                            else { "Résultats de recherche".to_string() }
-                        } else {
+                        let title =
                             pandia_neuf::settings_window::page_title_lang(
-                                page.id, page.title, en).to_string()
-                        };
-                        let subtitle = if searching {
-                            if en {
-                                format!("{count} matching setting{}",
-                                    if count > 1 { "s" } else { "" })
-                            } else {
-                                format!("{count} réglage{} correspondant{}",
-                                    if count > 1 { "s" } else { "" },
-                                    if count > 1 { "s" } else { "" })
-                            }
-                        } else if let Some(note) =
-                            pandia_neuf::settings_window::page_note_lang(
-                                page.id, page.note, en) {
-                            note.to_string()
-                        } else if en {
-                            "Changes apply immediately.".to_string()
-                        } else {
-                            "Modifications appliquées immédiatement.".to_string()
-                        };
-                        (categories, display, rows, title, subtitle,
-                         count, selected, selected == 0 && !searching)
+                                page.id, page.title, en).to_string();
+                        (categories, display, rows, title,
+                         selected, selected == 0)
                     };
                     *settings_row_map.borrow_mut() = display;
                     settings_page.set(selected);
@@ -13258,19 +13205,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         slint::VecModel::from(rows)));
                     window.set_selected_page(selected as i32);
                     window.set_page_title(title.into());
-                    window.set_subtitle(subtitle.into());
-                    window.set_result_count(count);
-                    window.set_searching(searching);
                     window.set_default_apps_visible(default_visible);
                     window.set_lang_en(en);
     copy_palette(&app.global::<Palette>(), &window.global::<Palette>());
-                    window.set_compact(app.get_compact_interface());
                     window.set_animations_enabled(
                         app.get_animations_enabled());
                     window.set_notice(app.get_notice());
-                    if window.get_query().as_str() != query {
-                        window.set_query(query.into());
-                    }
                 }
             }
             // Durées playlist apprises des sources déjà
@@ -14307,17 +14247,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             window.invoke_focus_search();
         })
     };
-    // Ouverture de la fenêtre Réglages séparée façon
-    // IINA (cahier §7) : page demandée, recherche
-    // effacée pour montrer cette page, géométrie gardée
-    // restaurée à la première ouverture, focus recherche.
+    // Ouverture de la fenêtre Réglages séparée Nami :
+    // page demandée, géométrie gardée restaurée à la
+    // première ouverture, focus contenu.
     // Déjà ouverte : même fenêtre au premier plan, jamais
     // une seconde.
     let open_settings_window: Rc<dyn Fn(usize)> = {
         let weak_window = settings_window.as_weak();
         let open_flag = settings_window_open.clone();
         let page = settings_page.clone();
-        let query = settings_query.clone();
         let refresh = refresh_panel.clone();
         let geometry = settings_geometry.clone();
         let position_restored = settings_position_restored.clone();
@@ -14326,7 +14264,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             };
             page.set(requested_page.min(10));
-            query.borrow_mut().clear();
             open_flag.set(true);
             refresh();
             if !position_restored.get()
@@ -14352,7 +14289,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     w.focus_window();
                 });
             }
-            window.invoke_focus_search();
+            window.invoke_focus_content();
         })
     };
     // Ouverture de la fenêtre Journal séparée façon
@@ -14840,16 +14777,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     {
-        // Gestes de la fenêtre Réglages : recherche, page,
-        // champ par identifiant stable (carte du modèle
-        // pur), Applications par défaut, fermeture =
+        // Gestes de la fenêtre Réglages : page, champ par
+        // identifiant stable (carte du modèle pur),
+        // Applications par défaut, fermeture =
         // masquage, édition texte déléguée au même
         // gestionnaire que la fenêtre principale.
         let weak = app.as_weak();
         let weak_window = settings_window.as_weak();
         let open_flag = settings_window_open.clone();
         let page = settings_page.clone();
-        let query = settings_query.clone();
         let row_map = settings_row_map.clone();
         let prefs = prefs.clone();
         let player = player.clone();
@@ -14861,23 +14797,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let quick = quick.clone();
         {
             let open_flag = open_flag.clone();
-            let query = query.clone();
-            let refresh = refresh.clone();
-            settings_window.on_query_changed(move |text| {
-                if !open_flag.get() { return; }
-                *query.borrow_mut() = text.to_string();
-                refresh();
-            });
-        }
-        {
-            let open_flag = open_flag.clone();
             let page = page.clone();
-            let query = query.clone();
             let refresh = refresh.clone();
             settings_window.on_page_clicked(move |index| {
                 if !open_flag.get() { return; }
                 page.set((index.max(0) as usize).min(10));
-                query.borrow_mut().clear();
                 refresh();
             });
         }
@@ -14902,9 +14826,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .and_then(|row| row.field_id.clone()) else {
                     return;
                 };
-                // Même bascule/cycle que l'ancien panneau,
-                // mais par identifiant : un résultat de
-                // recherche édite toujours le bon champ.
+                // Bascule/cycle par identifiant stable,
+                // application immédiate gardée.
                 let mut notice: Option<String> = None;
                 let mut animations_ui: Option<bool> = None;
                 let mut text_edit: Option<(String, String, String)> = None;
